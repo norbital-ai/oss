@@ -3,8 +3,7 @@
 // part of the declarations `@norbital-ai/fuselage` reaches (0.4 MB of 13): this walks the built `.d.ts` files from the
 // types a script's scope and the generated names index import, and writes every declaration they reach, as declared,
 // to `build/script-types.d.ts`. Each file reached is one ambient `declare module` holding only those statements, so a
-// name means there what it means in its own file. The host's script checker reads this one file and no package
-// (`makeScriptChecker` in `@norbital-ai/host-api/node`); a release without it is checked on the full declarations.
+// name means there what it means in its own file. The type service reads this one file and no package for a script.
 // They are the declarations pages and automations are written against, word for word. One line is added, since it is how a
 // script runs: what a page yields as an Effect, a script awaits.
 import { readFileSync, writeFileSync } from 'node:fs';

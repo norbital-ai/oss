@@ -8,7 +8,7 @@ import type { Effect } from 'effect';
 import type { FileUrlOptions } from '@norbital-ai/store/kind';
 import type { Actor } from '../decl/access/actor.ts';
 import type { Given } from '../decl/fields.ts';
-import type { AutomationName, PolicyName } from '../decl/names.ts';
+import type { AutomationName, IsUnion, PolicyName } from '../decl/names.ts';
 import type { AutomationSpecOf } from '../decl/runtime/names.ts';
 import type { StartOutput } from '../decl/runtime/facilities.ts';
 import type { SyncControlInput } from '../decl/runtime/sync.ts';
@@ -16,6 +16,7 @@ import type {
 	Committed,
 	HistoryOptions,
 	MessageKey,
+	MessageValues,
 	PendingApproval,
 	QueryAnswer,
 	Read,
@@ -280,8 +281,12 @@ export interface PageFuselage extends Writer<Running, ProtocolFailed> {
 		/** The requests the viewer may see, newest first: live by every request's moves where a component reads it. */
 		list(filter?: ApprovalFilter): Query<readonly ApprovalView[]>;
 	};
-	/** A message of `+messages.ts` in the page's locale, `{name}` placeholders filled from `vars`. */
-	t(key: MessageKey, vars?: { readonly [name: string]: string | number }): string;
+	/** A message of `+messages.ts` in the page's locale, its `{name}` placeholders filled from `vars`. */
+	t<const K extends MessageKey>(
+		key: K,
+		// a key picked at run time takes any values
+		vars?: IsUnion<K> extends true ? { readonly [name: string]: string | number } : MessageValues<K>
+	): string;
 	/**
 	 * On-page sign-in: `send_code` texts or emails a six-digit code; `verify` signs the viewer in (a newcomer joins where
 	 * the workspace declares `signup`) and reloads the page. A refusal is a `Refusal`. ui's

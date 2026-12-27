@@ -4,10 +4,14 @@ Author `src/`, `seed/`, `tests/`, `assets/`; compiler owns `.norbital/` (never e
 
 ## Verbs & build
 
-- `fuselage sync` (declarations → types), `fuselage check` (discover, names, bundle, evaluate twice deterministically, manifest, seed decode, schema, type check + assertion lint: no `as` except `as const`, no `!`), `fuselage build` (bundle, source, seed packs, digests, next migration — the host's gate), `fuselage test`, `fuselage seed --bank=<dir>`, `fuselage dev` (`--tethered` or `--host=<file>`). Exit: 0 ok, 1 author error, 2 tool failure.
+- `fuselage check` (discover, names, bundle, evaluate twice deterministically, manifest, seed decode, schema, type check + assertion lint: no `as` except `as const`, no `!`), `fuselage build` (bundle, source, seed packs, digests, next migration — the host's gate), `fuselage test`, `fuselage seed --bank=<dir>`, `fuselage dev` (`--tethered` or `--host=<file>`). Exit: 0 ok, 1 author error, 2 tool failure.
 - Representations/renderers take `ctx` as prop; module init must not start mounted work. SSR pages emit independent browser entries and private server files.
 - **Forbidden:** `schema.ts`, `workspace.ts` outside `src/+workspace.ts`, barrels, `vite.config.ts`, `svelte.config.*`, SvelteKit routes / bare `+page`, `$lib`, `$app/*`, custom build scripts.
 - Compiled JS/CSS are fingerprinted immutable assets; live cutover closes the old generation and reloads clients (respecting unsaved forms) while discarding old data caches.
+
+## Types in an editor
+
+No file holds the workspace's names: `fuselage check` and Norbius have them from the type service, and an editor evaluates them from the models as they are saved (`.norbital/names.fuselage`; while a model is half written, the last ones stay). It needs an editor on TypeScript 7.1 that may run content mappers, in a workspace where `fuselage check` ran once. VS Code: the TypeScript 7 extension, with `"js/ts.experimental.useTsgo": true` and `"js/ts.tsdk.path": "./node_modules/tsrs/tsdk"` in its settings. Any other: the language server `node_modules/tsrs/bin/tsrs --lsp --stdio`, with `runExternalCode: true` in its `initializationOptions`.
 
 ## Seeds
 

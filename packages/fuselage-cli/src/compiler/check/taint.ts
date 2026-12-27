@@ -427,6 +427,55 @@ export const evalExpr = (
 	}
 };
 
+/** What a program declares and reassigns by name, in source order. */
+type Facts = {
+	readonly funcs: ReadonlyMap<string, HelperDef>;
+	readonly inits: readonly (readonly [string, unknown])[];
+	readonly assigns: readonly (readonly [string, unknown])[];
+};
+const isFunction = (node: unknown): node is Record<string, unknown> =>
+	isRecord(node) && (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression');
+const nameOf = (node: unknown): string | undefined =>
+	isRecord(node) && node.type === 'Identifier' && typeof node.name === 'string' ? node.name : undefined;
+/** One walk for every question asked of a program: `nested` counts what its functions and blocks declare too. */
+const factsOf = (body: readonly unknown[], nested: boolean): Facts => {
+	const funcs = new Map<string, HelperDef>(),
+		inits: (readonly [string, unknown])[] = [],
+		assigns: (readonly [string, unknown])[] = [];
+	const helper = (name: string, fn: Record<string, unknown>) =>
+		void funcs.set(name, {
+			params: Array.isArray(fn.params) ? fn.params.flatMap((p) => nameOf(p) ?? []) : [],
+			body: fn.body
+		});
+	const visit = (node: unknown, declares: boolean): void => {
+		if (Array.isArray(node)) {
+			for (const item of node) visit(item, declares);
+			return;
+		}
+		if (!isRecord(node)) return;
+		if (declares && node.type === 'FunctionDeclaration') {
+			const name = nameOf(node.id);
+			if (name !== undefined) helper(name, node);
+		} else if (declares && node.type === 'VariableDeclaration' && Array.isArray(node.declarations)) {
+			for (const decl of node.declarations) {
+				const name = isRecord(decl) ? nameOf(decl.id) : undefined;
+				if (name === undefined || !isRecord(decl.init)) continue;
+				if (isFunction(decl.init)) helper(name, decl.init);
+				else inits.push([name, decl.init]);
+			}
+		} else if (node.type === 'AssignmentExpression' && node.operator === '=') {
+			const name = nameOf(node.left);
+			if (name !== undefined) assigns.push([name, node.right]);
+		}
+		for (const key in node)
+			if (key !== 'loc' && key !== 'start' && key !== 'end' && key !== 'type')
+				visit(node[key], declares && nested);
+	};
+	for (const statement of body) visit(statement, true);
+	return { funcs, inits, assigns };
+};
+const known = new WeakMap<readonly unknown[], Map<boolean, Facts>>();
+
 /** Builds a same-file environment of `const`/`let` bindings and helper functions from a parsed ESTree program body. */
 export const buildScriptEnv = (
 	body: unknown,
@@ -435,107 +484,20 @@ export const buildScriptEnv = (
 	includeNested = false
 ): EvalEnv => {
 	const vars = new Map<string, AVal>();
-	const funcs = new Map<string, HelperDef>();
+	if (!Array.isArray(body)) return { vars, funcs: new Map(), isProse, offset };
+	const asked = known.get(body) ?? new Map<boolean, Facts>();
+	known.set(body, asked);
+	const { funcs, inits, assigns } = asked.get(includeNested) ?? factsOf(body, includeNested);
+	asked.set(includeNested, { funcs, inits, assigns });
 	const env: EvalEnv = { vars, funcs, isProse, offset };
-	if (!Array.isArray(body)) return env;
-	const paramNames = (params: unknown): string[] =>
-		Array.isArray(params)
-			? params.flatMap((p) =>
-					isRecord(p) && p.type === 'Identifier' && typeof p.name === 'string' ? [p.name] : []
-				)
-			: [];
-	const visitDecls = (node: unknown): void => {
-		if (Array.isArray(node)) {
-			for (const item of node) visitDecls(item);
-			return;
-		}
-		if (!isRecord(node)) return;
-		if (node.type === 'FunctionDeclaration' && isRecord(node.id) && typeof node.id.name === 'string') {
-			funcs.set(node.id.name, { params: paramNames(node.params), body: node.body });
-		} else if (node.type === 'VariableDeclaration' && Array.isArray(node.declarations)) {
-			for (const decl of node.declarations) {
-				if (
-					isRecord(decl) &&
-					isRecord(decl.id) &&
-					decl.id.type === 'Identifier' &&
-					typeof decl.id.name === 'string' &&
-					isRecord(decl.init) &&
-					(decl.init.type === 'ArrowFunctionExpression' || decl.init.type === 'FunctionExpression')
-				) {
-					funcs.set(decl.id.name, { params: paramNames(decl.init.params), body: decl.init.body });
-				}
-			}
-		}
-		if (includeNested) {
-			for (const [k, v] of Object.entries(node)) {
-				if (k === 'loc' || k === 'start' || k === 'end' || k === 'type') continue;
-				visitDecls(v);
-			}
-		}
+	const add = (name: string, value: unknown) => {
+		const val = evalExpr(value, env),
+			prev = vars.get(name);
+		vars.set(name, prev === undefined ? val : joinAVal(prev, val));
 	};
-	// Pass 1: collect helper function declarations and arrow functions
-	visitDecls(body);
-	// Pass 2: evaluate variable initializers in source order
-	const visitInits = (node: unknown): void => {
-		if (Array.isArray(node)) {
-			for (const item of node) visitInits(item);
-			return;
-		}
-		if (!isRecord(node)) return;
-		if (node.type === 'VariableDeclaration' && Array.isArray(node.declarations)) {
-			for (const decl of node.declarations) {
-				if (
-					!isRecord(decl) ||
-					!isRecord(decl.id) ||
-					decl.id.type !== 'Identifier' ||
-					typeof decl.id.name !== 'string' ||
-					decl.init === null ||
-					decl.init === undefined
-				)
-					continue;
-				if (
-					isRecord(decl.init) &&
-					(decl.init.type === 'ArrowFunctionExpression' || decl.init.type === 'FunctionExpression')
-				)
-					continue;
-				const val = evalExpr(decl.init, env);
-				const prev = vars.get(decl.id.name);
-				vars.set(decl.id.name, prev === undefined ? val : joinAVal(prev, val));
-			}
-		}
-		if (includeNested) {
-			for (const [k, v] of Object.entries(node)) {
-				if (k === 'loc' || k === 'start' || k === 'end' || k === 'type') continue;
-				visitInits(v);
-			}
-		}
-	};
-	visitInits(body);
-	// Pass 3: join top-level / nested reassignments (`let label = ctx.t('ok'); if (bad) label = 'Failed'`)
-	const scanAssigns = (node: unknown): void => {
-		if (Array.isArray(node)) {
-			for (const item of node) scanAssigns(item);
-			return;
-		}
-		if (!isRecord(node)) return;
-		if (
-			node.type === 'AssignmentExpression' &&
-			node.operator === '=' &&
-			isRecord(node.left) &&
-			node.left.type === 'Identifier' &&
-			typeof node.left.name === 'string' &&
-			vars.has(node.left.name)
-		) {
-			const val = evalExpr(node.right, env);
-			const prev = vars.get(node.left.name);
-			vars.set(node.left.name, prev === undefined ? val : joinAVal(prev, val));
-		}
-		for (const [k, v] of Object.entries(node)) {
-			if (k === 'loc' || k === 'start' || k === 'end' || k === 'type') continue;
-			scanAssigns(v);
-		}
-	};
-	scanAssigns(body);
+	for (const [name, init] of inits) add(name, init);
+	// a reassignment joins what it may be (`let label = ctx.t('ok'); if (bad) label = 'Failed'`)
+	for (const [name, value] of assigns) if (vars.has(name)) add(name, value);
 	return env;
 };
 

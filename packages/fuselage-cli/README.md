@@ -14,7 +14,6 @@ bunx fuselage test
 
 | Command                                                 | What it does                                                                   |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `fuselage sync`                                         | evaluates the declarations and writes their types into `.norbital/`            |
 | `fuselage check`                                        | every author error and type error; run it before a commit                      |
 | `fuselage test [dir] [vitest args…]`                    | the workspace's own tests                                                      |
 | `fuselage build`                                        | the release under `.norbital/`, and the next migration when the schema changed |

@@ -1,12 +1,12 @@
 // The message checks: English is the workspace basis, every declared language carries a catalog mirroring every base
 // key (and naming no unknown key), and static `t('...')` / `ctx.t('...')` calls reference declared keys.
-import { Result } from 'effect';
-import { parse as parseSvelte } from 'svelte/compiler';
-import { parseSync } from 'vite';
+import { Schema } from 'effect';
 import type { EngineManifest } from '@norbital-ai/fuselage/engine';
 import { framework_keys, is_native_locale, SYSTEM } from '@norbital-ai/fuselage/tooling';
 import type { Discovered } from '../discover.ts';
+import { FRESH, type Kept } from './kept.ts';
 import type { Finding } from './rules.ts';
+import { syntaxOf, type Sources } from './syntax.ts';
 
 const FRAMEWORK_KEYS = new Set(framework_keys());
 const PLACEHOLDER_RE = /\{([a-zA-Z0-9_]+)\}/g;
@@ -46,7 +46,7 @@ const isNode = (value: unknown): value is { readonly type: string } & Record<str
 
 /** The static keys, literal string values and `{ partial }` option of a `messages({ … }, options?)` call. */
 function catalog(
-	text: string,
+	sources: Sources,
 	path: string
 ): {
 	keys: string[];
@@ -54,7 +54,7 @@ function catalog(
 	computed: number[];
 	partial: boolean;
 } {
-	const { program } = parseSync(`${path}.ts`, text);
+	const [script] = syntaxOf(sources, path).scripts;
 	const out: string[] = [],
 		entries = new Map<string, { readonly value: string; readonly start: number }>(),
 		computed: number[] = [];
@@ -120,7 +120,7 @@ function catalog(
 		}
 		for (const child of Object.values(value)) visit(child);
 	};
-	visit(program);
+	visit(script?.program);
 	return { keys: out, entries, computed, partial };
 }
 
@@ -153,7 +153,9 @@ const literalKeys = (arg: unknown, out: { key: string; start: number }[]): void 
 	}
 };
 
-function staticTranslateCalls(path: string, text: string): { key: string; start: number }[] {
+/** The keys a file names outright, and the line of each. */
+const Calls = Schema.Array(Schema.Struct({ key: Schema.String, line: Schema.Number }));
+function staticTranslateCalls(sources: Sources, path: string): typeof Calls.Type {
 	const found: { key: string; start: number }[] = [];
 	const visit = (value: unknown): void => {
 		if (Array.isArray(value)) {
@@ -175,20 +177,23 @@ function staticTranslateCalls(path: string, text: string): { key: string; start:
 		}
 	};
 	if (path.endsWith('.svelte')) {
-		const parsed = Result.try(() => parseSvelte(text, { modern: true }));
-		if (Result.isSuccess(parsed)) visit(parsed.success);
+		visit(syntaxOf(sources, path).markup);
 	} else {
-		const { program, errors } = parseSync(`${path}.ts`, text);
-		if (errors.length === 0) visit(program);
+		const [script] = syntaxOf(sources, path).scripts;
+		if (script?.ok) visit(script.program);
 	}
-	return found.sort((a, b) => a.start - b.start);
+	const { lineOf } = syntaxOf(sources, path);
+	return found
+		.sort((a, b) => a.start - b.start)
+		.map(({ key, start }) => ({ key, line: lineOf(start) }));
 }
 
 /** Every source finding about `src/i18n/**` and translation usage (`sources` is the workspace-relative text map). */
 export function messageRules(
 	files: readonly Discovered[],
-	sources: ReadonlyMap<string, string>,
-	m: EngineManifest
+	sources: Sources,
+	m: EngineManifest,
+	kept: Kept = FRESH
 ): Finding[] {
 	const out: Finding[] = [];
 	const rawLanguages = m.workspace.languages;
@@ -225,11 +230,10 @@ export function messageRules(
 	}
 
 	if (base === undefined) return out;
-	const baseText = sources.get(base.path);
-	if (baseText === undefined) return out;
-	const baseParsed = catalog(baseText, base.path);
+	if (!sources.has(base.path)) return out;
+	const baseParsed = catalog(sources, base.path);
 	const baseKeys = new Set(baseParsed.keys);
-	const baseLine = (at: number) => baseText.slice(0, at).split('\n').length;
+	const baseLine = syntaxOf(sources, base.path).lineOf;
 	for (const [key, entry] of baseParsed.entries)
 		if (entry.value.trim() === '') {
 			const ln = baseLine(entry.start);
@@ -243,13 +247,13 @@ export function messageRules(
 	for (const file of localeFiles) {
 		const text = sources.get(file.path);
 		if (text === undefined) continue;
-		const parsed = catalog(text, file.path);
+		const parsed = catalog(sources, file.path);
 		const local = new Set(parsed.keys);
 		const missing = [...baseKeys].filter((k) => !local.has(k));
 		const extra = parsed.keys.filter(
 			(k) => !baseKeys.has(k) && !FRAMEWORK_KEYS.has(k) && (!native(k) || !declared(m, k))
 		);
-		const line = (at: number) => text.slice(0, at).split('\n').length;
+		const line = syntaxOf(sources, file.path).lineOf;
 		if (missing.length > 0 && !parsed.partial)
 			out.push({
 				code: 'check/messages-missing',
@@ -373,13 +377,15 @@ export function messageRules(
 			checkManifestMsg(cfFile, 'label', cfSpec.label);
 		}
 	}
-	for (const [path, text] of sources) {
+	for (const path of sources.keys()) {
 		if (catalogPaths.has(path)) continue;
 		if (!path.endsWith('.ts') && !path.endsWith('.svelte')) continue;
-		const lines = text.split('\n');
-		for (const call of staticTranslateCalls(path, text)) {
+		const { digest, lines } = syntaxOf(sources, path);
+		for (const call of kept.answer(Calls, ['messages', path, digest], () =>
+			staticTranslateCalls(sources, path)
+		)) {
 			if (isDeclaredKey(call.key)) continue;
-			const line = text.slice(0, call.start).split('\n').length;
+			const { line } = call;
 			if (
 				ALLOW_UNDECLARED.test(lines[line - 1] ?? '') ||
 				(line >= 2 && ALLOW_UNDECLARED.test(lines[line - 2] ?? ''))

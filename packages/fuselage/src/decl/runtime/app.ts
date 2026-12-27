@@ -198,9 +198,8 @@ export type LimitKey = 'act' | 'read' | 'agent' | 'register' | 'upload' | 'conve
 /**
  * `src/+workspace.ts`, exactly one: timezone, locale, app order, workspace capabilities, opted-in built-in `connections` and rate limits per policy.
  * Declarations are found by path and named by it; each takes one literal (`model` and `integration` first repeat
- * their name, which must match the path), and every callback sits inside the declaration that invokes it. `fuselage sync`
- * (run by `fuselage dev` on save and first by `fuselage check`) writes their data shapes into the generated, never-edited
- * `.norbital/`.
+ * their name, which must match the path), and every callback sits inside the declaration that invokes it. Each check
+ * reads their data shapes from the declarations themselves: nothing is generated for an author to keep.
  * ```text
  * src/+workspace.ts, +secrets.ts
  * src/data/model/<name>/+model.ts, +<sync>.sync.ts, +representation.svelte    (folders may nest; the leaf names the model)

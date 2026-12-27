@@ -5,13 +5,13 @@
 // automation whose model calls wait for each other.
 // Enforced by `fuselage check`; `fuselage-check:allow <rule> -- <reason>` keeps a considered exception.
 import { posix } from 'node:path';
-import { Result } from 'effect';
-import { parse as parseSvelte, type AST } from 'svelte/compiler';
-import { parseSync } from 'vite';
+import { Result, Schema } from 'effect';
+import type { AST } from 'svelte/compiler';
 import type { EngineManifest } from '@norbital-ai/fuselage/engine';
 import { SYSTEM } from '@norbital-ai/fuselage/tooling';
 import { label_paths } from '@norbital-ai/store/label';
-import type { Finding } from './rules.ts';
+import { FRESH, type Kept } from './kept.ts';
+import { Finding } from './rules.ts';
 import {
 	collectColumnArrays,
 	findAttr,
@@ -20,10 +20,10 @@ import {
 	propName,
 	readControlledColumns,
 	scriptVariableBindings,
-	scripts,
 	staticAttr,
 	unwrapExpr
 } from './source.ts';
+import { resolveImport, syntaxOf, type Sources } from './syntax.ts';
 
 /** A list this long is no screen's: it is a page (`after`), an `aggregate` or a narrower `where`. */
 const PAGE_ROWS = 1000;
@@ -537,24 +537,13 @@ function intlInMarkup(root: AST.Root, emit: Emit): void {
 	});
 }
 
-/** The source module a relative import names, or `undefined` for a package's. */
-const resolveImport = (
-	sources: ReadonlyMap<string, string>,
-	from: string,
-	spec: string
-): string | undefined => {
-	if (!spec.startsWith('./') && !spec.startsWith('../')) return undefined;
-	const base = posix.normalize(posix.join(posix.dirname(from), spec));
-	return [base, base.replace(/\.js$/, '.ts'), `${base}.ts`, `${base}/index.ts`].find((p) =>
-		sources.has(p)
-	);
-};
 /** A module's top-level names: the declaration each is, or the name of another module it stands for. */
 type Names = ReadonlyMap<string, Node | { readonly target: string; readonly name: string }>;
-const moduleNames = (sources: ReadonlyMap<string, string>, path: string): Names => {
+const moduleNames = (sources: Sources, path: string): Names => {
 	const names = new Map<string, Node | { readonly target: string; readonly name: string }>();
-	const { program, errors } = parseSync(`${path}.ts`, sources.get(path) ?? '');
-	if (errors.length > 0) return names;
+	const [script] = syntaxOf(sources, path).scripts;
+	if (script?.ok !== true) return names;
+	const { program } = script;
 	const nameOf = (n: unknown) =>
 		isRecord(n) ? String(n.type === 'Literal' ? n.value : n.name) : undefined;
 	const declare = (statement: unknown): void => {
@@ -596,7 +585,8 @@ const moduleNames = (sources: ReadonlyMap<string, string>, path: string): Names 
  * waiting out the model calls of the one before it. What a run reaches is followed by name, through its own module's
  * declarations and the ones it imports by relative path.
  */
-function serialAi(m: EngineManifest, sources: ReadonlyMap<string, string>, out: Finding[]): void {
+function serialAi(m: EngineManifest, sources: Sources): Finding[] {
+	const out: Finding[] = [];
 	const modules = new Map<string, Names>();
 	const reachesAi = (path: string, name: string, seen: Set<string>): boolean => {
 		const key = `${path}\u0000${name}`;
@@ -615,13 +605,14 @@ function serialAi(m: EngineManifest, sources: ReadonlyMap<string, string>, out: 
 		});
 		return calls || [...references(found)].some((next) => reachesAi(path, next, seen));
 	};
-	for (const [path, text] of sources) {
+	for (const path of sources.keys()) {
 		const name = /^src\/automation\/(?:.+\/)?\+([^/]+)\.automation\.ts$/.exec(path)?.[1];
 		const spec = name === undefined ? undefined : m.automations[name];
 		if (spec === undefined || spec.mode === 'call' || spec.concurrency !== undefined) continue;
 		if (!reachesAi(path, 'default', new Set())) continue;
-		const line = text.slice(0, startOf(modules.get(path)?.get('default'))).split('\n').length;
-		if (!isSuppressed(text.split('\n'), 'serial-ai', line))
+		const { lines, lineOf } = syntaxOf(sources, path);
+		const line = lineOf(startOf(modules.get(path)?.get('default')));
+		if (!isSuppressed(lines, 'serial-ai', line))
 			out.push({
 				code: 'check/serial-ai',
 				path,
@@ -629,6 +620,7 @@ function serialAi(m: EngineManifest, sources: ReadonlyMap<string, string>, out: 
 				message: `${path}:${line}: '${name}' calls the AI and declares no concurrency, so its runs go one at a time, each waiting for the one before it; 'concurrency: { max: 4 }' lets four go side by side, and { max: 1 } says one at a time is meant`
 			});
 	}
+	return out;
 }
 
 /** A file name naming a drawer, sheet, dialog or modal (`stock-forecast-drawer`, `FileActivitySheet`). */
@@ -639,45 +631,40 @@ const isOverlay = (path: string): boolean =>
 		.split(/[\s_.-]+/)
 		.some((word) => OVERLAYS.has(word.toLowerCase()));
 
+/** A module's static imports of code: what each names and its line. */
+const Imports = Schema.Array(Schema.Struct({ spec: Schema.String, line: Schema.Number }));
 /**
  * A drawer, sheet or dialog component imported statically into a screen's bundle: from a `+*.svelte` entry (a page,
  * a representation, each loaded as its own chunk) through the modules it imports statically. It loads with the screen
  * whether or not it ever opens. The outermost import is named; one behind a dynamic import is not reached.
  */
-function eagerOverlays(sources: ReadonlyMap<string, string>, out: Finding[]): void {
-	const imports = (path: string) => {
-		const text = sources.get(path) ?? '';
-		return scripts(path, text).flatMap(({ code, offset }) => {
-			const { program, errors } = parseSync(`${path}.ts`, code);
-			if (errors.length > 0) return [];
-			return program.body.flatMap((s) =>
-				s.type === 'ImportDeclaration' &&
-				s.importKind !== 'type' &&
-				(s.specifiers.length === 0 ||
-					s.specifiers.some((x) => x.type !== 'ImportSpecifier' || x.importKind !== 'type'))
-					? [
-							{
-								spec: s.source.value,
-								at: offset + s.start,
-								target: resolveImport(sources, path, s.source.value)
-							}
-						]
-					: []
+function eagerOverlays(sources: Sources, kept: Kept, out: Finding[]): void {
+	const imports = (path: string) =>
+		kept.answer(Imports, ['imports', path, syntaxOf(sources, path).digest], () => {
+			const { scripts, lineOf } = syntaxOf(sources, path);
+			return scripts.flatMap(({ ok, program, offset }) =>
+				!ok
+					? []
+					: program.body.flatMap((s) =>
+							s.type === 'ImportDeclaration' &&
+							s.importKind !== 'type' &&
+							(s.specifiers.length === 0 ||
+								s.specifiers.some((x) => x.type !== 'ImportSpecifier' || x.importKind !== 'type'))
+								? [{ spec: s.source.value, line: lineOf(offset + s.start) }]
+								: []
+						)
 			);
 		});
-	};
 	const queue = [...sources.keys()].filter(
 		(p) => p.endsWith('.svelte') && posix.basename(p).startsWith('+')
 	);
 	const seen = new Set(queue);
 	for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
-		const text = sources.get(path) ?? '';
-		const lines = text.split('\n');
-		for (const { spec, at, target } of imports(path)) {
+		for (const { spec, line } of imports(path)) {
+			const target = resolveImport(sources, path, spec);
 			if (target === undefined) continue;
 			if (target.endsWith('.svelte') && isOverlay(target)) {
-				const line = text.slice(0, at).split('\n').length;
-				if (!isSuppressed(lines, 'eager-overlay', line))
+				if (!isSuppressed(syntaxOf(sources, path).lines, 'eager-overlay', line))
 					out.push({
 						code: 'check/eager-overlay',
 						path,
@@ -692,39 +679,51 @@ function eagerOverlays(sources: ReadonlyMap<string, string>, out: Finding[]): vo
 	}
 }
 
+/** The findings one file holds by itself. */
+const inFile = (m: EngineManifest, sources: Sources, path: string): Finding[] => {
+	const out: Finding[] = [];
+	const { text, lines, lineOf, scripts, markup } = syntaxOf(sources, path);
+	const page = path.endsWith('.svelte');
+	const at =
+		(offset: number): Emit =>
+		(rule, position, message) => {
+			const line = lineOf(offset + position);
+			if (!isSuppressed(lines, rule, line))
+				out.push({ code: `check/${rule}`, path, line, message: `${path}:${line}: ${message}` });
+		};
+	for (const { ok, program, offset } of scripts) {
+		if (!ok) continue; // the source checks and the bundle name a syntax error
+		intlPerCall(program, at(offset));
+		if (!page) continue;
+		const bindings = topBindings(program),
+			reads = pageReads(bindings, text);
+		readShape(m, program, bindings, at(offset));
+		waterfall(bindings, reads, at(offset));
+		minuteClock(bindings, reads, at(offset));
+	}
+	if (markup === undefined) return out;
+	tableLabels(m, markup, at(0));
+	intlInMarkup(markup, at(0));
+	return out;
+};
+
 export function performanceRules(
 	m: EngineManifest,
-	sources: ReadonlyMap<string, string>
+	sources: Sources,
+	kept: Kept = FRESH
 ): Finding[] {
-	const out: Finding[] = [];
-	for (const [path, text] of sources) {
-		const lines = text.split('\n');
-		const page = path.endsWith('.svelte');
-		const at =
-			(offset: number): Emit =>
-			(rule, position, message) => {
-				const line = text.slice(0, offset + position).split('\n').length;
-				if (!isSuppressed(lines, rule, line))
-					out.push({ code: `check/${rule}`, path, line, message: `${path}:${line}: ${message}` });
-			};
-		for (const { code, offset } of scripts(path, text)) {
-			const { program, errors } = parseSync(`${path}.ts`, code);
-			if (errors.length > 0) continue; // the source checks and the bundle name a syntax error
-			intlPerCall(program, at(offset));
-			if (!page) continue;
-			const bindings = topBindings(program),
-				reads = pageReads(bindings, text);
-			readShape(m, program, bindings, at(offset));
-			waterfall(bindings, reads, at(offset));
-			minuteClock(bindings, reads, at(offset));
-		}
-		if (!page) continue;
-		const parsed = Result.try(() => parseSvelte(text, { modern: true }));
-		if (Result.isFailure(parsed)) continue;
-		tableLabels(m, parsed.success, at(0));
-		intlInMarkup(parsed.success, at(0));
-	}
-	eagerOverlays(sources, out);
-	serialAi(m, sources, out);
+	const digestOf = (path: string) => syntaxOf(sources, path).digest;
+	const out = [...sources.keys()].flatMap((path) =>
+		kept.answer(Schema.Array(Finding), ['performance', path, digestOf(path)], () =>
+			inFile(m, sources, path)
+		)
+	);
+	eagerOverlays(sources, kept, out);
+	const code = [...sources.keys()].filter((path) => path.endsWith('.ts'));
+	out.push(
+		...kept.answer(Schema.Array(Finding), ['serial-ai', ...code.flatMap((path) => [path, digestOf(path)])], () =>
+			serialAi(m, sources)
+		)
+	);
 	return out;
 }

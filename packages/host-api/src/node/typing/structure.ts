@@ -1,12 +1,12 @@
 /// <reference types="node" />
 // What a type takes, as one reads it to write a literal of it: `describe_workspace`'s answer for a tool's input.
 import {
-	NodeBuilderFlags,
+	TypeFormatFlags,
 	SymbolFlags,
 	type Project,
 	type Symbol as TsSymbol,
 	type Type
-} from '@typescript/native/unstable/async';
+} from 'tsrs/async';
 
 const LIMIT = { depth: 3, shape: 60, literals: 100, id: 60 } as const;
 /** A type whose value may be written out: an id, of the models it may be of, a day, an instant or a time of day. */
@@ -30,7 +30,7 @@ export const structureOf = async (c: Project['checker'], root: Type): Promise<st
 		c.typeToString(
 			type,
 			undefined,
-			NodeBuilderFlags.NoTruncation | (type.id === root.id ? NodeBuilderFlags.InTypeAlias : 0)
+			TypeFormatFlags.NoTruncation | (type.id === root.id ? TypeFormatFlags.InTypeAlias : 0)
 		);
 	/** A long shape stands as `\u0001<its index>\u0001` until the whole is written and its uses are counted. */
 	const held = (shape: string) => {

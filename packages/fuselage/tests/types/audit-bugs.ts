@@ -1,4 +1,4 @@
-// Type-level reproductions, checked by the suite's `tsgo -p tests/tsconfig.json`.
+// Type-level reproductions, checked by the suite's `tsrs -p tests/tsconfig.json`.
 import type { Actor } from '../../src/decl/access/actor.ts';
 import type { EngineActor } from '../../src/engine/contracts.ts';
 import type { OutboundShape } from '../../src/engine/services.ts';

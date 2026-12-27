@@ -1,6 +1,5 @@
 # Build & generated artifacts
 **/.svelte-kit/
-**/.svelte-check/
 **/build/
 
 # Store serializes and verifies these migration proofs; retain the generator's bytes.

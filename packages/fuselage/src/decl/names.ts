@@ -1,6 +1,6 @@
-// The names index. `fuselage sync` evaluates the declarations and prints each part's data into
-// `.norbital/names.ts` as literal type text (functions dropped), augmenting `Names`; every cross-file type below is read
-// from it. No part reads its own file, so a body typed from it is never circular; it is one sync behind an edit.
+// The names index. The compiler evaluates the declarations and prints each part's data as literal type text (functions
+// dropped), augmenting `Names`; every cross-file type below is read from it. No part reads its own file, so a body typed
+// from it is never circular. A check makes it anew and holds it in memory; a built release carries its text.
 import type { InitialStampFields } from '@norbital-ai/store/kind';
 import type { SystemNames } from '../system/names.ts';
 import type { BuiltinFields } from './builtin-fields.ts';
@@ -9,7 +9,7 @@ import type { ExposureSpec, ModelSpec, NullableOfExpr } from './model.ts';
 import type { RelationshipData } from './model-data.ts';
 import type { CurrencyCode, Id, RecordRef, Zone } from './values.ts';
 
-/** Augmented by the generated `.norbital/names.ts`: `declare module '@norbital-ai/fuselage' { interface Names { … } }`. */
+/** Augmented by the index's text: `declare module '@norbital-ai/fuselage' { interface Names { … } }`. */
 // biome-ignore lint/suspicious/noEmptyInterface: augmentation target
 export interface Names {}
 

@@ -13,7 +13,7 @@ import { constants, cpSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, sep } from 'node:path';
-import { type GuestProgram, HOST_API_VERSION, SKILL_FILE } from '@norbital-ai/host-api';
+import { type GuestProgram, HOST_API_VERSION, NAMES_INDEX, SKILL_FILE } from '@norbital-ai/host-api';
 import { statements } from '@norbital-ai/store';
 import { FUSELAGE_PACKAGE } from '../fuselage.ts';
 import type { Discovered } from '../discover.ts';
@@ -93,7 +93,6 @@ const TYPE_SETUP = [
 	'tsconfig.json',
 	'package.json',
 	'.norbital/tsconfig.json',
-	'.norbital/names.ts',
 	'.norbital/fuselage.d.ts'
 ] as const;
 const Graph = Schema.Struct({
@@ -214,7 +213,7 @@ const heldParts = (out: string) =>
 /** Writes the compiled bundle into `out`: empty for a full build, a clone of the last bundle for a watch's rebuild. */
 export const writeArtifact = Effect.fn('fuselage.writeArtifact')(function* (
 	root: string,
-	c: { manifest: EngineManifest; guest: GuestProgram },
+	c: { manifest: EngineManifest; guest: GuestProgram; names: string },
 	files: readonly Discovered[],
 	out: string,
 	options: {
@@ -404,6 +403,7 @@ export const writeArtifact = Effect.fn('fuselage.writeArtifact')(function* (
 			yield* fs.makeDirectory(dirname(join(out, 'workspace', file)), { recursive: true });
 			yield* fs.copyFile(join(root, file), join(out, 'workspace', file));
 		}
+	yield* fs.writeFileString(join(out, 'workspace', NAMES_INDEX), c.names);
 	const hashes = {
 		manifest: sha256_hex(manifestText),
 		guest: sha256_hex(c.guest.source),

@@ -16,6 +16,9 @@ export const COMPILER_OPTIONS = {
 	noEmit: true
 } as const;
 
+/** The index of a workspace's names: a built release has it, and whoever asks about types; no working folder does. */
+export const NAMES_INDEX = '.norbital/names.ts';
+
 /** One static diagnostic produced by checking a Code Mode script or private module graph. */
 export type ScriptDiagnostic = {
 	readonly code: string;
@@ -63,7 +66,7 @@ export type DescribedType =
 
 /**
  * The typing port handed to a Fuselage release (`HostPorts.typing`). Every host (Colony, `fuselage-server`, the test kit)
- * backs it with the one script checker (`makeScriptChecker` of `@norbital-ai/host-api/node`).
+ * backs it with its type service (`typesClient` of `@norbital-ai/host-api/node`).
  */
 export type TypingPort = {
 	readonly check_script: (input: ScriptCheckInput, signal?: AbortSignal) => Promise<ScriptCheckResult>;

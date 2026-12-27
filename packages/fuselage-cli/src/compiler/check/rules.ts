@@ -4,7 +4,7 @@
 // (a model's read and write layers, a policy's grant layers), syncs (their connection, parsers, cadence and instance), embedding
 // origins, and an automation holding a policy scoped by `actor.*`. The source checks are `source.ts`'s. Each finding
 // names the declaring file.
-import { Array, Effect, Predicate, Result } from 'effect';
+import { Array, Effect, Predicate, Result, Schema } from 'effect';
 import { LIMITS, size_bytes, stateField } from '@norbital-ai/fuselage/engine';
 import type { EngineManifest, GrantData } from '@norbital-ai/fuselage/engine';
 import {
@@ -30,7 +30,13 @@ import type { OutputKind } from '@norbital-ai/store/kind';
 import { clock_default, duration_seconds } from '@norbital-ai/store/vars';
 import { label_paths } from '@norbital-ai/store/label';
 
-export type Finding = { code: string; path: string; message: string; line?: number };
+export const Finding = Schema.Struct({
+	code: Schema.String,
+	path: Schema.String,
+	line: Schema.optionalKey(Schema.Number),
+	message: Schema.String
+});
+export type Finding = typeof Finding.Type;
 const isList = <T>(v: T | readonly T[]): v is readonly T[] => Array.isArray(v);
 const list = <T>(v: T | readonly T[] | undefined): readonly T[] =>
 	v === undefined ? [] : isList<T>(v) ? v : [v];

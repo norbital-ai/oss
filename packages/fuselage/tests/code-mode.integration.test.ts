@@ -42,6 +42,7 @@ import { transcriptRow } from '../src/engine/agent/transcript-row.ts';
 import { stepView } from '../src/shell/agent/steps.ts';
 import { respond_system_1, TestWorkspace } from '../../fuselage-cli/src/test/effect.ts';
 import { fixedTools } from '../src/engine/agent/tools/definitions.ts';
+import { typing_port } from '@norbital-ai/host-api/node';
 import { scriptWorkspace } from './support/script-checker.ts';
 import { checker, everything, lintScript, scopeFor } from './support/script-lint.ts';
 
@@ -56,10 +57,10 @@ const inputOf = async (
 	if (input === undefined) return undefined;
 	const spec = await scopeFor(m, { files: true }, tenant),
 		service = await Effect.runPromise(checker);
-	const { answer } = await Effect.runPromise(
-		service.describe(scriptWorkspace(tenant), { preamble: spec.scopeDts, expressions: [input.type] })
-	);
-	const shown = answer[0];
+	const [shown] = await typing_port(service, scriptWorkspace(tenant)).describe_types({
+		preamble: spec.scopeDts,
+		expressions: [input.type]
+	});
 	if (shown?.ok !== true) throw new Error(`${path}: ${shown?.error}`);
 	return shown.type;
 };

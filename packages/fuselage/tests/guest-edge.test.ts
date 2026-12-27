@@ -9,13 +9,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest';
+import * as NodeServices from '@effect/platform-node/NodeServices';
 import { Effect, Schema } from 'effect';
 import { eachMapping, TraceMap } from '@jridgewell/trace-mapping';
 import { Guest, type Bridge, type CrossCall } from '../src/engine/services.ts';
 import { GuestIsolates } from '../src/engine/ports.ts';
 import { guests } from './support/guests.ts';
 import { guest_layer } from './support/guest-fixture.ts';
-import { check } from '../../fuselage-cli/src/test/effect.ts';
+import { compile } from '../../fuselage-cli/src/compiler/check/index.ts';
 import { attached, attached_verdict } from '../src/decl/body.ts';
 import { Verdict } from '../src/decl/access/policy.ts';
 import { Refusal } from '../src/decl/errors/refusal.ts';
@@ -108,7 +109,7 @@ export default model('${name}', { description: 'A ${name}', record_label: 'recor
 });
 
 const roots: string[] = [];
-/** A workspace of `files` under a fresh directory, through `fuselage check`: its guest program (declaration errors aside). */
+/** The guest program of a workspace of `files` in a fresh directory, which need not keep the authoring rules. */
 function built(files: Readonly<Record<string, string>>) {
 	return Effect.gen(function* () {
 		const root = mkdtempSync(join(tmpdir(), 'norbital-edge-'));
@@ -120,7 +121,7 @@ function built(files: Readonly<Record<string, string>>) {
 			mkdirSync(dirname(join(root, path)), { recursive: true });
 			writeFileSync(join(root, path), source);
 		}
-		const { guest, errors } = yield* check(root);
+		const { guest, errors } = yield* compile(root).pipe(Effect.provide(NodeServices.layer));
 		if (guest === undefined)
 			throw new Error(
 				`no guest program:\n${errors.map((e) => `${e.code} ${e.message}`).join('\n')}`

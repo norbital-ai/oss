@@ -24,7 +24,7 @@ import ts from 'typescript';
  * A package with no entry gets the strict rule. That is deliberate: a new publishable package
  * should have to state its exceptions rather than inherit someone else's.
  *
- * `ui` has real ones. `svelte2tsx` writes `__sveltets_Render<any>` into every
+ * `ui` has real ones. `svelte-package` writes `__sveltets_Render<any>` into every
  * component's `$$bindings` type, which no amount of source discipline removes, and two hand-written
  * modules use `any[]` as the top of the array lattice while walking arbitrary form paths. Fuselage's type file for
  * scripts holds copies of Effect's own declarations, which have some.

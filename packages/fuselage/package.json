@@ -55,7 +55,7 @@
 		"build": "node scripts/agent-skills.ts && node scripts/system-names.ts && node scripts/tool-signatures.ts && node ../../scripts/build-package.ts svelte-package -i src -o {} --tsconfig tsconfig.json --then node scripts/docs.ts --then node scripts/script-types.ts",
 		"bench:resources": "node --expose-gc bench/run.ts --budget=bench/budget.json",
 		"bench:permissions": "node bench/run.ts permissions",
-		"lint": "node scripts/agent-skills.ts && node scripts/system-names.ts && node scripts/tool-signatures.ts && svelte-check --tsconfig ./tsconfig.json && tsgo -p tests/tsconfig.json --noEmit",
+		"lint": "node scripts/agent-skills.ts && node scripts/system-names.ts && node scripts/tool-signatures.ts && svelte-check-native --tsconfig tsconfig.json src && tsrs -p tests/tsconfig.json --noEmit",
 		"types:compat": "node scripts/agent-skills.ts && node scripts/system-names.ts && node scripts/tool-signatures.ts && tsc -p tests/tsconfig.json --noEmit",
 		"prepack": "bun run turbo run build --filter=@norbital-ai/fuselage"
 	},
@@ -90,7 +90,6 @@
 		"pg": "^8.23.1",
 		"rolldown": "1.3.4",
 		"svelte": "catalog:",
-		"svelte-check": "^4.7.8",
 		"typescript": "catalog:",
 		"vite": "catalog:"
 	},

@@ -5,7 +5,7 @@ import { Refusal } from '../../src/decl/errors/refusal.ts';
 import { attached, attached_verdict, type GeneratorBody } from '../../src/decl/body.ts';
 import { Verdict, type VerdictData } from '../../src/decl/access/policy.ts';
 import { automation, model } from '../../src/index.ts';
-import type { Actor, AutomationCtx, EffectCtx, Id, WriteCtx } from '../../src/index.ts';
+import type { Actor, AutomationCtx, EffectCtx, Id, PolicyCtx, WriteCtx } from '../../src/index.ts';
 import type { FacilityFailure, Unavailable } from '@norbital-ai/host-api';
 import type { ActConflict, ActRefused, ReadFailed } from '../../src/decl/errors.ts';
 import type { ActUnknown } from '../../src/decl/errors/act.ts';
@@ -74,6 +74,14 @@ model('orders', {
 	}
 });
 is<Eq<Effect.Error<ReturnType<WriteCtx<'orders'>['refuse']>>, Refusal>>();
+// the policies a writer holds are the workspace's own: a name nobody declares never compares true
+declare const writer: WriteCtx<'orders'>, judge: PolicyCtx<'orders', 'update'>;
+writer.policies.includes('sales_rep');
+judge.policies.some((held) => held === 'sales_rep');
+// @ts-expect-error E15 a policy the workspace does not declare, in a write callback
+writer.policies.includes('sales_reps');
+// @ts-expect-error E16 the same in a verdict
+judge.policies.some((held) => held === 'sales_reps');
 model('orders', {
 	...m.orders.spec,
 	create: {

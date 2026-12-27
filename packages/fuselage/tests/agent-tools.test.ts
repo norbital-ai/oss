@@ -122,7 +122,7 @@ import { actor_ref } from '../src/engine/access/actor.ts';
 
 const checker = scriptChecker();
 const typingPortFor = (m: EngineManifest, tenant = 'agent-tools') =>
-	Effect.map(checker, (service) => typing_port(service, () => scriptWorkspace(tenant)));
+	Effect.map(checker, (service) => typing_port(service, scriptWorkspace(tenant)));
 
 const required = <A>(value: A | null | undefined): A => {
 	if (value === null || value === undefined) throw new Error('Missing fixture value');
@@ -500,11 +500,10 @@ const takenBy = (m: EngineManifest, a: Authority, act: string, tenant = 'agent-t
 	Effect.gen(function* () {
 		const expr = `import('@norbital-ai/fuselage').WriteInput<"${act}">`;
 		const preamble = buildCodeModeScopeDts({ manifest: m, authority: a, scope: scopeOf(m, a) }, { files: true });
-		const { answer } = yield* (yield* checker).describe(scriptWorkspace(tenant), {
-			preamble,
-			expressions: [expr]
-		});
-		const first = answer[0];
+		const typing = typing_port(yield* checker, scriptWorkspace(tenant));
+		const [first] = yield* Effect.promise(() =>
+			typing.describe_types({ preamble, expressions: [expr] })
+		);
 		if (first?.ok !== true) throw new Error(`${expr}: ${first?.error ?? 'no answer'}`);
 		return first.type;
 	});

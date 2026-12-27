@@ -12,11 +12,17 @@ import { clientDevServer } from '../compiler/artifact/client.ts';
 import { fileURLToPath } from 'node:url';
 import {
 	artifact_port,
+	builtIn,
+	builtNames,
+	folderScripts,
+	folderSources,
+	installed,
+	lang_tool,
 	load_host,
-	makeScriptChecker,
 	node_guests,
-	script_workspace,
-	typing_port
+	typesClient,
+	typing_port,
+	workspaceFiles
 } from '@norbital-ai/host-api/node';
 import { DOCS_DIR } from '@norbital-ai/fuselage/docs';
 import {
@@ -117,9 +123,14 @@ export const dev = Effect.fn('fuselage.dev')(function* (
 	const public_url = `http://127.0.0.1:${options.port}`;
 	const native = node_ports();
 	const guests = node_guests();
-	// read for each check: a build renews the generated types in place
-	const typing = typing_port(yield* makeScriptChecker(), () =>
-		script_workspace(SCOPE, root, path.join(root, 'node_modules'))
+	// both are read as they are asked for: an edit changes the source, and a build the names it is typed with
+	const types = yield* typesClient(),
+		packages = installed(path.join(root, 'node_modules')),
+		sources = folderSources();
+	const typing = typing_port(types, folderScripts(SCOPE, builtIn(root), packages));
+	const source = builtNames(builtIn(root)).pipe(
+		Effect.flatMap((names) => workspaceFiles(root, names)),
+		Effect.flatMap((files) => Effect.map(packages, (set) => sources(SCOPE, files, set)))
 	);
 	const watching = {
 		log: options.log,
@@ -149,7 +160,15 @@ export const dev = Effect.fn('fuselage.dev')(function* (
 				release,
 				public_url,
 				facilities,
-				serving,
+				serving: {
+					...serving,
+					host_tools: async (authority, subject) => [
+						lang_tool(types, source, authority),
+						...(typeof serving.host_tools === 'function'
+							? await serving.host_tools(authority, subject)
+							: (serving.host_tools ?? []))
+					]
+				},
 				// the untethered loop runs guest code as fuselage-server does: `node:vm` contexts in this process
 				guests,
 				native,

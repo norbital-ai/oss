@@ -1,0 +1,325 @@
+/// <reference types="node" />
+// The packages types are read from. Workspaces have hundreds each, nearly all the same, so what a compiler can read of
+// one is kept once, in a folder named by a hash of it, and an installed `node_modules` becomes a list of such folders.
+// Two packages are one folder when everything a compiler could read in them is the same and every package they name leads
+// to the same folder: a folder holds links to those it names and to no other, so nothing it shows depends on who asks.
+import { constants, existsSync, readFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { copyFile, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { dirname, join, posix, relative } from 'node:path';
+import { Effect, Predicate, Schema } from 'effect';
+import { parseSync } from 'rolldown/utils';
+import { typingFailed } from './process.ts';
+
+/** An installed `node_modules`, filed: the folder of each package it holds, and all folders those lead to. */
+export const PackageSet = Schema.Struct({
+	/** Package name → folder. */
+	names: Schema.Record(Schema.String, Schema.String),
+	folders: Schema.Array(Schema.String)
+});
+export type PackageSet = typeof PackageSet.Type;
+
+/** What a compiler reads whole. */
+const READ = /\.(?:[mc]?ts|tsx|json|svelte)$/;
+/** What it only looks for by name. */
+const NAMED = /\.(?:[mc]?js|jsx)$/;
+/** The fields of a `package.json` that resolution reads: a new version with the same declarations is the same package. */
+const RESOLVED = ['name', 'type', 'main', 'types', 'typings', 'typesVersions', 'exports', 'imports'];
+/** Svelte's own `declare module '*.svelte'`, which would stand in for every component; its lines stay, as blank ones. */
+const ANY_COMPONENT = /declare module '\*\.svelte' \{[\s\S]*?\n\}/;
+/** What source names: a module, a type package or a file. */
+const NAMED_IN = /\b(?:from|import|require|module|types\s*=|path\s*=)[\s(]*["'`]([^"'`\n]+)/g;
+const PACKAGE = /^(?:@[\w.~-]+\/)?[\w~-][\w.~-]*/;
+const AT_ONCE = 48;
+/** Which rule folders are made by: a new one makes new folders. */
+export const RULE = '2';
+
+type Found = {
+	readonly name: string;
+	readonly dir: string;
+	/** Path inside the package → the text to write, or `undefined`: the file as it is. */
+	readonly files: ReadonlyMap<string, string | undefined>;
+	readonly content: string;
+	/** Name → the package it leads to from here. */
+	readonly needs: Map<string, Found>;
+};
+
+/** Each package in a `node_modules` folder, by name. */
+export const packagesIn = async (modules: string): Promise<[string, string][]> => {
+	const found: [string, string][] = [];
+	for (const entry of await readdir(modules)) {
+		if (entry.startsWith('.')) continue;
+		const at = join(modules, entry);
+		if (entry.startsWith('@'))
+			for (const inner of await readdir(at)) found.push([`${entry}/${inner}`, join(at, inner)]);
+		else found.push([entry, at]);
+	}
+	return found;
+};
+
+const Manifest = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
+const manifest = (text: string) =>
+	Object.fromEntries(
+		Object.entries(Schema.decodeUnknownSync(Manifest)(text)).filter(([field]) =>
+			RESOLVED.includes(field)
+		)
+	);
+/** The file paths a manifest leads to. */
+const targets = (value: Schema.Json): string[] =>
+	typeof value === 'string'
+		? [value]
+		: value !== null && typeof value === 'object'
+			? Object.values(value).flatMap(targets)
+			: [];
+/** The folder at a package's root that a path inside it is under; `''`, the root itself. */
+const under = (path: string) => {
+	const [first = '', ...rest] = posix.normalize(path).split('/');
+	return rest.length === 0 ? '' : first;
+};
+/** Text and comments of a declaration file, which has no regular expressions to take for either. */
+const TOKEN =
+	/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[^])*`|\/\*[^]*?\*\/|\/\/[^\n]*/g;
+const withoutComments = (rel: string, text: string) => {
+	const kept = (comment: string) => (/^\/\/\/\s*<reference\s/.test(comment) ? comment : ' ');
+	if (/\.d\.[mc]?ts$/.test(rel))
+		return text.replace(TOKEN, (token) => (token.startsWith('/') ? kept(token) : token));
+	if (rel.endsWith('.svelte')) return text;
+	return parseSync(rel, text)
+		.comments.toReversed()
+		.reduce(
+			(said, { start, end }) =>
+				`${said.slice(0, start)}${kept(said.slice(start, end))}${said.slice(end)}`,
+			text
+		);
+};
+/** What a source file names beside `known`. Comments hold examples, looked at only where they could matter. */
+const namesIn = (rel: string, text: string, known: ReadonlySet<string>) => {
+	const found = (of: string) =>
+		new Set(
+			[...of.matchAll(NAMED_IN)].map(([, name = '']) => name).filter((name) => !known.has(name))
+		);
+	const all = found(text);
+	return all.size === 0 ? all : found(withoutComments(rel, text));
+};
+
+/** One package as a compiler reads it, its names not looked up yet. */
+const read = async (name: string, dir: string) => {
+	const files = new Map<string, string | undefined>(),
+		said = new Set<string>(),
+		hash = createHash('sha256').update(`${RULE}\0${name}`),
+		/** The folders at its root that resolution can reach, and those still to read. */
+		reached = new Set<string>(),
+		next: string[] = [''];
+	const list = async (at: string): Promise<string[]> => {
+		const inner: string[] = [];
+		for (const entry of await readdir(join(dir, at), { withFileTypes: true })) {
+			const rel = at === '' ? entry.name : `${at}/${entry.name}`;
+			// a link may point outside the package, and a compiler would follow it
+			if (entry.isFile()) inner.push(rel);
+			else if (!entry.isDirectory() || entry.name === 'node_modules') continue;
+			else if (at === '') folders.push(entry.name);
+			else inner.push(...(await list(rel)));
+		}
+		return inner;
+	};
+	const folders: string[] = [];
+	const keep = async (rel: string, all: ReadonlySet<string>) => {
+		// a component with declarations beside it is read by those
+		if (rel.endsWith('.svelte') && all.has(`${rel}.d.ts`)) return;
+		if (NAMED.test(rel)) files.set(rel, '');
+		else if (READ.test(rel)) {
+			const text = await readFile(join(dir, rel), 'utf8');
+			let kept = text;
+			if (/(?:^|\/)package\.json$/.test(rel)) {
+				const fields = manifest(text);
+				kept = JSON.stringify(fields);
+				if (rel === 'package.json')
+					// without `exports` any file can be asked for
+					next.push(...(fields['exports'] === undefined ? folders : targets(fields).map(under)));
+			} else if (name === 'svelte' && rel.startsWith('types/')) kept = text.replace(ANY_COMPONENT, (said) => said.replace(/[^\n]/g, ''));
+			files.set(rel, kept === text ? undefined : kept);
+			hash.update(`\0${kept}`);
+			if (!rel.endsWith('.json'))
+				for (const other of namesIn(rel, kept, said)) {
+					if (other.startsWith('.')) next.push(under(posix.join(posix.dirname(rel), other)));
+					else said.add(other);
+				}
+		} else return;
+		hash.update(`\0${rel}\0`);
+	};
+	for (let at = next.pop(); at !== undefined; at = next.pop()) {
+		if (reached.has(at) || (at !== '' && !folders.includes(at) && !at.includes('*'))) continue;
+		reached.add(at);
+		if (at.includes('*')) next.push(...folders);
+		else {
+			const all = new Set(await list(at));
+			for (const rel of [...all].sort()) await keep(rel, all);
+		}
+	}
+	const named = new Set([...said].map((other) => PACKAGE.exec(other)?.[0] ?? ''));
+	return { name, dir, files, named, content: hash.digest('hex') };
+};
+
+/** Every package under `modules`, those nested in others too, each knowing what the names in it lead to. */
+const walked = async (modules: string) => {
+	/** `node_modules` folder → its packages. */
+	const at = new Map<string, Map<string, Found>>();
+	const pending: { readonly found: Found; readonly named: ReadonlySet<string>; readonly above: readonly string[] }[] = [];
+	const enter = async (folder: string, above: readonly string[]): Promise<void> => {
+		const here = new Map<string, Found>(),
+			packages = await packagesIn(folder),
+			reach = [folder, ...above];
+		at.set(folder, here);
+		const one = async ([name, dir]: [string, string]) => {
+			if (!existsSync(join(dir, 'package.json'))) return;
+			const { named, ...found } = await read(name, dir),
+				nested = join(dir, 'node_modules'),
+				own = existsSync(nested),
+				made = { ...found, needs: new Map<string, Found>() };
+			here.set(name, made);
+			pending.push({ found: made, named, above: own ? [nested, ...reach] : reach });
+			if (own) await enter(nested, reach);
+		};
+		const line = packages.values();
+		await Promise.all(
+			Array.from({ length: AT_ONCE }, async () => {
+				for (const next of line) await one(next);
+			})
+		);
+	};
+	await enter(modules, []);
+	const lookup = (name: string, above: readonly string[]) => {
+		for (const folder of above) {
+			const found = at.get(folder)?.get(name);
+			if (found !== undefined) return found;
+		}
+		return undefined;
+	};
+	for (const { found, named, above } of pending)
+		for (const name of named)
+			// a package without types of its own is typed by `@types`
+			for (const each of [name, `@types/${name.replace(/^@([^/]+)\//, '$1__')}`]) {
+				const other = lookup(each, above);
+				if (other !== undefined && other !== found) found.needs.set(each, other);
+			}
+	return { top: at.get(modules) ?? new Map<string, Found>(), all: pending.map(({ found }) => found) };
+};
+
+/**
+ * Each package's folder name. Packages that name each other in a circle are named together: by all their contents, and by
+ * the folders of what the circle names outside itself.
+ */
+const named = (all: readonly Found[]) => {
+	const folders = new Map<Found, string>(),
+		order = new Map<Found, number>(),
+		low = new Map<Found, number>(),
+		stack: Found[] = [];
+	const key = ({ name, content }: Found) => `${name}\0${content}`;
+	const visit = (found: Found): void => {
+		const index = order.size;
+		order.set(found, index);
+		low.set(found, index);
+		stack.push(found);
+		for (const other of found.needs.values()) {
+			if (!order.has(other)) visit(other);
+			// one that already has its folder is outside this circle
+			if (!folders.has(other))
+				low.set(found, Math.min(low.get(found) ?? index, low.get(other) ?? index));
+		}
+		if (low.get(found) !== index) return;
+		const circle = stack.splice(stack.indexOf(found));
+		const said = circle
+			.map((one) =>
+				[
+					key(one),
+					...[...one.needs]
+						.map(([name, other]) => `${name}=${folders.get(other) ?? key(other)}`)
+						.sort()
+				].join('\0')
+			)
+			.sort()
+			.join('\n');
+		for (const one of circle)
+			folders.set(
+				one,
+				createHash('sha256').update(`${key(one)}\n${said}`).digest('hex').slice(0, 32)
+			);
+	};
+	for (const found of all) if (!order.has(found)) visit(found);
+	return folders;
+};
+
+/** Files whole or not at all: another process may be making the same one. */
+const appears = async (path: string, make: (at: string) => Promise<unknown>) => {
+	if (existsSync(path)) return;
+	const next = `${path}.${randomUUID()}`;
+	try {
+		await make(next);
+		await rename(next, path);
+	} catch (cause) {
+		await rm(next, { recursive: true, force: true });
+		if (!existsSync(path)) throw cause;
+	}
+};
+const fill = (found: Found, folders: ReadonlyMap<Found, string>) => async (folder: string) => {
+	const own = join(folder, 'node_modules', found.name);
+	for (const [rel, text] of found.files) {
+		const to = join(own, rel);
+		await mkdir(dirname(to), { recursive: true });
+		if (text === undefined)
+			await copyFile(join(found.dir, rel), to, constants.COPYFILE_FICLONE);
+		else await writeFile(to, text);
+	}
+	for (const [name, other] of found.needs) {
+		const link = join(folder, 'node_modules', name),
+			target = join(dirname(folder), folders.get(other) ?? '', 'node_modules', name);
+		await mkdir(dirname(link), { recursive: true });
+		await symlink(relative(dirname(link), target), link);
+	}
+};
+
+/** Files the packages installed in `modules` into `store`, those it lacks only. */
+export const filePackages = (modules: string, store: string) =>
+	Effect.tryPromise({
+		try: async (): Promise<PackageSet> => {
+			const { top, all } = await walked(modules),
+				folders = named(all),
+				reached = new Set<Found>();
+			const reach = (found: Found): void => {
+				if (reached.has(found)) return;
+				reached.add(found);
+				for (const other of found.needs.values()) reach(other);
+			};
+			for (const found of top.values()) reach(found);
+			await mkdir(store, { recursive: true });
+			const line = reached.values();
+			await Promise.all(
+				Array.from({ length: AT_ONCE }, async () => {
+					for (const found of line)
+						await appears(join(store, folders.get(found) ?? ''), fill(found, folders));
+				})
+			);
+			return {
+				names: Object.fromEntries(
+					[...top].map(([name, found]) => [name, folders.get(found) ?? '']).sort()
+				),
+				folders: [...new Set([...reached].map((found) => folders.get(found) ?? ''))].sort()
+			};
+		},
+		catch: typingFailed
+	});
+
+/** The modules a package exports, when `message` is of an import that names none of them. */
+export const modulesOf = (store: string, names: PackageSet['names'], message: string): readonly string[] => {
+	const name = /Cannot find module '((?:@[^/']+\/)?[^/']+)/.exec(message)?.[1] ?? '',
+		folder = names[name];
+	if (folder === undefined) return [];
+	const { exports = null } = Schema.decodeUnknownSync(Manifest)(
+		readFileSync(join(store, folder, 'node_modules', name, 'package.json'), 'utf8')
+	);
+	return Predicate.isObject(exports)
+		? Object.keys(exports)
+				.filter((key) => key.startsWith('.') && !key.includes('*') && !key.endsWith('.css'))
+				.map((key) => `${name}${key.slice(1)}`)
+		: [];
+};

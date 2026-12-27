@@ -23,7 +23,7 @@
 	},
 	"scripts": {
 		"start": "node src/server.ts",
-		"lint": "tsc -p .",
+		"lint": "tsrs -p .",
 		"test:parsers": "CONVERT_TEST_PARSERS=1 bun run test",
 		"test": "node --import=../../packages/fuselage-cli/test-offline.mjs ./node_modules/vitest/vitest.mjs run"
 	}

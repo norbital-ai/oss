@@ -8,7 +8,6 @@ import {
 	type GuestIsolatesPort,
 	HostApiFailure,
 	is_off,
-	type Off,
 	off,
 	type Release,
 	scope_deadlines,
@@ -50,8 +49,8 @@ export type ServeOptions = {
 	readonly workspace: { readonly name: string; readonly handle: string };
 	/** Runs guest work under the host's compute envelope: link ingress, deadline wakes and cron fires. */
 	readonly admit: <A, E>(work: Effect.Effect<A, E>) => Effect.Effect<A, E | FuselageError>;
-	/** Unified TypeScript 7 typing port for Code Mode linting and pre-code type queries. */
-	readonly typing?: TypingPort | Off;
+	/** What checks the scripts of its Norbius: a release is not served without it. */
+	readonly typing: TypingPort;
 	readonly log: (line: string) => void;
 };
 export type Generation = { readonly workspace: ActiveWorkspace; readonly links: WorkspaceLinks };
@@ -131,7 +130,7 @@ export const serve_release = Effect.fn('fuselage.serve_release')(function* (opti
 					},
 					images: options.native.images,
 					bundler,
-					typing: options.typing ?? off,
+					typing: options.typing,
 					convert: serving.convert ?? off,
 					render: serving.render ?? off,
 					geocoder: serving.geocoder ?? off,

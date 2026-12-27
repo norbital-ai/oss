@@ -37,7 +37,7 @@ const readonlyCatalog = {
 } satisfies NonNullable<KindsHost['catalog']>;
 const longRow = { ...ROW, ...Object.fromEntries(extraFields.map((name) => [name, `Value of ${name}`])) };
 type Act = { callable: string; input: Json };
-// the harness's props, but `fuselage` (tsgo reads no `<script module>` exports)
+// the harness's props, but `fuselage` (this check reads no `<script module>` exports)
 type Options = {
 	rows?: Record<string, Json[]>;
 	catalog?: NonNullable<KindsHost['catalog']>;

@@ -35,7 +35,7 @@
 	"scripts": {
 		"build": "node ../../scripts/build-package.ts sh -c \"tsc -p tsconfig.json --outDir {} && vite build --config runtime/vite.config.ts --outDir {}/runtime\"",
 		"prepack": "bun run turbo run build --filter=@norbital-ai/app-shell",
-		"lint": "tsc -p tsconfig.json --noEmit && tsc -p runtime/tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit"
+		"lint": "tsrs -p tsconfig.json --noEmit && tsrs -p runtime/tsconfig.json --noEmit && tsrs -p tests/tsconfig.json --noEmit"
 	},
 	"dependencies": {
 		"@effect/platform-node": "catalog:",

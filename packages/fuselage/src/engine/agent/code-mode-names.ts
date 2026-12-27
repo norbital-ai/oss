@@ -1,6 +1,6 @@
-// The names index a person's scripts are checked under: the workspace's own (`fuselage sync` writes it as
-// `.norbital/names.ts`), said again for what this actor may read, write and start. The SDK's types read nothing else, so
-// `ctx` is the pages' own client, and only what it may name differs by who asks.
+// The names index a person's scripts are checked under: the workspace's own, which its release carries, said again for
+// what this actor may read, write and start. The SDK's types read nothing else, so `ctx` is the pages' own client, and
+// only what it may name differs by who asks.
 import { query_fields, query_of } from '@norbital-ai/store';
 import type { Json } from '../../decl/values.ts';
 import { SYSTEM } from '../../system/index.ts';

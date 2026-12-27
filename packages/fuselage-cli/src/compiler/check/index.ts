@@ -1,14 +1,12 @@
 /// <reference types="node" />
 // `fuselage check`: discover → bundle → evaluate → manifest → names → seed decode → schema → build checks, every
-// error of every stage in one run (a stage whose input failed is skipped, the others still run). Its first stages are
-// `fuselage sync`: the names index is printed from the evaluated declarations, and an evaluation that fails keeps the last
-// good one. Workspace diagnostics use the TypeScript language service; deeper audits run on request. Declarations are
-// evaluated on a worker thread stripped to a guest's globals, with a frozen clock and seeded `Math.random`, twice,
+// error of every stage in one run (a stage whose input failed is skipped, the others still run). The names index, which
+// no folder holds, is printed from the evaluated declarations. Declarations are evaluated on a worker thread stripped to a guest's globals, with a frozen clock and seeded `Math.random`, twice,
 // and both manifest hashes must match; the guest program obeys the guest walls.
 import { sha256_hex } from '@norbital-ai/store';
 import { builtinModules } from 'node:module';
 import { readFile } from 'node:fs/promises';
-import { dirname, extname, join, relative, sep } from 'node:path';
+import { dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Deferred, Effect, Exit, FileSystem, Option, Result, Schedule, Schema } from 'effect';
 import { Worker } from 'node:worker_threads';
@@ -28,9 +26,11 @@ import type { EvaluateInput } from './evaluate-worker.ts';
 import { discover, type Discovered } from '../discover.ts';
 import { FUSELAGE, EXT } from '../fuselage.ts';
 import { load, manifestErrors } from '../load.ts';
-import { namesIndex, writeNames, writeTypeSetup } from '../names.ts';
+import { namesIndex, writeTypeSetup } from '../names.ts';
 import { seedPack } from '../seed.ts';
 import { migrationFileRules, prepare_migrations, type MigrationMode } from '../migrations.ts';
+import { FRESH, type Kept } from './kept.ts';
+import { Finding } from './rules.ts';
 import { sourceRules } from './source.ts';
 import { workspaceEntry } from '../artifact/client-boundary.ts';
 
@@ -42,7 +42,10 @@ export type CheckResult = {
 	errors: CheckDiagnostic[];
 	/** What the author may want to know and need not fix; never fails a check or a build. */
 	advice: CheckDiagnostic[];
+	/** The text of the names index: what the workspace's own source is typed with. */
+	names?: string;
 	manifest?: EngineManifest;
+	/** What a host runs, of a `compile` without errors. */
 	guest?: GuestProgram;
 	/** The model transforms, per verb: `'<model>.create'`, `'<model>.update'`, `'<model>.delete'`. */
 	transforms: string[];
@@ -80,29 +83,23 @@ const Evaluated = Schema.Struct({
 });
 
 /**
- * `fuselage sync`'s stages, the front of every check: discover → bundle → evaluate → manifest → names. The type setup is
- * written first (the workspace tsconfig extends it); the names index is printed from the evaluated declarations, and an
- * evaluation or a model literal that fails keeps the last good index, so no body loses its types to a broken save.
+ * The front of every check: discover → bundle → evaluate → manifest → names. The type setup is written first (the
+ * workspace tsconfig extends it).
  */
 const front = Effect.fn('fuselage.front')(function* (
 	root: string,
 	stage: (s: Stage) => void,
 	errors: CheckDiagnostic[],
-	fuselage: string | undefined,
-	timing = true
+	timing: boolean,
+	kept: Kept
 ) {
 	stage('discover');
 	const { files, errors: layout } = yield* discover(root);
 	errors.push(...layout);
 	yield* writeTypeSetup(root);
 
-	stage('bundle');
 	const code = files.filter((f) => f.path.endsWith('.ts'));
-	const guest = yield* bundle(root, code, errors);
-	if (guest === undefined) return undefined;
-
-	stage('evaluate');
-	const evaluated = yield* evaluateTwice(guest, errors, timing);
+	const evaluated = yield* declarations(root, code, stage, errors, timing, kept);
 	if (evaluated === undefined) return undefined;
 
 	stage('manifest');
@@ -119,43 +116,110 @@ const front = Effect.fn('fuselage.front')(function* (
 
 	stage('names');
 	const names = Result.try({
-		try: () => namesIndex(files, manifest, fuselage),
+		try: () => namesIndex(files, manifest),
 		catch: (cause) => (cause instanceof Error ? cause.message : String(cause))
 	});
-	if (Result.isSuccess(names)) yield* writeNames(root, names.success);
-	else
+	if (Result.isFailure(names))
 		errors.push({
 			code: 'names/failed',
 			path: 'src',
-			message: `the names index keeps its last good text: ${names.failure}`
+			message: `the names index could not be printed: ${names.failure}`
 		});
-	return { files, code, guest, manifest, bodies };
+	return {
+		files,
+		code,
+		manifest,
+		bodies,
+		...(Result.isSuccess(names) ? { names: names.success } : {})
+	};
 });
 
-/** `fuselage sync`: evaluates the declarations at `root` and writes `.norbital/names.ts`; `fuselage` is the module it augments. */
-export const sync = Effect.fn('fuselage.sync')(function* (
-	dir: string,
-	options: { fuselage?: string } = {}
+/** Files of `root` and what each holds. */
+const digests = Effect.fnUntraced(function* (root: string, paths: readonly string[]) {
+	const fs = yield* FileSystem.FileSystem;
+	return yield* Effect.forEach(
+		paths,
+		(path) =>
+			Effect.map(fs.readFile(join(root, path)), (bytes) => [path, sha256_hex(bytes)] as const),
+		{ concurrency: 16 }
+	);
+});
+/** The declarations as they were evaluated, and each file of the workspace that took. */
+const Declared = Schema.Struct({
+	json: Schema.String,
+	read: Schema.Array(Schema.Tuple([Schema.String, Schema.String]))
+});
+/** The code roles' declarations as JSON: the last check's while no module they are made of has changed. */
+const declarations = Effect.fn('fuselage.declarations')(function* (
+	root: string,
+	code: readonly Discovered[],
+	stage: (s: Stage) => void,
+	errors: CheckDiagnostic[],
+	timing: boolean,
+	kept: Kept
 ) {
 	const fs = yield* FileSystem.FileSystem;
-	const root = yield* fs.realPath(dir);
-	const stages: Stage[] = [],
-		errors: CheckDiagnostic[] = [];
-	yield* front(root, (s) => stages.push(s), errors, options.fuselage);
-	return { stages, errors };
+	// (a new module may be what an import now finds)
+	const names = (yield* fs.readDirectory(join(root, 'src'), { recursive: true }))
+		.filter((name) => !name.endsWith('.svelte'))
+		.toSorted();
+	const last = kept.held(Declared, ['declared', ...names]);
+	if (last !== undefined) {
+		const now = yield* Effect.option(digests(root, last.read.map(([path]) => path)));
+		if (Option.isSome(now) && now.value.every(([, digest], i) => digest === last.read[i]?.[1]))
+			return last.json;
+	}
+	stage('bundle');
+	const known = errors.length;
+	const guest = yield* bundle(root, code, errors);
+	if (guest === undefined) return undefined;
+
+	stage('evaluate');
+	const before = kept.held(Schema.Boolean, ['evaluated']) ?? false;
+	const json = yield* evaluated(guest.program, errors, { timing, twice: !before });
+	if (json !== undefined && errors.length === known) {
+		kept.hold(['evaluated'], true);
+		kept.hold(['declared', ...names], { json, read: yield* digests(root, guest.read) });
+	}
+	return json;
 });
 
 type CompilerOptions = {
-	fuselage?: string;
 	migrations?: MigrationMode;
 	/** The evaluation CPU budget is a gate for `fuselage check` and CI; a test run on a busy machine measures load, not the workspace. */
 	timing?: boolean;
+	/** What the checks before this one worked out; without it everything is worked out. */
+	kept?: Kept;
 };
+/** The two halves of the work: a test run asks for both. */
+type Parts = { readonly diagnostics: boolean; readonly guest: boolean };
+/** What is wrong with the tables `m` makes, and with the migrations that lead to them. */
+const schema = Effect.fn('fuselage.schema')(function* (
+	root: string,
+	m: EngineManifest,
+	migrations: MigrationMode = { kind: 'verify' }
+) {
+	const planned = yield* Effect.result(plan(null, m));
+	if (Result.isFailure(planned)) {
+		const { code, message } = planned.failure;
+		return [{ code: `schema/${code}`, path: 'src/data', message }];
+	}
+	const prepared = yield* Effect.result(prepare_migrations(root, m, migrations));
+	if (Result.isSuccess(prepared)) return [];
+	const error = prepared.failure;
+	return [
+		{
+			code: 'schema/migrations',
+			path: 'migrations',
+			message: error instanceof Error ? error.message : String(error)
+		}
+	];
+});
 /** Shared declaration compilation; the diagnostic pass belongs to `fuselage check`. */
 const workspace = Effect.fn('fuselage.workspace')(function* (
 	dir: string,
 	options: CompilerOptions,
-	diagnostics: boolean
+	parts: Parts
 ) {
 	const fs = yield* FileSystem.FileSystem;
 	const root = yield* fs.realPath(dir); // importers arrive resolved; relative paths need the same spelling
@@ -172,10 +236,11 @@ const workspace = Effect.fn('fuselage.workspace')(function* (
 	};
 	const out: CheckResult = { stages, errors, advice: [], transforms: [] };
 
-	const evaluated = yield* front(root, stage, errors, options.fuselage, options.timing ?? true);
-	if (evaluated === undefined) return out;
-	const { files, code, guest, manifest, bodies } = evaluated;
-	out.guest = guest;
+	const kept = options.kept ?? FRESH;
+	const declared = yield* front(root, stage, errors, options.timing ?? true, kept);
+	if (declared === undefined) return out;
+	const { files, code, manifest, bodies, names } = declared;
+	if (names !== undefined) out.names = names;
 	const projection = Result.try(() => project_manifest(manifest));
 	if (Result.isFailure(projection)) {
 		errors.push({ code: 'manifest/invalid', path: 'src', message: String(projection.failure) });
@@ -193,7 +258,8 @@ const workspace = Effect.fn('fuselage.workspace')(function* (
 	const m = decoded.success;
 	out.manifest = m;
 	out.transforms = [...bodies.transforms];
-	if (diagnostics) {
+	const over = kept.over(JSON.stringify(projection.success));
+	if (parts.diagnostics) {
 		stage('seed');
 		const { publicSeed } = yield* Effect.tryPromise({
 			try: () => import('../artifact/seed.ts'),
@@ -223,25 +289,18 @@ const workspace = Effect.fn('fuselage.workspace')(function* (
 	}
 
 	stage('schema');
-	const planned = yield* Effect.result(plan(null, m));
-	if (Result.isFailure(planned)) {
-		const e = planned.failure;
-		errors.push({ code: `schema/${e.code}`, path: 'src/data', message: e.message });
-	} else {
-		const migrations = yield* Effect.result(
-			prepare_migrations(root, m, options.migrations ?? { kind: 'verify' })
-		);
-		if (Result.isFailure(migrations)) {
-			const error = migrations.failure;
-			errors.push({
-				code: 'schema/migrations',
-				path: 'migrations',
-				message: error instanceof Error ? error.message : String(error)
-			});
-		}
-	}
+	const migrations = join(root, 'migrations');
+	const history = [
+		'schema',
+		...((yield* fs.exists(migrations))
+			? (yield* digests(migrations, (yield* fs.readDirectory(migrations)).toSorted())).flat()
+			: [])
+	];
+	const proved = over.held(Schema.Array(Finding), history) ?? (yield* schema(root, m, options.migrations));
+	over.hold(history, proved);
+	errors.push(...proved);
 
-	if (diagnostics) {
+	if (parts.diagnostics) {
 		stage('rules');
 		const { checkRules, checkAdvice } = yield* Effect.tryPromise({
 			try: () => import('./rules.ts'),
@@ -262,17 +321,17 @@ const workspace = Effect.fn('fuselage.workspace')(function* (
 					`src/${entry.split(sep).join('/')}`,
 					yield* fs.readFileString(join(src, entry))
 				);
-		errors.push(...sourceRules(m, sources, files));
+		errors.push(...sourceRules(m, sources, files, over));
 		const { messageRules } = yield* Effect.tryPromise({
 			try: () => import('./messages.ts'),
 			catch: (cause) => new EvalError({ cause })
 		});
-		errors.push(...messageRules(files, sources, m));
+		errors.push(...messageRules(files, sources, m, over));
 		const { performanceRules } = yield* Effect.tryPromise({
 			try: () => import('./performance.ts'),
 			catch: (cause) => new EvalError({ cause })
 		});
-		errors.push(...performanceRules(m, sources));
+		errors.push(...performanceRules(m, sources, over));
 		const migrationsDir = join(root, 'migrations');
 		if (yield* fs.exists(migrationsDir)) {
 			const sqlFiles = (yield* fs.readDirectory(migrationsDir))
@@ -284,18 +343,25 @@ const workspace = Effect.fn('fuselage.workspace')(function* (
 			errors.push(...migrationFileRules(committed));
 		}
 	}
-	if (errors.length === 0) {
+	if (parts.guest && errors.length === 0) {
 		const runtime = yield* bundle(root, code, errors, true, bodies.models);
-		if (runtime !== undefined) out.guest = runtime;
+		if (runtime !== undefined) out.guest = runtime.program;
 	}
 	return out;
 });
 
-/** Every authoring diagnostic, runtime bundle validation included. */
-export const check = (dir: string, options: CompilerOptions = {}) => workspace(dir, options, true);
+/** The names index of `dir` as its files stand; none while its declarations cannot be evaluated. */
+export const names = Effect.fn('fuselage.names')(function* (dir: string, kept: Kept) {
+	const fs = yield* FileSystem.FileSystem;
+	const declared = yield* front(yield* fs.realPath(dir), () => {}, [], false, kept);
+	return declared?.names;
+});
+/** Every authoring diagnostic; with `guest`, the program a host runs too, whose own faults a build otherwise finds. */
+export const check = (dir: string, { guest = false, ...options }: CompilerOptions & { readonly guest?: boolean } = {}) =>
+	workspace(dir, options, { diagnostics: true, guest });
 /** Compiles the artifact inputs and migrations without running the authoring diagnostics. */
 export const compile = (dir: string, options: CompilerOptions = {}) =>
-	workspace(dir, options, false);
+	workspace(dir, options, { diagnostics: false, guest: true });
 
 /**
  * A policy's guest part: each write grant's `verdict` (`policy.<p>.grants.<model>.<op>.verdict`), a ctx-bearing generator
@@ -447,7 +513,7 @@ const bundle = Effect.fn('fuselage.bundle')(function* (
 				],
 				build: {
 					write: false,
-					minify: 'oxc',
+					minify: runtime ? 'oxc' : false,
 					sourcemap: true,
 					rolldownOptions: {
 						input: ENTRY,
@@ -459,7 +525,8 @@ const bundle = Effect.fn('fuselage.bundle')(function* (
 							codeSplitting: false,
 							strictExecutionOrder: true,
 							// Compact bindings reduce isolate startup CPU; preserve names for runtime diagnostics and reflection.
-							minify: {
+							// (a check's bundle is evaluated and thrown away)
+							minify: runtime && {
 								compress: { keepNames: { function: true, class: true } },
 								mangle: { toplevel: true, keepNames: { function: true, class: true } },
 								codegen: { removeWhitespace: true, legalComments: 'inline' }
@@ -495,16 +562,24 @@ const bundle = Effect.fn('fuselage.bundle')(function* (
 		);
 	const source = chunk.code,
 		sourceMap = chunk.map?.toString();
-	if (Buffer.byteLength(source) > GUEST_BYTES)
+	if (runtime && Buffer.byteLength(source) > GUEST_BYTES)
 		errors.push({
 			code: 'guest/size',
 			path: 'guest.mjs',
 			message: `guest.mjs is over 8 MiB`
 		});
+	const read = chunk.moduleIds.flatMap((id) => {
+		const path = relative(root, id.replace(BYTES_ID, '').replace(/\?.*$/, ''));
+		return /^(\.\.|\0)|\0|(^|\/)node_modules\//.test(path.split(sep).join('/')) || isAbsolute(path) ? [] : [path];
+	});
 	return {
-		source,
-		...(sourceMap === undefined ? {} : { source_map: sourceMap }),
-		...(Object.keys(assets).length > 0 ? { assets } : {})
+		program: {
+			source,
+			...(sourceMap === undefined ? {} : { source_map: sourceMap }),
+			...(Object.keys(assets).length > 0 ? { assets } : {})
+		},
+		/** The workspace's own files in it. */
+		read: [...new Set(read)]
 	};
 });
 
@@ -605,21 +680,26 @@ const missing = (node: ImportDeclaration): string => {
 				.join(', ')};`;
 };
 
-const evaluateTwice = Effect.fn('fuselage.evaluateTwice')(function* (
+/** The declarations a check's bundle holds. A workspace whose declarations differ from run to run shows it when run twice. */
+const evaluated = Effect.fn('fuselage.evaluated')(function* (
 	program: GuestProgram,
 	errors: CheckDiagnostic[],
-	timing: boolean
+	{ timing, twice }: { readonly timing: boolean; readonly twice: boolean }
 ) {
+	const slow = (run: { readonly cpuMs: number; readonly referenceMs: number }) =>
+		timing && evaluationCpuMs(run.cpuMs, run.referenceMs) > EVAL_CPU_MS;
 	const runs = yield* Effect.try({
 		try: () => module_script(program.source, missing),
 		catch: (cause) =>
 			new EvalError({ cause: cause instanceof Error ? cause : new Error(String(cause)) })
 	}).pipe(
-		Effect.flatMap((script) =>
-			Effect.all([evaluate(script, program.assets), evaluate(script, program.assets)], {
-				concurrency: 1
-			})
-		),
+		Effect.flatMap((script) => {
+			const run = evaluate(script, program.assets);
+			// the cheaper of two runs counts: a busy machine only ever adds CPU time, never removes it
+			return Effect.flatMap(run, (first) =>
+				Effect.map(twice || slow(first) ? run : Effect.succeed(first), (second) => [first, second] as const)
+			);
+		}),
 		Effect.result
 	);
 	if (Result.isFailure(runs)) {
@@ -643,22 +723,13 @@ const evaluateTwice = Effect.fn('fuselage.evaluateTwice')(function* (
 		return undefined;
 	}
 	const [a, b] = runs.success;
-	if (a === undefined || b === undefined)
-		return yield* Effect.fail(
-			new EvalError({ cause: new Error('missing deterministic evaluation') })
-		);
 	if (sha256_hex(a.json) !== sha256_hex(b.json))
 		errors.push({
 			code: 'load/nondeterministic',
 			path: 'src',
 			message: 'two evaluations of the declarations gave different manifests'
 		});
-	// the cheaper of the two runs at reference speed: a busy machine only ever adds CPU time, never removes it
-	if (
-		timing &&
-		Math.min(evaluationCpuMs(a.cpuMs, a.referenceMs), evaluationCpuMs(b.cpuMs, b.referenceMs)) >
-			EVAL_CPU_MS
-	)
+	if (slow(a) && slow(b))
 		errors.push({
 			code: 'guest/eval-cpu',
 			path: 'guest.mjs',

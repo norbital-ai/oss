@@ -53,28 +53,22 @@ export {
 	type Resolve
 } from './node/net.ts';
 export { loopback_tcp_port, tcp_port } from './node/tcp.ts';
-export {
-	check_workspace,
-	DiagnosisState,
-	type LangDiagnostic,
-	type LangPosition
-} from './node/typing/workspace.ts';
 export { TypingError } from './node/typing/process.ts';
-export type { LangCompletion, LangHover, LangOutline } from './node/typing/view.ts';
+export type { PackageSet } from './node/typing/packages.ts';
+export { typesClient, type Source, type Types } from './node/typing/client.ts';
 export {
-	makeEditor,
-	type Editor,
-	type EditorOptions,
-	type LangType
-} from './node/typing/editor.ts';
-export {
-	makeScriptChecker,
-	type Metered,
-	type ScriptChecker,
-	type ScriptCheckerOptions,
-	type ScriptWorkspace
-} from './node/typing/checker.ts';
-export { script_workspace, typing_port } from './node/typing/port.ts';
+	builtIn,
+	builtNames,
+	changedFiles,
+	folderScripts,
+	folderSources,
+	installation,
+	installed,
+	workspaceFiles
+} from './node/typing/folder.ts';
+export { typing_port } from './node/typing/port.ts';
+export { diagnosticText, lang_tool } from './node/typing/lang-tool.ts';
+export { typeErrors, type Base, type ScriptWorkspace } from './node/typing/questions.ts';
 export {
 	host_api_v2,
 	host_api_v3,

@@ -1,7 +1,7 @@
 {
 	"name": "@norbital-ai/fuselage-cli",
 	"version": "0.0.133",
-	"description": "Fuselage's tooling: the compiler, the `fuselage` command (sync, check, build, test, dev, seed, platform, templates) and the test kit.",
+	"description": "Fuselage's tooling: the compiler, the `fuselage` command (check, build, test, dev, seed, platform, templates) and the test kit.",
 	"type": "module",
 	"sideEffects": false,
 	"license": "AGPL-3.0-only",
@@ -15,6 +15,22 @@
 	"bin": {
 		"fuselage": "./build/cli/main.js"
 	},
+	"typescript": {
+		"contentMapper": {
+			"exec": [
+				"node",
+				"./build/cli/editor.js"
+			],
+			"extensions": [
+				".fuselage",
+				".svelte"
+			],
+			"compilerOptions": [
+				"isolatedDeclarations"
+			],
+			"dynamicConfig": true
+		}
+	},
 	"files": [
 		"build",
 		"test-offline.mjs",
@@ -22,7 +38,7 @@
 	],
 	"scripts": {
 		"build": "node ../../scripts/build-package.ts tsc -p tsconfig.json --outDir {}",
-		"lint": "tsc -p tsconfig.json --noEmit && tsgo -p tests/tsconfig.json --noEmit",
+		"lint": "tsrs -p tsconfig.json --noEmit && tsrs -p tests/tsconfig.json --noEmit",
 		"prepack": "bun run turbo run build --filter=@norbital-ai/fuselage-cli"
 	},
 	"dependencies": {

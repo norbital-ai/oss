@@ -2,7 +2,6 @@
 // (`build/host-api.js`) driven only through HOST_API — verify, branch and migrate, links, activate — over the facilities
 // of its host file (`norbital.host.ts`). This process owns admission, the deadline and cron clocks, the static pages and
 // the HTTP listener around the `ActiveWorkspace` the release answers.
-import { existsSync } from 'node:fs';
 import { BlockList, isIP } from 'node:net';
 import { readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -52,7 +51,12 @@ import {
 } from '@norbital-ai/host-api';
 import {
 	artifact_port,
+	builtIn,
+	builtNames,
 	cron_clock,
+	folderScripts,
+	folderSources,
+	installed,
 	host_api_v2,
 	host_api_v3,
 	host_api_v4,
@@ -61,13 +65,14 @@ import {
 	host_api_version,
 	host_file_of,
 	images_port,
+	lang_tool,
 	load_host,
 	local_bundler,
-	makeScriptChecker,
 	node_guests,
 	public_fetch,
-	script_workspace,
-	typing_port
+	typesClient,
+	typing_port,
+	workspaceFiles
 } from '@norbital-ai/host-api/node';
 import { MCP_CLIENT_METADATA_PATH, mcp_client_document } from '@norbital-ai/providers';
 import { envelope } from './envelope.ts';
@@ -383,16 +388,21 @@ export const ServerLive = (options: ServeOptions) =>
 					)
 			});
 			const bundler = yield* local_bundler();
-			const built = join(options.artifact, 'workspace');
-			const scripts = script_workspace(
-				header.handle || SCOPE,
-				existsSync(join(built, '.norbital', 'names.ts')) ? built : options.workspace,
-				join(options.workspace, 'node_modules')
-			);
-			const typing = typing_port(yield* makeScriptChecker(), () => scripts, { run });
-			const draftDir = options.draftDir?.trim();
+			const types = yield* typesClient(),
+				id = header.handle || SCOPE,
+				built = join(options.artifact, 'workspace'),
+				packages = installed(join(options.workspace, 'node_modules')),
+				sources = folderSources();
+			const typing = typing_port(types, folderScripts(id, built, packages), run);
+			const draftDir = options.draftDir?.trim() || undefined;
+			// the source being edited, with the names of its last build; without one, the release's own
+			const source = Effect.gen(function* () {
+				const drafted = draftDir === undefined ? undefined : yield* builtNames(builtIn(draftDir));
+				const names = drafted ?? (yield* builtNames(built));
+				return sources(id, yield* workspaceFiles(draftDir ?? built, names), yield* packages);
+			});
 			const draftPort: import('@norbital-ai/host-api').WorkspacePort | undefined =
-				draftDir !== undefined && draftDir !== ''
+				draftDir !== undefined
 					? (() => {
 							const root = resolve(draftDir);
 							const SKIP = new Set(['node_modules', '.norbital', '.git', '.svelte-kit']);
@@ -456,7 +466,12 @@ export const ServerLive = (options: ServeOptions) =>
 							links: links.port,
 							shell: { workspace: () => ({ name: header.name, handle: header.handle }), ...serving.shell },
 							agent: {
-								...(serving.host_tools === undefined ? {} : { host_tools: serving.host_tools }),
+								host_tools: async (authority, subject) => [
+									lang_tool(types, source, authority, run),
+									...(typeof serving.host_tools === 'function'
+										? await serving.host_tools(authority, subject)
+										: (serving.host_tools ?? []))
+								],
 								...(draftPort === undefined ? {} : { draft: async () => draftPort })
 							}
 						},

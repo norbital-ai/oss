@@ -10,6 +10,7 @@ import { LiveBody } from '../src/protocol/schema.ts';
 import { PATHS, type Frame } from '../src/protocol/wire.ts';
 import { mount_shell, type ShellMountConfig } from '../src/shell/mount.ts';
 import { SHELL, type ShellBoot } from '../src/shell/nav.ts';
+import ClientPage, { clients } from './support/client-page.svelte';
 import Dissolving from './support/dissolve-harness.svelte';
 import NamedPage from './support/named-page.svelte';
 import TabsHarness from './support/tabs-harness.svelte';
@@ -26,7 +27,7 @@ const app = (title: string, pages: readonly string[]) => ({
 const apps = { sales: app('Sales', ['orders', 'customers']), stock: app('Stock', ['bins']) };
 const manifest: ShellMountConfig['manifest'] = {
 	workspace: { locale: 'en', tz: 'UTC', landing: { app: 'sales' } },
-	apps
+	apps: { ...apps, door: { ...app('Door', ['clock']), shell: 'kiosk', policies: ['door'] } }
 };
 const boot: ShellBoot = {
 	workspace: { name: 'Change Fixture', locale: 'en', tz: 'UTC' },
@@ -95,6 +96,8 @@ class FakeSource {
 		this.readyState = 2;
 	}
 }
+/** What the next boots wait for. */
+let booting: Promise<void> | undefined;
 /** Pages whose read waits, with the answer it gets on `release`. */
 const waiting = new Map<string, (() => void)[]>();
 const release = (name: string) => {
@@ -105,7 +108,10 @@ const release = (name: string) => {
 const fetchFixture: typeof globalThis.fetch = async (input, init) => {
 	const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
 	const path = new URL(url, location.href).pathname;
-	if (path === `${BASE}${SHELL}`) return Response.json({ value: boot });
+	if (path === `${BASE}${SHELL}`) {
+		await booting;
+		return Response.json({ value: boot });
+	}
 	if (path !== `${BASE}${PATHS.live}`) return Response.json({ value: null });
 	const body = Schema.decodeUnknownSync(Schema.fromJsonString(LiveBody))(
 		await new Response(init?.body).text()
@@ -138,6 +144,8 @@ afterEach(async () => {
 	await cleanup?.();
 	cleanup = undefined;
 	waiting.clear();
+	booting = undefined;
+	clients.length = 0;
 	swap(original.EventSource);
 	document.head.querySelector('meta[name="fuselage-base"]')?.remove();
 	history.replaceState(null, '', original.url);
@@ -162,16 +170,16 @@ const open = (href: string) => {
 	if (link === undefined) throw new Error(`No link to ${href}`);
 	link.click();
 };
-const mountShell = async () => {
+const mountShell = async (Page: typeof NamedPage | typeof ClientPage = NamedPage) => {
 	await page.viewport(1280, 800);
 	history.replaceState(null, '', `${BASE}/app/sales/orders`);
 	const target = document.createElement('div');
 	document.body.replaceChildren(target);
-	const loads = async () => ({ default: NamedPage });
+	const loads = async () => ({ default: Page });
 	const close = mount_shell(target, {
 		manifest,
 		fetch: fetchFixture,
-		pages: { 'sales/orders': loads, 'sales/customers': loads, 'stock/bins': loads }
+		pages: { 'sales/orders': loads, 'sales/customers': loads, 'stock/bins': loads, 'kiosk/door/clock': loads }
 	});
 	cleanup = async () => {
 		await close();
@@ -235,6 +243,31 @@ it('a page gone back to before the next was ready speaks for itself again', asyn
 	await expect.poll(() => document.querySelectorAll('main [aria-busy="true"]').length).toBe(0);
 	expect(showing()).toEqual({ orders: 1 });
 	expect(document.querySelectorAll('main [inert]')).toHaveLength(0);
+});
+
+it('a page stands on the client of its own route from first to last, from an app to a kiosk and back', async () => {
+	await mountShell(ClientPage);
+	const go = async (path: string, name: string) => {
+		const held = Promise.withResolvers<void>();
+		booting = held.promise;
+		history.pushState(null, '', `${BASE}${path}`);
+		dispatchEvent(new PopStateEvent('popstate'));
+		// until the route has its own client nothing is mounted on the one it left
+		await expect.poll(() => document.querySelector('[aria-busy="true"]')).not.toBeNull();
+		expect(Object.keys(showing())).not.toContain(name);
+		held.resolve();
+		await expect.poll(showing).toEqual({ [name]: 1 });
+	};
+	await go('/kiosk/door/clock', 'clock');
+	await go('/app/sales/orders', 'orders');
+	const stood: readonly { readonly path: string; readonly given: readonly unknown[] }[] = clients;
+	expect(stood.map(({ path }) => path.slice(BASE.length))).toEqual([
+		'/app/sales/orders',
+		'/kiosk/door/clock',
+		'/app/sales/orders'
+	]);
+	expect(stood.map(({ given }) => given.length)).toEqual([1, 1, 1]);
+	expect(new Set(stood.flatMap(({ given }) => given)).size).toBe(3);
 });
 
 it.each([0, 1, 3, 6, 12])(

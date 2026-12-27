@@ -1,6 +1,5 @@
 // Whether the type checker takes each row the catalogue writes out for exactly the row the SDK types.
-import { typing_port } from '@norbital-ai/host-api/node';
-import type { ScriptChecker } from '@norbital-ai/host-api/node';
+import { typing_port, type Types } from '@norbital-ai/host-api/node';
 import { Effect } from 'effect';
 import type { Authority } from '../../src/engine/contracts.ts';
 import type { EngineManifest } from '../../src/engine/manifest.ts';
@@ -40,7 +39,7 @@ const spelled = (text: string): string => {
 };
 
 /** What the checker says of every row `authority` is told of; empty where each text is its row's type. */
-export const rowsUnlike = Effect.fnUntraced(function* (checker: ScriptChecker, m: EngineManifest, a: Authority) {
+export const rowsUnlike = Effect.fnUntraced(function* (checker: Types, m: EngineManifest, a: Authority) {
 	const reads = readPaths(m, a)
 			.filter((path) => !path.includes('.'))
 			.flatMap((model) => toldQueries(m, a, model).map((query) => ({ model, query }))),
@@ -64,7 +63,7 @@ export const rowsUnlike = Effect.fnUntraced(function* (checker: ScriptChecker, m
 	].join('\n');
 	const scope = workspaceScope(m, a, callablesFor(m, a), a.automations, syncsFor(m, a));
 	const answer = yield* Effect.promise(() =>
-		typing_port(checker, () => scriptWorkspace('rows')).check_script({
+		typing_port(checker, scriptWorkspace('rows')).check_script({
 			code,
 			scopeDts: buildCodeModeScopeDts({ manifest: m, authority: a, scope }, { files: false })
 		})

@@ -34,6 +34,7 @@ import type {
 	OwnedFk,
 	OwnedInverse,
 	PathModel,
+	PolicyName,
 	QueriesOf,
 	QueryField,
 	ReadableName,
@@ -732,7 +733,7 @@ export interface PolicyCtx<
 	in out V extends 'create' | 'update' | 'delete'
 > extends Clock {
 	readonly invocation_id: string;
-	readonly policies: readonly string[];
+	readonly policies: readonly PolicyName[];
 	readonly query: SnapshotQuery['query'];
 	/** The write executes directly. */
 	allow(): Verdict;
@@ -838,7 +839,7 @@ export type DeleteAnswer =
  */
 export interface WriteCtx<in out M> extends Clock, SnapshotQuery {
 	readonly invocation_id: string;
-	readonly policies: readonly string[];
+	readonly policies: readonly PolicyName[];
 	readonly admin: boolean;
 	/**
 	 * `true` when the decision that approves a held write asks again: the rows are the records as they now stand (an

@@ -1,5 +1,7 @@
 {
 	"extends": "../tsconfig.json",
+	// a component is only a component here (`svelte.d.ts`)
+	"contentMappers": [],
 	"compilerOptions": {
 		"noEmit": true,
 		"types": ["node", "vitest/globals", "vite/client"],

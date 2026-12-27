@@ -1325,7 +1325,7 @@ function* sourceBody(input) {
 export default automation({ description, on: [{ cron: '0 0 * * *' }], policies: ['runner'], run: sourceBody });`
 					);
 					const compile = () =>
-						compilerCheck(root, { timing: false }).pipe(Effect.provide(NodeServices.layer));
+						compilerCheck(root, { timing: false, guest: true }).pipe(Effect.provide(NodeServices.layer));
 					const built = yield* compile();
 					expect((yield* compile()).guest?.source).toBe(built.guest?.source);
 					expect(built.errors).toEqual([]);
@@ -1387,7 +1387,7 @@ export default automation({ description, on: [{ cron: '0 0 * * *' }], policies: 
 						vi.resetModules();
 						const { check } = yield* Effect.promise(() => import('../src/compiler/check/index.ts'));
 						// the release limit judges the bundler's own bytes
-						const large = yield* check(root, { timing: false }).pipe(
+						const large = yield* check(root, { timing: false, guest: true }).pipe(
 							Effect.provide(NodeServices.layer)
 						);
 						expect(large.errors.map((error) => error.code)).toEqual(['guest/size']);

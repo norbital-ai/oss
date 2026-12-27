@@ -3,13 +3,15 @@
 // A `try` around a `yield*`, a read in a write callback's loop, `set ?? before`, two writes one after another (separate
 // commits) and UX/layout invariants on `.svelte` files.
 import { posix } from 'node:path';
-import { Result } from 'effect';
-import { parse as parseSvelte, type AST } from 'svelte/compiler';
-import { parseSync, Visitor, type ESTree } from 'vite';
+import { Schema } from 'effect';
+import type { AST } from 'svelte/compiler';
+import { Visitor, type ESTree } from 'vite';
 import type { EngineManifest } from '@norbital-ai/fuselage/engine';
 import { driver_of, framework_keys, SYSTEM } from '@norbital-ai/fuselage/tooling';
 import type { Discovered } from '../discover.ts';
-import type { Finding } from './rules.ts';
+import { FRESH, type Kept } from './kept.ts';
+import { Finding } from './rules.ts';
+import { resolveImport, syntaxOf, type Sources, type Syntax } from './syntax.ts';
 import {
 	buildScriptEnv,
 	collapse,
@@ -75,7 +77,6 @@ const DARK_PREFIX_BAD = /(?:^|[\s'"`])(dark:[^\s'"`]+)/;
 const MOTION_OR_WRAP_BAD = /(?:^|[\s:'"`])(transition-all|ease-in|scale-0|break-all)(?=$|[\s'"`])/;
 const RESPONSIVE_LAYOUT_BAD = /(?:^|[\s'"`])((?:sm|md|lg|xl|2xl):(?:flex|inline-flex|flex-(?:row|col|wrap|nowrap|1|auto|initial|none)|grid|inline-grid|grid-cols-[^\s'"`]+|col-span-[^\s'"`]+|row-span-[^\s'"`]+|gap-[^\s'"`]+|p[xytrblse]?-[^\s'"`]+|w-[^\s'"`]+|min-w-[^\s'"`]+|max-w-[^\s'"`]+|h-[^\s'"`]+|min-h-[^\s'"`]+|max-h-[^\s'"`]+))(?=$|[\s'"`])/g;
 const PRIMITIVE_LAYOUT_BAD = /(?:^|[\s:'"`])(flex|inline-flex|flex-col|flex-row|flex-1|grow|grid|inline-grid|grid-cols-[^\s'"`]+|gap-(?:[xy]-)?[^\s'"`]+|items-[^\s'"`]+|justify-[^\s'"`]+|self-[^\s'"`]+|place-[^\s'"`]+|divide-[^\s'"`]+|h-full|h-dvh|(?:h|w)-\[[^\s'"`]+\])(?=$|[\s'"`])/g;
-const SCRIPT = /<script\b[^>]*>([\s\S]*?)<\/script>/g;
 const CHART_TAG = /<Chart\b([^>]*?)\/?>/g;
 const CHART_MEASURE = /^(?:count|(?:sum|avg|min|max)\.\w+)$/;
 
@@ -662,11 +663,9 @@ const collectMarkupMessageRefs = (node: unknown, refs: MessageRefs): void => {
 	}
 };
 
-const catalogKeyLines = (path: string, text: string): ReadonlyMap<string, number> => {
+const catalogKeyLines = ({ scripts: [script], lineOf }: Syntax): ReadonlyMap<string, number> => {
 	const map = new Map<string, number>();
-	const { program, errors } = parseSync(`${path}.ts`, text);
-	if (errors.length > 0) return map;
-	const lineOf = (at: number) => text.slice(0, at).split('\n').length;
+	if (script?.ok !== true) return map;
 	new Visitor({
 		CallExpression: (n) => {
 			if (
@@ -688,7 +687,7 @@ const catalogKeyLines = (path: string, text: string): ReadonlyMap<string, number
 				if (key !== undefined && !map.has(key)) map.set(key, lineOf(prop.start));
 			}
 		}
-	}).visit(program);
+	}).visit(script.program);
 	return map;
 };
 
@@ -906,18 +905,15 @@ const findInlineQueryCalls = (
 
 function checkSvelteMarkup(
 	path: string,
-	text: string,
-	lineOf: (at: number) => number,
-	lines: readonly string[],
+	{ text, lines, lineOf, markup }: Syntax,
 	out: Finding[],
 	multiLanguage: boolean,
 	m: EngineManifest,
 	repModel: string | undefined,
 	messageRefs: MessageRefs | undefined
 ): void {
-	const parsed = Result.try(() => parseSvelte(text, { modern: true }));
-	if (Result.isFailure(parsed)) return;
-	if (messageRefs !== undefined) collectMarkupMessageRefs(parsed.success.fragment, messageRefs);
+	if (markup === undefined) return;
+	if (messageRefs !== undefined) collectMarkupMessageRefs(markup.fragment, messageRefs);
 	const modelFieldsCache = new Map<string, ReadonlySet<string>>();
 	const fieldsFor = (model: string): ReadonlySet<string> => {
 		const hit = modelFieldsCache.get(model);
@@ -926,9 +922,9 @@ function checkSvelteMarkup(
 		modelFieldsCache.set(model, computed);
 		return computed;
 	};
-	const scriptBindings = scriptVariableBindings(parsed.success.instance);
+	const scriptBindings = scriptVariableBindings(markup.instance);
 	const rootTaintEnv = buildScriptEnv(
-		isRecord(parsed.success.instance?.content) ? parsed.success.instance.content.body : undefined,
+		isRecord(markup.instance?.content) ? markup.instance.content.body : undefined,
 		isUntranslatedRawText,
 		0
 	);
@@ -1020,7 +1016,7 @@ function checkSvelteMarkup(
 		}
 		return seen;
 	};
-	walkDataViews(parsed.success.fragment.nodes, undefined);
+	walkDataViews(markup.fragment.nodes, undefined);
 
 	const checkUnicode = (chunk: StrChunk) => {
 		const m = RAW_UNICODE_ICON.exec(chunk.value);
@@ -1545,7 +1541,7 @@ function checkSvelteMarkup(
 			}
 		}
 	};
-	walk(parsed.success.fragment.nodes, { ...ROOT_CTX, formModel: repModel }, rootTaintEnv);
+	walk(markup.fragment.nodes, { ...ROOT_CTX, formModel: repModel }, rootTaintEnv);
 }
 
 type Span = { readonly start: number; readonly end: number };
@@ -1592,16 +1588,6 @@ const member = (e: ESTree.Expression) => {
 		: undefined;
 };
 
-/** One module's code and where it starts in its file (a component's script block sits inside markup). */
-type Script = { readonly code: string; readonly offset: number };
-export const scripts = (path: string, text: string): readonly Script[] =>
-	path.endsWith('.svelte')
-		? [...text.matchAll(SCRIPT)].map((m) => ({
-				code: m[1] ?? '',
-				offset: m.index + m[0].indexOf('>') + 1
-			}))
-		: [{ code: text, offset: 0 }];
-
 const TOAST_CALLEES = new Set([
 	'toast',
 	'toast.error',
@@ -1620,25 +1606,33 @@ const TOAST_OPTION_PATHS: readonly (readonly PathStep[])[] = [
 	[{ kind: 'field', name: 'action' }, { kind: 'field', name: 'label' }]
 ];
 
+/** One file's findings, and the declared message keys and key prefixes it names. */
+const FileFindings = Schema.Struct({
+	findings: Schema.Array(Finding),
+	keys: Schema.Array(Schema.String),
+	prefixes: Schema.Array(Schema.String)
+});
+
 /** Every source finding of `sources` (workspace-relative `src/**` path → text). */
 export function sourceRules(
 	m: EngineManifest,
-	sources: ReadonlyMap<string, string>,
-	files: readonly Discovered[]
+	sources: Sources,
+	files: readonly Discovered[],
+	kept: Kept = FRESH
 ): Finding[] {
-	const out: Finding[] = [];
+	const all: Finding[] = [];
 	const multiLanguage = (m.workspace.languages ?? ['en']).length > 1;
 	const declaredMessageKeys = new Set(Object.keys(m.messages ?? {}));
 	const isUntranslatedNoticeText = (raw: string): boolean =>
 		isUntranslatedRawText(raw) && !declaredMessageKeys.has(raw) && !FRAMEWORK_KEYS.has(raw);
 	const hasMessages = m.messages !== undefined && Object.keys(m.messages).length > 0;
-	const messageRefs: MessageRefs | undefined = hasMessages
+	const allRefs: MessageRefs | undefined = hasMessages
 		? { strings: new Set<string>(), prefixes: new Set<string>() }
 		: undefined;
 	const catalogPaths = new Set<string>();
-	if (messageRefs !== undefined) {
+	if (allRefs !== undefined) {
 		for (const [k, v] of Object.entries(m)) {
-			if (k !== 'messages' && k !== 'locales') collectManifestStrings(v, messageRefs.strings);
+			if (k !== 'messages' && k !== 'locales') collectManifestStrings(v, allRefs.strings);
 		}
 		for (const f of files) {
 			if (f.role === 'messages' || f.role === 'locale') catalogPaths.add(f.path);
@@ -1647,14 +1641,14 @@ export function sourceRules(
 			if (CATALOG_PATH.test(p)) catalogPaths.add(p);
 		}
 	}
-	for (const [path, text] of sources) {
-		const isCatalog = catalogPaths.has(path);
+	const inFile = (path: string, text: string, isCatalog: boolean): typeof FileFindings.Type => {
+		const out: Finding[] = [];
+		const messageRefs: MessageRefs = { strings: new Set(), prefixes: new Set() };
 		const isServer = !path.endsWith('.svelte') && !path.startsWith('src/agent/skill/');
-		const lines = text.split('\n');
-		const lineOf = (at: number) => text.slice(0, at).split('\n').length;
-		for (const { code, offset } of scripts(path, text)) {
-			const { program, errors } = parseSync(`${path}.ts`, code);
-			if (errors.length > 0) continue; // the bundle and type stages name a syntax error
+		const syntax = syntaxOf(sources, path),
+			{ lines, lineOf } = syntax;
+		for (const { ok, code, offset, program } of syntax.scripts) {
+			if (!ok) continue; // the bundle and type stages name a syntax error
 			const at = (rule: string, node: Span, message: string) => {
 				const line = lineOf(offset + node.start);
 				if (isSuppressed(lines, rule, line)) return;
@@ -1719,11 +1713,11 @@ export function sourceRules(
 						);
 				},
 				Literal: (n) => {
-					if (messageRefs !== undefined && !isCatalog && typeof n.value === 'string' && n.value !== '')
+					if (!isCatalog && typeof n.value === 'string' && n.value !== '')
 						messageRefs.strings.add(n.value);
 				},
 				TemplateLiteral: (n) => {
-					if (messageRefs === undefined || isCatalog) return;
+					if (isCatalog) return;
 					const first = n.quasis[0];
 					const head = first?.value.cooked ?? first?.value.raw ?? '';
 					if (n.expressions.length === 0) {
@@ -1734,7 +1728,6 @@ export function sourceRules(
 				},
 				BinaryExpression: (n) => {
 					if (
-						messageRefs !== undefined &&
 						!isCatalog &&
 						n.operator === '+' &&
 						n.left.type === 'Literal' &&
@@ -2009,9 +2002,7 @@ export function sourceRules(
 				repMatch?.[1] !== undefined && repMatch[1] in m.models ? repMatch[1] : undefined;
 			checkSvelteMarkup(
 				path,
-				text,
-				lineOf,
-				lines,
+				syntax,
 				out,
 				multiLanguage,
 				m,
@@ -2019,28 +2010,43 @@ export function sourceRules(
 				isCatalog ? undefined : messageRefs
 			);
 		}
+		return {
+			findings: out,
+			keys: [...messageRefs.strings].filter((key) => declaredMessageKeys.has(key)),
+			prefixes: [...messageRefs.prefixes]
+		};
+	};
+	for (const [path, text] of sources) {
+		const isCatalog = catalogPaths.has(path);
+		const found = kept.answer(
+			FileFindings,
+			['source', path, syntaxOf(sources, path).digest, String(isCatalog)],
+			() => inFile(path, text, isCatalog)
+		);
+		all.push(...found.findings);
+		for (const key of found.keys) allRefs?.strings.add(key);
+		for (const prefix of found.prefixes) allRefs?.prefixes.add(prefix);
 	}
-	checkSyncAndCronHygiene(m, sources, out);
-	checkFlatOptionalCustomFields(m, sources, files, out);
-	if (messageRefs !== undefined && m.messages !== undefined) {
+	checkSyncAndCronHygiene(m, sources, kept, all);
+	checkFlatOptionalCustomFields(m, sources, files, all);
+	if (allRefs !== undefined && m.messages !== undefined) {
 		const catalogPath =
 			files.find((f) => f.role === 'messages')?.path ??
 			[...sources.keys()].find((p) => /\/\+messages\.ts$/.test(p)) ??
 			'src/i18n/+messages.ts';
-		const catalogText = sources.get(catalogPath);
-		const catalogLines = catalogText === undefined ? [] : catalogText.split('\n');
-		const keyLines =
-			catalogText === undefined ? new Map<string, number>() : catalogKeyLines(catalogPath, catalogText);
+		const catalogSyntax = syntaxOf(sources, catalogPath),
+			catalogLines = catalogSyntax.lines;
+		const keyLines = catalogKeyLines(catalogSyntax);
 		const fileAllowed =
 			catalogLines.length > 0 && lineAllows(catalogLines[0] ?? '', 'unused-message-key');
-		const prefixes = [...messageRefs.prefixes];
+		const prefixes = [...allRefs.prefixes];
 		for (const key of Object.keys(m.messages)) {
 			if (isConventionMessageKey(m, key)) continue;
-			if (messageRefs.strings.has(key)) continue;
+			if (allRefs.strings.has(key)) continue;
 			if (prefixes.some((prefix) => key.startsWith(prefix))) continue;
 			const keyLine = keyLines.get(key);
 			if (fileAllowed || isSuppressed(catalogLines, 'unused-message-key', keyLine)) continue;
-			out.push({
+			all.push({
 				code: 'check/unused-message-key',
 				path: catalogPath,
 				...(keyLine === undefined ? {} : { line: keyLine }),
@@ -2051,56 +2057,90 @@ export function sourceRules(
 			});
 		}
 	}
-	return out;
+	return all;
 }
 
-const resolveRelativeTs = (
-	sources: ReadonlyMap<string, string>,
-	from: string,
-	spec: string
-): string | undefined => {
-	if (!spec.startsWith('./') && !spec.startsWith('../')) return undefined;
-	const base = posix.normalize(posix.join(posix.dirname(from), spec));
-	return [base, base.replace(/\.js$/, '.ts'), `${base}.ts`, `${base}/index.ts`].find((p) =>
-		sources.has(p)
-	);
-};
-
-const reachableModules = (
-	sources: ReadonlyMap<string, string>,
-	entry: string
-): readonly { readonly path: string; readonly code: string; readonly program: ESTree.Program }[] => {
-	const out: { readonly path: string; readonly code: string; readonly program: ESTree.Program }[] = [];
-	const seen = new Set<string>([entry]);
-	const queue = [entry];
-	for (let current = queue.shift(); current !== undefined; current = queue.shift()) {
-		const code = sources.get(current);
-		if (code === undefined) continue;
-		const { program, errors } = parseSync(`${current}.ts`, code);
-		if (errors.length > 0) continue;
-		out.push({ path: current, code, program });
-		for (const stmt of program.body) {
-			if (stmt.type === 'ImportDeclaration' && stmt.importKind !== 'type') {
-				const target = resolveRelativeTs(sources, current, stmt.source.value);
-				if (target !== undefined && !seen.has(target)) {
-					seen.add(target);
-					queue.push(target);
-				}
-			} else if (
-				(stmt.type === 'ExportNamedDeclaration' || stmt.type === 'ExportAllDeclaration') &&
-				stmt.exportKind !== 'type' &&
-				stmt.source !== null &&
-				stmt.source !== undefined
-			) {
-				const target = resolveRelativeTs(sources, current, stmt.source.value);
-				if (target !== undefined && !seen.has(target)) {
-					seen.add(target);
-					queue.push(target);
-				}
-			}
+/** What the sync and cron rules ask of a module. */
+const ModuleFacts = Schema.Struct({
+	/** The modules it brings in as code. */
+	links: Schema.Array(Schema.String),
+	/** The line `sync(…)` or `automation(…)` is called on. */
+	sync: Schema.Number,
+	automation: Schema.Number,
+	checksUnchanged: Schema.Boolean,
+	queriesLocalDb: Schema.Boolean,
+	usesLocalData: Schema.Boolean,
+	usesExternalWallIo: Schema.Boolean
+});
+const moduleFacts = (sources: Sources, path: string): typeof ModuleFacts.Type => {
+	const {
+		scripts: [script],
+		lineOf
+	} = syntaxOf(sources, path);
+	const facts = {
+		links: new Array<string>(),
+		sync: 1,
+		automation: 1,
+		checksUnchanged: false,
+		queriesLocalDb: false,
+		usesLocalData: false,
+		usesExternalWallIo: false
+	};
+	if (script?.ok !== true) return facts;
+	const { code, program } = script;
+	for (const stmt of program.body)
+		if (stmt.type === 'ImportDeclaration' && stmt.importKind !== 'type')
+			facts.links.push(stmt.source.value);
+		else if (
+			(stmt.type === 'ExportNamedDeclaration' || stmt.type === 'ExportAllDeclaration') &&
+			stmt.exportKind !== 'type' &&
+			stmt.source !== null &&
+			stmt.source !== undefined
+		)
+			facts.links.push(stmt.source.value);
+	new Visitor({
+		Identifier: (n) => {
+			if (n.name === 'local_unchanged') facts.checksUnchanged = true;
+		},
+		Literal: (n) => {
+			if (n.value === 'local_unchanged') facts.checksUnchanged = true;
+		},
+		CallExpression: (n) => {
+			const callee = code.slice(n.callee.start, n.callee.end).replace(/\s+/g, '');
+			if (LOCAL_QUERY_IO.test(callee)) facts.queriesLocalDb = true;
+			if (LOCAL_DATA_IO.test(callee)) facts.usesLocalData = true;
+			if (EXTERNAL_WALL_IO.test(callee)) facts.usesExternalWallIo = true;
 		}
-	}
-	return out;
+	}).visit(program);
+	facts.sync = declarationLine(program, lineOf, 'sync');
+	facts.automation = declarationLine(program, lineOf, 'automation');
+	return facts;
+};
+/** A module and every one it brings in, itself first. */
+const reached = (
+	sources: Sources,
+	kept: Kept,
+	entry: string
+): readonly [typeof ModuleFacts.Type, ...(typeof ModuleFacts.Type)[]] => {
+	const factsOf = (path: string) =>
+		kept.answer(ModuleFacts, ['module', path, syntaxOf(sources, path).digest], () =>
+			moduleFacts(sources, path)
+		);
+	const first = factsOf(entry),
+		found: [typeof ModuleFacts.Type, ...(typeof ModuleFacts.Type)[]] = [first],
+		seen = new Set([entry]);
+	const follow = (from: string, { links }: typeof ModuleFacts.Type): void => {
+		for (const link of links) {
+			const target = resolveImport(sources, from, link);
+			if (target === undefined || seen.has(target)) continue;
+			seen.add(target);
+			const facts = factsOf(target);
+			found.push(facts);
+			follow(target, facts);
+		}
+	};
+	follow(entry, first);
+	return found;
 };
 
 const expandCronField = (field: string, min: number, max: number): Set<number> => {
@@ -2144,8 +2184,11 @@ const isDailyOrFasterCron = (cron: string): boolean => {
 	return fields.length >= 5 && fields[2] === '*' && fields[3] === '*';
 };
 
-const declarationLine = (program: ESTree.Program, text: string, callee: string): number => {
-	const lineOf = (at: number) => text.slice(0, at).split('\n').length;
+const declarationLine = (
+	program: ESTree.Program,
+	lineOf: Syntax['lineOf'],
+	callee: string
+): number => {
 	for (const stmt of program.body) {
 		if (stmt.type === 'ExportDefaultDeclaration') {
 			const decl = stmt.declaration;
@@ -2169,11 +2212,11 @@ const declarationLine = (program: ESTree.Program, text: string, callee: string):
 
 function checkSyncAndCronHygiene(
 	m: EngineManifest,
-	sources: ReadonlyMap<string, string>,
+	sources: Sources,
+	kept: Kept,
 	out: Finding[]
 ): void {
-	for (const [path, text] of sources) {
-		const lines = text.split('\n');
+	for (const path of sources.keys()) {
 		const syncMatch = SYNC_PATH.exec(path);
 		if (syncMatch !== null) {
 			const model = syncMatch[1];
@@ -2187,27 +2230,14 @@ function checkSyncAndCronHygiene(
 					? (m.integrations[spec.with] ?? SYSTEM.integrations[spec.with])
 					: undefined;
 			if (spec !== undefined && spec.with !== 'file' && spec.read === true && def !== undefined && driver_of(def).read === 'cursor') {
-				const mods = reachableModules(sources, path);
-				let checksUnchanged = false;
-				let queriesLocalDb = false;
-				for (const mod of mods) {
-					const source = (n: Span) => mod.code.slice(n.start, n.end);
-					new Visitor({
-						Identifier: (n) => {
-							if (n.name === 'local_unchanged') checksUnchanged = true;
-						},
-						Literal: (n) => {
-							if (n.value === 'local_unchanged') checksUnchanged = true;
-						},
-						CallExpression: (n) => {
-							const callee = source(n.callee).replace(/\s+/g, '');
-							if (LOCAL_QUERY_IO.test(callee)) queriesLocalDb = true;
-						}
-					}).visit(mod.program);
-				}
-				const entryProgram = mods[0]?.program;
-				const line = entryProgram === undefined ? 1 : declarationLine(entryProgram, text, 'sync');
-				if (queriesLocalDb && !checksUnchanged && !isSuppressed(lines, 'sync-unchanged', line, 1))
+				const mods = reached(sources, kept, path),
+					{ lines } = syntaxOf(sources, path),
+					line = mods[0].sync;
+				if (
+					mods.some((mod) => mod.queriesLocalDb) &&
+					!mods.some((mod) => mod.checksUnchanged) &&
+					!isSuppressed(lines, 'sync-unchanged', line, 1)
+				)
 					out.push({
 						code: 'check/sync-unchanged',
 						path,
@@ -2227,9 +2257,9 @@ function checkSyncAndCronHygiene(
 				'cron' in on
 		);
 		if (crons.length === 0) continue;
-		const mods = reachableModules(sources, path);
-		const entryProgram = mods[0]?.program;
-		const line = entryProgram === undefined ? 1 : declarationLine(entryProgram, text, 'automation');
+		const mods = reached(sources, kept, path),
+			{ lines } = syntaxOf(sources, path),
+			line = mods[0].automation;
 		for (const trigger of crons) {
 			if (isPollingCron(trigger.cron) && !isSuppressed(lines, 'cron-polling', line, 1))
 				out.push({
@@ -2247,19 +2277,11 @@ function checkSyncAndCronHygiene(
 					isDailyOrFasterCron(trigger.cron)
 			)
 		) {
-			let usesLocalData = false;
-			let usesExternalWallIo = false;
-			for (const mod of mods) {
-				const source = (n: Span) => mod.code.slice(n.start, n.end);
-				new Visitor({
-					CallExpression: (n) => {
-						const callee = source(n.callee).replace(/\s+/g, '');
-						if (EXTERNAL_WALL_IO.test(callee)) usesExternalWallIo = true;
-						if (LOCAL_DATA_IO.test(callee)) usesLocalData = true;
-					}
-				}).visit(mod.program);
-			}
-			if (usesLocalData && !usesExternalWallIo && !isSuppressed(lines, 'cron-missing-rest', line, 1))
+			if (
+				mods.some((mod) => mod.usesLocalData) &&
+				!mods.some((mod) => mod.usesExternalWallIo) &&
+				!isSuppressed(lines, 'cron-missing-rest', line, 1)
+			)
 				out.push({
 					code: 'check/cron-missing-rest',
 					path,
@@ -2270,22 +2292,24 @@ function checkSyncAndCronHygiene(
 	}
 }
 
-const fieldPropertyLine = (path: string, text: string, fieldName: string): number | undefined => {
-	const { program, errors } = parseSync(`${path}.ts`, text);
-	if (errors.length > 0) return undefined;
+const fieldPropertyLine = (
+	{ scripts: [script], lineOf }: Syntax,
+	fieldName: string
+): number | undefined => {
+	if (script?.ok !== true) return undefined;
 	let found: number | undefined;
 	new Visitor({
 		Property: (n) => {
 			if (found !== undefined) return;
-			if (propName(n.key, n.computed) === fieldName) found = text.slice(0, n.start).split('\n').length;
+			if (propName(n.key, n.computed) === fieldName) found = lineOf(n.start);
 		}
-	}).visit(program);
+	}).visit(script.program);
 	return found;
 };
 
 function checkFlatOptionalCustomFields(
 	m: EngineManifest,
-	sources: ReadonlyMap<string, string>,
+	sources: Sources,
 	files: readonly Discovered[],
 	out: Finding[]
 ): void {
@@ -2299,8 +2323,8 @@ function checkFlatOptionalCustomFields(
 			.map(([fieldName]) => fieldName);
 		if (enumSiblings.length === 0) continue;
 		const path = modelPathOf(model);
-		const text = sources.get(path);
-		const lines = text === undefined ? [] : text.split('\n');
+		const syntax = syntaxOf(sources, path),
+			{ lines } = syntax;
 		for (const [f, k] of Object.entries(spec.fields)) {
 			const resolved = k.kind === 'custom' ? m.custom_fields[k.of]?.shape : k;
 			const objectShape =
@@ -2312,11 +2336,10 @@ function checkFlatOptionalCustomFields(
 			if (objectShape === undefined) continue;
 			const inner = Object.values(objectShape.fields);
 			if (inner.length < 6 || !inner.every((sub) => sub.optional === true)) continue;
-			const line = text === undefined ? undefined : fieldPropertyLine(path, text, f);
+			const line = fieldPropertyLine(syntax, f);
 			if (
-				lines.length > 0 &&
-				(isSuppressed(lines, 'flat-optional-custom-field', line, 1) ||
-					isSuppressed(lines, 'schema/flat-optional-custom-field', line, 1))
+				isSuppressed(lines, 'flat-optional-custom-field', line, 1) ||
+				isSuppressed(lines, 'schema/flat-optional-custom-field', line, 1)
 			)
 				continue;
 			const by = enumSiblings[0] ?? 'kind';

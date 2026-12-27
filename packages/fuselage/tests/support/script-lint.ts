@@ -1,5 +1,6 @@
 // A script's check as a suite asks it: in the scope an administrator's scripts are checked in.
 import { Effect } from 'effect';
+import { typing_port } from '@norbital-ai/host-api/node';
 import { compile_authority } from '../../src/engine/access/authority.ts';
 import { buildCodeModeScopeDts, type WorkspaceScope } from '../../src/engine/agent/code-mode-scope.ts';
 import type { EngineActor } from '../../src/engine/contracts.ts';
@@ -60,13 +61,10 @@ export const lintScript = async (
 		readonly appendScopeDts?: string;
 	} = {}
 ) => {
-	const service = await Effect.runPromise(checker),
-		{ answer } = await Effect.runPromise(
-			service.check(scriptWorkspace(spec.tenant), {
-				code,
-				scopeDts: `${options.prependScopeDts ?? ''}${spec.scopeDts}${options.appendScopeDts ?? ''}`,
-				...(options.inputNames === undefined ? {} : { inputNames: options.inputNames })
-			})
-		);
-	return answer;
+	const service = await Effect.runPromise(checker);
+	return typing_port(service, scriptWorkspace(spec.tenant)).check_script({
+		code,
+		scopeDts: `${options.prependScopeDts ?? ''}${spec.scopeDts}${options.appendScopeDts ?? ''}`,
+		...(options.inputNames === undefined ? {} : { inputNames: options.inputNames })
+	});
 };

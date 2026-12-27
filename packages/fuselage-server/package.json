@@ -21,7 +21,7 @@
 	],
 	"scripts": {
 		"build": "node ../../scripts/build-package.ts tsc -p tsconfig.json --outDir {} --then cp -R src/audit/standalone src/audit/scoped build/audit/",
-		"lint": "tsc -p tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit",
+		"lint": "tsrs -p tsconfig.json --noEmit && tsrs -p tests/tsconfig.json --noEmit",
 		"migrations:audit": "node --experimental-strip-types scripts/audit-migrations.ts",
 		"prepack": "bun run turbo run build --filter=@norbital-ai/fuselage-server"
 	},

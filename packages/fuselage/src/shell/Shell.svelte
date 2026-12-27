@@ -269,7 +269,14 @@
 		| { readonly status: 'booting'; readonly guest: ShellBoot['workspace'] | null }
 		/** Answered: nobody is signed in, or not as a member. The access surfaces stand on it. */
 		| { readonly status: 'refused'; readonly guest: ShellBoot['workspace'] | null }
-		| { readonly status: 'ready'; readonly boot: ShellBoot; readonly fuselage: ShellFuselage }
+		| {
+				readonly status: 'ready';
+				readonly boot: ShellBoot;
+				readonly fuselage: ShellFuselage;
+				/** The public app or the kiosk it was asked for; neither: a member's own. */
+				readonly app: string | undefined;
+				readonly kiosk: string | null;
+		  }
 		| {
 				readonly status: 'failed';
 				readonly failure: BootFailure;
@@ -839,7 +846,7 @@
 				return void location.replace(`${live.replace(/\/$/, '')}/studio`);
 			running ??= result.success.client;
 			refreshed = null;
-			bootState = { status: 'ready', boot: result.success, fuselage: client };
+			bootState = { status: 'ready', boot: result.success, fuselage: client, app, kiosk };
 			environment =
 				result.success.surfaces.inbox && !embeddedCommandCenter
 					? yield* deviceSession(client.device, {
@@ -940,6 +947,11 @@
 	);
 	// the boot follows the audience: a public page boots its visitor, a kiosk its kiosk, everything else the session
 	const kioskRoute = $derived(current.kind === 'kiosk' ? current.kiosk : null);
+	/** The client here is the open route's own. Until it is, nothing of a page mounts: its `ctx` stays one for as long as it stands. */
+	const settled = $derived(
+		bootState.status !== 'ready' ||
+			(bootState.app === publicApp && bootState.kiosk === kioskRoute)
+	);
 	// lazy: the mount's own load is the first; an eager run would boot twice, cancelling the first request
 	watch(
 		() => [publicApp, kioskRoute] as const,
@@ -1371,8 +1383,22 @@
 	</Center>
 {/snippet}
 
+{#snippet openingPage()}
+	<div
+		class="skeleton-in min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"
+		role="status"
+		aria-busy="true"
+		aria-label={t('Loading…')}
+		out:dissolve
+	>
+		<TableSkeleton />
+	</div>
+{/snippet}
+
 {#snippet openPage()}
-	{#if pageKey === null || config.pages[pageKey] === undefined}
+	{#if !settled}
+		{@render openingPage()}
+	{:else if pageKey === null || config.pages[pageKey] === undefined}
 		<Center><p>{t('Not found or no access')}</p></Center>
 	{:else if unloadable.has(pageKey)}
 		{@const cause = unloadable.get(pageKey)}
@@ -1385,27 +1411,19 @@
 			</p>
 		</Center>
 	{:else if Page === undefined}
-		<div
-			class="skeleton-in min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"
-			role="status"
-			aria-busy="true"
-			aria-label={t('Loading…')}
-			out:dissolve
-		>
-			<TableSkeleton />
-		</div>
+		{@render openingPage()}
 	{:else}
 		<span hidden {@attach initialPageMounted}></span>
 		<!-- a page sits inset from the sidebar; a page's own AppShell inset finds this owner and stays flush -->
 		<svelte:boundary onerror={failures.failed}>
 			{#if requires.length === 0}
-				<Bound size="fill" inset><Page ctx={pageContext()} /></Bound>
+				<Bound size="fill" inset>{#key fuselage}<Page ctx={pageContext()} />{/key}</Bound>
 			{:else}
 				{#await import('./DeviceWall.svelte')}
 					{@render openingFeature()}
 				{:then { default: DeviceWall }}
 					<DeviceWall {requires} {access} native={device.geolocation?.source === 'native'} {t}>
-						<Bound size="fill" inset><Page ctx={pageContext()} /></Bound>
+						<Bound size="fill" inset>{#key fuselage}<Page ctx={pageContext()} />{/key}</Bound>
 					</DeviceWall>
 				{:catch error}
 					{@render failedFeature(error)}
@@ -1599,9 +1617,9 @@
 <!-- the open app or system screen, then the records open over it -->
 {#snippet stage()}
 	<Swap view={place}>{@render content()}</Swap>
-	{#if fuselage !== null && records.length > 0}
+	{#if fuselage !== null && settled && records.length > 0}
 		{#await loadRecordSheet() then { default: RecordSheet }}
-			<RecordSheet ctx={pageContext()} {records} on_close={closeRecord} />
+			{#key fuselage}<RecordSheet ctx={pageContext()} {records} on_close={closeRecord} />{/key}
 		{:catch error}
 			{@render failedFeature(error)}
 		{/await}

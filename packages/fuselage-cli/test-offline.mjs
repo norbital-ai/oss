@@ -18,6 +18,8 @@ function install() {
 	const reached = process.env.REALM_TEST_REACHED ?? join(run, 'attempts');
 	if (!parent) {
 		process.env.NORBITAL_TEST_RUN = run;
+		// the type service of this run, which ends when the run's folder is gone
+		process.env.NORBITAL_TYPES = run;
 		if (!process.env.NODE_OPTIONS?.includes(import.meta.url))
 			process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, `--import=${import.meta.url}`].filter(Boolean).join(' ');
 		process.once('exit', () => {
@@ -29,7 +31,7 @@ function install() {
 		});
 	}
 
-	// Ports belong to the run only between listening and close. Unix sockets use their full path.
+	// Ports belong to the run only between listening and close. Unix sockets use their full path, or lie in the run's folder.
 	const marker = (name) => join(run, createHash('sha256').update(String(name)).digest('hex'));
 	const listen = Server.prototype.listen;
 	Server.prototype.listen = function (...args) {
@@ -51,7 +53,7 @@ function install() {
 		const path = options?.path ?? (typeof target === 'string' && !Number.isFinite(Number(target)) ? target : undefined);
 		const host = options?.host ?? (typeof hostOrCallback === 'string' ? hostOrCallback : 'localhost');
 		const port = options?.port ?? target;
-		const owned = existsSync(marker(path ?? port));
+		const owned = path?.startsWith(`${run}/`) || existsSync(marker(path ?? port));
 		const refuse = () => {
 			const worker = globalThis.__vitest_worker__;
 			const test = [worker?.filepath, worker?.current?.name].filter(Boolean).join(' › ') || process.argv[1] || process.title;

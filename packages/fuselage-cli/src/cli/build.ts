@@ -240,10 +240,13 @@ const buildOnce = Effect.fn('fuselage.buildWorkspace')(function* (
 								}
 							}
 				).pipe(
-					Effect.flatMap(({ errors, manifest, guest }) =>
-						errors.length > 0 || manifest === undefined || guest === undefined
+					Effect.flatMap(({ errors, manifest, guest, names }) =>
+						errors.length > 0 ||
+						manifest === undefined ||
+						guest === undefined ||
+						names === undefined
 							? Effect.fail(authorErrors(errors))
-							: Effect.succeed({ manifest, guest })
+							: Effect.succeed({ manifest, guest, names })
 					)
 				);
 	const prepared =
@@ -397,7 +400,11 @@ export type Built = {
 	readonly files: readonly Discovered[];
 	readonly packs: { readonly [pack: string]: PackJson };
 	readonly release: ReleaseJson;
-	readonly compiled: { readonly manifest: EngineManifest; readonly guest: GuestProgram };
+	readonly compiled: {
+		readonly manifest: EngineManifest;
+		readonly guest: GuestProgram;
+		readonly names: string;
+	};
 };
 /** Build options `watchWorkspace` passes on every steady-state rebuild: `migrations: 'verify'` keeps saves from mutating `migrations/`. */
 export const watchRebuildOptions = (

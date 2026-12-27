@@ -3,7 +3,7 @@
 import { Effect } from 'effect';
 import { Form, Table, type UiContext } from '@norbital-ai/ui';
 import type { PageContext } from '../../src/page/index.ts';
-import type { WriteOutput, Id, PlainDate, Row } from '../../src/index.ts';
+import type { WriteOutput, Id, MessageKey, PlainDate, Row } from '../../src/index.ts';
 import type { Decimal } from '@norbital-ai/store';
 import type { WriteInput, Callable, Committed, PendingApproval } from '../../src/decl/ctx.ts';
 import './registry.ts';
@@ -186,12 +186,26 @@ ctx.runs.list({ automation: 'orders_renote', where: { input: { eq: { ids: [order
 ctx.runs.list({ where: { automation: { eq: 'follow_up' } }, limit: 1 });
 // @ts-expect-error R4 an unknown automation
 ctx.runs.list({ automation: 'nope', limit: 1 });
-// ── i18n: the fixture declares no messages, so no key is one ──
+// ── i18n: a key of the catalogue, and the values its text names ──
+declare const which: MessageKey, short: boolean, refused: { key: string; values?: { [name: string]: string | number } };
 // @ts-expect-error P11 an unknown message key
 ctx.t('hello');
+ctx.t('errors.refused');
+ctx.t('errors.short', { have: 1, need: 2, item: 'pens' });
+// a caller may leave them all out: the message rules say so where it is wrong
+ctx.t('errors.short');
+// @ts-expect-error P12 a value the text does not name
+ctx.t('errors.short', { have: 1, need: 2, item: 'pens', left: 1 });
+// @ts-expect-error P13 a value the text names, left out
+ctx.t('errors.short', { have: 1, need: 2 });
+// a key picked at run time takes any
+ctx.t(short ? 'errors.short' : 'errors.shape', refused.values);
+ctx.t(which, refused.values);
+const say: (key: MessageKey, values?: { readonly [name: string]: string | number }) => string = ctx.t;
+say(which, { have: 1 });
 
 // ── ui views: `of`, `columns`, `values`, `record` per model ──
-// type-only: the components' call signature is the one svelte-check checks a page's props against
+// type-only: the components' call signature is the one the check holds a page's props against
 const table: typeof Table = Table,
 	form: typeof Form = Form;
 table(null, { ctx: ui, of: 'orders', columns: ['number', 'status', { field: 'due', label: 'Due' }] });

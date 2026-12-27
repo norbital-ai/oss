@@ -166,9 +166,10 @@ import {
 	keys_port,
 	loopback_http_port,
 	loopback_tcp_port,
-	makeScriptChecker,
-	script_workspace,
+	folderScripts,
+	installed,
 	tenant_db_port,
+	typesClient,
 	typing_port
 } from '@norbital-ai/host-api/node';
 import { node_ports } from '../node/ports.ts';
@@ -1377,21 +1378,17 @@ export const test_engine = <P extends TestPorts = never>(
 							const modules =
 								(artifact === undefined ? undefined : findModules(artifact.dir)) ??
 								findModules(dirname(fileURLToPath(import.meta.url)));
-							const scripts =
+							// (it answers in real time, whatever time the test makes it)
+							return typing_port(
+								yield* typesClient(),
 								modules === undefined
-									? null
-									: script_workspace(
+									? Effect.succeed(null)
+									: folderScripts(
 											artifact?.artifact.hash ?? 'test',
-											// a manifest alone has no files: each request brings the names written from it
-											artifact === undefined ? modules : join(artifact.dir, 'workspace'),
-											modules
-										);
-							// the suite's machine is shared by its other files: a slow check is no fault of the script's; and the
-							// compiler is a real process, whatever time the test makes it
-							const checker = yield* makeScriptChecker({ limitMs: 60_000 }).pipe(
-								Effect.provideService(Clock.Clock, liveClock)
+											artifact === undefined ? undefined : join(artifact.dir, 'workspace'),
+											installed(modules)
+										)
 							);
-							return typing_port(checker, () => scripts);
 						});
 			const base = Layer.mergeAll(
 				Layer.succeed(HostIdentity, identityHost),

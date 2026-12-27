@@ -1,17 +1,26 @@
 /// <reference types="node" />
-// One `tsc --api` process (TypeScript 7's API server, `@typescript/native`): how it starts, what it has spent, how it
-// ends. The script checker and the editor each hold one at a time and start another when it is gone.
-import { ChildProcess, execFileSync } from 'node:child_process';
-import { subscribe, unsubscribe } from 'node:diagnostics_channel';
-import { existsSync, readFileSync } from 'node:fs';
-import type { Writable } from 'node:stream';
-import { API, type APIOptions, type Project } from '@typescript/native/unstable/async';
-import { Deferred, Duration, Effect, Predicate, Schema, Semaphore } from 'effect';
+// One `tsrs --api` process: the Rust port of TypeScript 7.1, and beside it the Rust reader of `.svelte` files that it
+// starts itself. It is asked over a socket of its own, reads the disk only through links it is given, and keeps nothing
+// outside its memory.
+import { spawn, execFile } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { API } from 'tsrs/async';
+import { Deferred, Duration, Effect, Option, Schedule, Schema } from 'effect';
 
-/** Why the checker or the editor gave no answer. */
+/** Why a question about types has no answer. */
 export class TypingError extends Schema.TaggedError<TypingError>()('TypingError', {
-	/** `refused`: nothing to answer (no such file, a bad name); `stopped`: the compiler ended while it was asked. */
-	reason: Schema.Literals(['refused', 'timeout', 'stopped', 'failed']),
+	/**
+	 * `refused`: nothing to answer (no such file, a bad name); `limit`: it needs more than a question may use; `unopened`:
+	 * its base is not open, and is to be sent; `stopped`: the compiler or the service ended while it was asked.
+	 */
+	reason: Schema.Literals(['refused', 'limit', 'unopened', 'stopped', 'failed']),
 	message: Schema.String
 }) {}
 export const typingFailed = (cause: unknown) =>
@@ -22,25 +31,95 @@ export const typingFailed = (cause: unknown) =>
 				message: cause instanceof Error ? cause.message : String(cause)
 			});
 
-/** What the compiler reads through: its callbacks, each answering for one path. */
-export type CompilerFiles = NonNullable<APIOptions['fs']>;
+/** Whether someone listens at a socket. */
+export const answers = (socket: string) =>
+	Effect.callback<boolean>((resume) => {
+		const dialled = connect(socket);
+		dialled.once('connect', () => {
+			dialled.destroy();
+			resume(Effect.succeed(true));
+		});
+		dialled.once('error', () => resume(Effect.succeed(false)));
+	});
 
-export type Compiler = {
-	readonly pid: number;
-	/** The projects open in it, by config path. */
-	readonly projects: () => readonly string[];
-	/** Applies a change; what the compiler held before it is dropped. */
-	readonly update: (change: NonNullable<Parameters<API['updateSnapshot']>[0]>) => Promise<void>;
-	/** An open project after the last update. */
-	readonly project: (config: string) => Project;
-	/** Runs `work` over it, failing when the process ends first: its open requests then never settle. */
-	readonly ask: <A>(work: () => Promise<A>) => Effect.Effect<A, TypingError>;
-	/** CPU since its start, in milliseconds; once it has ended, what the last reading of it said. */
-	readonly cpuMs: Effect.Effect<number>;
-	/** Ends it at once. It keeps nothing outside its memory. */
-	readonly stop: Effect.Effect<void>;
+/** Where the compiler finds what is ours and no workspace's. */
+const OURS = '/norbital';
+/** Every workspace's root: a file two of them share is loaded once. */
+export const ROOT = '/w';
+/** The mapper's folder as the compiler sees it: a real one, since the mapper is started in it. */
+export const MAPPER = `${OURS}/svelte`;
+/** The declarations every component is read with, taken from the pinned mapper when this package is built. */
+export const SHIMS = ['svelte-shims.d.ts', 'svelte-native-jsx.d.ts'].map((name) =>
+	fileURLToPath(new URL(`../../svelte/${name}`, import.meta.url))
+);
+/** The same where the compiler finds them. */
+export const shims = () =>
+	SHIMS.map((path): [string, string] => [`${OURS}/${basename(path)}`, readFileSync(path, 'utf8')]);
+/** What the reader of components is told as it starts: the workspace, and the declarations each names. */
+export const mapperEnv = (root: string, declarations: readonly string[]) => ({
+	SVN_MAPPER_ROOT: root,
+	SVN_MAPPER_SVELTE_MAJOR: '5',
+	SVN_MAPPER_SHIMS: [...declarations, `${root}/node_modules/svelte/svelte-html.d.ts`].join(':')
+});
+
+const from = createRequire(import.meta.url);
+/** A tool's program for this machine: a package of its own, beside the tool's. */
+const program = (tool: string, names: readonly string[], file: string) => {
+	const beside = createRequire(from.resolve(`${tool}/package.json`));
+	for (const name of names)
+		try {
+			return join(dirname(beside.resolve(`${name}/package.json`)), file);
+		} catch {
+			// fuselage-check:allow empty-catch -- the next name is tried, and none found is an error below
+		}
+	return undefined;
+};
+const machine = `${process.platform}-${process.arch}`;
+const compilerProgram = () =>
+	program(
+		'tsrs',
+		process.platform === 'linux'
+			? // both may be installed, and only one starts
+				(existsSync('/etc/alpine-release') ? ['musl', 'gnu'] : ['gnu', 'musl']).map(
+					(libc) => `@tsrs/${machine}-${libc}`
+				)
+			: [`@tsrs/${machine}`],
+		process.platform === 'win32' ? 'tsrs.exe' : 'tsrs'
+	);
+/** Why a component has no answer where its reader has no build; `.ts` files and scripts have theirs. */
+export const NO_COMPONENTS = `Components cannot be checked on this machine: svelte-check-native has no build for ${machine}${existsSync('/etc/alpine-release') ? ' with musl' : ''}.`;
+export const mapperProgram = () => {
+	const found = program(
+		'svelte-check-native',
+		[`svelte-check-native-${machine}`],
+		join('bin', process.platform === 'win32' ? 'svelte-check-native.exe' : 'svelte-check-native')
+	);
+	return found === undefined || existsSync('/etc/alpine-release') ? undefined : found;
 };
 
+export type Usage = { readonly cpuMs: number; readonly memoryMiB: number };
+const run = promisify(execFile);
+const PAGE = 4096;
+const usedBy = (pid: number): Usage => {
+	const stat = readFileSync(`/proc/${pid}/stat`, 'utf8'),
+		fields = stat.slice(stat.lastIndexOf(')') + 2).split(' '),
+		mine = {
+			cpuMs: (Number(fields[11]) + Number(fields[12])) * 10,
+			memoryMiB: (Number(fields[21]) * PAGE) / 1024 ** 2
+		};
+	return readdirSync(`/proc/${pid}/task`)
+		.flatMap((task) =>
+			readFileSync(`/proc/${pid}/task/${task}/children`, 'utf8').split(' ').filter(Boolean)
+		)
+		.map((child) => usedBy(Number(child)))
+		.reduce(
+			(sum, each) => ({
+				cpuMs: sum.cpuMs + each.cpuMs,
+				memoryMiB: sum.memoryMiB + each.memoryMiB
+			}),
+			mine
+		);
+};
 /** `ps`'s `[days-][hours:]minutes:seconds`. */
 const clockMs = (text: string) => {
 	const [days, clock] = text.includes('-') ? text.split('-') : ['0', text];
@@ -50,144 +129,136 @@ const clockMs = (text: string) => {
 		.reduce((sum, part, i) => sum + Number(part) * 60 ** i, 0);
 	return (Number(days) * 86_400 + seconds) * 1000;
 };
-const cpuOf = (pid: number) => {
-	if (!existsSync('/proc/self/stat'))
-		return clockMs(
-			execFileSync('ps', ['-o', 'time=', '-p', String(pid)], { encoding: 'utf8' }).trim()
-		);
-	const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-	const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-	return (Number(fields[11]) + Number(fields[12])) * 10;
+/** What the compiler has used, its mapper included where the system says it cheaply. */
+const usageOf = async (pid: number): Promise<Usage> => {
+	if (existsSync('/proc/self/stat')) return usedBy(pid);
+	const { stdout } = await run('ps', ['-o', 'time=,rss=', '-p', String(pid)]),
+		[time = '', kilobytes] = stdout.trim().split(/\s+/);
+	return { cpuMs: clockMs(time), memoryMiB: Number(kilobytes) / 1024 };
 };
 
-/**
- * The client leaves a write that fails in a promise nobody holds, and that would end this process with the compiler.
- * What is written to a compiler that is gone is dropped: `ask` answers for it.
- */
-const dropLateWrites = (stdin: Writable) => {
-	const write = stdin.write.bind(stdin);
-	Object.defineProperty(stdin, 'write', {
-		value: (data: string | Uint8Array, ...rest: readonly unknown[]) => {
-			const written = rest.at(-1);
-			return write(data, () => {
-				if (typeof written === 'function') written();
-			});
-		}
-	});
+export type Engine = {
+	readonly pid: number;
+	readonly api: API;
+	/** The real folder behind `MAPPER`; none where components cannot be read. */
+	readonly mapper: string | undefined;
+	/** Runs `work` over it, failing when the process ends first. */
+	readonly ask: <A>(work: () => Promise<A>) => Effect.Effect<A, TypingError>;
+	/** None once it has ended. */
+	readonly usage: Effect.Effect<Usage | undefined>;
+	/** Ends it at once. */
+	readonly stop: Effect.Effect<void>;
 };
 
-const notStarted = (cause: unknown) => typingFailed(`tsc --api did not start: ${String(cause)}`);
-/** One start at a time: the compiler takes its memory limit from this process's environment and its client names no child. */
-const starting = Semaphore.makeUnsafe(1);
-const spawned = (files: CompilerFiles, memoryMiB: number | undefined) =>
-	starting.withPermit(
-		Effect.tryPromise({
-			try: async () => {
-				const before = process.env['GOMEMLIMIT'];
-				let found: (child: ChildProcess) => void = () => undefined;
-				const seen = new Promise<ChildProcess>((resolve) => (found = resolve));
-				// Node says which processes it starts; one's arguments and pipes are set right after it says so
-				const onSpawn = (message: unknown) => {
-					if (!Predicate.hasProperty(message, 'process')) return;
-					const { process: child } = message;
-					if (child instanceof ChildProcess)
-						queueMicrotask(() => {
-							if (!child.spawnargs.includes('--api')) return;
-							if (child.stdin !== null) dropLateWrites(child.stdin);
-							found(child);
-						});
-				};
-				subscribe('child_process', onSpawn);
-				if (memoryMiB !== undefined) process.env['GOMEMLIMIT'] = `${memoryMiB}MiB`;
-				try {
-					const api = new API({ cwd: '/', fs: files }),
-						first = api.updateSnapshot();
-					const unseen = first.then(() => {
-						throw new Error('its process was not seen to start');
-					});
-					return { api, first, child: await Promise.race([seen, unseen]) };
-				} finally {
-					unsubscribe('child_process', onSpawn);
-					if (before === undefined) delete process.env['GOMEMLIMIT'];
-					else process.env['GOMEMLIMIT'] = before;
-				}
-			},
-			catch: notStarted
-		})
-	);
-
+const notStarted = (cause: unknown) => typingFailed(`the compiler did not start: ${String(cause)}`);
 const START = Duration.seconds(30);
 const DEATH = Duration.millis(100);
-/** Starts a compiler reading `files`; near `memoryMiB`, when given, its collector works harder (`GOMEMLIMIT`). */
-export const startCompiler = Effect.fn('hostApi.compiler.start')(function* (
-	files: CompilerFiles,
-	memoryMiB?: number
-) {
-	// a start given up is a process to end: from here on it is held
-	const { api, child, first } = yield* Effect.uninterruptibleMask((restore) =>
-		spawned(files, memoryMiB).pipe(
-			Effect.flatMap(({ api, child, first }) =>
-				restore(
-					Effect.tryPromise({ try: () => first, catch: notStarted }).pipe(
-						Effect.timeoutOrElse({
-							duration: START,
-							orElse: () => Effect.fail(notStarted('it took over 30 s'))
-						})
+
+export const startEngine = Effect.fn('hostApi.types.start')(function* () {
+	const binary = compilerProgram();
+	if (binary === undefined) return yield* notStarted(`no build for ${machine}`);
+	const reader = mapperProgram();
+	const folder = yield* Effect.tryPromise({
+		// (a link leads the compiler nowhere, and macOS's own folder is behind one)
+		try: async () => mkdtemp(join(await realpath(tmpdir()), 'types-')),
+		catch: notStarted
+	});
+	const clean = Effect.promise(() => rm(folder, { recursive: true, force: true }));
+	const started = Effect.gen(function* () {
+		const mapper = join(folder, 'svelte');
+		yield* Effect.tryPromise({
+			try: async () => {
+				await mkdir(mapper);
+				await writeFile(
+					join(mapper, 'package.json'),
+					JSON.stringify({
+						name: '@norbital-ai/svelte',
+						version: '1.0.0',
+						typescript: {
+							contentMapper: {
+								exec: [reader, '--content-mapper'],
+								compilerOptions: ['isolatedDeclarations'],
+								extensions: ['.svelte']
+							}
+						}
+					})
+				);
+			},
+			catch: notStarted
+		});
+		// the compiler makes this folder, and its socket in it
+		const pipe = join(folder, 'pipe');
+		const child = spawn(
+			binary,
+			[
+				'--api',
+				'--async',
+				'--cwd',
+				'/',
+				'--useCaseSensitiveFileNames=true',
+				...(reader === undefined ? [] : ['--runExternalCode']),
+				'--pipe',
+				pipe
+			],
+			{
+				stdio: 'ignore',
+				env: {
+					...(process.env['TMPDIR'] === undefined ? {} : { TMPDIR: process.env['TMPDIR'] }),
+					TSRS_FAST: '1',
+					...mapperEnv(
+						ROOT,
+						SHIMS.map((path) => `${OURS}/${basename(path)}`)
 					)
-				).pipe(
-					Effect.map((first) => ({ api, child, first })),
-					Effect.onError(() => Effect.sync(() => child.kill('SIGKILL')))
-				)
-			)
-		)
-	);
-	const { pid } = child;
-	if (pid === undefined) return yield* notStarted('it has no process');
-	const alive = () => child.exitCode === null && child.signalCode === null;
-	const ended = yield* Deferred.make<void>();
-	const end = () => Deferred.doneUnsafe(ended, Effect.void);
-	if (alive()) child.once('exit', end);
-	else end();
-	const stopped = Effect.fail(
-		new TypingError({ reason: 'stopped', message: 'The compiler stopped.' })
-	);
-	let last = first;
-	let spentMs = 0;
-	return {
-		pid,
-		projects: () => last.getProjects().map((project) => project.configFileName),
-		update: async (change) => {
-			const before = last;
-			last = await api.updateSnapshot(change);
-			await before.dispose();
-		},
-		project: (config) => {
-			const project = last.getProject(config);
-			if (project === undefined) throw new Error(`${config} did not open`);
-			return project;
-		},
-		ask: (work) =>
-			Effect.raceFirst(
-				Effect.tryPromise({ try: work, catch: typingFailed }).pipe(
-					// a request may fail for its death before the system says that it died
-					Effect.catchIf(
-						({ reason }) => reason === 'failed',
-						(error) =>
-							Deferred.await(ended).pipe(
-								Effect.timeoutOrElse({ duration: DEATH, orElse: () => Effect.fail(error) }),
-								Effect.andThen(stopped)
-							)
-					)
+				}
+			}
+		);
+		const ended = yield* Deferred.make<void>();
+		const end = () => Deferred.doneUnsafe(ended, Effect.void);
+		child.once('exit', end);
+		child.once('error', end);
+		const gone = Effect.andThen(
+			Deferred.await(ended),
+			Effect.fail(new TypingError({ reason: 'stopped', message: 'The compiler stopped.' }))
+		);
+		const socket = join(pipe, 'socket');
+		yield* Effect.sync(() => existsSync(socket) && statSync(socket).isSocket()).pipe(
+			Effect.repeat({ until: (there) => there, schedule: Schedule.spaced('2 millis') }),
+			Effect.raceFirst(gone),
+			Effect.timeoutOrElse({
+				duration: START,
+				orElse: () => Effect.fail(notStarted('it took over 30 s'))
+			}),
+			Effect.onError(() => Effect.sync(() => child.kill('SIGKILL')))
+		);
+		const { pid } = child;
+		if (pid === undefined) return yield* notStarted('it has no process');
+		const api = new API({ pipe: socket });
+		return {
+			pid,
+			api,
+			mapper: reader === undefined ? undefined : mapper,
+			ask: (work) =>
+				Effect.raceFirst(
+					Effect.tryPromise({ try: work, catch: typingFailed }).pipe(
+						// a request may fail for its death before the system says that it died
+						Effect.catchIf(
+							({ reason }) => reason === 'failed',
+							(error) =>
+								gone.pipe(
+									Effect.timeoutOrElse({ duration: DEATH, orElse: () => Effect.fail(error) })
+								)
+						)
+					),
+					gone
 				),
-				Effect.andThen(Deferred.await(ended), stopped)
-			),
-		cpuMs: Effect.try(() => (spentMs = cpuOf(pid))).pipe(
-			// the system no longer knows the process: it ended
-			Effect.catch(() => Effect.sync(() => spentMs))
-		),
-		stop: Effect.andThen(
-			Effect.sync(() => child.kill('SIGKILL')),
-			Deferred.await(ended)
-		)
-	} satisfies Compiler;
+			// none where the system no longer knows the process: it ended
+			usage: Effect.map(Effect.option(Effect.tryPromise(() => usageOf(pid))), Option.getOrUndefined),
+			stop: Effect.gen(function* () {
+				child.kill('SIGKILL');
+				yield* Deferred.await(ended);
+				yield* clean;
+			})
+		} satisfies Engine;
+	});
+	return yield* started.pipe(Effect.onError(() => clean));
 });

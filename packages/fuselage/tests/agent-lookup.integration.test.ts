@@ -146,7 +146,7 @@ const workspace = Effect.gen(function* () {
 		bindings: Effect.sync(() => bindingsAt(t.clock.now(), 'UTC')),
 		announce: Context.get(context, Wake).at,
 		media: { files: Context.get(context, Files), images: Context.get(context, Images) },
-		typeService: typing_port(yield* checker, () => scriptWorkspace('agent-lookup')),
+		typeService: typing_port(yield* checker, scriptWorkspace('agent-lookup')),
 		// the administrator may change the workspace's source
 		draft: () => Promise.resolve({ files: async () => [], read: async () => null })
 	}).pipe(Effect.provide(context));

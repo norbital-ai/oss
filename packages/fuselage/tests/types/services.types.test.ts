@@ -12,7 +12,7 @@ import type {
 	Unavailable
 } from '@norbital-ai/host-api';
 // Type corpus for the engine service contracts: each pinned member's parameters and answer, exactly. Never run,
-// only checked (`tsgo -p tests/tsconfig.json`): a Shape that drifts from its pin is a type error on its line.
+// only checked (`tsrs -p tests/tsconfig.json`): a Shape that drifts from its pin is a type error on its line.
 import type { Effect, Option, Stream } from 'effect';
 import type { Json } from '../../src/decl/values.ts';
 import type { Frame } from '../../src/protocol/schema.ts';

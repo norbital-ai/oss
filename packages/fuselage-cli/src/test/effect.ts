@@ -241,7 +241,7 @@ const checked = (root: string) =>
 				storedCheck(
 					root,
 					compiler
-						.check(root, { timing: false })
+						.check(root, { timing: false, guest: true })
 						.pipe(Effect.provide(node), Effect.mapError(invalid))
 				)
 			);

@@ -45,7 +45,7 @@
 	],
 	"scripts": {
 		"build": "node ../../scripts/build-package.ts tsc -p tsconfig.json --outDir {}",
-		"lint": "tsc -p tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit",
+		"lint": "tsrs -p tsconfig.json --noEmit && tsrs -p tests/tsconfig.json --noEmit",
 		"prepack": "bun run turbo run build --filter=@norbital-ai/providers"
 	},
 	"dependencies": {

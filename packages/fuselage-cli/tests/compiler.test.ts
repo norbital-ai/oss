@@ -16,12 +16,11 @@ import type { CheckDiagnostic } from '@norbital-ai/host-api';
 import type { EngineManifest } from '../../fuselage/src/engine/manifest.ts';
 import { engine_manifest } from '../../fuselage/src/engine/manifest.ts';
 import { load, manifestErrors } from '../src/compiler/load.ts';
-import { namesIndex, writeNames } from '../src/compiler/names.ts';
+import { namesIndex } from '../src/compiler/names.ts';
 import { install } from '../../fuselage/src/decl/runtime/guest.ts';
 install();
 const fixture = (name: string) =>
 	fileURLToPath(new URL(`../../fuselage/tests/fixtures/${name}`, import.meta.url));
-const FUSELAGE = '../../../../src/index.ts'; // src as seen from a fixture's .norbital/
 describe('next compiler: discover', () => {
 	it.live(
 		'loads nested model folders by leaf identity, with parent models and sibling representations',
@@ -512,17 +511,13 @@ describe('next compiler: load', () => {
 });
 describe('next compiler: names index', () => {
 	it.live(
-		'prints each evaluated declaration as literal types, sorted, written only on change',
+		'prints each evaluated declaration as literal types, sorted',
 		() =>
 			Effect.gen(function* () {
 				const root = fixture('good');
 				const { files } = yield* discover(root);
 				const { manifest } = yield* load(root, files);
-				const text = namesIndex(files, manifest, FUSELAGE);
-				rmSync(join(root, '.norbital'), { recursive: true, force: true });
-				expect(yield* writeNames(root, text)).toBe(true);
-				expect(yield* writeNames(root, text)).toBe(false);
-				expect(readFileSync(join(root, '.norbital/names.ts'), 'utf8')).toBe(text);
+				const text = namesIndex(files, manifest);
 				expect(text).toContain('models: {');
 				expect(text).toContain('"description": "Buyers";');
 				expect(text).toContain('"orders.customer": "customers";');

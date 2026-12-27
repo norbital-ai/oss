@@ -1,71 +1,58 @@
 /// <reference types="node" />
-// What the checker and the editor read of an open project: a hover, a type expression's answer, references and the rest
-// of the editor's questions, over `workspace.ts`'s positions and diagnostics.
+// What a question reads of an open project: a hover, a type expression's answer, references, errors and the rest, by the
+// workspace's own paths, lines and columns. The compiler reads a component as TypeScript of its own making, and a file's
+// `spanMap` leads from there to the component's text and back.
 import {
 	CompletionItemKind,
-	NodeBuilderFlags,
+	DiagnosticCategory,
+	TypeFormatFlags,
 	SignatureKind,
 	SymbolFlags,
+	type Diagnostic,
 	type NodeHandle,
 	type Project,
 	type Symbol as TsSymbol,
 	type Type
-} from '@typescript/native/unstable/async';
-import type { Node } from '@typescript/native/unstable/ast';
+} from 'tsrs/async';
+import {
+	SpanMap,
+	type Node,
+	type SourceFile,
+	type SpanMapFeature,
+	type SpanMapFidelity
+} from 'tsrs/ast';
 import {
 	isExportAssignment,
 	isIdentifier,
 	isIndexedAccessTypeNode,
 	isImportTypeNode,
+	isStringLiteralLikeNode,
 	isTypeAliasDeclaration,
 	isTypeQueryNode,
 	isTypeReferenceNode,
 	isVariableStatement
-} from '@typescript/native/unstable/ast/is';
-import { formatSyntaxKind } from '@typescript/native/unstable/ast/utils';
-import { TypingError } from './process.ts';
+} from 'tsrs/ast/is';
+import { formatSyntaxKind } from 'tsrs/ast/utils';
+import { mapperProgram, NO_COMPONENTS, ROOT, TypingError } from './process.ts';
+import type {
+	LangCompletion,
+	LangDiagnostic,
+	LangHover,
+	LangOutline,
+	LangPosition,
+	LangTypeText
+} from './questions.ts';
 import { structureOf } from './structure.ts';
-import { view, type Held, type LangPosition } from './workspace.ts';
-
-/** Hover result at a workspace position: symbol name, compiler-resolved type, docs and declaration site. */
-export type LangHover = {
-	readonly name?: string;
-	readonly type?: string;
-	readonly docs: string;
-	/** Where the symbol (an import's target) is declared. */
-	readonly at?: LangPosition;
-};
-
-/** A type expression as the compiler resolves it, its top level expanded: its type, its docs and its members. */
-export type LangTypeText = {
-	readonly type: string;
-	readonly docs: string;
-	readonly members?: readonly string[];
-};
-
-/** One top-level declaration in a workspace file outline. */
-export type LangOutline = {
-	readonly kind: string;
-	readonly name: string | null;
-	readonly line: number;
-};
-
-/** One completion candidate returned at a workspace position. */
-export type LangCompletion = {
-	readonly name: string;
-	readonly kind?: string;
-	readonly detail?: string;
-};
 
 const LIMIT = { references: 500, members: 200, memberDocs: 300, near: 8 } as const;
-const EXPANDED = NodeBuilderFlags.NoTruncation | NodeBuilderFlags.InTypeAlias;
+const EXPANDED = TypeFormatFlags.NoTruncation | TypeFormatFlags.InTypeAlias;
 
 /** The words a name is made of, in lower case. */
 const wordsOf = (name: string): ReadonlySet<string> =>
 	new Set((name.match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+/g) ?? []).map((word) => word.toLowerCase()));
 
 const nameOf = (node: Node): Node =>
-	node.forEachChild((c) => (isIdentifier(c) ? c : undefined)) ?? node;
+	node.forEachChild((c) => (isIdentifier(c) || isStringLiteralLikeNode(c) ? c : undefined)) ?? node;
 
 const outlineName = (s: Node): string | null => {
 	if (isVariableStatement(s))
@@ -95,12 +82,109 @@ const documented = (query: Node): Node | undefined =>
 export const aliases = (preamble: string, expressions: readonly string[]) =>
 	`${preamble}\n${expressions.map((expression, i) => `export type __t${i} = ${expression};`).join('\n')}\n`;
 
-export function language(project: Project, held: Held) {
-	const base = view(project, held),
-		c = project.checker;
+const PACKAGES = '/node_modules/';
+/** A path as its workspace has it: a package's under `node_modules`, wherever its folder is. */
+export const shown = (path: string) => {
+	const at = path.lastIndexOf(PACKAGES);
+	return at === -1 ? path.slice(ROOT.length + 1) : path.slice(at + 1);
+};
+const lineColumn = (text: string, offset: number) => {
+	const before = text.slice(0, offset).split('\n');
+	return { line: before.length, column: (before.at(-1) ?? '').length + 1 };
+};
+const CATEGORY = new Map<number, LangDiagnostic['category']>([
+	[DiagnosticCategory.Error, 'error'],
+	[DiagnosticCategory.Warning, 'warning'],
+	[DiagnosticCategory.Suggestion, 'suggestion']
+]);
+/** Text with the workspace's own paths in place of the compiler's. */
+const plain = (text: string) =>
+	text.replace(/\/[^\s"'`()]*?\/node_modules\//g, 'node_modules/').replaceAll(`${ROOT}/`, '');
+const messageOf = (d: Diagnostic, depth = 0): string =>
+	[
+		plain(d.text),
+		...(d.messageChain ?? []).map((m) => `\n${'  '.repeat(depth + 1)}${messageOf(m, depth + 1)}`)
+	].join('');
+/** The compiler has no reader of components any more: what it says of them from then on is about nothing. */
+const NO_READER = new Set([18069, 18099]);
+/** Errors as the workspace's: one in a package is not its own. */
+export const located = (found: readonly Diagnostic[]): LangDiagnostic[] =>
+	found.flatMap((d) => {
+		if (NO_READER.has(d.code))
+			throw new TypingError({ reason: 'stopped', message: 'The reader of components stopped.' });
+		if (d.fileName?.includes(PACKAGES) === true) return [];
+		return [
+			{
+				path: d.fileName === undefined ? 'tsconfig.json' : shown(d.fileName),
+				line: (d.startPosition?.line ?? 0) + 1,
+				column: (d.startPosition?.character ?? 0) + 1,
+				// a component that does not parse has no number of its own
+				code: Math.max(0, d.code),
+				category: CATEGORY.get(d.category) ?? 'message',
+				message: messageOf(d)
+			}
+		];
+	});
+
+export function language(project: Project) {
+	const c = project.checker,
+		sources = new Map<string, Promise<SourceFile | undefined>>();
+	const source = (path: string) => {
+		const asked = sources.get(path) ?? project.program.getSourceFile(path);
+		sources.set(path, asked);
+		return asked;
+	};
+	/** A place in what the compiler reads, in the workspace's text; none in what was made around a component. */
+	const position = async (
+		path: string,
+		offset: number,
+		made: (fidelity: SpanMapFidelity) => boolean = SpanMap.isNone
+	): Promise<LangPosition | undefined> => {
+		const file = await source(path);
+		if (file?.spanMap === undefined)
+			return file === undefined
+				? undefined
+				: { path: shown(path), ...lineColumn(file.text, offset) };
+		const at = file.spanMap.virtualToOriginalPosition(offset);
+		return made(at.fidelity)
+			? undefined
+			: { path: shown(path), ...lineColumn(file.originalText, at.position) };
+	};
+	/** A workspace's file as the compiler has it. */
+	const file = async (path: string) => {
+		const at = `${ROOT}/${path}`;
+		if ((await source(at)) !== undefined) return at;
+		throw new TypingError({
+			reason: 'refused',
+			message:
+				path.endsWith('.svelte') && mapperProgram() === undefined
+					? NO_COMPONENTS
+					: `${path} is not a file of this workspace`
+		});
+	};
+	/** The other way; `null` where a component has nothing the compiler reads. */
+	const placed = async ({ path, line, column }: LangPosition, feature: SpanMapFeature) => {
+		const at = await file(path),
+			of = await source(at);
+		if (of === undefined) return null;
+		const lines = of.originalText.split('\n'),
+			on = Math.min(Math.max(1, line), lines.length),
+			offset =
+				lines.slice(0, on - 1).reduce((sum, l) => sum + l.length + 1, 0) +
+				Math.min(Math.max(0, column - 1), (lines[on - 1] ?? '').length);
+		if (of.spanMap === undefined) return { file: at, offset };
+		const [first] = of.spanMap.originalToVirtualPositions(offset, feature);
+		return first === undefined ? null : { file: at, offset: first.position };
+	};
+	/** These files' errors. */
+	const diagnostics = async (files: readonly string[]) =>
+		located([
+			...(await project.program.getSyntacticDiagnostics(files)),
+			...(await project.program.getSemanticDiagnostics(files))
+		]);
 	const declared = async (handle: NodeHandle) => {
 		const node = await handle.resolve(project);
-		return node === undefined ? undefined : base.position(handle.path, nameOf(node).getStart());
+		return node === undefined ? undefined : position(handle.path, nameOf(node).getStart());
 	};
 	const target = async (symbol: TsSymbol) =>
 		symbol.flags & SymbolFlags.Alias ? c.getAliasedSymbol(symbol) : symbol;
@@ -119,7 +203,7 @@ export function language(project: Project, held: Held) {
 				: await Promise.all([c.getDocumentationCommentOfSymbol(of), c.getJsDocTagsOfSymbol(of)]);
 		return {
 			...(symbol === undefined ? {} : { name: symbol.name }),
-			...(type === undefined ? {} : { type: await c.typeToString(type, undefined, flags) }),
+			...(type === undefined ? {} : { type: plain(await c.typeToString(type, undefined, flags)) }),
 			docs: [
 				comment,
 				...tags.map((tag) => `@${tag.name}${tag.text === undefined ? '' : ` ${tag.text}`}`)
@@ -133,7 +217,8 @@ export function language(project: Project, held: Held) {
 		const root = await c.getTypeAtPosition(file, offset);
 		if (root === undefined) return [];
 		const out: string[] = [];
-		const text = (type: Type) => c.typeToString(type, undefined, NodeBuilderFlags.NoTruncation);
+		const text = async (type: Type) =>
+			plain(await c.typeToString(type, undefined, TypeFormatFlags.NoTruncation));
 		const walk = async (type: Type, parameter?: string) => {
 			if (out.length >= LIMIT.members) return;
 			if (type.isUnionType() || type.isIntersectionType()) {
@@ -186,7 +271,7 @@ export function language(project: Project, held: Held) {
 			if (imported === undefined && isImportTypeNode(node)) imported = node.argument;
 			else node.forEachChild(find);
 		};
-		(await base.source(file))?.forEachChild(find);
+		(await source(file))?.forEachChild(find);
 		const module = imported === undefined ? undefined : await c.getSymbolAtPosition(file, imported.getEnd() - 1);
 		if (module === undefined) return [];
 		const near = (await c.getExportsOfModule(module))
@@ -201,23 +286,25 @@ export function language(project: Project, held: Held) {
 		);
 	};
 	return {
-		...base,
+		file,
+		placed,
+		diagnostics,
 		hover,
 		namesNear,
 		/** Alias `__t<index>` of a file `aliases` wrote: its lines, and what it is; none when another swallowed it. */
 		aliased: async (file: string, index: number) => {
-			const source = await base.source(file);
-			const alias = source?.statements
+			const of = await source(file);
+			const alias = of?.statements
 				.filter(isTypeAliasDeclaration)
 				.find((statement) => statement.name.text === `__t${index}`);
 			if (alias === undefined) return undefined;
-			const at = alias.name.getStart(source),
+			const at = alias.name.getStart(of),
 				named = documented(alias.type);
 			const docs = async () =>
 				named === undefined ? '' : ((await hover(file, named.getEnd() - 1))?.docs ?? '');
 			const [from, to] = await Promise.all([
-				base.position(file, alias.getStart(source)),
-				base.position(file, alias.getEnd())
+				position(file, alias.getStart(of)),
+				position(file, alias.getEnd())
 			]);
 			return {
 				from: from?.line ?? 0,
@@ -233,7 +320,7 @@ export function language(project: Project, held: Held) {
 					const type = await c.getTypeAtPosition(file, at);
 					return type === undefined
 						? undefined
-						: { type: await structureOf(c, type), docs: await docs() };
+						: { type: plain(await structureOf(c, type)), docs: await docs() };
 				}
 			};
 		},
@@ -243,18 +330,18 @@ export function language(project: Project, held: Held) {
 			const node = decl === undefined ? undefined : await decl.resolve(project);
 			if (node === undefined) return [];
 			const name = nameOf(node);
-			const entries = await c.getReferencedSymbolsForNode(name, name.getStart());
+			const entries = await project.languageService.getReferencedSymbolsForNode(name, name.getStart());
 			const out = new Map<string, LangPosition>();
 			for (const ref of entries.flatMap((e) => e.references).slice(0, LIMIT.references)) {
 				const resolved = await ref.resolve(project);
 				const at =
-					resolved === undefined ? undefined : await base.position(ref.path, resolved.getStart());
+					resolved === undefined ? undefined : await position(ref.path, resolved.getStart());
 				if (at !== undefined) out.set(`${at.path}:${at.line}:${at.column}`, at);
 			}
 			return [...out.values()];
 		},
 		completions: async (file: string, offset: number): Promise<readonly LangCompletion[]> => {
-			const info = await c.getCompletionsAtPosition(file, offset).catch((error: unknown) => {
+			const info = await project.languageService.getCompletionsAtPosition(file, offset).catch((error: unknown) => {
 				if (!String(error).includes('needs auto imports')) throw error;
 				throw new TypingError({
 					reason: 'refused',
@@ -273,13 +360,17 @@ export function language(project: Project, held: Held) {
 			return type === undefined ||
 				(await c.getSignaturesOfType(type, SignatureKind.Call)).length === 0
 				? []
-				: [await c.typeToString(type, undefined, EXPANDED)];
+				: [plain(await c.typeToString(type, undefined, EXPANDED))];
 		},
 		outline: async (file: string): Promise<readonly LangOutline[]> => {
-			const source = await base.source(file);
+			const of = await source(file);
 			const out: LangOutline[] = [];
-			for (const statement of source?.statements ?? []) {
-				const at = await base.position(file, statement.getStart(source));
+			for (const statement of of?.statements ?? []) {
+				const at = await position(
+					file,
+					statement.getStart(of),
+					(fidelity) => !SpanMap.isExact(fidelity)
+				);
 				if (at !== undefined)
 					out.push({
 						kind: formatSyntaxKind(statement.kind),

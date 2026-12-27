@@ -3,9 +3,10 @@
 // workspace on disk, every package (svelte2tsx's shims' `svelte` included) from the workspace's own `node_modules`.
 import {
 	cpSync,
-	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
+	readFileSync,
 	realpathSync,
 	rmSync,
 	symlinkSync,
@@ -17,7 +18,8 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from '@effect/vitest';
 import * as NodeServices from '@effect/platform-node/NodeServices';
 import { Effect } from 'effect';
-import { typeKey, types } from '../src/cli/check.ts';
+import { NAMES_INDEX } from '@norbital-ai/host-api';
+import { types } from '../src/cli/check.ts';
 
 const SVELTE = realpathSync(
 	fileURLToPath(new URL('../../../node_modules/svelte', import.meta.url))
@@ -35,22 +37,24 @@ const CONFIG = {
 	include: ['src/**/*.ts', 'src/**/*.svelte']
 };
 
-it.live('the compiler-only pass writes the type setup without walking workspace files', () =>
+/** The names of a workspace that declares none. */
+const NO_NAMES = 'export {};\n';
+
+it.live('without the type errors, the names index is left for whoever asks for them', () =>
 	Effect.gen(function* () {
 		const root = yield* Effect.acquireRelease(
 			Effect.sync(() => mkdtempSync(join(tmpdir(), 'norbital-front-'))),
 			(dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true }))
 		);
+		mkdirSync(join(root, '.norbital'));
 		writeFileSync(join(root, 'tsconfig.json'), JSON.stringify(CONFIG));
-		symlinkSync(join(root, 'missing.ts'), join(root, 'unreadable.ts'));
-		expect(yield* types(root, { types: false })).toEqual([]);
-		expect(existsSync(join(root, '.norbital', 'tsconfig.json'))).toBe(true);
-		expect(existsSync(join(root, '.norbital', 'fuselage.d.ts'))).toBe(true);
+		expect(yield* types(root, NO_NAMES, { tsTypes: false })).toEqual({ errors: [], advice: [] });
+		expect(readFileSync(join(root, NAMES_INDEX), 'utf8')).toBe(NO_NAMES);
 	}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
 );
 
 it.live(
-	"checks .ts files and components against the workspace's own svelte, cached until a file or the config moves",
+	"checks .ts files and components against the workspace's own svelte, writing nothing",
 	() =>
 		Effect.gen(function* () {
 			const root = yield* Effect.acquireRelease(
@@ -68,8 +72,11 @@ it.live(
 				filter: (from) => !from.startsWith(join(SVELTE, 'node_modules'))
 			});
 			symlinkSync(join(SVELTE, 'node_modules'), join(svelte, 'node_modules'));
-			const diagnostics = () =>
-				types(root).pipe(Effect.map((found) => found.map((d) => `${d.path}:${d.line}:${d.code}`)));
+			const found = (kind: 'errors' | 'advice') =>
+				types(root, NO_NAMES).pipe(
+					Effect.map((all) => all[kind].map((d) => `${d.path}:${d.line}:${d.code}`))
+				);
+			const diagnostics = () => found('errors');
 
 			write('tsconfig.json', JSON.stringify(CONFIG));
 			write('src/value.ts', 'export const value = 1;\n');
@@ -83,8 +90,7 @@ it.live(
 				'<script lang="ts">\n\timport Card from \'./Card.svelte\';\n</script>\n\n<Card>\n\t<p>body</p>\n\t{#snippet footer()}<p>end</p>{/snippet}\n</Card>\n'
 			);
 			expect(yield* diagnostics()).toEqual([]);
-			// the state the next check after an edit rechecks only the changed files and their importers from
-			expect(existsSync(join(root, '.norbital', 'cache', 'types-state.json'))).toBe(true);
+			expect(readdirSync(root).sort()).toEqual(['node_modules', 'src', 'tsconfig.json']);
 
 			write('src/value.ts', "export const value = 'changed';\n");
 			write(
@@ -93,7 +99,6 @@ it.live(
 			);
 			const errors = yield* diagnostics();
 			expect(errors).toEqual(['src/Bad.svelte:2:types/TS2322', 'src/main.ts:2:types/TS2322']);
-			// answered from the cache: the same files, the same verdict
 			expect(yield* diagnostics()).toEqual(errors);
 
 			write('src/Bad.svelte', '<p>fine</p>\n');
@@ -111,9 +116,16 @@ it.live(
 			);
 			expect(yield* diagnostics()).toEqual([]);
 
-			// the Svelte compiler's warnings fail a check too (the type check sees types only)
-			write('src/Photo.svelte', '<img src="photo.png" />\n');
-			expect(yield* diagnostics()).toEqual(['src/Photo.svelte:1:svelte/a11y_missing_attribute']);
+			// the Svelte compiler's warnings are advice, but for one: a page's `ctx` is one object while it is mounted
+			write(
+				'src/Photo.svelte',
+				'<script lang="ts">\n\tlet { ctx, name }: { ctx: { day: string }; name: string } = $props();\n\tconst day = ctx.day;\n\tconst first = name;\n</script>\n\n<img src="photo.png" />{day}{first}\n'
+			);
+			expect(yield* diagnostics()).toEqual([]);
+			expect(yield* found('advice')).toEqual([
+				'src/Photo.svelte:4:svelte/state_referenced_locally',
+				'src/Photo.svelte:7:svelte/a11y_missing_attribute'
+			]);
 			write('src/Photo.svelte', '<p>fine</p>\n');
 
 			// a component missing a required prop in markup fails on its tag, as a script error does
@@ -125,20 +137,4 @@ it.live(
 				expect.stringMatching(/^src\/Missing\.svelte:6:types\/TS\d+$/)
 			]);
 		}).pipe(Effect.provide(NodeServices.layer))
-);
-it.effect('a relinked Fuselage at the same version changes the type cache key', () =>
-	Effect.gen(function* () {
-		const root = mkdtempSync(join(tmpdir(), 'fuselage-type-key-'));
-		const fuselage = join(root, 'node_modules', '@norbital-ai', 'fuselage');
-		mkdirSync(join(fuselage, 'build'), { recursive: true });
-		writeFileSync(
-			join(fuselage, 'package.json'),
-			'{"name":"@norbital-ai/fuselage","version":"0.0.41"}'
-		);
-		writeFileSync(join(fuselage, 'build', 'index.d.ts'), 'export type A = 1;');
-		const before = yield* typeKey(root, new Map());
-		writeFileSync(join(fuselage, 'build', 'index.d.ts'), 'export type A = 2;');
-		expect(yield* typeKey(root, new Map())).not.toBe(before);
-		rmSync(root, { recursive: true, force: true });
-	}).pipe(Effect.provide(NodeServices.layer))
 );

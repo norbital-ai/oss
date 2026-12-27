@@ -1,7 +1,7 @@
 import { install } from '../../../src/decl/runtime/guest.ts';
 install();
 // A hand-written workspace for the type corpus: the `+model.ts` and `+<sync>.sync.ts` literals a template writes, every
-// body inline. `../registry.ts` is what `fuselage sync` prints for them: each body is typed from it by the model's name.
+// body inline. `../registry.ts` is what a check prints for them: each body is typed from it by the model's name.
 import { custom_field, model, sync } from '../../../src/index.ts';
 import type { Finding, Id, InstanceId, SyncRow } from '../../../src/index.ts';
 

@@ -49,8 +49,8 @@ import {
 	artifact_port,
 	tenant_db_port,
 	keys_port,
-	makeScriptChecker,
 	module_hash,
+	typesClient,
 	typing_port
 } from '@norbital-ai/host-api/node';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
@@ -68,6 +68,7 @@ import type { EngineManifest } from '../src/engine/manifest.ts';
 import { prepare_migrations } from '../../fuselage-cli/src/compiler/migrations.ts';
 import { node_ports, type NodePorts } from '../src/node/ports.ts';
 import { guests } from './support/guests.ts';
+import { scriptWorkspace } from './support/script-checker.ts';
 import { callbacks, guest } from './engine-fixture.ts';
 import { CHECKPOINTS } from '../../fuselage-cli/src/test/checkpoint.ts';
 import { client_contract } from '../src/engine/access/operation-outputs.ts';
@@ -578,16 +579,8 @@ describe('HOST_API conformance (D10a)', () => {
 					await built(at, sliceManifest);
 					const release = { id: `${RELEASE_ID}-linter`, artifact: artifact_port(at, fileURLToPath(DOCS_DIR)) };
 					const database = tenant_db_port(TenantDb.typed(PgliteDb.make(await freshClient())));
-					const checker = await Effect.runPromise(
-						makeScriptChecker({ limitMs: 60_000 }).pipe(Scope.provide(typingScope))
-					);
-					const modules = fileURLToPath(new URL('../../../node_modules', import.meta.url));
-					const typing = typing_port(checker, () => ({
-						id: SCOPE,
-						fuselage: 'checkout',
-						modules,
-						types: new Map()
-					}));
+					const types = await Effect.runPromise(typesClient().pipe(Scope.provide(typingScope)));
+					const typing = typing_port(types, scriptWorkspace(SCOPE));
 					const asked: AiRequest[] = [];
 					const facilities: Facilities = {
 						...facilitiesOf(database, []),

@@ -1,29 +1,11 @@
 /// <reference types="node" />
-// The editor of one workspace: the errors of its `.ts` and `.svelte` files, the language operations at a position in
-// either, unsaved buffers, type queries, and a compiler that is replaced when it takes too long or dies.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+// The eight questions an editor asks of a workspace, and all errors of it: in `.ts` and `.svelte` files, over unsaved text.
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
-import { makeEditor } from '../src/node/typing/editor.ts';
+import { typesClient } from '../src/node/typing/client.ts';
+import { editor, modules, places, TSCONFIG, type Files } from './support/typing.ts';
 
-const MODULES = fileURLToPath(new URL('../../../node_modules', import.meta.url));
 const GOOD = {
-	'tsconfig.json': JSON.stringify({
-		compilerOptions: {
-			target: 'ES2022',
-			module: 'ESNext',
-			moduleResolution: 'bundler',
-			strict: true,
-			noEmit: true,
-			skipLibCheck: true,
-			verbatimModuleSyntax: true,
-			types: []
-		},
-		include: ['src/**/*.ts', 'src/**/*.svelte']
-	}),
 	'src/total.ts':
 		'/** The sum of two amounts. */\nexport function total(a: number, b: number): number {\n\treturn a + b;\n}\n',
 	'src/use.ts': "import { total } from './total';\nexport const sum = total(1, 2);\n",
@@ -34,99 +16,90 @@ const GOOD = {
 	'src/Page.svelte':
 		"<script lang=\"ts\">\n\timport Card from './Card.svelte';\n\timport { sum } from './use';\n</script>\n\n<Card title={`total ${sum}`} />\n"
 };
-/** One deliberate error each: a `.ts` file, a component's script, a component's markup. */
-const WRONG = {
-	'src/bad.ts': 'export const wrong: string = 1;\n',
-	'src/Bad.svelte':
-		'<script lang="ts">\n\tconst count: number = \'many\';\n</script>\n\n<p>{count}</p>\n',
-	'src/BadUse.svelte':
-		'<script lang="ts">\n\timport Card from \'./Card.svelte\';\n</script>\n\n<Card title={42} />\n'
-};
-const EXPECTED = ['src/Bad.svelte:2:2322', 'src/BadUse.svelte:5:2322', 'src/bad.ts:1:2322'];
-const tree = (more: Readonly<Record<string, string>> = {}) =>
-	new Map(Object.entries({ ...GOOD, ...more }));
-const open = (more?: Readonly<Record<string, string>>, limitMs?: number) =>
-	makeEditor({
-		files: tree(more),
-		modules: MODULES,
-		...(limitMs === undefined ? {} : { limitMs })
+const open = (more: Files = {}) =>
+	Effect.gen(function* () {
+		return editor(yield* typesClient(), 'one', { ...GOOD, ...more }, yield* modules());
 	});
-const summary = (
-	found: ReadonlyArray<{ path: string; line: number; code: number; category: string }>
-) =>
-	found
-		.filter((d) => d.category === 'error')
-		.map((d) => `${d.path}:${d.line}:${d.code}`)
-		.sort();
 
-describe('the editor', () => {
+describe('the editor’s questions', () => {
 	it.live('reports the type errors of .ts files, component scripts and component markup', () =>
 		Effect.gen(function* () {
-			const editor = yield* open(WRONG);
-			const each = yield* Effect.forEach(Object.keys(WRONG), (path) => editor.diagnose(path));
-			expect(summary(each.flat())).toEqual(EXPECTED);
-			expect(yield* editor.diagnose('src/use.ts')).toEqual([]);
-			expect(summary(yield* editor.diagnoseAll)).toEqual(EXPECTED);
-			expect(yield* (yield* open()).diagnoseAll).toEqual([]);
+			// one deliberate error each
+			const wrong = {
+				'src/bad.ts': 'export const wrong: string = 1;\n',
+				'src/Bad.svelte':
+					'<script lang="ts">\n\tconst count: number = \'many\';\n</script>\n\n<p>{count}</p>\n',
+				'src/BadUse.svelte':
+					'<script lang="ts">\n\timport Card from \'./Card.svelte\';\n</script>\n\n<Card title={42} />\n'
+			};
+			const expected = ['src/Bad.svelte:2:2322', 'src/BadUse.svelte:5:2322', 'src/bad.ts:1:2322'];
+			const one = yield* open(wrong);
+			const each = yield* Effect.forEach(Object.keys(wrong), (path) => one.diagnose(path));
+			expect(places(each.flat())).toEqual(expected);
+			expect(yield* one.diagnose('src/use.ts')).toEqual([]);
+			expect(places(yield* one.errors())).toEqual(expected);
+			expect(yield* (yield* open()).errors()).toEqual([]);
 		})
 	);
 
 	it.live('hovers, follows and finds a symbol, outlines a file and answers its signature', () =>
 		Effect.gen(function* () {
-			const editor = yield* open();
+			const one = yield* open();
 			const at = { path: 'src/use.ts', line: 2, column: 20 };
-			expect(yield* editor.hover(at)).toMatchObject({
+			expect(yield* one.hover(at)).toMatchObject({
 				name: 'total',
 				type: '(a: number, b: number) => number',
 				docs: 'The sum of two amounts.',
 				at: { path: 'src/total.ts', line: 2, column: 17 }
 			});
-			expect(yield* editor.definition(at)).toEqual({ path: 'src/total.ts', line: 2, column: 17 });
-			expect((yield* editor.references(at)).map((r) => `${r.path}:${r.line}`)).toEqual(
+			expect(yield* one.definition(at)).toEqual({ path: 'src/total.ts', line: 2, column: 17 });
+			expect((yield* one.references(at)).map((r) => `${r.path}:${r.line}`)).toEqual(
 				expect.arrayContaining(['src/total.ts:2', 'src/use.ts:1', 'src/use.ts:2'])
 			);
-			expect(yield* editor.outline('src/total.ts')).toEqual([
+			expect(yield* one.outline('src/total.ts')).toEqual([
 				{ kind: 'FunctionDeclaration', name: 'total', line: 2 }
 			]);
-			expect(yield* editor.signature(at)).toEqual(['(a: number, b: number) => number']);
+			expect(yield* one.signature(at)).toEqual(['(a: number, b: number) => number']);
 			// inside a component as in a `.ts` file, and from a `.ts` file back to the components using it
-			expect(yield* editor.hover({ path: 'src/Card.svelte', line: 3, column: 8 })).toMatchObject({
+			expect(yield* one.hover({ path: 'src/Card.svelte', line: 3, column: 8 })).toMatchObject({
 				name: 'size',
 				type: 'number',
 				at: { path: 'src/Card.svelte', line: 3, column: 8 }
 			});
-			const sum = yield* editor.references({ path: 'src/use.ts', line: 2, column: 14 });
+			const sum = yield* one.references({ path: 'src/use.ts', line: 2, column: 14 });
 			expect(sum.map((r) => `${r.path}:${r.line}`)).toEqual(
 				expect.arrayContaining(['src/use.ts:2', 'src/Page.svelte:3', 'src/Page.svelte:6'])
 			);
+			// a component's attribute is what the component takes
+			const title = { path: 'src/Page.svelte', line: 6, column: 8 };
+			expect(yield* one.hover(title)).toMatchObject({ name: 'title', type: 'string' });
+			expect((yield* one.references(title)).map((r) => `${r.path}:${r.line}`)).toEqual(
+				expect.arrayContaining(['src/Card.svelte:2', 'src/Page.svelte:6'])
+			);
 			expect(
-				yield* Effect.flip(editor.hover({ path: 'src/none.ts', line: 1, column: 1 }))
-			).toMatchObject({
-				reason: 'refused'
-			});
+				yield* Effect.flip(one.hover({ path: 'src/none.ts', line: 1, column: 1 }))
+			).toMatchObject({ reason: 'refused' });
 		})
 	);
 
-	it.live('answers unsaved buffers as typed, until they are taken back', () =>
+	it.live('answers unsaved text as typed, until it is taken back', () =>
 		Effect.gen(function* () {
-			const editor = yield* open();
-			editor.change(
-				tree({
-					'src/use.ts':
-						"import { total } from './total';\nexport const sum: string = total(1, 2);\nsum.\n"
-				})
-			);
-			expect(summary(yield* editor.diagnose('src/use.ts'))).toContain('src/use.ts:2:2322');
-			const completions = yield* editor.completions({ path: 'src/use.ts', line: 3, column: 5 });
+			const one = yield* open();
+			one.edit({
+				'src/use.ts':
+					"import { total } from './total';\nexport const sum: string = total(1, 2);\nsum.\n"
+			});
+			expect(places(yield* one.diagnose('src/use.ts'))).toContain('src/use.ts:2:2322');
+			const completions = yield* one.completions({ path: 'src/use.ts', line: 3, column: 5 });
 			expect(completions.map((c) => c.name)).toContain('toUpperCase');
-			editor.change(tree());
-			expect(yield* editor.diagnose('src/use.ts')).toEqual([]);
+			one.edit(GOOD);
+			expect(yield* one.diagnose('src/use.ts')).toEqual([]);
 		})
 	);
 
 	it.live('retains optional and rest parameters, constraints and overloads in signatures', () =>
 		Effect.gen(function* () {
-			const editor = yield* open({
+			const one = yield* open({
 				'src/contracts.ts': `type Choose = <T extends string>(value: T, fallback?: T, ...others: readonly T[]) => T; export declare const choose: Choose;
 export declare function parse(value: string): string;
 export declare function parse(value: number): number;
@@ -135,7 +108,7 @@ parse;
 `
 			});
 			const signature = (line: number) =>
-				editor
+				one
 					.signature({ path: 'src/contracts.ts', line, column: 2 })
 					.pipe(Effect.map((each) => each.join('\n')));
 			const choose = yield* signature(4);
@@ -148,48 +121,42 @@ parse;
 
 	it.live('evaluates a type over the workspace, or answers the errors of asking it', () =>
 		Effect.gen(function* () {
-			const editor = yield* open();
+			const one = yield* open();
 			const imports = "import type { total } from '../src/total';";
-			expect(
-				yield* editor.type({ imports, type: '{ result: ReturnType<typeof total> }' })
-			).toMatchObject({ type: '{ result: number; }' });
-			for (const query of [
-				{ imports: "import type { Missing } from '../src/missing';", type: 'Missing' },
-				{
-					imports: 'type Contract<T extends { id: string }> = T;',
-					type: 'Contract<{ id: number }>'
-				},
-				{ imports: '', type: '{' }
-			]) {
-				const answer = yield* editor.type(query);
-				expect(answer?.type).toBeUndefined();
-				expect(answer?.diagnostics?.length).toBeGreaterThan(0);
-			}
-			expect(yield* editor.type({ imports, type: 'ReturnType<typeof total>' })).toMatchObject({
-				type: 'number'
+			expect(yield* one.type('{ result: ReturnType<typeof total> }', imports)).toMatchObject({
+				type: '{ result: number; }'
 			});
+			for (const [type, before] of [
+				['Missing', "import type { Missing } from '../src/missing';"],
+				['Contract<{ id: number }>', 'type Contract<T extends { id: string }> = T;'],
+				['{', '']
+			] as const) {
+				const answer = yield* one.type(type, before);
+				expect(answer).not.toHaveProperty('type');
+				expect(answer).toHaveProperty('diagnostics.0');
+			}
+			expect(yield* one.type('ReturnType<typeof total>', imports)).toMatchObject({ type: 'number' });
 			// a function's members are each call's parameters, under the parameter's name
-			const members = (type: string, before = '') =>
-				editor.type({ imports: before, type }).pipe(Effect.map((answer) => answer?.members));
-			expect(
-				yield* members(
+			for (const [type, members, before] of [
+				[
 					'Infer',
+					['request.prompt: string', 'request.output: O'],
 					'type Ask = { prompt: string }; interface Infer { (request: Ask): number; <const O extends string>(request: Ask & { output: O }): O }'
-				)
-			).toEqual(['request.prompt: string', 'request.output: O']);
-			expect(yield* members('(to: string, payload?: { text: string }) => void')).toEqual([
-				'to: string',
-				'payload.text: string'
-			]);
-			expect(yield* members('(...args: [url: string]) => void')).toEqual([
-				'...args: [url: string]'
-			]);
+				],
+				[
+					'(to: string, payload?: { text: string }) => void',
+					['to: string', 'payload.text: string'],
+					''
+				],
+				['(...args: [url: string]) => void', ['...args: [url: string]'], '']
+			] as const)
+				expect(yield* one.type(type, before)).toMatchObject({ members });
 		})
 	);
 
 	it.live('a component answers what it takes, and a name a module lacks the ones near it', () =>
 		Effect.gen(function* () {
-			const editor = yield* open({
+			const one = yield* open({
 				'src/kit.ts': [
 					"import type { Component } from 'svelte';",
 					'type ChartProps = {\n\tof: string;\n\t/** The category. */\n\tx: string;\n};',
@@ -201,23 +168,24 @@ parse;
 					'export type Page = { rows: string[] };'
 				].join('\n')
 			});
-			const ask = (type: string) => editor.type({ imports: '', type });
 			for (const name of ['Chart', 'SeriesChart'])
-				expect(yield* ask(`typeof import('../src/kit').${name}`)).toEqual({
+				expect(yield* one.type(`typeof import('../src/kit').${name}`)).toEqual({
 					type: 'Component<{ of: string; x: string; }>',
 					docs: 'Draws numbers.',
 					members: ['of: string', 'x: string // The category.']
 				});
-			expect(yield* ask("import('../src/kit').Page")).toMatchObject({ type: '{ rows: string[]; }' });
-			expect(yield* ask("import('../src/kit').ChartProps['of']")).toMatchObject({
+			expect(yield* one.type("import('../src/kit').Page")).toMatchObject({
+				type: '{ rows: string[]; }'
+			});
+			expect(yield* one.type("import('../src/kit').ChartProps['of']")).toMatchObject({
 				diagnostics: [{ code: 2694 }],
 				near: ['typeof Chart', 'typeof chart_line', 'ChartSeries', 'typeof SeriesChart']
 			});
 			// a value asked for as a type is the nearest there is
-			expect(yield* ask("import('../src/kit').chart_line")).toMatchObject({
+			expect(yield* one.type("import('../src/kit').chart_line")).toMatchObject({
 				near: ['typeof chart_line', 'typeof Chart', 'ChartSeries', 'typeof SeriesChart']
 			});
-			expect(yield* ask("import('../src/kit').Ledger")).toEqual({
+			expect(yield* one.type("import('../src/kit').Ledger")).toEqual({
 				diagnostics: [expect.objectContaining({ code: 2694 })]
 			});
 		})
@@ -225,7 +193,7 @@ parse;
 
 	it.live('preserves JSDoc parameters, returns, examples and deprecation through aliases', () =>
 		Effect.gen(function* () {
-			const editor = yield* open({
+			const one = yield* open({
 				'src/documented.ts': `/** Adds a surcharge.
  * @param amount The base amount.
  * @returns The amount with its surcharge.
@@ -242,10 +210,9 @@ export interface API {
 				'src/reexport.ts': "export { surcharge as calculate } from './documented';\n",
 				'src/consumer.ts': "import { calculate } from './reexport';\ncalculate(10);\n"
 			});
-			const type = (expression: string) => editor.type({ imports: '', type: expression });
 			for (const answer of [
-				yield* editor.hover({ path: 'src/consumer.ts', line: 2, column: 2 }),
-				yield* type("typeof import('../src/reexport').calculate")
+				yield* one.hover({ path: 'src/consumer.ts', line: 2, column: 2 }),
+				yield* one.type("typeof import('../src/reexport').calculate")
 			])
 				for (const part of [
 					'Adds a surcharge.',
@@ -254,48 +221,105 @@ export interface API {
 					'surcharge(10) // 11',
 					'@deprecated Use the rate calculator.'
 				])
-					expect(answer?.docs).toContain(part);
-			expect((yield* type("import('../src/documented').API['calculate']"))?.docs).toContain(
-				'Calculates the surcharge without I/O.'
-			);
-			expect((yield* type("typeof import('../src/total').total"))?.docs).toBe(
-				'The sum of two amounts.'
-			);
-			expect(yield* type("typeof import('effect').Schema.NumberFromString")).toMatchObject({
-				type: 'NumberFromString',
-				docs: expect.stringContaining('NaN')
-			});
+					expect(answer).toMatchObject({ docs: expect.stringContaining(part) });
+			for (const [type, docs] of [
+				["import('../src/documented').API['calculate']", 'Calculates the surcharge without I/O.'],
+				["typeof import('../src/total').total", 'The sum of two amounts.'],
+				["typeof import('effect').Schema.NumberFromString", 'NaN']
+			] as const)
+				expect(yield* one.type(type)).toMatchObject({ docs: expect.stringContaining(docs) });
 		})
 	);
+});
 
-	it.live('refuses files outside its workspace and its packages', () =>
+/** Edits one after another, each with the files in error after it. */
+const EDITS: readonly (readonly [string, Readonly<Record<string, string | null>>, readonly string[]])[] = [
+	['a body edit', { 'src/alone.ts': 'export const alone: string = 2;\n' }, ['src/alone.ts']],
+	[
+		'a changed export breaks what imports it, through another file too',
+		{ 'src/a.ts': 'export const amount: string = "1";\nexport type Kind = "y";\n' },
+		['src/alone.ts', 'src/b.ts', 'src/c.ts', 'src/lazy.ts']
+	],
+	[
+		'the fix clears them',
+		{ 'src/a.ts': 'export const amount: number = 1;\nexport type Kind = "x" | "y";\n' },
+		['src/alone.ts']
+	],
+	[
+		"a component's props break the page using it",
+		{
+			'src/Card.svelte':
+				'<script lang="ts">\n\tlet { title }: { title: number } = $props();\n</script>\n\n<p>{title}</p>\n'
+		},
+		['src/Page.svelte', 'src/alone.ts']
+	],
+	[
+		// only its own error: what uses it is told nothing false of it
+		'a component that does not parse',
+		{ 'src/Card.svelte': '<script lang="ts">\n\tlet x = 1;\n</script>\n{#if x}\n' },
+		['src/Card.svelte', 'src/alone.ts']
+	],
+	['the component as it was', { 'src/Card.svelte': GOOD['src/Card.svelte'] }, ['src/alone.ts']],
+	[
+		'an import of a missing file',
+		{
+			'src/c.ts':
+				"import { doubled } from './b.ts';\nimport { extra } from './extra.ts';\nexport const total: number = doubled + extra;\n"
+		},
+		['src/alone.ts', 'src/c.ts']
+	],
+	['the file created', { 'src/extra.ts': 'export const extra: number = 3;\n' }, ['src/alone.ts']],
+	['and deleted again', { 'src/extra.ts': null }, ['src/alone.ts', 'src/c.ts']],
+	[
+		'a global declaration',
+		{ 'src/global.d.ts': 'declare const LIMIT: string;\n' },
+		['src/alone.ts', 'src/c.ts', 'src/limit.ts']
+	],
+	[
+		'an addition to another module',
+		{ 'src/more.ts': "declare module './a.ts' { interface Extra { readonly size: string } }\nexport {};\n" },
+		['src/alone.ts', 'src/c.ts', 'src/limit.ts', 'src/size.ts']
+	],
+	[
+		'a config',
+		{
+			'tsconfig.json': JSON.stringify({
+				...TSCONFIG,
+				compilerOptions: { ...TSCONFIG.compilerOptions, noUnusedLocals: true }
+			})
+		},
+		['src/alone.ts', 'src/c.ts', 'src/limit.ts', 'src/size.ts', 'src/unused.ts']
+	]
+];
+
+describe('all errors of a workspace', () => {
+	it.live('after each edit, those a first check finds', () =>
 		Effect.gen(function* () {
-			const dir = yield* Effect.acquireRelease(
-				Effect.sync(() => mkdtempSync(join(tmpdir(), 'editor-private-'))),
-				(path) => Effect.sync(() => rmSync(path, { recursive: true, force: true }))
-			);
-			const host = join(dir, 'private.ts');
-			writeFileSync(host, 'export const secret = "synthetic-host-value" as const;');
-			const answer = yield* (yield* open()).type({
-				imports: `import { secret } from ${JSON.stringify(host)};`,
-				type: 'typeof secret'
+			const one = yield* open({
+				'src/a.ts': 'export const amount: number = 1;\nexport type Kind = "x" | "y";\nexport interface Extra {}\n',
+				'src/b.ts':
+					"import { amount, type Kind } from './a.ts';\nexport const doubled = amount;\nexport const kind: Kind = 'x';\n",
+				'src/c.ts':
+					"import { doubled } from './b.ts';\nexport const total: number = doubled + 1;\n",
+				'src/lazy.ts':
+					"export const later: Promise<number> = import(/* when asked */ './a.ts').then((a) => a.amount);\n",
+				'src/alone.ts': 'export const alone: string = "fine";\n',
+				'src/unused.ts': 'const unused = 1;\nexport {};\n',
+				'src/global.d.ts': 'declare const LIMIT: number;\n',
+				'src/limit.ts': 'export const limit: number = LIMIT;\n',
+				'src/more.ts': "declare module './a.ts' { interface Extra { readonly size: number } }\nexport {};\n",
+				'src/size.ts': "import type { Extra } from './a.ts';\nexport const size: Extra['size'] = 1;\n"
 			});
-			expect(answer?.diagnostics?.map((d) => d.code)).toContain(2307);
-			expect(answer?.type).toBeUndefined();
-		})
-	);
-
-	it.live('ends a request at its limit, and answers the next in a new process', () =>
-		Effect.gen(function* () {
-			const editor = yield* open({}, 1);
-			for (let turn = 0; turn < 2; turn++)
-				expect(yield* Effect.flip(editor.diagnoseAll)).toMatchObject({ reason: 'timeout' });
-			const patient = yield* open();
-			const given = new AbortController();
-			const cut = Effect.runPromise(patient.diagnoseAll, { signal: given.signal });
-			given.abort();
-			yield* Effect.promise(() => expect(cut).rejects.toBeDefined());
-			expect(yield* patient.diagnose('src/use.ts')).toEqual([]);
+			expect(yield* one.errors()).toEqual([]);
+			for (const [what, edit, failing] of EDITS) {
+				one.edit(
+					// `a.ts` keeps what `more.ts` adds to
+					'src/a.ts' in edit ? { 'src/a.ts': `${edit['src/a.ts']}export interface Extra {}\n` } : edit
+				);
+				const found = yield* one.errors();
+				expect([...new Set(found.map(({ path }) => path))].sort(), what).toEqual(failing);
+				expect(yield* one.errors(true), what).toEqual(found);
+			}
 		})
 	);
 });

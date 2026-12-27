@@ -59,7 +59,7 @@ const noTypes = Flag.Boolean('no-types').pipe(
 );
 const noTsTypes = Flag.Boolean('no-ts-types').pipe(
 	Flag.withDescription(
-		'skip the cold TS/Svelte whole-program type check; the host’s editor answers it, keeping Svelte warnings and assertion lint'
+		'leave out the type errors, which a host asks of its own type service, and leave it the names index in .norbital/names.ts'
 	),
 	Flag.withDefault(false)
 );
@@ -73,8 +73,7 @@ const reported = (json: boolean) => (error: AuthorErrors) =>
 		: Effect.fail(error);
 /**
  * `fuselage check`: every author error of every stage in one run, then one type check over the workspace's own
- * `node_modules`. Runs `fuselage sync`, then discover → names → bundle → evaluate → manifest → seed decode → schema and
- * migration history → types. Run it before a commit and in CI. Exit 0 ok, 1 author errors, 2 tool failure.
+ * `node_modules`: discover → bundle → evaluate → manifest → names → seed decode → schema and migration history → types. Run it before a commit and in CI. Exit 0 ok, 1 author errors, 2 tool failure.
  */
 const checkCommand = Command.make('check', { dir, json, noTypes, noTsTypes }, ({ dir, json, noTypes, noTsTypes }) =>
 	Effect.gen(function* () {
@@ -91,26 +90,6 @@ const checkCommand = Command.make('check', { dir, json, noTypes, noTsTypes }, ({
 		yield* Console.log(
 			`ok (${result.stages.join(' → ')}${noTypes || noTsTypes ? '' : ' → types'})`
 		);
-	}).pipe(Effect.catchTag('AuthorErrors', reported(json)))
-);
-/**
- * `fuselage sync`: the declarations evaluated, `.norbital/names.ts` written; `fuselage dev` and `fuselage check` run it first.
- * Run it after adding or renaming a declaration so its generated names resolve. Exit 0 ok, 1 author errors, 2 tool
- * failure.
- */
-const syncCommand = Command.make('sync', { dir, json }, ({ dir, json }) =>
-	Effect.gen(function* () {
-		const { sync } = yield* Effect.tryPromise({
-			try: () => import('../compiler/check/index.ts'),
-			catch: (cause) =>
-				new ToolFailure({ message: 'The workspace compiler could not load.', cause })
-		});
-		const result = yield* sync(resolve(dir));
-		if (result.errors.length > 0)
-			return yield* Effect.fail(
-				authorErrors(result.errors)
-			);
-		yield* Console.log(`synced (${result.stages.join(' → ')})`);
 	}).pipe(Effect.catchTag('AuthorErrors', reported(json)))
 );
 /**
@@ -383,7 +362,6 @@ const testArgv = (rest: readonly string[]): string[] => {
 const fuselageCommand = Command.make('fuselage').pipe(
 	Command.withSubcommands([
 		devCommand,
-		syncCommand,
 		checkCommand,
 		buildCommand,
 		platformCommand,

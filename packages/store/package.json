@@ -67,7 +67,7 @@
 	"scripts": {
 		"build": "node ../../scripts/build-package.ts tsc -p tsconfig.json --outDir {}",
 		"prepack": "bun run turbo run build --filter=@norbital-ai/store",
-		"lint": "tsc -p tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit"
+		"lint": "tsrs -p tsconfig.json --noEmit && tsrs -p tests/tsconfig.json --noEmit"
 	},
 	"dependencies": {
 		"@marcbachmann/cel-js": "^8.0.0",

@@ -74,7 +74,7 @@
 	"scripts": {
 		"build": "node ../../scripts/build-package.ts svelte-package -i src -o {}",
 		"prepack": "bun run turbo run build --filter=@norbital-ai/ui",
-		"lint": "svelte-check --tsconfig tsconfig.json && svelte-check --tsconfig tests/tsconfig.json"
+		"lint": "svelte-check-native --tsconfig tsconfig.json && svelte-check-native --tsconfig tsconfig.tests.json"
 	},
 	"peerDependencies": {
 		"effect": "catalog:",
@@ -129,7 +129,6 @@
 		"maplibre-gl": "6.20.0",
 		"prettier": "^3.10.1",
 		"svelte": "catalog:",
-		"svelte-check": "^4.7.8",
 		"tailwindcss": "^4.3.5",
 		"typescript": "catalog:"
 	}
