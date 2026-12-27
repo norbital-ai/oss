@@ -201,7 +201,13 @@ export function instanceTransform(
 		const hasConfig = !(values['configuration'] === undefined && pre !== undefined);
 		let normalizedConfig: Json | undefined;
 		if (hasConfig) {
-			const decoded = decodeConfiguration(def, values['configuration'] ?? {});
+			const rawConfig = values['configuration'] ?? {};
+			// Strip legacy `account` key from workspace `mcp` rows so existing rows remain editable after its removal.
+			const cleanedConfig =
+				name === 'mcp' && Predicate.isObject(rawConfig) && 'account' in rawConfig
+					? Object.fromEntries(Object.entries(rawConfig).filter(([key]) => key !== 'account'))
+					: rawConfig;
+			const decoded = decodeConfiguration(def, cleanedConfig);
 			if ('problem' in decoded) return refuse(c.path, 'configuration', decoded.problem);
 			normalizedConfig = decoded.value;
 		}
@@ -268,6 +274,20 @@ export function envoyChannelTransform(
 					c.path,
 					'integration',
 					`An envoy answers only on a conversation integration; '${inst['integration']}' is not one.`
+				);
+			const state =
+				inst['active'] === false
+					? 'paused'
+					: typeof inst['state'] === 'string'
+						? inst['state']
+						: Predicate.isObject(inst['status']) && typeof inst['status']['state'] === 'string'
+							? inst['status']['state']
+							: 'unpaired';
+			if (inst['active'] === false || state !== 'connected')
+				return refuse(
+					c.path,
+					'integration',
+					`Connect and activate '${String(inst['name'] ?? integration)}' before attaching an envoy.`
 				);
 		}
 		if (values['scope'] !== undefined) {

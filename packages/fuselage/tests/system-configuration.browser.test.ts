@@ -43,6 +43,7 @@ const settings: Settings = {
 			listen: null,
 			classifier: null,
 			active: true,
+			state: 'unpaired',
 			status: { state: 'unpaired' },
 			configuration: {},
 			revision: 3,

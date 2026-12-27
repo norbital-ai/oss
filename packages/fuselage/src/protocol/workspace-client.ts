@@ -9,18 +9,23 @@ const Instant = Schema.String.check(Schema.makeFilter((v) => !Number.isNaN(Date.
 /** What `ctx.audit.list` is asked. */
 export const AuditRead = Schema.Struct({ ...AuditQuery.fields, after: After });
 const Level = Schema.Literals(['info', 'warn', 'error']);
+const Maker = Schema.Literals(LOG_MAKERS);
 export const LogsRead = Schema.Struct({
 	since: Schema.optionalKey(Instant),
 	until: Schema.optionalKey(Instant),
 	level: Schema.optionalKey(Level),
+	levels: Schema.optionalKey(Schema.Array(Level)),
 	text: Schema.optionalKey(Schema.String),
-	by: Schema.optionalKey(Schema.Literals(LOG_MAKERS)),
+	by: Schema.optionalKey(Schema.Union([Maker, Schema.Array(Maker)])),
+	event: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+	exclude_events: Schema.optionalKey(Schema.Array(Schema.String)),
 	person: Schema.optionalKey(Schema.String),
 	automation: Schema.optionalKey(Schema.String),
 	envoy: Schema.optionalKey(Schema.String),
 	connection: Schema.optionalKey(Schema.String),
 	run: Schema.optionalKey(Schema.String),
 	conversation: Schema.optionalKey(Schema.String),
+	invocation: Schema.optionalKey(Schema.String),
 	limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
 	after: After
 });

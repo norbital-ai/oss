@@ -63,6 +63,10 @@ export function viewState(
 		model: () => string;
 		catalog: () => Catalog;
 		initial_filter: () => Json | undefined;
+		/** Consumer-supplied static condition offers; bypasses `fuselage.options` when provided. */
+		offers?: () => readonly Offer[] | undefined;
+		/** Sync filter/sort state to URL query parameters (default `true`). */
+		persist?: () => boolean;
 		/** Controlled row views own their URL state and never apply this viewer's transforms. */
 		enabled?: () => boolean;
 	}
@@ -73,10 +77,23 @@ export function viewState(
 		msg(words, 'view.dropped');
 	const day = $derived(o.enabled?.() === false ? undefined : fuselage?.clock('day'));
 	const zone = ctx().ui.kinds.zone ?? 'UTC';
-	const clock = (): FilterClock => {
-		if (day === undefined) throw new Error('A filtered view needs the shell clock.');
-		return { today: day.today, now: day.now, zone };
+	const fallbackClock = (): FilterClock => {
+		const now = new Date();
+		const parts = new Intl.DateTimeFormat('en-CA', {
+			timeZone: zone,
+			year: 'numeric',
+			month: '2-digit',
+			day: '2-digit'
+		}).formatToParts(now);
+		const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '01';
+		return {
+			today: `${get('year')}-${get('month')}-${get('day')}`,
+			now: now.toISOString(),
+			zone
+		};
 	};
+	const clock = (): FilterClock =>
+		day !== undefined ? { today: day.today, now: day.now, zone } : fallbackClock();
 
 	/** `decode_view` per top-level clause (it keeps or drops each top-level key; an `and` list is one key), or null when
 	 * there is no client/catalog (a local array, a test host): the typed rows then are the check. A failure drops the
@@ -105,7 +122,10 @@ export function viewState(
 			return { rows: [], order: [], group: null, touched: false, notice: null };
 		const c = o.model(),
 			cat = o.catalog(),
-			url = readViewUrl(currentSearchParams(), o.key());
+			url =
+				o.persist?.() === false
+					? { where: undefined, order: undefined, group: null, badJson: false }
+					: readViewUrl(currentSearchParams(), o.key());
 		const fromUrl = url.where !== undefined;
 		let dropped = url.badJson ? 1 : 0;
 		const rows: Node[] = [];
@@ -167,6 +187,7 @@ export function viewState(
 	const offerKey = () => offerSpec;
 	function loadOffers(): Effect.Effect<void> {
 		return Effect.suspend(() => {
+			if (o.offers?.() !== undefined) return Effect.void;
 			const spec = offerSpec;
 			if (
 				fuselage?.options === undefined ||
@@ -233,7 +254,7 @@ export function viewState(
 		};
 	});
 	watch(() => {
-		if (o.enabled?.() === false) return null;
+		if (o.enabled?.() === false || o.persist?.() === false) return null;
 		return writeViewUrl(currentSearchParams(), o.key(), {
 			where: rowsWhere(o.catalog(), o.model(), rows),
 			touched,
@@ -258,6 +279,8 @@ export function viewState(
 			return groupBy;
 		},
 		get offers() {
+			const supplied = o.offers?.();
+			if (supplied !== undefined) return supplied;
 			return offersState.status === 'loaded' && offersState.spec === offerKey()
 				? offersState.offers
 				: [];

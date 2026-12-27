@@ -34,30 +34,47 @@
 	import { INBOX_READ, InboxReadAnswer } from '../api-types.ts';
 	import { humanise_word } from '../i18n.ts';
 	import type { ShellFuselage } from '../runtime.ts';
+	import type { PersonalApprovalsSubRoute } from '../nav.ts';
 	import type { Act } from '../Acts.svelte';
 	import Acts from '../Acts.svelte';
 	import SystemPage from '../SystemPage.svelte';
 	import approvalsBanner from '../assets/banners/approvals.jpg';
 
 	/**
-	 * `on_count`: the requests the viewer may decide, as it changes: the sidebar's badge. `request`: the request open over
-	 * the list (`?request=<id>`), which `on_request` sets and clears.
+	 * `on_count`: the requests the viewer may decide, as it changes: the sidebar's badge.
+	 * `sub`: canonical `/personal/approvals/{ongoing,completed}` or `/personal/approvals/<request-id>`.
 	 */
 	let {
 		ctx,
 		fuselage,
 		t,
-		on_count,
-		request,
-		on_request
+		sub,
+		on_navigate,
+		on_count
 	}: {
 		ctx: UiContext;
 		fuselage: ShellFuselage;
 		t: (key: string) => string;
+		sub: PersonalApprovalsSubRoute;
+		on_navigate: (href: string, replace?: boolean) => void;
 		on_count?: (n: number) => void;
-		request: string | null;
-		on_request: (id: string | null) => void;
 	} = $props();
+
+	const request = $derived(sub.kind === 'request' ? sub.id : null);
+	let lastTab = $state<'ongoing' | 'completed'>('ongoing');
+	watch(
+		() => sub,
+		(next) => {
+			if (next.kind === 'ongoing' || next.kind === 'completed') lastTab = next.kind;
+		}
+	);
+	const activeTab = $derived(sub.kind === 'completed' ? 'completed' : sub.kind === 'ongoing' ? 'ongoing' : lastTab);
+	const on_request = (id: string | null) =>
+		on_navigate(
+			id === null
+				? `/personal/approvals/${lastTab}`
+				: `/personal/approvals/${encodeURIComponent(id)}`
+		);
 
 	// svelte-ignore state_referenced_locally
 	const inbox = observe(() => fuselage.observe({ read: INBOX_READ }, InboxReadAnswer));
@@ -216,7 +233,6 @@
 	const undecided = (r: RequestRow) => r.status === 'Pending' || r.status === 'ChangesRequested';
 	const ongoing = $derived(requestRows.filter(undecided));
 	const completed = $derived(requestRows.filter((r) => !undecided(r)));
-	let tab = $state('ongoing');
 
 	const waiting = $derived(requests === null ? null : requests.filter((r) => r.canDecide).length);
 	watch(
@@ -308,7 +324,10 @@
 		<TableSkeleton />
 	{:else}
 		<Tabs
-			bind:value={tab}
+			value={activeTab}
+			on_value_change={(next) => {
+				if (next === 'ongoing' || next === 'completed') on_navigate(`/personal/approvals/${next}`);
+			}}
 			tabs={[
 				{
 					name: 'ongoing',

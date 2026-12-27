@@ -183,7 +183,7 @@
 			rows,
 			integrations ??
 				(scope === 'personal' && ctx.personal_connections.length > 0
-					? ctx.personal_connections
+					? ctx.personal_connections.filter((name) => name !== 'personal_mcp')
 					: undefined)
 		)
 	);

@@ -1,10 +1,9 @@
 // An MCP server as a connection: the official client on the instance's guarded fetch, signed in as the MCP
 // authorization standard says (RFC 9728 discovery, PKCE, the resource indicator, the issuer check, refresh on use). Who
 // we are to a server, in this order: a client the host holds for the vendor whose server it is, the client its
-// administrator typed in, our client metadata document, a registration made on the spot. One instance is one server;
-// its account is the workspace's (one sign-in) or each person's own (a sign-in per member, kept under the member's id).
-// The tool definitions the administrator was shown are kept, so a definition the server changes later is told apart
-// from the one that was seen.
+// owner typed in, our client metadata document, a registration made on the spot. One instance is one server with one
+// sign-in (workspace-owned `mcp` or member-owned `personal_mcp`). The tool definitions the owner was shown are kept, so
+// a definition the server changes later is told apart from the one that was seen.
 import { createHash } from 'node:crypto';
 import {
 	auth,
@@ -34,12 +33,10 @@ import {
 	ProviderRefused,
 	ProviderUnavailable
 } from '../errors.ts';
-import { signInPage, STATE_MS } from '../oauth.ts';
+import { connectionReturnPath, signInPage, STATE_MS } from '../oauth.ts';
 import { hostCall } from '../util.ts';
 import { MCP_CLIENT_METADATA_PATH, mcp_client_metadata } from './client.ts';
 
-/** The principal of a workspace account's one sign-in; a personal account's are member ids. */
-const WORKSPACE = 'workspace';
 /** How often a server's tool list is read again while it is used. */
 const LIST_MS = 86_400_000;
 /** The most tool pages read of one server. */
@@ -77,7 +74,7 @@ const VENDORS: Readonly<
 /**
  * Whose client of the host's signs in to `server`, where `issuer` is its authorization server. Every server names its own
  * issuer and is sent the token, so the client is lent only to the vendor's own servers: another one that names Google
- * would be sent a person's Google access, given to us. There the administrator types a client in.
+ * would be sent a person's Google access, given to us. There the owner types a client in.
  */
 const lentBy = (server: string, issuer: string): OAuthVendor | undefined => {
 	const known = VENDORS[issuer];
@@ -101,10 +98,7 @@ const standardRefusals =
 			: response;
 	};
 
-const Configuration = Schema.Struct({
-	url: Schema.String,
-	account: Schema.Literals(['workspace', 'personal'])
-});
+const Configuration = Schema.Struct({ url: Schema.String });
 type Configuration = typeof Configuration.Type;
 const Tokens = Schema.Struct({
 	access_token: Schema.String,
@@ -173,6 +167,7 @@ export function mcp(): ProviderDef {
 	return {
 		_tag: 'ProviderDef',
 		driver: 'mcp',
+		personal: true,
 		id: 'mcp',
 		name: { en: 'MCP server', zh: 'MCP 服务器' },
 		icon: 'lucide:plug-zap',
@@ -192,77 +187,54 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 	const signFetch = standardRefusals(ctx.fetch);
 	const writes = yield* Semaphore.make(1);
 	const pairs = yield* Semaphore.make(1);
+	const turn = yield* Semaphore.make(1);
 	const loaded = yield* hostCall('read MCP credentials', () => ctx.credentials.load());
 	const read = <A>(schema: Schema.Decoder<A>, key: string): A | undefined =>
 		Option.getOrUndefined(Schema.decodeUnknownOption(schema)(loaded.get(key)));
 	let server = read(Configuration, 'server');
 	const now = Option.getOrUndefined(Schema.decodeUnknownOption(Configuration)(ctx.configuration));
-	/** What is stored belongs to another address or account: nothing is reached with it, and the next pairing forgets it. */
-	let stale =
-		server !== undefined &&
-		(now === undefined || now.url !== server.url || now.account !== server.account);
+	/** What is stored belongs to another address: nothing is reached with it, and the next pairing forgets it. */
+	let stale = server !== undefined && (now === undefined || now.url !== server.url);
 	let how = read(How, 'how');
 	let header = read(Header, 'header');
 	let registered = read(Registered, 'client');
 	let approved = read(Listing, 'listing');
 	let seen = read(Definitions, 'seen') ?? {};
-	const tokens = new Map<string, Tokens>();
-	for (const key of loaded.keys())
-		if (key === 'tokens' || key.startsWith('tokens:')) {
-			const value = read(Tokens, key);
-			if (value !== undefined) tokens.set(key === 'tokens' ? WORKSPACE : key.slice(7), value);
-		}
-	const tokensKey = (principal: string) =>
-		principal === WORKSPACE ? 'tokens' : `tokens:${principal}`;
+	let heldTokens = read(Tokens, 'tokens');
 	/** Kept while the link lives: discovery is read again after a restart, at the next refresh or sign-in. */
 	let discovery: OAuthDiscoveryState | undefined;
-	type Pending = { principal: string; at: number; verifier?: string; url?: URL };
+	type Pending = { at: number; verifier?: string; url?: URL };
 	const pending = new Map<string, Pending>();
 	/** States already redeemed: a repeated callback (a popup's retry) reads the same answer. */
 	const redeemed = new Map<string, Pending>();
-	const clients = new Map<string, Client>();
+	let activeClient: Client | undefined;
 	let closed = false;
 
 	const persist = (changes: ReadonlyMap<string, Json | null>) =>
 		writes.withPermit(hostCall('store MCP credentials', () => ctx.credentials.write(changes)));
 	const configured = Schema.decodeUnknownEffect(Configuration)(ctx.configuration).pipe(
-		Effect.mapError(
-			() => new PairingInvalid({ message: 'Give the server address and whose account it uses' })
-		)
+		Effect.mapError(() => new PairingInvalid({ message: 'Give the server address' }))
 	);
-	const drop = (principal: string) =>
-		Effect.suspend(() => {
-			const client = clients.get(principal);
-			clients.delete(principal);
-			return client === undefined
-				? Effect.void
-				: Effect.tryPromise(() => client.close()).pipe(
-						Effect.tapCause(Effect.logWarning),
-						Effect.ignore
-					);
-		});
-	const dropAll = Effect.suspend(() =>
-		Effect.forEach([...clients.keys()], drop, { discard: true })
-	);
-	/** A changed address or account: what was stored belongs to another server. */
+	const drop = Effect.suspend(() => {
+		const client = activeClient;
+		activeClient = undefined;
+		return client === undefined
+			? Effect.void
+			: Effect.tryPromise(() => client.close()).pipe(
+					Effect.tapCause(Effect.logWarning),
+					Effect.ignore
+				);
+	});
+	/** A changed address: what was stored belongs to another server. */
 	const forget = Effect.gen(function* () {
-		yield* dropAll;
+		yield* drop;
 		yield* persist(
 			new Map(
-				[
-					'server',
-					'how',
-					'header',
-					'client',
-					'listing',
-					'seen',
-					...[...tokens.keys()].map(tokensKey)
-				].map((key) => [key, null])
+				['server', 'how', 'header', 'client', 'listing', 'seen', 'tokens'].map((key) => [key, null])
 			)
 		);
-		server = how = header = registered = approved = discovery = undefined;
+		server = how = header = registered = approved = discovery = heldTokens = undefined;
 		seen = {};
-		tokens.clear();
 		pending.clear();
 		stale = false;
 	});
@@ -285,10 +257,9 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 		})
 	);
 
-	/** The official client's view of one principal's sign-in. `attempt` is set while a person is signing in. */
+	/** The official client's view of this server's sign-in. `attempt` is set while a person is signing in. */
 	const oauthFor = (
 		to: Configuration,
-		principal: string,
 		document: string | undefined,
 		attempt?: { readonly state: string; readonly entry: Pending }
 	): OAuthClientProvider => ({
@@ -324,19 +295,19 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 					registered = next;
 				})
 			),
-		tokens: () => tokens.get(principal),
+		tokens: () => heldTokens,
 		saveTokens: (value) =>
 			run(
 				Effect.gen(function* () {
 					const next = yield* Schema.decodeUnknownEffect(Tokens)(value);
 					// a refresh that names no new refresh token keeps the one it used
-					const previous = tokens.get(principal)?.refresh_token;
+					const previous = heldTokens?.refresh_token;
 					const kept: Tokens =
 						next.refresh_token === undefined && previous !== undefined
 							? { ...next, refresh_token: previous }
 							: next;
-					yield* persist(new Map([[tokensKey(principal), kept]]));
-					tokens.set(principal, kept);
+					yield* persist(new Map([['tokens', kept]]));
+					heldTokens = kept;
 				})
 			),
 		redirectToAuthorization: (url) => {
@@ -362,8 +333,8 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 				Effect.gen(function* () {
 					if (scope === 'all' || scope === 'discovery') discovery = undefined;
 					if (scope === 'all' || scope === 'tokens') {
-						yield* persist(new Map([[tokensKey(principal), null]]));
-						tokens.delete(principal);
+						yield* persist(new Map([['tokens', null]]));
+						heldTokens = undefined;
 					}
 					if ((scope === 'all' || scope === 'client') && registered !== undefined) {
 						yield* persist(new Map([['client', null]]));
@@ -386,13 +357,12 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			)
 		);
 
-	/** The principal's session with the server, opened once and kept while it answers. */
-	const session = (to: Configuration, principal: string) =>
+	/** The session with the server, opened once and kept while it answers. */
+	const session = (to: Configuration) =>
 		Effect.gen(function* () {
 			if (closed || ctx.signal.aborted)
 				return yield* Effect.fail(new LinkClosed({ message: 'the MCP link is closed' }));
-			const open = clients.get(principal);
-			if (open !== undefined) return open;
+			if (activeClient !== undefined) return activeClient;
 			const document = how === 'oauth' ? yield* documentUrl : undefined;
 			const client = new Client(
 				{ name: 'Norbital', version: '1' },
@@ -405,39 +375,29 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 						...(how === 'header' && header !== undefined
 							? { requestInit: { headers: { [header.name]: header.value } } }
 							: {}),
-						...(how === 'oauth' ? { authProvider: oauthFor(to, principal, document) } : {})
+						...(how === 'oauth' ? { authProvider: oauthFor(to, document) } : {})
 					}),
 					{ signal }
 				)
 			);
-			clients.set(principal, client);
+			activeClient = client;
 			return client;
 		});
-	/** One call at a time per principal: two at once would each refresh the same token, and the second refresh is refused. */
-	const turns = new Map<string, Semaphore.Semaphore>();
-	const turnOf = (principal: string) => {
-		const held = turns.get(principal);
-		if (held !== undefined) return held;
-		const made = Semaphore.makeUnsafe(1);
-		turns.set(principal, made);
-		return made;
-	};
-	/** A call on the principal's session; a session that fails is closed, so the next call opens a fresh one. */
+	/** One call at a time: two at once would each refresh the same token, and the second refresh is refused. */
 	const through = <A>(
 		to: Configuration,
-		principal: string,
 		what: string,
 		call: (client: Client, signal: AbortSignal) => Promise<A>
 	) =>
-		turnOf(principal).withPermit(
-			session(to, principal).pipe(
+		turn.withPermit(
+			session(to).pipe(
 				Effect.flatMap((client) => sdk(what, (signal) => call(client, signal))),
-				Effect.tapError(() => drop(principal))
+				Effect.tapError(() => drop)
 			)
 		);
 
-	const listed = (to: Configuration, principal: string) =>
-		through(to, principal, 'list the MCP tools', async (client, signal) => {
+	const listed = (to: Configuration) =>
+		through(to, 'list the MCP tools', async (client, signal) => {
 			const all: Record<string, ToolDefinition> = {};
 			let cursor: string | undefined;
 			for (let page = 0; page < LIST_PAGES; page++) {
@@ -461,10 +421,10 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			}
 			return all;
 		});
-	/** Reads the server's tools and keeps them beside what the administrator has seen, which only `approve` changes. */
-	const relist = (to: Configuration, principal: string) =>
+	/** Reads the server's tools and keeps them beside what the owner has seen, which only `approve` changes. */
+	const relist = (to: Configuration) =>
 		Effect.gen(function* () {
-			const tools = yield* listed(to, principal),
+			const tools = yield* listed(to),
 				next = { at: yield* Clock.currentTimeMillis, tools: approved?.tools ?? {} };
 			const same =
 				Object.keys(tools).length === Object.keys(next.tools).length &&
@@ -478,11 +438,10 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			approved = next;
 			seen = same ? {} : tools;
 		});
-	const offered = (to: Configuration): McpLinkTools => {
+	const offered = (): McpLinkTools => {
 		const held = approved?.tools ?? {},
 			latest = Object.keys(seen).length === 0 ? held : seen;
 		return {
-			account: to.account,
 			listed: approved !== undefined,
 			tools: Object.keys(latest)
 				.sort()
@@ -516,19 +475,19 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 	});
 	const report = (status: LinkStatus) => hostCall('report MCP status', () => ctx.status(status));
 
-	/** Starts a principal's sign-in: where to make it, or `undefined` when a stored refresh still stands. */
-	const signIn = (to: Configuration, principal: string) =>
+	/** Starts a sign-in: where to make it, or `undefined` when a stored refresh still stands. */
+	const signIn = (to: Configuration) =>
 		Effect.gen(function* () {
 			const now = yield* Clock.currentTimeMillis;
 			for (const [state, entry] of pending) if (now - entry.at > STATE_MS) pending.delete(state);
 			for (const [state, entry] of redeemed) if (now - entry.at > STATE_MS) redeemed.delete(state);
 			const state = yield* hostCall('read pairing state', () => ctx.state()),
-				entry: Pending = { principal, at: now };
+				entry: Pending = { at: now };
 			pending.set(state, entry);
 			const document = yield* documentUrl;
 			const outcome = yield* Effect.tryPromise({
 				try: () =>
-					auth(oauthFor(to, principal, document, { state, entry }), {
+					auth(oauthFor(to, document, { state, entry }), {
 						serverUrl: to.url,
 						fetchFn: signFetch
 					}),
@@ -557,7 +516,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			Effect.catch(() => Effect.succeed(false))
 		);
 
-	/** Whether we can say who we are to the server's authorization server without asking the administrator. */
+	/** Whether we can say who we are to the server's authorization server without asking the owner. */
 	const known = (to: Configuration) =>
 		Effect.gen(function* () {
 			const info = yield* Effect.tryPromise({
@@ -621,10 +580,10 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 					yield* persist(new Map([['header', next]]));
 					header = next;
 				}
-				yield* dropAll;
+				yield* drop;
 				if (header !== undefined) {
 					how = 'header';
-					yield* relist(to, WORKSPACE).pipe(
+					yield* relist(to).pipe(
 						Effect.mapError(
 							() => new PairingInvalid({ message: 'The server did not accept that key' })
 						)
@@ -633,15 +592,15 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 					return yield* report(connected(to));
 				}
 				how = 'none';
-				const open = yield* listed(to, WORKSPACE).pipe(Effect.result);
+				const open = yield* listed(to).pipe(Effect.result);
 				const who =
 					open._tag === 'Success' && !(yield* guarded(to)) ? 'no sign-in' : yield* known(to);
 				if (who === 'no sign-in' && open._tag === 'Success') {
 					yield* settle(to, 'none');
-					yield* relist(to, WORKSPACE);
+					yield* relist(to);
 					return yield* report(connected(to));
 				}
-				yield* dropAll;
+				yield* drop;
 				if (who === 'no sign-in') {
 					how = undefined;
 					if (open._tag === 'Failure' && open.failure._tag !== 'ProviderRefused')
@@ -677,11 +636,9 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 					return yield* report({ state: 'pairing' });
 				}
 				yield* settle(to, 'oauth');
-				// each person signs in for themselves: the server is ready once we know how to reach its sign-in
-				if (to.account === 'personal') return yield* report(connected(to));
-				const url = yield* signIn(to, WORKSPACE);
+				const url = yield* signIn(to);
 				if (url === undefined) {
-					yield* relist(to, WORKSPACE);
+					yield* relist(to);
 					return yield* report(connected(to));
 				}
 				yield* Effect.sync(() => ctx.pairing({ kind: 'oauth', value: url, label: 'Sign in' }));
@@ -689,8 +646,8 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			})
 		);
 
-	const page = (principal: string, text: string, signedIn: boolean) =>
-		signInPage(ctx, principal === WORKSPACE ? '/settings/integrations' : '/', text, signedIn);
+	const page = (text: string, signedIn: boolean) =>
+		signInPage(ctx, connectionReturnPath(ctx, 'mcp'), text, signedIn);
 	const EXPIRED = 'This sign-in is unknown or has expired; start it again.';
 	const webhook = (request: Request) =>
 		pairs.withPermit(
@@ -699,12 +656,12 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 					state = query.get('state') ?? '',
 					now = yield* Clock.currentTimeMillis;
 				const again = redeemed.get(state);
-				if (again !== undefined) return page(again.principal, 'Signed in', true);
+				if (again !== undefined) return page('Signed in', true);
 				const entry = pending.get(state),
 					to = stale ? undefined : server;
 				pending.delete(state);
 				if (entry === undefined || to === undefined || now - entry.at > STATE_MS)
-					return page(entry?.principal ?? WORKSPACE, EXPIRED, false);
+					return page(EXPIRED, false);
 				const refused = query.get('error');
 				const done = yield* Effect.gen(function* () {
 					if (refused !== null)
@@ -715,7 +672,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 						iss = query.get('iss');
 					yield* Effect.tryPromise({
 						try: () =>
-							auth(oauthFor(to, entry.principal, document, { state, entry }), {
+							auth(oauthFor(to, document, { state, entry }), {
 								serverUrl: to.url,
 								authorizationCode: query.get('code') ?? '',
 								...(iss === null ? {} : { iss }),
@@ -723,43 +680,24 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 							}),
 						catch: (error) => new ProviderUnavailable({ message: messageOf(error) })
 					});
-					yield* drop(entry.principal);
-					if (approved === undefined || entry.principal === WORKSPACE)
-						yield* relist(to, entry.principal);
+					yield* drop;
+					yield* relist(to);
 					redeemed.set(state, { ...entry, at: now });
 					yield* report(connected(to));
-					return page(entry.principal, 'Signed in', true);
+					return page('Signed in', true);
 				}).pipe(Effect.result);
 				if (done._tag === 'Success') return done.success;
-				if (entry.principal === WORKSPACE)
-					yield* report({
-						state: 'error',
-						error: `${done.failure.message}. Check the address and sign in again.`
-					});
-				return page(entry.principal, `Not signed in: ${done.failure.message}`, false);
+				yield* report({
+					state: 'error',
+					error: `${done.failure.message}. Check the address and sign in again.`
+				});
+				return page(`Not signed in: ${done.failure.message}`, false);
 			})
 		);
 
-	const principalOf = (to: Configuration, member: string | null) =>
-		to.account === 'workspace'
-			? Effect.succeed(WORKSPACE)
-			: member === null
-				? Effect.fail(
-						new ProviderRefused({
-							message:
-								'This server takes each person’s own sign-in, and nobody is signed in to this task',
-							permanent: true
-						})
-					)
-				: Effect.succeed(member);
-	/** What a sign-in the server refuses becomes: the workspace's is the administrator's to renew, a member's their own. */
-	const lapsed = (to: Configuration, principal: string) =>
+	const lapsed = () =>
 		Effect.gen(function* () {
-			yield* drop(principal);
-			if (principal !== WORKSPACE) {
-				const url = yield* signIn(to, principal);
-				return url === undefined ? undefined : { sign_in: url };
-			}
+			yield* drop;
 			yield* report({
 				state: 'error',
 				code: 'loggedOut',
@@ -767,8 +705,9 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			});
 			return yield* Effect.fail(
 				new ProviderRefused({
-					message:
-						'The server no longer accepts the workspace’s sign-in; an administrator has to sign in again',
+					message: ctx.personal
+						? 'The server no longer accepts your sign-in; sign in again under Personal → Connection → MCP'
+						: 'The server no longer accepts the workspace’s sign-in; an administrator has to sign in again',
 					code: '401',
 					permanent: true
 				})
@@ -788,9 +727,9 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 					new ProviderUnavailable({ message: 'the MCP server is not connected' })
 				);
 			const encode = Schema.encodeSync(McpLinkTools);
-			if (op.op === 'tools') return encode(offered(to));
+			if (op.op === 'tools') return encode(offered());
 			if (op.op === 'approve') {
-				// what the administrator has now seen replaces what they saw before; a tool the server dropped goes with it
+				// what the owner has now seen replaces what they saw before; a tool the server dropped goes with it
 				const latest = Object.keys(seen).length === 0 ? (approved?.tools ?? {}) : seen;
 				const tools = Object.fromEntries(
 					Object.entries(latest).flatMap(([name, now]) => {
@@ -809,38 +748,26 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 				approved = next;
 				seen = open ? latest : {};
 				yield* report(connected(to));
-				return encode(offered(to));
+				return encode(offered());
 			}
-			if (op.op === 'sign_in') {
-				if (to.account !== 'personal' || how !== 'oauth')
-					return yield* Effect.fail(
-						new ProviderRefused({ message: 'This server has no personal sign-in', permanent: true })
-					);
-				const url = yield* signIn(to, op.member);
-				return url === undefined ? { signed_in: true } : { url };
-			}
-			const principal = yield* principalOf(to, op.member);
-			if (how === 'oauth' && !tokens.has(principal)) {
-				const renewed = yield* lapsed(to, principal);
-				if (renewed !== undefined) return renewed;
-			}
+			if (how === 'oauth' && heldTokens === undefined) return yield* lapsed();
 			if (op.op === 'refresh') {
-				yield* relist(to, principal);
+				yield* relist(to);
 				yield* report(connected(to));
-				return encode(offered(to));
+				return encode(offered());
 			}
 			if (approved === undefined || (yield* Clock.currentTimeMillis) - approved.at > LIST_MS)
-				yield* relist(to, principal).pipe(
+				yield* relist(to).pipe(
 					Effect.tapCause(Effect.logWarning),
 					Effect.catchTag('ProviderUnavailable', () => Effect.void)
 				);
-			// a tool is called only as the administrator saw it, and only while the server still has it
+			// a tool is called only as the owner saw it, and only while the server still has it
 			const latest = Object.keys(seen).length === 0 ? approved?.tools : seen;
 			if (approved?.tools[op.tool] === undefined || latest?.[op.tool] === undefined)
 				return yield* Effect.fail(
 					new ProviderRefused({ message: `The server has no tool '${op.tool}'`, permanent: true })
 				);
-			const answer = yield* through(to, principal, `call ${op.tool}`, (client, signal) =>
+			const answer = yield* through(to, `call ${op.tool}`, (client, signal) =>
 				client.callTool({ name: op.tool, arguments: op.arguments }, { signal })
 			).pipe(Effect.result);
 			if (answer._tag === 'Failure') {
@@ -849,10 +776,9 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 					answer.failure._tag === 'ProviderRefused' &&
 					answer.failure.code === '401'
 				) {
-					yield* persist(new Map([[tokensKey(principal), null]]));
-					tokens.delete(principal);
-					const renewed = yield* lapsed(to, principal);
-					if (renewed !== undefined) return renewed;
+					yield* persist(new Map([['tokens', null]]));
+					heldTokens = undefined;
+					return yield* lapsed();
 				}
 				return yield* Effect.fail(answer.failure);
 			}
@@ -871,10 +797,10 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			return { result };
 		});
 
-	/** Asks the authorization server to forget each sign-in, where it offers a way to. */
+	/** Asks the authorization server to forget the sign-in, where it offers a way to. */
 	const revoke = Effect.gen(function* () {
 		const to = server;
-		if (to === undefined || how !== 'oauth' || tokens.size === 0) return;
+		if (to === undefined || how !== 'oauth' || heldTokens === undefined) return;
 		const info =
 			discovery ??
 			(yield* Effect.tryPromise(() => discoverOAuthServerInfo(to.url, { fetchFn: ctx.fetch })));
@@ -883,59 +809,45 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 		const endpoint = metadata.revocation_endpoint;
 		if (endpoint === undefined) return;
 		const document = yield* documentUrl;
-		yield* Effect.forEach(
-			[...tokens],
-			([principal, held]) =>
-				Effect.tryPromise(async (signal) => {
-					const client = await oauthFor(to, principal, document).clientInformation({
-						issuer: metadata.issuer
-					});
-					if (client === undefined) return;
-					await ctx.fetch(endpoint, {
-						method: 'POST',
-						signal,
-						headers: { 'content-type': 'application/x-www-form-urlencoded' },
-						body: new URLSearchParams({
-							token: held.refresh_token ?? held.access_token,
-							client_id: client.client_id,
-							...(client.client_secret === undefined ? {} : { client_secret: client.client_secret })
-						})
-					});
-				}),
-			{ discard: true }
-		);
+		const held = heldTokens;
+		yield* Effect.tryPromise(async (signal) => {
+			const client = await oauthFor(to, document).clientInformation({
+				issuer: metadata.issuer
+			});
+			if (client === undefined) return;
+			await ctx.fetch(endpoint, {
+				method: 'POST',
+				signal,
+				headers: { 'content-type': 'application/x-www-form-urlencoded' },
+				body: new URLSearchParams({
+					token: held.refresh_token ?? held.access_token,
+					client_id: client.client_id,
+					...(client.client_secret === undefined ? {} : { client_secret: client.client_secret })
+				})
+			});
+		});
 	});
 	yield* report(
 		server === undefined || how === undefined || stale
 			? { state: 'unpaired' }
-			: how === 'oauth' && server.account === 'workspace' && !tokens.has(WORKSPACE)
+			: how === 'oauth' && heldTokens === undefined
 				? { state: 'unpaired' }
 				: connected(server)
 	);
 	const link: LinkDef = {
 		close: Effect.suspend(() => {
 			closed = true;
-			return dropAll;
+			return drop;
 		}),
 		pair,
 		unpair: () =>
-			dropAll.pipe(
+			drop.pipe(
 				Effect.andThen(revoke),
 				// forgetting us at the server is a courtesy: the manager destroys what is stored here either way
 				Effect.tapCause(Effect.logWarning),
 				Effect.ignore
 			),
-		// each person's own sign-in is theirs to try: the server itself is asked where they make it
-		test: () =>
-			server?.account === 'personal'
-				? known(server).pipe(
-						Effect.filterOrFail(
-							(who) => who !== 'no sign-in',
-							() => new ProviderUnavailable({ message: 'The server names no place to sign in now' })
-						),
-						Effect.asVoid
-					)
-				: request({ op: 'refresh', member: null }).pipe(Effect.asVoid),
+		test: () => request({ op: 'refresh' }).pipe(Effect.asVoid),
 		request,
 		webhook
 	};

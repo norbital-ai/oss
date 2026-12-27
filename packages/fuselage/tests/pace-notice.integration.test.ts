@@ -92,7 +92,7 @@ layer(workspace, { excludeTestServices: true })('the notice of a job held back',
 					member: 'boss',
 					title: 'Automation slowed: classify',
 					body: 'Keeps starting itself; slowed to once every 60 s',
-					link: { path: '/command-center/automations?run=run-1', label: 'Open the run' }
+					link: { path: '/workspace/command-center/queue/runs/run-1', label: 'Open the run' }
 				});
 				expect(
 					renderNoticeForLocale(
@@ -110,8 +110,8 @@ layer(workspace, { excludeTestServices: true })('the notice of a job held back',
 				t.clock.advance('1h');
 				yield* notices.paced('classify', 'run-3');
 				expect((yield* told).map((row) => row.link)).toEqual([
-					{ path: '/command-center/automations?run=run-1', label: 'Open the run' },
-					{ path: '/command-center/automations?run=run-3', label: 'Open the run' }
+					{ path: '/workspace/command-center/queue/runs/run-1', label: 'Open the run' },
+					{ path: '/workspace/command-center/queue/runs/run-3', label: 'Open the run' }
 				]);
 				expect(faults).toEqual([]);
 			})

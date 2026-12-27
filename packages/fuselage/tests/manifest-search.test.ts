@@ -52,7 +52,7 @@ it.effect(
 					kind: 'automation',
 					name: 'report',
 					description: 'Generate a report',
-					href: '/command-center/automations?automation=report'
+					href: '/workspace/command-center/queue/automations/report'
 				}
 			]);
 			const admin = yield* compile_authority(
@@ -79,7 +79,7 @@ it.effect(
 				kind: 'secret',
 				name: 'provider_key',
 				description: '',
-				href: '/studio?file=src%2F%2Bsecrets.ts'
+				href: '/workspace/foundry/sandbox?file=src%2F%2Bsecrets.ts'
 			});
 			expect(all.find((item) => item.kind === 'policy')?.href).toContain('operator.policy.ts');
 			expect(

@@ -17,9 +17,11 @@ export const listed = (
 	row: RowData | null,
 	member: string,
 	admin = false,
-	workspace = false
+	workspace = false,
+	envoy?: string
 ): boolean => {
 	if (row === null) return false;
+	if (envoy !== undefined) return admin && row['envoy'] === envoy;
 	const { parent = null, run = null, kind, integration = null, owner = null } = row;
 	if (parent !== null) return workspace && admin;
 	if (run !== null || kind === TASK) return admin;

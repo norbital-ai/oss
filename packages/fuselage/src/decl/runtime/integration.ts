@@ -102,7 +102,7 @@ export const DRIVERS = {
 	chat: { read: 'deliveries', conversation: { kind: 'chat', handle: null } },
 	calendar: { read: 'items', items: 'calendar', oauth: true, personal: true, call: 'http' },
 	/** An MCP server, added by its address: it reads no sync, and its sign-in is the provider's to make. */
-	mcp: { read: 'cursor', tools: 'mcp' }
+	mcp: { read: 'cursor', tools: 'mcp', personal: true }
 } as const satisfies Record<string, DriverContract>;
 /** One of Fuselage's own driver kinds. */
 export type DriverName = keyof typeof DRIVERS;

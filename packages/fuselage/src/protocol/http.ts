@@ -736,7 +736,11 @@ const lower = Effect.fn('protocol.lower_read')(function* (
 		const options = read.a[0];
 		if (read.m === 'conversations') {
 			const workspace = Schema.is(JsonObject)(options) && options['scope'] === 'workspace';
-			if (workspace && !authority.admin)
+			const envoy =
+				Schema.is(JsonObject)(options) && typeof options['envoy'] === 'string' && options['envoy'] !== ''
+					? options['envoy']
+					: undefined;
+			if ((workspace || envoy !== undefined) && !authority.admin)
 				return yield* Effect.fail(
 					forbidden('Only administrators may inspect workspace AI sessions.')
 				);
@@ -745,6 +749,7 @@ const lower = Effect.fn('protocol.lower_read')(function* (
 				model: 'sys_conversation',
 				member: authority.actor.id,
 				...(workspace ? { workspace: true as const } : {}),
+				...(envoy === undefined ? {} : { envoy }),
 				...(Schema.is(JsonObject)(options) && typeof options['id'] === 'string'
 					? { id: options['id'] }
 					: {}),

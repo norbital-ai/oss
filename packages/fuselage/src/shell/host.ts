@@ -27,7 +27,9 @@ import {
 	is_off,
 	type Off,
 	type ShellPorts,
+	SKILL_FILE,
 	SkillInstall,
+	SkillScope,
 	SkillSource,
 	StudioInspectInput,
 	StudioOp,
@@ -36,6 +38,7 @@ import {
 } from '@norbital-ai/host-api';
 import {
 	Activation,
+	AgentHost,
 	Agents,
 	Guest,
 	Live,
@@ -51,7 +54,8 @@ import { workspaceBulletin } from '../engine/bulletin.ts';
 import { WorkspaceNotices } from '../engine/notifications/workspace.ts';
 import { TenantDb } from '../engine/db/tenant-db.ts';
 import { attachmentsFor } from '../engine/agent/attachments.ts';
-import { PLATFORM_SKILLS } from '../engine/agent/skills.ts';
+import { AUTHORING_SKILLS, PLATFORM_SKILLS, platformFile } from '../engine/agent/skills.ts';
+import { AgentSettings, agentSettings } from '../engine/agent/settings.ts';
 import { skillOf } from '../engine/agent/tools/helpers.ts';
 import { decodeOne } from '../engine/db/rows.ts';
 import { Secrets } from '../engine/secrets.ts';
@@ -289,26 +293,46 @@ const RunId = Schema.Struct({ id: Schema.String });
 const Branding = Schema.Struct({
 	logo: Schema.optionalKey(Schema.NullOr(Schema.String))
 });
-/** What an administrator does with the workspace's skills (`ShellPorts.skills`). */
+const SkillScopeOpt = Schema.optionalKey(SkillScope);
+/** What an administrator or internal staff member does with skills (`ShellPorts.skills`). */
 const SkillsOp = Schema.Union([
-	Schema.Struct({ op: Schema.Literal('review'), source: SkillSource }),
-	Schema.Struct({ op: Schema.Literal('check'), name: Schema.String }),
-	Schema.Struct({ op: Schema.Literal('install'), install: SkillInstall }),
+	Schema.Struct({ op: Schema.Literal('review'), source: SkillSource, scope: SkillScopeOpt }),
+	Schema.Struct({ op: Schema.Literal('check'), name: Schema.String, scope: SkillScopeOpt }),
+	Schema.Struct({ op: Schema.Literal('install'), install: SkillInstall, scope: SkillScopeOpt }),
 	Schema.Struct({
 		op: Schema.Literal('set_active'),
 		name: Schema.String,
-		active: Schema.Boolean
+		active: Schema.Boolean,
+		scope: SkillScopeOpt
 	}),
-	Schema.Struct({ op: Schema.Literal('remove'), name: Schema.String })
+	Schema.Struct({ op: Schema.Literal('remove'), name: Schema.String, scope: SkillScopeOpt }),
+	Schema.Struct({
+		op: Schema.Literal('custom_save'),
+		name: Schema.NonEmptyString,
+		text: Schema.String,
+		scope: Schema.Literal('personal')
+	}),
+	Schema.Struct({
+		op: Schema.Literal('custom_set_active'),
+		name: Schema.NonEmptyString,
+		active: Schema.Boolean,
+		scope: Schema.Literal('personal')
+	}),
+	Schema.Struct({
+		op: Schema.Literal('custom_remove'),
+		name: Schema.NonEmptyString,
+		scope: Schema.Literal('personal')
+	})
 ]);
 type SkillsChange = Exclude<typeof SkillsOp.Type, { op: 'review' | 'check' }>;
 /** A change to the skills as the audit trail keeps it: a zip by its name, never its bytes. */
 const skillsAudit = (change: SkillsChange): Json => {
+	if (change.op === 'custom_save') return { op: change.op, scope: change.scope, name: change.name };
 	if (change.op !== 'install') return change;
 	const { source, ...reviewed } = change.install;
-	if (source.kind === 'git') return { op: change.op, source, ...reviewed };
+	if (source.kind === 'git') return { op: change.op, scope: change.scope ?? 'workspace', source, ...reviewed };
 	const { base64: _, ...zip } = source;
-	return { op: change.op, source: zip, ...reviewed };
+	return { op: change.op, scope: change.scope ?? 'workspace', source: zip, ...reviewed };
 };
 /** The Feedback dialog's post: `attachments` are the member's own panel uploads, `route` the page's pattern. */
 const FeedbackBody = Schema.Struct({
@@ -407,11 +431,12 @@ const sessionToken = (
 	const token = cookies(request).get(name);
 	return token === undefined || token === '' ? null : token;
 };
-/** Personal connections offered to this caller in `/connections`: held capabilities for staff, declared union for admins. */
+/** Personal connections offered to this caller in `/personal/connection`: held capabilities for staff, declared union + `personal_mcp` (when enabled) for admins. */
 const personalConnectionsFor = (
 	manifest: EngineManifest,
 	authority: Authority,
-	preview: boolean
+	preview: boolean,
+	personalMcp = false
 ): readonly string[] => {
 	if (
 		preview ||
@@ -426,6 +451,7 @@ const personalConnectionsFor = (
 		for (const name of spec.capabilities?.personal_connections ?? []) names.add(name);
 	for (const [name, def] of Object.entries(manifest.integrations))
 		if (scope_of(def) === 'personal') names.add(name);
+	if (personalMcp) names.add('personal_mcp');
 	return [...names].sort();
 };
 
@@ -435,13 +461,15 @@ const bootFor = (
 	workspace: ShellBoot['workspace'],
 	authority: Authority,
 	studio = false,
-	available?: ShellBoot['nav']
+	available?: ShellBoot['nav'],
+	personalMcp = false
 ): Effect.Effect<ShellBoot, FuselageError> =>
 	Effect.gen(function* () {
 		const personal_connections = personalConnectionsFor(
 			manifest,
 			authority,
-			workspace.live !== undefined
+			workspace.live !== undefined,
+			personalMcp
 		);
 		return {
 			workspace,
@@ -480,6 +508,7 @@ const makeShell = Effect.gen(function* () {
 		identity = yield* Identity,
 		db = yield* TenantDb,
 		guest = yield* Guest,
+		agentHost = yield* AgentHost,
 		runs = yield* Runs,
 		live = yield* Live,
 		syncs = yield* Syncs,
@@ -927,6 +956,9 @@ const makeShell = Effect.gen(function* () {
 			...(c.recovery === undefined ? {} : { recovery: c.recovery }),
 			...(c.billing === undefined ? {} : { billing: c.billing }),
 			...(c.organization === undefined ? {} : { organization: true as const }),
+			...(c.organization_rename_url === undefined
+				? {}
+				: { organization_rename_url: c.organization_rename_url }),
 			...(c.skills === undefined ? {} : { skills: true as const }),
 			feedback: true,
 			...(c.usage === undefined ? {} : { usage: true as const })
@@ -1035,9 +1067,9 @@ const makeShell = Effect.gen(function* () {
 		const s = surfaces(m, auth.actor, auth.admin, c.studio !== undefined, c.live !== undefined);
 		const noticePort = c.notice;
 		const bundlePort = c.studio?.bundle?.bind(c.studio);
-		// none waits on another: the member's name, the workspace's and the active envoys are one trip; the inbox is the
+		// none waits on another: the member's name, the workspace's, active envoys and agent settings are one trip; the inbox is the
 		// shell's live view (`INBOX_READ`), never the boot's
-		const [[users, envoys], notice, studio_bundle, host_surfaces] = yield* Effect.all(
+		const [[users, envoys, agentRows], notice, studio_bundle, host_surfaces] = yield* Effect.all(
 			[
 				db.read([
 					{
@@ -1047,7 +1079,8 @@ LEFT JOIN fus_notification_preferences p ON p.member = u.id
 WHERE u.id = $1`,
 						params: [auth.actor.id]
 					},
-					activeEnvoysRead
+					activeEnvoysRead,
+					{ text: "SELECT value FROM sys_config WHERE key = 'agent'", params: [] }
 				]),
 				noticePort === undefined ? Effect.succeed(null) : hostCall(() => noticePort(auth)),
 				s.studio && bundlePort !== undefined ? hostCall(() => bundlePort()) : Effect.succeed(null),
@@ -1055,6 +1088,15 @@ WHERE u.id = $1`,
 			],
 			{ concurrency: 'unbounded' }
 		);
+		const agentCfg =
+			agentRows === undefined
+				? null
+				: (Option.getOrNull(
+						yield* decodeOne(
+							Schema.Struct({ value: Schema.fromJsonString(AgentSettings) }),
+							agentRows
+						)
+					)?.value ?? null);
 		const user =
 			users === undefined
 				? Option.none()
@@ -1085,7 +1127,8 @@ WHERE u.id = $1`,
 				ws,
 				auth,
 				c.studio !== undefined,
-				visibility ? yield* memberNav(auth) : undefined
+				visibility ? yield* memberNav(auth) : undefined,
+				agentCfg?.personal_mcp === true
 			)),
 			name: memberRow?.name ?? null,
 			preview: x.preview,
@@ -1433,6 +1476,22 @@ WHERE u.id = $1`,
 		auth: Authority,
 		instance: string
 	) {
+		const found = yield* db.one(Schema.Struct({ owner: Schema.NullOr(Schema.String) }), {
+			text: 'SELECT owner::text AS owner FROM sys_integration WHERE id = $1',
+			params: [instance]
+		});
+		if (Option.isNone(found))
+			return yield* Effect.fail(
+				FuselageError.make('not_found', 'admission', 'No such integration instance.')
+			);
+		// Personal connections are strictly owner-isolated: never accessible to admins or other members.
+		if (found.value.owner !== null) {
+			if (auth.actor.kind !== 'member' || auth.actor.external || auth.actor.id !== found.value.owner)
+				return yield* Effect.fail(
+					FuselageError.make('forbidden', 'admission', 'You may not manage this integration instance.')
+				);
+			return;
+		}
 		const at = yield* h.now;
 		// the instance's update checks judge a host verb on it
 		const allowed = yield* mayUpdate(
@@ -1470,6 +1529,7 @@ WHERE u.id = $1`,
 		const targetLocale = locale ?? m.workspace.locale;
 		const localizedMessages = workspace_text(m.messages, m.locales, targetLocale);
 		const framework = targetLocale.toLowerCase().startsWith('zh') ? SHELL_ZH : undefined;
+		const personalMcp = (yield* agentSettings(db)).personal_mcp === true;
 		const catalogue = tourTargets(
 			{
 				workspace,
@@ -1478,7 +1538,7 @@ WHERE u.id = $1`,
 				preview: null,
 				visitor: null,
 				nav: available,
-				personal_connections: personalConnectionsFor(m, current, false),
+				personal_connections: personalConnectionsFor(m, current, false, personalMcp),
 				surfaces: surfaces(m, current.actor, current.admin, c.studio !== undefined, false),
 				catalog: yield* exposure(m, current)
 			},
@@ -1503,6 +1563,7 @@ WHERE u.id = $1`,
 			(path === `${SHELL}/settings` ||
 				path === `${SHELL}/organization` ||
 				path === `${SHELL}/skills` ||
+				path === `${SHELL}/skills/file` ||
 				path === `${SHELL}/alerts`)
 		)
 			return refused('forbidden', NOT_IN_PREVIEW, 403);
@@ -2069,28 +2130,209 @@ WHERE u.id = $1`,
 				yield* hostCall(() => organization.write(auth, branding));
 				return json({ value: null });
 			}
+			case 'GET /skills/file': {
+				const rawScope = url.searchParams.get('scope') ?? 'workspace';
+				const scope: SkillScope | null =
+					rawScope === 'workspace' || rawScope === 'personal' ? rawScope : null;
+				const tier = url.searchParams.get('tier');
+				const name = url.searchParams.get('name');
+				const filePath = url.searchParams.get('path');
+				if (
+					scope === null ||
+					(tier !== 'system' && tier !== 'external' && tier !== 'custom') ||
+					!name ||
+					!filePath
+				)
+					return refused('invalid', 'Give valid scope, tier, name, and path.', 400);
+				if (scope === 'workspace' ? !auth.admin : auth.actor.external)
+					return refused(
+						'forbidden',
+						scope === 'workspace'
+							? 'Only an administrator inspects workspace skills.'
+							: 'Personal skills are available to internal staff only.',
+						403
+					);
+				if (tier === 'system') {
+					if (Object.hasOwn(PLATFORM_SKILLS, name)) {
+						const content =
+							filePath === SKILL_FILE
+								? PLATFORM_SKILLS[name]?.text
+								: platformFile(name, filePath);
+						if (content === undefined) return refused('not_found', 'No such skill file.', 404);
+						return json({ value: { path: filePath, content, editable: false } });
+					}
+					const authoring = c.skills?.authoring;
+					if (authoring === undefined) return refused('not_found', 'No such skill file.', 404);
+					const file = yield* hostCall(() => authoring.file(auth, name, filePath));
+					return file === null
+						? refused('not_found', 'No such skill file.', 404)
+						: json({ value: { path: file.path, content: file.text, editable: false } });
+				}
+				if (tier === 'external') {
+					const reader = c.skills?.file;
+					if (reader === undefined) return refused('not_found', 'Skill file preview unavailable.', 404);
+					const file = yield* hostCall(() => reader(auth, name, filePath, scope));
+					return file === null
+						? refused('not_found', 'No such skill file.', 404)
+						: json({ value: { path: file.path, content: file.text, editable: false } });
+				}
+				// tier === 'custom'
+				if (scope === 'workspace') {
+					const spec = Object.hasOwn(m.agent.skills, name) ? m.agent.skills[name] : undefined;
+					if (spec === undefined) return refused('not_found', 'No such workspace skill.', 404);
+					if (filePath === SKILL_FILE || filePath === '+skill.md') {
+						return json({ value: { path: filePath, content: spec.text, editable: false } });
+					}
+					const reader = agentHost.skill_files;
+					if (reader === undefined || !spec.files.includes(filePath))
+						return refused('not_found', 'No such skill file.', 404);
+					const bytes = yield* hostCall(() => reader(name, filePath));
+					return json({
+						value: {
+							path: filePath,
+							content: new TextDecoder().decode(bytes),
+							editable: false
+						}
+					});
+				}
+				const custom = c.skills?.custom;
+				if (custom === undefined)
+					return refused('not_found', 'Personal custom skills are unavailable.', 404);
+				const file = yield* hostCall(() => custom.file(auth, name, filePath));
+				return file === null
+					? refused('not_found', 'No such skill file.', 404)
+					: json({
+							value: {
+								path: file.path,
+								content: file.text,
+								editable: file.path === SKILL_FILE
+							}
+						});
+			}
 			case 'GET /skills':
 			case 'POST /skills': {
+				if (request.method === 'GET') {
+					const rawScope = url.searchParams.get('scope') ?? 'workspace';
+					const scope: SkillScope | null =
+						rawScope === 'workspace' || rawScope === 'personal' ? rawScope : null;
+					if (scope === null) return refused('invalid', 'Scope must be workspace or personal.', 400);
+					if (scope === 'workspace' ? !auth.admin : auth.actor.external)
+						return refused(
+							'forbidden',
+							scope === 'workspace'
+								? 'Only an administrator manages the workspace’s skills.'
+								: 'Personal skills are available to internal staff only.',
+							403
+						);
+					const canSeeAuthoring = scope === 'workspace' || s.studio;
+					const platform = Object.entries(PLATFORM_SKILLS)
+						.filter(([name]) => canSeeAuthoring || !AUTHORING_SKILLS.has(name))
+						.map(([name, spec]) => ({
+							name,
+							description: skillOf(spec.text).description,
+							category: AUTHORING_SKILLS.has(name) ? ('authoring' as const) : ('platform' as const),
+							files: [...spec.files]
+						}));
+					const skillsPort = c.skills;
+					const authoringPort = skillsPort?.authoring;
+					const customPort = skillsPort?.custom;
+					const [hostAuthoring, external, personalCustom] = yield* Effect.all(
+						[
+							canSeeAuthoring && authoringPort !== undefined
+								? hostCall(() => authoringPort.list(auth))
+								: Effect.succeed([]),
+							skillsPort !== undefined
+								? hostCall(() => skillsPort.list(auth, scope))
+								: Effect.succeed([]),
+							scope === 'personal' && customPort !== undefined
+								? hostCall(() => customPort.list(auth))
+								: Effect.succeed([])
+						],
+						{ concurrency: 'unbounded' }
+					);
+					const seenSystem = new Set(platform.map((item) => item.name));
+					const system = [
+						...platform,
+						...hostAuthoring
+							.filter((item) => !seenSystem.has(item.name))
+							.map((item) => ({
+								name: item.name,
+								description: item.description,
+								category: 'authoring' as const,
+								files: item.files.map((file) => file.path)
+							}))
+					].sort((a, b) => a.name.localeCompare(b.name));
+					const custom =
+						scope === 'workspace'
+							? Object.entries(m.agent.skills)
+									.map(([name, spec]) => ({
+										kind: 'workspace' as const,
+										name,
+										description: skillOf(spec.text).description,
+										files: [...spec.files],
+										path: `src/agent/skill/${name}/+skill.md`
+									}))
+									.sort((a, b) => a.name.localeCompare(b.name))
+							: personalCustom
+									.map((item) => ({
+										kind: 'personal' as const,
+										...item,
+										files: item.files.map((file) => file.path)
+									}))
+									.sort((a, b) => a.name.localeCompare(b.name));
+					return json({ value: { scope, system, external, custom } });
+				}
 				const skills = c.skills;
 				if (skills === undefined)
 					return refused('unavailable', 'This host does not keep installed skills.', 503);
-				if (!auth.admin)
+				if (auth.actor.external)
+					return refused('forbidden', 'Personal skills are available to internal staff only.', 403);
+				const raw = yield* requestBody(request, Schema.Record(Schema.String, Schema.Unknown));
+				const rawScope = raw['scope'];
+				const requestedScope: SkillScope = rawScope === 'personal' ? 'personal' : 'workspace';
+				if (requestedScope === 'workspace' && !auth.admin)
 					return refused('forbidden', 'Only an administrator manages the workspace’s skills.', 403);
-				if (request.method === 'GET')
-					return json({
-						value: {
-							installed: yield* hostCall(() => skills.list(auth)),
-							platform: Object.entries(PLATFORM_SKILLS).map(([name, { text }]) => ({
-								name,
-								description: skillOf(text).description
-							}))
-						}
-					});
-				const op = yield* requestBody(request, SkillsOp);
+				const op = yield* Schema.decodeUnknownEffect(SkillsOp)(raw).pipe(
+					Effect.mapError((error) => FuselageError.make('invalid', 'decode', error.message, error))
+				);
+				const scope: SkillScope = op.scope ?? 'workspace';
 				if (op.op === 'review')
-					return json({ value: yield* hostCall((signal) => skills.review(auth, op.source, signal)) });
+					return json({
+						value: yield* hostCall((signal) => skills.review(auth, op.source, signal, scope))
+					});
 				if (op.op === 'check')
-					return json({ value: yield* hostCall((signal) => skills.check(auth, op.name, signal)) });
+					return json({
+						value: yield* hostCall((signal) => skills.check(auth, op.name, signal, scope))
+					});
+				if (
+					op.op === 'custom_save' ||
+					op.op === 'custom_set_active' ||
+					op.op === 'custom_remove'
+				) {
+					const custom = skills.custom;
+					if (custom === undefined)
+						return refused('unavailable', 'This host does not keep personal custom skills.', 503);
+					yield* audited(
+						h.db,
+						{
+							category: 'integration',
+							action: `skills.${op.op}`,
+							...auditContext(auth, skillsAudit(op))
+						},
+						hostCall(() => {
+							switch (op.op) {
+								case 'custom_save':
+									return custom.save(auth, op.name, op.text);
+								case 'custom_set_active':
+									return custom.set_active(auth, op.name, op.active);
+								case 'custom_remove':
+									return custom.remove(auth, op.name);
+							}
+						}).pipe(Effect.as(null)),
+						() => false
+					).pipe(Effect.provideService(Audit, audit));
+					return json({ value: null });
+				}
 				yield* audited(
 					h.db,
 					{
@@ -2101,11 +2343,11 @@ WHERE u.id = $1`,
 					hostCall((signal) => {
 						switch (op.op) {
 							case 'install':
-								return skills.install(auth, op.install, signal);
+								return skills.install(auth, op.install, signal, scope);
 							case 'set_active':
-								return skills.set_active(auth, op.name, op.active);
+								return skills.set_active(auth, op.name, op.active, scope);
 							case 'remove':
-								return skills.remove(auth, op.name);
+								return skills.remove(auth, op.name, scope);
 						}
 					}).pipe(Effect.as(null)),
 					// the host keeps the skills: no statement of the workspace's database carries a receipt

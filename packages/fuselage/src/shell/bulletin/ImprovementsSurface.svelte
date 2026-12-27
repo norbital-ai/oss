@@ -45,7 +45,13 @@ The Bulletin of an administrator: every card on the board, and the open one in i
 		onConversation: ((id: string) => void) | null;
 	} = $props();
 
-	const openId = $derived(path || null);
+	const segments = $derived(path.split('/').filter(Boolean));
+	const openId = $derived(
+		segments.length === 0 || segments[0] === 'board' ? null : (segments[0] ?? null)
+	);
+	const initialTab = $derived<'thread' | 'comments'>(
+		segments[1] === 'comments' ? 'comments' : 'thread'
+	);
 	const cards = new Cards<ImprovementsBoardResponse, ImprovementDetailResponse>({
 		list: () => api.improvements(),
 		card: (id) => api.improvement(id),
@@ -164,6 +170,7 @@ The Bulletin of an administrator: every card on the board, and the open one in i
 	{ctx}
 	{api}
 	sheet={cards.sheet}
+	{initialTab}
 	{confirms}
 	hosted={eventsUrl !== undefined}
 	others={board?.threads ?? []}

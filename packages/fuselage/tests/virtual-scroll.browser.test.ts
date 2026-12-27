@@ -9,10 +9,10 @@ import { createRawSnippet, mount, tick, unmount } from 'svelte';
 import Scroll from '../../ui/src/layout/scroll.svelte';
 import Board from '../../ui/src/board/Board.svelte';
 import EventCalendar from '../../ui/src/event-calendar/event-calendar.svelte';
-import LogLines from '../../ui/src/logs/LogLines.svelte';
+import LogViewer from '../../ui/src/logs/LogViewer.svelte';
 import Table from '../../ui/src/table/Table.svelte';
 import type { CalendarEvent } from '../../ui/src/event-calendar/calendar.ts';
-import type { LogLine } from '../../ui/src/logs/logs.ts';
+import type { LogViewerEntry } from '../../ui/src/logs/logs.ts';
 import { bare_ctx } from '../../ui/tests/bare-ctx.ts';
 import Harness from '../../ui/tests/view-harness.svelte';
 import { scriptedFuselage } from '../../ui/tests/scripted-fuselage.ts';
@@ -407,25 +407,25 @@ it('preserves EventCalendar scroll position and virtualizes 2,000 LogLines smoot
 		calTarget.remove();
 	}
 
-	// 2. LogLines with 2,000 rows: O(1) fixed-size translateY virtualization.
+	// 2. LogViewer with 2,000 rows: O(1) fixed-size translateY virtualization.
 	const logTarget = document.createElement('div');
 	logTarget.style.cssText = 'height: 400px; width: 900px; display: flex; flex-direction: column;';
 	document.body.replaceChildren(logTarget);
-	const logs: LogLine[] = Array.from({ length: 2000 }, (_, i) => ({
+	const logs: LogViewerEntry[] = Array.from({ length: 2000 }, (_, i) => ({
 		id: `log-${i}`,
-		at: Date.UTC(2026, 2, 18, 10, 0, i),
+		at: new Date(Date.UTC(2026, 2, 18, 10, 0, i)).toISOString(),
 		level: i % 10 === 0 ? 'warn' : 'info',
 		source: 'worker',
 		message: `Processed job #${i} cleanly`
 	}));
-	const logView = mount(LogLines, {
+	const logView = mount(LogViewer, {
 		target: logTarget,
-		props: { ctx, rows: logs, follow: false }
+		props: { ctx, rows: logs, histogram: false }
 	});
 
 	try {
 		await twoFrames();
-		const logPort = required(logTarget.querySelector<HTMLElement>('[data-log-view]'));
+		const logPort = required(logTarget.querySelector<HTMLElement>('[data-log-viewport]'));
 		expect(getComputedStyle(logPort).overflowAnchor).toBe('none');
 		expect(logPort.scrollHeight).toBeGreaterThan(40000);
 

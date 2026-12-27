@@ -64,7 +64,8 @@ export function selectField(
 	many: boolean,
 	offers: readonly Offer[],
 	prefix: readonly FilterStep[] = [],
-	variables?: FilterVariables
+	variables?: FilterVariables,
+	strict = false
 ): Node {
 	if (many && childOf(cat, model, path) === undefined) return node;
 	if (many)
@@ -73,7 +74,7 @@ export function selectField(
 			: { t: 'many', rel: path, q: 'some', of: [] };
 	const r = resolve(cat, model, path);
 	if (r === null) return node;
-	const ops = operatorsFor(offers, prefix, path, r);
+	const ops = operatorsFor(offers, prefix, path, r, strict);
 	const op = node.t === 'cond' && ops.some((o) => o.op === node.op) ? node.op : ops[0]?.op;
 	if (op === undefined) return node;
 	if (node.t === 'cond' && node.path === path && node.op === op) return node;
@@ -92,13 +93,14 @@ export function selectOperator(
 	op: Op,
 	offers: readonly Offer[],
 	prefix: readonly FilterStep[] = [],
-	variables?: FilterVariables
+	variables?: FilterVariables,
+	strict = false
 ): Extract<Node, { t: 'cond' }> {
 	const r = resolve(cat, model, node.path);
 	if (
 		r === null ||
 		op === node.op ||
-		!operatorsFor(offers, prefix, node.path, r).some((o) => o.op === op)
+		!operatorsFor(offers, prefix, node.path, r, strict).some((o) => o.op === op)
 	)
 		return node;
 	return { ...node, op, arg: retainedArg(cat, model, node, node.path, op, variables) };

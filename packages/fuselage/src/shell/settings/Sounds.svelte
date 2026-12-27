@@ -24,6 +24,7 @@
 		on_change,
 		on_test,
 		notifications,
+		section = 'all',
 		t
 	}: {
 		enabled: boolean;
@@ -31,6 +32,7 @@
 		on_change: (enabled: boolean) => void;
 		on_test: () => void;
 		notifications?: NotificationPreferencesProps | undefined;
+		section?: 'all' | 'preferences' | 'notifications';
 		t: (key: string) => string;
 	} = $props();
 
@@ -80,7 +82,7 @@
 </script>
 
 <Stack gap="lg">
-	{#if notifications !== undefined}
+	{#if notifications !== undefined && (section === 'all' || section === 'notifications')}
 		<Stack gap="sm">
 			<p class="text-xs font-medium text-foreground">{t('Delivery channel')}</p>
 			<div
@@ -168,9 +170,12 @@
 			</Stack>
 		{/if}
 
-		<div class="h-px bg-border"></div>
+		{#if section === 'all'}
+			<div class="h-px bg-border"></div>
+		{/if}
 	{/if}
 
+	{#if section === 'all' || section === 'preferences'}
 	<Stack gap="sm">
 		<Button
 			variant="outline"
@@ -205,4 +210,5 @@
 				)}{/if}
 		</p>
 	</Stack>
+	{/if}
 </Stack>

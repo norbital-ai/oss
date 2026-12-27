@@ -61,7 +61,9 @@ export const AgentSettings = Schema.Struct({
 		automations: Schema.Boolean,
 		monthly: Schema.NullOr(Usd),
 		task: Schema.NullOr(Usd)
-	})
+	}),
+	/** Whether internal staff members may connect their own personal MCP servers (`personal_mcp`). Defaults to `false`. */
+	personal_mcp: Schema.optionalKey(Schema.Boolean)
 });
 export type AgentSettings = typeof AgentSettings.Type;
 

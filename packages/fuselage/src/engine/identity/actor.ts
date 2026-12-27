@@ -25,6 +25,7 @@ import {
 } from './session.ts';
 import { envoySpec } from '../envoys/spec.ts';
 import { closure, path, teamGraph } from './graph.ts';
+import { agentSettings } from '../agent/settings.ts';
 const UserSchema = Schema.Struct({
 	id: Schema.String,
 	email: Schema.NullOr(Schema.String),
@@ -67,6 +68,7 @@ export class Authorities {
 	>;
 	/** With the session cache: each database's active member rows, each with the identity writes it was read after and when. */
 	private readonly rows = new WeakMap<TenantDb, Cache.Cache<string, MemberRead, DbError | FuselageError>>();
+	private readonly personalMcpFlag = new WeakMap<TenantDb, { readonly enabled: boolean; readonly stamp: number; readonly at: number }>();
 	private readonly m: EngineManifest;
 	private readonly release: string;
 	private readonly max: number;
@@ -237,6 +239,20 @@ export class Authorities {
 			}.bind(this)
 		);
 	}
+	private personalMcp(db: TenantDb) {
+		return Effect.gen(
+			function* (this: Authorities) {
+				const now = yield* Clock.currentTimeMillis,
+					stamp = db.writes(),
+					hit = this.cache === 'compiled' ? undefined : this.personalMcpFlag.get(db);
+				if (hit !== undefined && hit.stamp === stamp && now - hit.at < SESSION_MEMO_MS)
+					return hit.enabled;
+				const enabled = (yield* agentSettings(db)).personal_mcp === true;
+				if (this.cache !== 'compiled') this.personalMcpFlag.set(db, { enabled, stamp, at: now });
+				return enabled;
+			}.bind(this)
+		);
+	}
 	/**
 	 * A member's authority, or `null` for an unknown or deactivated user. One pipelined read. `preview` clears
 	 * the administrator flag, so the previewed member's grants and approval eligibility apply.
@@ -247,6 +263,7 @@ export class Authorities {
 				const u = yield* this.row(db, publication, userId);
 				if (u === null) return null;
 				const graph = yield* teamGraph(db, this.cache === 'compiled'),
+					personalMcp = u.kind === 'staff' ? yield* this.personalMcp(db) : false,
 					direct = u.granted_teams ?? (u.team === null ? [] : [u.team]);
 				const actor: EngineActor = {
 					kind: 'member',
@@ -271,9 +288,10 @@ export class Authorities {
 						actor,
 						admin: actor.admin,
 						policies,
-						teamTree: [...new Set(direct.flatMap(team => closure(graph, team)))]
+						teamTree: [...new Set(direct.flatMap(team => closure(graph, team)))],
+						personalMcp
 					},
-					`${preview ? 'preview' : 'member'}:${u.id}:${u.revision}:${graph.revision}${u.granted_teams === undefined ? '' : ':' + JSON.stringify(direct)}`
+					`${preview ? 'preview' : 'member'}:${u.id}:${u.revision}:${graph.revision}:${personalMcp ? '1' : '0'}${u.granted_teams === undefined ? '' : ':' + JSON.stringify(direct)}`
 				);
 				const member = u.granted_on === undefined ? compiled : { ...compiled, membershipDay: u.granted_on };
 				return member.admin ? member : yield* withHeld(this.m, member, yield* this.held(db, u.id, direct));
@@ -324,6 +342,7 @@ export class Authorities {
 		return Effect.gen(
 			function* (this: Authorities) {
 				const graph = yield* teamGraph(db, this.cache === 'compiled'),
+					personalMcp = yield* this.personalMcp(db),
 					definition = Object.hasOwn(graph.teams, team) ? graph.teams[team] : undefined;
 				if (definition === undefined) return null;
 				const actor: EngineActor = {
@@ -335,8 +354,8 @@ export class Authorities {
 					party: null
 				};
 				const authority = yield* this.compile(
-					{ actor, admin: false, policies: definition.policies, teamTree: closure(graph, team) },
-					`preview:team:${team}:${previewer.id}:${graph.revision}`
+					{ actor, admin: false, policies: definition.policies, teamTree: closure(graph, team), personalMcp },
+					`preview:team:${team}:${previewer.id}:${graph.revision}:${personalMcp ? '1' : '0'}`
 				);
 				return { ...authority, preview: { by: previewer.id, team } };
 			}.bind(this)

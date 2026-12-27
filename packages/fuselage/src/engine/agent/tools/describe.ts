@@ -32,14 +32,12 @@ export function setupBlock(m: EngineManifest, setup: string, record?: string) {
 	return usable ? undefined : 'Choose a declared secret.';
 }
 
-/** Why a form opens nothing yet: it needs an envoy or a shared connection to attach to, else `setupBlock`'s reason. */
+/** Why a form opens nothing yet: it needs a shared connection to manage, else `setupBlock`'s reason. */
 const formBlock = (
 	m: EngineManifest,
 	setup: string,
 	has: { readonly envoys: boolean; readonly connections: boolean }
 ) => {
-	if (setup === 'channel.create' && !has.envoys)
-		return 'No envoys exist. Channels attach to an existing envoy.';
 	if (setup === 'integration.manage' && !has.connections) return 'No shared connection exists.';
 	return setupBlock(m, setup);
 };

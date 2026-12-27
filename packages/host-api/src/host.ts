@@ -86,7 +86,9 @@ export type ShellPorts = {
 	readonly organization?: {
 		write(auth: Authority, branding: { logo: string | null }): Promise<void>;
 	};
-	/** The skills the workspace installed. A host that keeps none sets none, and Settings has no Skills tab. */
+	/** Host endpoint base for self-service workspace handle rename (RFC 0006); absent where the host does not offer it. */
+	readonly organization_rename_url?: string;
+	/** The skills the workspace and its members installed. A host that keeps none sets none. */
 	readonly skills?: SkillsPort;
 	/** The host's apex origin (sign-in hand-off, the workspace switcher). */
 	readonly apex?: string;
@@ -603,5 +605,11 @@ export type HostApiV6 = {
 	links(host: LinkHost, options: Signal): Promise<WorkspaceLinks>;
 };
 
+/**
+ * HOST_API v7: adds multi-level/event/invocation log queries, dual-scope 3-tier skills, account-less `McpLinkTools`,
+ * multi-segment `HostSurface.segment`, and canonical `/<workspace|personal>/<module>/<subview>` system URLs.
+ */
+export type HostApiV7 = Omit<HostApiV6, 'version'> & { readonly version: 7 };
+
 /** A release as a host drives it: the current contract, whichever supported version it speaks. */
-export type HostApi = Omit<HostApiV6, 'version'> & { readonly version: SupportedHostApiVersion };
+export type HostApi = Omit<HostApiV7, 'version'> & { readonly version: SupportedHostApiVersion };

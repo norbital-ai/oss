@@ -105,7 +105,7 @@
 								<Icon name="concept:agents" class="size-3.5" />{t('Ask Norbius to build your first app')}
 							</Button>
 						{:else if start === 'studio'}
-							<Button class="mt-2" onclick={() => on_navigate('/studio')}>{t('Open Foundry')}</Button>
+							<Button class="mt-2" onclick={() => on_navigate('/workspace/foundry')}>{t('Open Foundry')}</Button>
 						{:else}
 							<p class="max-w-72 pt-1 text-center text-sm">
 								{start === 'access'

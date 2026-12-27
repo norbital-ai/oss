@@ -31,7 +31,7 @@
 	import { record_labels } from '../record/labels.svelte.js';
 	import { humanize, msg } from '../text/messages.js';
 	import type { ViewState } from './view-state.svelte.js';
-	import type { FilterVariables } from './operators.js';
+	import type { FilterCapabilities, FilterVariables } from './operators.js';
 	import { create_disclosure, disclosure_slide, watch } from '../behaviors/index.js';
 
 	let {
@@ -47,7 +47,8 @@
 		active = true,
 		expanded,
 		readonly = false,
-		variables
+		variables,
+		capabilities
 	}: {
 		ctx: UiContext;
 		view: Pick<
@@ -81,6 +82,7 @@
 		expanded?: boolean;
 		readonly?: boolean;
 		variables?: FilterVariables;
+		capabilities?: FilterCapabilities;
 	} = $props();
 	const fuselage = $derived(words_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
@@ -100,7 +102,9 @@
 	);
 	const blank: FilterRow = { t: 'cond', path: '', op: 'eq', arg: null };
 	// the badge counts what applies: an incomplete row (a field, no value yet) is not sent
-	const describes = $derived(optional_fuselage_of(ctx)?.describe !== undefined);
+	const describes = $derived(
+		capabilities?.describe !== false && optional_fuselage_of(ctx)?.describe !== undefined
+	);
 	const fieldWords = $derived(fieldHumanizer(fuselage));
 	const filterCopy = $derived(filterText(fuselage));
 	/** The catalogue's words for an operator on a path, localized when the viewer's locale overrides English. */
@@ -363,6 +367,7 @@
 							{model}
 							offers={view.offers}
 							{variables}
+							{capabilities}
 							top
 							on_change={(x) => setRow(i, x)}
 							on_remove={() => view.setRows(view.rows.filter((_, j) => j !== i))}
@@ -371,6 +376,7 @@
 				{/each}
 				{#if !readonly}
 					<AddFilter {ctx}
+						groups={capabilities?.groups !== false}
 						on_condition={() => view.setRows([...view.rows, blank])}
 						on_group={() => view.setRows([...view.rows, { t: 'group', join: 'or', of: [blank] }])}
 					/>

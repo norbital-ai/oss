@@ -87,6 +87,8 @@ export type ReadIR =
 			readonly id?: string;
 			/** Administrator inspection of all members' in-app sessions and other readable AI sessions. */
 			readonly workspace?: true;
+			/** Filter to one envoy's sessions (`sys_envoy.id`). */
+			readonly envoy?: string;
 			/** The archived conversations instead of the rest. */
 			readonly archived?: boolean;
 	  }

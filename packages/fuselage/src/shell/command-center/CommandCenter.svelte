@@ -1,10 +1,10 @@
 <!--
-	The workspace's command center: operations across the workspace, one tab each (a deep link `/command-center/<tab>`).
-	Metrics (`telemetry`) and Activity (`activity`) read the host's `StudioPort.inspect` when served (e.g. Colony);
-	Logs is the workspace's own log, each line with who or what made it; Audit is the audit trail; Queue unifies automation runs, platform
-	jobs, Norbius sessions, envoy threads and inference transcripts in one root-grouped causation tree; People manages
-	members and invitations; Memory manages Norbius's notes, the workspace's and each member's; Alerts configures workspace
-	alert notifications.
+	The workspace's command center: operations across the workspace at canonical URLs
+	`/workspace/command-center/{metrics,activity,logs,audit,queue,people,memory,alerts}`.
+	Metrics (`metrics` -> StudioPort `telemetry`) and Activity (`activity`) read the host's `StudioPort.inspect`;
+	Logs uses `@norbital-ai/ui/logs` `<LogViewer>`; Audit uses capability-restricted `ViewPopover`;
+	Queue unifies automation runs, platform jobs, Norbius sessions, envoy threads and inference transcripts;
+	People manages members and invitations; Memory manages Norbius's notes; Alerts configures workspace alerts.
 -->
 <script lang="ts">
 	import { primaryTabAnchor, tourAnchor } from '../tour-dom.ts';
@@ -23,7 +23,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { ShellApi } from '../api-types.ts';
 	import type { ShellFuselage } from '../runtime.ts';
-	import type { CommandCenterTab, ShellBoot } from '../nav.ts';
+	import type { CommandCenterRoute, CommandCenterTab, ShellBoot } from '../nav.ts';
 	import Audit from '../audit/Audit.svelte';
 	import Logs from '../logs/Logs.svelte';
 	import Runs from '../runs/Runs.svelte';
@@ -39,16 +39,13 @@
 		fuselage,
 		t,
 		tabs,
-		tab,
-		on_tab,
+		sub,
+		on_navigate,
 		admin,
 		startable,
-		run = null,
 		on_run,
 		on_conversation,
 		configuration = null,
-		automation = null,
-		on_automation_close = () => {},
 		embedded = false
 	}: {
 		ctx: UiContext;
@@ -56,29 +53,30 @@
 		fuselage: ShellFuselage;
 		t: (key: string) => string;
 		tabs: readonly CommandCenterTab[];
-		tab: CommandCenterTab | undefined;
-		on_tab: (tab: CommandCenterTab) => void;
+		sub: CommandCenterRoute;
+		on_navigate: (href: string, replace?: boolean) => void;
 		admin: boolean;
 		startable: ShellBoot['startable'];
-		run?: string | null;
 		on_run: (id: string | null) => void;
 		/** Opens an inference transcript in Norbius; `null` without Norbius. */
 		on_conversation: ((id: string) => void) | null;
 		configuration?: SystemUiIntent | null;
-		automation?: string | null;
-		on_automation_close?: () => void;
 		/** Omits the outer page banner when framed inside Colony's realm Command Center sidesheet. */
 		embedded?: boolean;
 	} = $props();
+
 	const narrow = new MediaQuery('max-width: 47.999rem');
-	const active = $derived(
-		tab !== undefined && tabs.includes(tab) ? tab : (tabs[0] ?? 'automations')
+	const suffix = $derived(embedded ? '?embed=command-center' : '');
+	const go = (path: string, replace = false) => on_navigate(`${path}${suffix}`, replace);
+
+	const active = $derived<CommandCenterTab>(
+		sub.kind !== 'root' && tabs.includes(sub.kind) ? sub.kind : (tabs[0] ?? 'queue')
 	);
 
-	// Workspace metrics (Telemetry) & Activity read the host's curated `StudioPort.inspect` endpoint.
+	// Workspace metrics (`metrics` -> API view `'telemetry'`) & Activity read the host's curated `StudioPort.inspect` endpoint.
 	let range = $state<WorkspaceRange>('7d');
-	const inspectingView = $derived(
-		active === 'telemetry' || active === 'activity' ? active : null
+	const inspectingView = $derived<'telemetry' | 'activity' | null>(
+		active === 'metrics' ? 'telemetry' : active === 'activity' ? 'activity' : null
 	);
 	const inspection = observe_once(() =>
 		inspectingView !== null
@@ -97,40 +95,52 @@
 	}
 
 	const TITLES: { readonly [k in CommandCenterTab]: string } = {
-		telemetry: 'Metrics',
+		metrics: 'Metrics',
 		activity: 'Activity',
 		logs: 'Logs',
 		audit: 'Audit',
-		automations: 'Queue',
+		queue: 'Queue',
 		people: 'People',
 		memory: 'Memory',
 		alerts: 'Alerts'
 	};
 	const ICONS: { readonly [k in CommandCenterTab]: string } = {
-		telemetry: 'lucide:activity',
+		metrics: 'lucide:activity',
 		activity: 'lucide:mouse-pointer-click',
 		logs: 'lucide:scroll-text',
 		audit: 'concept:access',
-		automations: 'concept:automations',
+		queue: 'concept:automations',
 		people: 'lucide:users',
 		memory: 'lucide:brain',
 		alerts: 'lucide:bell-ring'
+	};
+	const tabPath = (tab: CommandCenterTab): string => {
+		switch (tab) {
+			case 'queue':
+				return '/workspace/command-center/queue/runs';
+			case 'people':
+				return '/workspace/command-center/people/members';
+			case 'memory':
+				return '/workspace/command-center/memory/workspace';
+			default:
+				return `/workspace/command-center/${tab}`;
+		}
 	};
 </script>
 
 {#snippet body()}
 	<div class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 pb-4">
-		{#if active === 'telemetry' || active === 'activity'}
+		{#if inspectingView !== null}
 			{#if inspection.error !== undefined}
 				<p role="alert" class="text-xs text-destructive">{inspection.error.message}</p>
 			{/if}
-			{#if shown !== null && shown.view === active}
+			{#if shown !== null && shown.view === inspectingView}
 				<WorkspaceOperations
 					{ctx}
 					data={shown.data}
 					{range}
-					view={active}
-					views={[active]}
+					view={inspectingView}
+					views={[inspectingView]}
 					busy={inspection.loading}
 					on_change={handleOperationsScope}
 					{t}
@@ -143,32 +153,70 @@
 				{ctx}
 				{api}
 				automations={Object.keys(fuselage.automations)}
-				on_run={(id) => {
-					on_tab('automations');
-					on_run(id);
-				}}
+				on_run={(id) => on_run(id)}
+				{on_conversation}
 				locale={fuselage.locale}
 				{t}
 			/>
 		{:else if active === 'audit'}
-			<Audit {ctx} {api} {t} locale={fuselage.locale} catalog={fuselage.catalog} {admin} />
-		{:else if active === 'automations'}
-			<Runs {ctx}
+			<Audit
+				{ctx}
+				{api}
+				{t}
+				locale={fuselage.locale}
+				catalog={fuselage.catalog}
+				{admin}
+				audit_id={sub.kind === 'audit' ? (sub.id ?? null) : null}
+				on_select={(id) =>
+					go(
+						id === null
+							? '/workspace/command-center/audit'
+							: `/workspace/command-center/audit/${encodeURIComponent(id)}`
+					)}
+			/>
+		{:else if active === 'queue'}
+			<Runs
+				{ctx}
 				{api}
 				{fuselage}
 				{t}
 				{admin}
 				{startable}
-				{run}
+				tab={sub.kind === 'queue' && sub.tab?.kind === 'automations' ? 'automations' : 'runs'}
+				run={sub.kind === 'queue' && sub.tab?.kind === 'runs' ? (sub.tab.run ?? null) : null}
+				automation={sub.kind === 'queue' && sub.tab?.kind === 'automations'
+					? (sub.tab.name ?? null)
+					: null}
+				on_tab={(next) => go(`/workspace/command-center/queue/${next}`)}
 				{on_run}
+				on_automation={(name) =>
+					go(
+						name === null
+							? '/workspace/command-center/queue/automations'
+							: `/workspace/command-center/queue/automations/${encodeURIComponent(name)}`
+					)}
 				{on_conversation}
-				initial_automation={automation}
-				{on_automation_close}
 			/>
 		{:else if active === 'people'}
-			<People {ctx} {api} {fuselage} {t} locale={fuselage.locale} {configuration} />
+			<People
+				{ctx}
+				{api}
+				{fuselage}
+				{t}
+				locale={fuselage.locale}
+				sub={sub.kind === 'people' ? sub.tab : undefined}
+				on_navigate={(href, replace) => go(href, replace)}
+				{configuration}
+			/>
 		{:else if active === 'memory'}
-			<Memory {api} {t} locale={fuselage.locale} />
+			<Memory
+				{api}
+				{t}
+				locale={fuselage.locale}
+				selected_owner={sub.kind === 'memory' ? sub.owner : undefined}
+				on_owner={(owner) =>
+					go(`/workspace/command-center/memory/${encodeURIComponent(owner)}`)}
+			/>
 		{:else if active === 'alerts'}
 			<Alerts {api} {t} locale={fuselage.locale} />
 		{/if}
@@ -185,13 +233,13 @@
 			description={t('Metrics, activity, logs, audit, runs, AI transcripts, people and alerts across the workspace.')}
 		/>
 	{/if}
-	<div class="contents" {@attach primaryTabAnchor('command-center')} {@attach tourAnchor('metrics', '[role="tab"][id$="-tab-telemetry"][aria-selected="true"]')}>
+	<div class="contents" {@attach primaryTabAnchor('command-center')} {@attach tourAnchor('metrics', '[role="tab"][id$="-tab-metrics"][aria-selected="true"]')}>
 	<Tabs
 		value={active}
 		level={1}
 		on_value_change={(next) => {
 			const picked = tabs.find((x) => x === next);
-			if (picked !== undefined) on_tab(picked);
+			if (picked !== undefined) go(tabPath(picked));
 		}}
 		class={embedded ? 'mt-3 min-h-0 flex-1 gap-3' : 'mt-4 min-h-0 flex-1 gap-3'}
 		tabs={tabs.map((name) => ({ name, title: t(TITLES[name]), icon: ICONS[name], body }))}

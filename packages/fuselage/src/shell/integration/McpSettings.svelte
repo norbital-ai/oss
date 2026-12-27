@@ -1,6 +1,5 @@
-<!-- @component An MCP server's configuration: its address, whose account it uses, who Norbius may use it for, and what
-each of its tools does (asks first, runs, or is off). The tools are the ones its administrator has seen: a new one is
-not offered, and a changed one asks, until "Use these tools" says they were looked at. -->
+<!-- @component An MCP server's configuration: its address, who Norbius may use it for (workspace scope only),
+and optionally its tools (when rendered standalone outside the dedicated Tools tab). -->
 <script lang="ts">
 	import { Effect, Option, Schema } from 'effect';
 	import { fork, observe_once } from '@norbital-ai/ui/effect';
@@ -19,13 +18,14 @@ not offered, and a changed one asks, until "Use these tools" says they were look
 	import type { IntegrationClient } from '../../page/integrations.ts';
 	import { McpRule, ruleOf } from '../../engine/agent/mcp-rule.ts';
 	import type { Json } from '../../decl/values.ts';
-	import { releaseSignIn, reserveSignIn, signInTo } from './setup.ts';
 
-	type Tools = Pick<IntegrationClient, 'tools' | 'approve_tools' | 'refresh_tools' | 'sign_in'>;
+	type Tools = Pick<IntegrationClient, 'tools' | 'approve_tools' | 'refresh_tools'>;
 	let {
 		client,
 		connected = false,
-		policies,
+		scope = 'workspace',
+		show_tools = true,
+		policies = [],
 		field,
 		t
 	}: {
@@ -33,7 +33,11 @@ not offered, and a changed one asks, until "Use these tools" says they were look
 		client: Tools | null;
 		/** The server answers: until then it has no tools to list. */
 		connected?: boolean;
-		policies: readonly string[];
+		/** Workspace servers configure allowed policies; personal servers omit them. */
+		scope?: 'workspace' | 'personal';
+		/** Renders the inline tool list (false when a dedicated Tools tab owns tool inspection). */
+		show_tools?: boolean;
+		policies?: readonly string[];
 		field: Pick<FieldEditor, 'id' | 'value' | 'disabled' | 'on_change'>;
 		t: (key: string) => string;
 	} = $props();
@@ -58,10 +62,7 @@ not offered, and a changed one asks, until "Use these tools" says they were look
 	);
 	const set = (name: string, value: Json) => field.on_change({ ...held, [name]: value });
 
-	const first = observe_once(() => (client === null || !connected ? null : client.tools()));
-	const ACCOUNTS = ['workspace', 'personal'] as const;
-	/** The definition's default, shown before the person has chosen. */
-	const account = $derived(ACCOUNTS.find((value) => value === text('account')) ?? 'workspace');
+	const first = observe_once(() => (!show_tools || client === null || !connected ? null : client.tools()));
 	/** What an act on the list answered, shown in place of the first read. */
 	let acted = $state.raw<McpLinkTools | null>(null);
 	type Acting =
@@ -86,26 +87,6 @@ not offered, and a changed one asks, until "Use these tools" says they were look
 			(error) => (acting = { status: 'failed', message: error.message })
 		);
 	};
-	/** The viewer signs in for themselves, in the window their click opened; the list is read again once they are back. */
-	const signIn = (own: Tools) => {
-		reserveSignIn();
-		acting = { status: 'busy' };
-		fork(
-			own.sign_in().pipe(
-				Effect.tap((answer) =>
-					Effect.sync(() => {
-						if ('url' in answer) signInTo(answer.url);
-						else releaseSignIn();
-						acting = { status: 'idle' };
-					})
-				)
-			),
-			(error) => {
-				releaseSignIn();
-				acting = { status: 'failed', message: error.message };
-			}
-		);
-	};
 	const RULES = McpRule.literals;
 	const ruleLabel = { ask: 'Ask first', allow: 'Allow', off: 'Off' } as const;
 	const summary = (tool: McpLinkTool) => tool.description.split('\n')[0]?.trim() ?? '';
@@ -115,7 +96,6 @@ not offered, and a changed one asks, until "Use these tools" says they were look
 	{#if text('plugin') !== ''}
 		<p class="text-meta" data-mcp-plugin>{t('From the plugin {name}').replace('{name}', text('plugin'))}</p>
 	{/if}
-	<!-- a row each: the address and the policies take the width, the two accounts stay as wide as their words -->
 	<Grid minimum="card" gap="md">
 		<FieldControl id={`${field.id}-url`} label={t('Server address')} required wide>
 			<Input
@@ -128,48 +108,29 @@ not offered, and a changed one asks, until "Use these tools" says they were look
 				oninput={(event) => set('url', event.currentTarget.value.trim())}
 			/>
 		</FieldControl>
-		<FieldControl
-			id={`${field.id}-account`}
-			label={t('Whose account')}
-			help={t(
-				'Workspace is one sign-in everyone uses. Each person asks every person to sign in themselves, the first time they need it.'
-			)}
-			wide
-		>
-			<SegmentedControl
-				id={`${field.id}-account`}
-				class="w-fit"
-				label={t('Whose account')}
-				value={account}
-				disabled={field.disabled}
-				on_change={(next) => set('account', next)}
-				options={[
-					{ value: 'workspace', label: t('Workspace') },
-					{ value: 'personal', label: t('Each person') }
-				]}
-			/>
-		</FieldControl>
-		<FieldControl
-			id={`${field.id}-policies`}
-			label={t('Who Norbius may use it for')}
-			help={t(
-				'Administrators always may. A task an automation starts uses the workspace’s account, and only tools that run without asking.'
-			)}
-			wide
-		>
-			<Combobox
+		{#if scope === 'workspace'}
+			<FieldControl
 				id={`${field.id}-policies`}
-				multiple
-				aria-label={t('Who Norbius may use it for')}
-				placeholder={t('Choose policies')}
-				options={policies.map((policy) => ({ value: policy, label: policy }))}
-				value={allowed}
-				disabled={field.disabled}
-				on_change={(next) => set('policies', Array.isArray(next) ? next : [])}
-			/>
-		</FieldControl>
+				label={t('Allowed policies')}
+				help={t(
+					'Administrators always may. A task an automation starts uses the workspace’s connection, and only tools that run without asking.'
+				)}
+				wide
+			>
+				<Combobox
+					id={`${field.id}-policies`}
+					multiple
+					aria-label={t('Allowed policies')}
+					placeholder={t('Choose policies')}
+					options={policies.map((policy) => ({ value: policy, label: policy }))}
+					value={allowed}
+					disabled={field.disabled}
+					on_change={(next) => set('policies', Array.isArray(next) ? next : [])}
+				/>
+			</FieldControl>
+		{/if}
 	</Grid>
-	{#if client !== null}
+	{#if show_tools && client !== null}
 		<Stack gap="sm" data-mcp-tools>
 			<Inline gap="sm" align="center" justify="between" class="min-h-8">
 				<Inline gap="xs" align="center">
@@ -187,7 +148,7 @@ not offered, and a changed one asks, until "Use these tools" says they were look
 							{t('Use these tools')}
 						</Button>
 					{/if}
-					{#if listing?.listed === true}
+					{#if connected}
 						<Button
 							variant="outline"
 							disabled={busy}
@@ -211,23 +172,7 @@ not offered, and a changed one asks, until "Use these tools" says they were look
 			{#if !connected}
 				<p class="text-meta">{t('The tools appear once this server is connected.')}</p>
 			{:else if listing !== null && !listing.listed}
-				{#if listing.account === 'personal'}
-					<Inline gap="sm" align="center" justify="between">
-						<p class="text-meta">
-							{t('Sign in to this server yourself to read its tools, then check for changes.')}
-						</p>
-						<Inline gap="sm" align="center" class="shrink-0">
-							<Button variant="outline" disabled={busy} data-mcp-sign-in onclick={() => signIn(client)}>
-								{t('Sign in')}
-							</Button>
-							<Button variant="outline" disabled={busy} onclick={() => act(client.refresh_tools())}>
-								{t('Check for changes')}
-							</Button>
-						</Inline>
-					</Inline>
-				{:else}
-					<p class="text-meta">{t('The tools appear once this server is connected.')}</p>
-				{/if}
+				<p class="text-meta">{t('The tools appear once this server is connected.')}</p>
 			{:else if listing !== null && listing.tools.length === 0}
 				<p class="text-meta">{t('This server lists no tools.')}</p>
 			{:else if listing !== null}
@@ -260,10 +205,8 @@ not offered, and a changed one asks, until "Use these tools" says they were look
 								{/if}
 							</div>
 							{#if tool.state === 'new'}
-								<!-- a tool nobody has looked at has no rule to choose yet -->
 								<Badge variant="outline" class="shrink-0 text-warning">{t('New')}</Badge>
 							{:else}
-								<!-- three words side by side where there is room, one short picker where there is not -->
 								<SegmentedControl
 									class="max-md:w-32 flex-none"
 									data-dense-control

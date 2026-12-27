@@ -183,7 +183,7 @@ export function navigation_model(
 		...(s.inbox
 			? [
 					{
-						...leaf('approvals', 'Approvals', 'concept:approvals', '/inbox'),
+						...leaf('approvals', 'Approvals', 'concept:approvals', '/personal/approvals'),
 						...(waiting !== null && waiting > 0 ? { badge: waiting } : {})
 					}
 				]
@@ -205,7 +205,7 @@ export function navigation_model(
 				];
 	};
 	const preview = boot.workspace.live !== undefined;
-	const bulletin = boot.host_surfaces?.find((hs) => hs.segment === 'improvements');
+	const bulletin = boot.host_surfaces?.find((hs) => hs.segment === 'workspace/bulletin');
 	const utilities = preview
 		? []
 		: [
@@ -214,34 +214,36 @@ export function navigation_model(
 					'Settings',
 					boot.admin && s.settings
 						? [
-								leaf('organization', 'Organization', 'concept:workspace', '/settings/organization'),
+								leaf('organization', 'Organization', 'concept:workspace', '/workspace/organization'),
 								leaf(
 									'integrations',
 									'Connections',
 									'concept:integrations',
-									'/settings/integrations'
+									'/workspace/connection'
 								),
-								leaf('secrets', 'Secrets', 'lucide:key-round', '/settings/secrets')
+								leaf('secrets', 'Secrets', 'lucide:key-round', '/workspace/secrets')
 							]
 						: []
 				),
 				...group('system', 'System', [
 					...(command_center_tabs(s, boot.admin, preview).length > 0
-						? [leaf('command-center', 'Command center', 'lucide:radar', '/command-center')]
+						? [leaf('command-center', 'Command center', 'lucide:radar', '/workspace/command-center')]
 						: []),
 					...(s.inbox && boot.preview === null
 						? [{
-								...leaf('improvements', 'Bulletin', 'lucide:message-square-text', '/improvements'),
+								...leaf('improvements', 'Bulletin', 'lucide:message-square-text', '/workspace/bulletin'),
 								...(bulletin?.badge === undefined ? {} : { badge: bulletin.badge })
 							}]
 						: []),
 					...(s.studio
 						? boot.host_surfaces !== undefined && boot.host_surfaces.length > 0
-							? boot.host_surfaces.filter((hs) => hs.segment !== 'improvements').map((hs) => ({
-									...leaf(hs.key, hs.label, hs.icon, `/${hs.segment}`),
-									...(hs.badge === undefined ? {} : { badge: hs.badge })
-								}))
-							: [leaf('studio', 'Foundry', 'concept:studio', '/studio')]
+							? boot.host_surfaces
+									.filter((hs) => hs.segment !== 'workspace/bulletin')
+									.map((hs) => ({
+										...leaf(hs.key, hs.label, hs.icon, `/${hs.segment}`),
+										...(hs.badge === undefined ? {} : { badge: hs.badge })
+									}))
+							: [leaf('studio', 'Foundry', 'concept:studio', '/workspace/foundry')]
 						: [])
 				]),
 				...group(

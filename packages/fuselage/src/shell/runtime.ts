@@ -34,17 +34,18 @@ import {
 	SettingsNowAnswer,
 	AgentChoiceAnswer,
 	NoticeChoiceAnswer,
+	ScopedSkillsAnswer,
 	ShellBootAnswer,
 	ShellMetaAnswer,
 	ShellError,
 	ShellWorkspace,
 	SignInMethodsAnswer,
+	SkillFileAnswer,
 	Transcript,
 	VerifiedAnswer,
 	WorkspaceAlerts,
 	WorkspaceAlertsState,
 	card_answer,
-	WorkspaceSkills,
 	type ShellApi
 } from './api-types.ts';
 import {
@@ -352,13 +353,30 @@ export function shell_api(
 			integration_offers({ base: based(`${FUSELAGE}/integrations/`), fetch: f }),
 		/** The workspace's logo (`null`, an `https:` URL or a `data:image/…` URL), an administrator's. */
 		organization: (logo: string | null) => done('POST', `${SHELL}/organization`, { logo }),
-		skills: () => call(WorkspaceSkills, 'GET', `${SHELL}/skills`),
-		review_skills: (source) => call(SkillReview, 'POST', `${SHELL}/skills`, { op: 'review', source }),
-		check_skill: (name) => call(SkillReview, 'POST', `${SHELL}/skills`, { op: 'check', name }),
-		install_skills: (install) => done('POST', `${SHELL}/skills`, { op: 'install', install }),
-		set_skill_active: (name, active) =>
-			done('POST', `${SHELL}/skills`, { op: 'set_active', name, active }),
-		remove_skill: (name) => done('POST', `${SHELL}/skills`, { op: 'remove', name }),
+		skills: (scope = 'workspace') =>
+			call(ScopedSkillsAnswer, 'GET', `${SHELL}/skills?scope=${encodeURIComponent(scope)}`),
+		skill_file: ({ scope, tier, name, path }) =>
+			call(
+				SkillFileAnswer,
+				'GET',
+				`${SHELL}/skills/file?${new URLSearchParams({ scope, tier, name, path })}`
+			),
+		review_skills: (source, scope = 'workspace') =>
+			call(SkillReview, 'POST', `${SHELL}/skills`, { op: 'review', source, scope }),
+		check_skill: (name, scope = 'workspace') =>
+			call(SkillReview, 'POST', `${SHELL}/skills`, { op: 'check', name, scope }),
+		install_skills: (install, scope = 'workspace') =>
+			done('POST', `${SHELL}/skills`, { op: 'install', install, scope }),
+		set_skill_active: (name, active, scope = 'workspace') =>
+			done('POST', `${SHELL}/skills`, { op: 'set_active', name, active, scope }),
+		remove_skill: (name, scope = 'workspace') =>
+			done('POST', `${SHELL}/skills`, { op: 'remove', name, scope }),
+		save_personal_skill: (name, text) =>
+			done('POST', `${SHELL}/skills`, { op: 'custom_save', name, text, scope: 'personal' }),
+		set_personal_skill_active: (name, active) =>
+			done('POST', `${SHELL}/skills`, { op: 'custom_set_active', name, active, scope: 'personal' }),
+		remove_personal_skill: (name) =>
+			done('POST', `${SHELL}/skills`, { op: 'custom_remove', name, scope: 'personal' }),
 		feedback: (text, attachments, route) =>
 			done('POST', `${SHELL}/feedback`, { text, attachments: [...attachments], route }),
 		feedback_sent: () => call(Schema.Array(SentFeedback), 'GET', `${SHELL}/feedback`),
@@ -794,7 +812,7 @@ export function shell_fuselage(
 			logs: api.logs,
 			audit: api.audit,
 			settings: api.workspace_settings,
-			/** Personal integration definitions this caller may connect in `/connections` or `<Connections scope="personal" />`. */
+			/** Personal integration definitions this caller may connect in `/personal/connection` or `<Connections scope="personal" />`. */
 			personal_connections: boot.personal_connections ?? [],
 			/** The path of an app page, optionally opening a record: `fuselage.href(app, page?, record?)`. */
 			href: (...a: Parameters<typeof href>) => based(href(...a)),

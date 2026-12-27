@@ -24,6 +24,7 @@ import {
 	attempt,
 	authorizeUrl,
 	callbackCompletion,
+	connectionReturnPath,
 	grant,
 	revoke,
 	signInPage,
@@ -559,7 +560,7 @@ const open = Effect.fn('Mailbox.open')(function* (
 			yield* start();
 		});
 	const page = (text: string, signedIn: boolean) =>
-		signInPage(ctx, personal ? '/connections' : '/settings/integrations', text, signedIn);
+		signInPage(ctx, connectionReturnPath(ctx, 'channel'), text, signedIn);
 	const callback = (query: URLSearchParams) =>
 		completion.run(
 			query.get('state') ?? '',

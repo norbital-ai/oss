@@ -53,6 +53,7 @@ import {
 	folderSources,
 	installed,
 	host_api_v6,
+	host_api_v7,
 	host_api_version,
 	host_file_of,
 	images_port,
@@ -99,7 +100,8 @@ const refuse = (message: string) => new ServerError({ code: 'invalid_spec', mess
 
 /** Exhaustive compile-time-checked protocol dispatch across all supported HOST_API major versions. */
 const HOST_PROTOCOLS = {
-	6: { decode: host_api_v6, adapt: (api) => api }
+	6: { decode: host_api_v6, adapt: (api) => api },
+	7: { decode: host_api_v7, adapt: (api) => api }
 } as const satisfies HostProtocolRegistry;
 /** The versions a refusal names. */
 const SERVED = SUPPORTED_HOST_API_VERSIONS.join(', ');
@@ -112,8 +114,12 @@ const dispatchProtocol = (raw: unknown): HostApi => {
 		);
 	if (!supports(version))
 		throw refuse(`The release speaks HOST_API ${version}; this server serves HOST_API ${SERVED}`);
-	const protocol = HOST_PROTOCOLS[version];
-	return protocol.adapt(protocol.decode(raw));
+	switch (version) {
+		case 6:
+			return HOST_PROTOCOLS[6].adapt(HOST_PROTOCOLS[6].decode(raw));
+		case 7:
+			return HOST_PROTOCOLS[7].adapt(HOST_PROTOCOLS[7].decode(raw));
+	}
 };
 
 /** One HOST_API call; a rejection is the release's encoded `HostApiFailure`, anything else an internal failure. */

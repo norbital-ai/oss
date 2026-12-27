@@ -20,8 +20,8 @@ export const base_path = (publicUrl: string): string =>
  * goes, the root `/` aside. A host answers any other spelling with one 308 to this one, query kept.
  *
  * Every host serves the same workspace-relative paths: an untethered host at its root, a tethered one under its
- * `public_url` base. `/` (shell home), `/sign-in[?next=<path>]`, the shell routes (`/inbox`, `/settings/<tab>`,
- * `/command-center[/<tab>]`, `/studio[/<tab>]`, `/app/<app>/<page>`, `/kiosk/<kiosk>/<page>`, `/invite/<id>`),
+ * `public_url` base. `/` (shell home), `/sign-in[?next=<path>]`, the canonical system routes (`/workspace/*`,
+ * `/personal/*`, `/app/<app>/<page>`, `/kiosk/<kiosk>/<page>`, `/invite/<id>`),
  * `/__fuselage/*` (the wire, {@link PATHS}), `/hooks/integration/<instance>` and `/hooks/oauth/callback`, then the PWA
  * manifest and client files.
  */
@@ -74,13 +74,13 @@ export const is_safe_notice_url = (url: string): boolean => {
 		return false;
 	}
 };
-/** The workspace path a notice opens: its linked record over the inbox, its workspace path, or the inbox. */
+/** The workspace path a notice opens: its linked record over approvals, its workspace path, or approvals. */
 export const notice_path = (link: NoticeLink | null): string => {
-	if (link === null) return '/inbox';
+	if (link === null) return '/personal/approvals';
 	if ('model' in link)
-		return `/inbox?record=${encodeURIComponent(link.model)}/${encodeURIComponent(link.id)}`;
-	if ('path' in link) return is_safe_notice_path(link.path) ? link.path : '/inbox';
-	return '/inbox';
+		return `/personal/approvals?record=${encodeURIComponent(link.model)}/${encodeURIComponent(link.id)}`;
+	if ('path' in link) return is_safe_notice_path(link.path) ? link.path : '/personal/approvals';
+	return '/personal/approvals';
 };
 /** The full clickable URL for a notice (external URL when given, else under the workspace's `publicUrl`). */
 export const notice_url = (publicUrl: string, link: NoticeLink | null): string =>

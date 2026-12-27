@@ -42,6 +42,7 @@ expectTypeOf<IntegrationName>().toEqualTypeOf<
 	| 'wechat'
 	| 'mcp'
 	| 'personal_email'
+	| 'personal_mcp'
 	| 'personal_whatsapp'
 >();
 // a definition name is no instance
@@ -283,7 +284,9 @@ policy({
 policy({ description: 'x', grants: {}, capabilities: { syncs: ['products.stock'] } });
 
 // integration.scope and policy.capabilities.personal_connections: a definition is the workspace's or each member's, never both
-expectTypeOf<PersonalIntegrationName>().toEqualTypeOf<'calendar' | 'personal_whatsapp' | 'personal_email'>();
+expectTypeOf<PersonalIntegrationName>().toEqualTypeOf<
+	'calendar' | 'personal_whatsapp' | 'personal_email' | 'personal_mcp'
+>();
 expectTypeOf<WorkspaceIntegrationName>().toEqualTypeOf<
 	| 'erp'
 	| 'kingdee'

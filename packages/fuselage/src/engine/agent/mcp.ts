@@ -1,9 +1,8 @@
-// The MCP servers a workspace's administrator added: `sys_integration` rows of the `mcp` kind, each one server reached
-// through its link (`Drivers.request`). The link's provider holds the sign-ins and the tool definitions the
-// administrator has seen. Decided here: who may use a server (administrators, and holders of a policy its row names),
-// which of its tools a turn is offered (none the administrator has not seen, none they turned off), and which of those
-// ask the person first (every tool that may change something, unless the administrator allowed it). A task nobody
-// attends has no person to ask or to sign in: it uses the workspace's account only, and no tool that asks.
+// MCP servers available to a turn: workspace-owned `mcp` rows (`owner IS NULL`, policy-checked,
+// shared workspace sign-in) plus, on interactive internal-staff turns when `AgentSettings.personal_mcp`
+// is enabled, that member's own connected `personal_mcp` rows (`owner = actor.id`).
+// System agents and Envoys never load `personal_mcp`; Envoys never load MCP servers.
+// Slug collisions between workspace and personal servers qualify the personal server as `personal_<slug>`.
 import { Effect, Option, Predicate, Schema } from 'effect';
 import {
 	type Fenced,
@@ -20,21 +19,30 @@ import type { TenantDbShape } from '../db/tenant-db.ts';
 import type { EngineError } from '../errors.ts';
 import { Drivers } from '../ports.ts';
 import { McpRule, ruleOf } from './mcp-rule.ts';
+import { agentSettings } from './settings.ts';
 
-const Configuration = Schema.Struct({
-	account: Schema.Literals(['workspace', 'personal']),
+const WorkspaceConfiguration = Schema.Struct({
 	policies: Schema.Array(Schema.String),
 	tools: Schema.Record(Schema.String, McpRule)
 });
-type Configuration = typeof Configuration.Type;
-const Row = Schema.Struct({ id: Schema.String, name: Schema.String, configuration: Schema.Json });
+const PersonalConfiguration = Schema.Struct({
+	tools: Schema.Record(Schema.String, McpRule)
+});
+const Row = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	integration: Schema.Literals(['mcp', 'personal_mcp']),
+	owner: Schema.NullOr(Schema.String),
+	configuration: Schema.Json
+});
 
-/** A server a caller may use: its row, and the name a call of its tools gives (`mcp { server }`). */
+/** A server a caller may use: its row, scope, and the slug a call of its tools gives (`mcp { server }`). */
 export type McpServer = {
 	readonly instance: string;
 	readonly server: string;
-	/** The connection's own name, as its administrator wrote it. */
+	/** The connection's own name. */
 	readonly label: string;
+	readonly scope: 'workspace' | 'personal';
 };
 /** One tool a turn is offered. */
 export type McpTool = McpServer & {
@@ -43,6 +51,12 @@ export type McpTool = McpServer & {
 	readonly input: Json;
 	/** The person confirms each call. */
 	readonly ask: boolean;
+};
+
+type LoadedServer = McpServer & {
+	readonly owner: string | null;
+	readonly policies: readonly string[];
+	readonly tools: Readonly<Record<string, McpRule>>;
 };
 
 /** A row's name as a call gives it: lower-case words joined by `_`. */
@@ -56,57 +70,92 @@ const serverName = (name: string): string =>
 const unattended = (authority: Authority): boolean =>
 	authority.actor.kind === 'system' && !authority.admin;
 
-/**
- * A member's own turn reaches a server they administer or hold a named policy for. A system agent reaches one on the
- * workspace's account, where no person's own sign-in is needed. An envoy's sender reaches none.
- */
-const granted = (authority: Authority, configuration: Configuration): boolean =>
-	(authority.actor.kind === 'member' ||
-		(authority.actor.kind === 'system' && configuration.account === 'workspace')) &&
-	(authority.admin || configuration.policies.some((policy) => authority.policies.includes(policy)));
+/** Interactive internal staff member: the only actor eligible for `personal_mcp`. */
+const personalOwnerOf = (authority: Authority): string | null =>
+	authority.actor.kind === 'member' && !authority.actor.external ? authority.actor.id : null;
+
+const granted = (authority: Authority, server: LoadedServer): boolean => {
+	if (server.scope === 'personal') {
+		const owner = personalOwnerOf(authority);
+		return owner !== null && server.owner === owner;
+	}
+	return (
+		(authority.actor.kind === 'member' || authority.actor.kind === 'system') &&
+		(authority.admin || server.policies.some((policy) => authority.policies.includes(policy)))
+	);
+};
 
 const unavailable = (server: string, reason: string) =>
 	new Unavailable({ facility: `mcp:${server}`, reason });
 
-/** The connected MCP servers with their decoded configuration; a row whose configuration does not decode is skipped. */
-const connected = (db: TenantDbShape) =>
-	db
-		.rows(Row, {
-			text: `SELECT id::text AS id, name, configuration FROM sys_integration
-				WHERE integration = 'mcp' AND owner IS NULL AND state = 'connected'
-				ORDER BY name, id`,
-			params: []
-		})
-		.pipe(
-			Effect.map((rows) =>
-				rows.flatMap((row) => {
-					const configuration = Schema.decodeUnknownOption(Configuration)(row.configuration);
-					return Option.isNone(configuration)
-						? []
-						: [
-								{
-									instance: row.id,
-									server: serverName(row.name),
-									label: row.name,
-									configuration: configuration.value
-								}
-							];
-				})
-			)
-		);
-
-type Server = Effect.Success<ReturnType<typeof connected>>[number];
+/**
+ * Connected MCP servers visible to `authority`: workspace `mcp` servers plus, for interactive internal
+ * staff when `AgentSettings.personal_mcp === true`, that member's connected `personal_mcp` servers.
+ * Personal slugs that collide with a workspace slug are qualified as `personal_<slug>`.
+ */
+const connectedFor = Effect.fnUntraced(function* (
+	db: TenantDbShape,
+	authority: Authority,
+	only?: string
+) {
+	const personalOwner = personalOwnerOf(authority);
+	const allowPersonal =
+		personalOwner !== null && (yield* agentSettings(db)).personal_mcp === true;
+	const rows = yield* db.rows(Row, {
+		text: `SELECT id::text AS id, name, integration, owner::text AS owner, configuration FROM sys_integration
+			WHERE state = 'connected'
+			  AND ((integration = 'mcp' AND owner IS NULL)
+			    OR ($1::boolean AND integration = 'personal_mcp' AND owner = $2::text))
+			  AND ($3::text IS NULL OR id = $3::text)
+			ORDER BY (owner IS NOT NULL), name, id`,
+		params: [allowPersonal, personalOwner, only ?? null]
+	});
+	const workspace: LoadedServer[] = [];
+	const personal: LoadedServer[] = [];
+	for (const row of rows) {
+		if (row.integration === 'mcp' && row.owner === null) {
+			const config = Schema.decodeUnknownOption(WorkspaceConfiguration)(row.configuration);
+			if (Option.isNone(config)) continue;
+			const server: LoadedServer = {
+				instance: row.id,
+				server: serverName(row.name),
+				label: row.name,
+				scope: 'workspace',
+				owner: null,
+				policies: config.value.policies,
+				tools: config.value.tools
+			};
+			if (granted(authority, server)) workspace.push(server);
+		} else if (row.integration === 'personal_mcp' && row.owner !== null && allowPersonal) {
+			const config = Schema.decodeUnknownOption(PersonalConfiguration)(row.configuration);
+			if (Option.isNone(config)) continue;
+			const server: LoadedServer = {
+				instance: row.id,
+				server: serverName(row.name),
+				label: row.name,
+				scope: 'personal',
+				owner: row.owner,
+				policies: [],
+				tools: config.value.tools
+			};
+			if (granted(authority, server)) personal.push(server);
+		}
+	}
+	const workspaceSlugs = new Set(workspace.map((s) => s.server));
+	const qualifiedPersonal = personal.map((s) =>
+		workspaceSlugs.has(s.server) ? { ...s, server: `personal_${s.server}` } : s
+	);
+	return [...workspace, ...qualifiedPersonal];
+});
 
 /** The servers `authority` may use. */
 export const mcpServers = (
 	db: TenantDbShape,
 	authority: Authority
 ): Effect.Effect<readonly McpServer[], EngineError> =>
-	connected(db).pipe(
+	connectedFor(db, authority).pipe(
 		Effect.map((servers) =>
-			servers
-				.filter(({ configuration }) => granted(authority, configuration))
-				.map(({ instance, server, label }) => ({ instance, server, label }))
+			servers.map(({ instance, server, label, scope }) => ({ instance, server, label, scope }))
 		)
 	);
 
@@ -118,23 +167,19 @@ export const mcpConnections = Effect.fn('Mcp.connections')(function* (
 	const drivers = yield* Drivers;
 	const ask = (instance: string, server: string, op: McpLinkRequest) =>
 		drivers.request(instance, op).pipe(Port.call(`mcp:${server}.${op.op}`, wallMs));
-	/** The servers `authority` may use, `only` one of them or each. */
-	const reached = (authority: Authority, only?: string) =>
-		connected(db).pipe(
-			Effect.map((servers) =>
-				servers.filter(
-					({ instance, configuration }) =>
-						(only === undefined || instance === only) && granted(authority, configuration)
-				)
-			)
-		);
-	/** A server's tools its administrator has not turned off, as the server lists them now. */
-	const listed = Effect.fnUntraced(function* ({ instance, server, label, configuration }: Server) {
+	/** A server's tools that are not turned off, as the server lists them now. */
+	const listed = Effect.fnUntraced(function* ({
+		instance,
+		server,
+		label,
+		scope,
+		tools: configured
+	}: LoadedServer) {
 		const { tools } = yield* ask(instance, server, { op: 'tools' }).pipe(
 			Effect.flatMap(Schema.decodeUnknownEffect(McpLinkTools))
 		);
 		return tools.flatMap((tool): McpTool[] => {
-			const rule = ruleOf(configuration.tools[tool.name], tool);
+			const rule = ruleOf(configured[tool.name], tool);
 			return rule === 'off'
 				? []
 				: [
@@ -142,6 +187,7 @@ export const mcpConnections = Effect.fn('Mcp.connections')(function* (
 							instance,
 							server,
 							label,
+							scope,
 							name: tool.name,
 							description: tool.description,
 							input: tool.input,
@@ -152,7 +198,7 @@ export const mcpConnections = Effect.fn('Mcp.connections')(function* (
 	});
 	const tools = Effect.fn('Mcp.tools')(function* (authority: Authority) {
 		const lists = yield* Effect.forEach(
-			yield* reached(authority),
+			yield* connectedFor(db, authority),
 			(server) =>
 				// a server that does not answer is left out of this turn, with its failure logged
 				listed(server).pipe(
@@ -164,28 +210,25 @@ export const mcpConnections = Effect.fn('Mcp.connections')(function* (
 		return lists.flat().filter((tool) => !tool.ask || !unattended(authority));
 	});
 	/**
-	 * Calls a tool for `authority`. The row is read again: a grant, a choice or the connection itself may have changed
-	 * since the tool was offered. A personal account's call that finds no sign-in answers where to make it.
+	 * Calls a tool for `authority`. The row is read again: a grant, a choice, `AgentSettings.personal_mcp`,
+	 * or the connection itself may have changed since the tool was offered.
 	 */
 	const call = Effect.fn('Mcp.call')(function* (
 		tool: McpTool,
 		input: { readonly [key: string]: Json },
 		authority: Authority
 	): Effect.fn.Return<typeof McpLinkAnswer.Type, PortFailure | Fenced | EngineError> {
-		const now = (yield* connected(db)).find(({ instance }) => instance === tool.instance);
+		const [now] = yield* connectedFor(db, authority, tool.instance);
 		if (now === undefined)
-			return yield* unavailable(tool.server, 'the connection is not connected');
-		if (!granted(authority, now.configuration))
-			return yield* unavailable(tool.server, 'no access to this MCP server');
-		const chosen = now.configuration.tools[tool.name];
+			return yield* unavailable(tool.server, 'the connection is not connected or not permitted');
+		const chosen = now.tools[tool.name];
 		if (chosen === 'off') return yield* unavailable(tool.server, `${tool.name} is turned off`);
 		if (unattended(authority) && (tool.ask || chosen === 'ask'))
 			return yield* unavailable(tool.server, `${tool.name} asks a person first`);
 		const answer = yield* ask(tool.instance, tool.server, {
 			op: 'call',
 			tool: tool.name,
-			arguments: input,
-			member: authority.actor.kind === 'member' ? authority.actor.id : null
+			arguments: input
 		});
 		return yield* Schema.decodeUnknownEffect(McpLinkAnswer)(answer).pipe(
 			Effect.mapError(() => unavailable(tool.server, `${tool.name} answered something unreadable`))
@@ -200,9 +243,12 @@ export const mcpConnections = Effect.fn('Mcp.connections')(function* (
 		op: Json,
 		authority: Authority
 	): Effect.fn.Return<CrossAnswer, PortFailure | EngineError> {
-		const [server] = yield* reached(authority, instance);
-		if (server === undefined)
-			return yield* unavailable(instance, 'the server is not connected, its settings name none of these policies, or each person signs in to it themselves');
+		const [server] = yield* connectedFor(db, authority, instance);
+		if (server === undefined || server.scope !== 'workspace')
+			return yield* unavailable(
+				instance,
+				'the server is not connected or its settings name none of these policies'
+			);
 		const offered = yield* listed(server).pipe(
 			Effect.catchTag('SchemaError', () => unavailable(server.server, 'its list of tools is unreadable'))
 		);
@@ -244,17 +290,8 @@ const failureIn = (result: Json): string => {
 			.find((reason) => reason !== '') ?? 'The MCP tool reported failure. Check its effects before retrying.'
 	);
 };
-/** A tool's reply as a request answers it: what the tool says failed, and a sign-in that is missing, fail the request. */
-export const toolAnswer = (tool: McpTool, reply: McpLinkAnswer): CrossAnswer =>
-	'sign_in' in reply
-		? {
-				ok: false,
-				error: {
-					kind: 'unavailable',
-					facility: `mcp:${tool.server}`,
-					reason: `${tool.label} takes each person's own sign-in. Give the person this link to sign in, then call it again: ${reply.sign_in}`
-				}
-			}
-		: Schema.is(Failed)(reply.result)
-			? { ok: false, error: { kind: 'upstream', message: failureIn(reply.result) } }
-			: { ok: true, value: reply.result };
+/** A tool's reply as a request answers it: what the tool says failed fails the request. */
+export const toolAnswer = (_tool: McpTool, reply: McpLinkAnswer): CrossAnswer =>
+	Schema.is(Failed)(reply.result)
+		? { ok: false, error: { kind: 'upstream', message: failureIn(reply.result) } }
+		: { ok: true, value: reply.result };

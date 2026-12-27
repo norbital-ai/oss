@@ -808,7 +808,8 @@ export type AgentConversation = typeof AgentConversation.Type;
 const LocalFilterField = Schema.Struct({
 	name: Schema.String,
 	label: Schema.String,
-	kind: Schema.Literals(['text', 'number', 'bool']),
+	kind: Schema.Literals(['text', 'number', 'bool', 'enum', 'instant']),
+	values: Schema.optionalKey(Schema.Array(Schema.String)),
 	optional: Schema.optionalKey(Schema.Boolean)
 });
 export type LocalFilterField = typeof LocalFilterField.Type;
@@ -920,7 +921,7 @@ export const IntegrationOffer = Schema.Struct({
 	/** Explicit display title declared in `+workspace.ts` `connections` for built-in workspace connections. */
 	title: Schema.optionalKey(Schema.String),
 	description: Schema.String,
-	/** The workspace's accounts (Settings → Connections) or each member's own (`/connections`), never both. */
+	/** The workspace's accounts (`/workspace/connection`) or each member's own (`/personal/connection`), never both. */
 	scope: IntegrationScope,
 	/** `true` for workspace-declared integrations (`src/integration/`), `false` for Fuselage built-ins. */
 	custom: Schema.optionalKey(Schema.Boolean),

@@ -579,8 +579,12 @@ describe('engine/identity: remembered member rows', () => {
 			const db = TenantDb.typed({
 				read: ([statement]) =>
 					Effect.sync(() => {
-						// no team, and no open approval request naming the member
-						if (statement?.text.includes('fus_approvals') || statement?.text.includes('FROM sys_team'))
+						// no team, no open approval request naming the member, and default agent settings
+						if (
+							statement?.text.includes('fus_approvals') ||
+							statement?.text.includes('FROM sys_team') ||
+							statement?.text.includes('FROM sys_config')
+						)
 							return [{ rows: [], affected: 0 }];
 						reads++;
 						const user = { id: 'u1', email: null, phone: null, kind: 'staff', active: true, admin: false,

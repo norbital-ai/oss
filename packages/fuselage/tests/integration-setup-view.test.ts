@@ -341,19 +341,16 @@ it('masks secret inputs with data-agent-secret, visibility toggle, and CapsLock 
 	expect(required(el.querySelector('[data-caps-lock]')).textContent?.trim()).toBe('Caps Lock is on');
 });
 
-it('offers shared services on an empty workspace and reserves undeclared channels for envoys', () => {
+it('offers all workspace integrations and excludes personal ones', () => {
 	for (const scope of ['workspace', 'personal'] as const) {
 		for (const declared of [false, true]) {
 			for (const conversation of [false, true]) {
 				const offer = { scope, declared, conversation, personal: scope === 'personal' };
 				const choices = [offer].filter(workspaceChoice);
 				if (scope === 'personal') expect(choices).toHaveLength(0);
-				else if (conversation && !declared) expect(choices).toHaveLength(0);
 				else expect(choices).toEqual([offer]);
-				const instance = { owner: offer.personal ? 'member' : null, id: 'account', integration: 'service' };
-				const channels = conversation ? [{ integration: instance.id }] : [];
-				const names = new Set(declared ? [instance.integration] : []);
-				expect(workspaceConnection(instance, channels, names)).toBe(choices.length === 1);
+				const instance = { owner: offer.personal ? 'member' : null };
+				expect(workspaceConnection(instance)).toBe(choices.length === 1);
 			}
 		}
 	}

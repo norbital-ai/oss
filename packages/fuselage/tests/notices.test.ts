@@ -72,9 +72,9 @@ describe('the bell’s lines', () => {
 });
 describe('notice links and inline URL parsing', () => {
 	it('resolves record, path, and external url links safely', () => {
-		expect(notice_path({ model: 'orders', id: '1' })).toBe('/inbox?record=orders/1');
+		expect(notice_path({ model: 'orders', id: '1' })).toBe('/personal/approvals?record=orders/1');
 		expect(notice_path({ path: '/?agent=conv-1', label: 'Open' })).toBe('/?agent=conv-1');
-		expect(notice_path({ path: '//evil.com' })).toBe('/inbox');
+		expect(notice_path({ path: '//evil.com' })).toBe('/personal/approvals');
 		expect(notice_url('https://app.norbital.ai/acme', { path: '/?agent=conv-1' })).toBe(
 			'https://app.norbital.ai/acme/?agent=conv-1'
 		);
@@ -82,9 +82,9 @@ describe('notice links and inline URL parsing', () => {
 			'https://status.norbital.ai/1'
 		);
 		expect(notice_target({ url: 'javascript:alert(1)' })).toBeNull();
-		expect(notice_target({ path: '/command-center/alerts', label: 'View alerts' })).toEqual({
+		expect(notice_target({ path: '/workspace/command-center/alerts', label: 'View alerts' })).toEqual({
 			kind: 'path',
-			href: '/command-center/alerts',
+			href: '/workspace/command-center/alerts',
 			label: 'View alerts'
 		});
 	});

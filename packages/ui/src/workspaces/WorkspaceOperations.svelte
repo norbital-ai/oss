@@ -40,6 +40,7 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 </script>
 
 <script lang="ts">
+	import { Option, Schema } from 'effect';
 	import Badge from '../primitives/badge/badge.svelte';
 	import Button from '../primitives/button/button.svelte';
 	import Combobox from '../primitives/combobox/combobox.svelte';
@@ -48,7 +49,11 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 	import Table from '../table/Table.svelte';
 	import Scroll from '../layout/scroll.svelte';
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
-	import LogView from '../logs/LogView.svelte';
+	import LogViewer from '../logs/LogViewer.svelte';
+	import type { LogViewerEntry } from '../logs/logs.js';
+	import { viewState } from '../filter/view-state.svelte.js';
+	import type { Catalog, Offer } from '../filter/catalog.js';
+	import type { FilterCapabilities } from '../filter/operators.js';
 	import UsageChart, { format_metric_value, type UsageChartProps } from '../chart/UsageChart.svelte';
 	import { ui_text, type UiTextKey } from '../primitives/utils.js';
 	import { memberStatus, newestReleases, release_window } from './filters.js';
@@ -132,20 +137,62 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 			keywords: `${r.commit} ${r.message}`
 		}))
 	]);
-	const runtimeLines = $derived.by(() => {
+	const runtimeLogCatalog = $derived<Catalog>({
+		$local: {
+			label: ['message'],
+			fields: {
+				level: { kind: 'enum', values: ['debug', 'info', 'warn', 'error'], label: t('Level') },
+				at: { kind: 'instant', label: t('Time') },
+				event: { kind: 'text', label: t('Event') },
+				message: { kind: 'text', label: t('Message') }
+			}
+		}
+	});
+	const runtimeLogOffers: readonly Offer[] = [
+		{ label: 'Level', path: [{ k: 'field', name: 'level' }], op: 'eq', opLabel: 'is', kind: 'enum' },
+		{ label: 'Level', path: [{ k: 'field', name: 'level' }], op: 'in', opLabel: 'is any of', kind: 'enum' },
+		{ label: 'Time', path: [{ k: 'field', name: 'at' }], op: 'gte', opLabel: 'after', kind: 'instant' },
+		{ label: 'Time', path: [{ k: 'field', name: 'at' }], op: 'lte', opLabel: 'before', kind: 'instant' },
+		{ label: 'Event', path: [{ k: 'field', name: 'event' }], op: 'like', opLabel: 'contains', kind: 'text' },
+		{ label: 'Event', path: [{ k: 'field', name: 'event' }], op: 'eq', opLabel: 'is', kind: 'text' },
+		{ label: 'Message', path: [{ k: 'field', name: 'message' }], op: 'like', opLabel: 'contains', kind: 'text' }
+	];
+	const runtimeLogCapabilities: FilterCapabilities = {
+		groups: false,
+		operands: 'literal',
+		describe: false,
+		strict_operators: true
+	};
+	const runtimeLogFilter = viewState(() => ctx, {
+		key: () => 'ops-logs',
+		model: () => '$local',
+		catalog: () => runtimeLogCatalog,
+		initial_filter: () => undefined,
+		offers: () => runtimeLogOffers,
+		persist: () => false
+	});
+	const runtimeLines = $derived.by((): readonly LogViewerEntry[] => {
 		const { since, until } = release_window(releases, releaseAt);
 		return [...(data.logs ?? [])]
 			.filter(
 				(row) => (since === undefined || row.at >= since) && (until === undefined || row.at < until)
 			)
-			.reverse()
-			.map((row) => ({
-				id: row.id,
-				at: row.at,
-				level: row.severity,
-				message: `${row.event} ${JSON.stringify(row.attributes)}`,
-				source: row.run === null ? null : `${tr('run', 'logSourceRun')} ${row.run}`
-			}));
+			.map((row): LogViewerEntry => {
+				const decoded = Schema.decodeUnknownOption(Schema.Json)(row.attributes);
+				return {
+					id: row.id,
+					at: row.at,
+					level: row.severity,
+					event: row.event,
+					source: row.run === null ? null : `${tr('run', 'logSourceRun')} ${row.run}`,
+					message: `${row.event} ${JSON.stringify(row.attributes)}`,
+					...(Option.isSome(decoded) ? { payload: decoded.value } : {}),
+					meta: [
+						{ key: 'event', label: t('Event'), value: row.event, mono: true, pivot: { field: 'event', value: row.event } },
+						...(row.run === null ? [] : [{ key: 'run', label: tr('run', 'logSourceRun'), value: row.run, mono: true }])
+					]
+				};
+			});
 	});
 	const host = $derived(ctx.ui.kinds);
 	const when = (value: string | null) =>
@@ -564,11 +611,20 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 	{#if !can_inspect}{@render restricted()}{:else}<div class="flex h-full min-h-0 flex-1 flex-col gap-3">
 			{#if data.errors?.logs}<p role="alert" class="text-destructive">
 					{data.errors.logs}
-				</p>{/if}<LogView {ctx} rows={runtimeLines} follow={false} trailing={actions}>
+				</p>{/if}<LogViewer
+				{ctx}
+				rows={runtimeLines}
+				filter={{
+					view: runtimeLogFilter,
+					catalog: runtimeLogCatalog,
+					model: '$local',
+					capabilities: runtimeLogCapabilities
+				}}
+				trailing={actions}
+			>
 				{#snippet controls()}
-					<h2 class="px-1 text-sm font-semibold">{t('Runtime & run logs')}</h2>
 					<Combobox
-						class="w-80"
+						class="w-72"
 						aria-label={t('Release')}
 						searchable
 						value={releaseAt ?? ''}
@@ -576,7 +632,7 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 						on_change={(at) => at !== null && (release = at || null)}
 					/>
 					<Combobox
-						class="w-64"
+						class="w-56"
 						aria-label={t('Automation run')}
 						searchable
 						value={data.filters.run}
@@ -596,7 +652,7 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 						hint={t('Automation runs, assistant turns and envoy messages write here.')}
 					/>
 				{/snippet}
-			</LogView>
+			</LogViewer>
 		</div>{/if}
 {/snippet}
 {#snippet userCount()}<span class="text-meta"

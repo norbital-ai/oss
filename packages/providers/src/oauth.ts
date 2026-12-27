@@ -30,13 +30,33 @@ export const STATE_MS = 10 * 60_000;
 
 const escape = (value: string) =>
 	value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+/** Canonical return path after an OAuth popup/navigation finishes. */
+export type SignInReturnPath =
+	| '/workspace/connection/integrations'
+	| '/workspace/connection/channels'
+	| '/workspace/connection/mcp'
+	| '/personal/connection/channels'
+	| '/personal/connection/mcp'
+	| '/';
+
+/** Resolves the canonical OAuth return path for workspace vs. personal connections. */
+export const connectionReturnPath = (
+	ctx: Pick<DriverOpen, 'personal'>,
+	kind: 'integration' | 'channel' | 'mcp'
+): SignInReturnPath => {
+	if (kind === 'mcp') return ctx.personal ? '/personal/connection/mcp' : '/workspace/connection/mcp';
+	if (kind === 'channel')
+		return ctx.personal ? '/personal/connection/channels' : '/workspace/connection/channels';
+	return ctx.personal ? '/personal/connection/channels' : '/workspace/connection/integrations';
+};
+
 /**
  * What the sign-in window shows once the provider sent it back. Signed in, it closes itself; a browser that lets no page
  * close it (the sign-in took the whole tab) goes back to `path` of the workspace. Refused, it says why and stays.
  */
 export const signInPage = (
 	ctx: Pick<DriverOpen, 'webhook_url'>,
-	path: '/settings/integrations' | '/connections' | '/',
+	path: SignInReturnPath,
 	text: string,
 	signedIn: boolean
 ): Response => {

@@ -29,21 +29,23 @@
 	import { read_answer } from '../../protocol/read-answer.ts';
 	import { WORKSPACE_SETTINGS_ID } from '../../system/settings.ts';
 	import type { AiModel } from '@norbital-ai/host-api';
-	import type { SettingsTab, ShellBoot } from '../nav.ts';
+	import type {
+		WorkspaceRoute,
+		ShellBoot
+	} from '../nav.ts';
 	import type { ShellFuselage } from '../runtime.ts';
 	import type { ShellApi } from '../api-types.ts';
 	import type { Act } from '../Acts.svelte';
 	import Acts from '../Acts.svelte';
 	import { chosenLocale, usd } from '../i18n.ts';
 	import {
-		CONNECTION_KINDS,
 		connectionKind,
 		workspaceChoice,
 		workspaceConnection,
 		type ConnectionKind,
 		type IntegrationUi
 	} from '../integration/setup.ts';
-	import { SYSTEM_UI, type SystemUiIntent } from '../../protocol/system-ui.ts';
+	import type { SystemUiIntent } from '../../protocol/system-ui.ts';
 	import DetailSheet from '../DetailSheet.svelte';
 	import SecretInput from '../SecretInput.svelte';
 	import Integrations from '../integration/Integrations.svelte';
@@ -54,12 +56,16 @@
 	import integrationsBanner from '../assets/banners/integrations.jpg';
 	import secretsBanner from '../assets/banners/secrets.jpg';
 
+	type SettingsRoute = Extract<WorkspaceRoute, { kind: 'organization' | 'connection' | 'secrets' }>;
+	type SettingsModule = SettingsRoute['kind'];
+
 	let {
 		ctx,
 		api,
 		fuselage,
 		t,
-		tab,
+		route,
+		on_navigate,
 		workspace,
 		read_catalog,
 		integration_uis,
@@ -70,7 +76,8 @@
 		api: ShellApi;
 		fuselage: ShellFuselage;
 		t: (key: string) => string;
-		tab: SettingsTab;
+		route: SettingsRoute;
+		on_navigate: (href: string, replace?: boolean) => void;
 		workspace: ShellBoot['workspace'];
 		read_catalog: ShellBoot['read_catalog'];
 		/** What each integration draws of its own (`IntegrationUi`), by definition; Fuselage's otherwise. */
@@ -81,26 +88,30 @@
 
 	const settingsUid = $props.id();
 	const secretInputId = `fuselage-secret-value-${settingsUid}`;
-	const TITLES: { readonly [k in SettingsTab]: string } = {
+	const module = $derived(route.kind);
+	const TITLES: { readonly [k in SettingsModule]: string } = {
 		organization: 'Organization',
-		integrations: 'Connections',
+		connection: 'Connections',
 		secrets: 'Secrets'
 	};
-	const ICONS: { readonly [k in SettingsTab]: string } = {
+	const ICONS: { readonly [k in SettingsModule]: string } = {
 		organization: 'concept:workspace',
-		integrations: 'concept:integrations',
+		connection: 'concept:integrations',
 		secrets: 'lucide:key-round'
 	};
-	const DESCRIPTIONS: { readonly [k in SettingsTab]: string } = {
+	const DESCRIPTIONS: { readonly [k in SettingsModule]: string } = {
 		organization: 'Workspace identity, branding and assistant limits.',
-		integrations: 'Channels, integrations, MCP servers, skills, envoys and API keys for this workspace.',
+		connection: 'Integrations, channels, MCP servers, skills, envoys and API keys for this workspace.',
 		secrets: 'Write-only values the workspace source reads by name.'
 	};
-	const BANNERS: { readonly [k in SettingsTab]: string } = {
+	const BANNERS: { readonly [k in SettingsModule]: string } = {
 		organization: organizationBanner,
-		integrations: integrationsBanner,
+		connection: integrationsBanner,
 		secrets: secretsBanner
 	};
+	const WORKSPACE_CONNECTION_KINDS: readonly ConnectionKind[] = ['integration', 'channel', 'mcp'];
+	const kindSlug = (kind: ConnectionKind): 'integrations' | 'channels' | 'mcp' =>
+		kind === 'integration' ? 'integrations' : kind === 'channel' ? 'channels' : 'mcp';
 	let invalidate: (() => void) | undefined;
 	const settings = observe(() => {
 		const owner = api,
@@ -134,23 +145,29 @@
 		).pipe(Stream.switchMap(() => Stream.fromEffect(owner.settings())));
 	});
 	const s = $derived(settings.current ?? null);
-	const declaredIntegrations = $derived(
-		new Set((s?.integrations ?? []).filter((d) => d.declared).map((d) => d.name))
-	);
 	/** The kinds of connection this workspace can hold or holds: each is a tab. */
 	const connectionTabs = $derived(
 		s === null
 			? []
-			: CONNECTION_KINDS.filter(
+			: WORKSPACE_CONNECTION_KINDS.filter(
 					(kind) =>
 						s.integrations.some((d) => workspaceChoice(d) && connectionKind(d) === kind) ||
 						s.instances.some(
 							(i) =>
-								workspaceConnection(i, s.envoy_channels, declaredIntegrations) &&
+								workspaceConnection(i) &&
 								connectionKind(s.integrations.find((d) => d.name === i.integration)) === kind
 						)
 				)
 	);
+	const defaultConnectionTab = $derived(
+		connectionTabs[0] !== undefined ? kindSlug(connectionTabs[0]) : 'envoys'
+	);
+	watch([() => route, () => s, () => defaultConnectionTab], ([currentRoute, loaded, fallback]) => {
+		if (loaded === null) return;
+		if (currentRoute.kind === 'connection' && currentRoute.sub.kind === 'root') {
+			on_navigate(`/workspace/connection/${fallback}`, true);
+		}
+	});
 	let mutationError = $state<string | null>(null);
 	let brandSave = $state<
 		| { readonly _tag: 'idle' }
@@ -246,11 +263,18 @@
 			? [{ label: t('Clear'), run: () => fork(op('clearSecret', { name: x.name })) }]
 			: [];
 
-	// ── the open row (one sheet at a time) and the create dialog ──
-	type Open =
-		| { readonly kind: 'key'; readonly id: string }
-		| { readonly kind: 'secret'; readonly id: string; value: string };
-	let open = $state<Open | null>(null);
+	// ── the open row (URL-backed sheet) and the create dialog ──
+	let secretValue = $state('');
+	const openKeyId = $derived(
+		route.kind === 'connection' && route.sub.kind === 'api_keys' ? (route.sub.id ?? null) : null
+	);
+	const openSecretId = $derived(route.kind === 'secrets' ? (route.name ?? null) : null);
+	watch(
+		() => openSecretId,
+		() => {
+			secretValue = '';
+		}
+	);
 	type KeyDialog =
 		| { readonly kind: 'form'; keyName: string; keyTeam: string; submitting: boolean }
 		| { readonly kind: 'issued'; readonly key: string };
@@ -330,11 +354,15 @@
 		}
 	});
 	const hasWorkspaceModel = $derived(fuselage.catalog['sys_workspace'] !== undefined);
-	let integrationTab = $state<string | undefined>(undefined);
 	watch(
 		() => tourPanel,
 		(intent) => {
-			if (intent) integrationTab = intent.panel === 'connections' ? connectionTabs[0] : intent.panel;
+			if (!intent) return;
+			const target =
+				intent.panel === 'envoys'
+					? '/workspace/connection/envoys'
+					: `/workspace/connection/${defaultConnectionTab}`;
+			on_navigate(target, true);
 		}
 	);
 	let configured = $state<string | null>(null);
@@ -342,33 +370,34 @@
 		if (intent === null || settings === null || configured === intent.key) return;
 		configured = intent.key;
 		const request = intent.request;
-		const declared = new Set(settings.integrations.filter((d) => d.declared).map((d) => d.name));
 		const kindOf = (integration: string | undefined) =>
 			connectionKind(settings.integrations.find((d) => d.name === integration));
 		const managed =
 			request.capability === 'integration.manage'
 				? settings.instances.find(
-						(instance) =>
-							instance.id === request.record &&
-							workspaceConnection(instance, settings.envoy_channels, declared)
+						(instance) => instance.id === request.record && workspaceConnection(instance)
 					)
 				: undefined;
-		integrationTab =
-			managed !== undefined
-				? kindOf(managed.integration)
-				: request.capability === 'integration.create'
-					? 'integration' in request
-						? kindOf(request.integration)
-						: connectionTabs[0]
-					: SYSTEM_UI[request.capability].tab;
-		if (request.capability === 'api_key.create') {
+		if (managed !== undefined) {
+			on_navigate(
+				`/workspace/connection/${kindSlug(kindOf(managed.integration))}/${encodeURIComponent(managed.id)}`,
+				true
+			);
+		} else if (request.capability === 'integration.create') {
+			const slug =
+				'integration' in request ? kindSlug(kindOf(request.integration)) : defaultConnectionTab;
+			if (route.kind !== 'connection' || route.sub.kind !== slug)
+				on_navigate(`/workspace/connection/${slug}`, true);
+		} else if (request.capability === 'api_key.create') {
 			keyDialog = { kind: 'form', keyName: '', keyTeam: '', submitting: false };
-		} else if (request.capability === 'api_key.manage') open = { kind: 'key', id: request.record };
-		else if (request.capability === 'secret.set') {
-			open = { kind: 'secret', id: request.record, value: '' };
+		} else if (request.capability === 'api_key.manage') {
+			on_navigate(`/workspace/connection/api-keys/${encodeURIComponent(request.record)}`, true);
+		} else if (request.capability === 'secret.set') {
+			on_navigate(`/workspace/secrets/${encodeURIComponent(request.record)}`, true);
 		}
 	});
 	// the assistant's runtime settings (Organization): read with the model catalogue, saved as one settings verb
+	let assistantLoaded = $state(false);
 	let assistant = $state<{
 			monthly: string;
 			member: string;
@@ -393,6 +422,7 @@
 		translationSpent = $state<number | null>(null);
 	const loadAssistant = Effect.fn('Settings.assistant')(function* () {
 		const r = yield* Effect.result(api.agent.models());
+		assistantLoaded = true;
 		if (r._tag === 'Failure') {
 			mutationError = r.failure.message;
 			return;
@@ -435,7 +465,7 @@
 	const labelOf = (models: readonly AiModel[], id: string) =>
 		models.find((model) => model.id === id)?.label ?? id;
 	watch(
-		() => tab,
+		() => module,
 		(current) => {
 			if (current === 'organization') fork(loadAssistant());
 		}
@@ -481,11 +511,11 @@
 	>{/snippet}
 
 <SystemPage
-	name={`settings-${tab}`}
-	title={t(TITLES[tab])}
-	icon={ICONS[tab]}
-	banner={BANNERS[tab]}
-	description={t(DESCRIPTIONS[tab])}
+	name={`settings-${module}`}
+	title={t(TITLES[module])}
+	icon={ICONS[module]}
+	banner={BANNERS[module]}
+	description={t(DESCRIPTIONS[module])}
 	{error}
 	bounded
 >
@@ -493,7 +523,9 @@
 		<div role="status" aria-busy="true" aria-label={t('Loading…')}>
 			<TableSkeleton />
 		</div>
-	{:else if tab === 'organization'}
+	{:else if route.kind === 'organization'}
+		{@const orgSub = route.sub}
+		{@const orgTab = orgSub?.kind ?? 'general'}
 		<!-- one concern per tab; Workspace combines identity + branding inside the native RecordShell -->
 		{#snippet save()}<Cluster gap="sm" justify="end" class="shrink-0 border-t pt-3"
 				><Button type="submit">{t('Save')}</Button></Cluster
@@ -643,7 +675,54 @@
 				</div>
 			{/if}
 		{/snippet}
-		{#snippet teamsTab()}<Teams {ctx} {fuselage} {t} settings={s} reload={load} />{/snippet}
+		{#snippet teamsTab()}<Teams
+				{ctx}
+				{fuselage}
+				{t}
+				settings={s}
+				selected={orgSub?.kind === 'teams' ? (orgSub.id ?? null) : null}
+				on_select={(id) =>
+					on_navigate(
+						id === null
+							? '/workspace/organization/teams'
+							: `/workspace/organization/teams/${encodeURIComponent(id)}`
+					)}
+				reload={load}
+			/>{/snippet}
+		{#snippet policiesTab()}
+			{@const policyRows = s.policies.map((name) => ({ id: name, name }))}
+			{@const selectedPolicy = orgSub?.kind === 'policies' ? (orgSub.name ?? null) : null}
+			<Table
+				{ctx}
+				of={policyRows}
+				key="organization_policies"
+				on_open={(row) =>
+					on_navigate(`/workspace/organization/policies/${encodeURIComponent(row.name)}`)}
+				toolbar={{
+					title: t('Policies'),
+					description: t('Declared access policies for this workspace.')
+				}}
+				columns={[{ field: 'name', label: t('Policy'), cell: mono }]}
+			>
+				{#snippet empty()}
+					<EmptyState
+						variant="inset"
+						icon="shield"
+						title={t('No policies declared')}
+						hint={t('Policies are declared in workspace source and assigned to teams.')}
+					/>
+				{/snippet}
+			</Table>
+			{#if selectedPolicy !== null && s.policies.includes(selectedPolicy)}
+				<DetailSheet
+					{ctx}
+					memory="setting"
+					title={selectedPolicy}
+					on_close={() => on_navigate('/workspace/organization/policies')}
+					fields={[{ label: t('Policy'), value: selectedPolicy }]}
+				/>
+			{/if}
+		{/snippet}
 		{#snippet billingTab()}
 			{#if workspace.billing !== undefined}
 				{@const embedded = `${workspace.billing}${workspace.billing.includes('?') ? '&' : '?'}embed=1`}
@@ -657,7 +736,9 @@
 			{/if}
 		{/snippet}
 		{#snippet assistantTab()}
-			{#if assistant !== null}
+			{#if assistant === null}
+				<TableSkeleton />
+			{:else}
 				{@const a = assistant}
 				{@const customPolicyCount = Object.values(a.policies).filter((v) => v.trim() !== '').length}
 				<form
@@ -973,34 +1054,49 @@
 				{@render save()}
 			</form>
 		{/snippet}
-		<div class="contents" {@attach tourAnchor('organization', '[role="tab"][id$="-tab-workspace"]')}>
+		<div class="contents" {@attach tourAnchor('organization', '[role="tab"][id$="-tab-general"]')}>
 		<Tabs
 			class="min-h-0 flex-1"
+			value={orgTab}
+			on_value_change={(next) => on_navigate(`/workspace/organization/${next}`)}
 			tabs={[
-				{ name: 'workspace', title: t('Workspace'), icon: 'concept:workspace', body: workspaceTab },
+				{ name: 'general', title: t('General'), icon: 'concept:workspace', body: workspaceTab },
 				...(workspace.billing !== undefined
 					? [{ name: 'billing', title: t('Billing'), icon: 'lucide:receipt', body: billingTab }]
 					: []),
-				...(assistant !== null
+				...(!assistantLoaded || assistant !== null
 					? [{ name: 'assistant', title: t('Assistant'), icon: 'concept:agents', body: assistantTab, keep_alive: true as const }]
 					: []),
 				{ name: 'access', title: t('Access'), icon: 'lucide:shield-check', body: accessTab, keep_alive: true },
 				{ name: 'retention', title: t('Data retention'), icon: 'lucide:history', body: retentionTab, keep_alive: true },
-				{ name: 'teams', title: t('Teams'), icon: 'lucide:users', body: teamsTab }
+				{ name: 'teams', title: t('Teams'), icon: 'lucide:users', body: teamsTab },
+				{ name: 'policies', title: t('Policies'), icon: 'lucide:shield', body: policiesTab }
 			]}
 		/>
 		</div>
-	{:else if tab === 'integrations'}
+	{:else if route.kind === 'connection'}
+		{@const connSub = route.sub}
+		{@const activeConnTab =
+			connSub.kind === 'root'
+				? defaultConnectionTab
+				: connSub.kind === 'api_keys'
+					? 'api-keys'
+					: connSub.kind}
 		{#snippet connectionsOf(show: ConnectionKind)}
-			<Integrations {ctx}
+			{@const slug = kindSlug(show)}
+			<Integrations
+				{ctx}
 				{show}
-				configuration={integrationTab === show ? configuration : null}
+				configuration={activeConnTab === slug ? configuration : null}
 				{api}
 				{fuselage}
 				{t}
 				settings={s}
 				locale={chosenLocale(workspace.locale)}
 				{integration_uis}
+				item={connSub.kind === slug ? connSub.item : undefined}
+				base_path={`/workspace/connection/${slug}`}
+				{on_navigate}
 				reload={load}
 			/>
 		{/snippet}
@@ -1008,7 +1104,8 @@
 		{#snippet integrationsTab()}{@render connectionsOf('integration')}{/snippet}
 		{#snippet mcpTab()}{@render connectionsOf('mcp')}{/snippet}
 		{#snippet envoysTab()}
-			<Integrations {ctx}
+			<Integrations
+				{ctx}
 				show="envoys"
 				{configuration}
 				{api}
@@ -1017,6 +1114,9 @@
 				settings={s}
 				locale={chosenLocale(workspace.locale)}
 				{integration_uis}
+				item={connSub.kind === 'envoys' ? connSub.item : undefined}
+				base_path="/workspace/connection/envoys"
+				{on_navigate}
 				reload={load}
 			/>
 		{/snippet}
@@ -1026,18 +1126,20 @@
 				{api}
 				{fuselage}
 				{t}
+				scope="workspace"
+				at={connSub.kind === 'skills' ? connSub.at : undefined}
+				{on_navigate}
 				settings={s}
 				locale={chosenLocale(workspace.locale)}
 				reload={load}
 			/>
 		{/snippet}
 		{#snippet keysTab()}
-			<Table {ctx}
+			<Table
+				{ctx}
 				of={keys}
 				key="keys"
-				on_open={(k) => {
-					open = { kind: 'key', id: k.id };
-				}}
+				on_open={(k) => on_navigate(`/workspace/connection/api-keys/${encodeURIComponent(k.id)}`)}
 				toolbar={{
 					title: t('API keys'),
 					description: t('Keys for programmatic access. A new key is shown once.'),
@@ -1063,35 +1165,37 @@
 				{/snippet}
 			</Table>
 		{/snippet}
-		<div class="contents" {@attach primaryTabAnchor('integrations')} {@attach tourAnchor('shared', `[role="tab"][id$="-tab-${connectionTabs[0] ?? 'envoys'}"]`)}>
+		<div class="contents" {@attach primaryTabAnchor('integrations')} {@attach tourAnchor('shared', `[role="tab"][id$="-tab-${defaultConnectionTab}"]`)}>
 		<Tabs
 			class="min-h-0 flex-1"
-			value={integrationTab ?? connectionTabs[0] ?? 'envoys'}
-			on_value_change={(value) => (integrationTab = value)}
+			value={activeConnTab}
+			on_value_change={(value) =>
+				on_navigate(
+					value === 'skills' ? '/workspace/connection/skills/system' : `/workspace/connection/${value}`
+				)}
 			orientation="horizontal"
 			tabs={[
 				...connectionTabs.map((kind) =>
-					kind === 'channel'
-						? { name: kind, title: t('Channels'), icon: 'lucide:messages-square', body: channelsTab }
-						: kind === 'integration'
-							? { name: kind, title: t('Integrations'), icon: 'concept:integrations', body: integrationsTab }
-							: { name: kind, title: t('MCP servers'), icon: 'lucide:plug-zap', body: mcpTab }
+					kind === 'integration'
+						? { name: 'integrations', title: t('Integrations'), icon: 'concept:integrations', body: integrationsTab }
+						: kind === 'channel'
+							? { name: 'channels', title: t('Channels'), icon: 'lucide:messages-square', body: channelsTab }
+							: { name: 'mcp', title: t('MCP'), icon: 'lucide:plug-zap', body: mcpTab }
 				),
 				...(workspace.skills === true
 					? [{ name: 'skills', title: t('Skills'), icon: 'lucide:package', body: skillsTab }]
 					: []),
 				{ name: 'envoys', title: t('Envoys'), icon: 'lucide:bot', body: envoysTab },
-				{ name: 'keys', title: t('API keys'), icon: 'lucide:key-round', body: keysTab }
+				{ name: 'api-keys', title: t('API keys'), icon: 'lucide:key-round', body: keysTab }
 			]}
 		/>
 		</div>
-	{:else if tab === 'secrets'}
-		<Table {ctx}
+	{:else if route.kind === 'secrets'}
+		<Table
+			{ctx}
 			of={secrets}
 			key="secrets"
-			on_open={(x) => {
-				open = { kind: 'secret', id: x.id, value: '' };
-			}}
+			on_open={(x) => on_navigate(`/workspace/secrets/${encodeURIComponent(x.name)}`)}
 			toolbar={{
 				title: t('Secrets'),
 				description: t('Values are write-only: open a secret to set it.')
@@ -1116,71 +1220,71 @@
 </SystemPage>
 
 <!-- the open row's sheet -->
-{#if open !== null && s !== null}
-	{@const close = () => (open = null)}
-	{#if open.kind === 'key'}
-		{@const k = keys.find((x) => x.id === open?.id)}
-		{#if k !== undefined}
-			<DetailSheet {ctx} memory="setting"
-				title={k.name}
-				acts={keyActs(k)}
-				on_close={close}
-				fields={[
-					{ label: t('Key'), value: k.prefix },
-					{ label: t('Team'), value: k.team },
-					{ label: t('Created'), value: when(k.created_at) },
-					{ label: t('Last used'), value: when(k.last_used_at) },
-					{ label: t('Status'), value: k.revoked ? t('revoked') : t('active') }
-				]}
-			/>
-		{/if}
-	{:else if open.kind === 'secret'}
-		{@const secretSheet = open}
-		{@const x = secrets.find((y) => y.id === secretSheet.id)}
-		{#if x !== undefined}
-			<DetailSheet {ctx} memory="setting"
-				title={x.label}
-				acts={secretActs(x)}
-				on_close={close}
-				fields={[
-					{ label: t('Variable'), value: x.name },
-					{ label: t('Status'), value: x.status }
-				]}
-			>
-				<form
-					class="flex flex-col gap-1"
-					onsubmit={(e) => {
-						e.preventDefault();
-						fork(
-							op('setSecret', { name: x.name, value: secretSheet.value }).pipe(
-								Effect.tap(() =>
-									Effect.sync(() => {
-										secretSheet.value = '';
-									})
-								)
+{#if openKeyId !== null && s !== null}
+	{@const k = keys.find((x) => x.id === openKeyId)}
+	{#if k !== undefined}
+		<DetailSheet
+			{ctx}
+			memory="setting"
+			title={k.name}
+			acts={keyActs(k)}
+			on_close={() => on_navigate('/workspace/connection/api-keys')}
+			fields={[
+				{ label: t('Key'), value: k.prefix },
+				{ label: t('Team'), value: k.team },
+				{ label: t('Created'), value: when(k.created_at) },
+				{ label: t('Last used'), value: when(k.last_used_at) },
+				{ label: t('Status'), value: k.revoked ? t('revoked') : t('active') }
+			]}
+		/>
+	{/if}
+{:else if openSecretId !== null && s !== null}
+	{@const x = secrets.find((y) => y.id === openSecretId)}
+	{#if x !== undefined}
+		<DetailSheet
+			{ctx}
+			memory="setting"
+			title={x.label}
+			acts={secretActs(x)}
+			on_close={() => on_navigate('/workspace/secrets')}
+			fields={[
+				{ label: t('Variable'), value: x.name },
+				{ label: t('Status'), value: x.status }
+			]}
+		>
+			<form
+				class="flex flex-col gap-1"
+				onsubmit={(e) => {
+					e.preventDefault();
+					fork(
+						op('setSecret', { name: x.name, value: secretValue }).pipe(
+							Effect.tap(() =>
+								Effect.sync(() => {
+									secretValue = '';
+								})
 							)
-						);
-					}}
-				>
-					<label for={secretInputId} class="text-meta text-sm">{t('New value')}</label>
-					<div class="flex flex-wrap items-start gap-2">
-						<div class="min-w-48 flex-1">
-							{#key secretSheet.id}
-								<SecretInput
-									id={secretInputId}
-									class="h-8"
-									autocomplete="off"
-									required
-									bind:value={secretSheet.value}
-									{t}
-								/>
-							{/key}
-						</div>
-						<Button type="submit" disabled={secretSheet.value === ''}>{t('Set')}</Button>
+						)
+					);
+				}}
+			>
+				<label for={secretInputId} class="text-meta text-sm">{t('New value')}</label>
+				<div class="flex flex-wrap items-start gap-2">
+					<div class="min-w-48 flex-1">
+						{#key openSecretId}
+							<SecretInput
+								id={secretInputId}
+								class="h-8"
+								autocomplete="off"
+								required
+								bind:value={secretValue}
+								{t}
+							/>
+						{/key}
 					</div>
-				</form>
-			</DetailSheet>
-		{/if}
+					<Button type="submit" disabled={secretValue === ''}>{t('Set')}</Button>
+				</div>
+			</form>
+		</DetailSheet>
 	{/if}
 {/if}
 <!-- The API key secret is shown once. -->

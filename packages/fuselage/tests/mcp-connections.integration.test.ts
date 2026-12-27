@@ -11,6 +11,7 @@ import type { Json } from '../src/decl/values.ts';
 import { compile_authority } from '../src/engine/access/authority.ts';
 import { mcpConnections, mcpServers } from '../src/engine/agent/mcp.ts';
 import { ruleOf } from '../src/engine/agent/mcp-rule.ts';
+import { saveAgentSettings, SYSTEM_AGENTS } from '../src/engine/agent/settings.ts';
 import { decode_manifest, type EngineManifest } from '../src/engine/manifest.ts';
 
 const integrationId = Schema.decodeUnknownSync(id_of('sys_integration'));
@@ -83,7 +84,6 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 				});
 				const linear = yield* add('Linear (work)', {
 					url: 'https://linear.example/mcp',
-					account: 'workspace',
 					policies: ['support'],
 					tools: { close_issue: 'allow', delete_issue: 'off' },
 					plugin: 'desk'
@@ -96,15 +96,14 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 					})
 				).toBe('desk');
 				const notes = yield* add('Notes', {
-					url: 'https://notes.example/mcp',
-					account: 'personal'
+					url: 'https://notes.example/mcp'
 				});
 				yield* add(
 					'Unpaired',
-					{ url: 'https://later.example/mcp', account: 'workspace' },
+					{ url: 'https://later.example/mcp' },
 					'unpaired'
 				);
-				// a row needs an address and whose account it uses
+				// a row requires a valid https url
 				expect(
 					yield* Effect.flip(
 						admin.wire_act({
@@ -113,7 +112,7 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 									integration: 'mcp',
 									name: 'Nobody',
 									owner: null,
-									configuration: { url: 'https://x.example/mcp', account: 'everyone' }
+									configuration: {}
 								}
 							]
 						})
@@ -133,7 +132,6 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 						return Effect.succeed(
 							instance === linear
 								? {
-										account: 'workspace',
 										listed: true,
 										tools: [
 											tool('find_issue', 'seen', true),
@@ -144,13 +142,9 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 											tool('search', 'changed', true)
 										]
 									}
-								: { account: 'personal', listed: true, tools: [tool('search', 'seen', true)] }
+								: { listed: true, tools: [tool('search', 'seen', true)] }
 						);
-					return Effect.succeed(
-						instance === notes
-							? { sign_in: 'https://notes.example/authorize?state=s' }
-							: { result: { ok: true } }
-					);
+					return Effect.succeed({ result: { ok: true } });
 				};
 				const mcp = yield* mcpConnections(t.db, 5_000);
 				const offered = (yield* mcp.tools(support.authority)).map(({ server, name, ask }) => [
@@ -223,7 +217,7 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 					return yield* Effect.die(new Error('close_issue was not offered'));
 				expect(yield* Effect.flip(mcp.call(offeredClose, {}, sender))).toMatchObject({
 					_tag: 'Unavailable',
-					reason: 'no access to this MCP server'
+					reason: 'the connection is not connected or not permitted'
 				});
 				// a server that does not answer is left out; the others stay
 				notesDown = true;
@@ -243,28 +237,22 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 				expect(yield* mcp.call(close, { number: 7 }, support.authority)).toEqual({
 					result: { ok: true }
 				});
-				// the acting member is the caller's own, never part of what the model wrote
+				// v7 MCP call uses the connection's own link identity without a `member` parameter
 				expect(asked).toEqual([
 					{
 						instance: linear,
-						op: { op: 'call', tool: 'close_issue', arguments: { number: 7 }, member }
+						op: { op: 'call', tool: 'close_issue', arguments: { number: 7 } }
 					}
 				]);
-				// a task's call is the workspace's own: it names no member
+				// a task's call uses the same workspace link
 				asked.length = 0;
 				expect(yield* mcp.call(close, { number: 8 }, task)).toEqual({ result: { ok: true } });
 				expect(asked).toEqual([
 					{
 						instance: linear,
-						op: { op: 'call', tool: 'close_issue', arguments: { number: 8 }, member: null }
+						op: { op: 'call', tool: 'close_issue', arguments: { number: 8 } }
 					}
 				]);
-				// a personal account's call that finds no sign-in answers where to make it
-				const search = (yield* mcp.tools(admin.authority)).find(({ label }) => label === 'Notes');
-				if (search === undefined) return yield* Effect.die(new Error('Notes was not offered'));
-				expect(yield* mcp.call(search, {}, admin.authority)).toEqual({
-					sign_in: 'https://notes.example/authorize?state=s'
-				});
 				// judged again at the call: a grant taken away, a tool turned off and a paused connection all refuse
 				asked.length = 0;
 				expect(yield* Effect.flip(mcp.call(close, {}, sales.authority))).toMatchObject({
@@ -277,7 +265,6 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 							set: {
 								configuration: {
 									url: 'https://linear.example/mcp',
-									account: 'workspace',
 									policies: ['support'],
 									tools: { close_issue: 'off' }
 								}
@@ -295,6 +282,152 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 				});
 				expect(yield* mcp.tools(support.authority)).toEqual([]);
 				expect(asked).toEqual([]);
+			})
+	);
+
+	it.effect(
+		'personal_mcp is gated on AgentSettings.personal_mcp, enforces a 20-server cap, qualifies slug collisions, and stays isolated to the owning staff member',
+		() =>
+			Effect.gen(function* () {
+				const t = yield* TestWorkspace;
+				const admin = yield* t.as(t.admin);
+				const alice = t.member(['support'], { email: 'alice-pmcp@ws.example' });
+				const bob = t.member(['support'], { email: 'bob-pmcp@ws.example' });
+				const asAlice = () => t.as(alice);
+				const asBob = () => t.as(bob);
+
+				// disabled by default: non-admin staff cannot create personal_mcp
+				expect(
+					yield* Effect.flip(
+						(yield* asAlice()).wire_act({
+							'sys_integration.create': [
+								{
+									integration: 'personal_mcp',
+									name: 'Linear (work)',
+									owner: alice.id,
+									configuration: { url: 'https://alice-linear.example/mcp' }
+								}
+							]
+						})
+					)
+				).toMatchObject({ _tag: 'ActRefused' });
+
+				// enable AgentSettings.personal_mcp
+				yield* saveAgentSettings(t.db, {
+					monthly: null,
+					member: null,
+					translation: 5,
+					policies: {},
+					models: [],
+					system1: null,
+					system2: null,
+					system: SYSTEM_AGENTS,
+					personal_mcp: true
+				});
+
+				// workspace MCP with same name to test slug collision qualification (`personal_linear_work`)
+				const wsMade = yield* admin.wire_act({
+					'sys_integration.create': [
+						{
+							integration: 'mcp',
+							name: 'Linear (work)',
+							owner: null,
+							configuration: { url: 'https://ws-linear.example/mcp', policies: ['support'] }
+						}
+					]
+				});
+				if (wsMade.kind !== 'committed') throw new Error('workspace mcp not made');
+				const wsId = wsMade.records[0]?.id ?? '';
+				yield* t.db.write({
+					text: `UPDATE sys_integration SET status = '{"state":"connected"}'::jsonb WHERE id = $1`,
+					params: [wsId]
+				});
+
+				// Alice creates her own personal_mcp with the same display name
+				const aliceMade = yield* (yield* asAlice()).wire_act({
+					'sys_integration.create': [
+						{
+							integration: 'personal_mcp',
+							name: 'Linear (work)',
+							owner: alice.id,
+							configuration: { url: 'https://alice-linear.example/mcp' }
+						}
+					]
+				});
+				if (aliceMade.kind !== 'committed') throw new Error('alice personal_mcp not made');
+				const aliceId = aliceMade.records[0]?.id ?? '';
+				yield* t.db.write({
+					text: `UPDATE sys_integration SET status = '{"state":"connected"}'::jsonb WHERE id = $1`,
+					params: [aliceId]
+				});
+
+				t.fakes.links.answer = (instance, op) => {
+					const kind = Schema.decodeUnknownSync(Schema.Struct({ op: Schema.String }))(op).op;
+					if (kind === 'tools') {
+						return Effect.succeed({
+							listed: true,
+							tools: [
+								tool(instance === wsId ? 'ws_read' : 'my_read', 'seen', true)
+							]
+						});
+					}
+					return Effect.succeed({ result: { ok: true } });
+				};
+
+				const mcp = yield* mcpConnections(t.db, 5_000);
+				// Alice sees workspace `linear_work` AND her personal `personal_linear_work`
+				const aliceTools = yield* mcp.tools((yield* asAlice()).authority);
+				expect(aliceTools.map(({ server, scope, name }) => [server, scope, name])).toEqual([
+					['linear_work', 'workspace', 'ws_read'],
+					['personal_linear_work', 'personal', 'my_read']
+				]);
+				// Bob sees ONLY workspace `linear_work`, NEVER Alice's personal_mcp
+				const bobTools = yield* mcp.tools((yield* asBob()).authority);
+				expect(bobTools.map(({ server, scope, name }) => [server, scope, name])).toEqual([
+					['linear_work', 'workspace', 'ws_read']
+				]);
+				// System agent sees ONLY workspace `linear_work`, NEVER personal_mcp
+				const task = yield* compile_authority(
+					manifest,
+					{
+						actor: { kind: 'system', run: 'r-sys', by: { automation: 'nightly' } },
+						admin: false,
+						policies: ['support']
+					},
+					'task-pmcp'
+				);
+				expect((yield* mcp.tools(task)).map(({ server, scope }) => [server, scope])).toEqual([
+					['linear_work', 'workspace']
+				]);
+
+				// 20-server per-member cap: Alice already has 1, add 19 more -> succeeds, 21st -> refused
+				for (let i = 2; i <= 20; i++) {
+					const made = yield* (yield* asAlice()).wire_act({
+						'sys_integration.create': [
+							{
+								integration: 'personal_mcp',
+								name: `Server ${i}`,
+								owner: alice.id,
+								configuration: { url: `https://s${i}.example/mcp` }
+							}
+						]
+					});
+					expect(made.kind).toBe('committed');
+				}
+				expect(
+					yield* Effect.flip(
+						(yield* asAlice()).wire_act({
+							'sys_integration.create': [
+								{
+									integration: 'personal_mcp',
+									name: 'Server 21',
+									owner: alice.id,
+									configuration: { url: 'https://s21.example/mcp' }
+								}
+							]
+						})
+					)
+				).toMatchObject({ _tag: 'ActRefused' });
 			})
 	);
 });

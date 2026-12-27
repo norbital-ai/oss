@@ -15,19 +15,59 @@ export const route_pattern = (r: Route): string => {
 			return kiosk_href(r.kiosk, r.page);
 		case 'home':
 			return '/';
-		case 'inbox':
-			return '/inbox';
-		case 'connections':
-			return '/connections';
-		case 'settings':
-			return `/settings/${r.tab}`;
-		case 'bulletin':
-			return r.path === '' ? '/improvements' : '/improvements/:id';
-		case 'command_center':
-			return `/command-center${r.tab === undefined ? '' : `/${r.tab}`}`;
-		case 'studio': {
-			const head = r.path.split('/')[0];
-			return `/${r.surface}${head === undefined || head === '' ? '' : `/${head}`}`;
+		case 'workspace': {
+			const w = r.route;
+			switch (w.kind) {
+				case 'connection':
+					return w.sub.kind === 'root'
+						? '/workspace/connection'
+						: w.sub.kind === 'api_keys'
+							? '/workspace/connection/api-keys'
+							: w.sub.kind === 'skills'
+								? `/workspace/connection/skills${w.sub.at ? `/${w.sub.at.tier}` : ''}`
+								: `/workspace/connection/${w.sub.kind}`;
+				case 'organization':
+					return `/workspace/organization${w.sub ? `/${w.sub.kind}` : ''}`;
+				case 'secrets':
+					return '/workspace/secrets';
+				case 'command_center':
+					return `/workspace/command-center${w.sub.kind === 'root' ? '' : `/${w.sub.kind}`}`;
+				case 'foundry': {
+					const head = w.path.split('/')[0];
+					return `/workspace/foundry${head ? `/${head}` : ''}`;
+				}
+				case 'bulletin': {
+					const head = w.path.split('/')[0];
+					return head === 'board' || head === 'tickets'
+						? `/workspace/bulletin/${head}`
+						: head
+							? '/workspace/bulletin/:id'
+							: '/workspace/bulletin';
+				}
+				case 'host_surface': {
+					const head = w.path.split('/')[0];
+					return `/workspace/${w.surface}${head ? `/${head}` : ''}`;
+				}
+			}
+		}
+		case 'personal': {
+			const p = r.route;
+			switch (p.kind) {
+				case 'connection':
+					return p.sub.kind === 'root'
+						? '/personal/connection'
+						: p.sub.kind === 'skills'
+							? `/personal/connection/skills${p.sub.at ? `/${p.sub.at.tier}` : ''}`
+							: `/personal/connection/${p.sub.kind}`;
+				case 'settings':
+					return `/personal/settings${p.sub ? `/${p.sub.kind}` : ''}`;
+				case 'approvals':
+					return p.sub === undefined
+						? '/personal/approvals'
+						: p.sub.kind === 'request'
+							? '/personal/approvals/:id'
+							: `/personal/approvals/${p.sub.kind}`;
+			}
 		}
 		case 'sign_in':
 			return '/sign-in';

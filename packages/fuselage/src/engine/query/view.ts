@@ -301,12 +301,15 @@ export class ViewCompiler {
 									model: read.model,
 									matches: (row) =>
 										(read.id !== undefined && row['id'] !== read.id) ||
-										(!(read.workspace && read.archived === undefined) &&
+										(read.envoy !== undefined && row['envoy'] !== read.envoy) ||
+										(!((read.workspace || read.envoy !== undefined) && read.archived === undefined) &&
 											(row['archived_at'] != null) !== (read.archived === true))
 											? false
-											: listed(row, read.member, authority.admin, read.workspace)
+											: listed(row, read.member, authority.admin, read.workspace, read.envoy)
 												? true
-												: (row['parent'] ?? null) === null && (row['integration'] ?? null) !== null
+												: read.envoy === undefined &&
+													  (row['parent'] ?? null) === null &&
+													  (row['integration'] ?? null) !== null
 													? undefined
 													: false,
 									project: (row) => {

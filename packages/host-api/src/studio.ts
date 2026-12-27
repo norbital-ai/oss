@@ -599,7 +599,7 @@ export const HostSurface = Schema.Struct({
 	key: Schema.NonEmptyString,
 	label: Schema.NonEmptyString,
 	icon: Schema.NonEmptyString,
-	/** Top-level URL segment under the workspace (e.g. `improvements`, `studio`). */
+	/** URL path segment(s) under the workspace (e.g. `workspace/bulletin`, `workspace/foundry`, or v6 `improvements`, `studio`). */
 	segment: Schema.NonEmptyString,
 	/** How many things there wait on this person: the count beside its name. */
 	badge: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
@@ -631,7 +631,7 @@ export type StudioPort = {
 	inspect(auth: Authority, input: StudioInspectInput): Promise<StudioInspection>;
 	/** Where this host serves Foundry's browser bundle, under the workspace; `null`: it has none to serve. */
 	bundle?(): Promise<string | null>;
-	/** Host-declared sidebar surfaces served by `bundle`; absent defaults to Foundry at `/studio`. */
+	/** Host-declared sidebar surfaces served by `bundle`; absent defaults to Foundry at `/workspace/foundry`. */
 	surfaces?(auth: Authority): Promise<readonly HostSurface[]>;
 	/** Host-private HTTP handler for `/__fuselage/shell/studio/ext/*` (authenticated as `auth`). */
 	handle?(auth: Authority, request: StudioExtRequest): Promise<StudioExtResponse>;

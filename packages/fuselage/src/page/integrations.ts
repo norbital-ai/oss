@@ -5,7 +5,6 @@ import type { Json } from '../decl/values.ts';
 import {
 	type ImportStartInput,
 	type InstanceStatus,
-	McpLinkSignIn,
 	McpLinkTools
 } from '@norbital-ai/host-api';
 import { decode_status } from '../protocol/instance-status.ts';
@@ -41,7 +40,6 @@ const decodeIntegrationThreads = Schema.decodeUnknownEffect(
 );
 const decodeInstanceMessages = Schema.decodeUnknownEffect(Schema.Array(InstanceMessage));
 const decodeMcpTools = Schema.decodeUnknownEffect(McpLinkTools);
-const decodeMcpSignIn = Schema.decodeUnknownEffect(McpLinkSignIn);
 const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 /** The list's path: a canonical path keeps no trailing slash. */
 const list = (options: Options) => (options.base ?? BASE).slice(0, -1);
@@ -137,17 +135,6 @@ export function integration_client(instance: string, options: Options = {}) {
 			call('POST', 'tools', { approve: [...names] }).pipe(Effect.flatMap(mcpTools)),
 		/** Reads the server's tools again now. */
 		refresh_tools: () => call('POST', 'tools', { refresh: true }).pipe(Effect.flatMap(mcpTools)),
-		/** The viewer's own sign-in to a server whose account is each person's own: where to make it, or that it stands. */
-		sign_in: () =>
-			call('POST', 'sign-in', {}).pipe(
-				Effect.flatMap((value) =>
-					decodeMcpSignIn(value).pipe(
-						Effect.mapError(
-							() => new ProtocolFailed({ message: 'The host returned an invalid sign-in.' })
-						)
-					)
-				)
-			),
 		threads: () =>
 			call('GET', 'threads').pipe(
 				Effect.flatMap((value) =>

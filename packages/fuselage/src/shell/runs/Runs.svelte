@@ -22,9 +22,15 @@
 		Icon,
 		Input,
 		Show,
+		Table,
 		TableSkeleton,
+		Tabs,
+		viewState,
+		type Catalog,
+		type Offer,
 		type UiContext
 	} from '@norbital-ai/ui';
+	import { LogViewer } from '@norbital-ai/ui/logs';
 	import { Cluster } from '@norbital-ai/ui/layout';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { LIMITS } from '../../engine/contracts.ts';
@@ -36,7 +42,14 @@
 	import { ConversationsReadAnswer, RunsReadAnswer, type ShellApi } from '../api-types.ts';
 	import { date_time, humanise_word } from '../i18n.ts';
 	import { automation_name } from '../logs/phrase.ts';
-	import LogLines from '../logs/LogLines.svelte';
+	import {
+		applyPivotFilter,
+		BACKEND_FILTER_CAPABILITIES,
+		fieldOffers,
+		instantRangeOffers,
+		LOG_LEVELS,
+		logLineToEntry
+	} from '../logs/entries.ts';
 	import {
 		ancestorsOf,
 		buildQueueTree,
@@ -53,11 +66,13 @@
 		t,
 		admin = false,
 		startable = [],
+		tab = 'runs',
 		run = null,
+		automation = null,
+		on_tab,
 		on_run,
-		on_conversation = null,
-		initial_automation = null,
-		on_automation_close
+		on_automation,
+		on_conversation = null
 	}: {
 		ctx: UiContext;
 		api: ShellApi;
@@ -69,12 +84,14 @@
 			readonly description: string;
 			readonly needs_input?: boolean;
 		}[];
+		tab?: 'runs' | 'automations';
 		run?: string | null;
+		automation?: string | null;
+		on_tab?: (tab: 'runs' | 'automations') => void;
 		on_run: (id: string | null) => void;
+		on_automation?: (name: string | null) => void;
 		/** Opens a session or inference transcript in Norbius; `null` without Norbius. */
 		on_conversation?: ((id: string) => void) | null;
-		initial_automation?: string | null;
-		on_automation_close?: () => void;
 	} = $props();
 
 	const runs = observe(() =>
@@ -382,13 +399,70 @@
 	let entering = $state<string | null>(null);
 	function closeAutomation(): void {
 		entering = null;
-		on_automation_close?.();
+		on_automation?.(null);
 	}
 	watch(
-		() => initial_automation,
+		() => automation,
 		(name) => {
 			if (name !== null && startable.some((item) => item.name === name)) entering = name;
+			else if (name === null) entering = null;
 		}
+	);
+
+	// Local filter state for the run detail sheet's <LogViewer>.
+	const runLogCatalog: Catalog = {
+		$run_logs: {
+			label: ['event'],
+			fields: {
+				level: { kind: 'enum', values: [...LOG_LEVELS] },
+				at: { kind: 'instant' },
+				event: { kind: 'text' },
+				message: { kind: 'text' }
+			},
+			relations: {}
+		}
+	};
+	const runLogOffers = $derived<readonly Offer[]>([
+		...fieldOffers(
+			'level',
+			t('Level'),
+			'enum',
+			[
+				{ op: 'in', opLabel: t('is any of') },
+				{ op: 'eq', opLabel: t('is') }
+			],
+			LOG_LEVELS.map((v) => ({ value: v, label: v.toUpperCase() }))
+		),
+		...instantRangeOffers(t('Time'), t),
+		...fieldOffers('event', t('Event'), 'text', [{ op: 'eq', opLabel: t('is') }]),
+		...fieldOffers('message', t('Message'), 'text', [{ op: 'like', opLabel: t('contains') }])
+	]);
+	const runLogView = viewState(() => ctx, {
+		key: () => 'run-logs',
+		model: () => '$run_logs',
+		catalog: () => runLogCatalog,
+		offers: () => runLogOffers,
+		initial_filter: () => undefined,
+		persist: () => false
+	});
+	const runLogEntries = $derived(
+		one !== null && Array.isArray(one.logs)
+			? one.logs.map((row) =>
+					logLineToEntry(row, {
+						t,
+						locale: fuselage.locale,
+						pivots: new Set(['level', 'event'])
+					})
+				)
+			: []
+	);
+	const automationRows = $derived(
+		startable.map((item) => ({
+			id: item.name,
+			name: automationName(item.name),
+			handle: item.name,
+			description: item.description ? t(item.description) : ''
+		}))
 	);
 	const runNow = Effect.fn('Runs.runNow')(function* (automation: string) {
 		mutationError = null;
@@ -409,6 +483,7 @@
 		r.detail === 'full' ? r.attempts.flatMap((attempt) => attempt.warnings ?? []) : [];
 </script>
 
+{#snippet runsBody()}
 <div class="flex flex-col gap-3">
 	{#if error !== null}<p
 			role="alert"
@@ -632,6 +707,54 @@
 		</div>
 	{/if}
 </div>
+{/snippet}
+
+{#snippet automationsBody()}
+	<Table
+		{ctx}
+		of={automationRows}
+		key="queue_automations"
+		on_open={(row) => {
+			if (on_automation !== undefined) on_automation(row.handle);
+			else fork(runNow(row.handle));
+		}}
+		toolbar={{
+			title: t('Automations'),
+			description: t('Declared workspace automations you may start on demand.')
+		}}
+		columns={[
+			{ field: 'name', label: t('Automation') },
+			{ field: 'handle', label: t('Handle') },
+			{ field: 'description', label: t('Description') }
+		]}
+	>
+		{#snippet empty()}
+			<EmptyState
+				variant="inset"
+				icon="play"
+				title={t('No startable automations')}
+				hint={t('Automations declared for manual start appear here.')}
+			/>
+		{/snippet}
+	</Table>
+{/snippet}
+
+{#if on_tab !== undefined}
+	<Tabs
+		level={2}
+		value={tab}
+		on_value_change={(next) => {
+			if (next === 'runs' || next === 'automations') on_tab(next);
+		}}
+		class="min-h-0 flex-1"
+		tabs={[
+			{ name: 'runs', title: t('Runs'), icon: 'lucide:play', body: runsBody },
+			{ name: 'automations', title: t('Automations'), icon: 'concept:automations', body: automationsBody }
+		]}
+	/>
+{:else}
+	{@render runsBody()}
+{/if}
 
 {#if run !== null && one !== null}
 	{@const w = warnings(one)}
@@ -747,9 +870,23 @@
 				{:else if one.logs.length === 0}
 					<p class="text-meta">{t('No log lines')}</p>
 				{:else}
-					<div class="max-h-96 overflow-auto">
-						<LogLines {ctx} rows={one.logs} technical who={false} locale={fuselage.locale} {t} />
-					</div>
+					<LogViewer
+						{ctx}
+						rows={runLogEntries}
+						columns={[{ key: 'event', label: t('Event'), width: '9rem', hide_narrow: true }]}
+						filter={{
+							view: runLogView,
+							catalog: runLogCatalog,
+							model: '$run_logs',
+							capabilities: BACKEND_FILTER_CAPABILITIES,
+							local: true
+						}}
+						histogram={false}
+						{...(one.status === 'running' ? { live: true } : {})}
+						on_pivot={(pivot) => applyPivotFilter(runLogView, pivot)}
+						export_name={`run-${one.id}`}
+						class="max-h-96"
+					/>
 				{/if}
 			</div>
 		{/if}

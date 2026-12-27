@@ -53,21 +53,34 @@ type LogSeverityFilter =
 			/** exactly this severity */
 			readonly level?: LogLevel;
 			readonly min?: never;
+			readonly levels?: never;
 	  }
 	| {
 			/** this severity or worse */
 			readonly min: LogLevel;
 			readonly level?: never;
+			readonly levels?: never;
+	  }
+	| {
+			/** any of these severities */
+			readonly levels: readonly LogLevel[];
+			readonly level?: never;
+			readonly min?: never;
 	  };
 /** A filter over the tenant's stored log events; every given condition must hold. */
 export type LogQuery = LogCursorFilter &
 	LogSeverityFilter & {
 		/** the event name or its attributes */
 		readonly text?: string;
+		/** one event name or any of several */
+		readonly event?: string | readonly string[];
+		/** exclude lines with any of these event names (e.g. technical events) */
+		readonly exclude_events?: readonly string[];
+		readonly invocation?: string;
 		readonly conversation?: string;
 		readonly run?: string;
-		/** lines one kind of maker wrote */
-		readonly by?: LogMaker;
+		/** lines one or more kinds of maker wrote */
+		readonly by?: LogMaker | readonly LogMaker[];
 		/** lines made by or for this person (a `sys_user` id) */
 		readonly person?: string;
 		/** lines of this automation's runs */

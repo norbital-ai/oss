@@ -40,6 +40,7 @@ arrives the popover shows its frame; a failed load is an error inside it, retrie
 	import { msg } from '../text/messages.js';
 	import { complete } from './node.js';
 	import type { ViewState } from './view-state.svelte.js';
+	import type { FilterCapabilities } from './operators.js';
 	import type { Json } from '../client/contract.js';
 
 	let {
@@ -52,6 +53,7 @@ arrives the popover shows its frame; a failed load is an error inside it, retrie
 		groupable,
 		groupBy = null,
 		onGroupBy,
+		capabilities,
 		trigger_attrs,
 		trigger_attach
 	}: {
@@ -67,6 +69,8 @@ arrives the popover shows its frame; a failed load is an error inside it, retrie
 		groupBy?: string | null;
 		/** Called when the viewer changes or clears the grouping field. */
 		onGroupBy?: (field: string | null) => void;
+		/** Optional backend capability restrictions (e.g. flat literal-only filters for logs/audit). */
+		capabilities?: FilterCapabilities;
 		/** Extra attributes forwarded to the trigger button (e.g. roving toolbar `item_attrs`). */
 		trigger_attrs?: {
 			readonly tabindex?: number | undefined;
@@ -121,6 +125,7 @@ arrives the popover shows its frame; a failed load is an error inside it, retrie
 			{groupable}
 			{groupBy}
 			{onGroupBy}
+			{capabilities}
 			active={open}
 		/>
 	{:catch error}

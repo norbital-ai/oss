@@ -37,7 +37,10 @@ export default bind_system_model('sys_integration')({
 		updated_at: { kind: 'instant', default: { var: 'now' } }
 	},
 	constraints: {
-		one_per_member: { unique: ['owner', 'integration'], where: { owner: { is_null: false } } }
+		one_per_member: {
+			unique: ['owner', 'integration'],
+			where: { owner: { is_null: false }, integration: { ne: 'personal_mcp' } }
+		}
 	},
 	table: { primary: 'text' },
 	queries: {

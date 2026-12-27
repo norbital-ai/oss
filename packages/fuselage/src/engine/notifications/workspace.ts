@@ -72,9 +72,9 @@ export const alertsState = (db: TenantDbShape) =>
 /** Where the engine shows a failure the host does not follow up. */
 const shown = ({ kind, run }: Pick<WorkspaceFault, 'kind' | 'run'>): NoteLink =>
 	kind === 'integration'
-		? { path: '/settings/integrations', label: 'Open integrations' }
+		? { path: '/workspace/connection/integrations', label: 'Open integrations' }
 		: {
-				path: `/command-center/automations${run === null ? '' : `?run=${encodeURIComponent(run)}`}`,
+				path: `/workspace/command-center/queue/runs${run === null ? '' : `/${encodeURIComponent(run)}`}`,
 				label: 'Open the run'
 			};
 
@@ -225,7 +225,7 @@ ON CONFLICT (once) DO NOTHING`
 					body: `Spent in ${month} (UTC): USD ${current.toFixed(2)} of USD ${monthly.toFixed(2)} (${pct}%).`,
 					to: 'admins',
 					alert: true,
-					link: { path: '/settings/organization', label: 'Review the limit' },
+					link: { path: '/workspace/organization/assistant', label: 'Review the limit' },
 					i18n: {
 						title: reached
 							? { key: 'The monthly AI limit is reached' }

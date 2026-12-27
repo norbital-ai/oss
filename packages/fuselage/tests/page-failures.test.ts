@@ -44,7 +44,7 @@ it('leaves out what no page’s script caused, and what fails off a page', () =>
 		Object.assign(new Error('Taken.'), { _tag: 'ActRefused' })
 	])
 		thrown(error);
-	page = { kind: 'inbox' };
+	page = { kind: 'personal', route: { kind: 'approvals', sub: { kind: 'ongoing' } } };
 	thrown(new Error('the shell’s own'));
 	page = null;
 	thrown(new Error('a preview’s'));

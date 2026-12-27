@@ -122,9 +122,9 @@ layer(workspace({ skills }))('the workspace’s skills', (it) => {
 		Effect.gen(function* () {
 			const api = yield* signedIn('boss@acme.example');
 			expect((yield* api.boot()).workspace.skills).toBe(true);
-			const { installed, platform } = yield* api.skills();
-			expect(installed).toEqual([pdf]);
-			expect(platform.find(({ name }) => name === 'records')?.description).toMatch(/\w/);
+			const { external, system } = yield* api.skills();
+			expect(external).toEqual([pdf]);
+			expect(system.find(({ name }) => name === 'records')?.description).toMatch(/\w/);
 			const zip = { kind: 'zip', name: 'pdf.zip', base64: 'UEsDBA==' } as const;
 			expect(yield* api.review_skills(zip)).toEqual(found);
 			yield* api.install_skills({ source: zip, digest: 'd1' });
@@ -132,9 +132,9 @@ layer(workspace({ skills }))('the workspace’s skills', (it) => {
 			yield* api.remove_skill('pdf');
 			expect(heard).toEqual([
 				['review', zip],
-				['install', { source: zip, digest: 'd1' }],
-				['set_active', 'pdf', false],
-				['remove', 'pdf']
+				['install', { source: zip, digest: 'd1' }, 'workspace'],
+				['set_active', 'pdf', false, 'workspace'],
+				['remove', 'pdf', 'workspace']
 			]);
 			const audit = yield* Audit;
 			const requests = yield* Effect.forEach(['install', 'set_active', 'remove'], (op) =>
@@ -181,11 +181,17 @@ layer(workspace({ skills, live: 'https://live.acme.example' }))('a preview', (it
 	);
 });
 layer(workspace({}))('a host that keeps no skills', (it) => {
-	it.effect('says so, and the boot does not offer them', () =>
+	it.effect('serves system skills on read, omits boot skills flag, and refuses external mutations', () =>
 		Effect.gen(function* () {
 			const api = yield* signedIn('boss@acme.example');
 			expect((yield* api.boot()).workspace.skills).toBeUndefined();
-			expect(yield* Effect.flip(api.skills())).toMatchObject({ code: 'unavailable', status: 503 });
+			const listed = yield* api.skills();
+			expect(listed.external).toEqual([]);
+			expect(listed.system.some(({ name }) => name === 'records')).toBe(true);
+			expect(yield* Effect.flip(api.remove_skill('pdf'))).toMatchObject({
+				code: 'unavailable',
+				status: 503
+			});
 		})
 	);
 });

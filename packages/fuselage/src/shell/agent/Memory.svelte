@@ -16,6 +16,7 @@
 		Textarea
 	} from '@norbital-ai/ui';
 	import { fork, observe_once } from '@norbital-ai/ui/effect';
+	import { watch } from '@norbital-ai/ui/behaviors';
 	import { Inline, Scroll, Stack } from '@norbital-ai/ui/layout';
 	import type { MemoryNote, MemoryScope } from '../../protocol/shell-schemas.ts';
 	import type { ShellApi } from '../api-types.ts';
@@ -27,6 +28,8 @@
 		create,
 		about,
 		on_change = () => {},
+		selected = null,
+		on_select,
 		locale,
 		t
 	}: {
@@ -39,6 +42,9 @@
 		about: string;
 		/** After a change lands, for a view that counts the notes. */
 		on_change?: () => void;
+		/** Note id deep-linked from `/personal/settings/memory/<id>`. */
+		selected?: string | null;
+		on_select?: (id: string | null) => void;
 		locale: string;
 		t: (key: string) => string;
 	} = $props();
@@ -67,12 +73,26 @@
 		});
 	});
 	const day = $derived(new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }));
-	const open = (target: Target) => {
+	const open = (target: Target, syncUrl = true) => {
 		view = { kind: 'open', target };
 		title = target.kind === 'note' ? target.note.title : '';
 		text = target.kind === 'note' ? target.note.text : '';
 		error = null;
+		if (syncUrl && target.kind === 'note') on_select?.(target.note.id);
 	};
+	const closeView = () => {
+		view = { kind: 'list' };
+		on_select?.(null);
+	};
+	watch([() => selected, () => notes], ([id, list]) => {
+		if (id === null) {
+			if (view.kind === 'open' && view.target.kind === 'note') view = { kind: 'list' };
+			return;
+		}
+		if (view.kind !== 'list' && view.target.kind === 'note' && view.target.note.id === id) return;
+		const match = list.find((n) => n.id === id);
+		if (match !== undefined) open({ kind: 'note', note: match }, false);
+	});
 	const settle = Effect.fn('Memory.settle')(function* (target: Target, act: Act) {
 		view = { kind: 'saving', target };
 		error = yield* problem_of(act);
@@ -81,7 +101,7 @@
 			return;
 		}
 		yield* read.refetch();
-		view = { kind: 'list' };
+		closeView();
 		on_change();
 	});
 	const remove = Effect.fn('Memory.remove')(function* (note: MemoryNote) {
@@ -235,7 +255,7 @@
 					{/if}
 				{/if}
 				<span class="flex-1"></span>
-				<Button variant="outline" disabled={saving} onclick={() => (view = { kind: 'list' })}>
+				<Button variant="outline" disabled={saving} onclick={closeView}>
 					{t('Cancel')}
 				</Button>
 				<Button type="submit" disabled={saving || title.trim() === '' || text.trim() === ''}>

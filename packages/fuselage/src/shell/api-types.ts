@@ -4,7 +4,7 @@
 // the implementation in `runtime.ts` and the Svelte components that run it on the ui edge.
 import { Schema, type Effect } from 'effect';
 import type { FileRef } from '@norbital-ai/store/kind';
-import { ConnectionStatus } from '../decl/runtime/connection.ts';
+import { ConnectionState, ConnectionStatus } from '../decl/runtime/connection.ts';
 import { IntegrationScope, type Attachment } from '../decl/runtime/integration.ts';
 import { ClassifierConfigSchema } from '../decl/message-import.ts';
 import { ListeningScope } from '../engine/integrations/scope.ts';
@@ -13,8 +13,10 @@ import type { Json } from '../decl/values.ts';
 import {
 	AiCatalogSchema,
 	AiModelSchema,
+	CustomSkillOrigin,
 	HostSurface,
 	InstalledSkill,
+	SkillScope,
 	type SentFeedback,
 	type SkillInstall,
 	type SkillReview,
@@ -64,7 +66,7 @@ import type { PushBody, WireRead } from '../protocol/wire.ts';
 import type { integration_client, integration_offers } from '../page/integrations.ts';
 import type { Settings } from './settings/data.ts';
 import type { SignInMethods } from './host.ts';
-import type { NavNode, ShellBoot } from './nav.ts';
+import type { NavNode, ShellBoot, SkillTier } from './nav.ts';
 import { ManifestItemSchema } from './finder/manifest.ts';
 import { ReadCatalog } from '../protocol/read-answer.ts';
 import { OperationOutputs } from '../protocol/output-contract.ts';
@@ -99,15 +101,54 @@ export const ShellWorkspace = Schema.Struct({
 	recovery: Optional,
 	billing: Optional,
 	organization: Schema.optionalKey(Schema.Literal(true)),
+	organization_rename_url: Optional,
 	skills: Schema.optionalKey(Schema.Literal(true)),
 	feedback: Schema.optionalKey(Schema.Literal(true)),
 	usage: Schema.optionalKey(Schema.Literal(true))
 });
-/** The skills Norbius has for a workspace's staff: what an administrator installed, and what every release brings. */
-export const WorkspaceSkills = Schema.Struct({
-	installed: Schema.Array(InstalledSkill),
-	platform: Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String }))
+/** One read-only platform or authoring skill (`system` tier). */
+export const SystemSkill = Schema.Struct({
+	name: Schema.String,
+	description: Schema.String,
+	category: Schema.Literals(['platform', 'authoring']),
+	files: Schema.Array(Schema.String)
 });
+export type SystemSkill = typeof SystemSkill.Type;
+/** One workspace-source (`src/agent/skill/*`) or personal custom skill (`custom` tier). */
+export const CustomSkillEntry = Schema.Union([
+	Schema.Struct({
+		kind: Schema.Literal('workspace'),
+		name: Schema.String,
+		description: Schema.String,
+		files: Schema.Array(Schema.String),
+		path: Schema.String
+	}),
+	Schema.Struct({
+		kind: Schema.Literal('personal'),
+		name: Schema.String,
+		description: Schema.String,
+		files: Schema.Array(Schema.String),
+		origin: CustomSkillOrigin,
+		active: Schema.Boolean,
+		updated_at: Schema.String
+	})
+]);
+export type CustomSkillEntry = typeof CustomSkillEntry.Type;
+/** Three-tier dual-scope skills response (`GET /__fuselage/shell/skills?scope=...`). */
+export const ScopedSkillsAnswer = Schema.Struct({
+	scope: SkillScope,
+	system: Schema.Array(SystemSkill),
+	external: Schema.Array(InstalledSkill),
+	custom: Schema.Array(CustomSkillEntry)
+});
+export type ScopedSkillsAnswer = typeof ScopedSkillsAnswer.Type;
+/** Bounded UTF-8 text of one skill file (`GET /__fuselage/shell/skills/file?...`). */
+export const SkillFileAnswer = Schema.Struct({
+	path: Schema.String,
+	content: Schema.String,
+	editable: Schema.Boolean
+});
+export type SkillFileAnswer = typeof SkillFileAnswer.Type;
 /** A shell route refused the call: its code and message, the HTTP status (`0`: unreachable), and the workspace when signed out. */
 export class ShellError extends Schema.TaggedError<ShellError>()('ShellError', {
 	code: Schema.String,
@@ -384,6 +425,7 @@ export const SettingsAnswer: Schema.Decoder<Settings> = Schema.Struct({
 				integration: Schema.String,
 				owner: NullableString,
 				active: Schema.Boolean,
+				state: ConnectionState,
 				listen: Schema.NullOr(ListeningScope),
 				classifier: Schema.NullOr(ClassifierConfigSchema),
 				status: Schema.NullOr(ConnectionStatus),
@@ -625,13 +667,24 @@ export type ShellApi = {
 	integration_offers(): ReturnType<typeof integration_offers>;
 	/** The workspace's logo (`null`, an `https:` URL or a `data:image/…` URL), an administrator's. */
 	organization(logo: string | null): Call<void>;
-	/** The workspace's skills and what an administrator does with them (`ShellPorts.skills`). */
-	skills(): Call<typeof WorkspaceSkills.Type>;
-	review_skills(source: SkillSource): Call<SkillReview>;
-	check_skill(name: string): Call<SkillReview>;
-	install_skills(install: SkillInstall): Call<void>;
-	set_skill_active(name: string, active: boolean): Call<void>;
-	remove_skill(name: string): Call<void>;
+	/** Three-tier skills (`system | external | custom`) for `workspace` or `personal` scope (`ShellPorts.skills`). */
+	skills(scope?: SkillScope): Call<ScopedSkillsAnswer>;
+	/** Bounded UTF-8 content of a single file inside any skill tier. */
+	skill_file(params: {
+		readonly scope: SkillScope;
+		readonly tier: SkillTier;
+		readonly name: string;
+		readonly path: string;
+	}): Call<SkillFileAnswer>;
+	review_skills(source: SkillSource, scope?: SkillScope): Call<SkillReview>;
+	check_skill(name: string, scope?: SkillScope): Call<SkillReview>;
+	install_skills(install: SkillInstall, scope?: SkillScope): Call<void>;
+	set_skill_active(name: string, active: boolean, scope?: SkillScope): Call<void>;
+	remove_skill(name: string, scope?: SkillScope): Call<void>;
+	/** Personal custom `SKILL.md` create/update, toggle, and removal (`scope: 'personal'`). */
+	save_personal_skill(name: string, text: string): Call<void>;
+	set_personal_skill_active(name: string, active: boolean): Call<void>;
+	remove_personal_skill(name: string): Call<void>;
 	/** The Feedback dialog's words and images (panel uploads) for the host (`ShellPorts.feedback`), from `route`'s page. */
 	feedback(
 		text: string,

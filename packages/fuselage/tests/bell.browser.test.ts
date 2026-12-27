@@ -117,7 +117,7 @@ it('runs from the keyboard: moves, marks read, and opens a whole line', () =>
 			await expect.element(first).toHaveFocus();
 			await userEvent.keyboard('{Enter}');
 			expect(seen.read.at(-1)).toEqual(['n3', 'n2']);
-			expect(seen.to).toEqual(['/inbox?record=orders/1']);
+			expect(seen.to).toEqual(['/personal/approvals?record=orders/1']);
 		}
 	));
 

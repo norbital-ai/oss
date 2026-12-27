@@ -32,14 +32,15 @@ export const ICONS = {
 	connection: 'lucide:plug',
 	workspace: 'lucide:building-2'
 } as const;
-const TECHNICAL = new Set([
+export const TECHNICAL_EVENTS = [
 	'ai.request',
 	'ai.request.finished',
 	'ai.call',
 	'decision.made',
 	'console.dropped',
 	'prune.no_progress'
-]);
+] as const;
+const TECHNICAL = new Set<string>(TECHNICAL_EVENTS);
 
 export function say(row: LogLine, { t, when }: { readonly t: T; readonly when: (at: string) => string }): Said {
 	const a = row.attributes;

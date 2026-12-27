@@ -121,8 +121,6 @@ const connectionsAfter = (request: SystemUiRequest) => {
 			return sharedConnections({ provider: request.integration });
 		case 'integration.manage':
 			return sharedConnections({ instance: request.record });
-		case 'channel.create':
-			return sharedConnections({ envoy: request.record });
 		default:
 			return undefined;
 	}

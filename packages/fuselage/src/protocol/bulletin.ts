@@ -68,8 +68,8 @@ export type Status = typeof Status.Type;
 export const Outcome = Schema.Literals(['merge', 'done', 'question', 'platform', 'no_fault']);
 export type Outcome = typeof Outcome.Type;
 
-/** Where a thread's card opens on the workspace's Improvements page. */
-export const cardPath = (id: string): string => `/improvements/${encodeURIComponent(id)}`;
+/** Where a thread's card opens on the workspace's Bulletin page. */
+export const cardPath = (id: string): string => `/workspace/bulletin/${encodeURIComponent(id)}`;
 export const ReportQuestion = Schema.Struct({
 	prompt: Schema.String.check(Schema.isMinLength(1)),
 	kind: Schema.Literals(['single', 'multiple', 'text']),

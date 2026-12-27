@@ -30,13 +30,13 @@ export function manifestItems(
 	authority: Authority,
 	studio: boolean
 ): ManifestItem[] {
-	const source = (path: string) => `/studio?file=${encodeURIComponent(path)}`;
+	const source = (path: string) => `/workspace/foundry/sandbox?file=${encodeURIComponent(path)}`;
 	const automations = automation_inputs(m, authority);
 	const items: ManifestItem[] = Object.entries(automations).map(([name, spec]) => ({
 		kind: 'automation',
 		name,
 		description: spec.description ?? '',
-		href: `/command-center/automations?automation=${encodeURIComponent(name)}`
+		href: `/workspace/command-center/queue/automations/${encodeURIComponent(name)}`
 	}));
 	items.push(
 		...kiosk_nav(m, authority).map((kiosk) => ({

@@ -21,7 +21,7 @@ import {
 import { conformance, HOST_API_VERSION, SUPPORTED_HOST_API_VERSIONS } from '@norbital-ai/host-api';
 import {
 	artifact_port,
-	host_api_v6,
+	host_api_v7,
 	keys_port,
 	PgliteDb,
 	Pristine,
@@ -154,7 +154,7 @@ describe('a release served through its runtime', () => {
 			const mod: unknown = yield* Effect.promise(
 				() => import(pathToFileURL(path.join(FUSELAGE, 'build', 'host-api.js')).href)
 			);
-			const api = host_api_v6(
+			const api = host_api_v7(
 				typeof mod === 'object' && mod !== null && 'HOST_API' in mod ? mod.HOST_API : mod
 			);
 			const scope = yield* Scope.Scope;

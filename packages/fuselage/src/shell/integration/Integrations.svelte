@@ -1,6 +1,8 @@
-<!-- One tab of Settings → Connections: the workspace's connections of one kind (channels, integrations or MCP servers;
-a member's own accounts are theirs, at `/connections`), each a row that opens in place (`ConnectionDetails`), or the
-envoys and their channels. -->
+<!--
+	One tab of Workspace Connections (`/workspace/connection/{integrations,channels,mcp,envoys}`):
+	uniform Table → Representation Sheet pattern for integrations, channels, and MCP servers
+	(or delegates to `Envoys.svelte` when `show === 'envoys'`).
+-->
 <script lang="ts">
 	import { fork, observe_once } from '@norbital-ai/ui/effect';
 	import { Effect, Predicate } from 'effect';
@@ -8,17 +10,22 @@ envoys and their channels. -->
 	import type { InstanceState } from '@norbital-ai/host-api';
 	import { create_radio_group, watch } from '@norbital-ai/ui/behaviors';
 	import {
+		Badge,
 		Button,
+		confirm_action,
 		EmptyState,
 		Field,
 		Form,
 		Icon,
 		Sheet,
 		Spinner,
+		Table,
+		toast,
 		type UiContext
 	} from '@norbital-ai/ui';
 	import { Grid, Inline, Stack } from '@norbital-ai/ui/layout';
-	import IntegrationCard from '../../page/IntegrationCard.svelte';
+	import IntegrationSetup from '../../page/IntegrationSetup.svelte';
+	import type { ConnectionState } from '../../decl/runtime/connection.ts';
 	import type { ActivitySource } from './ConnectionActivity.svelte';
 	import ConfigurationFields from './ConfigurationFields.svelte';
 	import ConnectionDetails from './ConnectionDetails.svelte';
@@ -27,14 +34,20 @@ envoys and their channels. -->
 		connectionKind,
 		connectionLabel,
 		driverIcon,
+		driverLabel,
 		instanceMade,
 		workspaceChoice,
 		workspaceConnection,
-		type ConnectionDetailsProps,
 		type ConnectionKind,
 		type IntegrationUi
 	} from './setup.ts';
 	import type { Json } from '../../decl/values.ts';
+	import type {
+		ChannelPanel,
+		EnvoyPanel,
+		IntegrationPanel,
+		McpPanel
+	} from '../nav.ts';
 	import type { Settings } from '../settings/data.ts';
 	import { page_context, type ShellFuselage } from '../runtime.ts';
 	import type { ShellApi } from '../api-types.ts';
@@ -51,6 +64,9 @@ envoys and their channels. -->
 		integration_uis,
 		reload,
 		show,
+		item = undefined,
+		base_path = undefined,
+		on_navigate = undefined,
 		configuration = null
 	}: {
 		ctx: UiContext;
@@ -65,6 +81,12 @@ envoys and their channels. -->
 		reload: () => Effect.Effect<void>;
 		/** The kind of connection this tab lists, or the envoys. */
 		show: ConnectionKind | 'envoys';
+		/** Deep-linked item & panel from the canonical URL. */
+		item?:
+			| { readonly id: string; readonly panel?: IntegrationPanel | ChannelPanel | McpPanel | EnvoyPanel }
+			| undefined;
+		base_path?: string | undefined;
+		on_navigate?: ((href: string, replace?: boolean) => void) | undefined;
 		configuration?: SystemUiIntent | null;
 	} = $props();
 
@@ -72,27 +94,25 @@ envoys and their channels. -->
 	type Definition = Settings['integrations'][number];
 	const definition = (name: Value | undefined): Definition | undefined =>
 		settings.integrations.find((d) => d.name === name);
-	const declaredIntegrations = $derived(
-		new Set(settings.integrations.filter((d) => d.declared).map((d) => d.name))
-	);
 	const boundEnvoysOf = (instanceId: string) =>
 		settings.envoy_channels
 			.filter((ec) => ec.integration === instanceId)
 			.map((ec) => settings.envoys.find((e) => e.id === ec.envoy))
 			.filter((e): e is NonNullable<typeof e> => e !== undefined);
-	/** This tab's workspace connections (`owner === null`, excluding envoy-only channels). */
+
+	/** Every workspace-owned connection (`owner === null`) matching this tab's kind. */
 	const workspaceInstances = $derived(
 		settings.instances.filter(
-			(i) =>
-				workspaceConnection(i, settings.envoy_channels, declaredIntegrations) &&
-				connectionKind(definition(i.integration)) === show
+			(i) => workspaceConnection(i) && connectionKind(definition(i.integration)) === show
 		)
 	);
 	/** What this tab can add, the workspace's own definitions first. */
 	const workspaceDefinitions = $derived(
 		settings.integrations
 			.filter((d) => workspaceChoice(d) && connectionKind(d) === show)
-			.toSorted((a, b) => Number(b.custom === true) - Number(a.custom === true) || a.name.localeCompare(b.name))
+			.toSorted(
+				(a, b) => Number(b.custom === true) - Number(a.custom === true) || a.name.localeCompare(b.name)
+			)
 	);
 	const memberChoices = $derived(
 		settings.members
@@ -105,11 +125,11 @@ envoys and their channels. -->
 			}))
 	);
 	const installedDefinitions = $derived(new Set(workspaceInstances.map((i) => i.integration)));
-	/** Each tab in the person's words: what it holds, and what adding to it is called. */
+
 	const TABS = {
 		channel: {
 			title: 'Channels',
-			hint: 'Where messages come in and go out. Envoys answer on them, and automations send through them.',
+			hint: 'Where messages come in and go out. Connect a channel here before binding it to an envoy.',
 			add: 'Add channel',
 			none: 'No channels yet',
 			none_hint: 'A channel is an account messages arrive on: a chat number or a mailbox.'
@@ -117,65 +137,115 @@ envoys and their channels. -->
 		integration: {
 			title: 'Integrations',
 			hint: 'The other systems this workspace’s own source declares. It reads from them and writes to them.',
-			add: 'Add account',
+			add: 'Add integration',
 			none: 'No integrations yet',
 			none_hint: 'An integration is declared in this workspace’s source, then connected here.'
 		},
 		mcp: {
 			title: 'MCP servers',
-			hint: 'Tool servers Norbius can use, added by their address.',
+			hint: 'Shared tool servers Norbius can use for permitted workspace policies.',
 			add: 'Add MCP server',
 			none: 'No MCP servers yet',
 			none_hint: 'Add a server by its address. Norbius is offered its tools once you have looked at them.'
 		}
 	} as const;
 	const tab = $derived(show === 'envoys' ? null : TABS[show]);
-	/**
-	 * A declared channel or integration that has no account yet stands in the list, to be set up. MCP servers are added
-	 * by address alone, so theirs is the one Add button.
-	 */
+
 	const unset = $derived(
 		show === 'mcp' ? [] : workspaceDefinitions.filter((d) => !installedDefinitions.has(d.name))
 	);
-	/** Adding opens the one definition there is, or the choice between several. */
-	const add = () => {
-		const [only, ...more] = workspaceDefinitions;
-		pickedNewDef = undefined;
-		filled = {};
-		view =
-			only !== undefined && more.length === 0
-				? { kind: 'create_configure', definition: only.name, request: { status: 'idle' } }
-				: { kind: 'create_pick' };
-	};
-	/** An MCP server is told from the next by where it is: its address, in place of the same sentence under each. */
+	const configProp = (configuration: Json, key: string): Json | undefined =>
+		Predicate.isObject(configuration) ? configuration[key] : undefined;
 	const addressOf = (configuration: Json): string => {
-		const url = Predicate.isObject(configuration) ? configuration['url'] : undefined;
+		const url = configProp(configuration, 'url');
 		return typeof url === 'string' ? url : '';
 	};
-	const defTitle = (def: Definition) => (def.title ? t(def.title) : connectionLabel(def.name, def, t));
+	const pluginOf = (configuration: Json): string => {
+		const plugin = configProp(configuration, 'plugin');
+		return typeof plugin === 'string' ? plugin : '';
+	};
+	const policiesOf = (configuration: Json): readonly string[] => {
+		const list = configProp(configuration, 'policies');
+		return Array.isArray(list) ? list.filter((p): p is string => typeof p === 'string') : [];
+	};
+	const defTitle = (def: Definition) =>
+		def.title ? t(def.title) : connectionLabel(def.name, def, t);
 	const hasRequiredConfig = (def: Definition) =>
-		Object.values(def.configuration).some((field) => field.optional !== true && field.default === undefined);
+		Object.values(def.configuration).some(
+			(field) => field.optional !== true && field.default === undefined
+		);
 
-	// ── the list with at most one connection open in it, or the new-connection sheet's steps ──
+	// ── Navigation / Sheet state ──
 	type CreateStatus =
 		| { readonly status: 'idle' }
 		| { readonly status: 'submitting' }
 		| { readonly status: 'failed'; readonly message: string };
-	type IntegrationView =
-		| { readonly kind: 'list' }
-		| { readonly kind: 'create_pick' }
-		| { readonly kind: 'create_configure'; readonly definition: string; readonly request: CreateStatus }
-		| { readonly kind: 'open'; readonly instanceId: string };
-	let view = $state<IntegrationView>({ kind: 'list' });
-	const open = $derived(view.kind === 'open' ? view.instanceId : null);
-	const creating = $derived(view.kind === 'create_pick' || view.kind === 'create_configure');
+	type CreateView =
+		| null
+		| { readonly kind: 'pick' }
+		| { readonly kind: 'configure'; readonly definition: string; readonly request: CreateStatus };
+	let createView = $state<CreateView>(null);
+	let localOpenId = $state<string | null>(null);
+	const openId = $derived(
+		on_navigate !== undefined && base_path !== undefined ? (item?.id ?? null) : localOpenId
+	);
+	const toConnectionPanel = (
+		panel: IntegrationPanel | ChannelPanel | McpPanel | EnvoyPanel | undefined
+	): IntegrationPanel | ChannelPanel | McpPanel | undefined => {
+		if (panel === undefined) return undefined;
+		switch (panel.kind) {
+			case 'activity':
+			case 'settings':
+			case 'account':
+				return { kind: panel.kind };
+			case 'view':
+				return { kind: 'view', name: panel.name };
+			case 'messages':
+				return { kind: 'messages' };
+			case 'tools':
+				return panel.tool === undefined ? { kind: 'tools' } : { kind: 'tools', tool: panel.tool };
+			default:
+				return undefined;
+		}
+	};
+	const toEnvoyPanel = (
+		panel: IntegrationPanel | ChannelPanel | McpPanel | EnvoyPanel | undefined
+	): EnvoyPanel | undefined => {
+		if (panel === undefined) return undefined;
+		switch (panel.kind) {
+			case 'overview':
+			case 'channels':
+			case 'activity':
+				return { kind: panel.kind };
+			case 'sessions':
+				return panel.session === undefined
+					? { kind: 'sessions' }
+					: { kind: 'sessions', session: panel.session };
+			default:
+				return undefined;
+		}
+	};
+	const openPanel = $derived(toConnectionPanel(item?.panel));
+	const goInstance = (id: string | null, panelSegment?: string) => {
+		if (on_navigate !== undefined && base_path !== undefined) {
+			on_navigate(
+				id === null
+					? base_path
+					: panelSegment === undefined
+						? `${base_path}/${encodeURIComponent(id)}`
+						: `${base_path}/${encodeURIComponent(id)}/${panelSegment}`
+			);
+		} else {
+			localOpenId = id;
+		}
+	};
+
 	let pickedNewDef = $state<string | undefined>(undefined);
-	/** What Norbius's request already holds of the connection being added: its form opens on it. */
 	type Filled = { readonly name?: string; readonly configuration?: { readonly [key: string]: Json } };
 	let filled = $state.raw<Filled>({});
 	const chosenNewDef = $derived(pickedNewDef ?? workspaceDefinitions[0]?.name);
 	const newDefRadio = create_radio_group({
-		items: () => workspaceDefinitions.map((item) => item.name),
+		items: () => workspaceDefinitions.map((d) => d.name),
 		value: () => chosenNewDef,
 		orientation: 'both',
 		on_change: (next) => {
@@ -183,132 +253,155 @@ envoys and their channels. -->
 		}
 	});
 	const new_definition = $derived.by(() => {
-		if (view.kind !== 'create_configure') return undefined;
-		const definition = view.definition;
-		return workspaceDefinitions.find((item) => item.name === definition);
+		if (createView?.kind !== 'configure') return undefined;
+		const defName = createView.definition;
+		return workspaceDefinitions.find((d) => d.name === defName);
 	});
 	const create_busy = $derived(
-		view.kind === 'create_configure' && view.request.status === 'submitting'
+		createView?.kind === 'configure' && createView.request.status === 'submitting'
 	);
 	const create_error = $derived(
-		view.kind === 'create_configure' && view.request.status === 'failed'
-			? view.request.message
+		createView?.kind === 'configure' && createView.request.status === 'failed'
+			? createView.request.message
 			: null
 	);
 
-	/** A definition's own create step makes the row as the generic form does, then opens its management view. */
-	const create_connection = (integration: string) => (input: { name: string; configuration?: Json }) =>
-		Effect.suspend(() => {
-			view = {
-				kind: 'create_configure',
-				definition: integration,
-				request: { status: 'submitting' }
-			};
-			return fuselage
-				.native_act({
-					'sys_integration.create': [
-						{
-							integration,
-							name: input.name,
-							...(input.configuration === undefined ? {} : { configuration: input.configuration })
-						}
-					]
-				})
-				.pipe(
-					Effect.flatMap((outcome) => instanceMade(outcome, t('This connection could not be made.'))),
-					Effect.tap((id) =>
-						Effect.sync(() => {
-							view = { kind: 'open', instanceId: id };
-						})
-					),
-					Effect.andThen(reload()),
-					Effect.catch((cause) =>
-						Effect.sync(() => {
-							view = {
-								kind: 'create_configure',
-								definition: integration,
-								request: { status: 'failed', message: cause.message }
-							};
-						})
-					),
-					Effect.ensuring(
-						Effect.sync(() => {
-							if (view.kind === 'create_configure' && view.request.status === 'submitting') {
-								view = { ...view, request: { status: 'idle' } };
+	const add = () => {
+		const [only, ...more] = workspaceDefinitions;
+		pickedNewDef = undefined;
+		filled = {};
+		createView =
+			only !== undefined && more.length === 0
+				? { kind: 'configure', definition: only.name, request: { status: 'idle' } }
+				: { kind: 'pick' };
+	};
+
+	const create_connection =
+		(integration: string) => (input: { name: string; configuration?: Json }) =>
+			Effect.suspend(() => {
+				createView = { kind: 'configure', definition: integration, request: { status: 'submitting' } };
+				return fuselage
+					.native_act({
+						'sys_integration.create': [
+							{
+								integration,
+								name: input.name,
+								...(input.configuration === undefined ? {} : { configuration: input.configuration })
 							}
-						})
-					)
-				);
-		});
-
-	/** One-click install when no required config or custom create step exists; otherwise opens the create sheet preselected. */
-	const installDefinition = (def: Definition) =>
-		Effect.gen(function* () {
-			if (hasRequiredConfig(def)) {
-				view = { kind: 'create_configure', definition: def.name, request: { status: 'idle' } };
-				return null;
-			}
-			const load = integration_uis?.[def.name]?.setup;
-			if (load !== undefined) {
-				const own = yield* Effect.tryPromise({
-					try: () => load(),
-					catch: (cause) => ({
-						message: `${t('This integration’s setup could not be loaded:')} ${cause instanceof Error ? cause.message : String(cause)}`
+						]
 					})
-				});
-				if (own.create !== undefined) {
-					view = { kind: 'create_configure', definition: def.name, request: { status: 'idle' } };
-					return null;
-				}
-			}
-			const outcome = yield* fuselage.native_act({
-				'sys_integration.create': [
-					{
-						integration: def.name,
-						name: defTitle(def)
-					}
-				]
+					.pipe(
+						Effect.flatMap((outcome) => instanceMade(outcome, t('This connection could not be made.'))),
+						Effect.tap((id) =>
+							Effect.sync(() => {
+								createView = null;
+								goInstance(id, 'account');
+							})
+						),
+						Effect.andThen(reload()),
+						Effect.catch((cause) =>
+							Effect.sync(() => {
+								createView = {
+									kind: 'configure',
+									definition: integration,
+									request: { status: 'failed', message: cause.message }
+								};
+							})
+						)
+					);
 			});
-			const createdId = yield* instanceMade(outcome, t('This connection could not be made.'));
-			yield* reload();
-			return createdId;
-		});
 
-	const resumeInstance = (i: Instance) =>
-		fuselage
-			.native_act({
-				'sys_integration.update': [{ target: { id: i.id, revision: i.revision }, set: { active: true } }]
-			})
-			.pipe(
-				Effect.flatMap((outcome) =>
-					outcome.kind === 'committed'
-						? reload()
-						: Effect.fail({ message: t('This connection could not be made.') })
+	const installDefinition = (def: Definition) => {
+		if (hasRequiredConfig(def)) {
+			createView = { kind: 'configure', definition: def.name, request: { status: 'idle' } };
+			return;
+		}
+		fork(
+			Effect.gen(function* () {
+				const load = integration_uis?.[def.name]?.setup;
+				if (load !== undefined) {
+					const own = yield* Effect.tryPromise({
+						try: () => load(),
+						catch: (cause) => ({
+							message: `${t('This integration’s setup could not be loaded:')} ${cause instanceof Error ? cause.message : String(cause)}`
+						})
+					});
+					if (own.create !== undefined) {
+						createView = { kind: 'configure', definition: def.name, request: { status: 'idle' } };
+						return;
+					}
+				}
+				const outcome = yield* fuselage.native_act({
+					'sys_integration.create': [{ integration: def.name, name: defTitle(def) }]
+				});
+				const createdId = yield* instanceMade(outcome, t('This connection could not be made.'));
+				yield* reload();
+				goInstance(createdId, 'account');
+			}),
+			(cause) => toast.error(cause.message)
+		);
+	};
+
+	const deleteInstance = (i: Instance) => {
+		fork(
+			confirm_action({
+				title: t('Delete {name}?').replace('{name}', i.name),
+				body: t('Its credentials, sync progress, conversations and messages are deleted with it.'),
+				confirm_label: t('Delete'),
+				cancel_label: t('Cancel'),
+				destructive: true
+			}).pipe(
+				Effect.flatMap((confirmed) =>
+					confirmed
+						? fuselage
+								.native_act({
+									'sys_integration.delete': [{ target: { id: i.id, revision: i.revision } }]
+								})
+								.pipe(
+									Effect.flatMap((outcome) =>
+										outcome.kind === 'committed'
+											? Effect.sync(() => {
+													if (openId === i.id) goInstance(null);
+												}).pipe(Effect.andThen(reload()))
+											: Effect.fail({ message: t('The request failed.') })
+									)
+								)
+						: Effect.void
 				)
-			);
+			),
+			(cause) => toast.error(cause.message)
+		);
+	};
 
-	const deleteInstanceDirect = (i: Instance) =>
-		fuselage.native_act({ 'sys_integration.delete': [{ target: { id: i.id, revision: i.revision } }] }).pipe(
-			Effect.flatMap((outcome) =>
-				outcome.kind === 'committed'
-					? Effect.sync(() => {
-							if (open === i.id) view = { kind: 'list' };
-						}).pipe(Effect.andThen(reload()))
-					: Effect.fail({ message: t('The request failed.') })
+	const disconnectInstance = (i: Instance, unpair: () => Effect.Effect<void>) => {
+		fork(
+			confirm_action({
+				title: t('Disconnect {name}?').replace('{name}', i.name),
+				body: t('This logs the account out and deletes its stored credentials.'),
+				confirm_label: t('Disconnect'),
+				cancel_label: t('Cancel'),
+				destructive: true
+			}).pipe(
+				Effect.flatMap((confirmed) => (confirmed ? unpair().pipe(Effect.andThen(reload())) : Effect.void))
 			)
 		);
+	};
 
 	let configured = $state<string | null>(null);
-	watch([() => configuration, () => settings], ([intent, current]) => {
+	watch([() => configuration, () => settings], ([intent, currentSettings]) => {
 		if (intent?.request.capability === 'integration.create' && show !== 'envoys' && configured !== intent.key) {
 			configured = intent.key;
 			const selected = intent.request.integration;
 			const { name, configuration: given } = intent.request;
-			filled = { ...(name === undefined ? {} : { name }), ...(given === undefined ? {} : { configuration: given }) };
-			pickedNewDef = workspaceDefinitions.find((item) => item.name === selected)?.name;
-			view = pickedNewDef === undefined
-				? { kind: 'create_pick' }
-				: { kind: 'create_configure', definition: pickedNewDef, request: { status: 'idle' } };
+			filled = {
+				...(name === undefined ? {} : { name }),
+				...(given === undefined ? {} : { configuration: given })
+			};
+			pickedNewDef = workspaceDefinitions.find((d) => d.name === selected)?.name;
+			createView =
+				pickedNewDef === undefined
+					? { kind: 'pick' }
+					: { kind: 'configure', definition: pickedNewDef, request: { status: 'idle' } };
 			return;
 		}
 		if (
@@ -318,22 +411,25 @@ envoys and their channels. -->
 		)
 			return;
 		const record = intent.request.record;
-		const declared = new Set(current.integrations.filter((d) => d.declared).map((d) => d.name));
 		if (
-			current.instances.some(
+			currentSettings.instances.some(
 				(instance) =>
 					instance.id === record &&
-					workspaceConnection(instance, current.envoy_channels, declared) === (show !== 'envoys')
+					workspaceConnection(instance) &&
+					connectionKind(definition(instance.integration)) === show
 			)
 		) {
 			configured = intent.key;
-			view = { kind: 'open', instanceId: record };
+			goInstance(record);
 		}
 	});
-	const current = $derived(settings.instances.find((i) => i.id === open));
+
+	const openedInstance = $derived(
+		openId === null ? undefined : workspaceInstances.find((i) => i.id === openId)
+	);
 	const offers = observe_once(() => api.integration_offers());
 	const offerOf = (integration: string) =>
-		offers.current?.find((item) => item.integration === integration);
+		offers.current?.find((o) => o.integration === integration);
 	const page = $derived(page_context(fuselage, ctx.ui));
 	const activity = (def: Definition | undefined): ActivitySource => ({
 		log: api.logs.list,
@@ -350,122 +446,213 @@ envoys and their channels. -->
 				: undefined
 	});
 	const changed = (state: InstanceState | undefined, previous: InstanceState | undefined) => {
-		if (previous !== undefined && state !== previous && (state === 'connected' || state === 'unpaired' || state === 'error'))
+		if (
+			previous !== undefined &&
+			state !== previous &&
+			(state === 'connected' || state === 'unpaired' || state === 'error')
+		)
 			fork(reload());
 	};
+
+	const stateInfo = (state: ConnectionState, active: boolean) => {
+		if (!active || state === 'paused')
+			return { label: t('Paused'), cls: 'border-border bg-muted/40 text-muted-foreground' };
+		if (state === 'connected')
+			return {
+				label: t('Connected'),
+				cls: 'border-tone-success-border bg-tone-success-bg text-tone-success-fg'
+			};
+		if (state === 'error')
+			return {
+				label: t('Needs attention'),
+				cls: 'border-tone-danger-border bg-tone-danger-bg text-tone-danger-fg'
+			};
+		return {
+			label: t('Not paired'),
+			cls: 'border-tone-warning-border bg-tone-warning-bg text-tone-warning-fg'
+		};
+	};
+
+	const tableRows = $derived(
+		workspaceInstances.map((inst) => {
+			const def = definition(inst.integration);
+			const drv = def?.driver ?? inst.integration;
+			const envoys = boundEnvoysOf(inst.id).map((e) => e.name);
+			return {
+				id: inst.id,
+				name: inst.name,
+				provider: driverLabel(drv, t),
+				state: inst.state,
+				active: inst.active,
+				account: inst.status?.state === 'connected' ? (inst.status.account ?? '—') : '—',
+				address: addressOf(inst.configuration),
+				envoys: envoys.join(', ') || '—',
+				policies: policiesOf(inst.configuration).join(', ') || t('Admins only'),
+				plugin: pluginOf(inst.configuration) || '—'
+			};
+		})
+	);
+	type ConnectionRow = (typeof tableRows)[number];
 </script>
 
-{#snippet connection(instance: Instance)}
-	{@const def = definition(instance.integration)}
-	{@const providers = offerOf(instance.integration)?.providers ?? []}
-	{@const envoys = boundEnvoysOf(instance.id).map(({ name }) => name)}
-	{#snippet shared()}
-		<p class="truncate text-meta">{t('Shared with {names}').replace('{names}', envoys.join(', '))}</p>
-	{/snippet}
-	{#snippet details(given: ConnectionDetailsProps)}
-		<ConnectionDetails
-			{...given}
-			{ctx}
-			{page}
-			connection={instance}
-			driver={def?.driver ?? instance.integration}
-			configuration={def?.configuration}
-			conversation={def?.conversation === true}
-			{providers}
-			client={api.integration(instance.id)}
-			activity={activity(def)}
-			ui={integration_uis?.[instance.integration]}
-			can_edit
-			shared_with={envoys}
-			teams={settings.teams}
-			members={memberChoices}
-			policies={settings.policies}
-			on_saved={() => fork(reload())}
-			translate={(key) => fuselage.t(key)}
-			{t}
-			{locale}
-		/>
-	{/snippet}
-	<IntegrationCard
-		driver={def?.driver ?? instance.integration}
-		name={instance.name}
-		description={show === 'mcp'
-			? addressOf(instance.configuration)
-			: def?.description
-				? t(def.description)
-				: ''}
-		{providers}
-		providers_ready={!offers.loading}
-		instance={{ id: instance.id, status: instance.status, active: instance.active }}
-		client={(id) => api.integration(id)}
-		ui={integration_uis?.[instance.integration]}
-		meta={envoys.length > 0 ? shared : undefined}
-		delivery={def?.conversation === true ? instance.delivery : undefined}
-		sync_health={def?.syncs === true ? () => api.instance_sync_health(instance.id) : undefined}
-		on_resume={() => resumeInstance(instance)}
-		on_delete={() => deleteInstanceDirect(instance)}
-		on_state_change={changed}
-		{details}
-		bind:open={
-			() => open === instance.id,
-			(next) => (view = next ? { kind: 'open', instanceId: instance.id } : { kind: 'list' })
-		}
-		{t}
-		{locale}
-	/>
+{#snippet statusCell({ row }: { row: ConnectionRow; value: unknown })}
+	{@const badge = stateInfo(row.state, row.active)}
+	<span class="inline-flex items-center rounded-full border px-2 py-0.5 text-tiny font-medium {badge.cls}">
+		{badge.label}
+	</span>
+{/snippet}
+{#snippet monoCell({ value }: { row: object; value: unknown })}
+	<code class="font-mono text-xs">{String(value ?? '')}</code>
 {/snippet}
 
 {#if tab !== null}
-	<Stack gap="md" data-workspace-connections={show}>
-		<Stack gap="xs">
-			<div class="flex min-h-8 min-w-0 items-center justify-between gap-3">
-				<h3 class="min-w-0 truncate text-sm font-medium text-foreground">{t(tab.title)}</h3>
-				{#if workspaceDefinitions.length > 0 && unset.length < workspaceDefinitions.length}
-					<Button variant="outline" class="shrink-0" onclick={add} data-connection-add>
-						<Icon name="lucide:plus" class="size-4" />{t(tab.add)}
-					</Button>
-				{/if}
-			</div>
-			<p class="text-meta">{t(tab.hint)}</p>
-		</Stack>
-
+	<Stack gap="md" class="min-h-0 flex-1" data-workspace-connections={show}>
 		{#if offers.error !== undefined}
 			<p role="alert" class="text-sm text-destructive">{t(offers.error.message)}</p>
 		{/if}
 
-		{#each workspaceInstances as instance (instance.id)}
-			{@render connection(instance)}
-		{/each}
-		{#each unset as def (def.name)}
-			<IntegrationCard
-				driver={def.driver}
-				name={defTitle(def)}
-				description={def.description ? t(def.description) : ''}
-				providers={offerOf(def.name)?.providers ?? []}
-				providers_ready={!offers.loading}
-				instance={null}
-				client={(id) => api.integration(id)}
-				create={() => installDefinition(def)}
-				ui={integration_uis?.[def.name]}
-				{t}
-				{locale}
-			/>
-		{/each}
-		{#if workspaceInstances.length === 0 && unset.length === 0}
-			<EmptyState variant="inset" icon="link" title={t(tab.none)} hint={t(tab.none_hint)} />
+		<Table
+			{ctx}
+			of={tableRows}
+			key={`workspace-connections-${show}`}
+			on_open={(row) => goInstance(row.id)}
+			toolbar={{
+				title: t(tab.title),
+				description: t(tab.hint),
+				...(workspaceDefinitions.length > 0 ? { new: add } : {})
+			}}
+			columns={show === 'mcp'
+				? [
+						{ field: 'name', label: t('Name') },
+						{ field: 'address', label: t('Server address'), cell: monoCell },
+						{ field: 'state', label: t('Status'), cell: statusCell },
+						{ field: 'policies', label: t('Allowed policies') },
+						{ field: 'plugin', label: t('Plugin') },
+						{ field: 'active', label: t('Active') }
+					]
+				: show === 'channel'
+					? [
+							{ field: 'name', label: t('Name') },
+							{ field: 'provider', label: t('Channel') },
+							{ field: 'state', label: t('Status'), cell: statusCell },
+							{ field: 'account', label: t('Account') },
+							{ field: 'envoys', label: t('Envoys') },
+							{ field: 'active', label: t('Active') }
+						]
+					: [
+							{ field: 'name', label: t('Name') },
+							{ field: 'provider', label: t('Integration') },
+							{ field: 'state', label: t('Status'), cell: statusCell },
+							{ field: 'account', label: t('Account') },
+							{ field: 'active', label: t('Active') }
+						]}
+		>
+			{#snippet empty()}
+				<EmptyState variant="inset" icon="link" title={t(tab.none)} hint={t(tab.none_hint)}>
+					{#if workspaceDefinitions.length > 0}
+						<Button variant="outline" onclick={add} data-connection-add>
+							<Icon name="lucide:plus" class="size-4" />{t(tab.add)}
+						</Button>
+					{/if}
+				</EmptyState>
+			{/snippet}
+		</Table>
+
+		{#if unset.length > 0}
+			<Stack gap="xs">
+				<p class="text-overline">{t('Available to connect')}</p>
+				<Grid minimum="compact" gap="sm">
+					{#each unset as def (def.name)}
+						<div class="flex items-center justify-between gap-3 rounded-control border border-border bg-card px-3 py-2.5">
+							<Inline gap="sm" align="center" class="min-w-0">
+								<span class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
+									<Icon name={offerOf(def.name)?.providers[0]?.icon ?? driverIcon(def.driver)} class="size-4" />
+								</span>
+								<div class="min-w-0">
+									<p class="truncate text-sm font-medium text-foreground">{defTitle(def)}</p>
+									{#if def.description !== ''}
+										<p class="line-clamp-1 text-meta">{t(def.description)}</p>
+									{/if}
+								</div>
+							</Inline>
+							<Button variant="outline" onclick={() => installDefinition(def)}>
+								{t('Set up')}
+							</Button>
+						</div>
+					{/each}
+				</Grid>
+			</Stack>
 		{/if}
 	</Stack>
 
+	<!-- Representation Sheet for the open connection -->
+	<Sheet
+		open={openedInstance !== undefined}
+		on_open_change={(next) => {
+			if (!next && openedInstance !== undefined) goInstance(null);
+		}}
+		title={openedInstance?.name ?? t('Connection')}
+		memory={`connection-${show}`}
+	>
+		{#if openedInstance !== undefined}
+			{@const inst = openedInstance}
+			{@const def = definition(inst.integration)}
+			{@const providers = offerOf(inst.integration)?.providers ?? []}
+			{@const envoys = boundEnvoysOf(inst.id).map((e) => e.name)}
+			<IntegrationSetup
+				client={api.integration(inst.id)}
+				on_state_change={changed}
+				{t}
+				{locale}
+			>
+				{#snippet children(source)}
+					<ConnectionDetails
+						{source}
+						{...(source.status?.state === 'connected'
+							? { disconnect: () => disconnectInstance(inst, source.unpair) }
+							: {})}
+						uninstall={() => deleteInstance(inst)}
+						{ctx}
+						{page}
+						connection={inst}
+						driver={def?.driver ?? inst.integration}
+						scope="workspace"
+						configuration={def?.configuration}
+						configuration_value={inst.configuration}
+						revision={inst.revision}
+						conversation={def?.conversation === true}
+						{providers}
+						client={api.integration(inst.id)}
+						activity={activity(def)}
+						ui={integration_uis?.[inst.integration]}
+						can_edit
+						shared_with={envoys}
+						teams={settings.teams}
+						members={memberChoices}
+						policies={settings.policies}
+						panel={openPanel}
+						on_panel={(segment) => goInstance(inst.id, segment)}
+						on_saved={() => fork(reload())}
+						translate={(key) => fuselage.t(key)}
+						{t}
+						{locale}
+					/>
+				{/snippet}
+			</IntegrationSetup>
+		{/if}
+	</Sheet>
+
+	<!-- New Connection Sheet -->
 	{#snippet newConnectionFooter()}
 		{#if new_definition === undefined && workspaceDefinitions.length > 0}
 			<div class="ml-auto flex items-center gap-2">
-				<Button variant="ghost" onclick={() => (view = { kind: 'list' })}>{t('Cancel')}</Button>
+				<Button variant="ghost" onclick={() => (createView = null)}>{t('Cancel')}</Button>
 				<Button
 					disabled={chosenNewDef === undefined}
 					onclick={() => {
 						if (chosenNewDef !== undefined) {
-							view = {
-								kind: 'create_configure',
+							createView = {
+								kind: 'configure',
 								definition: chosenNewDef,
 								request: { status: 'idle' }
 							};
@@ -478,11 +665,11 @@ envoys and their channels. -->
 		{/if}
 	{/snippet}
 	<Sheet
-		open={creating}
+		open={createView !== null}
 		on_open_change={(next) => {
-			if (!next && creating) {
+			if (!next && createView !== null) {
 				pickedNewDef = undefined;
-				view = { kind: 'list' };
+				createView = null;
 			}
 		}}
 		title={t(tab.add)}
@@ -494,113 +681,119 @@ envoys and their channels. -->
 	>
 		<div class="flex min-h-0 flex-1 flex-col gap-4" data-connection-create>
 			{#if new_definition === undefined}
-					<p class="text-meta">
-						{t('Choose an integration, name the account, then pair its provider.')}
-					</p>
-					<Grid
-						minimum="compact"
-						gap="sm"
-						{...newDefRadio.root_attrs()}
-						aria-label={t('Choose integration')}
-					>
-						{#each workspaceDefinitions as item (item.name)}
-							{@const active = newDefRadio.value === item.name}
-							<button
-								{...newDefRadio.item_attrs(item.name)}
-								{@attach newDefRadio.item(item.name)}
-								class="flex min-w-0 items-start gap-3 rounded-control border px-3 py-2.5 text-left transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring {active
-									? 'border-ring bg-surface-active ring-1 ring-inset ring-ring'
-									: 'border-border-control bg-surface-subtle hover:bg-surface-hover'}"
-								data-connection-choice={item.name}
-							>
-								<span class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
-									<Icon name={driverIcon(item.driver)} class="size-4" />
-								</span>
-								<span class="min-w-0 flex-1">
-									<span class="flex items-center justify-between gap-2">
-										<span class="truncate text-sm font-medium text-foreground">
-											{defTitle(item)}
-										</span>
-										{#if active}
-											<Icon name="lucide:check" class="size-4 shrink-0 text-foreground" />
-										{/if}
+				<p class="text-meta">
+					{t('Choose an integration, name the account, then pair its provider.')}
+				</p>
+				<Grid
+					minimum="compact"
+					gap="sm"
+					{...newDefRadio.root_attrs()}
+					aria-label={t('Choose integration')}
+				>
+					{#each workspaceDefinitions as defItem (defItem.name)}
+						{@const active = newDefRadio.value === defItem.name}
+						<button
+							{...newDefRadio.item_attrs(defItem.name)}
+							{@attach newDefRadio.item(defItem.name)}
+							class="flex min-w-0 items-start gap-3 rounded-control border px-3 py-2.5 text-left transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring {active
+								? 'border-ring bg-surface-active ring-1 ring-inset ring-ring'
+								: 'border-border-control bg-surface-subtle hover:bg-surface-hover'}"
+							data-connection-choice={defItem.name}
+						>
+							<span class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
+								<Icon name={driverIcon(defItem.driver)} class="size-4" />
+							</span>
+							<span class="min-w-0 flex-1">
+								<span class="flex items-center justify-between gap-2">
+									<span class="truncate text-sm font-medium text-foreground">
+										{defTitle(defItem)}
 									</span>
-									{#if item.description !== ''}
-										<span class="line-clamp-2 text-meta">{t(item.description)}</span>
+									{#if active}
+										<Icon name="lucide:check" class="size-4 shrink-0 text-foreground" />
 									{/if}
 								</span>
-							</button>
-						{/each}
-					</Grid>
-				{:else}
-					{@const creating_fields = new_definition.configuration}
-					{#if workspaceDefinitions.length > 1}
-						<Inline gap="sm" align="center" justify="between">
-							<Inline gap="sm" align="center" class="min-w-0">
-								<span class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
-									<Icon name={driverIcon(new_definition.driver)} class="size-4" />
-								</span>
-								<span class="truncate text-sm font-medium text-foreground">
-									{defTitle(new_definition)}
-								</span>
-							</Inline>
-							<Button
-								variant="ghost"
-								onclick={() => {
-									view = { kind: 'create_pick' };
-								}}>{t('Change')}</Button
-							>
+								{#if defItem.description !== ''}
+									<span class="line-clamp-2 text-meta">{t(defItem.description)}</span>
+								{/if}
+							</span>
+						</button>
+					{/each}
+				</Grid>
+			{:else}
+				{@const creating_fields = new_definition.configuration}
+				{#if workspaceDefinitions.length > 1}
+					<Inline gap="sm" align="center" justify="between">
+						<Inline gap="sm" align="center" class="min-w-0">
+							<span class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
+								<Icon name={driverIcon(new_definition.driver)} class="size-4" />
+							</span>
+							<span class="truncate text-sm font-medium text-foreground">
+								{defTitle(new_definition)}
+							</span>
 						</Inline>
-						{#if new_definition.description}
-							<p class="text-sm text-muted-foreground [overflow-wrap:anywhere]">{t(new_definition.description)}</p>
-						{/if}
+						<Button variant="ghost" onclick={() => (createView = { kind: 'pick' })}>
+							{t('Change')}
+						</Button>
+					</Inline>
+					{#if new_definition.description}
+						<p class="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+							{t(new_definition.description)}
+						</p>
 					{/if}
-					{#key new_definition.name}
-						{#await integration_uis?.[new_definition.name]?.setup?.()}
-							<div role="status" aria-busy="true" class="flex items-center gap-2 text-sm text-muted-foreground">
-								<Spinner class="size-4" /><span>{t('Loading…')}</span>
-							</div>
-						{:then companion}
-							{#if companion?.create !== undefined}
-								<companion.create
-									integration={new_definition.name}
-									create={create_connection(new_definition.name)}
-									busy={create_busy}
-									error={create_error}
-									{t}
-									{locale}
-								/>
-							{:else}
-								<Form
-									{ctx}
-									of="sys_integration"
-									mode="create"
-									values={{
-										integration: new_definition.name,
-										// a server is named for what it is; any other account takes its definition's name
-										...(filled.name !== undefined
-											? { name: filled.name }
-											: show === 'mcp'
-												? {}
-												: { name: defTitle(new_definition) }),
-										...(filled.configuration === undefined ? {} : { configuration: filled.configuration })
-									}}
-									submit={t(tab.add)}
-									on_outcome={(outcome) => {
-										if (outcome.kind !== 'committed') return;
-										const record = outcome.records.find((row) => row.model === 'sys_integration');
-										if (record === undefined) return;
-										view = { kind: 'open', instanceId: record.id };
-										fork(reload());
-									}}
-								>
-									<Field {ctx} name="name" label={t('Name')} />
-									{#if Object.keys(creating_fields).length > 0}
-										<Field {ctx} name="configuration" label="">
-											{#snippet editor(field)}
-												{#if new_definition.driver === 'mcp'}
-													<McpSettings client={null} policies={settings.policies} {field} {t} />
-												{:else}
+				{/if}
+				{#key new_definition.name}
+					{#await integration_uis?.[new_definition.name]?.setup?.()}
+						<div role="status" aria-busy="true" class="flex items-center gap-2 text-sm text-muted-foreground">
+							<Spinner class="size-4" /><span>{t('Loading…')}</span>
+						</div>
+					{:then companion}
+						{#if companion?.create !== undefined}
+							<companion.create
+								integration={new_definition.name}
+								create={create_connection(new_definition.name)}
+								busy={create_busy}
+								error={create_error}
+								{t}
+								{locale}
+							/>
+						{:else}
+							<Form
+								{ctx}
+								of="sys_integration"
+								mode="create"
+								values={{
+									integration: new_definition.name,
+									...(filled.name !== undefined
+										? { name: filled.name }
+										: show === 'mcp'
+											? {}
+											: { name: defTitle(new_definition) }),
+									...(filled.configuration === undefined ? {} : { configuration: filled.configuration })
+								}}
+								submit={t(tab.add)}
+								on_outcome={(outcome) => {
+									if (outcome.kind !== 'committed') return;
+									const record = outcome.records.find((row) => row.model === 'sys_integration');
+									if (record === undefined) return;
+									createView = null;
+									fork(reload());
+									goInstance(record.id, 'account');
+								}}
+							>
+								<Field {ctx} name="name" label={t('Name')} />
+								{#if Object.keys(creating_fields).length > 0}
+									<Field {ctx} name="configuration" label="">
+										{#snippet editor(field)}
+											{#if new_definition.driver === 'mcp'}
+												<McpSettings
+													client={null}
+													scope="workspace"
+													show_tools={false}
+													policies={settings.policies}
+													{field}
+													{t}
+												/>
+											{:else}
 												<ConfigurationFields
 													{ctx}
 													{page}
@@ -612,23 +805,24 @@ envoys and their channels. -->
 													{t}
 													translate={(key) => fuselage.t(key)}
 												/>
-												{/if}
-											{/snippet}
-										</Field>
-									{/if}
-								</Form>
-							{/if}
-						{:catch cause}
-							<p role="alert" class="text-sm text-destructive">
-								{t('This integration’s setup could not be loaded:')}
-								{cause instanceof Error ? cause.message : String(cause)}
-							</p>
-						{/await}
-					{/key}
-				{/if}
+											{/if}
+										{/snippet}
+									</Field>
+								{/if}
+							</Form>
+						{/if}
+					{:catch cause}
+						<p role="alert" class="text-sm text-destructive">
+							{t('This integration’s setup could not be loaded:')}
+							{cause instanceof Error ? cause.message : String(cause)}
+						</p>
+					{/await}
+				{/key}
+			{/if}
 		</div>
 	</Sheet>
 {:else}
+	{@const envoyPanel = toEnvoyPanel(item?.panel)}
 	<Envoys
 		{ctx}
 		{api}
@@ -636,19 +830,11 @@ envoys and their channels. -->
 		{settings}
 		{t}
 		{locale}
+		item={item !== undefined
+			? { id: item.id, ...(envoyPanel === undefined ? {} : { panel: envoyPanel }) }
+			: undefined}
+		{on_navigate}
 		{configuration}
-		on_manage={(instance) => (view = { kind: 'open', instanceId: instance })}
 		{reload}
 	/>
-	<!-- an envoy's channel is managed over the envoys, as the connection it is -->
-	<Sheet
-		open={current !== undefined}
-		on_open_change={(next) => {
-			if (!next) view = { kind: 'list' };
-		}}
-		title={current?.name ?? t('Connection')}
-		memory="settings-envoy-channel"
-	>
-		{#if current !== undefined}{@render connection(current)}{/if}
-	</Sheet>
 {/if}

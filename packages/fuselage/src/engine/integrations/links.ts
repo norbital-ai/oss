@@ -1609,8 +1609,24 @@ export const integration_links = (
 						const manifest = yield* Manifest;
 						const db = yield* TenantDb;
 						const guest = yield* Guest;
+						// Personal connections are strictly owner-isolated: never accessible to admins or other members.
+						const found = yield* db.one(
+							Schema.Struct({ owner: Schema.NullOr(Schema.String) }),
+							{
+								text: 'SELECT owner::text AS owner FROM sys_integration WHERE id = $1',
+								params: [instance]
+							}
+						);
+						if (Option.isNone(found)) return null;
+						if (found.value.owner !== null) {
+							return (
+								authority.actor.kind === 'member' &&
+								!authority.actor.external &&
+								authority.actor.id === found.value.owner
+							);
+						}
 						const bindings = bindingsAt(yield* Clock.currentTimeMillis, manifest.workspace.tz);
-						// the instance's update checks judge a host verb on it
+						// workspace instance update checks judge a host verb on it
 						return yield* mayUpdate(
 							{ manifest, db, guest },
 							'sys_integration',

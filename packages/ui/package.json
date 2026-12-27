@@ -67,6 +67,11 @@
 			"types": "./build/read/index.d.ts",
 			"default": "./build/read/index.js"
 		},
+		"./logs": {
+			"types": "./build/logs/index.d.ts",
+			"svelte": "./build/logs/index.js",
+			"default": "./build/logs/index.js"
+		},
 		"./base.css": "./build/base.css",
 		"./brand/access.css": "./build/brand/access.css",
 		"./assets/*": "./assets/*"

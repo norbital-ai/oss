@@ -49,10 +49,16 @@ export type LogsRead = {
 	readonly until?: string;
 	/** This severity or worse. */
 	readonly level?: 'info' | 'warn' | 'error';
+	/** Exact severities to include. */
+	readonly levels?: readonly ('info' | 'warn' | 'error')[];
 	/** Words of the line. */
 	readonly text?: string;
-	/** Who or what made the line. */
-	readonly by?: LogMaker;
+	/** Who or what made the line (one maker or several). */
+	readonly by?: LogMaker | readonly LogMaker[];
+	/** Exact event name(s) to include. */
+	readonly event?: string | readonly string[];
+	/** Exact event names to exclude. */
+	readonly exclude_events?: readonly string[];
 	/** The person behind it: who acted, whom the assistant served, who started the run, whose own account it is (a `sys_user` id). */
 	readonly person?: string;
 	readonly automation?: string;
@@ -62,6 +68,8 @@ export type LogsRead = {
 	readonly connection?: string;
 	readonly run?: string;
 	readonly conversation?: string;
+	/** Exact invocation id. */
+	readonly invocation?: string;
 	/** Lines in one answer, 1 to 200 (default 50). */
 	readonly limit?: number;
 	/** The `next` of the answer before; null asks for the first. */

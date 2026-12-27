@@ -64,13 +64,26 @@ export function grammarOps(r: Resolved): readonly Op[] {
 	];
 }
 
+/** Backend capability restrictions for `ViewPopover` / `FilterPanel` / `FilterNode`. */
+export type FilterCapabilities = {
+	/** Allow nested `OR` / `NOT` condition groups (default `true`). */
+	readonly groups?: boolean;
+	/** Operand kinds admitted in value positions: `'all'` (default) or `'literal'` only. */
+	readonly operands?: 'all' | 'literal';
+	/** Allow AI natural-language `filter.describe` box when the host supports it (default `true`). */
+	readonly describe?: boolean;
+	/** Restrict condition operators strictly to the supplied `offers` with no `kindOps` fallback (default `false`). */
+	readonly strict_operators?: boolean;
+};
+
 /** The operators a condition on `path` offers: the catalogue's; else (still loading, or a path the catalogue does not
- * walk) its kind's scalar operators. A described near or date span is never invented by the fallback. */
+ * walk) its kind's scalar operators unless `strict` is true. A described near or date span is never invented by the fallback. */
 export function operatorsFor(
 	offers: readonly Offer[],
 	prefix: readonly FilterStep[],
 	path: string,
-	r: Resolved
+	r: Resolved,
+	strict = false
 ): readonly { op: Op; label: string }[] {
 	const index = INDEX[path.split('.').at(-1) ?? ''];
 	const allowed: readonly Op[] = index !== undefined ? [index.op] : grammarOps(r);
@@ -79,6 +92,7 @@ export function operatorsFor(
 	);
 	if (offered.length > 0)
 		return offered.filter((o, i) => offered.findIndex((x) => x.op === o.op) === i);
+	if (strict) return [];
 	return (index === undefined ? kindOps(r) : [index.op]).map((op) => ({
 		op,
 		label: opWord(op, r)

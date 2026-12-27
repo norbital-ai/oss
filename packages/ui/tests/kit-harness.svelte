@@ -6,8 +6,8 @@
 	import { Tabs } from '../src/primitives/tabs/index.js';
 	import Drawer from '../src/primitives/sheet/drawer.svelte';
 	import Sheet from '../src/primitives/sheet/sheet.svelte';
-	import LogView from '../src/logs/LogView.svelte';
-	import type { LogLine } from '../src/logs/logs.js';
+	import LogViewer from '../src/logs/LogViewer.svelte';
+	import type { LogViewerEntry } from '../src/logs/logs.js';
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
 
 	let {
@@ -21,7 +21,7 @@
 		sheetOpen?: boolean;
 		drawerOpen?: boolean;
 		path?: string;
-		rows?: readonly LogLine[];
+		rows?: readonly LogViewerEntry[];
 	} = $props();
 </script>
 
@@ -45,6 +45,6 @@
 	</Drawer>
 {:else}
 	<div style="height: 200px">
-		<LogView ctx={{ ui: { kinds: {} } }} {rows} />
+		<LogViewer ctx={{ ui: { kinds: {} } }} {rows} />
 	</div>
 {/if}

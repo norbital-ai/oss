@@ -15,7 +15,7 @@ export type DeviceNotice = {
 	readonly id: string;
 	readonly title: string;
 	readonly body: string | null;
-	/** The workspace path it opens (`/inbox?record=jobs/1`). */
+	/** The workspace path it opens (`/personal/approvals?record=jobs/1`). */
 	readonly path: string;
 };
 /** Raising notices on the device, and the path each tapped one opens. */

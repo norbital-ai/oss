@@ -2740,7 +2740,6 @@ it.effect(
 				params: [binding, envoy, instance]
 			});
 			for (const [setup, record, target] of [
-				['channel.create', envoy, 'Front desk'],
 				['integration.manage', instance, 'Desk']
 			] as const) {
 				const form = { request: { capability: setup, record } };
@@ -5635,6 +5634,7 @@ describe('confirmation coverage', () => {
 			instance: 'kagi',
 			server: 'kagi',
 			label: 'Kagi',
+			scope: 'workspace' as const,
 			name: 'web_search',
 			description: 'Kagi',
 			input: { type: 'object' },
@@ -5697,16 +5697,6 @@ describe('confirmation coverage', () => {
 					yield* result(yield* ctx({ ...task, mcpTools, mcp: mcp(calls) }), 'mcp', kagi('web_search', { q: 'z' }))
 				).toEqual({ result: { error: expect.stringContaining('A system agent cannot') } });
 				expect(calls).toEqual([{ q: 'x' }, { q: 'y' }]);
-				const unsigned = yield* ctx({
-					mcpTools: reads,
-					mcp: {
-						tools: () => Effect.succeed([]),
-						call: () => Effect.succeed({ sign_in: 'https://auth.example/authorize?state=s' })
-					}
-				});
-				expect(yield* result(unsigned, 'mcp', kagi('lookup', { q: 'z' }))).toEqual({
-					result: { error: expect.stringContaining('https://auth.example/authorize?state=s') }
-				});
 			})
 	);
 	it.effect(
@@ -6109,6 +6099,7 @@ describe('a sub-agent', () => {
 								instance: 'ext',
 								server: 'ext',
 								label: 'Ext',
+								scope: 'workspace' as const,
 								name: 'send',
 								description: 'send',
 								input: { type: 'object' },
@@ -6852,6 +6843,7 @@ describe('the catalogue', () => {
 					instance: 'search',
 					server: 'search',
 					label: 'Search',
+					scope: 'workspace' as const,
 					name: 'web_search',
 					description: 'Search',
 					input: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] },
@@ -7087,9 +7079,9 @@ it('round trips setup identities without interpreting them as navigation or a se
 		const record = 'a' + suffix;
 		const request = required(setupRequest('api_key.manage', record));
 		const url = new URL(systemUiPath(request), 'https://workspace.example');
-		expect(url.pathname).toBe('/settings/integrations');
+		expect(url.pathname).toBe('/workspace/connection/api-keys');
 		expect(systemUiIntent(url)?.request).toEqual({ capability: 'api_key.manage', record });
-		url.pathname = '/settings/secrets';
+		url.pathname = '/workspace/secrets';
 		expect(systemUiIntent(url)).toBeNull();
 	}
 	for (const record of [undefined, '', 'a'.repeat(513), 123])
@@ -7139,7 +7131,7 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 			const x = yield* ctx({}, { manifest: layered({ ...manifest, policies: {} }) });
 			const initial = yield* described(x, 'system');
 			expect(initial).toContain('Define a workspace policy');
-			expect(initial).toContain('No envoys exist');
+			expect(initial).toContain('envoys: []');
 			const plan = { ...x, mode: 'plan' as const };
 			expect(yield* described(plan, 'system')).toContain('connections: []');
 			expect(yield* described(plan, 'system')).not.toContain('{"request":{"capability":');
@@ -7383,7 +7375,7 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 		})
 	);
 	it.effect(
-		'a connection and its binding succeed or fail together and a repeat reuses the pair',
+		'connect refuses creating a channel and binding an envoy in one step: create and connect the channel first',
 		() =>
 			Effect.gen(function* () {
 				const x = yield* ctx({ turn: 'connect-atomic' }, { manifest: layered(manifest) });
@@ -7398,23 +7390,13 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 						}
 					);
 				yield* x.engine.db.write({
-					text: "INSERT INTO sys_envoy (id, name, active) VALUES ($1, 'Atomic desk', false)",
+					text: "INSERT INTO sys_envoy (id, name, active) VALUES ($1, 'Atomic desk', true)",
 					params: [envoy]
 				});
 				expect(yield* result(x, 'connect', { request: args })).toMatchObject({
-					result: { error: expect.stringContaining('No active envoy') }
+					result: { error: expect.stringContaining('Create and connect the workspace channel first') }
 				});
 				expect(yield* installed()).toEqual([]);
-				yield* x.engine.db.write({
-					text: 'UPDATE sys_envoy SET active=true WHERE id=$1',
-					params: [envoy]
-				});
-				const next = { ...x, turn: 'connect-atomic-retry' };
-				const card = Schema.decodeUnknownSync(Held)(
-					yield* result(next, 'connect', { request: args })
-				);
-				expect(yield* result(next, 'connect', { request: args })).toEqual(card);
-				expect(yield* installed()).toEqual([{ id: card.input.instance, envoy }]);
 			})
 	);
 	it.effect("an envoy's unpaired channel is paired in place: a card, no second row", () =>
@@ -7595,6 +7577,7 @@ describe('capability identity: one advertised name, one operation', () => {
 		instance: server,
 		server,
 		label: server,
+		scope: 'workspace' as const,
 		name,
 		description: name,
 		input: { type: 'object' },

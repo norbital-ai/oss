@@ -63,8 +63,7 @@ function show(listing: McpLinkTools | null, configuration: { readonly [field: st
 								Effect.sync(() => {
 									refreshed++;
 									return listing;
-								}),
-							sign_in: () => Effect.succeed({ signed_in: true as const })
+								})
 						},
 			connected: listing !== null,
 			policies: ['support', 'sales'],
@@ -99,14 +98,13 @@ const rows = (el: HTMLElement) =>
 	]);
 
 it('writes the address into the configuration and shows no tools before the connection exists', async () => {
-	const { el, state } = show(null, { account: 'workspace', policies: [], tools: {} });
+	const { el, state } = show(null, { policies: [], tools: {} });
 	await settle();
 	const address = required(el.querySelector<HTMLInputElement>('input[type="url"]'));
 	address.value = ' https://tools.example/mcp ';
 	address.dispatchEvent(new Event('input', { bubbles: true }));
 	await settle();
 	expect(state.value).toEqual({
-		account: 'workspace',
 		policies: [],
 		tools: {},
 		url: 'https://tools.example/mcp'
@@ -115,7 +113,7 @@ it('writes the address into the configuration and shows no tools before the conn
 });
 
 it('names the plugin a server came with, and an edit keeps it', async () => {
-	const { el, state } = show(null, { account: 'workspace', plugin: 'desk' });
+	const { el, state } = show(null, { plugin: 'desk' });
 	await settle();
 	expect(el.querySelector('[data-mcp-plugin]')?.textContent).toBe('From the plugin desk');
 	const address = required(el.querySelector<HTMLInputElement>('input[type="url"]'));
@@ -123,13 +121,12 @@ it('names the plugin a server came with, and an edit keeps it', async () => {
 	address.dispatchEvent(new Event('input', { bubbles: true }));
 	await settle();
 	expect(state.value).toMatchObject({ plugin: 'desk', url: 'https://tools.example/mcp' });
-	expect(show(null, { account: 'workspace' }).el.querySelector('[data-mcp-plugin]')).toBeNull();
+	expect(show(null, {}).el.querySelector('[data-mcp-plugin]')).toBeNull();
 });
 
 it('shows each tool as it runs, holds a new one until it is looked at, and tells the host what was seen', async () => {
 	const { el, approved } = show(
 		{
-			account: 'workspace',
 			listed: true,
 			tools: [
 				tool('find_issue', 'seen', true),
@@ -141,7 +138,6 @@ it('shows each tool as it runs, holds a new one until it is looked at, and tells
 		},
 		{
 			url: 'https://tools.example/mcp',
-			account: 'workspace',
 			policies: ['support'],
 			tools: { comment: 'off' }
 		}
@@ -172,13 +168,12 @@ it('shows each tool as it runs, holds a new one until it is looked at, and tells
 	expect(el.querySelector('[data-mcp-approve]')).toBeNull();
 });
 
-it('asks the administrator to sign in themselves where each person signs in and nobody has yet', async () => {
+it('lets the administrator refresh tools when none are listed yet', async () => {
 	const { el, refreshed } = show(
-		{ account: 'personal', listed: false, tools: [] },
-		{ url: 'https://tools.example/mcp', account: 'personal', policies: [], tools: {} }
+		{ listed: false, tools: [] },
+		{ url: 'https://tools.example/mcp', policies: [], tools: {} }
 	);
 	await settle();
-	expect(el.querySelector('[data-mcp-sign-in]')).not.toBeNull();
 	expect(el.querySelector('[data-mcp-tool]')).toBeNull();
 	const check = [...el.querySelectorAll<HTMLButtonElement>('button')].find(
 		(button) => button.textContent?.trim() === 'Check for changes'

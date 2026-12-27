@@ -375,8 +375,6 @@
 			: undefined
 	);
 	let chimes = $state(true);
-	let soundsOpen = $state(false);
-	let memoryOpen = $state(false);
 	let notificationPrefs = $state<NonNullable<ShellBoot['notifications']> | null>(null);
 	let savingNotificationPrefs = $state(false);
 	watch(
@@ -607,8 +605,19 @@
 
 	// A preview contains application modules only, without workspace or account controls.
 	const previewEnv = $derived(boot?.workspace.live !== undefined);
-	/** Whether this member has anything in My connections: an account of their own to connect, or the browser they sign in to sites with. */
-	const connects = $derived((boot?.personal_connections?.length ?? 0) > 0 || boot?.browser_sign_ins !== undefined);
+	/** Whether this staff member has a `/personal/connection` surface (personal channels, personal MCP, or skills). */
+	const connects = $derived(
+		!previewEnv &&
+			boot?.actor?.kind === 'member' &&
+			!boot.actor.external &&
+			((boot.personal_connections?.length ?? 0) > 0 || boot.workspace.skills === true)
+	);
+	const defaultPersonalConnectionTab = $derived.by(() => {
+		const list = boot?.personal_connections ?? [];
+		if (list.some((name) => name !== 'personal_mcp')) return '/personal/connection/channels';
+		if (list.includes('personal_mcp')) return '/personal/connection/mcp';
+		return '/personal/connection/skills/system';
+	});
 	const current = $derived(
 		preview_route(route(config.manifest, url, boot?.host_surfaces), previewEnv)
 	);
@@ -649,10 +658,56 @@
 			(current.kind === 'page' &&
 				config.manifest.apps[current.app]?.pages[current.page]?.portal === true)
 	);
-	// Colony's realm Command Center frames `/command-center?embed=command-center` in its side sheet: hide the outer
-	// sidebar and duplicate top banner while keeping Norbius, record sheets and toasts active.
+	// Colony's realm Command Center frames `/workspace/command-center?embed=command-center` in its side sheet:
+	// hide the outer sidebar and duplicate top banner while keeping Norbius, record sheets and toasts active.
 	const embeddedCommandCenter = $derived(
-		current.kind === 'command_center' && url.searchParams.get('embed') === 'command-center'
+		current.kind === 'workspace' &&
+			current.route.kind === 'command_center' &&
+			url.searchParams.get('embed') === 'command-center'
+	);
+	const bareRootRedirect = $derived.by((): string | null => {
+		if (boot === null) return null;
+		if (current.kind === 'workspace') {
+			const r = current.route;
+			if (r.kind === 'organization' && r.sub === undefined && boot.surfaces.settings)
+				return '/workspace/organization/general';
+			if (
+				r.kind === 'connection' &&
+				r.sub.kind === 'skills' &&
+				r.sub.at === undefined &&
+				boot.surfaces.settings
+			)
+				return '/workspace/connection/skills/system';
+			if (r.kind === 'command_center' && commandTabs.length > 0) {
+				if (r.sub.kind === 'root') return `/workspace/command-center/${commandTabs[0]}`;
+				if (r.sub.kind === 'queue' && r.sub.tab === undefined)
+					return '/workspace/command-center/queue/runs';
+				if (r.sub.kind === 'people' && r.sub.tab === undefined)
+					return '/workspace/command-center/people/members';
+				if (r.sub.kind === 'memory' && r.sub.owner === undefined)
+					return '/workspace/command-center/memory/workspace';
+			}
+			return null;
+		}
+		if (current.kind === 'personal') {
+			const r = current.route;
+			if (r.kind === 'settings' && r.sub === undefined) return '/personal/settings/preferences';
+			if (r.kind === 'approvals' && r.sub === undefined && boot.surfaces.inbox)
+				return '/personal/approvals/ongoing';
+			if (r.kind === 'connection' && connects) {
+				if (r.sub.kind === 'root') return defaultPersonalConnectionTab;
+				if (r.sub.kind === 'skills' && r.sub.at === undefined)
+					return '/personal/connection/skills/system';
+			}
+			return null;
+		}
+		return null;
+	});
+	watch(
+		() => bareRootRedirect,
+		(target) => {
+			if (target !== null) navigate(`${target}${url.search}${url.hash}`, true);
+		}
 	);
 	const publicApp = $derived(
 		current.kind === 'page' && is_open_route(config.manifest, current) ? current.app : undefined
@@ -696,7 +751,7 @@
 		}
 	);
 
-	/** `href` is a workspace URL (`/inbox`); the history entry carries the base path. */
+	/** `href` is a workspace URL (`/personal/approvals`); the history entry carries the base path. */
 	function navigate(href: string, replace = false): void {
 		const next = new URL(href, url);
 		if (next.origin !== location.origin) return void fork(open_external(device, next.href));
@@ -714,9 +769,13 @@
 		);
 		url = next;
 	}
-	/** The command center's open automation run is `?run=<id>`, beside whatever the table keeps in the URL. */
+	/** The command center's open automation run is `/workspace/command-center/queue/runs/<id>`. */
 	function openRun(id: string | null): void {
-		setSearchParam('run', id, { pushUnchanged: true });
+		const target =
+			id === null
+				? '/workspace/command-center/queue/runs'
+				: `/workspace/command-center/queue/runs/${encodeURIComponent(id)}`;
+		navigate(embeddedCommandCenter ? `${target}?embed=command-center` : target);
 	}
 	// in-app links are plain anchors; the shell keeps them in the page
 	function intercept(event: MouseEvent): void {
@@ -855,7 +914,7 @@
 			// opened as a page of its own it goes to the live workspace's Studio, which frames it
 			const live = result.success.workspace.live;
 			if (live !== undefined && window.self === window.top && !url.searchParams.has('frame'))
-				return void location.replace(`${live.replace(/\/$/, '')}/studio`);
+				return void location.replace(`${live.replace(/\/$/, '')}/workspace/foundry`);
 			running ??= result.success.client;
 			refreshed = null;
 			bootState = { status: 'ready', boot: result.success, fuselage: client, app, kiosk };
@@ -980,11 +1039,15 @@
 	// what a person did on a host's surface may settle what waited there
 	watch(
 		() =>
-			current.kind === 'studio'
-				? current.surface
-				: current.kind === 'bulletin'
-					? 'improvements'
-					: null,
+			current.kind === 'workspace'
+				? current.route.kind === 'foundry'
+					? 'studio'
+					: current.route.kind === 'host_surface'
+						? current.route.surface
+						: current.route.kind === 'bulletin'
+							? 'bulletin'
+							: null
+				: null,
 		(_, left) => {
 			if (typeof left === 'string' && boot?.host_surfaces !== undefined) fork(refreshMeta);
 		},
@@ -1261,14 +1324,18 @@
 		}
 	});
 	const mobileTitle = $derived(
-		current.kind === 'connections'
+		current.kind === 'personal' && current.route.kind === 'connection'
 			? t('My connections')
-			: (app?.label ??
-					[...(model?.sections.flatMap((s) => s.items) ?? []), ...(model?.utilities ?? [])].find(
-						(i) => i.active
-					)?.label ??
-					boot?.workspace.name ??
-					'')
+			: current.kind === 'personal' && current.route.kind === 'settings'
+				? t('Personal settings')
+				: current.kind === 'personal' && current.route.kind === 'approvals'
+					? t('Approvals')
+					: (app?.label ??
+							[...(model?.sections.flatMap((s) => s.items) ?? []), ...(model?.utilities ?? [])].find(
+								(i) => i.active
+							)?.label ??
+							boot?.workspace.name ??
+							'')
 	);
 	const mobileDescription = $derived(app?.description ?? null);
 	// the open app's own identity, the same on every page of it: the desktop hero, the phone's bar. A page adds its actions;
@@ -1306,7 +1373,10 @@
 	/** What the shell's body shows, by app or system screen: another is another view (`Swap`), its header included. */
 	const place = $derived.by(() => {
 		const at = landing === null ? current : route(config.manifest, new URL(landing, url));
-		return at.kind === 'page' ? `app/${at.app}` : at.kind;
+		if (at.kind === 'page') return `app/${at.app}`;
+		if (at.kind === 'workspace') return `workspace/${at.route.kind}`;
+		if (at.kind === 'personal') return `personal/${at.route.kind}`;
+		return at.kind;
 	});
 	// an administrator's team preview from the account menu: the teams Settings lists
 	const teams = Effect.fn('Shell.teams')(function* () {
@@ -1494,7 +1564,7 @@
 			</div>
 		{/if}
 		<Swap view={pageKey ?? 'none'}>{@render openPage()}</Swap>
-	{:else if current.kind === 'inbox' && boot?.surfaces.inbox && fuselage}
+	{:else if current.kind === 'personal' && current.route.kind === 'approvals' && boot?.surfaces.inbox && fuselage}
 		{#await import('./inbox/Inbox.svelte')}
 			{@render openingFeature()}
 		{:then { default: Inbox }}
@@ -1502,22 +1572,69 @@
 				ctx={pageContext()}
 				{fuselage}
 				{t}
+				sub={current.route.sub ?? { kind: 'ongoing' }}
+				on_navigate={navigate}
 				on_count={(n) => (waiting = n)}
-				request={url.searchParams.get('request')}
-				on_request={(id) => setSearchParam('request', id, { pushUnchanged: true })}
 			/>
 		{:catch error}
 			{@render failedFeature(error)}
 		{/await}
-	{:else if current.kind === 'connections' && connects && fuselage}
+	{:else if current.kind === 'personal' && current.route.kind === 'connection' && connects && fuselage && boot !== null}
 		{#await import('./integration/PersonalConnections.svelte')}
 			{@render openingFeature()}
 		{:then { default: PersonalConnections }}
-			<PersonalConnections ctx={pageContext()} browser={boot?.browser_sign_ins} {t} />
+			<PersonalConnections
+				ctx={pageContext()}
+				{api}
+				{fuselage}
+				workspace={boot.workspace}
+				sub={current.route.sub}
+				on_navigate={navigate}
+				integration_uis={config.integration_uis}
+				{t}
+			/>
 		{:catch error}
 			{@render failedFeature(error)}
 		{/await}
-	{:else if current.kind === 'settings' && boot?.surfaces.settings && fuselage}
+	{:else if current.kind === 'personal' && current.route.kind === 'settings' && boot !== null}
+		{#await import('./settings/PersonalSettings.svelte')}
+			{@render openingFeature()}
+		{:then { default: PersonalSettings }}
+			<PersonalSettings
+				{api}
+				sub={current.route.sub ?? { kind: 'preferences' }}
+				on_navigate={navigate}
+				{locale}
+				{languages}
+				on_locale={chooseLocale}
+				{theme}
+				on_theme={chooseTheme}
+				{chimes}
+				sound_status={soundStatus}
+				on_chimes={chooseChimes}
+				on_test_sound={() => {
+					void sounds.test();
+				}}
+				notifications={previewEnv || notificationPrefs === null
+					? undefined
+					: {
+							...notificationPrefs,
+							saving: savingNotificationPrefs,
+							on_channel: (channel) => saveNotificationPreferences({ channel }),
+							on_approvals: (approvals) => saveNotificationPreferences({ approvals }),
+							on_alerts: (alerts) => saveNotificationPreferences({ alerts })
+						}}
+				has_memory={boot.actor?.kind === 'member' &&
+					!boot.actor.external &&
+					boot.surfaces.agent &&
+					!previewEnv}
+				browser={previewEnv ? undefined : boot.browser_sign_ins}
+				{t}
+			/>
+		{:catch error}
+			{@render failedFeature(error)}
+		{/await}
+	{:else if current.kind === 'workspace' && (current.route.kind === 'organization' || current.route.kind === 'connection' || current.route.kind === 'secrets') && boot?.surfaces.settings && fuselage}
 		{#await import('./settings/Settings.svelte')}
 			{@render openingFeature()}
 		{:then { default: Settings }}
@@ -1528,7 +1645,8 @@
 				{api}
 				{fuselage}
 				{t}
-				tab={current.tab}
+				route={current.route}
+				on_navigate={navigate}
 				workspace={boot.workspace}
 				read_catalog={boot.read_catalog}
 				integration_uis={config.integration_uis}
@@ -1536,36 +1654,22 @@
 		{:catch error}
 			{@render failedFeature(error)}
 		{/await}
-	{:else if current.kind === 'command_center' && commandTabs.length > 0 && boot !== null && fuselage}
+	{:else if current.kind === 'workspace' && current.route.kind === 'command_center' && commandTabs.length > 0 && boot !== null && fuselage}
 		{#await import('./command-center/CommandCenter.svelte')}
 			{@render openingFeature()}
 		{:then { default: CommandCenter }}
 			<CommandCenter
 				ctx={pageContext()}
-				automation={url.searchParams.get('automation')}
-				on_automation_close={() => {
-					if (url.searchParams.has('automation')) {
-						const next = new URL(url);
-						next.searchParams.delete('automation');
-						navigate(next.href, true);
-					}
-				}}
 				{configuration}
 				{api}
 				{fuselage}
 				{t}
 				tabs={commandTabs}
-				tab={current.tab}
-				on_tab={(x) =>
-					navigate(
-						embeddedCommandCenter
-							? `/command-center/${x}?embed=command-center`
-							: `/command-center/${x}`
-					)}
+				sub={current.route.sub}
+				on_navigate={navigate}
 				embedded={embeddedCommandCenter}
 				admin={boot.admin}
 				startable={boot.startable}
-				run={url.searchParams.get('run')}
 				on_run={openRun}
 				on_conversation={boot.surfaces.agent
 					? (conversation) => agent.open({ conversation })
@@ -1574,16 +1678,16 @@
 		{:catch error}
 			{@render failedFeature(error)}
 		{/await}
-	{:else if current.kind === 'bulletin' && boot?.surfaces.inbox && boot.preview === null}
+	{:else if current.kind === 'workspace' && current.route.kind === 'bulletin' && boot?.surfaces.inbox && boot.preview === null}
 		{#await import('./bulletin/Bulletin.svelte')}
 			<TableSkeleton />
 		{:then { default: Bulletin }}
 			<Bulletin
 				ctx={fuselage === null ? undefined : pageContext()}
 				{t}
-				path={current.path}
+				path={current.route.path}
 				admin={boot.admin}
-				hosted={feedbackSurface?.segment === 'improvements'}
+				hosted={feedbackSurface?.segment === 'workspace/bulletin'}
 				fetcher={config.fetch}
 				onNavigate={(href) => navigate(href)}
 				onConversation={boot.surfaces.agent ? (conversation) => agent.open({ conversation }) : null}
@@ -1591,7 +1695,7 @@
 		{:catch error}
 			{@render failedFeature(error)}
 		{/await}
-	{:else if current.kind === 'studio' && boot?.surfaces.studio}
+	{:else if current.kind === 'workspace' && (current.route.kind === 'foundry' || current.route.kind === 'host_surface') && boot?.surfaces.studio}
 		<div class="contents" {@attach tourAnchor('studio', '[role="tab"][id$="-tab-sandbox"]')}>
 			<StudioSlot
 				bundle={boot.studio_bundle === undefined
@@ -1604,13 +1708,13 @@
 					file: url.searchParams.get('file'),
 					on_file: (path) => {
 						const next = new URL(url);
-						next.pathname = '/studio';
+						next.pathname = '/workspace/foundry/sandbox';
 						next.searchParams.set('file', path);
 						navigate(next.href);
 					},
 					admin: boot.admin,
-					surface: current.surface,
-					path: current.path,
+					surface: current.route.kind === 'foundry' ? 'studio' : current.route.surface,
+					path: current.route.path,
 					on_navigate: (href) => navigate(href),
 					on_ask: boot.surfaces.agent
 						? (prompt) => agent.open({ conversation: null, prompt, send: crypto.randomUUID() })
@@ -1803,39 +1907,24 @@
 					on_locale={chooseLocale}
 					{theme}
 					on_theme={chooseTheme}
-					{chimes}
 					{awaiting}
-					{...connects &&
-					!previewEnv &&
-					boot?.actor?.kind === 'member' &&
-					!boot.actor.external
+					{...connects
 						? {
 								on_connections: () => {
 									navOpen = false;
-									navigate('/connections');
+									navigate('/personal/connection');
 								}
 							}
 						: {}}
-					on_sounds={() => {
+					on_settings={() => {
 						navOpen = false;
-						soundsOpen = true;
+						navigate('/personal/settings');
 					}}
-					{...boot?.actor?.kind === 'member' &&
-					!boot.actor.external &&
-					boot.surfaces.agent &&
-					!previewEnv
-						? {
-								on_memory: () => {
-									navOpen = false;
-									memoryOpen = true;
-								}
-							}
-						: {}}
 					{...boot?.actor?.kind === 'member' &&
 					boot.surfaces.inbox &&
 					boot.preview === null &&
 					boot.workspace.feedback &&
-					(feedbackSurface === null || feedbackSurface.segment === 'improvements')
+					(feedbackSurface === null || feedbackSurface.segment === 'workspace/bulletin')
 						? {
 								on_feedback: () => {
 									navOpen = false;
@@ -2022,7 +2111,7 @@
 						boot.preview === null &&
 						(boot.workspace.feedback || feedbackSurface !== null)
 							? (draft) => {
-									if (feedbackSurface !== null && feedbackSurface.segment !== 'improvements') {
+									if (feedbackSurface !== null && feedbackSurface.segment !== 'workspace/bulletin') {
 										const params = new URLSearchParams({ new: '1' });
 										if (draft.trim() !== '') params.set('draft', draft);
 										navigate(`/${feedbackSurface.segment}?${params.toString()}`);
@@ -2158,63 +2247,6 @@
 				{/if}
 			</Sheet>
 		{/if}
-		<Sheet
-			open={soundsOpen}
-			title={t('Notifications')}
-			on_open_change={(open) => (soundsOpen = open)}
-		>
-			{#if soundsOpen}
-				{#await import('./settings/Sounds.svelte') then { default: SoundSettings }}
-					<SoundSettings
-						enabled={chimes}
-						status={soundStatus}
-						on_change={chooseChimes}
-						on_test={() => {
-							void sounds.test();
-						}}
-						notifications={notificationPrefs === null
-							? undefined
-							: {
-									...notificationPrefs,
-									saving: savingNotificationPrefs,
-									on_channel: (channel) => saveNotificationPreferences({ channel }),
-									on_approvals: (approvals) => saveNotificationPreferences({ approvals }),
-									on_alerts: (alerts) => saveNotificationPreferences({ alerts })
-								}}
-						{t}
-					/>
-				{:catch error}
-					{@render failedFeature(error)}
-				{/await}
-			{/if}
-		</Sheet>
-		<Sheet
-			open={memoryOpen}
-			title={t('Norbius memory')}
-			on_open_change={(open) => (memoryOpen = open)}
-		>
-			{#if memoryOpen}
-				{#await import('./agent/Memory.svelte') then { default: Memory }}
-					<Memory
-						{api}
-						load={() =>
-							api.agent
-								.memory()
-								.pipe(
-									Effect.map(({ notes }) => ({
-										notes: notes.filter((note) => note.scope === 'personal')
-									}))
-								)}
-						create="personal"
-						about="Norbius reads these in every chat with you. Your administrators can see and manage them too, and you can ask Norbius to remember or forget something."
-						{locale}
-						{t}
-					/>
-				{:catch error}
-					{@render failedFeature(error)}
-				{/await}
-			{/if}
-		</Sheet>
 		{#if feedbackOpen}
 			{#await import('./Feedback.svelte') then { default: Feedback }}
 				<Feedback

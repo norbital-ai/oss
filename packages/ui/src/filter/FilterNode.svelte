@@ -21,7 +21,19 @@
 	import { words_of } from '../client/context.js';
 	import FieldPicker from './FieldPicker.svelte';
 	import { selectField, selectOperator, selectQuantifier, aggregateValue, aggFn, aggOf } from './edit.js';
-	import { argKind, fieldsFor, litKind, operandsFor, operatorsFor, OP_LABEL, varError, variableOf, variablesFor, type FilterVariables } from './operators.js';
+	import {
+		argKind,
+		fieldsFor,
+		litKind,
+		operandsFor,
+		operatorsFor,
+		OP_LABEL,
+		varError,
+		variableOf,
+		variablesFor,
+		type FilterCapabilities,
+		type FilterVariables
+	} from './operators.js';
 	import { CmpSchema, isManyScope, taggedArg, type Arg, type ManyScopeNode, type Node, type Op, type Quant } from './node.js';
 	import { childOf, manyAt, manyOffers, offersFor, resolve, type FilterStep, type Offer, type Resolved } from './catalog.js';
 	import { localizedOp, QUANT_LABEL, radiusText } from './text.js';
@@ -37,6 +49,7 @@
 		prefix = [],
 		top = false,
 		variables,
+		capabilities,
 		on_change,
 		on_remove
 	}: {
@@ -51,9 +64,13 @@
 		/** The view's own model outside any related group: many-relations are offered. */
 		top?: boolean;
 		variables?: FilterVariables;
+		capabilities?: FilterCapabilities;
 		on_change(next: Node): void;
 		on_remove(): void;
 	} = $props();
+	const allowGroups = $derived(capabilities?.groups !== false);
+	const literalOnly = $derived(capabilities?.operands === 'literal');
+	const strictOps = $derived(capabilities?.strict_operators === true);
 	const fuselage = $derived(words_of(ctx));
 	let expanded = $state(true);
 	let operandOpen = $state(false);
@@ -93,7 +110,8 @@
 		node.t === 'cond' && node.path !== '' ? resolve(catalog, model, node.path) : null
 	);
 	const condPresets = $derived(
-		node.t === 'cond' &&
+		!literalOnly &&
+			node.t === 'cond' &&
 			condResolved !== null &&
 			!NO_VALUE.includes(node.op) &&
 			node.op !== 'during' &&
@@ -167,7 +185,7 @@
 		on_change(next);
 	};
 	function picked(path: string, many: boolean) {
-		commit(selectField(catalog, model, node, path, many, offers, prefix, variables));
+		commit(selectField(catalog, model, node, path, many, offers, prefix, variables, strictOps));
 	}
 	/** A new operand of `kind`: a variable opens the `@` menu, a field names the first same-kind field. */
 	function operand(kind: string, path: string): Arg | null {
@@ -237,6 +255,7 @@
 					model={at}
 					{offers}
 					{variables}
+					{capabilities}
 					prefix={atPrefix}
 					top={isTop}
 					on_change={(c) =>
@@ -259,6 +278,7 @@
 	<AddFilter {ctx}
 		nested
 		icon_only
+		groups={allowGroups}
 		on_condition={() => children(n, [...n.of, blank])}
 		on_group={() => children(n, [...n.of, { t: 'group', join: 'or', of: [blank] }])}
 	/>
@@ -511,9 +531,11 @@
 		</div>
 		{#if r !== null}
 			{@const c = node}
-			{@const operands = operandsFor(r, c.op, variables).filter(
-				(o) => o !== 'field' || fieldsFor(catalog, model, c.path).length > 0
-			)}
+			{@const operands = literalOnly
+				? (['lit'] as const)
+				: operandsFor(r, c.op, variables).filter(
+						(o) => o !== 'field' || fieldsFor(catalog, model, c.path).length > 0
+					)}
 			<div class="flex flex-col gap-1">
 				<span class="text-muted-foreground sr-only text-xs"
 					>{msg(fuselage, 'view.operator')}</span
@@ -525,11 +547,11 @@
 					value={c.op}
 					on_change={(op) => {
 						if (op !== null)
-							commit(selectOperator(catalog, model, c, op, offers, prefix, variables));
+							commit(selectOperator(catalog, model, c, op, offers, prefix, variables, strictOps));
 					}}
 					placeholder={msg(fuselage, 'view.operator')}
 					options={[
-						...operatorsFor(offers, prefix, c.path, r).map((o) => ({
+						...operatorsFor(offers, prefix, c.path, r, strictOps).map((o) => ({
 							value: o.op,
 							label: showOp(o.op, o.label, r)
 						})),
@@ -569,7 +591,9 @@
 				>
 			{:else if !NO_VALUE.includes(c.op)}
 				{@const presets =
-					c.op === 'during' || c.op === 'like' ? [] : variablesFor(r, c.op, variables)}
+					literalOnly || c.op === 'during' || c.op === 'like'
+						? []
+						: variablesFor(r, c.op, variables)}
 				{@const named = variableOf(c.arg)}
 				<div class="flex min-w-0 flex-col gap-1">
 					<span class="text-muted-foreground sr-only text-xs"
@@ -579,7 +603,7 @@
 					<div
 						class="relative flex flex-wrap items-center gap-1.5"
 						data-value
-						onkeydown={(e) => atKey(e, presets.length > 0 || variables !== undefined)}
+						onkeydown={(e) => atKey(e, !literalOnly && (presets.length > 0 || variables !== undefined))}
 					>
 						{#if varState.mode === 'picking'}
 							{@const query = varState.query}

@@ -73,10 +73,11 @@ const connection = (name: string, url: string, plugin?: string): Instance => ({
 	integration: 'mcp',
 	owner: null,
 	active: true,
+	state: 'connected',
 	listen: null,
 	classifier: null,
 	status: null,
-	configuration: { url, account: 'workspace', ...(plugin === undefined ? {} : { plugin }) },
+	configuration: { url, ...(plugin === undefined ? {} : { plugin }) },
 	revision: 3,
 	delivery: {
 		sent: 0,
@@ -94,25 +95,49 @@ function show(given: {
 	instances?: Instance[];
 	reviews?: (source: unknown) => SkillReview;
 	check?: SkillReview;
+	tier?: 'system' | 'external' | 'custom';
 }) {
 	const calls: unknown[] = [];
 	const hears = (name: string, ...input: readonly unknown[]) =>
 		Effect.sync(() => void calls.push([name, ...input]));
 	const api: Pick<
 		ShellApi,
-		'skills' | 'review_skills' | 'check_skill' | 'install_skills' | 'set_skill_active' | 'remove_skill'
+		| 'skills'
+		| 'skill_file'
+		| 'review_skills'
+		| 'check_skill'
+		| 'install_skills'
+		| 'set_skill_active'
+		| 'remove_skill'
+		| 'save_personal_skill'
+		| 'set_personal_skill_active'
+		| 'remove_personal_skill'
 	> = {
-		skills: () =>
+		skills: (scope = 'workspace') =>
 			Effect.succeed({
-				installed: given.installed ?? [],
-				platform: [{ name: 'records', description: 'Reads and changes records.' }]
+				scope,
+				system: [
+					{
+						name: 'records',
+						description: 'Reads and changes records.',
+						category: 'platform' as const,
+						files: ['SKILL.md']
+					}
+				],
+				external: given.installed ?? [],
+				custom: []
 			}),
+		skill_file: (_query) =>
+			Effect.succeed({ path: 'SKILL.md', content: '---\ndescription: Test\n---\n', editable: false }),
 		review_skills: (source) =>
 			hears('review', source).pipe(Effect.as((given.reviews ?? (() => review()))(source))),
 		check_skill: (name) => hears('check', name).pipe(Effect.as(given.check ?? review())),
 		install_skills: (install) => hears('install', install),
 		set_skill_active: (name, active) => hears('set_active', name, active),
-		remove_skill: (name) => hears('remove', name)
+		remove_skill: (name) => hears('remove', name),
+		save_personal_skill: (name, text) => hears('save_personal_skill', name, text),
+		set_personal_skill_active: (name, active) => hears('set_personal_skill_active', name, active),
+		remove_personal_skill: (name) => hears('remove_personal_skill', name)
 	};
 	const target = document.body.appendChild(document.createElement('div'));
 	const view = mount(Skills, {
@@ -120,6 +145,7 @@ function show(given: {
 		props: {
 			ctx: { ui: { kinds: { locale: 'en' } } },
 			api,
+			...(given.tier === undefined ? {} : { at: { tier: given.tier } }),
 			fuselage: {
 				native_act: (acts: Json) =>
 					hears('act', acts).pipe(
@@ -158,11 +184,16 @@ const sheet = () => required(document.querySelector<HTMLElement>('[data-skill-in
 const confirmation = () =>
 	required(document.querySelector<HTMLElement>('[data-confirm-dialog][data-state=open]'));
 
-it('reviews an address, installs exactly that, and adds only the servers not there yet', async () => {
-	const { el, calls } = show({ instances: [connection('mail', 'https://mail.example/mcp')] });
+it('lists system skills, reviews an external address, installs exactly that, and adds only the servers not there yet', async () => {
+	const sys = show({ tier: 'system' });
 	await settle();
-	expect(el.textContent).toContain('No skills installed yet.');
-	expect(el.querySelector('[data-platform-skill="records"]')).not.toBeNull();
+	expect(sys.el.textContent).toContain('records');
+	const { el, calls } = show({
+		tier: 'external',
+		instances: [connection('mail', 'https://mail.example/mcp')]
+	});
+	await settle();
+	expect(el.textContent).toContain('No external skills installed');
 	button('Add skill or plugin', el).click();
 	await settle();
 	expect(button('Review').disabled).toBe(true);
@@ -204,7 +235,6 @@ it('reviews an address, installs exactly that, and adds only the servers not the
 						owner: null,
 						configuration: {
 							url: 'https://tracker.example/mcp',
-							account: 'workspace',
 							plugin: 'desk'
 						}
 					}
@@ -218,6 +248,7 @@ it('reviews an address, installs exactly that, and adds only the servers not the
 
 it('a list of plugins says which cannot be installed, and reviews the picked one', async () => {
 	const { el, calls } = show({
+		tier: 'external',
 		reviews: (source) =>
 			typeof source === 'object' && source !== null && 'plugin' in source
 				? review({ servers: [] })
@@ -257,14 +288,15 @@ it('an update opens the review of what changed, and nothing opens when there is 
 	const found = review({ servers: [] });
 	if (found.kind !== 'skills') throw new Error('a review of skills');
 	const { el, calls } = show({
+		tier: 'external',
 		installed: [triage],
 		check: { ...found, skills: found.skills.map((skill) => ({ ...skill, replaces })) }
 	});
 	await settle();
-	const row = required(el.querySelector<HTMLElement>('[data-skill="triage"]'));
-	expect(row.textContent).toContain('Plugin {name}'.replace('{name}', 'desk'));
-	expect(row.textContent).toContain('github.com/someone/desk @ 1234567');
-	button('Check for update', row).click();
+	expect(el.textContent).toContain('triage');
+	expect(el.textContent).toContain('desk');
+	expect(el.textContent).toContain('github.com/someone/desk @ 1234567');
+	button('Check for update', el).click();
 	await settle();
 	expect(calls).toEqual([['check', 'triage']]);
 	const changed = Object.fromEntries(
@@ -279,7 +311,7 @@ it('an update opens the review of what changed, and nothing opens when there is 
 		'sort.py': 'Added',
 		'old.md': 'Removed'
 	});
-	const same = show({ installed: [triage], check: { ...found, origin } });
+	const same = show({ tier: 'external', installed: [triage], check: { ...found, origin } });
 	await settle();
 	button('Cancel').click();
 	await settle();
@@ -290,6 +322,7 @@ it('an update opens the review of what changed, and nothing opens when there is 
 
 it('switches one off, and removing a plugin offers to delete its connections', async () => {
 	const { el, calls } = show({
+		tier: 'external',
 		installed: [triage, { ...triage, name: 'reply' }],
 		instances: [
 			connection('tracker', 'https://tracker.example/mcp', 'desk'),
@@ -297,12 +330,11 @@ it('switches one off, and removing a plugin offers to delete its connections', a
 		]
 	});
 	await settle();
-	const row = required(el.querySelector<HTMLElement>('[data-skill="triage"]'));
-	required(row.querySelector<HTMLElement>('[role="checkbox"]')).click();
+	required(el.querySelector<HTMLElement>('[role="checkbox"]')).click();
 	await settle();
 	expect(calls).toEqual([['set_active', 'triage', false]]);
-	// the whole row opens the skill, where every action has a button of its own
-	required(row.querySelector<HTMLElement>('button.flex-1')).click();
+	// opening the row opens the representation sheet, where Remove removes the plugin and offers to delete its MCP servers
+	required(el.querySelector<HTMLElement>('tbody tr')).click();
 	await settle();
 	button('Remove').click();
 	await settle();

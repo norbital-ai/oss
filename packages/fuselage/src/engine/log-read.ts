@@ -69,6 +69,11 @@ type LogStore = { readonly logs: Pick<LogsShape, 'query'>; readonly db: Pick<Ten
  * Lines of the host's store, newest first, with the names they hold by id; the caller has checked the reader may see them.
  * A line the query did not ask for is never shown, whatever the store answers.
  */
+const matchesFilter = (asked: string | readonly string[] | undefined, value: string | undefined): boolean => {
+	if (asked === undefined) return true;
+	if (value === undefined) return false;
+	return Array.isArray(asked) ? asked.includes(value) : asked === value;
+};
 const readLog = Effect.fn('Logs.read')(function* ({ logs, db }: LogStore, query: LogQuery) {
 	const rows = yield* logs
 		.query(query)
@@ -83,8 +88,15 @@ const readLog = Effect.fn('Logs.read')(function* ({ logs, db }: LogStore, query:
 		);
 	const shown = yield* named(
 		db,
-		rows.filter((row) =>
-			LOG_INDEX.every((name) => query[name] === undefined || query[name] === attribute(row, name))
+		rows.filter(
+			(row) =>
+				LOG_INDEX.every((name) => matchesFilter(query[name], attribute(row, name))) &&
+				(query.levels === undefined || query.levels.length === 0 || query.levels.includes(row.severity)) &&
+				matchesFilter(query.event, row.event) &&
+				(query.exclude_events === undefined ||
+					query.exclude_events.length === 0 ||
+					!query.exclude_events.includes(row.event)) &&
+				(query.invocation === undefined || row.invocation === query.invocation)
 		)
 	);
 	return shown.map(line);
@@ -132,11 +144,20 @@ export const logPage = Effect.fn('Logs.page')(function* (
 		);
 	// a line outlives its connection, whose id still finds it
 	const connection = connections[0]?.id ?? asked;
+	const { levels, ...restRead } = read;
+	const levelFilter =
+		levels !== undefined
+			? { levels }
+			: level !== undefined
+				? { min: level }
+				: {};
+	const cursorFilter =
+		after !== undefined && after !== null ? { before: after } : {};
 	const rows = yield* readLog(from, {
-		...read,
+		...restRead,
 		...(connection === undefined ? {} : { connection }),
-		...(level === undefined ? {} : { min: level }),
-		...(after === undefined || after === null ? {} : { before: after }),
+		...levelFilter,
+		...cursorFilter,
 		limit
 	});
 	return { rows, next: rows.length === limit ? (rows.at(-1)?.id ?? null) : null };

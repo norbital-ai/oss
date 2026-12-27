@@ -8,7 +8,7 @@ import { layered } from '../../manifest.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import { commitActs } from './act.ts';
 import { connectTool, pairTool } from './definitions.ts';
-import { callablesFor, err, ok, requestId } from './helpers.ts';
+import { callablesFor, err, ok } from './helpers.ts';
 import { setupBlock } from './describe.ts';
 import type { AddTool, ToolContext } from './types.ts';
 
@@ -57,10 +57,6 @@ const TARGETS = {
 	'integration.manage': {
 		text: 'SELECT name FROM sys_integration WHERE owner IS NULL AND id::text = $1',
 		missing: 'Choose a shared connection.'
-	},
-	'channel.create': {
-		text: 'SELECT name FROM sys_envoy WHERE id::text = $1',
-		missing: 'Choose an existing envoy.'
 	}
 } as const;
 
@@ -79,7 +75,7 @@ const openForm = Effect.fnUntraced(function* (
 	}
 	const blocked = setupBlock(manifest, capability, 'record' in form ? form.record : undefined);
 	if (blocked) return err(blocked);
-	if (form.capability !== 'integration.manage' && form.capability !== 'channel.create')
+	if (form.capability !== 'integration.manage')
 		return { confirm: true, input } as const;
 	const { text, missing } = TARGETS[form.capability];
 	const [target] = yield* db.rows(Schema.Struct({ name: Schema.String }), {
@@ -114,29 +110,27 @@ export function bindConnect(x: ToolContext, add: AddTool, member: string): void 
 		}
 		if ('instance' in i || i.owner === undefined)
 			return err('give integration and owner (me or workspace), or instance');
+		if (i.envoy !== undefined)
+			return err(
+				'Create and connect the workspace channel first, then attach it to the envoy once connected.'
+			);
 		const definitions = layered(e.manifest).integrations;
 		if (!Object.hasOwn(definitions, i.integration))
 			return err(
 				`No integration '${i.integration}'. Integrations: ${Object.keys(definitions).join(', ')}`
 			);
-		// Keep the same identity on replay. A failed binding must not strand an installation.
-		const instance = i.envoy === undefined ? undefined : requestId(x, `${id}:instance`);
 		const { written } = yield* commitActs(
 			x,
 			{
 				acts: {
 					'sys_integration.create': [
 						{
-							...(instance === undefined ? {} : { id: instance }),
 							integration: i.integration,
 							name: i.name ?? i.integration,
 							...(i.owner === 'me' ? { owner: member } : {}),
 							...(i.configuration === undefined ? {} : { configuration: i.configuration })
 						}
-					],
-					...(instance === undefined || i.envoy === undefined
-						? {}
-						: { 'sys_envoy_channel.create': [{ envoy: i.envoy, integration: instance }] })
+					]
 				}
 			},
 			id

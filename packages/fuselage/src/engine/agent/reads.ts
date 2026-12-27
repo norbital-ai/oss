@@ -73,25 +73,32 @@ const transcript = Effect.fn('Agents.readTranscript')(function* (
 
 const conversations = Effect.fn('Agents.readConversations')(function* (
 	db: TenantDbShape,
-	{ member, id, workspace, archived }: Of<'conversations'>,
+	{ member, id, workspace, envoy, archived }: Of<'conversations'>,
 	reader: Reader
 ) {
-	// an automation's inference transcripts are an administrator's to read
+	// an automation's inference transcripts and envoy session lists are an administrator's to read
 	const admin = reader.as === 'workspace' || reader.authority.admin,
 		staff = reader.as === 'workspace' || isStaff(reader.authority);
-	if (workspace && !admin)
+	if ((workspace || envoy !== undefined) && !admin)
 		return yield* FuselageError.make(
 			'forbidden',
 			'admission',
 			'Only administrators may inspect workspace AI sessions.'
 		);
 	const shared = sharedConversations({ member: '$1::text', admin: '$2', staff: '$3' });
+	const params: (string | boolean)[] = [member, admin, staff];
+	const nextParam = (value: string | boolean) => {
+		params.push(value);
+		return `$${params.length}`;
+	};
 	const where = [
-		workspace
-			? `((c.integration IS NULL AND c.owner IS NOT NULL AND $2) OR ${shared})`
-			: `c.parent IS NULL AND (c.owner = $1 OR ${shared})`,
-		...(id === undefined ? [] : ['c.id = $4']),
-		...(workspace && archived === undefined
+		envoy !== undefined
+			? `c.envoy = ${nextParam(envoy)} AND $2`
+			: workspace
+				? `((c.integration IS NULL AND c.owner IS NOT NULL AND $2) OR ${shared})`
+				: `c.parent IS NULL AND (c.owner = $1 OR ${shared})`,
+		...(id === undefined ? [] : [`c.id = ${nextParam(id)}`]),
+		...((workspace || envoy !== undefined) && archived === undefined
 			? []
 			: [`c.archived_at IS ${archived === true ? 'NOT NULL' : 'NULL'}`])
 	];
@@ -106,10 +113,7 @@ const conversations = Effect.fn('Agents.readConversations')(function* (
 					WHERE m.conversation = c.id AND m."as"->>'run' IS NOT NULL ORDER BY m.seq LIMIT 1) END
 			) AS r FROM sys_conversation c WHERE ${where.join(' AND ')}
 			ORDER BY c.updated_at DESC, c.id COLLATE "C" DESC LIMIT ${CONVERSATIONS}`,
-			member,
-			admin,
-			staff,
-			...(id === undefined ? [] : [id])
+			...params
 		)
 	);
 	return { rows: rows.map(({ r }) => conversationRow(r)) };

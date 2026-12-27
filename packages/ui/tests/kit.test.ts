@@ -8,7 +8,14 @@ import { confirmDialog, element } from './elements.ts';
 import type { ComponentProps } from 'svelte';
 import { openSheets, popSheet, pushSheet } from '../src/primitives/sheet/sheet.svelte';
 import { navigates } from '../src/primitives/sheet/drawer.svelte';
-import { logPreview, type LogLine } from '../src/logs/logs.ts';
+import {
+	densityBuckets,
+	entriesToCsv,
+	entriesToJsonl,
+	formatLogTime,
+	logPreview,
+	type LogViewerEntry
+} from '../src/logs/logs.ts';
 import { SizeTree, treeWindowOf } from '../src/primitives/virtual/virtual.ts';
 
 // after the DOM hook: static imports link before it registers
@@ -212,21 +219,30 @@ it('logs: a JSON payload previews compact and highlighted, also when JSON-encode
 	assert.equal(text(`big ${JSON.stringify({ a: 'x'.repeat(1000) })}`).length, 404);
 });
 
-it.live('logs: 10k rows render a window', () =>
+it.live('logs: 10k rows render a window, inspector opens on click, and density/export helpers work', () =>
 	browser(async () => {
-		const rows = Array.from({ length: 10_000 }, (_, i): LogLine => ({
+		const rows = Array.from({ length: 10_000 }, (_, i): LogViewerEntry => ({
 			id: String(i),
-			at: i * 1000,
+			at: 1_700_000_000_000 + i * 1000,
 			level: i % 7 ? 'info' : 'warn',
 			message: `line ${i}`,
-			source: null
+			source: i % 2 ? 'worker' : null,
+			event: 'tick',
+			meta: [{ key: 'event', label: 'Event', value: 'tick', mono: true }]
 		}));
 		const v = show({ part: 'logs', rows });
-		const lines = v.target.querySelectorAll('[data-log-level]');
+		const lines = v.target.querySelectorAll<HTMLButtonElement>('[data-log-level]');
 		assert.ok(
 			lines.length > 0 && lines.length < 100,
 			`virtualized: ${lines.length} rows in the DOM`
 		);
+		lines[0]?.click();
+		flushSync();
+		assert.ok(v.target.querySelector('[data-log-inspector]') !== null, 'inspector opens on row click');
+		assert.ok(densityBuckets(rows.slice(0, 20)).length > 0);
+		assert.match(formatLogTime('2026-12-25T13:54:50.123Z', 'utc').iso, /^2026-12-25T13:54:50/);
+		assert.equal(entriesToJsonl(rows.slice(0, 2)).split('\n').length, 2);
+		assert.match(entriesToCsv(rows.slice(0, 1), [{ key: 'source', label: 'Source' }]), /^time,level,source,message\n/);
 		await v.done();
 	})
 );

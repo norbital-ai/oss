@@ -6,7 +6,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Exit, Schema } from 'effect';
-import { McpLinkAnswer, McpLinkSignIn, McpLinkTools } from '@norbital-ai/host-api';
+import { McpLinkAnswer, McpLinkTools } from '@norbital-ai/host-api';
 import type { Json } from 'effect/Schema';
 import { mcp } from '../src/mcp/index.ts';
 import { MCP_CLIENT_METADATA_PATH, mcp_client_document } from '../src/mcp/client.ts';
@@ -227,7 +227,7 @@ type World = ReturnType<typeof world>;
 const fixture = Effect.fn('McpTest.fixture')(function* (
 	w: World,
 	o: {
-		account?: 'workspace' | 'personal';
+		personal?: boolean;
 		stored?: { [name: string]: Json };
 		serve?: boolean;
 		google?: { id: string; secret: string };
@@ -236,7 +236,8 @@ const fixture = Effect.fn('McpTest.fixture')(function* (
 ) {
 	const fetch = fakeFetch([...w.routes, ...(o.serve === true ? [w.document] : [])]);
 	const h = yield* host(mcp(), fetch, o.stored ?? {}, {
-		configuration: { url: w.address, account: o.account ?? 'workspace', policies: [], tools: {} },
+		personal: o.personal === true,
+		configuration: { url: w.address, policies: [], tools: {} },
 		...(o.google === undefined ? {} : { google: o.google }),
 		...(o.github === undefined ? {} : { github: o.github })
 	});
@@ -261,8 +262,8 @@ const back = (h: Host, url: URL, code: string, iss = AUTH) =>
 const ask = (h: Host, op: Json) => required(h.link.request)(op);
 const tools = (h: Host, op: Json = { op: 'tools' }) =>
 	ask(h, op).pipe(Effect.flatMap(Schema.decodeUnknownEffect(McpLinkTools)));
-const call = (h: Host, tool: string, member: string | null = null) =>
-	ask(h, { op: 'call', tool, arguments: { number: 7 }, member }).pipe(
+const call = (h: Host, tool: string) =>
+	ask(h, { op: 'call', tool, arguments: { number: 7 } }).pipe(
 		Effect.flatMap(Schema.decodeUnknownEffect(McpLinkAnswer))
 	);
 const states = (listed: typeof McpLinkTools.Type) =>
@@ -308,7 +309,7 @@ describe('an MCP server as a connection', () => {
 			Effect.gen(function* () {
 				const w = world({ lists: 'anyone' });
 				const { h, link } = yield* fixture(w, {
-					stored: { server: { url: SERVER, account: 'workspace' }, how: 'none' }
+					stored: { server: { url: SERVER }, how: 'none' }
 				});
 				yield* required(link.pair)({});
 				expect(h.status?.state).toBe('pairing');
@@ -332,10 +333,6 @@ describe('an MCP server as a connection', () => {
 			expect(states(yield* tools(h))).toMatchObject({ reopen_issue: 'new' });
 			w.state.down = true;
 			expect(Exit.isFailure(yield* required(link.test)({}).pipe(Effect.exit))).toBe(true);
-
-			const own = yield* fixture(world({ lists: 'anyone' }), { account: 'personal' });
-			yield* required(own.link.pair)({});
-			yield* required(own.link.test)({});
 		})
 	);
 
@@ -477,7 +474,7 @@ describe('an MCP server as a connection', () => {
 			const page = yield* back(h, url, consent(w, url), GITHUB);
 			expect(page.status).toBe(200);
 			expect(yield* Effect.promise(() => page.text())).toContain(
-				'href="https://ws.example/acme/settings/integrations"'
+				'href="https://ws.example/acme/workspace/connection/mcp"'
 			);
 			expect(h.status?.state).toBe('connected');
 		})
@@ -531,33 +528,22 @@ describe('an MCP server as a connection', () => {
 		})
 	);
 
-	it.effect('keeps each person’s own sign-in apart where the account is each person’s own', () =>
+	it.effect('returns personal MCP sign-in callbacks to /personal/connection/mcp', () =>
 		Effect.gen(function* () {
 			const w = world();
-			const { h, link } = yield* fixture(w, { account: 'personal' });
+			const { h, link } = yield* fixture(w, { personal: true });
 			yield* required(link.pair)({});
-			// the server is ready without anybody's sign-in, and nobody's tools are read yet
-			expect(h.status?.state).toBe('connected');
-			expect(yield* tools(h)).toMatchObject({ account: 'personal', listed: false, tools: [] });
-			const start = yield* ask(h, { op: 'sign_in', member: 'm-ada' }).pipe(
-				Effect.flatMap(Schema.decodeUnknownEffect(McpLinkSignIn))
-			);
-			const url = new URL('url' in start ? start.url : '');
+			const url = oauthUrl(h);
 			const page = yield* back(h, url, consent(w, url, 'ada'));
 			expect(page.status).toBe(200);
-			expect(yield* Effect.promise(() => page.text())).toContain('href="https://ws.example/acme/"');
-			expect(h.values.has('tokens')).toBe(false);
-			expect(h.values.get('tokens:m-ada')).toMatchObject({ access_token: 'access-1' });
+			expect(yield* Effect.promise(() => page.text())).toContain(
+				'href="https://ws.example/acme/personal/connection/mcp"'
+			);
+			expect(h.values.get('tokens')).toMatchObject({ access_token: 'access-1' });
 			yield* tools(h, { op: 'approve', tools: ['find_issue'] });
-			expect(yield* call(h, 'find_issue', 'm-ada')).toEqual({
+			expect(yield* call(h, 'find_issue')).toEqual({
 				result: { content: [{ type: 'text', text: 'find_issue ran for ada' }] }
 			});
-			// another member has no sign-in: their call answers where to make it, and reaches the server as nobody
-			const other = yield* call(h, 'find_issue', 'm-bob');
-			expect('sign_in' in other && new URL(other.sign_in).pathname).toBe('/authorize');
-			expect(w.state.calls).toEqual([{ name: 'find_issue', who: 'ada' }]);
-			// and a task with no member at all is refused
-			expect(Exit.isFailure(yield* call(h, 'find_issue', null).pipe(Effect.exit))).toBe(true);
 		})
 	);
 
@@ -597,7 +583,7 @@ describe('an MCP server as a connection', () => {
 					},
 					{ name: 'delete_issue', description: 'Deletes an issue.' }
 				];
-				const later = yield* tools(h, { op: 'refresh', member: null });
+				const later = yield* tools(h, { op: 'refresh' });
 				expect(states(later)).toEqual({ delete_issue: 'new', find_issue: 'changed' });
 				expect(later.tools.find((tool) => tool.name === 'find_issue')?.description).toBe(
 					'Finds an issue.\nBy its number.'
@@ -624,7 +610,6 @@ describe('an MCP server as a connection', () => {
 			const plain = yield* host(mcp(), fetch, Object.fromEntries(h.values), {
 				configuration: {
 					url: 'http://tools.example/mcp',
-					account: 'workspace',
 					policies: [],
 					tools: {}
 				}
@@ -644,7 +629,6 @@ describe('an MCP server as a connection', () => {
 				{
 					configuration: {
 						url: 'https://other.example/mcp',
-						account: 'workspace',
 						policies: [],
 						tools: {}
 					}

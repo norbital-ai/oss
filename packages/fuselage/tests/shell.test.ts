@@ -992,21 +992,20 @@ describe('preview environments drop the meta tools', () => {
 	it('every workspace route returns to the apps launcher while application routes stay', () => {
 		expect(
 			[
-				'/studio',
-				'/studio/changes',
-				'/command-center/people',
-				'/settings/integrations',
-				'/inbox',
-				'/settings/organization',
-				'/command-center/automations',
-				'/settings/secrets'
+				'/workspace/foundry',
+				'/workspace/foundry/changes',
+				'/workspace/command-center/people',
+				'/workspace/connection/integrations',
+				'/personal/approvals',
+				'/workspace/organization/general',
+				'/workspace/command-center/queue/runs',
+				'/workspace/secrets'
 			].map(at)
 		).toEqual(Array.from({ length: 8 }, () => ({ kind: 'home' })));
 		expect(at('/app/sales/quotes')).toEqual({ kind: 'page', app: 'sales', page: 'quotes' });
-		expect(preview_route({ kind: 'studio', surface: 'studio', path: '' }, false)).toEqual({
-			kind: 'studio',
-			surface: 'studio',
-			path: ''
+		expect(preview_route({ kind: 'workspace', route: { kind: 'foundry', path: '' } }, false)).toEqual({
+			kind: 'workspace',
+			route: { kind: 'foundry', path: '' }
 		});
 	});
 	it('the sidebar contains only application modules and no utility groups', () => {
@@ -1047,14 +1046,14 @@ describe('preview environments drop the meta tools', () => {
 	it('the command center includes host metrics & activity when Studio is served, and keeps host-agnostic tabs untethered', () => {
 		const admin = member([], {}, true).actor,
 			staff = member([]).actor;
-		// tethered (Studio served): includes telemetry (Metrics) & activity alongside logs, audit, unified queue, people,
+		// tethered (Studio served): includes metrics & activity alongside logs, audit, queue, people,
 		// Norbius's memory and alerts
 		expect(command_center_tabs(surfaces(m, admin, true, true), true, false)).toEqual([
-			'telemetry',
+			'metrics',
 			'activity',
 			'logs',
 			'audit',
-			'automations',
+			'queue',
 			'people',
 			'memory',
 			'alerts'
@@ -1063,7 +1062,7 @@ describe('preview environments drop the meta tools', () => {
 		expect(command_center_tabs(surfaces(m, admin, true), true, false)).toEqual([
 			'logs',
 			'audit',
-			'automations',
+			'queue',
 			'people',
 			'memory',
 			'alerts'
@@ -1073,7 +1072,7 @@ describe('preview environments drop the meta tools', () => {
 		).not.toContain('memory');
 		// a staff member: their runs only; an external: none
 		expect(command_center_tabs(surfaces(m, staff, false, true), false, false)).toEqual([
-			'automations'
+			'queue'
 		]);
 		expect(
 			command_center_tabs(surfaces(m, member([], { external: true }).actor, false), false, false)
@@ -1100,44 +1099,104 @@ describe('routes and hrefs', () => {
 		expect(at('/app/sales/nope')).toEqual({ kind: 'not_found' });
 		expect(at('/app/hr')).toEqual({ kind: 'not_found' });
 	});
-	it('shell routes; sign-in keeps only a same-origin next', () => {
-		expect(at('/inbox')).toEqual({ kind: 'inbox' });
-		expect(at('/settings/secrets')).toEqual({ kind: 'settings', tab: 'secrets' });
-		// no default or fallback tab: each other spelling is not found
+	it('shell routes; legacy routes return not_found; sign-in keeps only a same-origin next', () => {
+		expect(at('/personal/approvals')).toEqual({
+			kind: 'personal',
+			route: { kind: 'approvals' }
+		});
+		expect(at('/personal/approvals/ongoing')).toEqual({
+			kind: 'personal',
+			route: { kind: 'approvals', sub: { kind: 'ongoing' } }
+		});
+		expect(at('/personal/settings/browser')).toEqual({
+			kind: 'personal',
+			route: { kind: 'settings', sub: { kind: 'browser' } }
+		});
+		expect(at('/workspace/secrets')).toEqual({
+			kind: 'workspace',
+			route: { kind: 'secrets' }
+		});
+		expect(at('/workspace/organization/policies')).toEqual({
+			kind: 'workspace',
+			route: { kind: 'organization', sub: { kind: 'policies' } }
+		});
+		expect(at('/workspace/organization/policies/sales')).toEqual({
+			kind: 'workspace',
+			route: { kind: 'organization', sub: { kind: 'policies', name: 'sales' } }
+		});
+		// ALL legacy paths are purged and return not_found
 		expect([
+			at('/inbox'),
+			at('/inbox/'),
+			at('/connections'),
 			at('/settings'),
-			at('/settings/bogus'),
-			at('/settings/people'),
-			at('/settings/secrets/x'),
-			at('/sign-in/x'),
-			at('/invite/abc/x'),
-			at('/inbox/')
-		]).toEqual(Array.from({ length: 7 }, () => ({ kind: 'not_found' })));
-		// each command center tab is a stable deep link
-		expect([
+			at('/settings/integrations'),
+			at('/settings/secrets'),
+			at('/settings/organization'),
 			at('/command-center'),
 			at('/command-center/audit'),
-			at('/command-center/people'),
-			at('/command-center/x'),
-			at('/command-center/audit/1')
+			at('/studio'),
+			at('/studio/changes/1'),
+			at('/improvements'),
+			at('/improvements/14'),
+			at('/sign-in/x'),
+			at('/invite/abc/x')
+		]).toEqual(Array.from({ length: 15 }, () => ({ kind: 'not_found' })));
+		// canonical command center routes (including pre-declared queue/runs and queue/automations)
+		expect([
+			at('/workspace/command-center'),
+			at('/workspace/command-center/audit'),
+			at('/workspace/command-center/audit/1'),
+			at('/workspace/command-center/people'),
+			at('/workspace/command-center/queue/runs/r-1'),
+			at('/workspace/command-center/queue/automations/nightly'),
+			at('/workspace/command-center/x')
 		]).toEqual([
-			{ kind: 'command_center' },
-			{ kind: 'command_center', tab: 'audit' },
-			{ kind: 'command_center', tab: 'people' },
-			{ kind: 'not_found' },
+			{ kind: 'workspace', route: { kind: 'command_center', sub: { kind: 'root' } } },
+			{ kind: 'workspace', route: { kind: 'command_center', sub: { kind: 'audit' } } },
+			{ kind: 'workspace', route: { kind: 'command_center', sub: { kind: 'audit', id: '1' } } },
+			{ kind: 'workspace', route: { kind: 'command_center', sub: { kind: 'people' } } },
+			{
+				kind: 'workspace',
+				route: {
+					kind: 'command_center',
+					sub: { kind: 'queue', tab: { kind: 'runs', run: 'r-1' } }
+				}
+			},
+			{
+				kind: 'workspace',
+				route: {
+					kind: 'command_center',
+					sub: { kind: 'queue', tab: { kind: 'automations', name: 'nightly' } }
+				}
+			},
 			{ kind: 'not_found' }
 		]);
-		expect([at('/studio'), at('/studio/live'), at('/studio/changes/1')]).toEqual([
-			{ kind: 'studio', surface: 'studio', path: '' },
-			{ kind: 'studio', surface: 'studio', path: 'live' },
-			{ kind: 'studio', surface: 'studio', path: 'changes/1' }
+		expect([
+			at('/workspace/foundry'),
+			at('/workspace/foundry/live'),
+			at('/workspace/foundry/changes/1')
+		]).toEqual([
+			{ kind: 'workspace', route: { kind: 'foundry', path: '' } },
+			{ kind: 'workspace', route: { kind: 'foundry', path: 'live' } },
+			{ kind: 'workspace', route: { kind: 'foundry', path: 'changes/1' } }
 		]);
-		expect(at('/improvements')).toEqual({ kind: 'bulletin', path: '' });
-		expect(at('/improvements/14')).toEqual({ kind: 'bulletin', path: '14' });
-		expect(at('/improvements/reviews/14')).toEqual({ kind: 'not_found' });
-		expect(route(m, new URL('https://x.test/custom/14'), [
-			{ key: 'custom', label: 'Custom', icon: 'lucide:wrench', segment: 'custom' }
-		])).toEqual({ kind: 'studio', surface: 'custom', path: '14' });
+		expect(at('/workspace/bulletin')).toEqual({
+			kind: 'workspace',
+			route: { kind: 'bulletin', path: '' }
+		});
+		expect(at('/workspace/bulletin/14')).toEqual({
+			kind: 'workspace',
+			route: { kind: 'bulletin', path: '14' }
+		});
+		expect(
+			route(m, new URL('https://x.test/workspace/custom/14'), [
+				{ key: 'custom', label: 'Custom', icon: 'lucide:wrench', segment: 'workspace/custom' }
+			])
+		).toEqual({
+			kind: 'workspace',
+			route: { kind: 'host_surface', surface: 'custom', path: '14' }
+		});
 		expect(at('/invite/abc')).toEqual({ kind: 'invite', id: 'abc' });
 		expect(at('/sign-in?next=/app/sales')).toEqual({ kind: 'sign_in', next: '/app/sales' });
 		expect(at('/sign-in?next=//evil.example')).toEqual({ kind: 'sign_in' });
@@ -1148,7 +1207,9 @@ describe('routes and hrefs', () => {
 		expect(
 			['/app/careers/apply', '/sign-in', '/invite/x'].every((p) => is_open_route(m, at(p)))
 		).toBe(true);
-		expect(['/app/sales', '/inbox', '/'].some((p) => is_open_route(m, at(p)))).toBe(false);
+		expect(['/app/sales', '/personal/approvals', '/'].some((p) => is_open_route(m, at(p)))).toBe(
+			false
+		);
 	});
 });
 

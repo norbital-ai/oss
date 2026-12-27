@@ -104,7 +104,7 @@ it('lets administrators reply, mark an item done or explicitly assign it to Norb
 			// Continue with Norbius starts System Norbius in-place on this card (no redirect, no popup panel)
 			await page.getByRole('button', { name: 'Assign to Norbius' }).click();
 			await expect.poll(() => posted.at(-1)).toMatch(/\/ext\/improvements\/one\/assign$/);
-			expect(moved).toEqual(['/improvements/one']);
+			expect(moved).toEqual(['/workspace/bulletin/one']);
 			await expect.element(page.getByText('Norbius is working on this…')).toBeVisible();
 			// When System Norbius pauses for human approval on a tenant write/setting, the approval card renders in-place
 			await expect.element(page.getByText('Allow Norbius to do this?')).not.toBeInTheDocument();
@@ -282,7 +282,7 @@ it('shows members only their own Bulletin tickets with two-way reply and no admi
 				.not.toBeInTheDocument();
 			await page.getByRole('button', { name: 'Cancel' }).click();
 			await page.getByText('Please add Jay to Sales').click();
-			expect(moved).toEqual(['/improvements/t1']);
+			expect(moved).toEqual(['/workspace/bulletin/t1']);
 			mounted.update(at('t1'));
 			await expect.element(page.getByText('What is Jay’s email address?')).toBeVisible();
 			await expect
@@ -464,7 +464,7 @@ it('puts a merge request in Needs you and opens that change in Foundry', async (
 			await page.getByRole('button', { name: 'Steer agent' }).click();
 			await expect.element(steer).toHaveValue('Check the private logs');
 			await page.getByRole('button', { name: /Open in Foundry/ }).click();
-			expect(moved).toEqual(['/studio/change/8']);
+			expect(moved).toEqual(['/workspace/foundry/changes/8']);
 		},
 		{ onNavigate: (path: string) => moved.push(path) },
 		(url) =>

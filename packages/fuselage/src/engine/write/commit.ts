@@ -603,6 +603,23 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 		if (mode.kind === 'approvalDecision' || mode.kind === 'rollback') mode.before?.(c);
 		if (x.readGuards?.inconsistent === true) c.assert('false', 'fingerprint');
 		if (x.writer.timer) c.assert(timerCurrent(c, x.writer.timer), 'fingerprint');
+		const personalMcpCounts = new Map<string, number>();
+		for (const w of x.writes) {
+			if (
+				w.model === 'sys_integration' &&
+				w.op === 'create' &&
+				w.values['integration'] === 'personal_mcp' &&
+				typeof w.values['owner'] === 'string'
+			) {
+				personalMcpCounts.set(w.values['owner'], (personalMcpCounts.get(w.values['owner']) ?? 0) + 1);
+			}
+		}
+		for (const [owner, adding] of personalMcpCounts) {
+			c.assert(
+				`(SELECT count(*) FROM sys_integration WHERE integration = 'personal_mcp' AND owner = ${c.p(owner)}) + ${adding} <= 20`,
+				'fingerprint'
+			);
+		}
 	}
 	if (audit !== undefined && first) {
 		c.cte(

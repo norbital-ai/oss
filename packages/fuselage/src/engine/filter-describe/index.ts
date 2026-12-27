@@ -1258,7 +1258,11 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 
 	const localFields = (fs: readonly LocalFilterField[], today: string): Field[] =>
 		fs.flatMap<Field>((f) => {
-			const offered = fieldOptions({ kind: f.kind }, undefined, f.optional === true, m.workspace.tz, today);
+			const spec =
+				f.kind === 'enum'
+					? ({ kind: 'enum', values: f.values ?? [] } as const)
+					: ({ kind: f.kind } as const);
+			const offered = fieldOptions(spec, undefined, f.optional === true, m.workspace.tz, today);
 			return offered === undefined
 				? []
 				: [

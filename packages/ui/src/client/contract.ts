@@ -5,6 +5,7 @@ import type { Value, FileRef, FileUrlOptions, Kind } from '@norbital-ai/store/ki
 import type { ModelKey, Page, RecordOf, Row, RowOf, SourceColumns, SourceRow, Values, ViewSource } from '../model/types.js';
 import type { PermissionScope, RecordPermissions, RestorePreview } from '../record/types.js';
 import type { Offer } from '../filter/catalog.js';
+import type { LocalFilterField } from '../filter/local.js';
 import type { KindsHost } from '../kinds/context.js';
 /** Which runs a runs read keeps, checked by the host: one run by `id`, a `status`, or runs started with exactly this `input`. */
 export type RunsWhere = {
@@ -342,24 +343,14 @@ export type ViewFuselage = {
 		| ((
 				model: string,
 				text: string,
-				fields?: readonly {
-					name: string;
-					label: string;
-					kind: 'text' | 'number' | 'bool';
-					optional?: boolean;
-				}[],
+				fields?: readonly LocalFilterField[],
 				onStep?: (step: DescribeStep) => void
 		  ) => Effect.Effect<{ where?: Json; order_by?: Json; steps?: readonly DescribeStep[] }, Error>)
 		| undefined;
 	/** `filter.options`: the same condition catalogue a description is offered, so the builder renders exactly what it may author. */
 	options?(
 		model: string,
-		fields?: readonly {
-			name: string;
-			label: string;
-			kind: 'text' | 'number' | 'bool';
-			optional?: boolean;
-		}[]
+		fields?: readonly LocalFilterField[]
 	): Effect.Effect<{ fields: readonly Offer[] }, Error>;
 	approvals: {
 		/** Decides the request's current step; `reason` is required for `reject` and `request_changes` (and a superseder's approve); the requester may `withdraw`. */

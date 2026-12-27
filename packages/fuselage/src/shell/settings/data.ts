@@ -6,7 +6,7 @@ import { FuselageError } from '../../protocol/errors.ts';
 import type { SecretsShape } from '../../engine/secrets.ts';
 import type { EngineManifest } from '../../engine/manifest.ts';
 import type { Authority } from '../../engine/contracts.ts';
-import { ConnectionStatus } from '../../decl/runtime/connection.ts';
+import { ConnectionState, ConnectionStatus } from '../../decl/runtime/connection.ts';
 import type { Json } from '../../decl/values.ts';
 import {
 	allows_personal,
@@ -59,6 +59,7 @@ const InstanceRow = Schema.Struct({
 	integration: Schema.String,
 	owner: nullableText,
 	active: Schema.Boolean,
+	state: ConnectionState,
 	listen: Schema.NullOr(ListeningScope),
 	classifier: Schema.NullOr(ClassifierConfigSchema),
 	status: Schema.NullOr(ConnectionStatus),
@@ -130,6 +131,7 @@ export type Settings = {
 		integration: string;
 		owner: string | null;
 		active: boolean;
+		state: ConnectionState;
 		listen: ListeningScope | null;
 		classifier: ClassifierConfig | null;
 		status: ConnectionStatus | null;
@@ -223,7 +225,7 @@ export const settings = Effect.fn('shell.settings')(function* (
 		),
 		sql(`SELECT value FROM sys_config WHERE key = '${SIGNUP_KEY}'`),
 		sql(
-			'SELECT id, name, integration, owner, active, listen, classifier, status, configuration, revision::int AS revision FROM sys_integration ORDER BY name, id'
+			'SELECT id, name, integration, owner, active, state, listen, classifier, status, configuration, revision::int AS revision FROM sys_integration ORDER BY name, id'
 		),
 		sql(
 			'SELECT id::text AS id, name, audience, task, policies, group_messages, delegation, triage, dm, active FROM sys_envoy ORDER BY name, id'

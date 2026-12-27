@@ -13,7 +13,9 @@
 	let {
 		api,
 		t,
-		locale
+		locale,
+		selected_owner = undefined,
+		on_owner
 	}: {
 		api: {
 			readonly agent: Pick<
@@ -29,13 +31,16 @@
 		};
 		t: (key: string) => string;
 		locale: string;
+		selected_owner?: string | undefined;
+		on_owner?: (owner: string) => void;
 	} = $props();
 
 	/** The picker's value for the workspace's own notes; a member's is their id. */
 	const WORKSPACE = 'workspace';
 	const owners = observe_once(() => api.agent.memory_owners());
 	const upkeep = observe_once(() => api.agent.memory_upkeep());
-	let picked = $state(WORKSPACE);
+	let localPicked = $state(WORKSPACE);
+	const picked = $derived(selected_owner ?? localPicked);
 	let switching = $state<{ readonly kind: 'idle' } | { readonly kind: 'saving' } | { readonly kind: 'failed'; readonly message: string }>({
 		kind: 'idle'
 	});
@@ -73,7 +78,10 @@
 			{options}
 			value={owner}
 			on_change={(next) => {
-				if (next !== null) picked = next;
+				if (next !== null) {
+					localPicked = next;
+					on_owner?.(next);
+				}
 			}}
 		/>
 		{#if upkeep.current !== undefined}

@@ -1,14 +1,10 @@
 import { Option, Schema, Struct } from 'effect';
 
-/** Keep the tab and its creation picker in sync. Undeclared channels belong to envoys. */
+/** Every workspace-scoped integration, channel, or MCP server may be added directly under `/workspace/connection/*`. */
 export const workspaceChoice = (definition: {
 	readonly scope?: 'workspace' | 'personal';
 	readonly personal?: boolean;
-	readonly conversation: boolean;
-	readonly declared: boolean;
-}) =>
-	!definition.personal && definition.scope !== 'personal' &&
-	(definition.declared || !definition.conversation);
+}) => !definition.personal && definition.scope !== 'personal';
 
 export const envoyPolicyHint = 'No workspace policies exist. Define a workspace policy to limit what the envoy can access.';
 
@@ -16,70 +12,69 @@ export const envoyPolicyHint = 'No workspace policies exist. Define a workspace 
 const standalone = {
 	'envoy.create': {
 		label: 'New envoy',
-		path: '/settings/integrations',
-		tab: 'envoys'
+		path: '/workspace/connection/envoys'
 	},
 	'member.invite': {
 		label: 'Invite member',
-		path: '/command-center/people',
-		tab: 'invitations'
+		path: '/workspace/command-center/people/invitations'
 	},
 	'api_key.create': {
 		label: 'New API key',
-		path: '/settings/integrations',
-		tab: 'keys'
+		path: '/workspace/connection/api-keys'
 	}
 } as const;
 const provider = {
 	'integration.create': {
 		label: 'Add connection',
-		path: '/settings/integrations',
-		tab: 'connections'
+		path: '/workspace/connection/integrations'
 	}
 } as const;
 const targeted = {
-	'channel.create': {
-		label: 'Add channel',
-		path: '/settings/integrations',
-		tab: 'envoys',
-		record: '<envoy id>'
-	},
 	'integration.manage': {
 		label: 'Manage connection',
-		path: '/settings/integrations',
-		tab: 'envoys',
+		path: '/workspace/connection/integrations',
 		record: '<connection id>'
 	},
 	'member.manage': {
 		label: 'Member details',
-		path: '/command-center/people',
-		tab: 'members',
+		path: '/workspace/command-center/people/members',
 		record: '<member id>'
 	},
 	'secret.set': {
 		label: 'Set secret',
-		path: '/settings/secrets',
-		tab: 'secrets',
+		path: '/workspace/secrets',
 		record: '<secret name>'
 	},
 	'api_key.manage': {
 		label: 'API key',
-		path: '/settings/integrations',
-		tab: 'keys',
+		path: '/workspace/connection/api-keys',
 		record: '<key id>'
 	}
 } as const;
 export const SYSTEM_UI = { ...standalone, ...provider, ...targeted };
+
+const CONNECTION_PATHS = new Set([
+	'/workspace/connection/integrations',
+	'/workspace/connection/channels',
+	'/workspace/connection/mcp'
+]);
+
+const matchesCapabilityPath = (capability: keyof typeof SYSTEM_UI, pathname: string): boolean => {
+	if (capability === 'integration.create' || capability === 'integration.manage') {
+		return CONNECTION_PATHS.has(pathname);
+	}
+	return SYSTEM_UI[capability].path === pathname;
+};
+
 const identifier = Schema.NonEmptyString.check(Schema.isMaxLength(512));
 /**
  * What the person already said of a new connection, so its form opens holding it: a name and its plain settings (an
- * address, whose account). Never a credential: the person types those into the form themselves.
+ * address). Never a credential: the person types those into the form themselves.
  */
 const Filled = Schema.Struct({
 	name: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isMaxLength(120))),
 	configuration: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json))
 });
-type Filled = typeof Filled.Type;
 /** A link carries them, so together they stay small. */
 const FILLED_MAX = 2000;
 const filledJson = Schema.decodeUnknownOption(Schema.fromJsonString(Filled.fields.configuration.schema));
@@ -118,6 +113,8 @@ export function setupRequest(
 	);
 }
 
+const CHANNEL_INTEGRATIONS = new Set(['email', 'whatsapp', 'telegram', 'slack', 'discord', 'wechat', 'chat']);
+
 export function systemUiPath(request: SystemUiRequest): string {
 	const params = new URLSearchParams({ setup: request.capability });
 	if ('record' in request) params.set('record', request.record);
@@ -125,7 +122,15 @@ export function systemUiPath(request: SystemUiRequest): string {
 	if ('name' in request && request.name !== undefined) params.set('name', request.name);
 	if ('configuration' in request && request.configuration !== undefined)
 		params.set('configuration', JSON.stringify(request.configuration));
-	return SYSTEM_UI[request.capability].path + '?' + params.toString();
+	const base =
+		request.capability === 'integration.create' && request.integration !== undefined
+			? request.integration === 'mcp'
+				? '/workspace/connection/mcp'
+				: CHANNEL_INTEGRATIONS.has(request.integration)
+					? '/workspace/connection/channels'
+					: SYSTEM_UI[request.capability].path
+			: SYSTEM_UI[request.capability].path;
+	return base + '?' + params.toString();
 }
 
 export function systemUiIntent(url: URL): SystemUiIntent | null {
@@ -142,7 +147,7 @@ export function systemUiIntent(url: URL): SystemUiIntent | null {
 			: // what does not read as settings fits no form: the link then opens nothing
 				{ configuration: Option.getOrNull(filledJson(configuration)) })
 	});
-	if (request === undefined || SYSTEM_UI[request.capability].path !== url.pathname) return null;
+	if (request === undefined || !matchesCapabilityPath(request.capability, url.pathname)) return null;
 	return {
 		key: url.searchParams.get('setupRequest') ?? `${capability}:${record ?? integration ?? ''}`,
 		request

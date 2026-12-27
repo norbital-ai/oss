@@ -9,6 +9,8 @@
 	import { Grid, Stack } from '@norbital-ai/ui/layout';
 	import type { Fields } from '@norbital-ai/store/kind';
 	import { ImportStart as ImportStartSchema, type ImportStartInput, type ProviderChoice } from '@norbital-ai/host-api';
+	import type { Json } from '../../decl/values.ts';
+	import type { ChannelPanel, IntegrationPanel, McpPanel } from '../nav.ts';
 	import type { IntegrationClient } from '../../page/integrations.ts';
 	import { classifierConfigOf, listeningScopeOf } from '../../engine/integrations/scope.ts';
 	import ClassifierEditor from './ClassifierEditor.svelte';
@@ -18,6 +20,7 @@
 	import ImportStart from './ImportStart.svelte';
 	import ListeningScopeEditor from './ListeningScopeEditor.svelte';
 	import McpSettings from './McpSettings.svelte';
+	import McpToolsPanel from './McpToolsPanel.svelte';
 	import Setup from './Setup.svelte';
 	import { importStartDraft, toImportStart } from './import-start.ts';
 	import type { ConnectionContext, ConnectionDetailsProps, IntegrationUi } from './setup.ts';
@@ -27,7 +30,10 @@
 		page,
 		connection,
 		driver,
+		scope = 'workspace',
 		configuration = {},
+		configuration_value = undefined,
+		revision = undefined,
 		conversation = false,
 		providers = [],
 		client,
@@ -38,6 +44,8 @@
 		teams,
 		members,
 		policies = [],
+		panel = undefined,
+		on_panel = undefined,
 		source,
 		disconnect,
 		uninstall,
@@ -51,7 +59,10 @@
 		page: ConnectionContext;
 		connection: { readonly id: string; readonly integration: string; readonly name: string };
 		driver: string;
+		scope?: 'workspace' | 'personal';
 		configuration?: Fields | undefined;
+		configuration_value?: Json | undefined;
+		revision?: number | undefined;
 		conversation?: boolean;
 		providers?: readonly ProviderChoice[];
 		client: IntegrationClient;
@@ -67,8 +78,12 @@
 			readonly email: string | null;
 			readonly phone: string | null;
 		}[];
-		/** The workspace's policies, for a connection whose use is granted by policy (an MCP server). */
+		/** The workspace's policies, for a connection whose use is granted by policy (a workspace MCP server). */
 		policies?: readonly string[];
+		/** Active panel parsed from the canonical URL, if URL-controlled. */
+		panel?: IntegrationPanel | ChannelPanel | McpPanel | undefined;
+		/** Navigates to a panel segment (`activity`, `settings`, `account`, `messages`, `tools`, `tools/<name>`, `view/<name>`). */
+		on_panel?: ((segment: string) => void) | undefined;
 		on_saved?: (() => void) | undefined;
 		/** The workspace's own messages: field labels, the definition's tab titles. */
 		translate: (key: string) => string;
@@ -85,7 +100,60 @@
 	let importDraft = $state.raw<ImportStartInput | null>(null);
 	const storedImportStart = (value: unknown) =>
 		Option.getOrNull(Schema.decodeUnknownOption(ImportStartSchema)(value));
+
+	const isMcp = $derived(driver === 'mcp');
+	const defaultTab = $derived(
+		isMcp ? (source.status?.state === 'connected' ? 'tools' : 'account') : 'activity'
+	);
+	let localTab = $state<string | null>(null);
+	let localTool = $state<string | null>(null);
+
+	const activeTab = $derived.by(() => {
+		if (panel !== undefined) {
+			return panel.kind === 'view' ? `${VIEW}${panel.name}` : panel.kind;
+		}
+		return localTab ?? defaultTab;
+	});
+	const activeTool = $derived(
+		panel !== undefined
+			? panel.kind === 'tools'
+				? (panel.tool ?? null)
+				: null
+			: localTool
+	);
+	const handleTabChange = (next: string) => {
+		localTab = next;
+		localTool = null;
+		if (on_panel !== undefined) {
+			on_panel(next.startsWith(VIEW) ? `view/${encodeURIComponent(next.slice(VIEW.length))}` : next);
+		}
+	};
+	const handleSelectTool = (tool: string | null) => {
+		localTool = tool;
+		if (on_panel !== undefined) {
+			on_panel(tool === null ? 'tools' : `tools/${encodeURIComponent(tool)}`);
+		}
+	};
 </script>
+
+{#snippet toolsTab()}
+	<div class="flex h-[28rem] max-h-[65dvh] min-h-0 flex-col">
+		<McpToolsPanel
+			{ctx}
+			{page}
+			{connection}
+			{revision}
+			{configuration_value}
+			{client}
+			connected={source.status?.state === 'connected'}
+			{can_edit}
+			selected_tool={activeTool}
+			on_select_tool={handleSelectTool}
+			{on_saved}
+			{t}
+		/>
+	</div>
+{/snippet}
 
 {#snippet activityTab()}
 	<!-- a log is read in a window of its own, however long it grows -->
@@ -111,10 +179,12 @@
 	{/if}
 {/snippet}
 {#snippet configurationEditor(field: FieldEditor)}
-	{#if driver === 'mcp'}
+	{#if isMcp}
 		<McpSettings
 			{client}
 			connected={source.status?.state === 'connected'}
+			{scope}
+			show_tools={false}
 			{policies}
 			{field}
 			{t}
@@ -228,7 +298,10 @@
 <!-- as tall as what it shows: the page is the one scroll, and every edge inside the card lines up with the card's own -->
 <Tabs
 	class="h-auto"
+	value={activeTab}
+	on_value_change={handleTabChange}
 	tabs={[
+		...(isMcp ? [{ name: 'tools', title: t('Tools'), icon: 'lucide:wrench', body: toolsTab }] : []),
 		{ name: 'activity', title: t('Activity'), icon: 'lucide:activity', body: activityTab },
 		{ name: 'settings', title: t('Settings'), icon: 'lucide:settings-2', body: settingsTab, keep_alive: true },
 		...Object.keys(ui?.views ?? {}).map((name) => ({

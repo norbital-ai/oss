@@ -11,6 +11,7 @@ import type { UiContext } from '@norbital-ai/ui';
 import type { ShellFuselage } from '../runtime.ts';
 import type { Json } from '../../decl/values.ts';
 import type { ImportStartInput, InstanceStatus, LocalText, ProviderChoice } from '@norbital-ai/host-api';
+import type { ConnectionState } from '../../decl/runtime/connection.ts';
 import { local_text } from '../../protocol/instance-status.ts';
 
 /** What an instance's setup view is given (a definition's `+integration.svelte` too): the host is reached through the verbs. */
@@ -120,15 +121,20 @@ export const connectionKind = (
 ): ConnectionKind =>
 	definition?.driver === 'mcp' ? 'mcp' : definition?.conversation === true ? 'channel' : 'integration';
 
-/** Workspace-owned accounts shown in Settings → Connections, each under its kind's tab: non-envoy accounts, plus shared channels whose definition is declared as a workspace connection. */
+/** Every workspace-owned account (`owner === null`) appears in `/workspace/connection/*`. */
 export const workspaceConnection = (
-	instance: { readonly id: string; readonly owner: string | null; readonly integration: string },
-	envoyChannels: readonly { readonly integration: string }[] = [],
-	declaredIntegrations?: ReadonlySet<string>
-) =>
+	instance: { readonly owner: string | null }
+): boolean => instance.owner === null;
+
+/** Strict prerequisite for binding an envoy: workspace-owned conversation channel that is active and connected. */
+export const isHealthyChannel = (
+	instance: { readonly owner: string | null; readonly active: boolean; readonly state: ConnectionState },
+	definition: { readonly conversation: boolean } | undefined
+): boolean =>
 	instance.owner === null &&
-	(!envoyChannels.some((ec) => ec.integration === instance.id) ||
-		declaredIntegrations?.has(instance.integration) === true);
+	definition?.conversation === true &&
+	instance.active === true &&
+	instance.state === 'connected';
 
 /**
  * The OAuth sign-in window, opened by the click that starts a pairing (a popup opened later, once the provider has

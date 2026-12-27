@@ -192,7 +192,7 @@ export const translateRun = Effect.gen(function* () {
 					title: 'The monthly translation limit is reached',
 					body: `Records show their original text until next month. The limit is USD ${usd}.`,
 					to: 'admins',
-					link: { path: '/settings/organization', label: 'Review the limit' },
+					link: { path: '/workspace/organization/assistant', label: 'Review the limit' },
 					i18n: {
 						title: { key: 'The monthly translation limit is reached' },
 						body: {

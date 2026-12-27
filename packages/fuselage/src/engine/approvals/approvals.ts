@@ -528,7 +528,7 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 						: `${c.p(fallbackSingleI18n)}::jsonb`;
 		const link =
 			bulk !== undefined
-				? { path: `/inbox?request=${params.request}`, label: 'Review approval' }
+				? { path: `/personal/approvals/${encodeURIComponent(params.request)}`, label: 'Review approval' }
 				: { model: params.model, id: params.record, label: 'Review approval' };
 		noticePiece(
 			c,

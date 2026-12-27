@@ -12,6 +12,7 @@ import {
 	attempt,
 	authorizeUrl,
 	callbackCompletion,
+	connectionReturnPath,
 	grant,
 	revoke,
 	signInPage,
@@ -553,7 +554,7 @@ const open = Effect.fn('GoogleCalendar.open')(function* (ctx: DriverOpen) {
 		return new Response(null, { status: 204 });
 	});
 	const page = (text: string, signedIn: boolean) =>
-		signInPage(ctx, ctx.personal ? '/connections' : '/settings/integrations', text, signedIn);
+		signInPage(ctx, connectionReturnPath(ctx, 'integration'), text, signedIn);
 	const callback = (query: URLSearchParams) =>
 		completion.run(
 			query.get('state') ?? '',

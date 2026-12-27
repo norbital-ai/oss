@@ -369,17 +369,27 @@ describe('integration scope is one kind', () => {
 		expect(kinds.filter(([, , workspace, personal]) => workspace === personal)).toEqual([]);
 		expect(kinds.filter(([, scope]) => scope === 'personal').map(([name]) => name)).toEqual([
 			'personal_email',
+			'personal_mcp',
 			'personal_whatsapp'
 		]);
 	});
 });
 
 describe('shell personal connections route', () => {
-	it('parses /connections and gates it in navigation_paths', () => {
+	it('parses /personal/connection, refuses legacy /connections, and gates it in navigation_paths', () => {
 		expect(route(manifest, new URL('https://workspace.test/connections'))).toEqual({
-			kind: 'connections'
+			kind: 'not_found'
 		});
-		expect(navigation_paths([], false, true)).toContain('/connections');
-		expect(navigation_paths([], false, false)).not.toContain('/connections');
+		expect(route(manifest, new URL('https://workspace.test/personal/connection'))).toEqual({
+			kind: 'personal',
+			route: { kind: 'connection', sub: { kind: 'root' } }
+		});
+		expect(route(manifest, new URL('https://workspace.test/personal/connection/channels'))).toEqual({
+			kind: 'personal',
+			route: { kind: 'connection', sub: { kind: 'channels' } }
+		});
+		expect(navigation_paths([], false, true)).toContain('/personal/connection/channels');
+		expect(navigation_paths([], false, false)).not.toContain('/personal/connection/channels');
+		expect(navigation_paths([], false, false)).toContain('/personal/connection/skills');
 	});
 });

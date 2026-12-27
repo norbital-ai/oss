@@ -47,7 +47,10 @@ between them and the workspace's administrators. What administrators say to each
 		eventsUrl: string | undefined;
 	} = $props();
 
-	const openId = $derived(path.replace(/^\/+|\/+$/g, '') || null);
+	const segments = $derived(path.split('/').filter(Boolean));
+	const openId = $derived(
+		segments.length === 0 || segments[0] === 'tickets' ? null : (segments[0] ?? null)
+	);
 	const cards = new Cards<readonly MemberTicketSummary[], MemberTicketDetail>({
 		list: () => api.tickets().pipe(Effect.map(({ tickets }) => tickets)),
 		card: (id) => api.ticket(id),
@@ -58,7 +61,18 @@ between them and the workspace's administrators. What administrators say to each
 			TICKET_STATUS[status].closed ? 'closed' : 'open'
 		)
 	);
-	let tab = $state<'open' | 'closed'>('open');
+	let localTab = $state<'open' | 'closed'>('open');
+	const tab = $derived<'open' | 'closed'>(
+		segments[0] === 'tickets'
+			? segments[1] === 'closed'
+				? 'closed'
+				: 'open'
+			: localTab
+	);
+	const chooseTab = (next: 'open' | 'closed') => {
+		localTab = next;
+		onNavigate(`/workspace/bulletin/tickets/${next}`);
+	};
 	const opened = $derived(cards.sheet.status === 'ready' ? cards.sheet.data : null);
 
 	const reply = new Write();
@@ -85,7 +99,7 @@ between them and the workspace's administrators. What administrators say to each
 	const sendRequest = (text: string) =>
 		create.run(api.createTicket({ text }), ({ id }) => {
 			creating = false;
-			tab = 'open';
+			localTab = 'open';
 			return Effect.andThen(
 				cards.readList,
 				Effect.sync(() => onNavigate(cardPath(id)))
@@ -112,13 +126,13 @@ between them and the workspace's administrators. What administrators say to each
 						label: t('Open'),
 						count: byTab.open?.length ?? 0,
 						chosen: tab === 'open',
-						choose: () => (tab = 'open')
+						choose: () => chooseTab('open')
 					},
 					{
 						label: t('Closed'),
 						count: byTab.closed?.length ?? 0,
 						chosen: tab === 'closed',
-						choose: () => (tab = 'closed')
+						choose: () => chooseTab('closed')
 					}
 				]}
 			/>
@@ -197,7 +211,7 @@ between them and the workspace's administrators. What administrators say to each
 	memory="workspace-member-ticket-sheet"
 	title={opened?.ticket.title ?? t('Ticket details')}
 	marks={opened === null ? [] : [KIND[opened.ticket.kind], TICKET_STATUS[opened.ticket.status]]}
-	onClose={() => onNavigate('/improvements')}
+	onClose={() => onNavigate(`/workspace/bulletin/tickets/${tab}`)}
 	{t}
 >
 	{#snippet footer()}

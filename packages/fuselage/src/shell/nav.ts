@@ -1,5 +1,5 @@
 // The shell's navigation: which apps an actor sees, the nav tree of apps and groups, the URL of a
-// page or record, and the route a URL names. Pure: the host and the browser share it.
+// page or record, and the canonical route a URL names. Pure: the host and the browser share it.
 import type { Authority, EngineActor } from '../engine/contracts.ts';
 import type { EngineManifest } from '../engine/manifest.ts';
 import { FUSELAGE } from '../protocol/wire.ts';
@@ -103,17 +103,41 @@ export function navigation_paths(
 		);
 	return [
 		'/',
-		'/inbox',
-		'/improvements',
-		...(personalConnections ? ['/connections'] : []),
+		'/personal/approvals',
+		'/personal/approvals/ongoing',
+		'/personal/approvals/completed',
+		'/personal/settings',
+		'/personal/settings/preferences',
+		'/personal/settings/notifications',
+		'/personal/settings/memory',
+		'/personal/settings/browser',
+		'/workspace/bulletin',
+		'/personal/connection',
+		'/personal/connection/skills',
+		...(personalConnections
+			? ['/personal/connection/channels', '/personal/connection/mcp']
+			: []),
 		...pages(nodes),
 		...(admin
 			? [
-					'/settings/organization',
-					'/settings/integrations',
-					'/settings/secrets',
-					'/command-center',
-					...COMMAND_CENTER_TABS.map((tab) => `/command-center/${tab}`)
+					'/workspace/organization',
+					'/workspace/organization/general',
+					'/workspace/organization/billing',
+					'/workspace/organization/assistant',
+					'/workspace/organization/access',
+					'/workspace/organization/retention',
+					'/workspace/organization/teams',
+					'/workspace/organization/policies',
+					'/workspace/connection',
+					'/workspace/connection/integrations',
+					'/workspace/connection/channels',
+					'/workspace/connection/mcp',
+					'/workspace/connection/skills',
+					'/workspace/connection/envoys',
+					'/workspace/connection/api-keys',
+					'/workspace/secrets',
+					'/workspace/command-center',
+					...COMMAND_CENTER_TABS.map((tab) => `/workspace/command-center/${tab}`)
 				]
 			: [])
 	];
@@ -138,23 +162,12 @@ export const cookie_names = (secure: boolean, path = '') =>
 					preview: '__Secure-fuselage-preview',
 					visitor: '__Secure-fuselage-visitor'
 				};
-/**
- * The cookies' site attributes: over https, partitioned and sent in frames, so a portal page embedded in another site keeps
- * its own sign-in (kept apart from the top-level one: a framing site never borrows a member's session); over plain http
- * (`fuselage dev`), `Lax` without Secure. Every cookie has no Domain and the workspace's `base_path` as its Path: workspaces
- * served under paths of one host use `__Secure-` to keep their sign-ins apart; root workspaces use `__Host-`.
- * Cross-site writes are refused by `cross_site`, not by `SameSite`.
- */
 export const cookie_site = (secure: boolean): string =>
 	secure ? 'SameSite=None; Secure; Partitioned' : 'SameSite=Lax';
 const readHeader = (
 	headers: Headers | Readonly<Record<string, string | undefined>>,
 	name: string
 ): string | null => (headers instanceof Headers ? headers.get(name) : (headers[name] ?? null));
-/**
- * A browser write another site started (a forged form post or fetch): refused before it reaches a handler. A request from
- * a page of this workspace, framed or not, is `same-origin`; a server calling a webhook sends neither header.
- */
 export function cross_site(
 	request: {
 		readonly method: string;
@@ -177,10 +190,10 @@ export const base = (): string =>
 	typeof document === 'undefined'
 		? ''
 		: (document.querySelector('meta[name="fuselage-base"]')?.getAttribute('content') ?? '');
-/** The browser URL of a workspace path (`/inbox` → `/acme/inbox`); anything else as it is. */
+/** The browser URL of a workspace path (`/personal/approvals` → `/acme/personal/approvals`); anything else as it is. */
 export const based = (path: string): string =>
 	path.startsWith('/') && !path.startsWith('//') ? `${base()}${path}` : path;
-/** A browser URL as the workspace names it (`/acme/inbox` → `/inbox`), or `null` for one outside the workspace. */
+/** A browser URL as the workspace names it (`/acme/personal/approvals` → `/personal/approvals`), or `null` for one outside the workspace. */
 export function logical(u: string | URL): URL | null {
 	const x = new URL(u, location.href);
 	if (x.origin !== location.origin) return null;
@@ -207,16 +220,6 @@ export function picker_frame(
 }
 
 export type ShellBoot = {
-	/**
-	 * `logo`: the host's first brand icon, the page's organization mark (`fuselage.org`). `environment`: the non-production
-	 * badge's label (`environment_label`), absent in production. `handle`: the tenant handle the sign-in card names; `apex`:
-	 * where "Change workspace" and "Switch workspace" lead (the host's workspace picker). `sso`: optional host SSO entry
-	 * URL for email sign-in so one platform login carries across workspaces. `organization`: the host lets an administrator edit the
-	 * name and logo (`ShellHostConfig.organization`). `live`: this is a preview environment; the live workspace's address. `recovery`:
-	 * where an administrator repairs the workspace when it will not open (the failure card links it). `billing`: the
-	 * host's billing page (Settings embeds it). `skills`: the host keeps skills an administrator installs. `feedback`: the account menu offers workspace feedback;
-	 * `usage`: it takes page views (`ShellPorts.usage`).
-	 */
 	workspace: {
 		name: string;
 		locale: string;
@@ -231,6 +234,7 @@ export type ShellBoot = {
 		recovery?: string;
 		billing?: string;
 		organization?: true;
+		organization_rename_url?: string;
 		skills?: true;
 		feedback?: true;
 		usage?: true;
@@ -255,58 +259,41 @@ export type ShellBoot = {
 	host_surfaces?: readonly HostSurface[];
 	nav: NavNode[];
 	surfaces: Surfaces;
-	/** The kiosk rows the viewer may open (server-computed via `kiosk_nav`, like `nav`). */
 	kiosks: {
 		readonly name: string;
 		readonly title: string;
 		readonly icon?: string;
 		readonly href: string;
 	}[];
-	/** The automations this member may start by hand from the command center's Automations (`startable_automations`). */
 	startable: readonly {
 		readonly name: string;
 		readonly description: string;
 		readonly needs_input?: boolean;
 	}[];
-	/** Each runtime envoy's display name by ID, for the agent panel's conversation groups. */
 	envoys: { readonly [envoy: string]: string };
-	/** Personal integration definitions this member may connect in `/connections` (empty when the workspace declares none). */
+	/** Personal integration definitions this member may connect in `/personal/connection`. */
 	personal_connections?: readonly string[];
-	/** The host's page where this member signs in to sites by hand for Norbius (`ShellPorts.browser_sign_ins`); absent for one without the browser. */
+	/** The host's page where this member signs in to sites by hand for Norbius (`ShellPorts.browser_sign_ins`). */
 	browser_sign_ins?: string;
-	/** The VAPID public key to subscribe this device to notices with, or `null` when the host sends no push. */
 	push: string | null;
-	/** The staff member's transactional notification preferences and available contact destinations. */
 	notifications?: {
 		readonly channel: 'email' | 'sms';
 		readonly approvals: boolean;
-		/** An administrator's: whether workspace alerts reach them there. */
 		readonly alerts?: boolean;
 		readonly email: string | null;
 		readonly phone: string | null;
 		readonly sms_available: boolean;
 	};
-	/** A visitor page's app and, when it declares one, the Turnstile site key. */
 	visitor: { app: string; site_key?: string } | null;
-	/** What ui's generated forms and record views read per model (its `ModelExposure`), as this caller may use it. */
 	catalog: { readonly [model: string]: ModelExposure };
-	/** Field schemas for every query this caller holds, including its relation layers. */
 	read_catalog: ReadCatalog;
-	/** Inputs of the automations this caller may start; the host still validates every start. */
 	automations: Readonly<Record<string, AutomationExposure>>;
-	/** Result shapes of the automations this caller may start, for decoding their answers. */
 	operation_outputs: OperationOutputs;
-	/** Authorized manifest metadata for the shared search picker. */
 	search: readonly ManifestItem[];
-	/** The agent surface is on but the host binds no AI provider: the panel says so instead of failing each turn. */
 	ai_unconfigured?: true;
-	/** The schema fingerprint the page boots against: the page context sends it as `Fuselage-Contract`. */
 	contract: string;
 };
-/**
- * The environment badge's label: nothing in production (or when unset), `local` for development, and any other name
- * as itself, so an unknown environment is visible rather than mistaken for production.
- */
+
 export function environment_label(environment: string | undefined): string | null {
 	const e = environment?.trim() ?? '';
 	return e === '' || e === 'production' ? null : e === 'development' ? 'local' : e;
@@ -335,7 +322,6 @@ const holdsApp = (authority: Authority, name: string) =>
 		(app) => app === '*' || app === name || name.startsWith(`${app}/`)
 	);
 
-/** The four kinds of `audience`; `public` apps run every viewer as the visitor. */
 export function audience_of(spec: AppSpec | undefined): 'members' | 'external' | 'all' | 'public' {
 	const a = spec?.audience ?? 'members';
 	return typeof a === 'object' ? 'public' : a;
@@ -345,11 +331,6 @@ export const challenge_of = (m: ShellManifest, app: string): true | undefined =>
 	return typeof a === 'object' ? a.challenge : undefined;
 };
 
-/**
- * Whether `auth` may open `app`. A visitor sees only its own public app, as does a member whose policy names it; a
- * member sees an app whose audience admits their kind and that a held policy's `capabilities.apps` admits (a name, `*`, or a `<group>/` prefix); an administrator
- * sees every app, public ones included, so they can try a form.
- */
 export function can_open(m: ShellManifest, auth: Authority, app: string): boolean {
 	const spec = appOf(m, app);
 	if (spec === undefined || spec.shell === 'kiosk') return false;
@@ -363,11 +344,6 @@ export function can_open(m: ShellManifest, auth: Authority, app: string): boolea
 	return holdsApp(auth, app);
 }
 
-/**
- * A document may be framed by the workspace itself and the origins in the app or kiosk’s `embed` list, and loads images
- * only from itself (tenant files are same-origin), `data:` and `blob:`: a remote image fetches on render, so text an
- * agent or a record wrote could leak data in its URL with no click. `path` is the workspace path without a base.
- */
 export function frame_policy(m: ShellManifest, path: string): string {
 	const r = route(m, new URL(path, 'http://x'));
 	const embed =
@@ -379,15 +355,9 @@ export function frame_policy(m: ShellManifest, path: string): string {
 	return `${["frame-ancestors 'self'", ...(embed ?? [])].join(' ')}; img-src 'self' data: blob:`;
 }
 
-/** A member whose policy names a public app by name (never `*` or a group) opens it as themselves, not as its visitor. */
 export const holds_public = (auth: Authority, app: string): boolean =>
 	auth.actor.kind === 'member' && !auth.admin && auth.capabilities.apps.includes(app);
 
-/**
- * `fuselage.href(app, page?, record?)`: a page's one canonical address. Pages are named (`/app/<app>/<page>`), except the
- * page named as its app folder's own leaf, whose address is the folder (`/app/hr/entities` for `hr/entities`' page
- * `entities`; `page` omitted names that one). `route` refuses every other spelling.
- */
 export function href(app: string, page?: string, record?: { model: string; id: string }): string {
 	const path = `${APP_PREFIX}${app}${page === undefined || page === leafOf(app) ? '' : `/${page}`}`;
 	return record === undefined
@@ -395,12 +365,10 @@ export function href(app: string, page?: string, record?: { model: string; id: s
 		: `${path}?record=${encodeURIComponent(record.model)}/${encodeURIComponent(record.id)}`;
 }
 const leafOf = (app: string) => app.split('/').at(-1);
-/** `fuselage.kiosk_href(kiosk, page?)`: `/kiosk/<kiosk>[/<page>]`. Kiosks take no record stack. */
 export function kiosk_href(kiosk: string, page?: string): string {
 	return `${KIOSK_PREFIX}${kiosk}${page === undefined ? '' : `/${page}`}`;
 }
 
-/** The kiosk rows a caller may open, in name order. */
 export function kiosk_nav(
 	m: EngineManifest,
 	authority: Authority | null
@@ -428,7 +396,6 @@ export function kiosk_nav(
 		});
 }
 
-/** Authorized input metadata for native automation forms. */
 export function automation_inputs(
 	m: EngineManifest,
 	authority: Authority
@@ -455,10 +422,6 @@ export function automation_inputs(
 	);
 }
 
-/**
- * The automations `authority` may start from the command center's Automations. One with a required input opens its
- * native form first (`needs_input`), so a new automation is runnable without a bespoke page.
- */
 export function startable_automations(
 	m: EngineManifest,
 	authority: Authority
@@ -480,7 +443,6 @@ export function startable_automations(
 		});
 }
 
-/** The nav tree `auth` sees: top-level apps and groups in `workspace.apps` order, then by name; empty groups dropped. */
 export function nav(m: ShellManifest, auth: Authority): NavNode[] {
 	const groups = m.groups ?? {};
 	const node = (name: string): NavNode | null => {
@@ -538,13 +500,6 @@ export function nav(m: ShellManifest, auth: Authority): NavNode[] {
 		.filter((n) => n !== null);
 }
 
-/**
- * The shell's own surfaces an actor gets: externals never see settings, automation runs, the staff inbox or Studio.
- * Settings and logs are an administrator's; Studio is every staff member's (their own draft; the host decides what a
- * non-administrator may do) on a host that serves it (an untethered workspace has none). The command
- * center is every staff member's (`runs`); its tabs follow the rest. A preview environment (`preview`) drops the meta
- * tools entirely: only application modules remain.
- */
 export type Surfaces = {
 	inbox: boolean;
 	runs: boolean;
@@ -571,20 +526,108 @@ export function surfaces(
 	};
 }
 
+// ── Canonical system route grammar (`/<workspace|personal>/<module>/<subview>[/<id>[/<panel>[/<leaf>]]]`) ──
+
+export const SKILL_TIERS = ['system', 'external', 'custom'] as const;
+export type SkillTier = (typeof SKILL_TIERS)[number];
+export type SkillPanel = 'overview' | 'files';
+
+export type IntegrationPanel =
+	| { readonly kind: 'activity' | 'settings' | 'account' }
+	| { readonly kind: 'view'; readonly name: string };
+export type ChannelPanel = IntegrationPanel | { readonly kind: 'messages' };
+export type McpPanel =
+	| { readonly kind: 'tools'; readonly tool?: string }
+	| { readonly kind: 'activity' | 'settings' | 'account' };
+export type EnvoyPanel =
+	| { readonly kind: 'sessions'; readonly session?: string }
+	| { readonly kind: 'overview' | 'channels' | 'activity' };
+export type SkillRoute = {
+	readonly tier: SkillTier;
+	readonly item?: { readonly name: string; readonly panel?: SkillPanel };
+};
+
+export type WorkspaceConnectionRoute =
+	| { readonly kind: 'root' }
+	| { readonly kind: 'integrations'; readonly item?: { readonly id: string; readonly panel?: IntegrationPanel } }
+	| { readonly kind: 'channels'; readonly item?: { readonly id: string; readonly panel?: ChannelPanel } }
+	| { readonly kind: 'mcp'; readonly item?: { readonly id: string; readonly panel?: McpPanel } }
+	| { readonly kind: 'skills'; readonly at?: SkillRoute }
+	| { readonly kind: 'envoys'; readonly item?: { readonly id: string; readonly panel?: EnvoyPanel } }
+	| { readonly kind: 'api_keys'; readonly id?: string };
+
+export type PersonalConnectionRoute =
+	| { readonly kind: 'root' }
+	| { readonly kind: 'channels'; readonly item?: { readonly id: string; readonly panel?: ChannelPanel } }
+	| { readonly kind: 'mcp'; readonly item?: { readonly id: string; readonly panel?: McpPanel } }
+	| { readonly kind: 'skills'; readonly at?: SkillRoute };
+
+export const COMMAND_CENTER_TABS = [
+	'metrics',
+	'activity',
+	'logs',
+	'audit',
+	'queue',
+	'people',
+	'memory',
+	'alerts'
+] as const;
+export type CommandCenterTab = (typeof COMMAND_CENTER_TABS)[number];
+
+export type CommandCenterRoute =
+	| { readonly kind: 'root' }
+	| { readonly kind: 'metrics' | 'activity' | 'logs' | 'alerts' }
+	| { readonly kind: 'audit'; readonly id?: string }
+	| {
+			readonly kind: 'queue';
+			readonly tab?:
+				| { readonly kind: 'runs'; readonly run?: string }
+				| { readonly kind: 'automations'; readonly name?: string };
+	  }
+	| {
+			readonly kind: 'people';
+			readonly tab?: { readonly kind: 'members' | 'invitations'; readonly id?: string };
+	  }
+	| { readonly kind: 'memory'; readonly owner?: 'workspace' | string };
+
+export type OrganizationSubRoute =
+	| { readonly kind: 'general' | 'billing' | 'assistant' | 'access' | 'retention' }
+	| { readonly kind: 'teams'; readonly id?: string }
+	| { readonly kind: 'policies'; readonly name?: string };
+
+export type WorkspaceRoute =
+	| { readonly kind: 'connection'; readonly sub: WorkspaceConnectionRoute }
+	| { readonly kind: 'organization'; readonly sub?: OrganizationSubRoute }
+	| { readonly kind: 'secrets'; readonly name?: string }
+	| { readonly kind: 'command_center'; readonly sub: CommandCenterRoute }
+	| { readonly kind: 'foundry'; readonly path: string }
+	| { readonly kind: 'bulletin'; readonly path: string }
+	| { readonly kind: 'host_surface'; readonly surface: string; readonly path: string };
+
+export type PersonalSettingsSubRoute =
+	| { readonly kind: 'preferences' | 'notifications' | 'browser' }
+	| { readonly kind: 'memory'; readonly id?: string };
+
+export type PersonalApprovalsSubRoute =
+	| { readonly kind: 'ongoing' | 'completed' }
+	| { readonly kind: 'request'; readonly id: string };
+
+export type PersonalRoute =
+	| { readonly kind: 'connection'; readonly sub: PersonalConnectionRoute }
+	| { readonly kind: 'settings'; readonly sub?: PersonalSettingsSubRoute }
+	| { readonly kind: 'approvals'; readonly sub?: PersonalApprovalsSubRoute };
+
 export type Route =
-	| { kind: 'page'; app: string; page: string; record?: { model: string; id: string } }
-	| { kind: 'kiosk'; kiosk: string; page: string }
-	| { kind: 'home' }
-	| { kind: 'inbox' }
-	| { kind: 'connections' }
-	| { kind: 'settings'; tab: SettingsTab }
-	| { kind: 'bulletin'; path: string }
-	| { kind: 'command_center'; tab?: CommandCenterTab }
-	| { kind: 'studio'; surface: string; path: string }
-	| { kind: 'sign_in'; next?: string }
-	| { kind: 'invite'; id: string }
-	| { kind: 'verify_email'; token: string }
-	| { kind: 'not_found' };
+	| { readonly kind: 'home' }
+	| { readonly kind: 'page'; readonly app: string; readonly page: string; readonly record?: { readonly model: string; readonly id: string } }
+	| { readonly kind: 'kiosk'; readonly kiosk: string; readonly page: string }
+	| { readonly kind: 'workspace'; readonly route: WorkspaceRoute }
+	| { readonly kind: 'personal'; readonly route: PersonalRoute }
+	| { readonly kind: 'sign_in'; readonly next?: string }
+	| { readonly kind: 'invite'; readonly id: string }
+	| { readonly kind: 'verify_email'; readonly token: string }
+	| { readonly kind: 'not_found' };
+
 /** The compiled page module a page or kiosk route names. */
 export const page_chunk_key = (r: Route): string | null =>
 	r.kind === 'page'
@@ -592,47 +635,25 @@ export const page_chunk_key = (r: Route): string | null =>
 		: r.kind === 'kiosk'
 			? `kiosk/${r.kiosk}/${r.page}`
 			: null;
-/** Settings proper (organization), then the System pages (integrations, secrets). */
-const SETTINGS_TABS = ['organization', 'integrations', 'secrets'] as const;
-export type SettingsTab = (typeof SETTINGS_TABS)[number];
+
 /**
- * The command center's tabs, each a deep link `/command-center/<tab>`: workspace telemetry & activity (when the host
- * provides `StudioPort.inspect`), runtime logs, the audit trail, the unified queue (automations, runs & AI sessions),
- * people, Norbius's memory (the workspace's and every member's notes), and what administrators are alerted to.
- */
-const COMMAND_CENTER_TABS = [
-	'telemetry',
-	'activity',
-	'logs',
-	'audit',
-	'automations',
-	'people',
-	'memory',
-	'alerts'
-] as const;
-export type CommandCenterTab = (typeof COMMAND_CENTER_TABS)[number];
-const named = <T extends string>(tabs: readonly T[], value: string | undefined): T | undefined =>
-	tabs.find((t) => t === value);
-/**
- * A preview environment opens only application modules; workspace administration URLs return to the apps launcher.
+ * A preview environment opens only application modules (and personal preferences); workspace administration
+ * URLs return to the apps launcher.
  */
 export function preview_route(r: Route, preview: boolean): Route {
-	return preview &&
-		(r.kind === 'bulletin' ||
-			r.kind === 'studio' ||
-			r.kind === 'command_center' ||
-			r.kind === 'settings' ||
-			r.kind === 'inbox' ||
-			r.kind === 'connections')
-		? { kind: 'home' }
-		: r;
+	if (!preview) return r;
+	if (r.kind === 'workspace') return { kind: 'home' };
+	if (
+		r.kind === 'personal' &&
+		!(r.route.kind === 'settings' && r.route.sub?.kind === 'preferences')
+	) {
+		return { kind: 'home' };
+	}
+	return r;
 }
 
 /**
- * The command center tabs a viewer gets, in order: Telemetry and Activity appear for administrators on a host that
- * serves workspace inspection (`s.studio`); Logs, Audit, People and Alerts are an administrator's, and Memory an
- * administrator's where Norbius serves staff (`s.agent`); the Queue (runs, automations, and for administrators all AI
- * sessions & transcripts in one causation tree) is every staff member's. Empty: no command center.
+ * The command center tabs a viewer gets, in order. Empty: no command center.
  */
 export function command_center_tabs(
 	s: Surfaces,
@@ -642,9 +663,9 @@ export function command_center_tabs(
 	if (preview || !s.runs) return [];
 	const lead = admin && s.settings;
 	return COMMAND_CENTER_TABS.filter((tab) =>
-		tab === 'automations'
+		tab === 'queue'
 			? true
-			: tab === 'telemetry' || tab === 'activity'
+			: tab === 'metrics' || tab === 'activity'
 				? lead && s.studio
 				: tab === 'people'
 					? lead && !preview
@@ -654,12 +675,280 @@ export function command_center_tabs(
 	);
 }
 
+const named = <T extends string>(tabs: readonly T[], value: string | undefined): T | undefined =>
+	tabs.find((t) => t === value);
+
+function parseIntegrationPanel(rest: readonly string[]): IntegrationPanel | null {
+	if (rest.length === 1) {
+		const panel = named(['activity', 'settings', 'account'] as const, rest[0]);
+		return panel === undefined ? null : { kind: panel };
+	}
+	if (rest.length === 2 && rest[0] === 'view' && rest[1]) {
+		return { kind: 'view', name: rest[1] };
+	}
+	return null;
+}
+
+function parseChannelPanel(rest: readonly string[]): ChannelPanel | null {
+	if (rest.length === 1 && rest[0] === 'messages') return { kind: 'messages' };
+	return parseIntegrationPanel(rest);
+}
+
+function parseMcpPanel(rest: readonly string[]): McpPanel | null {
+	if (rest.length === 1) {
+		const panel = named(['tools', 'activity', 'settings', 'account'] as const, rest[0]);
+		return panel === undefined ? null : { kind: panel };
+	}
+	if (rest.length === 2 && rest[0] === 'tools' && rest[1]) {
+		return { kind: 'tools', tool: rest[1] };
+	}
+	return null;
+}
+
+function parseEnvoyPanel(rest: readonly string[]): EnvoyPanel | null {
+	if (rest.length === 1) {
+		const panel = named(['overview', 'channels', 'sessions', 'activity'] as const, rest[0]);
+		return panel === undefined ? null : { kind: panel };
+	}
+	if (rest.length === 2 && rest[0] === 'sessions' && rest[1]) {
+		return { kind: 'sessions', session: rest[1] };
+	}
+	return null;
+}
+
+function parseSkillRoute(rest: readonly string[]): SkillRoute | undefined | null {
+	if (rest.length === 0) return undefined;
+	const tier = named(SKILL_TIERS, rest[0]);
+	if (tier === undefined) return null;
+	if (rest.length === 1) return { tier };
+	const name = rest[1];
+	if (!name) return null;
+	if (rest.length === 2) return { tier, item: { name } };
+	if (rest.length === 3) {
+		const panel = named(['overview', 'files'] as const, rest[2]);
+		return panel === undefined ? null : { tier, item: { name, panel } };
+	}
+	return null;
+}
+
+function parseWorkspaceConnection(rest: readonly string[]): WorkspaceConnectionRoute | null {
+	if (rest.length === 0) return { kind: 'root' };
+	const [sub, id, ...tail] = rest;
+	switch (sub) {
+		case 'integrations': {
+			if (id === undefined) return { kind: 'integrations' };
+			if (!id) return null;
+			if (tail.length === 0) return { kind: 'integrations', item: { id } };
+			const panel = parseIntegrationPanel(tail);
+			return panel === null ? null : { kind: 'integrations', item: { id, panel } };
+		}
+		case 'channels': {
+			if (id === undefined) return { kind: 'channels' };
+			if (!id) return null;
+			if (tail.length === 0) return { kind: 'channels', item: { id } };
+			const panel = parseChannelPanel(tail);
+			return panel === null ? null : { kind: 'channels', item: { id, panel } };
+		}
+		case 'mcp': {
+			if (id === undefined) return { kind: 'mcp' };
+			if (!id) return null;
+			if (tail.length === 0) return { kind: 'mcp', item: { id } };
+			const panel = parseMcpPanel(tail);
+			return panel === null ? null : { kind: 'mcp', item: { id, panel } };
+		}
+		case 'skills': {
+			const at = parseSkillRoute(rest.slice(1));
+			return at === null ? null : { kind: 'skills', ...(at === undefined ? {} : { at }) };
+		}
+		case 'envoys': {
+			if (id === undefined) return { kind: 'envoys' };
+			if (!id) return null;
+			if (tail.length === 0) return { kind: 'envoys', item: { id } };
+			const panel = parseEnvoyPanel(tail);
+			return panel === null ? null : { kind: 'envoys', item: { id, panel } };
+		}
+		case 'api-keys': {
+			if (id === undefined) return { kind: 'api_keys' };
+			return tail.length === 0 && id !== '' ? { kind: 'api_keys', id } : null;
+		}
+		default:
+			return null;
+	}
+}
+
+function parsePersonalConnection(rest: readonly string[]): PersonalConnectionRoute | null {
+	if (rest.length === 0) return { kind: 'root' };
+	const [sub, id, ...tail] = rest;
+	switch (sub) {
+		case 'channels': {
+			if (id === undefined) return { kind: 'channels' };
+			if (!id) return null;
+			if (tail.length === 0) return { kind: 'channels', item: { id } };
+			const panel = parseChannelPanel(tail);
+			return panel === null ? null : { kind: 'channels', item: { id, panel } };
+		}
+		case 'mcp': {
+			if (id === undefined) return { kind: 'mcp' };
+			if (!id) return null;
+			if (tail.length === 0) return { kind: 'mcp', item: { id } };
+			const panel = parseMcpPanel(tail);
+			return panel === null ? null : { kind: 'mcp', item: { id, panel } };
+		}
+		case 'skills': {
+			const at = parseSkillRoute(rest.slice(1));
+			return at === null ? null : { kind: 'skills', ...(at === undefined ? {} : { at }) };
+		}
+		default:
+			return null;
+	}
+}
+
+function parseCommandCenter(rest: readonly string[]): CommandCenterRoute | null {
+	if (rest.length === 0) return { kind: 'root' };
+	const [sub, a, b, ...extra] = rest;
+	if (extra.length > 0) return null;
+	switch (sub) {
+		case 'metrics':
+		case 'activity':
+		case 'logs':
+		case 'alerts':
+			return a === undefined ? { kind: sub } : null;
+		case 'audit':
+			if (b !== undefined) return null;
+			return a === undefined ? { kind: 'audit' } : a !== '' ? { kind: 'audit', id: a } : null;
+		case 'queue': {
+			if (a === undefined) return { kind: 'queue' };
+			if (a === 'runs')
+				return b === undefined
+					? { kind: 'queue', tab: { kind: 'runs' } }
+					: b !== ''
+						? { kind: 'queue', tab: { kind: 'runs', run: b } }
+						: null;
+			if (a === 'automations')
+				return b === undefined
+					? { kind: 'queue', tab: { kind: 'automations' } }
+					: b !== ''
+						? { kind: 'queue', tab: { kind: 'automations', name: b } }
+						: null;
+			return null;
+		}
+		case 'people': {
+			if (a === undefined) return { kind: 'people' };
+			if (a !== 'members' && a !== 'invitations') return null;
+			return b === undefined
+				? { kind: 'people', tab: { kind: a } }
+				: b !== ''
+					? { kind: 'people', tab: { kind: a, id: b } }
+					: null;
+		}
+		case 'memory':
+			if (b !== undefined) return null;
+			return a === undefined
+				? { kind: 'memory' }
+				: a !== ''
+					? { kind: 'memory', owner: a }
+					: null;
+		default:
+			return null;
+	}
+}
+
+function parseWorkspace(rest: readonly string[], hostSurfaces?: readonly HostSurface[]): WorkspaceRoute | null {
+	const [mod, ...tail] = rest;
+	if (!mod) return null;
+	switch (mod) {
+		case 'connection': {
+			const sub = parseWorkspaceConnection(tail);
+			return sub === null ? null : { kind: 'connection', sub };
+		}
+		case 'organization': {
+			if (tail.length === 0) return { kind: 'organization' };
+			const [sub, id, ...extra] = tail;
+			if (extra.length > 0) return null;
+			const simple = named(['general', 'billing', 'assistant', 'access', 'retention'] as const, sub);
+			if (simple !== undefined) return id === undefined ? { kind: 'organization', sub: { kind: simple } } : null;
+			if (sub === 'teams')
+				return id === undefined
+					? { kind: 'organization', sub: { kind: 'teams' } }
+					: id !== ''
+						? { kind: 'organization', sub: { kind: 'teams', id } }
+						: null;
+			if (sub === 'policies')
+				return id === undefined
+					? { kind: 'organization', sub: { kind: 'policies' } }
+					: id !== ''
+						? { kind: 'organization', sub: { kind: 'policies', name: id } }
+						: null;
+			return null;
+		}
+		case 'secrets':
+			if (tail.length === 0) return { kind: 'secrets' };
+			return tail.length === 1 && tail[0] ? { kind: 'secrets', name: tail[0] } : null;
+		case 'command-center': {
+			const sub = parseCommandCenter(tail);
+			return sub === null ? null : { kind: 'command_center', sub };
+		}
+		case 'foundry':
+			return { kind: 'foundry', path: tail.join('/') };
+		case 'bulletin':
+			return { kind: 'bulletin', path: tail.join('/') };
+		default: {
+			const full = `workspace/${rest.join('/')}`;
+			const hs = hostSurfaces?.find(
+				(s) => full === s.segment || full.startsWith(`${s.segment}/`)
+			);
+			if (hs === undefined) return null;
+			const subPath = full.length > hs.segment.length ? full.slice(hs.segment.length + 1) : '';
+			return { kind: 'host_surface', surface: hs.key, path: subPath };
+		}
+	}
+}
+
+function parsePersonal(rest: readonly string[]): PersonalRoute | null {
+	const [mod, ...tail] = rest;
+	if (!mod) return null;
+	switch (mod) {
+		case 'connection': {
+			const sub = parsePersonalConnection(tail);
+			return sub === null ? null : { kind: 'connection', sub };
+		}
+		case 'settings': {
+			if (tail.length === 0) return { kind: 'settings' };
+			const [sub, id, ...extra] = tail;
+			if (extra.length > 0) return null;
+			const simple = named(['preferences', 'notifications', 'browser'] as const, sub);
+			if (simple !== undefined) return id === undefined ? { kind: 'settings', sub: { kind: simple } } : null;
+			if (sub === 'memory')
+				return id === undefined
+					? { kind: 'settings', sub: { kind: 'memory' } }
+					: id !== ''
+						? { kind: 'settings', sub: { kind: 'memory', id } }
+						: null;
+			return null;
+		}
+		case 'approvals': {
+			if (tail.length === 0) return { kind: 'approvals' };
+			if (tail.length !== 1 || !tail[0]) return null;
+			if (tail[0] === 'ongoing' || tail[0] === 'completed')
+				return { kind: 'approvals', sub: { kind: tail[0] } };
+			return { kind: 'approvals', sub: { kind: 'request', id: tail[0] } };
+		}
+		default:
+			return null;
+	}
+}
+
 /**
- * The route a URL names, at its one canonical spelling only: any other is `not_found` (the server already redirects
- * doubled and trailing slashes). An app name is a folder path, so the longest declared app prefix wins.
+ * The route a URL names, at its one canonical spelling only: any legacy or unknown path is `not_found`.
+ * An app name is a folder path, so the longest declared app prefix wins.
  */
 export function route(m: ShellManifest, url: URL, hostSurfaces?: readonly HostSurface[]): Route {
-	const seg = url.pathname.split('/').slice(1).map(decodeURIComponent);
+	let seg: string[];
+	try {
+		seg = url.pathname.split('/').slice(1).map(decodeURIComponent);
+	} catch {
+		return { kind: 'not_found' };
+	}
 	if (seg[0] === 'kiosk') {
 		for (let n = seg.length; n > 1; n--) {
 			const kiosk = seg.slice(1, n).join('/');
@@ -671,38 +960,19 @@ export function route(m: ShellManifest, url: URL, hostSurfaces?: readonly HostSu
 		}
 		return { kind: 'not_found' };
 	}
-	if (seg[0] === 'improvements')
-		return seg.length <= 2 ? { kind: 'bulletin', path: seg[1] ?? '' } : { kind: 'not_found' };
-	const hostSurface = hostSurfaces?.find((s) => s.segment === seg[0]);
-	if (hostSurface !== undefined) {
-		return { kind: 'studio', surface: hostSurface.key, path: seg.slice(1).join('/') };
-	}
 	switch (seg[0]) {
 		case '':
-			return { kind: 'home' };
-		case 'inbox':
-			return seg.length === 1 ? { kind: 'inbox' } : { kind: 'not_found' };
-		case 'connections':
-			return seg.length === 1 ? { kind: 'connections' } : { kind: 'not_found' };
-		case 'settings': {
-			const tab = named(SETTINGS_TABS, seg[1]);
-			return seg.length === 2 && tab !== undefined
-				? { kind: 'settings', tab }
-				: { kind: 'not_found' };
+			return seg.length === 1 ? { kind: 'home' } : { kind: 'not_found' };
+		case 'workspace': {
+			const parsed = parseWorkspace(seg.slice(1), hostSurfaces);
+			return parsed === null ? { kind: 'not_found' } : { kind: 'workspace', route: parsed };
 		}
-		case 'command-center': {
-			if (seg.length === 1) return { kind: 'command_center' };
-			const tab = named(COMMAND_CENTER_TABS, seg[1]);
-			return seg.length === 2 && tab !== undefined
-				? { kind: 'command_center', tab }
-				: { kind: 'not_found' };
-		}
-		case 'studio': {
-			return { kind: 'studio', surface: 'studio', path: seg.slice(1).join('/') };
+		case 'personal': {
+			const parsed = parsePersonal(seg.slice(1));
+			return parsed === null ? { kind: 'not_found' } : { kind: 'personal', route: parsed };
 		}
 		case 'sign-in': {
 			if (seg.length > 1) return { kind: 'not_found' };
-			// only a path on this origin: the URL parser reads `/\host`, `/<tab>/host` and `//host` as another host, so resolve and compare
 			const next = url.searchParams.get('next'),
 				target = next?.startsWith('/') ? new URL(next, url) : undefined;
 			return {
@@ -742,18 +1012,15 @@ export function route(m: ShellManifest, url: URL, hostSurfaces?: readonly HostSu
 	return { kind: 'not_found' };
 }
 
-/** The record a `?record=<model>/<id>` link opens over any shell route (the top of `records_of`'s stack). */
 function recordOf(url: URL): { model: string; id: string } | null {
 	return records_of(url).at(-1) ?? null;
 }
-/** The record-sheet stack: each `?record=` in order, the last on top; a malformed entry is skipped. */
 export function records_of(url: URL): { model: string; id: string }[] {
 	return url.searchParams.getAll('record').flatMap((v) => {
 		const [, model, id] = /^([a-z][a-z0-9_]*)\/(.+)$/.exec(v) ?? [];
 		return model === undefined || id === undefined ? [] : [{ model, id }];
 	});
 }
-/** The URL with the record stack cut back to its first `depth` sheets (closing one closes those above it). */
 export function with_records(url: URL, depth: number): URL {
 	const next = new URL(url),
 		kept = records_of(url).slice(0, depth);
@@ -762,7 +1029,6 @@ export function with_records(url: URL, depth: number): URL {
 	return next;
 }
 
-/** What a signed-out viewer may open: public app and kiosk pages, sign-in and invitation. */
 export function is_open_route(m: ShellManifest, r: Route): boolean {
 	return (
 		r.kind === 'sign_in' ||

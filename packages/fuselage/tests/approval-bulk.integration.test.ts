@@ -171,7 +171,7 @@ layer(workspace)('an approval request that holds many rows', (it) => {
 				{
 					title: 'Approval needed · Import · 50 Roster days',
 					body: 'Lead review: Import · 50 Roster days awaits your decision.',
-					link: { path: `/inbox?request=${res.request_id}`, label: 'Review approval' }
+					link: { path: `/personal/approvals/${res.request_id}`, label: 'Review approval' }
 				}
 			]);
 

@@ -276,3 +276,65 @@ it.live("the log is filtered by connection and person, names both, and shows a m
 		})
 	)
 );
+
+it.live('supports v7 log query fields (levels, multi-by, event, exclude_events, invocation)', () =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const { t, context, page, ana } = yield* setup;
+			yield* writeStatus('anas', { state: 'error', error: 'Boom' }).pipe(Effect.provide(context));
+			yield* writeStatus('shared', { state: 'connected' }).pipe(Effect.provide(context));
+			const caller = yield* page(ana);
+			yield* caller.act('items', 'create', [{ title: 1 }]);
+
+			const admin = yield* t.session(t.admin.actor.kind === 'member' ? t.admin.actor.id : '');
+			const Body = Schema.Struct({
+				value: Schema.Struct({
+					rows: Schema.Array(
+						Schema.Struct({
+							event: Schema.String,
+							level: Schema.String,
+							invocation: Schema.String
+						})
+					)
+				})
+			});
+			const queryRows = (query: Json) =>
+				Effect.gen(function* () {
+					const response = yield* t.handle(
+						new Request('http://localhost/__fuselage/shell/logs/query', {
+							method: 'POST',
+							headers: { cookie: admin, 'content-type': 'application/json' },
+							body: JSON.stringify(query)
+						})
+					);
+					expect(response.status).toBe(200);
+					const body = yield* Effect.promise(() => response.json());
+					return (yield* Schema.decodeUnknownEffect(Body)(body)).value.rows;
+				});
+
+			const warnOrErr = yield* queryRows({ levels: ['warn', 'error'] });
+			expect(warnOrErr.length).toBeGreaterThanOrEqual(2);
+			expect(warnOrErr.every((r) => r.level === 'warn' || r.level === 'error')).toBe(true);
+
+			const onlyState = yield* queryRows({ event: 'connection.state' });
+			expect(onlyState.length).toBeGreaterThanOrEqual(2);
+			expect(onlyState.every((r) => r.event === 'connection.state')).toBe(true);
+
+			const withoutState = yield* queryRows({ exclude_events: ['connection.state'] });
+			expect(withoutState.some((r) => r.event === 'connection.state')).toBe(false);
+			expect(withoutState.some((r) => r.event === 'act.refused')).toBe(true);
+
+			const multiBy = yield* queryRows({ by: ['connection', 'person'] });
+			expect(multiBy.some((r) => r.event === 'connection.state')).toBe(true);
+			expect(multiBy.some((r) => r.event === 'act.refused')).toBe(true);
+
+			const targetInvocation = onlyState[0]?.invocation;
+			expect(targetInvocation).toBeDefined();
+			if (targetInvocation !== undefined) {
+				const byInvocation = yield* queryRows({ invocation: targetInvocation });
+				expect(byInvocation.length).toBeGreaterThanOrEqual(1);
+				expect(byInvocation.every((r) => r.invocation === targetInvocation)).toBe(true);
+			}
+		})
+	)
+);

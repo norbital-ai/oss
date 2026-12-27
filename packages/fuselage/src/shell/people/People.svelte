@@ -36,6 +36,8 @@
 		fuselage,
 		t,
 		locale,
+		sub = undefined,
+		on_navigate,
 		configuration = null
 	}: {
 		ctx: UiContext;
@@ -43,6 +45,8 @@
 		fuselage: ShellFuselage;
 		t: (key: string) => string;
 		locale: string;
+		sub?: { readonly kind: 'members' | 'invitations'; readonly id?: string } | undefined;
+		on_navigate?: (href: string, replace?: boolean) => void;
 		configuration?: SystemUiIntent | null;
 	} = $props();
 
@@ -261,7 +265,40 @@
 		}
 		emailNotice = null;
 	});
-	let tab = $state('members');
+	let localTab = $state<'members' | 'invitations'>('members');
+	const activeTab = $derived(sub?.kind ?? localTab);
+	watch(
+		() => sub,
+		(next) => {
+			if (next === undefined) return;
+			localTab = next.kind;
+			if (next.id === undefined) {
+				open = null;
+			} else if (next.kind === 'members') {
+				if (open?.kind !== 'member' || open.id !== next.id)
+					open = { kind: 'member', id: next.id, mode: { _tag: 'view' } };
+			} else if (open?.kind !== 'invitation' || open.id !== next.id) {
+				open = { kind: 'invitation', id: next.id };
+			}
+		}
+	);
+	const setTab = (next: 'members' | 'invitations') => {
+		localTab = next;
+		on_navigate?.(`/workspace/command-center/people/${next}`);
+	};
+	const openMember = (id: string) => {
+		open = { kind: 'member', id, mode: { _tag: 'view' } };
+		on_navigate?.(`/workspace/command-center/people/members/${encodeURIComponent(id)}`);
+	};
+	const openInvitation = (id: string) => {
+		open = { kind: 'invitation', id };
+		on_navigate?.(`/workspace/command-center/people/invitations/${encodeURIComponent(id)}`);
+	};
+	const closeDetail = () => {
+		const targetTab = open?.kind === 'invitation' ? 'invitations' : 'members';
+		open = null;
+		on_navigate?.(`/workspace/command-center/people/${targetTab}`);
+	};
 	let inviteDialog = $state<{ tab: 'one' | 'bulk'; submitting: boolean } | null>(null);
 	let form = $state<{ email: string; phone: string | null; team: string; external: boolean }>({
 		email: '',
@@ -274,11 +311,10 @@
 		if (intent === null || settings === null || configured === intent.key) return;
 		configured = intent.key;
 		if (intent.request.capability === 'member.invite') {
-			tab = 'invitations';
+			setTab('invitations');
 			inviteDialog = { tab: 'one', submitting: false };
 		} else if (intent.request.capability === 'member.manage') {
-			tab = 'members';
-			open = { kind: 'member', id: intent.request.record, mode: { _tag: 'view' } };
+			openMember(intent.request.record);
 		}
 	});
 
@@ -426,9 +462,7 @@
 			of="sys_user"
 			key="members"
 			on_open={(row) => {
-				if (typeof row.id === 'string') {
-					open = { kind: 'member', id: row.id, mode: { _tag: 'view' } };
-				}
+				if (typeof row.id === 'string') openMember(row.id);
 			}}
 			toolbar={{
 				title: t('Members'),
@@ -465,7 +499,7 @@
 		{ctx}
 		of={invitations}
 		key="invitations"
-		on_open={(row) => (open = { kind: 'invitation', id: row.id })}
+		on_open={(row) => openInvitation(row.id)}
 		toolbar={{
 			title: t('Invitations'),
 			new: () => openInvite('one'),
@@ -498,7 +532,10 @@
 		<Tabs
 			level={2}
 			orientation="horizontal"
-			bind:value={tab}
+			value={activeTab}
+			on_value_change={(next) => {
+				if (next === 'members' || next === 'invitations') setTab(next);
+			}}
 			tabs={[
 				{ name: 'members', title: t('Members'), icon: 'lucide:users', body: membersTab },
 				{
@@ -513,9 +550,7 @@
 </div>
 
 {#if open !== null && s !== null}
-	{@const close = () => {
-		open = null;
-	}}
+	{@const close = closeDetail}
 	{#if open.kind === 'member'}
 		{@const memberSheet = open}
 		{@const u = members.find((x) => x.id === memberSheet.id)}

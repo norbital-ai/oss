@@ -168,7 +168,7 @@ moves its status allows.
 					<Button
 						variant="brand"
 						disabled={busy}
-						onclick={() => onNavigate(`/studio/change/${encodeURIComponent(change)}`)}
+						onclick={() => onNavigate(`/workspace/foundry/changes/${encodeURIComponent(change)}`)}
 					>
 						<Icon name="lucide:git-merge" class="size-3.5" />{t('Open in Foundry')} !{change}
 					</Button>

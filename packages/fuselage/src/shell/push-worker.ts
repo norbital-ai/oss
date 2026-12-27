@@ -16,7 +16,7 @@ self.addEventListener('push', (e) => {
 		if (!foreground) return self.registration.showNotification(n.title || '', {
 			tag: n.id,
 			body: n.body || undefined,
-			data: { url: new URL((n.path || '/inbox').replace(/^[/]/, ''), scope).href }
+			data: { url: new URL((n.path || '/personal/approvals').replace(/^[/]/, ''), scope).href }
 		});
 	}));
 });

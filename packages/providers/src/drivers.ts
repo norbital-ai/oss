@@ -14,6 +14,7 @@ import { http_oauth, http_request } from './http.ts';
 import {
 	attempt,
 	authorizeUrl,
+	connectionReturnPath,
 	default_providers,
 	grant,
 	same,
@@ -174,7 +175,7 @@ function httpProvider(options: Pick<DriversOptions, 'fetch'> = {}): ProviderDef 
 					const code = url.searchParams.get('code'),
 						paired = pending;
 					const page = (text: string, signedIn: boolean) =>
-						signInPage(ctx, ctx.personal ? '/connections' : '/settings/integrations', text, signedIn);
+						signInPage(ctx, connectionReturnPath(ctx, 'integration'), text, signedIn);
 					if (
 						paired === null ||
 						!same(url.searchParams.get('state') ?? '', paired.state) ||

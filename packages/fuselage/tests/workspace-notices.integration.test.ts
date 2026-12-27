@@ -301,7 +301,7 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 				const t = yield* TestWorkspace,
 					runs = yield* Runs;
 				const title = 'Automation failed: nightly',
-					link = { path: '/improvements/7', label: 'See the fix' };
+					link = { path: '/workspace/bulletin/7', label: 'See the fix' };
 				faults.length = 0;
 				follow = async () => link;
 				yield* runs.fire('nightly', '2026-11-28T15:00:00.000Z');
@@ -323,7 +323,7 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 				const links = (yield* told(title)).map((row) => row.link);
 				expect(links).toHaveLength(6);
 				expect(links).toContainEqual({
-					path: `/command-center/automations?run=${faults[2]?.run}`,
+					path: `/workspace/command-center/queue/runs/${faults[2]?.run}`,
 					label: 'Open the run'
 				});
 			})
@@ -345,7 +345,7 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 				{ kind: 'integration', name: 'crm', run: expect.any(String), error: 'CRM refused the key' }
 			]);
 			expect((yield* told('Integration failed: crm')).map((row) => row.link)).toEqual(
-				ADMINS.map(() => ({ path: '/settings/integrations', label: 'Open integrations' }))
+				ADMINS.map(() => ({ path: '/workspace/connection/integrations', label: 'Open integrations' }))
 			);
 		})
 	);

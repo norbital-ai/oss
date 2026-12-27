@@ -423,7 +423,7 @@ describe('notifications from durable model effects', () => {
 				subject: expect.stringContaining('Order ready'),
 				text: expect.stringContaining('Check email-order'),
 				html: expect.stringContaining('Open in workspace'),
-				link: expect.stringContaining(`/inbox?record=orders/${orderId}`)
+				link: expect.stringContaining(`/personal/approvals?record=orders/${orderId}`)
 			});
 
 			const runs = () =>
@@ -571,13 +571,13 @@ describe('notifications from durable model effects', () => {
 				to: 'email-approver@acme.io',
 				subject: expect.stringContaining('Approval needed'),
 				html: expect.stringContaining('Review approval'),
-				link: expect.stringContaining('/inbox?record=orders/')
+				link: expect.stringContaining('/personal/approvals?record=orders/')
 			});
 			expect(texts).toHaveLength(1);
 			expect(texts[0]).toMatchObject({
 				_tag: 'Sms',
 				to: '+6591234567',
-				text: expect.stringContaining('/inbox?record=orders/')
+				text: expect.stringContaining('/personal/approvals?record=orders/')
 			});
 			expect(sent.some((m) => 'to' in m && m.to === 'quiet@acme.io')).toBe(false);
 		}))
@@ -616,7 +616,7 @@ describe('notifications from durable model effects', () => {
 				_tag: 'Mail',
 				to: 'default-approver@acme.io',
 				subject: expect.stringContaining('Approval needed'),
-				link: expect.stringContaining('/inbox?record=orders/')
+				link: expect.stringContaining('/personal/approvals?record=orders/')
 			});
 		}))
 	);
@@ -709,7 +709,7 @@ describe('notifications from durable model effects', () => {
 			expect(sent[0]).toMatchObject({
 				_tag: 'Sms',
 				to: '+6591234569',
-				text: expect.stringContaining('/inbox?record=orders/')
+				text: expect.stringContaining('/personal/approvals?record=orders/')
 			});
 		}))
 	);

@@ -41,12 +41,16 @@
 		ctx,
 		fuselage,
 		settings,
+		selected = null,
+		on_select,
 		t,
 		reload
 	}: {
 		ctx: UiContext;
 		fuselage: ShellFuselage;
 		settings: Settings;
+		selected?: string | null;
+		on_select?: (id: string | null) => void;
 		t: (key: string) => string;
 		reload: () => Effect.Effect<void>;
 	} = $props();
@@ -83,14 +87,27 @@
 		sheet = { kind: 'create', parent: parentId };
 		error = null;
 	};
-	const openEdit = (id: string) => {
+	const openEdit = (id: string, syncUrl = true) => {
 		sheet = { kind: 'edit', id };
 		error = null;
+		if (syncUrl) on_select?.(id);
 	};
 	const closeSheet = () => {
 		sheet = null;
 		error = null;
+		on_select?.(null);
 	};
+	watch(
+		() => selected,
+		(id) => {
+			if (id === null) {
+				if (sheet?.kind === 'edit') sheet = null;
+			} else if (sheet?.kind !== 'edit' || sheet.id !== id) {
+				sheet = { kind: 'edit', id };
+				error = null;
+			}
+		}
+	);
 	const saved = (kind: string) => {
 		if (kind !== 'committed') return;
 		closeSheet();

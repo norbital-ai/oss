@@ -1,7 +1,7 @@
 <!-- @component The sheet that installs skills: where they are (a repository's address or a zip), what is there (a plugin
 to pick, when it is a list of them), and what installing it brings, which nothing does before Install. -->
 <script lang="ts" module>
-	import type { SkillReview, SkillSource } from '@norbital-ai/host-api';
+	import type { SkillReview, SkillScope, SkillSource } from '@norbital-ai/host-api';
 
 	type Marketplace = Extract<SkillReview, { kind: 'marketplace' }>;
 	export type SkillsReview = Extract<SkillReview, { kind: 'skills' }>;
@@ -35,6 +35,9 @@ to pick, when it is a list of them), and what installing it brings, which nothin
 		api,
 		fuselage,
 		t,
+		scope = 'workspace',
+		can_personal_mcp = false,
+		actor_id = null,
 		start,
 		connected,
 		on_installed,
@@ -43,9 +46,12 @@ to pick, when it is a list of them), and what installing it brings, which nothin
 		api: Pick<ShellApi, 'review_skills' | 'install_skills'>;
 		fuselage: Pick<ShellFuselage, 'native_act'>;
 		t: (key: string) => string;
+		scope?: SkillScope;
+		can_personal_mcp?: boolean;
+		actor_id?: string | null;
 		/** Where it opens: at the source, or at the review an update was found by. */
 		start: InstallStep;
-		/** The addresses of the workspace's MCP servers. */
+		/** The addresses of the scoped MCP servers already connected. */
 		connected: ReadonlySet<string>;
 		/** Re-reads what is installed; the sheet stays until it has. */
 		on_installed: () => Effect.Effect<void>;
@@ -114,7 +120,7 @@ to pick, when it is a list of them), and what installing it brings, which nothin
 		});
 	};
 	const review = (source: SkillSource) =>
-		api.review_skills(source).pipe(
+		api.review_skills(source, scope).pipe(
 			Effect.tap((found) =>
 				Effect.sync(() => {
 					picked = null;
@@ -132,16 +138,19 @@ to pick, when it is a list of them), and what installing it brings, which nothin
 		yield* api.install_skills(
 			source.kind === 'zip'
 				? { source, digest }
-				: { source, digest, commit: origin.kind === 'git' ? origin.commit : '' }
+				: { source, digest, commit: origin.kind === 'git' ? origin.commit : '' },
+			scope
 		);
 		const servers = missing(found);
-		if (servers.length > 0) {
+		const canCreateServers =
+			scope === 'workspace' || (scope === 'personal' && can_personal_mcp && actor_id !== null);
+		if (servers.length > 0 && canCreateServers) {
 			const outcome = yield* fuselage.native_act({
 				'sys_integration.create': servers.map(({ name, url }) => ({
-					integration: 'mcp',
+					integration: scope === 'workspace' ? 'mcp' : 'personal_mcp',
 					name,
-					owner: null,
-					configuration: { url, account: 'workspace', ...(plugin === null ? {} : { plugin }) }
+					owner: scope === 'workspace' ? null : actor_id,
+					configuration: { url, ...(plugin === null ? {} : { plugin }) }
 				}))
 			});
 			yield* instanceMade(outcome, t('The servers could not be added as connections.'));
@@ -149,9 +158,9 @@ to pick, when it is a list of them), and what installing it brings, which nothin
 		yield* on_installed();
 		toast.success(
 			t('Installed'),
-			servers.length === 0
+			servers.length === 0 || !canCreateServers
 				? {}
-				: { description: t('The new servers wait for their sign-in under Connections.') }
+				: { description: t('The new servers wait for their sign-in under Connections → MCP.') }
 		);
 		on_close();
 	});

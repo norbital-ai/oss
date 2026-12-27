@@ -11,11 +11,11 @@ export type StudioProps = {
 	readonly locale: string;
 	/** ui's chrome strings in that locale. */
 	readonly ui_text: { readonly [key in UiTextKey]?: string };
-	/** Which host surface is open (`'studio'`, `'improvements'`, …). */
+	/** Which host surface is open (`'workspace/foundry'`, `'workspace/bulletin'`, …). */
 	readonly surface: string;
-	/** Opaque sub-path under the surface (e.g. `''`, `'live'`, `'reviews/14'`). */
+	/** Opaque sub-path under the surface (e.g. `''`, `'live'`, `'changes/14'`). */
 	readonly path: string;
-	/** Navigates within the workspace shell (e.g. `'/studio'`, `'/studio/change/14'`). */
+	/** Navigates within the workspace shell (e.g. `'/workspace/foundry'`, `'/workspace/foundry/changes/14'`). */
 	readonly on_navigate: (href: string) => void;
 	/** The file the URL names. */
 	readonly file: string | null;

@@ -87,12 +87,12 @@ export function tourTargets(
 		);
 	};
 	if (b.admin && b.surfaces.settings) {
-		utility('organization', 'Organization', '/settings/organization');
-		utility('integrations', 'Connections', '/settings/integrations');
+		utility('organization', 'Organization', '/workspace/organization');
+		utility('integrations', 'Connections', '/workspace/connection');
 		targets.push({
 			id: 'envoys',
 			label: 'New envoy',
-			path: '/settings/integrations',
+			path: '/workspace/connection/envoys',
 			panel: 'envoys',
 			parent: 'integrations'
 		});
@@ -100,22 +100,22 @@ export function tourTargets(
 			targets.push({
 				id: 'shared',
 				label: 'Shared workspace connections',
-				path: '/settings/integrations',
+				path: '/workspace/connection/integrations',
 				panel: 'connections',
 				parent: 'integrations'
 			});
 	}
-	if (command_center_tabs(b.surfaces, b.admin, false).includes('telemetry')) {
-		utility('command-center', 'Command center', '/command-center');
+	if (command_center_tabs(b.surfaces, b.admin, false).includes('metrics')) {
+		utility('command-center', 'Command center', '/workspace/command-center');
 		targets.push({
 			id: 'metrics',
 			label: 'Workspace metrics',
-			path: '/command-center/telemetry',
+			path: '/workspace/command-center/metrics',
 			parent: 'command-center'
 		});
 	}
-	if (b.surfaces.inbox && b.preview === null) utility('improvements', 'Bulletin', '/improvements');
-	if (b.surfaces.studio) utility('studio', 'Foundry', '/studio');
+	if (b.surfaces.inbox && b.preview === null) utility('improvements', 'Bulletin', '/workspace/bulletin');
+	if (b.surfaces.studio) utility('studio', 'Foundry', '/workspace/foundry');
 	if (b.personal_connections?.length) {
 		targets.push(
 			{ id: 'account', label: 'Open account menu' },
@@ -125,7 +125,7 @@ export function tourTargets(
 			targets.push({
 				id: 'personal:' + key,
 				label: translate('Personal connection: {name}').replace('{name}', key),
-				path: '/connections',
+				path: key === 'personal_mcp' ? '/personal/connection/mcp' : '/personal/connection/channels',
 				parent: 'my-connections'
 			});
 	}

@@ -49,12 +49,10 @@
 		on_locale,
 		theme = 'system',
 		on_theme,
-		chimes = true,
 		awaiting = null,
 		on_connections,
 		tourMenu = null,
-		on_sounds,
-		on_memory,
+		on_settings,
 		on_feedback,
 		sync = 'idle',
 		previewing = false,
@@ -84,14 +82,12 @@
 		on_locale?: (locale: string) => void;
 		theme?: Theme;
 		on_theme?: (theme: Theme) => void;
-		chimes?: boolean;
 		/** What Norbius left unseen: a dot on its icon. */
 		awaiting?: AwaitingKind | null;
-		/** Member has personal connections configured: opens `/connections`. */
+		/** Opens `/personal/connection`. */
 		on_connections?: () => void;
-		on_sounds?: () => void;
-		/** A staff member whose Norbius keeps a memory: opens it. */
-		on_memory?: () => void;
+		/** Opens `/personal/settings`. */
+		on_settings?: () => void;
 		/** The host takes feedback: the menu offers its dialog. */
 		on_feedback?: () => void;
 		sync?: SyncStatus;
@@ -876,34 +872,19 @@
 					<Icon name="lucide:plug" class="size-3.5" /><span>{t('My connections')}</span>
 				</Button>
 			{/if}
-			{#if on_sounds !== undefined}
+			{#if on_settings !== undefined}
 				<Button
 					type="button"
 					variant="ghost"
 					class="h-9 w-full justify-start px-2 text-xs font-normal"
-					aria-label={t('Notifications')}
-					data-testid="workspace-notifications-settings"
+					aria-label={t('Personal settings')}
+					data-testid="workspace-personal-settings"
 					onclick={() => {
 						popover = { _tag: 'closed' };
-						on_sounds();
+						on_settings();
 					}}
 				>
-					<Icon name="lucide:bell" class="size-3.5" />
-					<span>{t('Notifications')}</span>
-				</Button>
-			{/if}
-			{#if on_memory !== undefined}
-				<Button
-					type="button"
-					variant="ghost"
-					class="h-9 w-full justify-start px-2 text-xs font-normal"
-					data-testid="workspace-memory"
-					onclick={() => {
-						popover = { _tag: 'closed' };
-						on_memory();
-					}}
-				>
-					<Icon name="lucide:brain" class="size-3.5" /><span>{t('Norbius memory')}</span>
+					<Icon name="lucide:sliders-horizontal" class="size-3.5" /><span>{t('Personal settings')}</span>
 				</Button>
 			{/if}
 			{#if on_feedback !== undefined}

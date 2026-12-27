@@ -157,18 +157,95 @@ export const InstalledSkill = Schema.Struct({
 });
 export type InstalledSkill = typeof InstalledSkill.Type;
 
+/** Whether skills belong to the whole workspace (admin-managed) or one member (`owner = actor.id`). */
+export const SkillScope = Schema.Literals(['workspace', 'personal']);
+export type SkillScope = typeof SkillScope.Type;
+
+/** How a personal custom skill was created: edited directly by the member (`authored`) or saved via Norbius (`agent`). */
+export const CustomSkillOrigin = Schema.Literals(['authored', 'agent']);
+export type CustomSkillOrigin = typeof CustomSkillOrigin.Type;
+
+/** A member's own custom skill stored by the host. */
+export const PersonalCustomSkill = Schema.Struct({
+	name: Schema.String,
+	description: Schema.String,
+	files: Schema.Array(SkillFile),
+	active: Schema.Boolean,
+	origin: CustomSkillOrigin,
+	updated_at: Schema.String
+});
+export type PersonalCustomSkill = typeof PersonalCustomSkill.Type;
+
+/** Bounded UTF-8 text of a skill file returned for preview/editing. */
+export const SkillFileContent = Schema.Struct({
+	path: Schema.String,
+	text: Schema.String,
+	truncated: optional(Schema.Struct({ limit: Schema.Number, bytes: Schema.Number }))
+});
+export type SkillFileContent = typeof SkillFileContent.Type;
+
+/** A platform authoring skill summary surfaced in the read-only System tier. */
+export const AuthoringSkillSummary = Schema.Struct({
+	name: Schema.String,
+	description: Schema.String,
+	category: optional(Schema.String),
+	files: Schema.Array(SkillFile)
+});
+export type AuthoringSkillSummary = typeof AuthoringSkillSummary.Type;
+
 /**
- * The workspace's installed skills, administrators only: every method rejects with an encoded `HostFailure` for anyone
- * else, and for a source or name it refuses, in words the administrator reads.
+ * The workspace's and members' installed skills: `workspace` scope is administrators-only, while `personal` scope
+ * is isolated strictly to the calling internal staff member (`auth.actor.id`). All new parameters and methods are
+ * additive so `HOST_API` v6 callers and hosts remain interoperable.
  */
 export type SkillsPort = {
-	readonly list: (auth: Authority) => Promise<readonly InstalledSkill[]>;
+	readonly list: (auth: Authority, scope?: SkillScope) => Promise<readonly InstalledSkill[]>;
 	/** Fetches the source and answers what installing it would bring; it keeps nothing. */
-	readonly review: (auth: Authority, source: SkillSource, signal: AbortSignal) => Promise<SkillReview>;
+	readonly review: (
+		auth: Authority,
+		source: SkillSource,
+		signal: AbortSignal,
+		scope?: SkillScope
+	) => Promise<SkillReview>;
 	/** The review of an installed skill's own source as it is now. A skill from a zip has none to look at. */
-	readonly check: (auth: Authority, name: string, signal: AbortSignal) => Promise<SkillReview>;
-	readonly install: (auth: Authority, install: SkillInstall, signal: AbortSignal) => Promise<void>;
-	readonly set_active: (auth: Authority, name: string, active: boolean) => Promise<void>;
+	readonly check: (
+		auth: Authority,
+		name: string,
+		signal: AbortSignal,
+		scope?: SkillScope
+	) => Promise<SkillReview>;
+	readonly install: (
+		auth: Authority,
+		install: SkillInstall,
+		signal: AbortSignal,
+		scope?: SkillScope
+	) => Promise<void>;
+	readonly set_active: (
+		auth: Authority,
+		name: string,
+		active: boolean,
+		scope?: SkillScope
+	) => Promise<void>;
 	/** Removes the skill, and with it every other skill of its plugin. */
-	readonly remove: (auth: Authority, name: string) => Promise<void>;
+	readonly remove: (auth: Authority, name: string, scope?: SkillScope) => Promise<void>;
+	/** Bounded UTF-8 preview of one file inside an installed external skill; `null` when absent. */
+	readonly file?: (
+		auth: Authority,
+		name: string,
+		path: string,
+		scope?: SkillScope
+	) => Promise<SkillFileContent | null>;
+	/** Host-stored custom personal skills for the calling internal staff member (`u/<user>/skills/`). */
+	readonly custom?: {
+		readonly list: (auth: Authority) => Promise<readonly PersonalCustomSkill[]>;
+		readonly file: (auth: Authority, name: string, path: string) => Promise<SkillFileContent | null>;
+		readonly save: (auth: Authority, name: string, text: string) => Promise<void>;
+		readonly set_active: (auth: Authority, name: string, active: boolean) => Promise<void>;
+		readonly remove: (auth: Authority, name: string) => Promise<void>;
+	};
+	/** Platform authoring skills bundled with the release's docs corpus, surfaced under the System tier. */
+	readonly authoring?: {
+		readonly list: (auth: Authority) => Promise<readonly AuthoringSkillSummary[]>;
+		readonly file: (auth: Authority, name: string, path: string) => Promise<SkillFileContent | null>;
+	};
 };

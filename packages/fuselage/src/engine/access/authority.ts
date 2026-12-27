@@ -30,6 +30,8 @@ export type Holder = {
 	/** A platform run: the workspace's own work, unscoped like an admin but never an administrator. */
 	platform?: boolean;
 	teamTree?: readonly string[];
+	/** Whether the workspace permits internal staff members to connect personal MCP servers (`AgentSettings.personal_mcp`). */
+	personalMcp?: boolean;
 };
 
 const WRITES = ['create', 'update'] as const;
@@ -373,6 +375,9 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 			if (holder.actor.kind !== 'visitor' || m.automations[x]?.mode === 'call') automations.add(x);
 		for (const [k, v] of Object.entries(m.workspace.limits?.[policyName] ?? {}))
 			declared.push(...limitRules(k, v));
+	}
+	if (holder.personalMcp === true && holder.actor.kind === 'member' && !holder.actor.external) {
+		caps.personal_connections.add('personal_mcp');
 	}
 	// Personal connections capability compiles into native own-row sys_integration grants (member-only, never envoy/external).
 	if (

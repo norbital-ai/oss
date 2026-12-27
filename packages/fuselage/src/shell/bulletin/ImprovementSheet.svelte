@@ -28,6 +28,7 @@ the team's own comments, which neither of them ever reads.
 		ctx,
 		api,
 		sheet,
+		initialTab = 'thread',
 		confirms,
 		hosted,
 		others,
@@ -41,6 +42,7 @@ the team's own comments, which neither of them ever reads.
 		ctx: UiContext;
 		api: BulletinApi;
 		sheet: Opened<ImprovementDetailResponse>;
+		initialTab?: 'thread' | 'comments';
 		confirms: PendingConfirms;
 		hosted: boolean;
 		/** Every card on the board. */
@@ -54,8 +56,8 @@ the team's own comments, which neither of them ever reads.
 		t: (key: string) => string;
 	} = $props();
 
-	const cleared = (): Desk => ({
-		tab: 'thread',
+	const cleared = (tab: 'thread' | 'comments' = 'thread'): Desk => ({
+		tab,
 		channel: null,
 		steer: '',
 		reply: '',
@@ -63,9 +65,10 @@ the team's own comments, which neither of them ever reads.
 	});
 	let desk = $state(cleared());
 	watch(
-		() => (sheet.status === 'closed' ? null : sheet.id),
-		() => {
-			desk = cleared();
+		() => [sheet.status === 'closed' ? null : sheet.id, initialTab] as const,
+		([id, tab], prev) => {
+			if (prev === undefined || id !== prev[0]) desk = cleared(tab);
+			else if (desk.tab !== tab) desk.tab = tab;
 		}
 	);
 	const card = $derived(sheet.status === 'ready' ? sheet.data : null);
@@ -81,7 +84,7 @@ the team's own comments, which neither of them ever reads.
 	memory="workspace-improvement-sheet"
 	title={card?.thread.title ?? t('Improvement details')}
 	marks={card === null ? [] : [KIND[card.thread.kind], STATUS[card.thread.status]]}
-	onClose={() => onNavigate('/improvements')}
+	onClose={() => onNavigate('/workspace/bulletin')}
 	{t}
 >
 	{#snippet actions()}
@@ -154,7 +157,10 @@ the team's own comments, which neither of them ever reads.
 						]}
 						value={desk.tab}
 						on_value_change={(name) => {
-							if (name === 'thread' || name === 'comments') desk.tab = name;
+							if (name === 'thread' || name === 'comments') {
+								desk.tab = name;
+								onNavigate(`/workspace/bulletin/${encodeURIComponent(thread.id)}/${name}`);
+							}
 						}}
 						label={t('Thread views')}
 						level={2}

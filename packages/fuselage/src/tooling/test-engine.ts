@@ -102,6 +102,7 @@ import { TenantDb, type TenantDbShape } from '../engine/db/tenant-db.ts';
 import { EnvoyConfig } from '../engine/envoys/index.ts';
 import { type EngineError } from '../engine/errors.ts';
 import { EngineLive, type EngineServices } from '../engine/host.ts';
+import { agentSettings } from '../engine/agent/settings.ts';
 import { Authorities } from '../engine/identity/actor.ts';
 import { member_column, member_value, parse_address } from '../engine/identity/address.ts';
 import { closure, teamGraph } from '../engine/identity/graph.ts';
@@ -356,20 +357,31 @@ const RANK = { info: 0, warn: 1, error: 2 } as const;
 /** The kit host's runtime log reader: a host store's page over `rows`, newest first (the tail reads forward). */
 const read_log_rows = (rows: readonly LogRow[], x: LogQuery): readonly LogRow[] => {
 	const text = x.text?.toLowerCase();
+	const matches = (asked: string | readonly string[] | undefined, value: unknown): boolean => {
+		if (asked === undefined) return true;
+		if (typeof value !== 'string') return false;
+		return Array.isArray(asked) ? asked.includes(value) : asked === value;
+	};
 	const kept = rows.filter(
 		(r) =>
 			(x.before === undefined || Number(r.id) < Number(x.before)) &&
 			(x.after === undefined || Number(r.id) > Number(x.after)) &&
 			(x.level === undefined || r.severity === x.level) &&
+			(x.levels === undefined || x.levels.length === 0 || x.levels.includes(r.severity)) &&
 			(x.min === undefined || RANK[r.severity] >= RANK[x.min]) &&
 			(text === undefined ||
 				`${r.event} ${JSON.stringify(r.attributes)}`.toLowerCase().includes(text)) &&
+			matches(x.event, r.event) &&
+			(x.exclude_events === undefined ||
+				x.exclude_events.length === 0 ||
+				!x.exclude_events.includes(r.event)) &&
 			(x.conversation === undefined || r.conversation === x.conversation) &&
 			(x.run === undefined || r.run === x.run) &&
+			(x.invocation === undefined || r.invocation === x.invocation) &&
 			LOG_INDEX.every(
 				(name) =>
 					x[name] === undefined ||
-					(Predicate.isObject(r.attributes) && r.attributes[name] === x[name])
+					(Predicate.isObject(r.attributes) && matches(x[name], r.attributes[name]))
 			) &&
 			(x.since === undefined || Date.parse(r.at) >= Date.parse(x.since)) &&
 			(x.until === undefined || Date.parse(r.at) < Date.parse(x.until))
@@ -1596,12 +1608,17 @@ export const test_engine = <P extends TestPorts = never>(
 				Effect.gen(function* () {
 					if ('models' in who) return who;
 					const { actor } = who;
+					const personalMcp =
+						who.personalMcp ??
+						(actor.kind === 'member' && !actor.external
+							? (yield* Effect.orDie(Effect.andThen(flush, agentSettings(inner)))).personal_mcp === true
+							: false);
 					if (actor.kind !== 'member' || who.teamTree !== undefined || actor.teams.length === 0)
-						return yield* compile_authority(m, who, `test:${randomUUID()}`);
+						return yield* compile_authority(m, { ...who, personalMcp }, `test:${randomUUID()}`);
 					// a member's teams scope as a sign-in resolves them: each team and every team under it, as the graph stands
 					const graph = yield* Effect.orDie(Effect.andThen(flush, teamGraph(inner, true)));
 					const teamTree = [...new Set(actor.teams.flatMap((team) => closure(graph, team)))];
-					return yield* compile_authority(m, { ...who, teamTree }, `test:${randomUUID()}`);
+					return yield* compile_authority(m, { ...who, teamTree, personalMcp }, `test:${randomUUID()}`);
 				});
 			const body_writer: Kit['body_writer'] = (who) =>
 				Effect.map(

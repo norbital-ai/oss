@@ -1286,7 +1286,8 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 								})
 							).status
 						).toBe(200);
-						expect(present(yield* call(as((yield* t.as(t.admin)).authority), phone)).status).toBe(200);
+						// personal connection owner isolation: even administrators cannot operate another member's personal connection
+						expect(present(yield* call(as((yield* t.as(t.admin)).authority), phone)).status).toBe(403);
 						// a personal account sends no test message
 						expect(
 							yield* json(present(yield* call(as((yield* t.as(alice)).authority), phone, 'test', {})))
@@ -1650,6 +1651,7 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 								.map((o) => [o.integration, o.scope, o.declared])
 						).toEqual([
 							['personal_email', 'personal', false],
+							['personal_mcp', 'personal', false],
 							['personal_whatsapp', 'personal', false],
 							['whatsapp', 'workspace', false]
 						]);

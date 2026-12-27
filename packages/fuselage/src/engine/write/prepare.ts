@@ -1,5 +1,5 @@
 // Level-by-level upsert resolution, guest write callbacks, and built-in system transforms.
-import { Effect } from 'effect';
+import { Effect, Schema } from 'effect';
 import { canonical } from '@norbital-ai/store';
 import { FuselageError } from '../../protocol/errors.ts';
 import { LIMITS, type Invocation, type Outcome, type RowData } from '../contracts.ts';
@@ -350,11 +350,40 @@ export const prepareChanges = Effect.fn('Fuselage.prepareChanges')(function* (
 			items = [...prepared.items];
 			sysUser = prepared.hooks;
 		}
+const PERSONAL_MCP_MAX = 20;
 		for (const [model, transform] of Object.entries(ENGINE_TRANSFORMS)) {
 			if (!items.some((item) => item.change.model === model)) continue;
 			const t = transform(m, items, (target, id) => pre.get(k(target, id)));
 			if ('kind' in t) return { guest: runs, outcome: t };
 			items = [...t];
+		}
+		const personalMcpCreates = items.filter(
+			(item) =>
+				item.change.model === 'sys_integration' &&
+				item.change.op === 'create' &&
+				item.change.values['integration'] === 'personal_mcp' &&
+				typeof item.change.values['owner'] === 'string'
+		);
+		if (personalMcpCreates.length > 0) {
+			const byOwner = Map.groupBy(personalMcpCreates, (item) =>
+				item.change.op === 'create' ? String(item.change.values['owner']) : ''
+			);
+			for (const [owner, list] of byOwner) {
+				const existing = yield* own.value(Schema.Number, {
+					text: `SELECT count(*)::int FROM sys_integration WHERE integration = 'personal_mcp' AND owner = $1`,
+					params: [owner]
+				});
+				if (existing + list.length > PERSONAL_MCP_MAX) {
+					return {
+						guest: runs,
+						outcome: refused(
+							'check',
+							`You may connect at most ${PERSONAL_MCP_MAX} personal MCP servers.`,
+							list[0]?.change.path
+						)
+					};
+				}
+			}
 		}
 		const owned = syncOwnership(m, r, items);
 		if (owned !== null) return { guest: runs, outcome: owned };

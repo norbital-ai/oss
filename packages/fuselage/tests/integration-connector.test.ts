@@ -82,7 +82,7 @@ function show(props: {
 		providers: [...props.providers],
 		...current
 	});
-	const tools = () => Effect.succeed({ account: 'workspace' as const, listed: false, tools: [] });
+	const tools = () => Effect.succeed({ listed: false, tools: [] });
 	const client = (instance: string): IntegrationClient => ({
 		instance,
 		status: () => Effect.sync(() => status(instance)),
@@ -104,7 +104,6 @@ function show(props: {
 		tools,
 		approve_tools: tools,
 		refresh_tools: tools,
-		sign_in: () => Effect.succeed({ signed_in: true as const }),
 		threads: () => Effect.succeed({ groups: [], dms: [] }),
 		messages: () => Effect.succeed([]),
 		watch: () => Stream.never

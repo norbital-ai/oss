@@ -231,11 +231,12 @@ export function localExposure(
 	};
 }
 
-/** The field list `filter.describe` and `filter.options` take for a `$local` view: its text, number and bool columns. */
+/** The field list `filter.describe` and `filter.options` take for a `$local` view: its text, number, bool, enum and instant columns. */
 export type LocalFilterField = {
 	name: string;
 	label: string;
-	kind: 'text' | 'number' | 'bool';
+	kind: 'text' | 'number' | 'bool' | 'enum' | 'instant';
+	values?: readonly string[];
 	optional?: boolean;
 };
 
@@ -244,9 +245,26 @@ export function localFilterFields(
 	x: ModelExposure | undefined
 ): readonly LocalFilterField[] | undefined {
 	if (!model.startsWith('$') || x === undefined) return undefined;
-	return Object.entries(x.fields).flatMap(([name, field]) =>
-		field.kind === 'text' || field.kind === 'number' || field.kind === 'bool'
-			? [{ name, label: field.label ?? name, kind: field.kind, optional: field.optional === true }]
-			: []
-	);
+	return Object.entries(x.fields).flatMap<LocalFilterField>(([name, field]) => {
+		if (
+			field.kind === 'text' ||
+			field.kind === 'number' ||
+			field.kind === 'bool' ||
+			field.kind === 'instant'
+		) {
+			return [{ name, label: field.label ?? name, kind: field.kind, optional: field.optional === true }];
+		}
+		if (field.kind === 'enum') {
+			return [
+				{
+					name,
+					label: field.label ?? name,
+					kind: 'enum',
+					values: field.values,
+					optional: field.optional === true
+				}
+			];
+		}
+		return [];
+	});
 }

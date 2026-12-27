@@ -104,7 +104,27 @@ export type { Toolbar, ToolbarItem } from './model/ViewToolbar.svelte';
 export { default as ToolbarSearch } from './model/toolbar/ToolbarSearch.svelte';
 /** The toolbar's condition, description and sort controls for a saved model filter. */
 export { default as FilterEditor, type FilterValue } from './filter/FilterEditor.svelte';
-export type { FilterVariables } from './filter/operators.js';
+export { default as ViewPopover } from './filter/ViewPopover.svelte';
+export { default as FilterSummary } from './filter/FilterSummary.svelte';
+export { viewState, type ViewState } from './filter/view-state.svelte.js';
+export {
+	localFilterFields,
+	matches,
+	sortRows,
+	type LocalFilterField
+} from './filter/local.js';
+export { complete, type Node, type Op, type Arg } from './filter/node.js';
+export { type SortKey } from './filter/order.js';
+export { type Catalog, type FilterStep, type Offer } from './filter/catalog.js';
+export {
+	fieldHumanizer,
+	filterText,
+	localizedOp,
+	nodeParts,
+	pathLabel,
+	type Part
+} from './filter/text.js';
+export type { FilterCapabilities, FilterVariables } from './filter/operators.js';
 export {
 	carried_contexts,
 	create_values,

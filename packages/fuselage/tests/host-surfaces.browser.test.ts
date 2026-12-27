@@ -189,7 +189,7 @@ it('reads it again as a notice arrives, once for a burst', async () => {
 });
 
 it('a person who sees no host surface has no count and asks for none', async () => {
-	const { asked, inbox, inboxes } = shown('/studio', bootOf(), [fixes(1)]);
+	const { asked, inbox, inboxes } = shown('/workspace/foundry', bootOf(), [fixes(1)]);
 	await page.getByRole('button', { name: 'More', exact: true }).click();
 	await page.getByRole('link', { name: /Command center/ }).click();
 	await expect.element(page.getByRole('heading', { name: 'Command center' })).toBeVisible();
@@ -202,7 +202,7 @@ it('a person who sees no host surface has no count and asks for none', async () 
 });
 
 it('never overlaps the unread notification badge when the active More button is next to it', async () => {
-	const { inbox, inboxes } = shown('/settings/organization', bootOf([fixes(2)]), [fixes(2)]);
+	const { inbox, inboxes } = shown('/workspace/organization/general', bootOf([fixes(2)]), [fixes(2)]);
 	await expect.poll(() => inboxes.size).toBeGreaterThan(0);
 	inbox(Array.from({ length: 16 }, (_, i) => notice(`n${i}`)));
 	await expect.element(page.getByTestId('notification-unread-badge')).toHaveTextContent('16');
