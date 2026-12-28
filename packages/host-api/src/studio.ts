@@ -599,7 +599,7 @@ export const HostSurface = Schema.Struct({
 	key: Schema.NonEmptyString,
 	label: Schema.NonEmptyString,
 	icon: Schema.NonEmptyString,
-	/** URL path segment(s) under the workspace (e.g. `workspace/bulletin`, `workspace/foundry`, or v6 `improvements`, `studio`). */
+	/** URL path segment(s) under the workspace (e.g. `workspace/bulletin`, `workspace/foundry`). */
 	segment: Schema.NonEmptyString,
 	/** How many things there wait on this person: the count beside its name. */
 	badge: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),

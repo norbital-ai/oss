@@ -195,8 +195,7 @@ export type AuthoringSkillSummary = typeof AuthoringSkillSummary.Type;
 
 /**
  * The workspace's and members' installed skills: `workspace` scope is administrators-only, while `personal` scope
- * is isolated strictly to the calling internal staff member (`auth.actor.id`). All new parameters and methods are
- * additive so `HOST_API` v6 callers and hosts remain interoperable.
+ * is isolated strictly to the calling internal staff member (`auth.actor.id`).
  */
 export type SkillsPort = {
 	readonly list: (auth: Authority, scope?: SkillScope) => Promise<readonly InstalledSkill[]>;

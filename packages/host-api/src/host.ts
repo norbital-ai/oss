@@ -562,11 +562,11 @@ export const CarriedMigration = Schema.Union([
 ]);
 export type CarriedMigration = typeof CarriedMigration.Type;
 /**
- * HOST_API v6, the contract a release built on this package answers: the boundary a host drives it through, Promise +
+ * HOST_API v7, the contract a release built on this package answers: the boundary a host drives it through, Promise +
  * AbortSignal calls with Schema JSON answers, so hosts and releases on different module graphs interoperate.
  */
-export type HostApiV6 = {
-	readonly version: 6;
+export type HostApiV7 = {
+	readonly version: 7;
 	/** The artifact contract this release implements. */
 	readonly contract: string;
 	readonly cookies: { readonly session: string; readonly preview: string };
@@ -604,12 +604,6 @@ export type HostApiV6 = {
 	branch(ports: BranchPorts, options: Signal): Promise<WorkspaceBranch>;
 	links(host: LinkHost, options: Signal): Promise<WorkspaceLinks>;
 };
-
-/**
- * HOST_API v7: adds multi-level/event/invocation log queries, dual-scope 3-tier skills, account-less `McpLinkTools`,
- * multi-segment `HostSurface.segment`, and canonical `/<workspace|personal>/<module>/<subview>` system URLs.
- */
-export type HostApiV7 = Omit<HostApiV6, 'version'> & { readonly version: 7 };
 
 /** A release as a host drives it: the current contract, whichever supported version it speaks. */
 export type HostApi = Omit<HostApiV7, 'version'> & { readonly version: SupportedHostApiVersion };
