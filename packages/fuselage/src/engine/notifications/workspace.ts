@@ -108,13 +108,37 @@ export const WorkspaceNoticesLive = Layer.effect(
 			{ fault: follow } = yield* AgentHost;
 		const recipient = ownRecipient(
 			transport.sms !== false,
-			'n.alert IS TRUE AND p.alerts IS NOT FALSE'
+			'(n.alert IS TRUE AND p.alerts IS NOT FALSE) OR (n.bulletin IS TRUE AND p.bulletin IS TRUE)'
 		);
+
+		const enabledFor = (
+			category: WorkspaceNote['category'],
+			settings: WorkspaceAlerts
+		): boolean => {
+			switch (category) {
+				case undefined:
+					return true;
+				case 'storage':
+					return settings.storage_nearly_full;
+				case 'maintenance':
+					return settings.maintenance;
+				case 'deployments':
+					return settings.deployments;
+				case 'bulletin_admin':
+					return settings.bulletin_admin;
+			}
+		};
 
 		const tell = Effect.fn('WorkspaceNotices.tell')(function* (
 			notes: readonly LocalizedWorkspaceNote[]
 		) {
 			if (notes.length === 0) return;
+			const filtered = notes.some((note) => note.category !== undefined)
+				? yield* alertSettings(db).pipe(
+						Effect.map((settings) => notes.filter((note) => enabledFor(note.category, settings)))
+					)
+				: notes;
+			if (filtered.length === 0) return;
 			const c = new Chain();
 			noticePiece(
 				c,
@@ -124,8 +148,8 @@ SELECT 'event:' || n.id || ':' || u.id, 'workspace',
 	CASE WHEN n.i18n IS NULL THEN ${recipient} ELSE ${recipient} || jsonb_build_object('i18n', n.i18n) END,
 	u.id, n.title, n.body, n.link,
 	'event:' || n.id || ':' || u.id, '[]'::jsonb, n.at::timestamptz
-FROM jsonb_to_recordset(${c.p(JSON.stringify(notes))}::jsonb)
-	AS n(id text, at text, title text, body text, "to" jsonb, alert boolean, link jsonb, i18n jsonb)
+FROM jsonb_to_recordset(${c.p(JSON.stringify(filtered))}::jsonb)
+	AS n(id text, at text, title text, body text, "to" jsonb, alert boolean, bulletin boolean, link jsonb, i18n jsonb)
 JOIN sys_user u ON ${HEARS}
 LEFT JOIN fus_notification_preferences p ON p.member = u.id
 ON CONFLICT (once) DO NOTHING`

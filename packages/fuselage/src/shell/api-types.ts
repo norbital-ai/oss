@@ -377,6 +377,7 @@ export const ShellBootAnswer: Schema.Decoder<ShellBoot> = Schema.Struct({
 			channel: Schema.Literals(['email', 'sms']),
 			approvals: Schema.Boolean,
 			alerts: Schema.optionalKey(Schema.Boolean),
+			bulletin: Schema.Boolean,
 			email: NullableString,
 			phone: NullableString,
 			sms_available: Schema.Boolean
@@ -514,7 +515,8 @@ export const SettingsNowAnswer: Schema.Decoder<SettingsNow> = Schema.Struct({
 export const NoticeChoiceAnswer: Schema.Decoder<NoticeChoice> = Schema.Struct({
 	channel: Schema.Literals(['email', 'sms']),
 	approvals: Schema.Boolean,
-	alerts: Schema.Boolean
+	alerts: Schema.Boolean,
+	bulletin: Schema.Boolean
 });
 export const SignInMethodsAnswer: Schema.Decoder<SignInMethods> = Schema.Struct({
 	email: Schema.Boolean,

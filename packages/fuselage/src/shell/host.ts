@@ -1085,7 +1085,7 @@ const makeShell = Effect.gen(function* () {
 			[
 				db.read([
 					{
-						text: `SELECT u.name, u.email, u.phone, p.channel, p.approvals, p.alerts, (SELECT name FROM sys_workspace) AS workspace_name
+						text: `SELECT u.name, u.email, u.phone, p.channel, p.approvals, p.alerts, p.bulletin, (SELECT name FROM sys_workspace) AS workspace_name
 FROM sys_user u
 LEFT JOIN fus_notification_preferences p ON p.member = u.id
 WHERE u.id = $1`,
@@ -1120,6 +1120,7 @@ WHERE u.id = $1`,
 							channel: Schema.NullOr(Schema.Literals(['email', 'sms'])),
 							approvals: Schema.NullOr(Schema.Boolean),
 							alerts: Schema.NullOr(Schema.Boolean),
+							bulletin: Schema.NullOr(Schema.Boolean),
 							workspace_name: Schema.NullOr(Schema.String)
 						}),
 						users
@@ -1158,6 +1159,7 @@ WHERE u.id = $1`,
 										: 'email'),
 							approvals: memberRow?.approvals ?? true,
 							...(auth.admin ? { alerts: memberRow?.alerts ?? true } : {}),
+							bulletin: memberRow?.bulletin ?? false,
 							email: deliverableEmail,
 							phone: deliverablePhone,
 							sms_available: smsAvailable

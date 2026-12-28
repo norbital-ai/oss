@@ -2139,12 +2139,12 @@ describe("settings: one's own notices at once, workspace settings an in-app admi
 			expect(
 				yield* result(x, 'settings', { op: 'notifications', input: { approvals: true } })
 			).toEqual({
-				result: { channel: 'email', approvals: true, alerts: true }
+				result: { channel: 'email', approvals: true, alerts: true, bulletin: false }
 			});
 			expect(
 				yield* result(x, 'settings', { op: 'notifications', input: { alerts: false } })
 			).toEqual({
-				result: { channel: 'email', approvals: true, alerts: false }
+				result: { channel: 'email', approvals: true, alerts: false, bulletin: false }
 			});
 			expect(yield* stored).toEqual([
 				{ member: me, channel: 'email', approvals: true, alerts: false }

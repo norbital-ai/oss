@@ -894,7 +894,8 @@ const MarkNotices = Schema.Union([
 export const SetNotificationPreferences = Schema.Struct({
 	channel: Schema.optionalKey(NotificationChannel),
 	approvals: Schema.optionalKey(Schema.Boolean),
-	alerts: Schema.optionalKey(Schema.Boolean)
+	alerts: Schema.optionalKey(Schema.Boolean),
+	bulletin: Schema.optionalKey(Schema.Boolean)
 });
 /** A per-record restore's target: one live record and the past revision whose own fields it takes back. */
 const RestoreTarget = Schema.Struct({

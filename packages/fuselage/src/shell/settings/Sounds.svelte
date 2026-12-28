@@ -9,6 +9,7 @@
 		readonly approvals: boolean;
 		/** An administrator's alone. */
 		readonly alerts?: boolean;
+		readonly bulletin: boolean;
 		readonly email: string | null;
 		readonly phone: string | null;
 		readonly sms_available: boolean;
@@ -16,6 +17,7 @@
 		readonly on_channel: (channel: 'email' | 'sms') => void;
 		readonly on_approvals: (approvals: boolean) => void;
 		readonly on_alerts: (alerts: boolean) => void;
+		readonly on_bulletin: (bulletin: boolean) => void;
 	};
 
 	let {
@@ -47,6 +49,10 @@
 	const alertsSwitch = create_switch({
 		checked: () => notifications?.alerts === true,
 		on_change: (next) => notifications?.on_alerts(next)
+	});
+	const bulletinSwitch = create_switch({
+		checked: () => notifications?.bulletin === true,
+		on_change: (next) => notifications?.on_bulletin(next)
 	});
 	const CHANNELS = ['email', 'sms'] as const;
 	let optimisticChannel = $state<'email' | 'sms' | null>(null);
@@ -169,6 +175,28 @@
 				</p>
 			</Stack>
 		{/if}
+
+		<Stack gap="sm">
+			<Button
+				variant="outline"
+				{...bulletinSwitch.attrs()}
+				disabled={notifications.saving === true || !hasAnyDestination}
+				aria-label={t('Notify by email or SMS for Bulletin updates')}
+				data-notification-bulletin
+				class="w-full justify-start"
+			>
+				<Icon name="lucide:message-square-text" class="size-4" />
+				<span>{t('Bulletin updates')}</span>
+				<span class="ml-auto text-muted-foreground"
+					>{t(notifications.bulletin ? 'On' : 'Off')}</span
+				>
+			</Button>
+			<p class="text-xs text-muted-foreground">
+				{t(
+					'Opt in to email or SMS for Bulletin comments, @mentions and ticket status changes. The in-app bell always shows them.'
+				)}
+			</p>
+		</Stack>
 
 		{#if section === 'all'}
 			<div class="h-px bg-border"></div>

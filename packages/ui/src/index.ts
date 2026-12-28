@@ -283,7 +283,10 @@ export {
 export {
 	CodeDiff,
 	CodeEditor,
+	CommandMenu,
 	type CommandItem,
+	type CommandMenuProps,
+	type CommandTrigger,
 	MarkdownEditor,
 	ReadonlyMarkdown,
 	RichMarkdownEditor,

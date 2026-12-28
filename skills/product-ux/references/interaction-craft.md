@@ -8,7 +8,7 @@ Judge every animation by how often a person sees it before choosing a curve or d
 
 | Frequency | Decision |
 | --- | --- |
-| 100+ times/day or keyboard-initiated (command palette/Find, shortcuts, focus jumps, arrow navigation, tab switches, in-app route hops) | None of your own: any added duration reads as latency. The kit hands one page or tab body over to the next itself: the one left stays until the next has its first answers (300 ms at most), then a 120 ms cross-fade. |
+| 100+ times/day or keyboard-initiated (command palette/Find, shortcuts, focus jumps, arrow navigation, tab switches, in-app route hops) | None of your own: any added duration reads as latency. Top-level app switches cut immediately (`0ms`); sibling sub-pages and tabs enter with a crisp `100ms` directional micro-slide (`±10px` ease-out, immediate unmount of the old view, zero ghosting). |
 | Tens of times/day (hover fills, list row highlights, frequent toggles, warm toolbar tooltips) | Remove or cap to a near-imperceptible tonal/opacity shift (≤150ms); never hover scale, lift or shadow growth; skip delay and motion once one tooltip in a group is open. |
 | Occasional (dialogs, sheets, drawers, popovers, dropdowns, toasts, disclosures) | Crisp standard transition inside the kit's motion budget. |
 | Rare or first-time (onboarding, milestone completion, empty-state illustration) | Subtle emphasis allowed; never block input while playing. |

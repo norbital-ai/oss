@@ -60,8 +60,10 @@ read; the browser skips the cards out of sight.
 		shown.filter((card) => STATUS[card.status].lane === lane);
 	const saying = (shown: readonly Card[], words: string) => {
 		const term = words.trim().toLowerCase();
-		return shown.filter(({ title, kindLabel, statusLabel, last }) =>
-			[title, kindLabel, statusLabel, last ?? ''].some((text) => text.toLowerCase().includes(term))
+		return shown.filter(({ number, title, kindLabel, statusLabel, last }) =>
+			[`#${number}`, title, kindLabel, statusLabel, last ?? ''].some((text) =>
+				text.toLowerCase().includes(term)
+			)
 		);
 	};
 
@@ -105,6 +107,7 @@ read; the browser skips the cards out of sight.
 			>
 				<span class="flex items-center justify-between gap-2">
 					<span class="flex min-w-0 items-center gap-1">
+						<span class="font-mono text-micro text-muted-foreground tabular-nums">#{card.number}</span>
 						<Badge variant="outline">{card.kindLabel}</Badge>
 						{#if lane === 'yours' || lane === 'closed'}
 							<Badge variant={status.variant}>{card.statusLabel}</Badge>

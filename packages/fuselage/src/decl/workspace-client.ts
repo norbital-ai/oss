@@ -136,6 +136,7 @@ export type NoticeChoice = {
 	readonly channel: 'email' | 'sms';
 	readonly approvals: boolean;
 	readonly alerts: boolean;
+	readonly bulletin: boolean;
 };
 /**
  * The workspace's settings, an administrator's, but `notifications`, each member's own. A `set_*` takes the keys it changes

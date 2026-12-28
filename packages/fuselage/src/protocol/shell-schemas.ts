@@ -4,24 +4,34 @@ import { Effect, Schema, SchemaTransformation } from 'effect';
 
 // ── Workspace alerts ─────────────────────────────────────────────────────────────────────────────────────────
 
-/** Which of a workspace's own failures its administrators hear of; a `null` threshold: not its AI spend. */
+const defaultOn = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)));
+
+/** Which system notifications a workspace sends; a `null` threshold disables AI budget alerts. */
 export const WorkspaceAlerts = Schema.Struct({
-	automation_failed: Schema.Boolean,
-	integration_failed: Schema.Boolean,
+	automation_failed: defaultOn,
+	integration_failed: defaultOn,
 	ai_spend_threshold_pct: Schema.NullOr(
 		Schema.Number.check(
 			Schema.isInt(),
 			Schema.isGreaterThanOrEqualTo(1),
 			Schema.isLessThanOrEqualTo(100)
 		)
-	)
+	),
+	storage_nearly_full: defaultOn,
+	maintenance: defaultOn,
+	deployments: defaultOn,
+	bulletin_admin: defaultOn
 });
 export type WorkspaceAlerts = typeof WorkspaceAlerts.Type;
 
 export const DEFAULT_WORKSPACE_ALERTS: WorkspaceAlerts = {
 	automation_failed: true,
 	integration_failed: true,
-	ai_spend_threshold_pct: 80
+	ai_spend_threshold_pct: 80,
+	storage_nearly_full: true,
+	maintenance: true,
+	deployments: true,
+	bulletin_admin: true
 };
 
 export const WorkspaceAlertsState = Schema.Struct({

@@ -1,7 +1,7 @@
 <!--
 @component
-A card's conversation as an administrator reads it: what its agent, the administrators and whoever asked said, its
-moves, and the writes its agent waits to be allowed. Team comments are never part of it.
+A card's Norbius thread as an administrator reads it: what its agent and administrators said, its
+moves, and the writes its agent waits to be allowed. Human comments are never part of it.
 -->
 <script lang="ts">
 	import { Badge, Icon, Spinner, type UiContext } from '@norbital-ai/ui';
@@ -29,10 +29,6 @@ moves, and the writes its agent waits to be allowed. Team comments are never par
 	} = $props();
 
 	type Message = Exclude<Said['entry'], { readonly _tag: 'Lifecycle' }>;
-	const PERSON = {
-		card: 'border-border bg-muted/20',
-		face: 'border-border bg-background text-muted-foreground'
-	};
 	const LOOK: {
 		readonly [tag in Message['_tag']]: {
 			readonly icon: string;
@@ -40,8 +36,6 @@ moves, and the writes its agent waits to be allowed. Team comments are never par
 			readonly face: string;
 		};
 	} = {
-		Note: { icon: 'lucide:reply', ...PERSON },
-		MemberReply: { icon: 'lucide:message-circle', ...PERSON },
 		Steer: {
 			icon: 'lucide:navigation',
 			card: 'border-info/30 bg-info/5',
@@ -55,10 +49,6 @@ moves, and the writes its agent waits to be allowed. Team comments are never par
 	};
 	const markOf = (entry: Message): Mark => {
 		switch (entry._tag) {
-			case 'Note':
-				return { label: 'Public reply', variant: 'outline' };
-			case 'MemberReply':
-				return { label: 'Requester', variant: 'info' };
 			case 'Steer':
 				return { label: entry.delivered ? 'Steered' : 'Queued guidance', variant: 'info' };
 			case 'Report':

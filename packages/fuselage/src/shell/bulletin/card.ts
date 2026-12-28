@@ -1,4 +1,5 @@
-// What an administrator reads off a card: what was said on it, and what can be said and settled as it stands.
+// What an administrator reads off a card: the Norbius thread (agent work, steers, lifecycle) vs the unified Comments
+// discussion (human comments, legacy replies, and bidirectional ticket links).
 import type { Effect } from 'effect';
 import type {
 	Entry,
@@ -32,38 +33,33 @@ export type PendingConfirms =
 type EventOf<Tag extends Entry['_tag']> = Omit<ThreadEvent, 'entry'> & {
 	readonly entry: Extract<Entry, { readonly _tag: Tag }>;
 };
-/** An entry of the card's conversation: its agent's work, what administrators and whoever asked said, and its moves. */
-export type Said = EventOf<Exclude<Entry['_tag'], 'Signal' | 'Comment'>>;
-type Comment = EventOf<'Comment'>;
+/** An entry of the Norbius conversation: agent reports, administrator steers, and lifecycle moves. */
+export type Said = EventOf<'Steer' | 'Report' | 'Lifecycle'>;
+/** An entry of the unified Comments discussion: comments, legacy replies, and ticket links. */
+export type CommentItem = EventOf<'Comment' | 'Note' | 'MemberReply' | 'Linked'>;
 
 const isSaid = (event: ThreadEvent): event is Said =>
-	event.entry._tag !== 'Signal' && event.entry._tag !== 'Comment';
-const isComment = (event: ThreadEvent): event is Comment => event.entry._tag === 'Comment';
+	event.entry._tag === 'Steer' || event.entry._tag === 'Report' || event.entry._tag === 'Lifecycle';
+const isComment = (event: ThreadEvent): event is CommentItem =>
+	event.entry._tag === 'Comment' ||
+	event.entry._tag === 'Note' ||
+	event.entry._tag === 'MemberReply' ||
+	event.entry._tag === 'Linked';
 
 export const conversationOf = (timeline: readonly ThreadEvent[]): readonly Said[] =>
 	timeline.filter(isSaid);
-/** What administrators wrote to each other, the oldest first; never part of the conversation. */
-export const commentsOf = (timeline: readonly ThreadEvent[]): readonly Comment[] =>
+/** Unified human comments and ticket cross-references, oldest first. */
+export const commentsOf = (timeline: readonly ThreadEvent[]): readonly CommentItem[] =>
 	timeline.filter(isComment).toSorted((a, b) => a.at.localeCompare(b.at));
 
-/** Whom an administrator's words go to: the card's agent, or whoever asked. */
-type Channel = 'steer' | 'reply';
-/** The channels open on a card, the usual one first. */
-export const channelsOf = ({ status, origin, reporters }: ThreadSummary): readonly Channel[] => {
-	if (STATUS[status].lane === 'closed') return [];
-	const channels: Channel[] = [];
-	if (status !== 'open') channels.push('steer');
-	if (origin === 'ticket' && reporters > 0) channels.push('reply');
-	return channels;
-};
+/** Whether Norbius can currently be steered on this card (only while working or waiting on input/merge). */
+export const canSteer = ({ status }: ThreadSummary): boolean =>
+	STATUS[status].lane !== 'closed' && status !== 'open';
 
 /** What an administrator has open and half written on a card. */
 export type Desk = {
 	tab: 'thread' | 'comments';
-	/** Picked over the usual one. */
-	channel: Channel | null;
 	steer: string;
-	reply: string;
 	comment: string;
 };
 

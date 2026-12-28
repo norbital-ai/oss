@@ -16,7 +16,11 @@ it('shows what is told and saves the administrator’s choices', async () => {
 	let settings: WorkspaceAlerts = {
 		automation_failed: true,
 		integration_failed: false,
-		ai_spend_threshold_pct: 80
+		ai_spend_threshold_pct: 80,
+		storage_nearly_full: true,
+		maintenance: true,
+		deployments: true,
+		bulletin_admin: true
 	};
 	const view = mount(Alerts, {
 		target,
@@ -37,13 +41,23 @@ it('shows what is told and saves the administrator’s choices', async () => {
 		const automations = page.getByRole('checkbox', { name: /Automation failures/ });
 		await expect.element(automations).toBeChecked();
 		await expect.element(page.getByRole('checkbox', { name: /Integration/ })).not.toBeChecked();
+		await expect.element(page.getByRole('checkbox', { name: /Maintenance notices/ })).toBeChecked();
 		await expect.element(page.getByText(/\$12\.50 \/ \$50\.00 \(25%\)/)).toBeVisible();
 		await automations.click();
+		await page.getByRole('checkbox', { name: /Deployments/ }).click();
 		await page.getByRole('spinbutton').fill('60');
 		await page.getByRole('button', { name: 'Save alert settings' }).click();
 		await expect
 			.poll(() => settings)
-			.toEqual({ automation_failed: false, integration_failed: false, ai_spend_threshold_pct: 60 });
+			.toEqual({
+				automation_failed: false,
+				integration_failed: false,
+				ai_spend_threshold_pct: 60,
+				storage_nearly_full: true,
+				maintenance: true,
+				deployments: false,
+				bulletin_admin: true
+			});
 		await page.getByRole('checkbox', { name: /AI budget/ }).click();
 		await page.getByRole('button', { name: 'Save alert settings' }).click();
 		await expect.poll(() => settings.ai_spend_threshold_pct).toBe(null);

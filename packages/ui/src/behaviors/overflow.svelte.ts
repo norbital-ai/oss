@@ -9,10 +9,16 @@ function observeTabOverflow(
 	measure: HTMLElement,
 	onFit: (count: number) => void
 ): () => void {
+	let last: number | undefined;
+	const emit = (count: number) => {
+		if (count === last) return;
+		last = count;
+		onFit(count);
+	};
 	const layout = () => {
 		const style = getComputedStyle(list);
 		if (style.flexDirection === 'column') {
-			onFit(Infinity);
+			emit(Infinity);
 			return;
 		}
 		const items = [...measure.children].filter((e): e is HTMLElement => e instanceof HTMLElement);
@@ -29,7 +35,7 @@ function observeTabOverflow(
 			widths.reduce((sum, width) => sum + width, 0) + gap * Math.max(0, widths.length - 1) <=
 			room
 		) {
-			onFit(widths.length);
+			emit(widths.length);
 			return;
 		}
 		let used = more,
@@ -39,13 +45,24 @@ function observeTabOverflow(
 			used += gap + width;
 			count++;
 		}
-		onFit(count);
+		emit(count);
 	};
 	layout();
-	const observer = new ResizeObserver(layout);
+	let frame = 0;
+	const schedule = () => {
+		if (frame !== 0) return;
+		frame = requestAnimationFrame(() => {
+			frame = 0;
+			layout();
+		});
+	};
+	const observer = new ResizeObserver(schedule);
 	observer.observe(list);
 	observer.observe(measure);
-	return () => observer.disconnect();
+	return () => {
+		if (frame !== 0) cancelAnimationFrame(frame);
+		observer.disconnect();
+	};
 }
 
 /** Options for `create_overflow`. */

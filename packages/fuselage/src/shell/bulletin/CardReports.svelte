@@ -1,7 +1,7 @@
 <!--
 @component
 The reports grouped on a card, behind a button that counts them: an administrator splits one off to a card of its own,
-or merges them all into another card.
+merges them all into another card, or links/reassigns this ticket as solved by another ticket.
 -->
 <script lang="ts">
 	import { Button, Combobox, Icon, Popover } from '@norbital-ai/ui';
@@ -16,14 +16,16 @@ or merges them all into another card.
 		thread,
 		reports,
 		others,
+		hosted = true,
 		busy,
 		act,
 		onNavigate,
 		t
 	}: CardPart & {
 		reports: readonly ImprovementReport[];
-		/** The cards it may be merged into, itself among them. */
+		/** The cards it may be merged into or linked to, itself among them. */
 		others: readonly ThreadSummary[];
+		hosted?: boolean;
 		onNavigate: (href: string) => void;
 	} = $props();
 
@@ -31,16 +33,19 @@ or merges them all into another card.
 	const targets = $derived(
 		others
 			.filter(({ id, status }) => id !== thread.id && status !== 'dismissed')
-			.map(({ id, title, status }) => ({
+			.map(({ id, number, title, status }) => ({
 				value: id,
-				label: `${title} (${t(STATUS[status].label)})`
+				label: `#${number} ${title} (${t(STATUS[status].label)})`
 			}))
 	);
-	/** The card picked to merge into, once an administrator asks to (`''`: none picked yet). */
-	let target = $state<string | null>(null);
+	type ActionMode = 'closed' | 'merge' | 'link';
+	let mode = $state<ActionMode>('closed');
+	let target = $state('');
+	let closeOnLink = $state(true);
 
 	const merge = (into: string) => {
-		target = null;
+		mode = 'closed';
+		target = '';
 		act((id) =>
 			api.mergeThreads(id, into).pipe(
 				Effect.map(() => {
@@ -49,6 +54,12 @@ or merges them all into another card.
 				})
 			)
 		);
+	};
+
+	const linkTo = (into: string) => {
+		mode = 'closed';
+		target = '';
+		act((id) => api.linkImprovement(id, into, { kind: 'solved_by', close: closeOnLink }));
 	};
 </script>
 
@@ -68,16 +79,36 @@ or merges them all into another card.
 		{/snippet}
 	</Popover.Trigger>
 	<Popover.Content align="end" class="w-96 max-w-[calc(100vw-2rem)] p-0">
-		<Inline justify="between" gap="sm" class="border-b border-border px-3 py-2">
+		<Inline justify="between" gap="xs" class="border-b border-border px-3 py-2">
 			<h3 class="text-sm font-medium text-foreground">{t('Grouped reports')}</h3>
-			{#if targets.length > 0 && !closed}
-				<Button variant="ghost" onclick={() => (target = target === null ? '' : null)}>
-					<Icon name="lucide:git-merge" class="size-3.5" />{t('Merge into…')}
-				</Button>
+			{#if targets.length > 0}
+				<Inline gap="xs">
+					<Button
+						variant="ghost"
+						class="h-7 px-2 text-xs"
+						onclick={() => {
+							mode = mode === 'link' ? 'closed' : 'link';
+							target = '';
+						}}
+					>
+						<Icon name="lucide:link-2" class="size-3.5" />{t('Solved by…')}
+					</Button>
+					{#if hosted && !closed}
+						<Button
+							variant="ghost"
+							class="h-7 px-2 text-xs"
+							onclick={() => {
+								mode = mode === 'merge' ? 'closed' : 'merge';
+								target = '';
+							}}
+						>
+							<Icon name="lucide:git-merge" class="size-3.5" />{t('Merge into…')}
+						</Button>
+					{/if}
+				</Inline>
 			{/if}
 		</Inline>
-		{#if target !== null}
-			{@const into = target}
+		{#if mode === 'merge'}
 			<Inline gap="sm" class="border-b border-border px-3 py-2">
 				<Combobox
 					class="min-w-0 flex-1"
@@ -85,11 +116,32 @@ or merges them all into another card.
 					searchable
 					placeholder={t('Pick target cluster…')}
 					options={targets}
-					value={into}
+					value={target}
 					on_change={(next) => (target = next ?? '')}
 				/>
-				<Button disabled={busy || into === ''} onclick={() => merge(into)}>{t('Merge')}</Button>
+				<Button disabled={busy || target === ''} onclick={() => merge(target)}>{t('Merge')}</Button>
 			</Inline>
+		{:else if mode === 'link'}
+			<div class="flex flex-col gap-2 border-b border-border px-3 py-2">
+				<Inline gap="sm">
+					<Combobox
+						class="min-w-0 flex-1"
+						aria-label={t('Link as solved by ticket')}
+						searchable
+						placeholder={t('Pick ticket that solves this…')}
+						options={targets}
+						value={target}
+						on_change={(next) => (target = next ?? '')}
+					/>
+					<Button disabled={busy || target === ''} onclick={() => linkTo(target)}>{t('Link')}</Button>
+				</Inline>
+				{#if !closed}
+					<label class="flex items-center gap-2 text-xs text-muted-foreground">
+						<input type="checkbox" bind:checked={closeOnLink} />
+						<span>{t('Close this ticket and move subscribers to the linked ticket')}</span>
+					</label>
+				{/if}
+			</div>
 		{/if}
 		<Scroll name={t('Grouped reports')} max="standard">
 			<ul class="divide-y divide-border">
@@ -103,7 +155,7 @@ or merges them all into another card.
 								{/if}
 								· {age(report.created_at, t)}
 							</span>
-							{#if reports.length > 1 && !closed}
+							{#if hosted && reports.length > 1 && !closed}
 								<Button
 									variant="ghost"
 									class="h-6 px-2"

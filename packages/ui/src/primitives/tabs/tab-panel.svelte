@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
-	import { hand_over } from '../../behaviors/handover.js';
+	import { untrack, type Snippet } from 'svelte';
+	import { directional_enter } from '../../behaviors/handover.js';
 	import { provisional_inset } from '../../layout/inset.svelte.js';
 	import { INSET_X_CLASS } from '../../layout/layout.shared.js';
 	import { cn } from '../utils.js';
@@ -11,6 +11,7 @@
 		active,
 		label,
 		vertical = false,
+		direction = 0,
 		children,
 		class: className
 	}: {
@@ -19,10 +20,16 @@
 		active: boolean;
 		label: string;
 		vertical?: boolean;
+		direction?: -1 | 0 | 1;
 		children: Snippet;
 		class?: string;
 	} = $props();
 	const inset = provisional_inset();
+	const enter = (el: HTMLElement) => {
+		if (!active) return;
+		const dir = untrack(() => direction);
+		if (dir !== 0) directional_enter(el, dir, vertical ? 'y' : 'x');
+	};
 </script>
 
 <div
@@ -42,7 +49,7 @@
 		inset.padded && [INSET_X_CLASS, vertical && '@2xl:ps-0'],
 		className
 	)}
-	out:hand_over
+	{@attach enter}
 >
 	{@render children()}
 </div>

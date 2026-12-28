@@ -34,6 +34,7 @@ const boot = {
 		channel: 'email',
 		approvals: true,
 		alerts: false,
+		bulletin: false,
 		email: 'a@example.test',
 		phone: null,
 		sms_available: false

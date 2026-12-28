@@ -1,5 +1,6 @@
 import { Effect, Option, Schema } from 'effect';
 import {
+	BulletinMentionsResponse,
 	CreateTicketResponseSchema,
 	ImprovementConfig,
 	ImprovementDetailResponse,
@@ -28,6 +29,7 @@ const valued = <A>(schema: Schema.Decoder<A>): Decode<A> => {
 const decodeBoard = valued(ImprovementsBoardResponse);
 const decodeConfig = valued(ImprovementConfig);
 const decodeCard = valued(ImprovementDetailResponse);
+const decodeMentions = valued(BulletinMentionsResponse);
 /** What an act answers: the card as it leaves it, `null` where it is gone. */
 const decodeActed = valued(Schema.NullOr(ImprovementDetailResponse));
 const decodeSplit = valued(Schema.Struct({ detail: Schema.NullOr(ImprovementDetailResponse) }));
@@ -113,13 +115,20 @@ export const bulletin_api = (
 	return {
 		improvements: () => call(decodeBoard, `${ext}/improvements`),
 		improvement: (id: string) => call(decodeCard, card(id)),
+		improvementMentions: () => call(decodeMentions, `${ext}/improvements/mentions`),
 		setImprovementConfig: (patch: Partial<ImprovementConfig>) =>
 			send(decodeConfig, `${ext}/improvements/config`, patch, 'PATCH'),
 		renameImprovement: (id: string, title: string) =>
 			send(decodeActed, card(id), { title }, 'PATCH'),
 		steerImprovement: (id: string, text: string) => act(id, 'steer', { text }),
-		replyImprovement: (id: string, text: string) => act(id, 'reply', { text }),
-		commentImprovement: (id: string, text: string) => act(id, 'comment', { text }),
+		commentImprovement: (id: string, text: string, mentions: readonly string[] = []) =>
+			act(id, 'comment', mentions.length > 0 ? { text, mentions } : { text }),
+		subscribeImprovement: (id: string, subscribed: boolean) => act(id, 'subscribe', { subscribed }),
+		linkImprovement: (
+			id: string,
+			target_id: string,
+			options: { readonly kind?: 'reference' | 'solved_by'; readonly close?: boolean } = {}
+		) => act(id, 'link', { target_id, ...options }),
 		assignImprovement: (id: string) => act(id, 'assign'),
 		doneImprovement: (id: string) => act(id, 'done'),
 		pauseImprovement: (id: string) => act(id, 'pause'),
@@ -134,9 +143,17 @@ export const bulletin_api = (
 			send(decodeMerged, `${card(id)}/merge`, { target_id }),
 		tickets: () => call(decodeTickets, `${ext}/tickets`),
 		ticket: (id: string) => call(decodeTicket, ticket(id)),
+		ticketMentions: () => call(decodeMentions, `${ext}/tickets/mentions`),
 		createTicket: (input: { readonly text: string }) =>
 			send(decodeCreated, `${ext}/tickets`, input),
-		replyTicket: (id: string, text: string) => send(decodeTicket, `${ticket(id)}/reply`, { text }),
+		commentTicket: (id: string, text: string, mentions: readonly string[] = []) =>
+			send(
+				decodeTicket,
+				`${ticket(id)}/comment`,
+				mentions.length > 0 ? { text, mentions } : { text }
+			),
+		subscribeTicket: (id: string, subscribed: boolean) =>
+			send(decodeTicket, `${ticket(id)}/subscribe`, { subscribed }),
 		readPendingConfirms: (conversation: string) =>
 			send(decodePendingConfirms, `${base}/__fuselage/q`, {
 				reads: [{ m: 'transcript', a: [conversation, { tail: 40 }] }]

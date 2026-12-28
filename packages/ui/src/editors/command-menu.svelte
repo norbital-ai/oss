@@ -11,7 +11,9 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 	 * closes; the pick rewrites the text and dispatches `input`, so `bind:value` follows.
 	 */
 	export type CommandMenuProps = {
+		/** The textarea whose caret and keystrokes drive the command menu. */
 		textarea: HTMLTextAreaElement | null;
+		/** Trigger definitions (for example `/` commands or `@` mentions) that open and populate the menu. */
 		triggers: readonly CommandTrigger[];
 	};
 </script>

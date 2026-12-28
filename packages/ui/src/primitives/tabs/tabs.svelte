@@ -131,10 +131,17 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 	);
 	// a tab is mounted once visited and, unless keep_alive, dropped when left
 	let visited = $state<Record<string, true>>({});
+	let lastIndex: number | undefined;
+	let direction = $state<-1 | 0 | 1>(0);
 	watch.pre(
 		() => active,
 		(current) => {
 			if (current !== undefined && !visited[current]) visited[current] = true;
+			const nextIndex = current === undefined ? -1 : tabs.findIndex((tab) => tab.name === current);
+			if (lastIndex !== undefined && nextIndex >= 0 && nextIndex !== lastIndex)
+				direction = nextIndex > lastIndex ? 1 : -1;
+			else direction = 0;
+			if (nextIndex >= 0) lastIndex = nextIndex;
 		}
 	);
 	// a tab that goes while it is open leaves the first one selected: coming back, it does not take the view again.
@@ -247,9 +254,9 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 			</div>
 			{@render trailing?.()}
 		</div>
-		<!-- one box for every body: the one left stays in it until the next is ready (`hand_over`) -->
+		<!-- one box for every body: active panel enters with a crisp 100ms directional micro-slide -->
 		<div
-			class="relative isolate grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]"
+			class="relative isolate grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-x-clip"
 			data-tab-panels
 		>
 			{#each tabs as tab (tab.name)}
@@ -261,6 +268,7 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 						active={isActive}
 						label={tab.title}
 						{vertical}
+						{direction}
 					>
 						{#if isActive || visited[tab.name]}{@render tab.body(tab)}{/if}
 					</TabPanel>

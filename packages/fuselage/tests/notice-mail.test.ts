@@ -67,7 +67,9 @@ describe('notice-format and HTML mail rendering', () => {
 		);
 
 		expect(mail.subject).toBe('[Norbital] Edited SO Leo Anna · TR-2026-0001');
-		expect(mail.html).toContain('max-width:640px');
+		expect(mail.html).toContain('padding:12px');
+		expect(mail.html).toContain('width:100%;background:#ffffff');
+		expect(mail.html).not.toContain('max-width:');
 		expect(mail.html).toContain('<table role="table"');
 		expect(mail.html).toContain('<th align="left"');
 		expect(mail.html).toContain('border-radius:9999px');

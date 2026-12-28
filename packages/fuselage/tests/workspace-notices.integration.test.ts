@@ -217,7 +217,7 @@ const ADMINS = ['boss@acme.com', 'quiet@acme.com', 'texter@acme.com'];
 const note = (
 	id: string,
 	title: string,
-	rest: Pick<WorkspaceNote, 'to' | 'alert' | 'link'>
+	rest: Pick<WorkspaceNote, 'to' | 'alert' | 'bulletin' | 'category' | 'link'>
 ): WorkspaceNote => ({
 	id,
 	at: NIGHT,
@@ -433,7 +433,11 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 			const settings = {
 				automation_failed: true,
 				integration_failed: true,
-				ai_spend_threshold_pct: 80
+				ai_spend_threshold_pct: 80,
+				storage_nearly_full: true,
+				maintenance: true,
+				deployments: true,
+				bulletin_admin: true
 			};
 			expect((yield* admin.alerts()).settings).toEqual(settings);
 			expect((yield* Effect.flip(staff.alerts())).status).toBe(403);
@@ -455,7 +459,11 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 			expect((yield* admin.alerts()).settings).toEqual({
 				automation_failed: true,
 				integration_failed: false,
-				ai_spend_threshold_pct: null
+				ai_spend_threshold_pct: null,
+				storage_nearly_full: true,
+				maintenance: true,
+				deployments: true,
+				bulletin_admin: true
 			});
 			// the host hears of it all the same
 			faults.length = 0;
@@ -517,6 +525,7 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 			expect((yield* staff.boot()).notifications).toEqual({
 				channel: 'email',
 				approvals: true,
+				bulletin: false,
 				email: 'rep@acme.com',
 				phone: null,
 				sms_available: true
@@ -525,7 +534,8 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 			expect(yield* admin.workspace_settings.notifications({ alerts: false })).toEqual({
 				channel: 'email',
 				approvals: true,
-				alerts: false
+				alerts: false,
+				bulletin: false
 			});
 			expect((yield* admin.boot()).notifications?.alerts).toBe(false);
 			const t = yield* TestWorkspace,
@@ -538,9 +548,51 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 			yield* t.run_due();
 			expect(yield* hearers('Another fix waits on you')).toEqual(ADMINS);
 			expect(addressees()).toEqual(['Sms:+6591234567']);
+
+			// Bulletin updates: in-app bell by default, email/SMS only when opted in
+			sent.length = 0;
+			yield* notices.tell([
+				note('bul-1', 'Boss commented on #1', { to: { member: 'rep' }, bulletin: true })
+			]);
+			yield* t.run_due();
+			expect(yield* hearers('Boss commented on #1')).toEqual(['rep@acme.com']);
+			expect(addressees()).toEqual([]);
+
+			expect(yield* staff.workspace_settings.notifications({ bulletin: true })).toEqual({
+				channel: 'email',
+				approvals: true,
+				alerts: true,
+				bulletin: true
+			});
+			sent.length = 0;
+			yield* notices.tell([
+				note('bul-2', 'Boss mentioned you on #1', { to: { member: 'rep' }, bulletin: true })
+			]);
+			yield* t.run_due();
+			expect(yield* hearers('Boss mentioned you on #1')).toEqual(['rep@acme.com']);
+			expect(addressees()).toEqual(['Mail:rep@acme.com']);
+
+			// Configurable system notification categories in Settings
+			yield* admin.save_alerts({
+				automation_failed: true,
+				integration_failed: true,
+				ai_spend_threshold_pct: 80,
+				storage_nearly_full: true,
+				maintenance: false,
+				deployments: false,
+				bulletin_admin: true
+			});
+			yield* notices.tell([
+				note('dep-off', 'Merged change', { to: 'admins', category: 'deployments' }),
+				note('maint-off', 'Scheduled downtime', { to: 'everyone', category: 'maintenance' }),
+				note('store-on', 'Storage warning', { to: 'admins', alert: true, category: 'storage' })
+			]);
+			expect(yield* hearers('Merged change')).toEqual([]);
+			expect(yield* hearers('Scheduled downtime')).toEqual([]);
+			expect(yield* hearers('Storage warning')).toEqual(ADMINS);
 		})
 	);
-	it.effect('a host without Studio supports private tickets, public replies and manual resolution', () =>
+	it.effect('a host without Studio supports private tickets, unified comments with @mentions/links, subscriptions and manual resolution', () =>
 		Effect.gen(function* () {
 			const rep = yield* clients('rep@acme.com');
 			const boss = yield* clients('boss@acme.com');
@@ -552,16 +604,18 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 			expect(yield* Effect.isFailure(boss.bulletin.ticket(ticket.id))).toBe(true);
 			expect(yield* Effect.isFailure(rep.bulletin.improvements())).toBe(true);
 			expect(yield* Effect.isFailure(rep.bulletin.assignImprovement(ticket.id))).toBe(true);
-			yield* boss.bulletin.commentImprovement(ticket.id, 'Internal');
-			yield* boss.bulletin.replyImprovement(ticket.id, 'Which report?');
+			yield* boss.bulletin.commentImprovement(ticket.id, 'Which report?');
 			const detail = yield* rep.bulletin.ticket(ticket.id);
 			expect(detail.messages.map((msg) => msg.text)).toEqual(['Which report?']);
 			expect(detail.ticket.status).toBe('answered');
-			yield* rep.bulletin.replyTicket(ticket.id, 'Monthly report');
+			expect(detail.subscribed).toBe(true);
+			const muted = yield* rep.bulletin.subscribeTicket(ticket.id, false);
+			expect(muted.subscribed).toBe(false);
+			yield* rep.bulletin.commentTicket(ticket.id, 'Monthly report');
 			const done = yield* boss.bulletin.doneImprovement(ticket.id);
 			expect(done?.thread).toMatchObject({ status: 'done', conversation: null });
 			expect((yield* rep.shell.feedback_sent())[0]?.status).toBe('done');
-			expect(yield* Effect.isFailure(rep.bulletin.replyTicket(ticket.id, 'Too late'))).toBe(true);
+			expect(yield* Effect.isFailure(rep.bulletin.commentTicket(ticket.id, 'Too late'))).toBe(true);
 			const request = yield* rep.bulletin.createTicket({ text: 'New request' });
 			expect((yield* boss.bulletin.improvement(request.id)).thread.status).toBe('open');
 			const t = yield* TestWorkspace;

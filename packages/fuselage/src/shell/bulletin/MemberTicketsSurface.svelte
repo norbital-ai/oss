@@ -1,7 +1,7 @@
 <!--
 @component
-The Bulletin of a member: the tickets they sent, or Norbius sent for them, how far each is, and the public replies
-between them and the workspace's administrators. What administrators say to each other or to an agent is never here.
+The Bulletin of a workspace member: strictly tickets they created or were @-mentioned into, with shared public
+comments, @mentions, #ticket references, and subscription controls. Norbius threads and admin actions stay hidden.
 -->
 <script lang="ts">
 	import {
@@ -10,24 +10,28 @@ between them and the workspace's administrators. What administrators say to each
 		Dialog,
 		EmptyState,
 		Icon,
+		initials,
 		Spinner,
 		TableSkeleton,
 		Textarea
 	} from '@norbital-ai/ui';
 	import { watch } from '@norbital-ai/ui/behaviors';
+	import { fork } from '@norbital-ai/ui/effect';
 	import { Bound, Cluster, Inline, Stack } from '@norbital-ai/ui/layout';
 	import { Effect } from 'effect';
 	import type { Snippet } from 'svelte';
 	import {
 		cardPath,
+		type BulletinMentionsResponse,
 		type MemberTicketDetail,
 		type MemberTicketSummary
 	} from '../../protocol/bulletin.ts';
 	import type { BulletinApi } from './api.ts';
 	import { Cards, Write } from './cards.svelte.ts';
 	import CardSheet from './CardSheet.svelte';
+	import CommentText from './CommentText.svelte';
 	import Composer from './Composer.svelte';
-	import { age, KIND, TICKET_STATUS } from './labels.ts';
+	import { age, KIND, STATUS, TICKET_STATUS } from './labels.ts';
 	import Segments from './Segments.svelte';
 	import Waiting from './Waiting.svelte';
 
@@ -75,20 +79,44 @@ between them and the workspace's administrators. What administrators say to each
 	};
 	const opened = $derived(cards.sheet.status === 'ready' ? cards.sheet.data : null);
 
-	const reply = new Write();
-	let answer = $state('');
+	let mentions = $state.raw<BulletinMentionsResponse | null>(null);
+	watch(
+		() => openId,
+		(id) => {
+			if (id === null) return;
+			fork(
+				api.ticketMentions().pipe(
+					Effect.tap((data) =>
+						Effect.sync(() => {
+							mentions = data;
+						})
+					),
+					Effect.tapError((error) => Effect.logWarning('Failed to load mention targets', error)),
+					Effect.ignore
+				)
+			);
+		}
+	);
+
+	const write = new Write();
+	let draft = $state('');
 	watch(
 		() => openId,
 		() => {
-			answer = '';
-			reply.clear();
+			draft = '';
+			write.clear();
 		}
 	);
-	const sendReply = (id: string, text: string) =>
-		reply.run(api.replyTicket(id, text), (ticket) => {
-			if (openId === id) answer = '';
+	const sendComment = (id: string, text: string, mentionedIds: readonly string[]) =>
+		write.run(api.commentTicket(id, text, mentionedIds), (ticket) => {
+			if (openId === id) draft = '';
 			cards.show(id, ticket);
 			return cards.readList;
+		});
+	const toggleSubscription = (id: string, subscribed: boolean) =>
+		write.run(api.subscribeTicket(id, subscribed), (ticket) => {
+			cards.show(id, ticket);
+			return Effect.void;
 		});
 
 	// `?new=1&draft=…`: the Tour and the shell open a request already begun
@@ -115,7 +143,7 @@ between them and the workspace's administrators. What administrators say to each
 	class="h-full min-h-0 flex-1 bg-background text-foreground"
 	data-member-bulletin
 >
-	{@render header(t('Track your requests and feedback, and reply to workspace administrators.'))}
+	{@render header(t('Track your requests and feedback, and collaborate in comments.'))}
 	<Bound size="fill" inset class="flex flex-col gap-4 overflow-y-auto">
 		<div class="flex w-full max-w-4xl flex-wrap items-center justify-between gap-3">
 			<Segments
@@ -154,8 +182,8 @@ between them and the workspace's administrators. What administrators say to each
 					icon="inbox"
 					title={tab === 'open' ? t('No open tickets') : t('No closed tickets')}
 					hint={tab === 'open'
-						? t('Requests and feedback you send — or that Norbius raises for you — appear here.')
-						: t('Completed or closed requests appear here.')}
+						? t('Tickets you create or are @mentioned on appear here.')
+						: t('Completed or closed tickets appear here.')}
 					size="fill"
 				/>
 			{:else}
@@ -176,7 +204,10 @@ between them and the workspace's administrators. What administrators say to each
 									<p
 										class="min-w-0 flex-1 text-sm font-medium text-foreground group-hover:text-foreground"
 									>
-										{ticket.title}
+										<span class="mr-1.5 font-mono text-xs text-muted-foreground tabular-nums"
+											>#{ticket.number}</span
+										>
+										<span>{ticket.title}</span>
 									</p>
 									<Cluster gap="xs" class="shrink-0">
 										<Badge variant={status.variant}>{t(status.label)}</Badge>
@@ -186,7 +217,8 @@ between them and the workspace's administrators. What administrators say to each
 								{#if ticket.last_reply !== null}
 									<p class="line-clamp-2 text-xs text-muted-foreground">
 										<span class="font-medium text-foreground">
-											{t(ticket.last_reply.by === 'administrator' ? 'Administrator' : 'You')}:
+											{ticket.last_reply.author ??
+												t(ticket.last_reply.by === 'administrator' ? 'Administrator' : 'You')}:
 										</span>
 										{ticket.last_reply.text}
 									</p>
@@ -209,11 +241,28 @@ between them and the workspace's administrators. What administrators say to each
 <CardSheet
 	sheet={cards.sheet}
 	memory="workspace-member-ticket-sheet"
-	title={opened?.ticket.title ?? t('Ticket details')}
+	title={opened ? `#${opened.ticket.number} ${opened.ticket.title}` : t('Ticket details')}
 	marks={opened === null ? [] : [KIND[opened.ticket.kind], TICKET_STATUS[opened.ticket.status]]}
 	onClose={() => onNavigate(`/workspace/bulletin/tickets/${tab}`)}
 	{t}
 >
+	{#snippet actions()}
+		{#if opened !== null}
+			{@const { ticket, subscribed } = opened}
+			<Button
+				variant={subscribed ? 'secondary' : 'ghost'}
+				class="h-7 px-2 text-xs"
+				disabled={write.busy}
+				aria-pressed={subscribed}
+				aria-label={t(subscribed ? 'Unsubscribe from updates' : 'Subscribe to updates')}
+				hint={t(subscribed ? 'Subscribed · click to mute updates' : 'Subscribe to updates')}
+				onclick={() => toggleSubscription(ticket.id, !subscribed)}
+			>
+				<Icon name={subscribed ? 'lucide:bell-ring' : 'lucide:bell-off'} class="size-3.5" />
+				<span class="hidden sm:inline">{t(subscribed ? 'Subscribed' : 'Subscribe')}</span>
+			</Button>
+		{/if}
+	{/snippet}
 	{#snippet footer()}
 		{#if opened !== null}
 			{@const { ticket } = opened}
@@ -221,21 +270,28 @@ between them and the workspace's administrators. What administrators say to each
 				<p class="text-xs text-muted-foreground">{t('This ticket is closed.')}</p>
 			{:else}
 				<Composer
-					bind:value={answer}
-					placeholder={t('Reply to the administrators…')}
-					busy={reply.busy}
-					onSend={(text) => sendReply(ticket.id, text)}
+					bind:value={draft}
+					label={t('Comments')}
+					placeholder={t('Write a comment… Use @ to mention people or # to link tickets')}
+					{mentions}
+					{t}
+					busy={write.busy}
+					onSend={(text, mentionedIds) => sendComment(ticket.id, text, mentionedIds)}
 				>
 					{#snippet children(off)}
-						{#if reply.problem !== null}
-							<p role="alert" class="text-xs text-destructive">{reply.problem}</p>
+						{#if write.problem !== null}
+							<p role="alert" class="text-xs text-destructive">{write.problem}</p>
 						{/if}
-						<Inline justify="end" gap="xs">
+						<div class="flex items-center justify-between gap-2">
+							<Inline gap="xs" class="text-meta">
+								<Icon name="lucide:at-sign" class="size-3 shrink-0" />
+								<span>{t('Notifies creator, @mentioned people and subscribers.')}</span>
+							</Inline>
 							<Button type="submit" variant="brand" disabled={off}>
-								{#if reply.busy}<Spinner class="size-3.5" />{/if}
-								{t('Send reply')}
+								{#if write.busy}<Spinner class="size-3.5" />{/if}
+								{t('Add comment')}
 							</Button>
-						</Inline>
+						</div>
 					{/snippet}
 				</Composer>
 			{/if}
@@ -243,45 +299,89 @@ between them and the workspace's administrators. What administrators say to each
 	{/snippet}
 	{#snippet children()}
 		{#if opened !== null}
-			{@const { ticket, messages } = opened}
+			{@const { ticket, reports, messages, links } = opened}
 			<Stack gap="md">
 				<Stack gap="xs">
-					<h2 class="text-heading break-words text-foreground">{ticket.title}</h2>
-					{#if ticket.status === 'answered'}
-						<p
-							class="rounded-md border border-warning/40 bg-warning/5 px-3 py-2 text-xs text-foreground"
+					<h2 class="text-heading break-words text-foreground">
+						<span class="mr-1.5 font-mono text-sm font-medium text-muted-foreground tabular-nums"
+							>#{ticket.number}</span
 						>
-							{t('An administrator replied. You can reply below if you need to add more.')}
-						</p>
-					{:else if ticket.status === 'working'}
+						<span>{ticket.title}</span>
+					</h2>
+					{#if reports.length > 0}
+						<Stack gap="xs">
+							{#each reports as report (report.id)}
+								<div class="rounded-md border border-border bg-muted/20 p-3 text-sm">
+									<div class="mb-1 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+										<span class="font-medium text-foreground">{report.by ?? t('Member')}</span>
+										<span class="tabular-nums">{age(report.created_at, t)}</span>
+									</div>
+									<p class="break-words whitespace-pre-wrap text-foreground">{report.text}</p>
+								</div>
+							{/each}
+						</Stack>
+					{/if}
+					{#if links.length > 0}
+						<Cluster gap="xs" class="pt-0.5">
+							{#each links as link (`${link.kind}:${link.direction}:${link.id}`)}
+								{@const st = STATUS[link.status]}
+								<button
+									type="button"
+									onclick={() => onNavigate(cardPath(link.id))}
+									class="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-1 text-xs text-foreground transition-colors hover:border-foreground/30 hover:bg-accent"
+								>
+									<Icon
+										name={link.kind === 'solved_by' ? 'lucide:corner-down-right' : 'lucide:link-2'}
+										class="size-3 shrink-0 text-muted-foreground"
+									/>
+									<span class="shrink-0 font-mono font-medium">#{link.number}</span>
+									<span class="max-w-44 truncate">{link.title}</span>
+									<Badge variant={st.variant} class="shrink-0">{t(st.label)}</Badge>
+								</button>
+							{/each}
+						</Cluster>
+					{/if}
+					{#if ticket.status === 'working'}
 						<p class="rounded-md border border-info/40 bg-info/5 px-3 py-2 text-xs text-foreground">
 							{t('This ticket is being worked on. You will be notified when there is an update.')}
 						</p>
 					{/if}
 				</Stack>
-				<ol class="flex flex-col gap-3" aria-label={t('Messages')}>
-					{#each messages as { id, by, at, text } (id)}
-						{@const administrator = by === 'administrator'}
-						<li
-							class={[
-								'flex flex-col gap-1.5 rounded-md border p-3.5',
-								administrator ? 'border-info/40 bg-info/5' : 'border-border bg-muted/20'
-							]}
-						>
-							<div class="flex items-center justify-between gap-2 text-xs">
-								<Inline gap="xs" class="font-medium text-foreground">
-									<Icon
-										name={administrator ? 'lucide:shield-check' : 'lucide:user-round'}
-										class="size-3.5 text-muted-foreground"
+				<Stack gap="xs">
+					<h3 class="text-xs font-medium text-muted-foreground">{t('Comments')}</h3>
+					{#if messages.length === 0}
+						<p class="rounded-md border border-dashed border-border py-5 text-center text-meta">
+							{t('No comments yet. Mention someone with @ or reference a ticket with #.')}
+						</p>
+					{:else}
+						<ol class="flex flex-col gap-2.5" aria-label={t('Comments')}>
+							{#each messages as { id, by, author, at, text, mentions: mRefs, refs: tRefs } (id)}
+								{@const label = author ?? t(by === 'administrator' ? 'Administrator' : 'You')}
+								<li class="flex flex-col gap-1.5 rounded-lg border border-border bg-card p-3">
+									<div class="flex items-center justify-between gap-2 text-xs">
+										<Inline gap="xs" class="min-w-0 font-medium text-foreground">
+											<span
+												class="grid size-5 shrink-0 place-items-center rounded-full border border-border bg-background text-tiny font-medium text-muted-foreground"
+												aria-hidden="true"
+											>
+												{initials(label, 1) || '?'}
+											</span>
+											<span class="truncate">{label}</span>
+										</Inline>
+										<span class="shrink-0 text-meta tabular-nums">{age(at, t)}</span>
+									</div>
+									<CommentText
+										class="pl-7"
+										{text}
+										mentions={mRefs ?? []}
+										refs={tRefs ?? []}
+										{onNavigate}
 									/>
-									<span>{t(administrator ? 'Administrator' : 'You')}</span>
-								</Inline>
-								<span class="text-meta tabular-nums">{age(at, t)}</span>
-							</div>
-							<p class="text-sm break-words whitespace-pre-wrap text-foreground">{text}</p>
-						</li>
-					{/each}
-				</ol>
+								</li>
+							{/each}
+						</ol>
+					{/if}
+				</Stack>
 			</Stack>
 		{/if}
 	{/snippet}

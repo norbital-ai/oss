@@ -79,17 +79,69 @@ export const ReportQuestion = Schema.Struct({
 });
 export type ReportQuestion = typeof ReportQuestion.Type;
 
+export const MentionRef = Schema.Struct({
+	id: Schema.String,
+	label: Schema.String
+});
+export type MentionRef = typeof MentionRef.Type;
+
+export const TicketRef = Schema.Struct({
+	id: Schema.String,
+	number: Schema.Number,
+	title: Schema.String,
+	status: Schema.optionalKey(Status)
+});
+export type TicketRef = typeof TicketRef.Type;
+
+export const TicketLink = Schema.Struct({
+	id: Schema.String,
+	number: Schema.Number,
+	title: Schema.String,
+	status: Status,
+	kind: Schema.Literals(['reference', 'solved_by']),
+	direction: Schema.Literals(['outgoing', 'incoming']),
+	by: Schema.String,
+	at: Schema.String
+});
+export type TicketLink = typeof TicketLink.Type;
+
+export const BulletinPerson = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	email: Schema.NullOr(Schema.String)
+});
+export type BulletinPerson = typeof BulletinPerson.Type;
+
+export const BulletinMentionsResponse = Schema.Struct({
+	people: Schema.Array(BulletinPerson),
+	tickets: Schema.Array(TicketRef)
+});
+export type BulletinMentionsResponse = typeof BulletinMentionsResponse.Type;
+
 /** One entry of a thread's timeline. */
 export const Entry = Schema.Union([
 	Schema.TaggedStruct('Signal', { signal: Signal }),
-	/** An administrator's public reply: reporters read it in their Bulletin ticket and receive a bell notice. */
+	/** Legacy public administrator reply: rendered uniformly in Comments. */
 	Schema.TaggedStruct('Note', { text: Schema.String }),
-	/** A member's follow-up reply on their own ticket (notifies administrators; never wakes the coding agent directly). */
+	/** Legacy member follow-up reply: rendered uniformly in Comments. */
 	Schema.TaggedStruct('MemberReply', { text: Schema.String }),
-	/** An administrator steering / interjection directed at the cluster's agent (never shown to end-user reporters). */
+	/** An administrator steering / interjection directed at the cluster's agent (never shown to non-admin participants). */
 	Schema.TaggedStruct('Steer', { text: Schema.String, delivered: Schema.Boolean }),
-	/** An internal team-only administrator comment (never wakes agent, never shown to end-user reporters). */
-	Schema.TaggedStruct('Comment', { text: Schema.String }),
+	/** Unified human comment with optional @mentions and #ticket references (`internal: true` only for legacy pre-cutover notes). */
+	Schema.TaggedStruct('Comment', {
+		text: Schema.String,
+		mentions: Schema.optionalKey(Schema.Array(MentionRef)),
+		refs: Schema.optionalKey(Schema.Array(TicketRef)),
+		internal: Schema.optionalKey(Schema.Boolean)
+	}),
+	/** Bidirectional cross-reference or "solved by" link recorded on both tickets. */
+	Schema.TaggedStruct('Linked', {
+		kind: Schema.Literals(['reference', 'solved_by']),
+		ticket: Schema.String,
+		number: Schema.Number,
+		title: Schema.String,
+		direction: Schema.Literals(['outgoing', 'incoming'])
+	}),
 	/** The task's report: what it concluded, in its words, with optional structured questions for administrators. */
 	Schema.TaggedStruct('Report', {
 		outcome: Outcome,
@@ -103,6 +155,7 @@ export type Entry = typeof Entry.Type;
 
 export const ThreadSummary = Schema.Struct({
 	id: Schema.String,
+	number: Schema.Number,
 	kind: Schema.Literals(['feedback', 'request', 'failure', 'upgrade']),
 	origin: Schema.Literals(['ticket', 'system']),
 	status: Status,
@@ -131,11 +184,15 @@ export const MemberTicketMessage = Schema.Struct({
 	id: Schema.String,
 	at: Schema.String,
 	by: Schema.Literals(['member', 'administrator']),
-	text: Schema.String
+	author: Schema.optionalKey(Schema.String),
+	text: Schema.String,
+	mentions: Schema.optionalKey(Schema.Array(MentionRef)),
+	refs: Schema.optionalKey(Schema.Array(TicketRef))
 });
 
 export const MemberTicketSummary = Schema.Struct({
 	id: Schema.String,
+	number: Schema.Number,
 	kind: Schema.Literals(['feedback', 'request']),
 	status: MemberTicketStatus,
 	title: Schema.String,
@@ -145,24 +202,11 @@ export const MemberTicketSummary = Schema.Struct({
 	last_reply: Schema.NullOr(
 		Schema.Struct({
 			by: Schema.Literals(['member', 'administrator']),
+			author: Schema.optionalKey(Schema.String),
 			text: Schema.String,
 			at: Schema.String
 		})
 	)
-});
-
-export const MemberTicketDetail = Schema.Struct({
-	ticket: MemberTicketSummary,
-	messages: Schema.Array(MemberTicketMessage)
-});
-
-export const MemberTicketsResponseSchema = Schema.Struct({
-	tickets: Schema.Array(MemberTicketSummary)
-});
-
-export const CreateTicketResponseSchema = Schema.Struct({
-	id: Schema.String,
-	detail: Schema.NullOr(MemberTicketDetail)
 });
 
 export const ImprovementReport = Schema.Struct({
@@ -174,6 +218,23 @@ export const ImprovementReport = Schema.Struct({
 	text: Schema.String,
 	files: Schema.Array(Schema.Json),
 	created_at: Schema.String
+});
+
+export const MemberTicketDetail = Schema.Struct({
+	ticket: MemberTicketSummary,
+	reports: Schema.Array(ImprovementReport),
+	messages: Schema.Array(MemberTicketMessage),
+	links: Schema.Array(TicketLink),
+	subscribed: Schema.Boolean
+});
+
+export const MemberTicketsResponseSchema = Schema.Struct({
+	tickets: Schema.Array(MemberTicketSummary)
+});
+
+export const CreateTicketResponseSchema = Schema.Struct({
+	id: Schema.String,
+	detail: Schema.NullOr(MemberTicketDetail)
 });
 
 export const ThreadEvent = Schema.Struct({
@@ -196,7 +257,9 @@ export type ImprovementsBoardResponse = typeof ImprovementsBoardResponse.Type;
 export const ImprovementDetailResponse = Schema.Struct({
 	thread: ThreadSummary,
 	reports: Schema.Array(ImprovementReport),
-	timeline: Schema.Array(ThreadEvent)
+	timeline: Schema.Array(ThreadEvent),
+	links: Schema.Array(TicketLink),
+	subscribed: Schema.Boolean
 });
 export type ImprovementDetailResponse = typeof ImprovementDetailResponse.Type;
 

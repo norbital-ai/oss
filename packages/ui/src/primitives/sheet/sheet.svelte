@@ -63,7 +63,7 @@ and goes full screen from its header.
 </script>
 
 <script lang="ts">
-	import { setContext } from 'svelte';
+	import { onDestroy, setContext } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
 		bind_drag,
@@ -142,6 +142,7 @@ and goes full screen from its header.
 		}
 		pendingNotify = false;
 	}
+	onDestroy(cancelLeaving);
 	watch(
 		() => open,
 		(isOpen) => {

@@ -11,6 +11,7 @@ The Bulletin of an administrator: every card on the board, and the open one in i
 	import type { Snippet } from 'svelte';
 	import {
 		cardPath,
+		type BulletinMentionsResponse,
 		type ImprovementConfig,
 		type ImprovementDetailResponse,
 		type ImprovementsBoardResponse,
@@ -49,8 +50,8 @@ The Bulletin of an administrator: every card on the board, and the open one in i
 	const openId = $derived(
 		segments.length === 0 || segments[0] === 'board' ? null : (segments[0] ?? null)
 	);
-	const initialTab = $derived<'thread' | 'comments'>(
-		segments[1] === 'comments' ? 'comments' : 'thread'
+	const initialTab = $derived<'thread' | 'comments' | undefined>(
+		segments[1] === 'comments' ? 'comments' : segments[1] === 'thread' ? 'thread' : undefined
 	);
 	const cards = new Cards<ImprovementsBoardResponse, ImprovementDetailResponse>({
 		list: () => api.improvements(),
@@ -90,6 +91,24 @@ The Bulletin of an administrator: every card on the board, and the open one in i
 		});
 
 	const thread = $derived(cards.sheet.status === 'ready' ? cards.sheet.data.thread : null);
+	let mentions = $state.raw<BulletinMentionsResponse | null>(null);
+	watch(
+		() => openId,
+		(id) => {
+			if (id === null) return;
+			fork(
+				api.improvementMentions().pipe(
+					Effect.tap((data) =>
+						Effect.sync(() => {
+							mentions = data;
+						})
+					),
+					Effect.tapError((error) => Effect.logWarning('Failed to load mention targets', error)),
+					Effect.ignore
+				)
+			);
+		}
+	);
 	let confirms = $state.raw<PendingConfirms>({ status: 'idle' });
 	const readConfirms = Effect.fn('Bulletin.readConfirms')(function* (conversation: string) {
 		const read = yield* Effect.result(api.readPendingConfirms(conversation));
@@ -172,6 +191,7 @@ The Bulletin of an administrator: every card on the board, and the open one in i
 	sheet={cards.sheet}
 	{initialTab}
 	{confirms}
+	{mentions}
 	hosted={eventsUrl !== undefined}
 	others={board?.threads ?? []}
 	busy={write.busy}

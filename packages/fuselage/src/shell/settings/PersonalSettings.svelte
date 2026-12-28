@@ -54,6 +54,7 @@
 					readonly on_channel: (channel: 'email' | 'sms') => void;
 					readonly on_approvals: (approvals: boolean) => void;
 					readonly on_alerts: (alerts: boolean) => void;
+					readonly on_bulletin: (bulletin: boolean) => void;
 			  })
 			| undefined;
 		has_memory: boolean;

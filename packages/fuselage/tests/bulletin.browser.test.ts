@@ -59,11 +59,12 @@ const withMount = async (
 	}
 };
 
-it('lets administrators reply, mark an item done or explicitly assign it to Norbius', async () => {
+it('lets administrators comment, subscribe, mark an item done or explicitly assign it to Norbius without Reply to requester', async () => {
 	const moved: string[] = [],
 		posted: string[] = [];
 	const task: ThreadSummary = {
 		id: 'one',
+		number: 1,
 		kind: 'request',
 		origin: 'ticket',
 		status: 'open',
@@ -87,40 +88,47 @@ it('lets administrators reply, mark an item done or explicitly assign it to Norb
 			await expect.element(page.getByRole('region', { name: 'Needs you' })).toBeVisible();
 			await page.getByText(task.title).click();
 			mounted.update(at('one'));
-			// what is written below answers whoever asked; no agent is there to steer or assign
-			await expect.element(page.getByRole('button', { name: 'Send reply' })).toBeVisible();
+			// Open human tickets default to Comments; Reply to requester is gone
+			await expect.element(page.getByRole('button', { name: 'Add comment' })).toBeVisible();
+			await expect
+				.element(page.getByRole('button', { name: 'Reply to requester' }))
+				.not.toBeInTheDocument();
 			await expect
 				.element(page.getByRole('button', { name: 'Steer agent' }))
 				.not.toBeInTheDocument();
-			await expect
-				.element(page.getByRole('button', { name: 'Assign to agent' }))
-				.not.toBeInTheDocument();
 			await expect.element(page.getByRole('button', { name: 'Assign to Norbius' })).toBeVisible();
-			await expect.element(page.getByText('Make it an admin task')).not.toBeInTheDocument();
+			await expect.element(page.getByRole('button', { name: 'Subscribe to updates' })).toBeVisible();
 			expect(posted).toEqual([]);
-			// Mark as done sits in the sheet footer alongside Send reply
+			await page.getByRole('button', { name: 'Subscribe to updates' }).click();
+			await expect.poll(() => posted.at(-1)).toMatch(/\/ext\/improvements\/one\/subscribe$/);
+			// Mark as done sits in the sheet footer alongside Assign to Norbius
 			await page.getByRole('button', { name: 'Mark as done' }).click();
 			await expect.poll(() => posted.at(-1)).toMatch(/\/ext\/improvements\/one\/done$/);
-			// Continue with Norbius starts System Norbius in-place on this card (no redirect, no popup panel)
+			// Continue with Norbius starts System Norbius in-place on this card
 			await page.getByRole('button', { name: 'Assign to Norbius' }).click();
 			await expect.poll(() => posted.at(-1)).toMatch(/\/ext\/improvements\/one\/assign$/);
 			expect(moved).toEqual(['/workspace/bulletin/one']);
+			await page.getByRole('tab', { name: /Norbius thread/ }).click();
 			await expect.element(page.getByText('Norbius is working on this…')).toBeVisible();
-			// When System Norbius pauses for human approval on a tenant write/setting, the approval card renders in-place
-			await expect.element(page.getByText('Allow Norbius to do this?')).not.toBeInTheDocument();
 		},
 		at(''),
 		(url) => {
-			if (url.endsWith('/done') || url.endsWith('/assign')) posted.push(url);
+			if (url.endsWith('/done') || url.endsWith('/assign') || url.endsWith('/subscribe'))
+				posted.push(url);
+			if (url.endsWith('/mentions')) return { people: [], tickets: [] };
+			if (url.endsWith('/subscribe'))
+				return { thread: task, reports: [], timeline: [], links: [], subscribed: true };
 			if (url.endsWith('/assign'))
 				return {
 					thread: { ...task, status: 'working', conversation: 'conv-task-1' },
 					reports: [],
-					timeline: []
+					timeline: [],
+					links: [],
+					subscribed: true
 				};
 			if (url.endsWith('/__fuselage/q')) return { answers: [{ rows: [] }] };
 			return /\/ext\/improvements\/one/.test(url)
-				? { thread: task, reports: [], timeline: [] }
+				? { thread: task, reports: [], timeline: [], links: [], subscribed: false }
 				: url.endsWith('/ext/improvements')
 					? {
 							threads: [task],
@@ -135,17 +143,18 @@ it('lets administrators reply, mark an item done or explicitly assign it to Norb
 	);
 });
 
-it('renders and settles pending tenant-write confirmation cards in-place inside ImprovementSheet', async () => {
+it('renders pending tenant-write confirmation cards and displays all grouped reports in CardHeading', async () => {
 	const confirmed: string[] = [];
 	const blockedThread = {
 		id: 'imp-confirm',
+		number: 2,
 		kind: 'request' as const,
 		origin: 'ticket' as const,
 		status: 'blocked' as const,
 		title: 'Please add LC Tay and Jay Tan Ju Reen',
 		route: null,
-		seen: 1,
-		report_count: 1,
+		seen: 2,
+		report_count: 2,
 		reporters: 1,
 		updated_at: '2030-01-01T01:00:00.000Z',
 		last: null,
@@ -157,13 +166,16 @@ it('renders and settles pending tenant-write confirmation cards in-place inside 
 		async () => {
 			await expect.element(page.getByText('Waiting for your approval')).not.toBeInTheDocument();
 			await expect.element(page.getByText('Agent needs your answer')).not.toBeInTheDocument();
+			// Additional grouped report is visible directly in the card description (not hidden behind popover)
+			await expect
+				.element(page.getByText(/Please add Daryl as well/))
+				.toBeVisible();
 			await expect
 				.element(page.getByRole('button', { name: 'Show full description' }))
 				.toBeVisible();
 			await page.getByRole('button', { name: 'Show full description' }).click();
 			await expect.element(page.getByRole('button', { name: 'Show less' })).toBeVisible();
 			await expect.element(page.getByText('Allow Norbius to do this?')).toBeVisible();
-			// the panel's own card: its words for the call, and no standing permission on an administrator's task
 			await expect.element(page.getByText('Invite members')).toBeVisible();
 			await expect
 				.element(page.getByRole('button', { name: 'Allow similar' }))
@@ -173,6 +185,7 @@ it('renders and settles pending tenant-write confirmation cards in-place inside 
 		},
 		{ admin: true, path: 'imp-confirm' },
 		(url) => {
+			if (url.endsWith('/mentions')) return { people: [], tickets: [] };
 			if (url.endsWith('/__fuselage/act')) {
 				confirmed.push(url);
 				return { outcome: { kind: 'committed' } };
@@ -208,9 +221,21 @@ it('renders and settles pending tenant-write confirmation cards in-place inside 
 							text: 'Line 1: Please add LC Tay and Jay Tan Ju Reen to the workspace.\nLine 2: Neither has an account yet.\nLine 3: They are named on the AP Tech Pantone 295C form.',
 							files: [],
 							created_at: '2030-01-01T00:00:00.000Z'
+						},
+						{
+							id: 'rep-long-2',
+							improvement: 'imp-confirm',
+							kind: 'request',
+							by: 'member@example.com',
+							route: null,
+							text: 'Please add Daryl as well.',
+							files: [],
+							created_at: '2030-01-01T00:30:00.000Z'
 						}
 					],
-					timeline: []
+					timeline: [],
+					links: [],
+					subscribed: true
 				};
 			if (url.endsWith('/ext/improvements'))
 				return {
@@ -232,11 +257,12 @@ it('renders and settles pending tenant-write confirmation cards in-place inside 
 	);
 });
 
-it('shows members only their own Bulletin tickets with two-way reply and no admin steering controls', async () => {
+it('shows members their accessible Bulletin tickets with unified comments, @mentions, subscriptions and no Norbius controls', async () => {
 	const moved: string[] = [];
-	const replied: string[] = [];
+	const posted: string[] = [];
 	const ticket = {
 		id: 't1',
+		number: 5,
 		kind: 'request' as const,
 		status: 'answered' as const,
 		title: 'Please add Jay to Sales',
@@ -245,26 +271,36 @@ it('shows members only their own Bulletin tickets with two-way reply and no admi
 		updated_at: '2030-01-01T01:00:00.000Z',
 		last_reply: {
 			by: 'administrator' as const,
+			author: 'admin@example.com',
 			text: 'What is Jay’s email address?',
 			at: '2030-01-01T01:00:00.000Z'
 		}
 	};
 	const detail = {
 		ticket,
-		messages: [
+		reports: [
 			{
-				id: 'm1',
-				at: '2030-01-01T00:00:00.000Z',
-				by: 'member' as const,
-				text: 'Please add Jay to Sales'
-			},
+				id: 'r1',
+				improvement: 't1',
+				kind: 'request' as const,
+				by: 'bob@example.com',
+				route: null,
+				text: 'Please add Jay to Sales',
+				files: [],
+				created_at: '2030-01-01T00:00:00.000Z'
+			}
+		],
+		messages: [
 			{
 				id: 'm2',
 				at: '2030-01-01T01:00:00.000Z',
 				by: 'administrator' as const,
+				author: 'admin@example.com',
 				text: 'What is Jay’s email address?'
 			}
-		]
+		],
+		links: [],
+		subscribed: true
 	};
 	const at = (path: string): Partial<Props> => ({
 		admin: false,
@@ -275,7 +311,6 @@ it('shows members only their own Bulletin tickets with two-way reply and no admi
 		async (mounted) => {
 			await expect.element(page.getByText('Please add Jay to Sales')).toBeVisible();
 			await expect.element(page.getByText('Auto-fix')).not.toBeInTheDocument();
-			// new request modal has no manual type picker (auto-classified on the server)
 			await page.getByRole('button', { name: 'New request' }).click();
 			await expect
 				.element(page.getByRole('button', { name: 'Admin request' }))
@@ -289,21 +324,41 @@ it('shows members only their own Bulletin tickets with two-way reply and no admi
 				.element(page.getByRole('button', { name: 'Steer agent' }))
 				.not.toBeInTheDocument();
 			await expect
-				.element(page.getByRole('heading', { name: 'Team comments' }))
-				.not.toBeInTheDocument();
-			await page.getByPlaceholder('Reply to the administrators…').fill('jay@example.com');
-			await page.getByRole('button', { name: 'Send reply' }).click();
-			await expect.poll(() => replied.at(-1)).toMatch(/\/ext\/tickets\/t1\/reply$/);
+				.element(page.getByRole('button', { name: 'Unsubscribe from updates' }))
+				.toBeVisible();
+			await page.getByRole('button', { name: 'Unsubscribe from updates' }).click();
+			await expect.poll(() => posted.at(-1)).toMatch(/\/ext\/tickets\/t1\/subscribe$/);
+			await page
+				.getByPlaceholder('Write a comment… Use @ to mention people or # to link tickets')
+				.fill('jay@example.com');
+			await page.getByRole('button', { name: 'Add comment' }).click();
+			await expect.poll(() => posted.at(-1)).toMatch(/\/ext\/tickets\/t1\/comment$/);
 		},
 		at(''),
 		(url) => {
-			if (url.endsWith('/ext/tickets/t1/reply')) {
-				replied.push(url);
+			if (url.endsWith('/mentions'))
 				return {
+					people: [{ id: 'u3', name: 'Carol', email: 'carol@example.com' }],
+					tickets: [{ id: 't1', number: 5, title: 'Please add Jay to Sales' }]
+				};
+			if (url.endsWith('/ext/tickets/t1/subscribe')) {
+				posted.push(url);
+				return { ...detail, subscribed: false };
+			}
+			if (url.endsWith('/ext/tickets/t1/comment')) {
+				posted.push(url);
+				return {
+					...detail,
 					ticket: { ...ticket, status: 'received' },
 					messages: [
 						...detail.messages,
-						{ id: 'm3', at: '2030-01-01T02:00:00.000Z', by: 'member', text: 'jay@example.com' }
+						{
+							id: 'm3',
+							at: '2030-01-01T02:00:00.000Z',
+							by: 'member',
+							author: 'bob@example.com',
+							text: 'jay@example.com'
+						}
 					]
 				};
 			}
@@ -314,10 +369,12 @@ it('shows members only their own Bulletin tickets with two-way reply and no admi
 	);
 });
 
-it('keeps internal team comments strictly separate from the Norbius conversation thread in ImprovementSheet', async () => {
+it('separates the Norbius agent thread from unified Comments and supports ticket link chips', async () => {
 	const posted: string[] = [];
+	const moved: string[] = [];
 	const thread = {
 		id: 'imp-1',
+		number: 10,
 		kind: 'failure' as const,
 		origin: 'system' as const,
 		status: 'working' as const,
@@ -343,7 +400,11 @@ it('keeps internal team comments strictly separate from the Norbius conversation
 			id: 'ev-comment-later',
 			at: '2030-01-01T00:55:00.000Z',
 			actor: 'lead@example.com',
-			entry: { _tag: 'Comment' as const, text: 'Second comment chronologically' }
+			entry: {
+				_tag: 'Comment' as const,
+				text: 'Second comment referencing #12',
+				refs: [{ id: 'imp-12', number: 12, title: 'Fix kingdee retry' }]
+			}
 		},
 		{
 			id: 'ev-comment-earlier',
@@ -366,11 +427,13 @@ it('keeps internal team comments strictly separate from the Norbius conversation
 				created_at: '2030-01-01T00:00:00.000Z'
 			}
 		],
-		timeline
+		timeline,
+		links: [],
+		subscribed: false
 	};
 	await withMount(
 		async () => {
-			await expect.element(page.getByRole('tab', { name: /Team comments/ })).toBeVisible();
+			await expect.element(page.getByRole('tab', { name: /Comments/ })).toBeVisible();
 			const conversation = document.querySelector<HTMLElement>('[data-section="conversation"]');
 			if (conversation === null) throw new Error('Expected conversation tab active');
 			expect(conversation.textContent).toContain('Check the retry timeout first');
@@ -383,23 +446,28 @@ it('keeps internal team comments strictly separate from the Norbius conversation
 			await page.getByRole('button', { name: 'Interject now' }).click();
 			await expect.poll(() => posted.at(-1)).toMatch(/\/ext\/improvements\/imp-1\/steer$/);
 
-			await page.getByRole('tab', { name: /Team comments/ }).click();
+			await page.getByRole('tab', { name: /Comments/ }).click();
 			const comments = document.querySelector<HTMLElement>('[data-section="comments"]');
 			if (comments === null) throw new Error('Expected comments tab active');
 			expect(document.querySelector('[data-section="conversation"]')).toBeNull();
 			expect(comments.textContent).not.toContain('Check the retry timeout first');
 			const items = [...comments.querySelectorAll('ol > li')].map((li) => li.textContent ?? '');
 			expect(items[0]).toContain('First comment chronologically');
-			expect(items[1]).toContain('Second comment chronologically');
+			expect(items[1]).toContain('Second comment referencing');
+
+			// Clicking a #12 ticket chip navigates directly to the referenced ticket
+			await page.getByRole('button', { name: /#12/ }).click();
+			expect(moved.at(-1)).toBe('/workspace/bulletin/imp-12');
 
 			await page
-				.getByPlaceholder('Write an internal team comment…')
-				.fill('Noted, tracking internally');
+				.getByPlaceholder('Write a comment… Use @ to mention people or # to link tickets')
+				.fill('Noted, tracking');
 			await page.getByRole('button', { name: 'Add comment' }).click();
 			await expect.poll(() => posted.at(-1)).toMatch(/\/ext\/improvements\/imp-1\/comment$/);
 		},
-		{ admin: true, path: 'imp-1' },
+		{ admin: true, path: 'imp-1', onNavigate: (href: string) => void moved.push(href) },
 		(url) => {
+			if (url.endsWith('/mentions')) return { people: [], tickets: [] };
 			if (url.endsWith('/__fuselage/q')) return { answers: [{ rows: [] }] };
 			if (
 				url.endsWith('/ext/improvements/imp-1/comment') ||
@@ -429,9 +497,10 @@ it('keeps internal team comments strictly separate from the Norbius conversation
 	);
 });
 
-it('puts a merge request in Needs you and opens that change in Foundry', async () => {
+it('puts a merge request in Needs you and opens that change in Foundry without Reply to requester', async () => {
 	const thread: ThreadSummary = {
 		id: 'one',
+		number: 7,
 		kind: 'feedback',
 		origin: 'ticket',
 		status: 'blocked',
@@ -455,40 +524,42 @@ it('puts a merge request in Needs you and opens that change in Foundry', async (
 			await expect.element(page.getByText('Ready to merge')).not.toBeInTheDocument();
 			await expect.element(page.getByText('Reviews')).not.toBeInTheDocument();
 			mounted.update({ path: 'one' });
+			await expect
+				.element(page.getByRole('button', { name: 'Reply to requester' }))
+				.not.toBeInTheDocument();
 			const steer = page.getByRole('textbox', { name: 'Steer agent' });
 			await steer.fill('Check the private logs');
-			await page.getByRole('button', { name: 'Reply to requester' }).click();
-			await expect
-				.element(page.getByRole('textbox', { name: 'Reply to requester' }))
-				.toHaveValue('');
-			await page.getByRole('button', { name: 'Steer agent' }).click();
 			await expect.element(steer).toHaveValue('Check the private logs');
 			await page.getByRole('button', { name: /Open in Foundry/ }).click();
 			expect(moved).toEqual(['/workspace/foundry/changes/8']);
 		},
 		{ onNavigate: (path: string) => moved.push(path) },
 		(url) =>
-			url.endsWith('/one')
-				? {
-						thread,
-						reports: [],
-						timeline: [
-							{
-								id: 'm',
-								actor: 'agent',
-								at: thread.updated_at,
-								entry: { _tag: 'Report', outcome: 'merge', text: 'Tests passed.' }
-							}
-						]
-					}
-				: {
-						threads: [thread],
-						config,
-						active_count: 1,
-						max_open: 3,
-						monthly_spent: 0,
-						policies: []
-					}
+			url.endsWith('/mentions')
+				? { people: [], tickets: [] }
+				: url.endsWith('/one')
+					? {
+							thread,
+							reports: [],
+							timeline: [
+								{
+									id: 'm',
+									actor: 'agent',
+									at: thread.updated_at,
+									entry: { _tag: 'Report', outcome: 'merge', text: 'Tests passed.' }
+								}
+							],
+							links: [],
+							subscribed: false
+						}
+					: {
+							threads: [thread],
+							config,
+							active_count: 1,
+							max_open: 3,
+							monthly_spent: 0,
+							policies: []
+						}
 	);
 });
 

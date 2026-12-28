@@ -205,7 +205,7 @@ const mountShell = async (
 	await expect.poll(showing).toEqual({ orders: 1 });
 };
 
-it('the page left stays in sight until the next has answered, then they cross-fade under the app’s own banner', async () => {
+it('switches sibling pages immediately under the app’s own banner with directional motion and zero ghosting', async () => {
 	await mountShell();
 	await expect.element(page.getByRole('button', { name: 'orders action' })).toBeVisible();
 	const told = () => [
@@ -215,36 +215,25 @@ it('the page left stays in sight until the next has answered, then they cross-fa
 	expect(told()).toEqual(['Sales', true]);
 	waiting.set('customers', []);
 	open('/app/sales/customers');
-	await expect.poll(() => waiting.get('customers')?.length).toBe(1);
-	for (let turn = 0; turn < 3; turn++) {
-		await frame();
-		expect(showing()).toEqual({ orders: 1 });
-		expect(told()).toEqual(['Sales', true]);
-	}
+	// old page unmounts immediately (zero dead freeze, zero double-page ghosting)
+	await expect.poll(() => Object.keys(showing())).toEqual([]);
+	expect(document.querySelector('main [aria-busy="true"]')).not.toBeNull();
+	expect(told()).toEqual(['Sales', true]);
 	release('customers');
-	// what leaves and what comes add up to one whole page on every frame: nothing dims, nothing is blank
-	const seen: number[] = [];
-	while (showing()['orders'] !== undefined) {
-		await frame();
-		seen.push(Object.values(showing()).reduce((sum, opacity) => sum + opacity, 0));
-	}
-	expect(seen.length).toBeGreaterThan(2);
-	for (const sum of seen) expect(sum).toBeCloseTo(1, 1);
-	expect(showing()).toEqual({ customers: 1 });
+	await expect.poll(showing).toEqual({ customers: 1 });
 	expect(told()).toEqual(['Sales', true]);
 	expect(document.title).toBe('customers page');
 	await expect.element(page.getByRole('button', { name: 'customers action' })).toBeVisible();
 	expect(document.querySelectorAll('main [inert]')).toHaveLength(0);
 });
 
-it('a page whose answer is slow shows its own loading state instead of holding the last page', async () => {
+it('switches between top-level apps immediately with zero cross-fade overlap', async () => {
 	await mountShell();
-	waiting.set('customers', []);
-	open('/app/sales/customers');
-	await expect.poll(() => Object.keys(showing())).toEqual([]);
-	expect(document.querySelector('main [aria-busy="true"]')).not.toBeNull();
-	release('customers');
-	await expect.poll(showing).toEqual({ customers: 1 });
+	open('/app/stock/bins');
+	await expect.poll(showing).toEqual({ bins: 1 });
+	expect(banner()?.querySelector('h1')?.textContent?.trim()).toBe('Stock');
+	expect(document.querySelectorAll('[data-testid=page]')).toHaveLength(1);
+	expect(document.querySelectorAll('main [inert]')).toHaveLength(0);
 });
 
 it('a page gone back to before the next was ready speaks for itself again', async () => {
@@ -252,7 +241,6 @@ it('a page gone back to before the next was ready speaks for itself again', asyn
 	waiting.set('bins', []);
 	open('/app/stock/bins');
 	await expect.poll(() => waiting.get('bins')?.length).toBe(1);
-	expect(showing()).toEqual({ orders: 1 });
 	open('/app/sales/orders');
 	await expect.poll(() => document.title).toBe('orders page');
 	await expect.element(page.getByRole('button', { name: 'orders action' })).toBeVisible();

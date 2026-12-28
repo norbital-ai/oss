@@ -179,7 +179,12 @@ export type ToolContext = {
 		member: string,
 		input: typeof SetNotificationPreferences.Type
 	): Effect.Effect<
-		{ readonly channel: NotifyChannel; readonly approvals: boolean; readonly alerts: boolean },
+		{
+			readonly channel: NotifyChannel;
+			readonly approvals: boolean;
+			readonly alerts: boolean;
+			readonly bulletin: boolean;
+		},
 		EngineError
 	>;
 	/** The AI models the host lists: what an administrator's Assistant settings may pick (System 1's are `deciders`). */

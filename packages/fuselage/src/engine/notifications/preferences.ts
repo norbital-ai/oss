@@ -27,10 +27,11 @@ export const setNotificationPreferences = Effect.fn('Fuselage.setNotificationPre
 			phone: Schema.NullOr(Schema.String),
 			channel: Schema.NullOr(Schema.Literals(['email', 'sms'])),
 			approvals: Schema.NullOr(Schema.Boolean),
-			alerts: Schema.NullOr(Schema.Boolean)
+			alerts: Schema.NullOr(Schema.Boolean),
+			bulletin: Schema.NullOr(Schema.Boolean)
 		}),
 		{
-			text: `SELECT u.email, u.phone, p.channel, p.approvals, p.alerts
+			text: `SELECT u.email, u.phone, p.channel, p.approvals, p.alerts, p.bulletin
 FROM sys_user u
 LEFT JOIN fus_notification_preferences p ON p.member = u.id
 WHERE u.id = $1`,
@@ -44,8 +45,14 @@ WHERE u.id = $1`,
 	const hasPhone = row.phone !== null && isDeliverablePhone(row.phone);
 	const channel = input.channel ?? row.channel ?? (hasEmail ? 'email' : sms && hasPhone ? 'sms' : 'email');
 	const approvals = input.approvals ?? row.approvals ?? true,
-		alerts = input.alerts ?? row.alerts ?? true;
-	if (input.channel !== undefined || input.approvals === true || input.alerts === true) {
+		alerts = input.alerts ?? row.alerts ?? true,
+		bulletin = input.bulletin ?? row.bulletin ?? false;
+	if (
+		input.channel !== undefined ||
+		input.approvals === true ||
+		input.alerts === true ||
+		input.bulletin === true
+	) {
 		if (channel === 'sms' && !sms)
 			return yield* Effect.fail(invalid('SMS notifications are not enabled on this host.'));
 		if (channel === 'sms' && !hasPhone)
@@ -56,10 +63,10 @@ WHERE u.id = $1`,
 			);
 	}
 	yield* db.write({
-		text: `INSERT INTO fus_notification_preferences (member, channel, approvals, alerts, updated_at)
-VALUES ($1, $2, $3, $4, $5::timestamptz)
-ON CONFLICT (member) DO UPDATE SET channel = excluded.channel, approvals = excluded.approvals, alerts = excluded.alerts, updated_at = excluded.updated_at`,
-		params: [member, channel, approvals, alerts, now]
+		text: `INSERT INTO fus_notification_preferences (member, channel, approvals, alerts, bulletin, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6::timestamptz)
+ON CONFLICT (member) DO UPDATE SET channel = excluded.channel, approvals = excluded.approvals, alerts = excluded.alerts, bulletin = excluded.bulletin, updated_at = excluded.updated_at`,
+		params: [member, channel, approvals, alerts, bulletin, now]
 	});
-	return { channel, approvals, alerts };
+	return { channel, approvals, alerts, bulletin };
 });

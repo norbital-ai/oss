@@ -80,34 +80,51 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	people: '人',
 	'Interject & steer the running agent (delivered on its next step)…':
 		'实时介入并引导运行中的智能体（将在下一步立即送达）…',
-	'Reply to whoever asked; they are notified…': '回复提出请求的人，对方会收到通知…',
 	'Answer the agent’s question to resume work…': '回答智能体的问题以继续工作…',
 	'Request changes on this fix and wake the agent…': '对此修复提出修改意见并唤醒智能体…',
-	'Write an internal team comment…': '写一条仅团队可见的内部评论…',
+	'Write a comment… Use @ to mention people or # to link tickets':
+		'写一条评论… 输入 @ 提及成员或输入 # 关联工单',
 	'Add comment': '添加评论',
-	'Send reply': '发送回复',
 	'Interject now': '立即介入',
 	'Answer & resume': '回复并继续',
 	'Write your own answer…': '填写其他回答…',
 	'Your answer…': '请输入您的回答…',
 	'Interject & steer': '实时介入引导',
 	'Steer agent': '引导智能体',
-	'Reply to requester': '回复提交者',
-	'Public reply': '公开回复',
 	'Conversation thread': '对话记录',
 	'Thread views': '对话视图',
 	'Norbius thread': 'Norbius 对话',
 	'No conversation yet': '暂无对话记录',
 	'Show full description': '展开完整描述',
+	'Additional reports': '其他归组报告',
 	'Norbius is working on this…': 'Norbius 正在处理此事…',
 	'Progress and any tenant writes needing your approval will appear here.':
 		'处理进度以及需要您审批的写入操作都将显示在这里。',
-	'Visible to requester · sends a notification': '对提交者可见 · 将发送通知',
 	'Sent to Norbius · never shown to reporters': '发送给 Norbius · 不会展示给反馈者',
-	'Team comments': '团队评论',
-	'Internal only · Never sent to Norbius or reporters.':
-		'仅限团队内部 · 绝不会进入 Norbius 对话或通知反馈者。',
-	'No team comments yet.': '暂无团队评论。',
+	Comments: '评论',
+	Internal: '内部',
+	'Notifies creator, @mentioned people and subscribers.':
+		'将通知创建者、被 @ 提及的成员以及订阅者。',
+	'No comments yet. Mention someone with @ or reference a ticket with #.':
+		'暂无评论。可使用 @ 提及成员或 # 关联工单。',
+	Subscribe: '订阅',
+	Subscribed: '已订阅',
+	'Subscribe to updates': '订阅更新',
+	'Unsubscribe from updates': '取消订阅更新',
+	'Subscribed · click to mute updates': '已订阅 · 点击静音更新通知',
+	'Solved by': '解决工单',
+	Solves: '用于解决',
+	References: '引用',
+	'Referenced by': '被引用自',
+	'Solved by…': '关联解决工单…',
+	'Link as solved by ticket': '关联到解决此问题的工单',
+	'Pick ticket that solves this…': '选择将解决此问题的工单…',
+	'Close this ticket and move subscribers to the linked ticket':
+		'关闭此工单并将订阅者同步至关联工单',
+	'linked this as solved by': '将此工单标记为由以下工单解决：',
+	'marked this as solving': '将此工单标记为用于解决：',
+	referenced: '引用了',
+	'referenced this from': '在以下工单中引用了此工单：',
 	'Full transcript': '完整对话记录',
 	Pause: '暂停',
 	'Mark as done': '标记为已完成',
@@ -122,24 +139,22 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'No individual reports recorded.': '暂无单独记录的报告。',
 	Steered: '已引导',
 	'Queued guidance': '待生效指导',
-	Requester: '提交者',
 	Report: '报告',
 	'No fault found': '未发现故障',
 	'Filter by source': '按来源筛选',
 	Tickets: '工单',
 	'New request': '新建请求',
-	'Track your requests and feedback, and reply to workspace administrators.':
-		'查看您的请求与反馈进度，并直接回复工作区管理员。',
+	'Track your requests and feedback, and collaborate in comments.':
+		'查看您的请求与反馈进度，并在评论中协作沟通。',
 	'Ticket status': '工单状态',
 	'No open tickets': '暂无进行中的工单',
 	'No closed tickets': '暂无已关闭的工单',
-	'Requests and feedback you send — or that Norbius raises for you — appear here.':
-		'您提交的或由 Norbius 代为发起的请求与反馈会显示在这里。',
-	'Completed or closed requests appear here.': '已完成或已关闭的请求会显示在这里。',
+	'Tickets you create or are @mentioned on appear here.':
+		'您创建或被 @ 提及的工单会显示在这里。',
+	'Completed or closed tickets appear here.': '已完成或已关闭的工单会显示在这里。',
 	'Your tickets': '我的工单',
 	'Ticket details': '工单详情',
 	'In progress': '处理中',
-	'Reply to the administrators…': '回复管理员…',
 	'This ticket is closed.': '此工单已关闭。',
 	'An administrator replied. You can reply below if you need to add more.':
 		'管理员已回复。如需补充信息，请在下方回复。',
@@ -448,8 +463,23 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Audit: '审计',
 	Alerts: '告警',
 	'Workspace alerts': '工作区告警',
-	'Administrators hear of each problem once a day, in the bell and by the email or SMS they chose under Notifications.':
-		'管理员每天就每个问题收到一次通知：在通知铃铛中显示，并通过其在“通知”中选择的电子邮件或短信发送。',
+	'System notifications': '系统通知',
+	'Choose which system-level notifications this workspace sends. Personal email or SMS opt-in is managed in each member’s account Notifications menu.':
+		'选择此工作区发送哪些系统级通知。个人邮件或短信订阅请在账号的“通知”菜单中设置。',
+	'Reliability & usage': '可靠性与用量',
+	'Storage capacity warnings': '存储空间告警',
+	'Alert administrators when the workspace database approaches its storage limit.':
+		'当工作区数据库接近存储上限时向管理员发送告警。',
+	'Workspace lifecycle & Bulletin': '工作区生命周期与公告板',
+	'Maintenance notices': '维护通知',
+	'Notify members when maintenance is scheduled or cancelled, and alert administrators if it fails.':
+		'当计划或取消维护时通知成员，维护失败时向管理员告警。',
+	'Deployments & runtime updates': '发布与运行时更新',
+	'Notify administrators when changes merge to live or the workspace runtime upgrades.':
+		'当变更合并至线上或工作区运行时升级时通知管理员。',
+	'Bulletin & Norbius escalations': '公告板与 Norbius 待处理提醒',
+	'Notify administrators about new tickets, merge requests, Norbius questions, and stalled Auto-fix queues.':
+		'有新工单、合并请求、Norbius 提问或自动修复队列暂停时通知管理员。',
 	Metrics: '指标',
 	Activity: '活动',
 	'Metrics, activity, logs, audit, runs, AI transcripts, people and alerts across the workspace.':
@@ -1509,6 +1539,10 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Notify when the workspace needs attention': '工作区需要处理时通知我',
 	'Send an email or SMS when the workspace needs an administrator. The bell always shows it.':
 		'当工作区需要管理员处理时发送邮件或短信。通知铃铛中始终会显示。',
+	'Notify by email or SMS for Bulletin updates': '通过邮件或短信接收公告板更新通知',
+	'Bulletin updates': '公告板更新',
+	'Opt in to email or SMS for Bulletin comments, @mentions and ticket status changes. The in-app bell always shows them.':
+		'选择开启后，公告板评论、@ 提及和工单状态变更也会通过邮件或短信发送。应用内通知铃铛始终会显示。',
 	'Notify me when done': '完成时通知我',
 	'Cancel completion notification': '取消完成通知',
 	'We’ll email {destination} when Norbius finishes or needs you.':

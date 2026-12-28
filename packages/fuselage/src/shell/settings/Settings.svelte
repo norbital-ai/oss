@@ -40,6 +40,7 @@
 	import DetailSheet from '../DetailSheet.svelte';
 	import SecretInput from '../SecretInput.svelte';
 	import Integrations from '../integration/Integrations.svelte';
+	import Alerts from '../command-center/Alerts.svelte';
 	import Skills from './Skills.svelte';
 	import Teams from './Teams.svelte';
 	import GeneralSettings from './GeneralSettings.svelte';
@@ -438,6 +439,9 @@
 				on_save={(input) => op('set_retention', input)}
 			/>
 		{/snippet}
+		{#snippet notificationsTab()}
+			<Alerts {api} {t} locale={chosenLocale(workspace.locale)} />
+		{/snippet}
 		{#snippet teamsTab()}
 			<Teams
 				{ctx}
@@ -476,6 +480,7 @@
 						? [{ name: 'billing', title: t('Billing'), icon: 'lucide:receipt', body: billingTab }]
 						: []),
 					{ name: 'assistant', title: t('Assistant'), icon: 'concept:agents', body: assistantTab },
+					{ name: 'notifications', title: t('Notifications'), icon: 'lucide:bell-ring', body: notificationsTab },
 					{ name: 'access', title: t('Access'), icon: 'lucide:shield-check', body: accessTab },
 					{ name: 'retention', title: t('Data retention'), icon: 'lucide:history', body: retentionTab },
 					{ name: 'teams', title: t('Teams'), icon: 'lucide:users', body: teamsTab },

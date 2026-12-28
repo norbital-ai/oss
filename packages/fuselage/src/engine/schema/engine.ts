@@ -199,14 +199,18 @@ const REGISTRY = (): readonly Private[] => [
 	{
 		name: 'fus_bulletin',
 		rank: 'table',
-		why: "Private ticket history includes administrator comments and approval conversations. Reporters see only their own public replies.",
+		why: "Workspace Bulletin tickets with sequential numbers, participant visibility, subscriptions, and bidirectional ticket links.",
 		sql: [
 			`create table if not exists fus_bulletin (
-				id text primary key, member text not null, reporter text not null,
+				id text primary key, number int not null default 0, member text not null, reporter text not null,
 				kind text not null check (kind in ('feedback','request')), title text not null, body text not null,
 				route text, files jsonb not null, status text not null check (status in ('open','working','blocked','done','dismissed')),
 				conversation text, run text unique, events jsonb not null default '[]',
+				participants jsonb not null default '{}', links jsonb not null default '[]',
 				created_at text not null, updated_at text not null)`,
+			'alter table fus_bulletin add column if not exists number int not null default 0',
+			`alter table fus_bulletin add column if not exists participants jsonb not null default '{}'`,
+			`alter table fus_bulletin add column if not exists links jsonb not null default '[]'`,
 			'create index if not exists fus_bulletin_member on fus_bulletin(member, created_at)'
 		]
 	},
@@ -221,9 +225,10 @@ const REGISTRY = (): readonly Private[] => [
 	{
 		name: 'fus_notification_preferences',
 		rank: 'table',
-		why: "a member's transactional notification channel (email or SMS) and whether approval requests and workspace alerts reach them there (on unless turned off)",
+		why: "a member's transactional notification channel (email or SMS) and whether approval requests, workspace alerts, and bulletin ticket updates reach them there",
 		sql: [
-			`create table if not exists fus_notification_preferences (member text primary key references sys_user(id) on delete cascade, channel text not null default 'email' check (channel in ('email', 'sms')), approvals boolean not null default true, alerts boolean not null default true, updated_at timestamptz not null default now())`
+			`create table if not exists fus_notification_preferences (member text primary key references sys_user(id) on delete cascade, channel text not null default 'email' check (channel in ('email', 'sms')), approvals boolean not null default true, alerts boolean not null default true, bulletin boolean not null default false, updated_at timestamptz not null default now())`,
+			`alter table fus_notification_preferences add column if not exists bulletin boolean not null default false`
 		]
 	},
 	{

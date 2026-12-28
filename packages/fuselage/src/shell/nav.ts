@@ -124,6 +124,7 @@ export function navigation_paths(
 					'/workspace/organization/general',
 					'/workspace/organization/billing',
 					'/workspace/organization/assistant',
+					'/workspace/organization/notifications',
 					'/workspace/organization/access',
 					'/workspace/organization/retention',
 					'/workspace/organization/teams',
@@ -265,6 +266,8 @@ export type ShellBoot = {
 		readonly channel: 'email' | 'sms';
 		readonly approvals: boolean;
 		readonly alerts?: boolean;
+		/** Opt-in: whether Bulletin ticket comments, @mentions and status updates reach them by email/SMS. */
+		readonly bulletin: boolean;
 		readonly email: string | null;
 		readonly phone: string | null;
 		readonly sms_available: boolean;
@@ -576,7 +579,15 @@ export type CommandCenterRoute =
 	| { readonly kind: 'memory'; readonly owner?: 'workspace' | string };
 
 export type OrganizationSubRoute =
-	| { readonly kind: 'general' | 'billing' | 'assistant' | 'access' | 'retention' }
+	| {
+			readonly kind:
+				| 'general'
+				| 'billing'
+				| 'assistant'
+				| 'notifications'
+				| 'access'
+				| 'retention';
+	  }
 	| { readonly kind: 'teams'; readonly id?: string }
 	| { readonly kind: 'policies'; readonly name?: string };
 
@@ -850,7 +861,10 @@ function parseWorkspace(rest: readonly string[], hostSurfaces?: readonly HostSur
 			if (tail.length === 0) return { kind: 'organization' };
 			const [sub, id, ...extra] = tail;
 			if (extra.length > 0) return null;
-			const simple = named(['general', 'billing', 'assistant', 'access', 'retention'] as const, sub);
+			const simple = named(
+				['general', 'billing', 'assistant', 'notifications', 'access', 'retention'] as const,
+				sub
+			);
 			if (simple !== undefined) return id === undefined ? { kind: 'organization', sub: { kind: simple } } : null;
 			if (sub === 'teams')
 				return id === undefined

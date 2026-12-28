@@ -393,6 +393,7 @@
 		readonly channel?: 'email' | 'sms';
 		readonly approvals?: boolean;
 		readonly alerts?: boolean;
+		readonly bulletin?: boolean;
 	}) => {
 		if (notificationPrefs === null || savingNotificationPrefs) return;
 		savingNotificationPrefs = true;
@@ -1388,7 +1389,7 @@
 			? workspace_landing(model, config.manifest.workspace.landing, viewerBoot.admin)
 			: null
 	);
-	/** What the shell's body shows, by app or system screen: another is another view (`Swap`), its header included. */
+	/** What the shell's body shows, by app or system screen: top-level switches cut immediately (`direction = 0`). */
 	const place = $derived.by(() => {
 		const at = landing === null ? current : route(config.manifest, new URL(landing, url));
 		if (at.kind === 'page') return `app/${at.app}`;
@@ -1396,6 +1397,28 @@
 		if (at.kind === 'personal') return `personal/${at.route.kind}`;
 		return at.kind;
 	});
+	/** Directional micro-slide when switching sibling pages inside one app; `0` across apps or on first render. */
+	let lastPagePos: { place: string; key: string | null; index: number } | undefined;
+	let pageDirection = $state<-1 | 0 | 1>(0);
+	watch.pre(
+		() => [place, pageKey, strip] as const,
+		([nextPlace, nextKey, nextStrip]) => {
+			const nextIndex =
+				nextKey === null || nextStrip === null
+					? -1
+					: nextStrip.findIndex((entry) => entry.key === nextKey);
+			if (
+				lastPagePos !== undefined &&
+				lastPagePos.place === nextPlace &&
+				lastPagePos.key !== nextKey &&
+				lastPagePos.index >= 0 &&
+				nextIndex >= 0
+			)
+				pageDirection = nextIndex > lastPagePos.index ? 1 : -1;
+			else pageDirection = 0;
+			lastPagePos = { place: nextPlace, key: nextKey, index: nextIndex };
+		}
+	);
 	// an administrator's team preview from the account menu: the teams Settings lists
 	const teams = Effect.fn('Shell.teams')(function* () {
 		const res = yield* api.settings();
@@ -1581,7 +1604,7 @@
 				/>
 			</div>
 		{/if}
-		<Swap view={pageKey ?? 'none'}>{@render openPage()}</Swap>
+		<Swap view={pageKey ?? 'none'} direction={pageDirection}>{@render openPage()}</Swap>
 	{:else if current.kind === 'personal' && current.route.kind === 'approvals' && boot?.surfaces.inbox && fuselage}
 		{#await import('./inbox/Inbox.svelte')}
 			{@render openingFeature()}
@@ -1640,7 +1663,8 @@
 							saving: savingNotificationPrefs,
 							on_channel: (channel) => saveNotificationPreferences({ channel }),
 							on_approvals: (approvals) => saveNotificationPreferences({ approvals }),
-							on_alerts: (alerts) => saveNotificationPreferences({ alerts })
+							on_alerts: (alerts) => saveNotificationPreferences({ alerts }),
+							on_bulletin: (bulletin) => saveNotificationPreferences({ bulletin })
 						}}
 				has_memory={boot.actor?.kind === 'member' &&
 					!boot.actor.external &&

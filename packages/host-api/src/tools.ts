@@ -165,6 +165,12 @@ export type WorkspacePort = {
 export type NoteAudience = 'everyone' | 'admins' | { readonly member: string };
 /** A path of the workspace a notice opens, and what its link says. */
 export type NoteLink = { readonly path: string; readonly label: string };
+/** System workspace notification categories configurable by workspace administrators in Settings. */
+export type WorkspaceAlertCategory =
+	| 'storage'
+	| 'maintenance'
+	| 'deployments'
+	| 'bulletin_admin';
 /**
  * What the host tells a workspace's people: a change merged, maintenance scheduled, a fix waiting to be merged. `at` is
  * ISO; a repeated `id` is one notice.
@@ -177,6 +183,10 @@ export type WorkspaceNote = {
 	readonly to: NoteAudience;
 	/** It waits on whoever hears it: beside the bell, it reaches each of them by their own email or SMS. */
 	readonly alert?: true;
+	/** Bulletin ticket activity: always shown in the in-app bell; emailed/texted only to members who opted in. */
+	readonly bulletin?: true;
+	/** System notification category gated by the workspace's Settings → Organization → Notifications switches. */
+	readonly category?: WorkspaceAlertCategory;
 	readonly link?: NoteLink;
 };
 /** Something that failed in a workspace: a run of an automation, or a sync or connection. */

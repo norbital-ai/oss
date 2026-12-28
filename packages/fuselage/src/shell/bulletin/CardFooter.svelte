@@ -1,13 +1,14 @@
 <!--
 @component
-What an administrator does on the open card: writes to its agent or whoever asked, or a comment for the team, then the
-moves its status allows.
+What an administrator does on the open card: comments with `@` mentions and `#` ticket references on the Comments tab,
+steers Norbius on the Norbius tab, and performs status actions below.
 -->
 <script lang="ts">
 	import { Button, Icon } from '@norbital-ai/ui';
 	import { Cluster, Inline } from '@norbital-ai/ui/layout';
+	import type { BulletinMentionsResponse } from '../../protocol/bulletin.ts';
 	import {
-		channelsOf,
+		canSteer,
 		mergeIn,
 		type CardPart,
 		type Desk,
@@ -16,7 +17,6 @@ moves its status allows.
 	} from './card.ts';
 	import Composer from './Composer.svelte';
 	import { STATUS } from './labels.ts';
-	import Segments from './Segments.svelte';
 
 	let {
 		api,
@@ -24,6 +24,7 @@ moves its status allows.
 		said,
 		desk = $bindable(),
 		confirms,
+		mentions = null,
 		hosted,
 		busy,
 		problem,
@@ -34,20 +35,15 @@ moves its status allows.
 		said: readonly Said[];
 		desk: Desk;
 		confirms: PendingConfirms;
+		mentions?: BulletinMentionsResponse | null;
 		hosted: boolean;
 		problem: string | null;
 		onNavigate: (href: string) => void;
 	} = $props();
 
-	const channels = $derived(channelsOf(thread));
-	const channel = $derived(channels.find((open) => open === desk.channel) ?? channels[0] ?? null);
+	const steering = $derived(canSteer(thread));
 	const change = $derived(hosted ? mergeIn(thread, said) : null);
-	const words = $derived.by(() => {
-		if (channel === 'reply')
-			return {
-				placeholder: t('Reply to whoever asked; they are notified…'),
-				send: t('Send reply')
-			};
+	const steerCopy = $derived.by(() => {
 		if (thread.status === 'working')
 			return {
 				placeholder: t('Interject & steer the running agent (delivered on its next step)…'),
@@ -70,71 +66,44 @@ moves its status allows.
 	{#if desk.tab === 'comments'}
 		<Composer
 			bind:value={desk.comment}
-			label={t('Team comments')}
-			placeholder={t('Write an internal team comment…')}
+			label={t('Comments')}
+			placeholder={t('Write a comment… Use @ to mention people or # to link tickets')}
+			{mentions}
+			{t}
 			{busy}
-			onSend={(text) => {
+			onSend={(text, mentionedIds) => {
 				desk.comment = '';
-				act((id) => api.commentImprovement(id, text));
+				act((id) => api.commentImprovement(id, text, mentionedIds));
 			}}
 		>
 			{#snippet children(off)}
 				<div class="flex items-center justify-between gap-2">
 					<Inline gap="xs" class="text-meta">
-						<Icon name="lucide:lock" class="size-3 shrink-0" />
-						<span>{t('Internal only · Never sent to Norbius or reporters.')}</span>
+						<Icon name="lucide:at-sign" class="size-3 shrink-0" />
+						<span>{t('Notifies creator, @mentioned people and subscribers.')}</span>
 					</Inline>
-					<Button type="submit" variant="secondary" disabled={off}>{t('Add comment')}</Button>
+					<Button type="submit" variant="brand" disabled={off}>{t('Add comment')}</Button>
 				</div>
 			{/snippet}
 		</Composer>
-	{:else if channel !== null}
+	{:else if steering}
 		<Composer
-			bind:value={desk[channel]}
-			label={channel === 'reply' ? t('Reply to requester') : t('Steer agent')}
-			placeholder={words.placeholder}
+			bind:value={desk.steer}
+			label={t('Steer agent')}
+			placeholder={steerCopy.placeholder}
 			{busy}
 			onSend={(text) => {
-				desk[channel] = '';
-				act((id) =>
-					channel === 'reply' ? api.replyImprovement(id, text) : api.steerImprovement(id, text)
-				);
+				desk.steer = '';
+				act((id) => api.steerImprovement(id, text));
 			}}
 		>
 			{#snippet children(off)}
 				<div class="flex flex-wrap items-center justify-between gap-2">
-					{#if channels.length > 1}
-						<Segments
-							small
-							options={[
-								{
-									label: thread.status === 'working' ? t('Interject & steer') : t('Steer agent'),
-									icon: 'lucide:navigation',
-									chosen: channel === 'steer',
-									choose: () => (desk.channel = 'steer')
-								},
-								{
-									label: t('Reply to requester'),
-									icon: 'lucide:reply',
-									chosen: channel === 'reply',
-									choose: () => (desk.channel = 'reply')
-								}
-							]}
-						/>
-					{:else}
-						<Inline gap="xs" class="text-meta">
-							<Icon
-								name={channel === 'reply' ? 'lucide:reply' : 'lucide:navigation'}
-								class="size-3 shrink-0"
-							/>
-							<span>
-								{channel === 'reply'
-									? t('Visible to requester · sends a notification')
-									: t('Sent to Norbius · never shown to reporters')}
-							</span>
-						</Inline>
-					{/if}
-					<Button type="submit" class="ml-auto" disabled={off}>{words.send}</Button>
+					<Inline gap="xs" class="text-meta">
+						<Icon name="lucide:navigation" class="size-3 shrink-0" />
+						<span>{t('Sent to Norbius · never shown to reporters')}</span>
+					</Inline>
+					<Button type="submit" class="ml-auto" disabled={off}>{steerCopy.send}</Button>
 				</div>
 			{/snippet}
 		</Composer>
@@ -145,7 +114,7 @@ moves its status allows.
 				<Icon name="lucide:rotate-ccw" class="size-3.5" />{t('Reopen')}
 			</Button>
 		</div>
-	{:else if desk.tab === 'thread'}
+	{:else}
 		<Cluster gap="xs" class="w-full">
 			<Button variant="ghost" disabled={busy} onclick={() => act(api.dismissImprovement)}>
 				{t('Dismiss')}
