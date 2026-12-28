@@ -7,7 +7,7 @@ import { integration } from '../../../decl/runtime/integration.ts';
  * it as reading only. `plugin` is the plugin it was installed with, kept so that both are found together.
  */
 export default integration('mcp', {
-	description: 'A workspace MCP server: external tools shared with permitted members in Norbius.',
+	description: 'External tool server shared with permitted members in Norbius.',
 	driver: 'mcp',
 	configuration: {
 		url: { kind: 'text' },

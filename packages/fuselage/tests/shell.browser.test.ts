@@ -550,6 +550,8 @@ it('RFC 0004: sidebar workspace switcher is a top-level platform link with zero 
 		await expect.element(switcher).toBeVisible();
 		await expect.element(switcher).toHaveAttribute('href', switcherHref);
 		expect(target.querySelectorAll('iframe')).toHaveLength(0);
+		// Must not look like an in-app combobox; renders a navigation indicator instead of chevrons-up-down.
+		expect(switcher.element().innerHTML).not.toContain('chevrons-up-down');
 	} finally {
 		await unmount(view);
 		target.remove();

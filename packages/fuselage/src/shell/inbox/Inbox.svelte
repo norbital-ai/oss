@@ -319,11 +319,13 @@
 	banner={approvalsBanner}
 	description={t('Requests awaiting your decision and requests you made.')}
 	error={pageError ?? inbox.error?.message ?? null}
+	bounded
 >
 	{#if requests === null}
 		<TableSkeleton />
 	{:else}
 		<Tabs
+			class="min-h-0 flex-1"
 			value={activeTab}
 			on_value_change={(next) => {
 				if (next === 'ongoing' || next === 'completed') on_navigate(`/personal/approvals/${next}`);

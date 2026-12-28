@@ -275,7 +275,7 @@
 	</div>
 
 	<!-- Policies Table -->
-	<div class="min-h-0 flex-1">
+	<div class="flex min-h-0 flex-1 flex-col">
 		<Table
 			{ctx}
 			of={tableRows}

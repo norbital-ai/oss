@@ -1287,13 +1287,15 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'No personal connections are configured for your role.': '您的角色未配置个人连接。',
 	'Workspace connections': '工作区连接',
 	Channels: '渠道',
-	'The other systems this workspace’s own source declares. It reads from them and writes to them.':
-		'此工作区源码声明的其他系统。工作区从中读取并向其写入。',
+	'External systems declared in this workspace’s source for syncing and automation.':
+		'此工作区源码中声明的外部系统，用于数据同步和自动化。',
 	'Add MCP server': '添加 MCP 服务器',
 	'No channels yet': '还没有渠道',
-	'A channel is an account messages arrive on: a chat number or a mailbox.': '渠道是接收消息的账户：聊天号码或邮箱。',
+	'Connect a messaging account or shared mailbox so incoming messages can reach this workspace.':
+		'连接聊天账号或共享邮箱，使外部消息能够送达此工作区。',
 	'No integrations yet': '还没有集成',
-	'An integration is declared in this workspace’s source, then connected here.': '集成在此工作区的源码中声明，然后在这里连接。',
+	'Connect an integration declared in this workspace’s source to sync records and trigger automations.':
+		'连接此工作区源码中声明的集成，以同步记录并触发自动化。',
 	'No MCP servers yet': '还没有 MCP 服务器',
 	'Add a server by its address. Norbius is offered its tools once you have looked at them.':
 		'按地址添加服务器。您查看过它的工具后，Norbius 才能使用这些工具。',
@@ -1677,17 +1679,17 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'The integration status stream was interrupted.': '集成状态流已中断。',
 
 	// Built-in integration descriptions
-	'WhatsApp: a workspace number, its chats and groups.': 'WhatsApp：工作区号码及其私聊和群组。',
-	'Email: a workspace mailbox, its threads in and out.': '邮箱：工作区收发信箱及其往来邮件对话。',
-	'Slack: a bot in a workspace, its channels and direct messages.': 'Slack：工作区机器人及其频道和私信。',
-	'WeChat: an official account and the chats of its followers.': '微信：公众号及其关注者的对话。',
-	'Telegram: a bot, its chats and groups.': 'Telegram：机器人及其私聊和群组。',
-	'Your own mailbox: its threads sync for you. It never sends.': '您自己的邮箱：邮件对话仅为您同步，绝不会代您发送。',
-	'Discord: a bot in a server, its channels and direct messages.': 'Discord：服务器机器人及其频道和私信。',
-	'Any other chat platform: Teams, Messenger, LINE and more. A connection picks one.':
-		'其他聊天平台：Teams、Messenger、LINE 等，每个连接选择其中一个。',
-	'Your own WhatsApp number: its chats sync for you. It never sends.':
-		'您自己的 WhatsApp 号码：聊天记录仅为您同步，绝不会代您发送。',
+	'Connect a workspace WhatsApp number for chats and groups.': '连接工作区 WhatsApp 号码以处理私聊和群组。',
+	'Connect a shared mailbox to receive and send email threads.': '连接共享邮箱以收发邮件往来。',
+	'Connect a Slack bot to workspace channels and direct messages.': '连接 Slack 机器人以接入工作区频道和私信。',
+	'Connect a WeChat official account and follower chats.': '连接微信公众号及关注者对话。',
+	'Connect a Telegram bot for chats and groups.': '连接 Telegram 机器人以处理私聊和群组。',
+	'Sync your personal mailbox read-only for your own use.': '以只读方式为您同步个人邮箱，绝不代发消息。',
+	'Connect a Discord bot to server channels and direct messages.': '连接 Discord 机器人以接入服务器频道和私信。',
+	'Connect Teams, Messenger, LINE, or another chat platform.':
+		'连接 Teams、Messenger、LINE 或其他聊天平台。',
+	'Sync your personal WhatsApp chats read-only for your own use.':
+		'以只读方式为您同步个人 WhatsApp 聊天，绝不代发消息。',
 
 	// System model descriptions
 	'An API key: its name, lookup prefix and the hash of its secret.':
@@ -2022,8 +2024,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 		'3. 记录翻译和系统智能体的花费均计入工作区总上限内。',
 	'30-day rolling window (platform-managed, append-only).':
 		'30 天滚动保留窗口（由平台托管，仅追加）。',
-	'A workspace MCP server: external tools shared with permitted members in Norbius.':
-		'工作区 MCP 服务器：在 Norbius 中与获授权成员共享的外部工具。',
+	'External tool server shared with permitted members in Norbius.':
+		'在 Norbius 中与获授权成员共享的外部工具服务器。',
 	'Access settings saved.': '已保存访问设置。',
 	'Active member sessions': '活跃成员会话',
 	'Active members stay signed in automatically. Anyone inactive for {days} is signed out. Applies to new sessions and existing sessions on their next daily refresh.':
@@ -2404,8 +2406,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Yesterday: '昨天',
 	'Your language, appearance, notifications, Norbius memory and browser sign-ins.':
 		'您的语言、外观、通知、Norbius 记忆和浏览器登录会话。',
-	'Your own MCP server: external tools available only in your Norbius conversations.':
-		'您自己的 MCP 服务器：仅供您本人 Norbius 对话使用的外部工具。',
+	'External tool server available only in your Norbius conversations.':
+		'仅在您本人的 Norbius 对话中可用的外部工具服务器。',
 	'Your personal accounts synced for you alone. They never send messages on your behalf.':
 		'仅为您本人同步的个人账号，绝不会代您发送消息。',
 	'Your personal accounts, MCP servers and skills for Norbius.':
@@ -2448,10 +2450,10 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'{runs} runs · {notifs} read': '{runs} 条运行 · {notifs} 条已读',
 	'Workspace identity, branding, access, retention, policies and assistant controls.':
 		'工作区身份、品牌、访问、数据保留、策略与助手控制。',
-	'Integrations, channels, MCP servers, skills, envoys and API keys for this workspace.':
-		'此工作区的集成、渠道、MCP 服务器、技能、渠道助手和 API 密钥。',
-	'Where messages come in and go out. Connect a channel here before binding it to an envoy.':
-		'消息进出的通道。请先在此连接渠道，再将其绑定到渠道助手。',
+	'External tools, messaging channels, skills, envoys, and API keys for this workspace.':
+		'此工作区的外部工具、消息渠道、技能、渠道助手和 API 密钥。',
+	'Messaging accounts and mailboxes for this workspace. Connect a channel before binding it to an envoy.':
+		'此工作区的聊天账号与共享邮箱。请先在此连接渠道，再将其绑定到渠道助手。',
 	'Add integration': '添加集成',
 	'Shared tool servers Norbius can use for permitted workspace policies.':
 		'Norbius 可在获授权工作区策略下使用的共享工具服务器。',

@@ -304,7 +304,7 @@ the signed-in staff member's personal connections strictly split into 3 tabs:
 {/snippet}
 
 {#snippet channelsTab()}
-	<Stack gap="md" class="min-h-0 flex-1" data-personal-channels>
+	<Stack gap="md" size="fill" data-personal-channels>
 		<Table
 			{ctx}
 			of={channelTableRows}
@@ -335,24 +335,27 @@ the signed-in staff member's personal connections strictly split into 3 tabs:
 		</Table>
 
 		{#if unsetChannelDefs.length > 0}
-			<Stack gap="xs">
+			<Stack gap="xs" class="max-h-[45%] shrink-0 overflow-y-auto pr-0.5">
 				<p class="text-overline">{t('Available to connect')}</p>
-				<Grid minimum="compact" gap="sm">
+				<Grid minimum="card" gap="sm">
 					{#each unsetChannelDefs as name (name)}
 						{@const offer = offerOf(name)}
-						<div class="flex items-center justify-between gap-3 rounded-control border border-border bg-card px-3 py-2.5">
-							<Inline gap="sm" align="center" class="min-w-0">
-								<span class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
+						<div
+							class="flex min-w-0 items-start justify-between gap-3 overflow-hidden rounded-control border border-border bg-card px-3 py-2.5"
+							data-available-connection={name}
+						>
+							<div class="flex min-w-0 flex-1 items-start gap-2.5">
+								<span class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
 									<Icon name={offer?.providers[0]?.icon ?? driverIcon(offer?.driver ?? name)} class="size-4" />
 								</span>
-								<div class="min-w-0">
+								<div class="min-w-0 flex-1">
 									<p class="truncate text-sm font-medium text-foreground">{defTitle(name)}</p>
 									{#if offer?.description}
-										<p class="line-clamp-1 text-meta">{t(offer.description)}</p>
+										<p class="line-clamp-2 text-meta" title={t(offer.description)}>{t(offer.description)}</p>
 									{/if}
 								</div>
-							</Inline>
-							<Button variant="outline" onclick={() => installPersonalChannel(name)}>
+							</div>
+							<Button variant="outline" class="shrink-0 self-center" onclick={() => installPersonalChannel(name)}>
 								{t('Connect')}
 							</Button>
 						</div>
@@ -364,7 +367,7 @@ the signed-in staff member's personal connections strictly split into 3 tabs:
 {/snippet}
 
 {#snippet mcpTab()}
-	<Stack gap="md" class="min-h-0 flex-1" data-personal-mcp>
+	<Stack gap="md" size="fill" data-personal-mcp>
 		<Table
 			{ctx}
 			of={mcpTableRows}

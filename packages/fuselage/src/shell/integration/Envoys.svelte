@@ -735,7 +735,7 @@
 	<time class="tabular-nums">{typeof value === 'string' ? date_time(value, locale) : '—'}</time>
 {/snippet}
 
-<div class="flex min-h-0 flex-1 flex-col gap-3" data-envoys-view {@attach attach(() => envoyLiveLoop)}>
+<div class="flex h-full min-h-0 flex-1 flex-col gap-3" data-envoys-view {@attach attach(() => envoyLiveLoop)}>
 	{#if offers.error !== undefined}
 		<p class="text-sm text-destructive" role="alert">{t(offers.error.message)}</p>
 	{/if}
@@ -907,7 +907,7 @@
 						{t('Back')}: {envoy.name}
 					</Button>
 					{#if openedSessionMeta !== null}
-						<Inline gap="xs" align="center" class="min-w-0">
+						<Inline gap="xs" align="center" class="min-w-0 flex-1 justify-end">
 							<span class="truncate text-xs font-medium text-foreground">
 								{openedSessionMeta.title ?? openedSessionMeta.peer ?? openSessionId}
 							</span>
@@ -1000,7 +1000,7 @@
 									data-envoy-binding={binding.id}
 								>
 									<div class="flex flex-wrap items-start justify-between gap-3 border-b border-border/70 pb-3">
-										<Inline gap="sm" align="center" class="min-w-0">
+										<Inline gap="sm" align="center" class="min-w-0 flex-1">
 											<span class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
 												<Icon name={offer?.providers[0]?.icon ?? driverIcon(driver)} class="size-4" />
 											</span>

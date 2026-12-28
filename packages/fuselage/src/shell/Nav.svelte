@@ -466,14 +466,14 @@
 			title={t('Switch workspace')}
 			aria-label={`${model.workspace.name}: ${t('Switch workspace')}`}
 			class={cn(
-				'flex min-w-0 items-center gap-2 rounded-md text-sm outline-hidden ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 pointer-coarse:min-h-9',
+				'group/switcher flex min-w-0 items-center gap-2 rounded-md text-sm outline-hidden ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 pointer-coarse:min-h-9',
 				expanded ? 'h-8 w-full px-2' : 'size-8 shrink-0 justify-center p-0'
 			)}
 		>
 			{@render identity()}
 			{#if expanded}<Icon
-					name="lucide:chevrons-up-down"
-					class="size-3.5 shrink-0 text-muted-foreground"
+					name="lucide:arrow-up-right"
+					class="size-3.5 shrink-0 text-muted-foreground/70 transition-colors group-hover/switcher:text-sidebar-accent-foreground"
 				/>{/if}
 		</a>
 	{/if}

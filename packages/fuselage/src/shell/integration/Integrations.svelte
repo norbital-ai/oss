@@ -131,17 +131,17 @@
 	const TABS = {
 		channel: {
 			title: 'Channels',
-			hint: 'Where messages come in and go out. Connect a channel here before binding it to an envoy.',
+			hint: 'Messaging accounts and mailboxes for this workspace. Connect a channel before binding it to an envoy.',
 			add: 'Add channel',
 			none: 'No channels yet',
-			none_hint: 'A channel is an account messages arrive on: a chat number or a mailbox.'
+			none_hint: 'Connect a messaging account or shared mailbox so incoming messages can reach this workspace.'
 		},
 		integration: {
 			title: 'Integrations',
-			hint: 'The other systems this workspace’s own source declares. It reads from them and writes to them.',
+			hint: 'External systems declared in this workspace’s source for syncing and automation.',
 			add: 'Add integration',
 			none: 'No integrations yet',
-			none_hint: 'An integration is declared in this workspace’s source, then connected here.'
+			none_hint: 'Connect an integration declared in this workspace’s source to sync records and trigger automations.'
 		},
 		mcp: {
 			title: 'MCP servers',
@@ -532,7 +532,7 @@
 {/snippet}
 
 {#if tab !== null}
-	<Stack gap="md" class="min-h-0 flex-1" data-workspace-connections={show}>
+	<Stack gap="md" size="fill" data-workspace-connections={show}>
 		{#if offers.error !== undefined}
 			<p role="alert" class="text-sm text-destructive">{t(offers.error.message)}</p>
 		{/if}
@@ -585,23 +585,26 @@
 		</Table>
 
 		{#if unset.length > 0}
-			<Stack gap="xs">
+			<Stack gap="xs" class="max-h-[45%] shrink-0 overflow-y-auto pr-0.5">
 				<p class="text-overline">{t('Available to connect')}</p>
-				<Grid minimum="compact" gap="sm">
+				<Grid minimum="card" gap="sm">
 					{#each unset as def (def.name)}
-						<div class="flex items-center justify-between gap-3 rounded-control border border-border bg-card px-3 py-2.5">
-							<Inline gap="sm" align="center" class="min-w-0">
-								<span class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
+						<div
+							class="flex min-w-0 items-start justify-between gap-3 overflow-hidden rounded-control border border-border bg-card px-3 py-2.5"
+							data-available-connection={def.name}
+						>
+							<div class="flex min-w-0 flex-1 items-start gap-2.5">
+								<span class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
 									<Icon name={offerOf(def.name)?.providers[0]?.icon ?? driverIcon(def.driver)} class="size-4" />
 								</span>
-								<div class="min-w-0">
+								<div class="min-w-0 flex-1">
 									<p class="truncate text-sm font-medium text-foreground">{defTitle(def)}</p>
 									{#if def.description !== ''}
-										<p class="line-clamp-1 text-meta">{t(def.description)}</p>
+										<p class="line-clamp-2 text-meta" title={t(def.description)}>{t(def.description)}</p>
 									{/if}
 								</div>
-							</Inline>
-							<Button variant="outline" onclick={() => installDefinition(def)}>
+							</div>
+							<Button variant="outline" class="shrink-0 self-center" onclick={() => installDefinition(def)}>
 								{t('Set up')}
 							</Button>
 						</div>
@@ -750,7 +753,7 @@
 				{@const creating_fields = new_definition.configuration}
 				{#if workspaceDefinitions.length > 1}
 					<Inline gap="sm" align="center" justify="between">
-						<Inline gap="sm" align="center" class="min-w-0">
+						<Inline gap="sm" align="center" class="min-w-0 flex-1">
 							<span class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
 								<Icon name={driverIcon(new_definition.driver)} class="size-4" />
 							</span>

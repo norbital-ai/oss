@@ -618,7 +618,7 @@
 </script>
 
 {#snippet runsBody()}
-<div class="flex flex-col gap-3">
+<div class="flex h-full min-h-0 flex-1 flex-col gap-3">
 	{#if error !== null}<p
 			role="alert"
 			class="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
@@ -698,9 +698,9 @@
 			hint={t('Automation runs, Norbius sessions, envoy threads and inference transcripts appear here.')}
 		/>
 	{:else}
-		<div class="overflow-x-auto rounded-lg border border-border bg-card">
+		<div class="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card">
 			<table class="w-full border-collapse text-left text-xs">
-				<thead class="border-b border-border bg-muted/40 text-muted-foreground">
+				<thead class="sticky top-0 z-10 border-b border-border bg-muted/95 text-muted-foreground backdrop-blur-xs">
 					<tr>
 						<th class="px-3 py-2 font-medium">{t('Activity')}</th>
 						<th class="px-3 py-2 font-medium">{t('Status')}</th>
@@ -937,7 +937,7 @@
 {/snippet}
 
 {#snippet automationsBody()}
-	<div class="flex flex-col gap-3" data-queue-automations>
+	<div class="flex h-full min-h-0 flex-1 flex-col gap-3" data-queue-automations>
 		{#if error !== null}
 			<p
 				role="alert"
@@ -985,7 +985,7 @@
 	</div>
 {/snippet}
 
-<div class="flex min-h-0 flex-1 flex-col gap-2">
+<div class="flex h-full min-h-0 flex-1 flex-col gap-2">
 	{#if disabledCount > 0}
 		<div class="flex justify-end" data-queue-disabled-pill>
 			<button

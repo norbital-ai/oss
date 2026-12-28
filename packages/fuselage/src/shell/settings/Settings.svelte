@@ -108,7 +108,7 @@
 	};
 	const DESCRIPTIONS: { readonly [k in SettingsModule]: string } = {
 		organization: 'Workspace identity, branding, access, retention, policies and assistant controls.',
-		connection: 'Integrations, channels, MCP servers, skills, envoys and API keys for this workspace.',
+		connection: 'External tools, messaging channels, skills, envoys, and API keys for this workspace.',
 		secrets: 'Write-only values the workspace source reads by name.'
 	};
 	const BANNERS: { readonly [k in SettingsModule]: string } = {

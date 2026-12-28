@@ -579,7 +579,7 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 	</Table>
 {/snippet}
 
-<Stack gap="md" class="min-h-0 flex-1" data-skills-scope={scope}>
+<Stack gap="md" size="fill" data-skills-scope={scope}>
 	{#if failure !== null}
 		<p role="alert" class="text-sm text-destructive wrap-anywhere">{t(failure)}</p>
 	{/if}

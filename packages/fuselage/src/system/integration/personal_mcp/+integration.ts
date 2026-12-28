@@ -6,7 +6,7 @@ import { integration } from '../../../decl/runtime/integration.ts';
  * Envoys, or system agents.
  */
 export default integration('personal_mcp', {
-	description: 'Your own MCP server: external tools available only in your Norbius conversations.',
+	description: 'External tool server available only in your Norbius conversations.',
 	driver: 'mcp',
 	scope: 'personal',
 	configuration: {

@@ -1499,3 +1499,132 @@ it.each(['manual', 'envoy.create', 'no-policy'] as const)('opens the right chann
 		target.remove();
 	}
 });
+
+it('keeps Available to connect descriptions contained inside cards and scrolls Skills table internally within bounded viewport', async () => {
+	const runtime = ManagedRuntime.make(Layer.empty);
+	const dispose = mount_edge(runtime);
+	const scope = Effect.runSync(Scope.make());
+	const fuselage = await runtime.runPromise(
+		shell_fuselage(
+			{
+				workspace: { name: 'Fixture', locale: 'en', tz: 'UTC', skills: true },
+				actor: null,
+				policies: [],
+				name: null,
+				admin: true,
+				preview: null,
+				nav: [],
+				kiosks: [],
+				startable: [],
+				envoys: {},
+				search: [],
+				contract: 'fixture',
+				push: null,
+				visitor: null,
+				automations: {},
+				read_catalog: { models: {}, queries: {} },
+				operation_outputs: { automations: {} },
+				surfaces: { inbox: false, runs: false, settings: true, agent: false, studio: false },
+				catalog: {}
+			},
+			{
+				fetch: async () => Response.json({ answers: [] }),
+				open_stream: () => ({ onmessage: null, onerror: null, close() {} })
+			}
+		).pipe(Effect.provideService(Scope.Scope, scope))
+	);
+	const api = {
+		...nativeApi,
+		settings: () =>
+			Effect.succeed({
+				...settings,
+				instances: [],
+				integrations: [
+					{
+						name: 'sales_whatsapp',
+						title: 'Sales WhatsApp',
+						description:
+							'Syncs shared customer WhatsApp conversations, attachments, and voice notes into CRM records automatically across sales teams.',
+						driver: 'whatsapp',
+						scope: 'workspace' as const,
+						custom: false,
+						declared: true,
+						conversation: true,
+						configuration: {}
+					},
+					{
+						name: 'chat',
+						title: 'Chat',
+						description: 'Connect Teams, Messenger, LINE, or another chat platform.',
+						driver: 'chat',
+						scope: 'workspace' as const,
+						custom: false,
+						declared: true,
+						conversation: true,
+						configuration: {}
+					}
+				]
+			}),
+		integration_offers: () => Effect.succeed([]),
+		skills: () =>
+			Effect.succeed({
+				scope: 'workspace' as const,
+				system: Array.from({ length: 30 }, (_, i) => ({
+					name: `skill-${String(i + 1).padStart(2, '0')}`,
+					description: `Detailed protocol description for system skill number ${i + 1}.`,
+					category: i % 2 === 0 ? ('platform' as const) : ('authoring' as const),
+					files: ['SKILL.md']
+				})),
+				external: [],
+				custom: []
+			})
+	};
+	const target = document.createElement('div');
+	target.style.height = '600px';
+	target.style.width = '1100px';
+	target.style.display = 'flex';
+	target.style.flexDirection = 'column';
+	document.body.replaceChildren(target);
+	const view = mount(Configuration, {
+		target,
+		props: {
+			api,
+			fuselage,
+			t: (x: string) => x,
+			route: { kind: 'connection', sub: { kind: 'channels' } },
+			workspace: { name: 'Fixture', locale: 'en', tz: 'UTC', skills: true }
+		}
+	});
+	try {
+		const card = page.getByText('Sales WhatsApp', { exact: true });
+		await expect.element(card).toBeVisible();
+		const cardEl = target.querySelector<HTMLElement>('[data-available-connection="sales_whatsapp"]');
+		expect(cardEl).not.toBeNull();
+		if (cardEl !== null) {
+			expect(cardEl.scrollWidth).toBeLessThanOrEqual(cardEl.clientWidth + 1);
+			const btn = cardEl.querySelector('button');
+			expect(btn).not.toBeNull();
+			if (btn !== null) {
+				const cardRect = cardEl.getBoundingClientRect();
+				const btnRect = btn.getBoundingClientRect();
+				expect(btnRect.right).toBeLessThanOrEqual(cardRect.right + 1);
+			}
+		}
+
+		await page.getByRole('tab', { name: 'Skills', exact: true }).click();
+		await expect.element(page.getByText('skill-01', { exact: true })).toBeVisible();
+		const outerPanel = target.querySelector<HTMLElement>('[role="tabpanel"][data-state="active"]');
+		const tableWide = target.querySelector<HTMLElement>('[data-table-wide]');
+		expect(outerPanel).not.toBeNull();
+		expect(tableWide).not.toBeNull();
+		if (outerPanel !== null && tableWide !== null) {
+			expect(outerPanel.scrollHeight).toBeLessThanOrEqual(outerPanel.clientHeight + 2);
+			expect(tableWide.scrollHeight).toBeGreaterThan(tableWide.clientHeight);
+		}
+	} finally {
+		await unmount(view);
+		await runtime.runPromise(Scope.close(scope, Exit.void));
+		await dispose();
+		target.remove();
+	}
+});
