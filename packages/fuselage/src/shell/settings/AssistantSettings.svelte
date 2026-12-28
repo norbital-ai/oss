@@ -368,20 +368,17 @@
 			fork(saveAssistant());
 		}}
 	>
-		<Scroll name="assistant-settings" size="fill" layout="stack" gap="md">
-			<div class="flex max-w-3xl flex-col gap-4">
+		<Scroll name="assistant-settings" size="fill">
+			<div class="flex w-full flex-col gap-5 pb-4 text-xs">
 				{#if localError !== null}
-					<p role="alert" class="text-sm text-destructive">{localError}</p>
+					<p role="alert" class="text-xs text-destructive">{localError}</p>
 				{/if}
 
 				<!-- Top Monthly Spend Bar + Inline Budget Alert -->
-				<section
-					class="flex flex-col gap-3 rounded-lg border border-border bg-card p-4"
-					data-assistant-spend-bar
-				>
+				<section class="flex flex-col gap-2.5" data-assistant-spend-bar>
 					<div class="flex flex-wrap items-baseline justify-between gap-2">
-						<div class="flex items-baseline gap-2">
-							<span class="text-sm font-medium text-foreground">{t('Monthly AI spend')}</span>
+						<div class="flex flex-wrap items-baseline gap-2">
+							<span class="text-overline">{t('Monthly AI spend')}</span>
 							<span class="font-mono text-sm font-medium text-foreground tabular-nums" data-assistant-spent>
 								{usd(spentNow)}
 							</span>
@@ -401,7 +398,7 @@
 					</div>
 
 					{#if spendPct !== null}
-						<div class="h-2 w-full overflow-hidden rounded-full bg-muted">
+						<div class="h-1.5 w-full overflow-hidden rounded-full bg-muted">
 							<div
 								class={[
 									'h-full rounded-full transition-colors',
@@ -418,10 +415,7 @@
 
 					<!-- Inline AI budget alert synced with sys_config 'alerts' -->
 					{#if alertsRead.current !== undefined}
-						<div
-							class="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3 text-xs"
-							data-assistant-inline-alert
-						>
+						<div class="flex flex-wrap items-center gap-2 pt-0.5 text-xs" data-assistant-inline-alert>
 							<label class="inline-flex items-center gap-2 text-foreground">
 								<Checkbox
 									checked={alertEnabled}
@@ -458,9 +452,9 @@
 				</section>
 
 				<!-- Footgun-free Spending Limits -->
-				<section class="flex flex-col gap-4 rounded-lg border border-border bg-card p-4">
+				<section class="flex flex-col gap-3.5 border-t border-border/60 pt-4">
 					<div class="flex flex-col gap-0.5">
-						<h3 class="text-sm font-medium text-foreground">{t('Spending limits')}</h3>
+						<p class="text-overline">{t('Spending limits')}</p>
 						<p class="text-meta">
 							{t('Changes apply to the next message. Use Paused to stop AI cleanly instead of typing zero.')}
 						</p>
@@ -469,43 +463,46 @@
 					<!-- Workspace AI ceiling -->
 					<div class="flex flex-col gap-2" data-assistant-monthly-group>
 						<div class="flex flex-wrap items-center justify-between gap-2">
-							<span class="text-sm font-medium text-foreground">{t('Workspace monthly limit')}</span>
-							<SegmentedControl
-								label={`${t('Workspace monthly limit')} — ${t('Mode')}`}
-								value={a.monthlyMode}
-								on_change={(next) => {
-									if (next === 'unlimited' || next === 'cap' || next === 'paused') {
-										a.monthlyMode = next;
-									}
-								}}
-								options={[
-									{ value: 'unlimited', label: t('Unlimited') },
-									{ value: 'cap', label: t('Monthly cap') },
-									{ value: 'paused', label: t('Paused') }
-								]}
-							/>
-						</div>
-						{#if a.monthlyMode === 'cap'}
-							<label class="flex max-w-56 flex-col gap-1 text-xs">
-								<span class="text-muted-foreground">{t('Monthly limit (USD)')}</span>
-								<Input
-									class="h-8 font-mono tabular-nums"
-									type="number"
-									min="0.01"
-									step="0.01"
-									aria-label={t('Monthly limit (USD)')}
-									value={a.monthlyCap}
-									oninput={(event: Event & { currentTarget: HTMLInputElement }) =>
-										(a.monthlyCap = event.currentTarget.value)}
-									data-assistant-monthly
+							<span class="font-medium text-foreground">{t('Workspace monthly limit')}</span>
+							<div class="flex flex-wrap items-center gap-2">
+								{#if a.monthlyMode === 'cap'}
+									<label class="inline-flex items-center gap-1.5 text-xs">
+										<span class="text-muted-foreground">USD</span>
+										<Input
+											class="h-8 w-24 text-right font-mono tabular-nums"
+											type="number"
+											min="0.01"
+											step="0.01"
+											aria-label={t('Monthly limit (USD)')}
+											value={a.monthlyCap}
+											oninput={(event: Event & { currentTarget: HTMLInputElement }) =>
+												(a.monthlyCap = event.currentTarget.value)}
+											data-assistant-monthly
+										/>
+									</label>
+								{/if}
+								<SegmentedControl
+									label={`${t('Workspace monthly limit')} — ${t('Mode')}`}
+									value={a.monthlyMode}
+									on_change={(next) => {
+										if (next === 'unlimited' || next === 'cap' || next === 'paused') {
+											a.monthlyMode = next;
+										}
+									}}
+									options={[
+										{ value: 'unlimited', label: t('Unlimited') },
+										{ value: 'cap', label: t('Monthly cap') },
+										{ value: 'paused', label: t('Paused') }
+									]}
 								/>
-							</label>
-						{:else if a.monthlyMode === 'paused'}
+							</div>
+						</div>
+						{#if a.monthlyMode === 'paused'}
 							<div
 								role="status"
-								class="flex items-start gap-2 rounded-md border border-tone-warning-border bg-tone-warning-bg px-3 py-2 text-xs text-tone-warning-text"
+								class="flex items-start gap-2 rounded-control border border-tone-warning-border bg-tone-warning-bg px-3 py-2 text-xs text-tone-warning-text"
 							>
-								<Icon name="lucide:pause-circle" class="mt-0.5 size-4 shrink-0" />
+								<Icon name="lucide:pause-circle" class="mt-0.5 size-3.5 shrink-0" />
 								<span>
 									{t(
 										'Workspace AI will pause on save: Norbius chat, smart triage, AI filters, auto-translation, and embeddings stop until resumed.'
@@ -516,109 +513,108 @@
 					</div>
 
 					<!-- Default per-member limit -->
-					<div class="flex flex-col gap-2 border-t border-border/60 pt-3" data-assistant-member-group>
+					<div class="flex flex-col gap-2" data-assistant-member-group>
 						<div class="flex flex-wrap items-center justify-between gap-2">
-							<span class="text-sm font-medium text-foreground">{t('Default limit per member')}</span>
-							<SegmentedControl
-								label={`${t('Default limit per member')} — ${t('Mode')}`}
-								value={a.memberMode}
-								on_change={(next) => {
-									if (next === 'unlimited' || next === 'cap') a.memberMode = next;
-								}}
-								options={[
-									{ value: 'unlimited', label: t('Unlimited') },
-									{ value: 'cap', label: t('Monthly cap') }
-								]}
-							/>
-						</div>
-						{#if a.memberMode === 'cap'}
-							<label class="flex max-w-56 flex-col gap-1 text-xs">
-								<span class="text-muted-foreground">{t('Monthly limit per member (USD)')}</span>
-								<Input
-									class="h-8 font-mono tabular-nums"
-									type="number"
-									min="0.01"
-									step="0.01"
-									aria-label={t('Monthly limit per member (USD)')}
-									value={a.memberCap}
-									oninput={(event: Event & { currentTarget: HTMLInputElement }) =>
-										(a.memberCap = event.currentTarget.value)}
-									data-assistant-member
+							<span class="font-medium text-foreground">{t('Default limit per member')}</span>
+							<div class="flex flex-wrap items-center gap-2">
+								{#if a.memberMode === 'cap'}
+									<label class="inline-flex items-center gap-1.5 text-xs">
+										<span class="text-muted-foreground">USD</span>
+										<Input
+											class="h-8 w-24 text-right font-mono tabular-nums"
+											type="number"
+											min="0.01"
+											step="0.01"
+											aria-label={t('Monthly limit per member (USD)')}
+											value={a.memberCap}
+											oninput={(event: Event & { currentTarget: HTMLInputElement }) =>
+												(a.memberCap = event.currentTarget.value)}
+											data-assistant-member
+										/>
+									</label>
+								{/if}
+								<SegmentedControl
+									label={`${t('Default limit per member')} — ${t('Mode')}`}
+									value={a.memberMode}
+									on_change={(next) => {
+										if (next === 'unlimited' || next === 'cap') a.memberMode = next;
+									}}
+									options={[
+										{ value: 'unlimited', label: t('Unlimited') },
+										{ value: 'cap', label: t('Monthly cap') }
+									]}
 								/>
-							</label>
-						{/if}
+							</div>
+						</div>
 					</div>
 
 					<!-- Record auto-translation (only when workspace declares translate: true) -->
 					{#if translationSpent !== null}
-						<div
-							class="flex flex-col gap-2 border-t border-border/60 pt-3"
-							data-assistant-translation-group
-						>
+						<div class="flex flex-col gap-2" data-assistant-translation-group>
 							<div class="flex flex-wrap items-center justify-between gap-2">
-								<div class="flex flex-col gap-0.5">
-									<span class="text-sm font-medium text-foreground">
+								<div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+									<span class="font-medium text-foreground">
 										{t('Auto-translate marked records')}
 									</span>
 									<span class="text-meta tabular-nums" data-translation-spent>
 										{t('Spent this month')}: {usd(translationSpent)}
 									</span>
 								</div>
-								<SegmentedControl
-									label={`${t('Auto-translate marked records')} — ${t('Mode')}`}
-									value={a.translationMode}
-									on_change={(next) => {
-										if (next === 'unlimited' || next === 'cap' || next === 'paused') {
-											a.translationMode = next;
-										}
-									}}
-									options={[
-										{ value: 'unlimited', label: t('Unlimited') },
-										{ value: 'cap', label: t('Monthly cap') },
-										{ value: 'paused', label: t('Paused') }
-									]}
-								/>
-							</div>
-							{#if a.translationMode === 'cap'}
-								<label class="flex max-w-56 flex-col gap-1 text-xs">
-									<span class="text-muted-foreground">
-										{t('Monthly limit for translating records (USD)')}
-									</span>
-									<Input
-										class="h-8 font-mono tabular-nums"
-										type="number"
-										min="0.01"
-										step="0.01"
-										aria-label={t('Monthly limit for translating records (USD)')}
-										value={a.translationCap}
-										oninput={(event: Event & { currentTarget: HTMLInputElement }) =>
-											(a.translationCap = event.currentTarget.value)}
-										data-assistant-translation
+								<div class="flex flex-wrap items-center gap-2">
+									{#if a.translationMode === 'cap'}
+										<label class="inline-flex items-center gap-1.5 text-xs">
+											<span class="text-muted-foreground">USD</span>
+											<Input
+												class="h-8 w-24 text-right font-mono tabular-nums"
+												type="number"
+												min="0.01"
+												step="0.01"
+												aria-label={t('Monthly limit for translating records (USD)')}
+												value={a.translationCap}
+												oninput={(event: Event & { currentTarget: HTMLInputElement }) =>
+													(a.translationCap = event.currentTarget.value)}
+												data-assistant-translation
+											/>
+										</label>
+									{/if}
+									<SegmentedControl
+										label={`${t('Auto-translate marked records')} — ${t('Mode')}`}
+										value={a.translationMode}
+										on_change={(next) => {
+											if (next === 'unlimited' || next === 'cap' || next === 'paused') {
+												a.translationMode = next;
+											}
+										}}
+										options={[
+											{ value: 'unlimited', label: t('Unlimited') },
+											{ value: 'cap', label: t('Monthly cap') },
+											{ value: 'paused', label: t('Paused') }
+										]}
 									/>
-								</label>
-							{/if}
+								</div>
+							</div>
 						</div>
 					{/if}
 
 					<!-- Per-policy member limits with clickable policy chips -->
 					{#if policyNames.length > 0}
 						<details
-							class="rounded-md border border-border/70 px-3 py-2 text-sm"
+							class="border-t border-border/50 pt-2.5 text-xs"
 							open={customPolicyEntries.length > 0}
 							data-assistant-policies
 						>
-							<summary class="flex cursor-pointer items-center justify-between gap-2 font-medium">
+							<summary class="flex cursor-pointer items-center justify-between gap-2 font-medium text-foreground">
 								<span>{t('Per-policy member limits')}</span>
 								{#if customPolicyEntries.length > 0}
 									<Badge variant="outline" class="tabular-nums">{customPolicyEntries.length}</Badge>
 								{/if}
 							</summary>
-							<p class="mt-1.5 text-meta">
+							<p class="mt-1 text-meta">
 								{t(
 									"A member gets the most generous of their policies' limits; a blank one uses the default above."
 								)}
 							</p>
-							<div class="mt-2.5 grid gap-x-4 gap-y-2 sm:grid-cols-2">
+							<div class="mt-2.5 grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
 								{#each policyNames as policy (policy)}
 									<div class="flex items-center gap-2" data-assistant-policy={policy}>
 										<button
@@ -631,7 +627,7 @@
 											{policy}
 										</button>
 										<Input
-											class="h-8 w-28 shrink-0 font-mono tabular-nums"
+											class="h-7 w-24 shrink-0 font-mono text-xs tabular-nums"
 											type="number"
 											min="0"
 											step="0.01"
@@ -647,13 +643,10 @@
 						</details>
 					{/if}
 
-					<!-- Interactive 3-line Budget Precedence Summary -->
-					<div
-						class="rounded-md border border-border bg-muted/25 p-3 text-xs"
-						data-budget-precedence
-					>
-						<p class="text-overline mb-1.5">{t('How limits apply')}</p>
-						<ul class="space-y-1.5 text-muted-foreground">
+					<!-- Interactive 3-line Budget Precedence Summary (quiet flat callout, no nested card) -->
+					<div class="border-l-2 border-border pl-3 text-xs" data-budget-precedence>
+						<p class="text-overline mb-1">{t('How limits apply')}</p>
+						<ul class="space-y-1 text-muted-foreground">
 							<li>
 								{#if resolvedMonthly === 0}
 									{t('1. Workspace AI is paused — no AI requests will run.')}
@@ -681,7 +674,7 @@
 										<button
 											type="button"
 											onclick={() => on_inspect_policy(entry.policy)}
-											class="inline-flex items-center gap-1 rounded-badge border border-border bg-card px-1.5 py-0.5 font-mono text-micro text-foreground hover:border-border-active hover:bg-surface-hover"
+											class="inline-flex items-center gap-1 rounded-badge border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-micro text-foreground hover:border-border-active hover:bg-surface-hover"
 										>
 											{entry.policy}: {usd(entry.value)}
 										</button>
@@ -696,10 +689,10 @@
 				</section>
 
 				<!-- Models (System 1 & System 2 + collapsible allowlist) -->
-				<section class="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
-					<h3 class="text-sm font-medium text-foreground">{t('Models')}</h3>
+				<section class="flex flex-col gap-3 border-t border-border/60 pt-4">
+					<p class="text-overline">{t('Models')}</p>
 					<div class="grid gap-3 sm:grid-cols-2">
-						<label class="flex flex-col gap-1 text-sm" data-assistant-system1>
+						<label class="flex flex-col gap-1 text-xs" data-assistant-system1>
 							<span class="text-muted-foreground">
 								{t('System 1: fast decisions (triage, AI filters)')}
 							</span>
@@ -713,7 +706,7 @@
 								on_change={(id) => (a.system1 = id)}
 							/>
 						</label>
-						<label class="flex flex-col gap-1 text-sm" data-assistant-system2>
+						<label class="flex flex-col gap-1 text-xs" data-assistant-system2>
 							<span class="text-muted-foreground">{t("System 2: Norbius's default model")}</span>
 							<Combobox
 								searchable
@@ -728,20 +721,20 @@
 					</div>
 					{#if catalog.length > 1}
 						<details
-							class="rounded-md border border-border/70 px-3 py-2 text-sm"
+							class="border-t border-border/50 pt-2.5 text-xs"
 							open={a.models.length > 0}
 							data-assistant-models
 						>
-							<summary class="flex cursor-pointer items-center justify-between gap-2 font-medium">
+							<summary class="flex cursor-pointer items-center justify-between gap-2 font-medium text-foreground">
 								<span>{t('Restrict models members may use')}</span>
 								{#if a.models.length > 0}
 									<Badge variant="outline" class="tabular-nums">{a.models.length}</Badge>
 								{/if}
 							</summary>
-							<p class="mt-1.5 text-meta">
+							<p class="mt-1 text-meta">
 								{t('None chosen allows every model; with one, members see no model choice.')}
 							</p>
-							<div class="mt-2.5 flex flex-col gap-2">
+							<div class="mt-2 flex flex-col gap-2">
 								{#if a.models.length > 0}
 									<div class="flex flex-wrap gap-1.5">
 										{#each a.models as id (id)}
@@ -778,14 +771,14 @@
 					{/if}
 				</section>
 
-				<!-- Unified Triaging Card (directly below System 1) -->
+				<!-- Unified Triaging Section -->
 				<section
-					class="flex flex-col gap-3 rounded-lg border border-border bg-card p-4"
+					class="flex flex-col gap-3 border-t border-border/60 pt-4"
 					data-assistant-triaging
 				>
 					<div class="flex flex-wrap items-center justify-between gap-2">
 						<div class="flex flex-col gap-0.5">
-							<h3 class="text-sm font-medium text-foreground">{t('Triaging')}</h3>
+							<p class="text-overline">{t('Triaging')}</p>
 							<p class="text-meta">
 								{t('Fast System 1 screening across in-app chats, envoys, and inbound channels.')}
 							</p>
@@ -807,9 +800,9 @@
 					{#if !settings.has_system1 && deciders.models.length === 0}
 						<div
 							role="status"
-							class="flex items-start gap-2 rounded-md border border-tone-warning-border bg-tone-warning-bg px-3 py-2 text-xs text-tone-warning-text"
+							class="flex items-start gap-2 rounded-control border border-tone-warning-border bg-tone-warning-bg px-3 py-2 text-xs text-tone-warning-text"
 						>
-							<Icon name="lucide:triangle-alert" class="mt-0.5 size-4 shrink-0" />
+							<Icon name="lucide:triangle-alert" class="mt-0.5 size-3.5 shrink-0" />
 							<span>
 								{t(
 									'This host has no System 1 model configured. Burst batching, envoy smart triage, and channel classifiers are inactive until one is bound.'
@@ -819,9 +812,9 @@
 					{/if}
 
 					<!-- In-app Norbius burst batching -->
-					<div class="flex flex-wrap items-start justify-between gap-3 border-t border-border/60 pt-3">
+					<div class="flex flex-wrap items-start justify-between gap-3">
 						<div class="min-w-0 flex-1">
-							<p class="text-sm font-medium text-foreground">
+							<p class="font-medium text-foreground">
 								{t('In-app Norbius burst batching')}
 							</p>
 							<p class="text-meta">
@@ -835,7 +828,7 @@
 							aria-label={t('In-app Norbius burst batching')}
 							disabled={!settings.has_system1 && deciders.models.length === 0}
 							data-assistant-triage-switch
-							class="inline-flex shrink-0 items-center gap-2 rounded-md text-xs font-medium text-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+							class="inline-flex shrink-0 items-center gap-2 rounded-control text-xs font-medium text-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
 						>
 							<span
 								class={[
@@ -855,12 +848,12 @@
 					</div>
 
 					<!-- Live status links to Envoys & Channels -->
-					<div class="grid gap-2 border-t border-border/60 pt-3 sm:grid-cols-2">
+					<div class="grid gap-2 pt-0.5 sm:grid-cols-2">
 						<button
 							type="button"
 							onclick={() => on_navigate('/workspace/connection/envoys')}
 							data-triage-envoys-link
-							class="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2 text-left text-xs transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+							class="flex items-center justify-between gap-2 rounded-control border border-border/70 px-3 py-2 text-left text-xs transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
 						>
 							<div class="min-w-0">
 								<p class="font-medium text-foreground">{t('Envoys with Smart triage')}</p>
@@ -876,7 +869,7 @@
 							type="button"
 							onclick={() => on_navigate('/workspace/connection/channels')}
 							data-triage-channels-link
-							class="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2 text-left text-xs transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+							class="flex items-center justify-between gap-2 rounded-control border border-border/70 px-3 py-2 text-left text-xs transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
 						>
 							<div class="min-w-0">
 								<p class="font-medium text-foreground">{t('Channels with filtering')}</p>
@@ -893,14 +886,14 @@
 
 				<!-- System Agents & Capabilities -->
 				<section
-					class="flex flex-col gap-4 rounded-lg border border-border bg-card p-4 text-sm"
+					class="flex flex-col gap-3.5 border-t border-border/60 pt-4 text-xs"
 					aria-labelledby="assistant-system-heading"
 					data-assistant-system
 				>
 					<div class="flex flex-col gap-0.5">
-						<h3 id="assistant-system-heading" class="text-sm font-medium text-foreground">
+						<p id="assistant-system-heading" class="text-overline">
 							{t('System agents & capabilities')}
-						</h3>
+						</p>
 						<p class="text-meta">
 							{t(
 								"Agents that work with no person attending. They never merge or control a page, and one an automation starts cannot do what needs a person's confirmation."
@@ -909,9 +902,9 @@
 					</div>
 
 					<label class="flex items-start gap-2.5">
-						<Checkbox bind:checked={a.system.automations} />
+						<Checkbox class="mt-0.5" bind:checked={a.system.automations} />
 						<span>
-							{t('Let automations start agents')}
+							<span class="font-medium text-foreground">{t('Let automations start agents')}</span>
 							<span class="block text-meta">
 								{t('An automation may hand work to an agent, under its own policies.')}
 							</span>
@@ -919,12 +912,27 @@
 					</label>
 
 					{#if a.system.automations}
-						<div class="grid gap-3 pt-1 sm:grid-cols-2">
-							<div class="flex flex-col gap-1.5">
-								<div class="flex items-center justify-between gap-2">
-									<span class="text-xs text-muted-foreground">
-										{t('Monthly limit for system agents (USD)')}
-									</span>
+						<div class="flex flex-col gap-2.5 pt-0.5">
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<span class="font-medium text-foreground">
+									{t('Monthly limit for system agents (USD)')}
+								</span>
+								<div class="flex flex-wrap items-center gap-2">
+									{#if a.system.monthlyMode === 'cap'}
+										<label class="inline-flex items-center gap-1.5 text-xs">
+											<span class="text-muted-foreground">USD</span>
+											<Input
+												class="h-8 w-24 text-right font-mono tabular-nums"
+												type="number"
+												min="0.01"
+												step="0.01"
+												aria-label={t('Monthly limit for system agents (USD)')}
+												value={a.system.monthlyCap}
+												oninput={(event: Event & { currentTarget: HTMLInputElement }) =>
+													(a.system.monthlyCap = event.currentTarget.value)}
+											/>
+										</label>
+									{/if}
 									<SegmentedControl
 										label={`${t('Monthly limit for system agents (USD)')} — ${t('Mode')}`}
 										value={a.system.monthlyMode}
@@ -937,24 +945,27 @@
 										]}
 									/>
 								</div>
-								{#if a.system.monthlyMode === 'cap'}
-									<Input
-										class="h-8 font-mono tabular-nums"
-										type="number"
-										min="0.01"
-										step="0.01"
-										aria-label={t('Monthly limit for system agents (USD)')}
-										value={a.system.monthlyCap}
-										oninput={(event: Event & { currentTarget: HTMLInputElement }) =>
-											(a.system.monthlyCap = event.currentTarget.value)}
-									/>
-								{/if}
 							</div>
-							<div class="flex flex-col gap-1.5">
-								<div class="flex items-center justify-between gap-2">
-									<span class="text-xs text-muted-foreground">
-										{t('Limit for one piece of work (USD)')}
-									</span>
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<span class="font-medium text-foreground">
+									{t('Limit for one piece of work (USD)')}
+								</span>
+								<div class="flex flex-wrap items-center gap-2">
+									{#if a.system.taskMode === 'cap'}
+										<label class="inline-flex items-center gap-1.5 text-xs">
+											<span class="text-muted-foreground">USD</span>
+											<Input
+												class="h-8 w-24 text-right font-mono tabular-nums"
+												type="number"
+												min="0.01"
+												step="0.01"
+												aria-label={t('Limit for one piece of work (USD)')}
+												value={a.system.taskCap}
+												oninput={(event: Event & { currentTarget: HTMLInputElement }) =>
+													(a.system.taskCap = event.currentTarget.value)}
+											/>
+										</label>
+									{/if}
 									<SegmentedControl
 										label={`${t('Limit for one piece of work (USD)')} — ${t('Mode')}`}
 										value={a.system.taskMode}
@@ -967,29 +978,17 @@
 										]}
 									/>
 								</div>
-								{#if a.system.taskMode === 'cap'}
-									<Input
-										class="h-8 font-mono tabular-nums"
-										type="number"
-										min="0.01"
-										step="0.01"
-										aria-label={t('Limit for one piece of work (USD)')}
-										value={a.system.taskCap}
-										oninput={(event: Event & { currentTarget: HTMLInputElement }) =>
-											(a.system.taskCap = event.currentTarget.value)}
-									/>
-								{/if}
 							</div>
 						</div>
 					{/if}
 
 					<!-- Personal MCP toggle -->
 					<div
-						class="flex flex-wrap items-start justify-between gap-3 border-t border-border/60 pt-3"
+						class="flex flex-wrap items-start justify-between gap-3 pt-1"
 						data-assistant-personal-mcp
 					>
 						<div class="min-w-0 flex-1">
-							<p class="text-sm font-medium text-foreground">
+							<p class="font-medium text-foreground">
 								{t('Allow members to connect personal MCP servers')}
 							</p>
 							<p class="text-meta">
@@ -1002,7 +1001,7 @@
 							{...personalMcpSwitch.attrs()}
 							aria-label={t('Allow members to connect personal MCP servers')}
 							data-personal-mcp-switch
-							class="inline-flex shrink-0 items-center gap-2 rounded-md text-xs font-medium text-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+							class="inline-flex shrink-0 items-center gap-2 rounded-control text-xs font-medium text-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
 						>
 							<span
 								class={[
@@ -1022,7 +1021,7 @@
 					</div>
 
 					<!-- Quiet status link to Workspace Memory -->
-					<div class="flex items-center justify-between gap-2 border-t border-border/60 pt-3 text-xs">
+					<div class="flex items-center justify-between gap-2 border-t border-border/50 pt-2.5 text-xs">
 						<span class="text-muted-foreground">{t('Workspace memory & auto-tidying')}</span>
 						<button
 							type="button"
@@ -1038,7 +1037,7 @@
 			</div>
 		</Scroll>
 
-		<Cluster gap="sm" justify="end" class="shrink-0 border-t border-border pt-3">
+		<Cluster gap="sm" justify="end" class="shrink-0 border-t border-border/60 pt-3">
 			<Button type="submit" disabled={saving} data-assistant-save>
 				{#if saving}<Spinner class="size-3.5" />{/if}
 				<SteadyLabel

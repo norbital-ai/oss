@@ -568,6 +568,7 @@
 				{ctx}
 				of={keys}
 				key="keys"
+				chrome="integrated"
 				on_open={(k) => on_navigate(`/workspace/connection/api-keys/${encodeURIComponent(k.id)}`)}
 				toolbar={{
 					title: t('API keys'),
@@ -638,6 +639,7 @@
 			{ctx}
 			of={secrets}
 			key="secrets"
+			chrome="integrated"
 			on_open={(x) => on_navigate(`/workspace/secrets/${encodeURIComponent(x.name)}`)}
 			toolbar={{
 				title: t('Secrets'),

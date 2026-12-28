@@ -1,10 +1,11 @@
 <!--
 	The workspace's command center: operations across the workspace at canonical URLs
-	`/workspace/command-center/{metrics,activity,logs,audit,queue,people,memory,alerts}`.
+	`/workspace/command-center/{metrics,activity,logs,audit,queue,people,memory}`.
 	Metrics (`metrics` -> StudioPort `telemetry`) and Activity (`activity`) read the host's `StudioPort.inspect`;
 	Logs uses `@norbital-ai/ui/logs` `<LogViewer>`; Audit uses capability-restricted `ViewPopover`;
 	Queue unifies automation runs, platform jobs, Norbius sessions, envoy threads and inference transcripts;
-	People manages members and invitations; Memory manages Norbius's notes; Alerts configures workspace alerts.
+	People manages members and invitations; Memory manages Norbius's notes.
+	Workspace alert settings live under Organization → Notifications (`/workspace/organization/notifications`).
 -->
 <script lang="ts">
 	import { primaryTabAnchor, tourAnchor } from '../tour-dom.ts';
@@ -28,7 +29,6 @@
 	import Logs from '../logs/Logs.svelte';
 	import Runs from '../runs/Runs.svelte';
 	import People from '../people/People.svelte';
-	import Alerts from './Alerts.svelte';
 	import Memory from './Memory.svelte';
 	import type { SystemUiIntent } from '../../protocol/system-ui.ts';
 	import banner from '../assets/banners/command-center.jpg';
@@ -101,8 +101,7 @@
 		audit: 'Audit',
 		queue: 'Queue',
 		people: 'People',
-		memory: 'Memory',
-		alerts: 'Alerts'
+		memory: 'Memory'
 	};
 	const ICONS: { readonly [k in CommandCenterTab]: string } = {
 		metrics: 'lucide:activity',
@@ -111,8 +110,7 @@
 		audit: 'concept:access',
 		queue: 'concept:automations',
 		people: 'lucide:users',
-		memory: 'lucide:brain',
-		alerts: 'lucide:bell-ring'
+		memory: 'lucide:brain'
 	};
 	const tabPath = (tab: CommandCenterTab): string => {
 		switch (tab) {
@@ -129,7 +127,7 @@
 </script>
 
 {#snippet body()}
-	<div class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 pb-4">
+	<div class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2.5 pb-2.5">
 		{#if inspectingView !== null}
 			{#if inspection.error !== undefined}
 				<p role="alert" class="text-xs text-destructive">{inspection.error.message}</p>
@@ -211,6 +209,7 @@
 			/>
 		{:else if active === 'memory'}
 			<Memory
+				{ctx}
 				{api}
 				{t}
 				locale={fuselage.locale}
@@ -218,8 +217,6 @@
 				on_owner={(owner) =>
 					go(`/workspace/command-center/memory/${encodeURIComponent(owner)}`)}
 			/>
-		{:else if active === 'alerts'}
-			<Alerts {api} {t} locale={fuselage.locale} />
 		{/if}
 	</div>
 {/snippet}
@@ -231,7 +228,7 @@
 			src={banner}
 			icon="lucide:radar"
 			title={t('Command center')}
-			description={t('Metrics, activity, logs, audit, runs, AI transcripts, people and alerts across the workspace.')}
+			description={t('Metrics, activity, logs, audit, runs, AI transcripts, people and memory across the workspace.')}
 		/>
 	{/if}
 	<div class="contents" {@attach primaryTabAnchor('command-center')} {@attach tourAnchor('metrics', '[role="tab"][id$="-tab-metrics"][aria-selected="true"]')}>
@@ -242,7 +239,7 @@
 			const picked = tabs.find((x) => x === next);
 			if (picked !== undefined) go(tabPath(picked));
 		}}
-		class={embedded ? 'mt-3 min-h-0 flex-1 gap-3' : 'mt-4 min-h-0 flex-1 gap-3'}
+		class={embedded ? 'mt-2 min-h-0 flex-1 gap-2' : 'mt-2.5 min-h-0 flex-1 gap-2.5'}
 		tabs={tabs.map((name) => ({ name, title: t(TITLES[name]), icon: ICONS[name], body }))}
 	/>
 	</div>

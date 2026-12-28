@@ -3,7 +3,6 @@
 	import { fork, observe_once } from '@norbital-ai/ui/effect';
 	import { Effect, Option, Schema } from 'effect';
 	import { csv_delimiter, csv_rows, csv_text } from '../../engine/files/csv.ts';
-	import { Cluster } from '@norbital-ai/ui/layout';
 	import { create_file_dropzone, watch } from '@norbital-ai/ui/behaviors';
 	import {
 		Button,
@@ -486,13 +485,14 @@
 			{ctx}
 			of="sys_user"
 			key="members"
+			chrome="integrated"
 			{...memberWhere ? { hidden_where: memberWhere } : {}}
 			on_open={(row) => {
 				if (typeof row.id === 'string') openMember(row.id);
 			}}
 			toolbar={{
 				title: t('Members'),
-				trailing: memberScopeBar,
+				controls: memberScopeBar,
 				new: () => openInvite('one'),
 				export: true,
 				actions: [importAction]
@@ -510,32 +510,34 @@
 		/>
 	{/key}
 {/snippet}
+{#snippet invitationsTrailing()}
+	<button
+		type="button"
+		onclick={() => on_navigate?.('/workspace/organization/access')}
+		data-people-signup-link
+		class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-sm border border-border bg-card px-2.5 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+	>
+		<Icon name="lucide:shield-check" class="size-3.5 shrink-0" />
+		<span>
+			{#if s?.signup}
+				{s.signup.open ? t('Self sign-up: Open') : t('Self sign-up: Closed')}
+			{:else}
+				{t('Invite-only')}
+			{/if}
+		</span>
+		<Icon name="lucide:arrow-right" class="size-3 shrink-0" />
+	</button>
+{/snippet}
 {#snippet invitationsTab()}
-	<Cluster gap="sm" justify="end" class="mb-2">
-		<button
-			type="button"
-			onclick={() => on_navigate?.('/workspace/organization/access')}
-			data-people-signup-link
-			class="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
-		>
-			<Icon name="lucide:shield-check" class="size-3.5 shrink-0" />
-			<span>
-				{#if s?.signup}
-					{s.signup.open ? t('Self sign-up: Open') : t('Self sign-up: Closed')}
-				{:else}
-					{t('Invite-only')}
-				{/if}
-			</span>
-			<Icon name="lucide:arrow-right" class="size-3 shrink-0" />
-		</button>
-	</Cluster>
 	<Table
 		{ctx}
 		of={invitations}
 		key="invitations"
+		chrome="integrated"
 		on_open={(row) => openInvitation(row.id)}
 		toolbar={{
 			title: t('Invitations'),
+			trailing: invitationsTrailing,
 			new: () => openInvite('one'),
 			export: true,
 			actions: [importAction]

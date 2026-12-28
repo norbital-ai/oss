@@ -21,7 +21,7 @@
 		EmptyState,
 		Form,
 		Icon,
-		Input,
+		NestedTable,
 		Sheet,
 		Show,
 		Table,
@@ -30,12 +30,12 @@
 		toast,
 		viewState,
 		type Catalog,
+		type NestedTableColumn,
 		type Offer,
 		type UiContext
 	} from '@norbital-ai/ui';
 	import { LogViewer } from '@norbital-ai/ui/logs';
 	import { Cluster, Inline, Stack } from '@norbital-ai/ui/layout';
-	import { SvelteSet } from 'svelte/reactivity';
 	import { LIMITS } from '../../engine/contracts.ts';
 	import type { RunView } from '../../engine/runs/rows.ts';
 	import type {
@@ -60,7 +60,6 @@
 	import {
 		ancestorsOf,
 		buildQueueTree,
-		flattenQueueTree,
 		runKey,
 		type QueueCategory,
 		type QueueNode
@@ -278,7 +277,6 @@
 	type ScopeFilter = 'all' | 'ai' | 'automations' | 'system';
 	let scope = $state<ScopeFilter>('all');
 	let search = $state('');
-	const expanded = new SvelteSet<string>();
 
 	const ready = $derived(
 		runs.current !== undefined &&
@@ -321,38 +319,100 @@
 		return hay.includes(needle);
 	};
 
-	const visible = $derived.by(() => {
+	type NestedStepRow = {
+		readonly id: string;
+		readonly depth: number;
+		readonly node: QueueNode;
+	};
+	type QueueTableRow = {
+		readonly id: string;
+		readonly node: QueueNode;
+		readonly activity: string;
+		readonly status: string;
+		readonly caller: string;
+		readonly cause: string;
+		readonly at: string;
+		readonly descendants: readonly NestedStepRow[];
+		readonly autoExpand: boolean;
+	};
+
+	const collectDescendants = (
+		node: QueueNode,
+		predicate?: (n: QueueNode) => boolean
+	): readonly NestedStepRow[] => {
+		const out: NestedStepRow[] = [];
+		const walk = (children: readonly QueueNode[], depth: number) => {
+			for (const child of children) {
+				if (predicate === undefined) {
+					out.push({ id: child.key, depth, node: child });
+					walk(child.children, depth + 1);
+				} else {
+					const matchedChildren = collectSubtree(child, depth, predicate);
+					out.push(...matchedChildren);
+				}
+			}
+		};
+		const collectSubtree = (
+			n: QueueNode,
+			depth: number,
+			pred: (x: QueueNode) => boolean
+		): NestedStepRow[] => {
+			const nested: NestedStepRow[] = [];
+			for (const c of n.children) nested.push(...collectSubtree(c, depth + 1, pred));
+			if (pred(n) || nested.length > 0) {
+				return [{ id: n.key, depth, node: n }, ...nested];
+			}
+			return [];
+		};
+		walk(node.children, 1);
+		return out;
+	};
+
+	const queueRows = $derived.by((): readonly QueueTableRow[] => {
 		const needle = search.trim().toLowerCase();
 		const hasFilter = scope !== 'all' || needle.length > 0;
-		return flattenQueueTree(
-			tree.roots,
-			expanded,
-			hasFilter
-				? (node) => matchesScope(node) && (needle.length === 0 || matchesSearch(node, needle))
-				: undefined
-		);
+		const pred = (node: QueueNode) =>
+			matchesScope(node) && (needle.length === 0 || matchesSearch(node, needle));
+
+		const rows: QueueTableRow[] = [];
+		for (const root of tree.roots) {
+			if (!hasFilter) {
+				const descendants = collectDescendants(root);
+				rows.push({
+					id: root.key,
+					node: root,
+					activity: labelOf(root),
+					status: root.status,
+					caller: callerOf(root),
+					cause: causeOf(root),
+					at: root.latestAt,
+					descendants,
+					autoExpand: false
+				});
+				continue;
+			}
+			const selfMatches = pred(root);
+			const matchingDescendants = collectDescendants(root, pred);
+			if (!selfMatches && matchingDescendants.length === 0) continue;
+			rows.push({
+				id: root.key,
+				node: root,
+				activity: labelOf(root),
+				status: root.status,
+				caller: callerOf(root),
+				cause: causeOf(root),
+				at: root.latestAt,
+				descendants: matchingDescendants.length > 0 ? matchingDescendants : collectDescendants(root),
+				autoExpand: matchingDescendants.length > 0
+			});
+		}
+		return rows;
 	});
 
-	const hasExpandable = $derived(tree.roots.some((r) => r.children.length > 0));
-	const allExpanded = $derived(
-		hasExpandable &&
-			Array.from(tree.byKey.values())
-				.filter((n) => n.children.length > 0)
-				.every((n) => expanded.has(n.key))
+	const totalStepCount = $derived(
+		queueRows.reduce((sum, r) => sum + 1 + r.descendants.length, 0)
 	);
-	function toggleAll(): void {
-		if (allExpanded) {
-			expanded.clear();
-		} else {
-			for (const node of tree.byKey.values()) {
-				if (node.children.length > 0) expanded.add(node.key);
-			}
-		}
-	}
-	function toggleNode(key: string): void {
-		if (expanded.has(key)) expanded.delete(key);
-		else expanded.add(key);
-	}
+
 	function openNode(node: QueueNode): void {
 		if (node.kind === 'run') on_run(node.id);
 		else on_conversation?.(node.id);
@@ -615,61 +675,224 @@
 	const when = (v: string | null | undefined) => (v ? date_time(v, fuselage.locale) : '—');
 	const warnings = (r: RunView) =>
 		r.detail === 'full' ? r.attempts.flatMap((attempt) => attempt.warnings ?? []) : [];
+
+	const nestedColumns = $derived<readonly NestedTableColumn<NestedStepRow>[]>([
+		{ key: 'activity', label: t('Activity'), min_width: 240, max_width: 520, cell: nestedActivityCell },
+		{ key: 'status', label: t('Status'), width: 155, cell: nestedStatusCell },
+		{ key: 'caller', label: t('Triggered by'), width: 200, cell: nestedCallerCell },
+		{ key: 'cause', label: t('Cause'), width: 105, cell: nestedCauseCell },
+		{ key: 'at', label: t('Activity at'), width: 215, mono: true, cell: nestedAtCell },
+		{ key: 'actions', label: t('Actions'), width: 88, align: 'end', cell: nestedActionsCell }
+	]);
 </script>
 
-{#snippet runsBody()}
-<div class="flex h-full min-h-0 flex-1 flex-col gap-3">
-	{#if error !== null}<p
-			role="alert"
-			class="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+{#snippet nodeStatus(node: QueueNode)}
+	{@const ratio = node.kind === 'run' ? progressOf(node.run) : null}
+	{@const stage = node.kind === 'run' ? progressText(node.run) : null}
+	<span class="flex min-w-0 items-center gap-1.5" data-status={node.status}>
+		<span
+			class={node.status === 'failed'
+				? 'font-medium text-destructive'
+				: node.status === 'running'
+					? 'font-medium text-foreground'
+					: 'text-muted-foreground'}
 		>
-			{error}
-		</p>{/if}
+			{words(node.status)}
+		</span>
+		{#if node.status === 'running' && ratio !== null}
+			<progress class="h-1 w-14" max="1" value={ratio}></progress>
+		{/if}
+		{#if stage}
+			<span class="max-w-28 truncate text-muted-foreground" title={stage}>{stage}</span>
+		{/if}
+		{#if node.kind === 'run' && node.run.error?.code}
+			<span class="max-w-28 truncate text-destructive" title={node.run.error.code}>
+				{node.run.error.code}
+			</span>
+		{/if}
+	</span>
+{/snippet}
 
-	<div class="flex flex-wrap items-center justify-between gap-2">
-		<div class="flex flex-wrap items-center gap-2">
-			<div class="w-56">
-				<Input
-					type="search"
-					placeholder={t('Search queue…')}
-					aria-label={t('Search queue')}
-					bind:value={search}
-				/>
-			</div>
-			<div class="inline-flex h-8 items-center gap-0.5 rounded-control bg-surface-track p-0.5 text-xs">
-				{#each (['all', 'ai', 'automations', 'system'] as const) as item (item)}
-					<button
-						type="button"
-						class="inline-flex h-full items-center rounded-inset px-2.5 font-medium transition-colors {scope === item
-							? 'bg-surface-active text-foreground inset-ring-1 inset-ring-border-active shadow-active'
-							: 'text-content-secondary hover:text-foreground'}"
-						onclick={() => (scope = item)}
-					>
-						{item === 'all'
-							? t('All')
-							: item === 'ai'
-								? t('AI')
-								: item === 'automations'
-									? t('Automations')
-									: t('System')}
-					</button>
-				{/each}
-			</div>
-			{#if hasExpandable}
-				<Button variant="ghost" onclick={toggleAll}>
-					<Icon
-						name={allExpanded ? 'lucide:chevrons-down-up' : 'lucide:chevrons-up-down'}
-						class="size-3.5"
-					/>
-					{allExpanded ? t('Collapse all') : t('Expand all')}
-				</Button>
+{#snippet nodeActions(node: QueueNode)}
+	<div
+		class="flex justify-end"
+		role="presentation"
+		onclick={(event) => event.stopPropagation()}
+		onkeydown={(event) => event.stopPropagation()}
+	>
+		{#if node.kind === 'run'}
+			<Acts acts={acts(node.run)} more={t('More actions')} />
+		{:else if on_conversation !== null}
+			<Button variant="ghost" class="h-6 px-2 text-xs" onclick={() => on_conversation?.(node.id)}>
+				{t('Open')}
+			</Button>
+		{/if}
+	</div>
+{/snippet}
+
+{#snippet queueActivityCell({ row }: { row: QueueTableRow; value: unknown })}
+	{@const node = row.node}
+	{@const isBrand = node.category === 'norbius' || node.category === 'automation'}
+	<span
+		class="flex min-w-0 items-center gap-1.5"
+		data-queue-row={node.key}
+		data-category={node.category}
+		data-depth="0"
+	>
+		<Badge
+			variant={isBrand ? 'brand' : 'outline'}
+			class="inline-flex h-5 shrink-0 items-center gap-1 px-1.5 py-0 whitespace-nowrap text-micro"
+			data-namespace={node.category}
+		>
+			<Icon name={CATEGORY_ICONS[node.category]} class="size-3" />
+			{t(CATEGORY_LABELS[node.category])}
+		</Badge>
+		<span class="min-w-0 truncate font-medium text-foreground" title={row.activity}>
+			{row.activity}
+		</span>
+		{#if row.descendants.length > 0}
+			<span
+				class="shrink-0 rounded-full bg-muted px-1.5 py-0 text-tiny font-medium tabular-nums text-muted-foreground"
+				title={t('Nested steps')}
+			>
+				+{row.descendants.length}
+			</span>
+		{/if}
+	</span>
+{/snippet}
+
+{#snippet queueStatusCell({ row }: { row: QueueTableRow; value: unknown })}
+	{@render nodeStatus(row.node)}
+{/snippet}
+
+{#snippet queueCallerCell({ row }: { row: QueueTableRow; value: unknown })}
+	<span class="block truncate text-muted-foreground" title={row.caller}>{row.caller}</span>
+{/snippet}
+
+{#snippet queueCauseCell({ row }: { row: QueueTableRow; value: unknown })}
+	<span class="text-muted-foreground">{row.cause}</span>
+{/snippet}
+
+{#snippet queueAtCell({ row }: { row: QueueTableRow; value: unknown })}
+	<time class="font-mono text-xs tabular-nums text-muted-foreground">{when(row.at)}</time>
+{/snippet}
+
+{#snippet queueActionsCell({ row }: { row: QueueTableRow; value: unknown })}
+	{@render nodeActions(row.node)}
+{/snippet}
+
+{#snippet nestedActivityCell({ row: step }: { readonly row: NestedStepRow; readonly index: number })}
+	{@const node = step.node}
+	{@const isBrand = node.category === 'norbius' || node.category === 'automation'}
+	<span
+		class="flex min-w-0 items-center gap-1.5"
+		style={step.depth > 1 ? `padding-left: ${(step.depth - 1) * 0.875}rem` : undefined}
+		data-queue-row={node.key}
+		data-category={node.category}
+		data-depth={step.depth}
+	>
+		{#if step.depth > 1}
+			<span aria-hidden="true" class="text-muted-foreground/50">└</span>
+		{/if}
+		<Badge
+			variant={isBrand ? 'brand' : 'outline'}
+			class="inline-flex h-4.5 shrink-0 items-center gap-1 px-1.5 py-0 whitespace-nowrap text-tiny"
+			data-namespace={node.category}
+		>
+			<Icon name={CATEGORY_ICONS[node.category]} class="size-2.5" />
+			{t(CATEGORY_LABELS[node.category])}
+		</Badge>
+		<span class="min-w-0 truncate font-medium text-foreground" title={labelOf(node)}>
+			{labelOf(node)}
+		</span>
+	</span>
+{/snippet}
+
+{#snippet nestedStatusCell({ row: step }: { readonly row: NestedStepRow; readonly index: number })}
+	{@render nodeStatus(step.node)}
+{/snippet}
+
+{#snippet nestedCallerCell({ row: step }: { readonly row: NestedStepRow; readonly index: number })}
+	<span class="block truncate text-muted-foreground" title={callerOf(step.node)}>
+		{callerOf(step.node)}
+	</span>
+{/snippet}
+
+{#snippet nestedCauseCell({ row: step }: { readonly row: NestedStepRow; readonly index: number })}
+	<span class="text-muted-foreground">{causeOf(step.node)}</span>
+{/snippet}
+
+{#snippet nestedAtCell({ row: step }: { readonly row: NestedStepRow; readonly index: number })}
+	<time class="text-muted-foreground">{when(step.node.at)}</time>
+{/snippet}
+
+{#snippet nestedActionsCell({ row: step }: { readonly row: NestedStepRow; readonly index: number })}
+	{@render nodeActions(step.node)}
+{/snippet}
+
+{#snippet queueNestedDetail(row: QueueTableRow)}
+	<NestedTable
+		columns={nestedColumns}
+		rows={row.descendants}
+		max_rows={8}
+		on_row_click={(step) => openNode(step.node)}
+	/>
+{/snippet}
+
+{#snippet runsHeader()}
+	<div class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-card px-2 py-1.5">
+		<div
+			class="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-sm bg-surface-track p-0.5 text-xs"
+			role="group"
+			aria-label={t('Filter queue')}
+		>
+			{#each (['all', 'ai', 'automations', 'system'] as const) as item (item)}
+				<button
+					type="button"
+					aria-pressed={scope === item}
+					class="inline-flex h-full items-center rounded-[3px] px-2 font-medium transition-colors {scope === item
+						? 'bg-surface-active text-foreground inset-ring-1 inset-ring-border-active shadow-active'
+						: 'text-content-secondary hover:text-foreground'}"
+					onclick={() => (scope = item)}
+				>
+					{item === 'all'
+						? t('All')
+						: item === 'ai'
+							? t('AI')
+							: item === 'automations'
+								? t('Automations')
+								: t('System')}
+				</button>
+			{/each}
+		</div>
+
+		<div
+			class="flex h-8 min-w-36 flex-1 items-center gap-1.5 rounded-sm border border-border-control bg-surface-input px-2 focus-within:border-ring/70"
+		>
+			<Icon name="lucide:search" class="size-3.5 shrink-0 text-muted-foreground" />
+			<input
+				type="search"
+				bind:value={search}
+				placeholder={t('Search queue…')}
+				aria-label={t('Search queue')}
+				class="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground [@media(pointer:coarse)]:text-base"
+			/>
+			{#if search !== ''}
+				<button
+					type="button"
+					class="grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+					aria-label={t('Clear')}
+					onclick={() => (search = '')}
+				>
+					<Icon name="lucide:x" class="size-3" />
+				</button>
 			{/if}
 		</div>
 
 		{#if startable.length > 0}
-			<Cluster gap="xs" data-run-now>
+			<Cluster gap="xs" class="shrink-0" data-run-now>
 				<Combobox
-					class="w-56"
+					class="w-48"
 					options={startable.map((a) => ({
 						value: a.name,
 						label: automationName(a.name),
@@ -679,168 +902,81 @@
 					placeholder={t('Choose an automation')}
 					on_change={(next) => (chosen = next)}
 				/>
-				<Button disabled={chosen === null} onclick={() => chosen !== null && fork(runNow(chosen))}
-					>{t('Run now')}</Button
+				<Button
+					class="h-8 px-2.5 text-xs"
+					disabled={chosen === null}
+					onclick={() => chosen !== null && fork(runNow(chosen))}
 				>
+					{t('Run now')}
+				</Button>
 			</Cluster>
 		{/if}
 	</div>
+{/snippet}
 
-	{#if !ready}
-		<div role="status" aria-busy="true" aria-label={t('Loading…')}>
-			<TableSkeleton />
-		</div>
-	{:else if visible.length === 0}
-		<EmptyState
-			variant="inset"
-			icon="play"
-			title={t('No queue activity yet.')}
-			hint={t('Automation runs, Norbius sessions, envoy threads and inference transcripts appear here.')}
-		/>
-	{:else}
-		<div class="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card">
-			<table class="w-full border-collapse text-left text-xs">
-				<thead class="sticky top-0 z-10 border-b border-border bg-muted/95 text-muted-foreground backdrop-blur-xs">
-					<tr>
-						<th class="px-3 py-2 font-medium">{t('Activity')}</th>
-						<th class="px-3 py-2 font-medium">{t('Status')}</th>
-						<th class="px-3 py-2 font-medium">{t('Triggered by')}</th>
-						<th class="px-3 py-2 font-medium">{t('Cause')}</th>
-						<th class="px-3 py-2 font-medium">{t('Activity at')}</th>
-						<th class="px-3 py-2 text-right font-medium">{t('Actions')}</th>
-					</tr>
-				</thead>
-				<tbody class="divide-y divide-border/70">
-					{#each visible as item (item.node.key)}
-						{@const node = item.node}
-						{@const ratio = node.kind === 'run' ? progressOf(node.run) : null}
-						{@const stage = node.kind === 'run' ? progressText(node.run) : null}
-						{@const isBrand = node.category === 'norbius' || node.category === 'automation'}
-						<tr
-							class="cursor-pointer transition-colors hover:bg-muted/40"
-							data-queue-row={node.key}
-							data-category={node.category}
-							data-depth={item.depth}
-							onclick={() => openNode(node)}
-							onkeydown={(event) => {
-								if (event.key === 'Enter' || event.key === ' ') {
-									event.preventDefault();
-									openNode(node);
-								}
-							}}
-							tabindex="0"
-						>
-							<td class="max-w-md px-3 py-2">
-								<div
-									class="flex min-w-0 items-center gap-1.5"
-									style="padding-left: {item.depth * 1.25}rem;"
-								>
-									{#if item.hasChildren}
-										<button
-											type="button"
-											class="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
-											aria-expanded={item.expanded}
-											aria-label={item.expanded ? t('Collapse') : t('Expand')}
-											onclick={(event) => {
-												event.stopPropagation();
-												toggleNode(node.key);
-											}}
-										>
-											<Icon
-												name={item.expanded ? 'lucide:chevron-down' : 'lucide:chevron-right'}
-												class="size-3.5"
-											/>
-										</button>
-									{:else}
-										<span class="inline-block size-5 shrink-0"></span>
-									{/if}
-									<Badge
-										variant={isBrand ? 'brand' : 'outline'}
-										class="shrink-0 gap-1"
-										data-namespace={node.category}
-									>
-										<Icon name={CATEGORY_ICONS[node.category]} class="size-3" />
-										{t(CATEGORY_LABELS[node.category])}
-									</Badge>
-									<span class="truncate font-medium text-foreground" title={labelOf(node)}>
-										{labelOf(node)}
-									</span>
-									{#if node.descendantCount > 0}
-										<span
-											class="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground"
-											title={t('Nested steps')}
-										>
-											+{node.descendantCount}
-										</span>
-									{/if}
-								</div>
-							</td>
-							<td class="whitespace-nowrap px-3 py-2">
-								<span class="flex min-w-0 items-center gap-2" data-status={node.status}>
-									<span
-										class={node.status === 'failed'
-											? 'text-destructive'
-											: node.status === 'running'
-												? 'text-foreground'
-												: 'text-muted-foreground'}
-									>
-										{words(node.status)}
-									</span>
-									{#if node.status === 'running' && ratio !== null}
-										<progress class="h-1 w-16" max="1" value={ratio}></progress>
-									{/if}
-									{#if stage}
-										<span class="max-w-32 truncate text-xs text-muted-foreground" title={stage}
-											>{stage}</span
-										>
-									{/if}
-									{#if node.kind === 'run' && node.run.error?.code}
-										<span class="max-w-32 truncate text-xs text-destructive"
-											>{node.run.error.code}</span
-										>
-									{/if}
-								</span>
-							</td>
-							<td class="max-w-48 truncate px-3 py-2 text-muted-foreground" title={callerOf(node)}>
-								{callerOf(node)}
-							</td>
-							<td class="whitespace-nowrap px-3 py-2 text-muted-foreground">
-								{causeOf(node)}
-							</td>
-							<td class="whitespace-nowrap px-3 py-2 tabular-nums text-muted-foreground">
-								<time>{when(item.depth === 0 && !item.expanded ? node.latestAt : node.at)}</time>
-							</td>
-							<td
-								class="whitespace-nowrap px-3 py-2 text-right"
-								onclick={(event) => event.stopPropagation()}
-							>
-								{#if node.kind === 'run'}
-									<Acts acts={acts(node.run)} more={t('More actions')} />
-								{:else if on_conversation !== null}
-									<Button
-										variant="ghost"
-										onclick={() => on_conversation?.(node.id)}
-									>
-										{t('Open')}
-									</Button>
-								{/if}
-							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-			<div class="flex items-center justify-between border-t border-border bg-muted/20 px-3 py-1.5 text-[11px] text-muted-foreground">
-				<span>
-					{tree.roots.length}
-					{tree.roots.length === 1 ? t('root') : t('roots')}
-					·
-					{visible.length}
-					{visible.length === 1 ? t('row') : t('rows')}
-				</span>
+{#snippet runsFooter()}
+	<div class="flex w-full items-center justify-between gap-2 text-micro text-muted-foreground tabular-nums">
+		<span>
+			{queueRows.length}
+			{queueRows.length === 1 ? t('root') : t('roots')}
+			·
+			{totalStepCount}
+			{totalStepCount === 1 ? t('row') : t('rows')}
+		</span>
+	</div>
+{/snippet}
+
+{#snippet runsBody()}
+	<div class="flex h-full min-h-0 flex-1 flex-col gap-2">
+		{#if error !== null}
+			<p
+				role="alert"
+				class="shrink-0 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+			>
+				{error}
+			</p>
+		{/if}
+
+		{#if !ready}
+			<div role="status" aria-busy="true" aria-label={t('Loading…')}>
+				<TableSkeleton />
 			</div>
-		</div>
-	{/if}
-</div>
+		{:else}
+			<Table
+				{ctx}
+				of={queueRows}
+				key="command-center-queue"
+				chrome="integrated"
+				toolbar={false}
+				header={runsHeader}
+				footer={runsFooter}
+				controlled
+				row_detail={queueNestedDetail}
+				has_row_detail={(row) => row.descendants.length > 0}
+				collapsible_detail
+				default_detail_collapsed
+				detail_open={(row) => row.autoExpand}
+				on_open={(row) => openNode(row.node)}
+				columns={[
+					{ field: 'activity', label: t('Activity'), cell: queueActivityCell },
+					{ field: 'status', label: t('Status'), cell: queueStatusCell, width: 155 },
+					{ field: 'caller', label: t('Triggered by'), cell: queueCallerCell, width: 200 },
+					{ field: 'cause', label: t('Cause'), cell: queueCauseCell, width: 105 },
+					{ field: 'at', label: t('Activity at'), cell: queueAtCell, width: 215 },
+					{ field: 'id', label: t('Actions'), align: 'end', hide: 'narrow', cell: queueActionsCell, width: 88 }
+				]}
+			>
+				{#snippet empty()}
+					<EmptyState
+						variant="inset"
+						icon="play"
+						title={t('No queue activity yet.')}
+						hint={t('Automation runs, Norbius sessions, envoy threads and inference transcripts appear here.')}
+					/>
+				{/snippet}
+			</Table>
+		{/if}
+	</div>
 {/snippet}
 
 {#snippet automationNameCell({ row }: { row: AutomationRow; value: unknown })}
@@ -955,6 +1091,7 @@
 				{ctx}
 				of={automationRows}
 				key="queue_automations"
+				chrome="integrated"
 				on_open={(row) => {
 					if (on_automation !== undefined) on_automation(row.handle);
 				}}
@@ -985,13 +1122,13 @@
 	</div>
 {/snippet}
 
-<div class="flex h-full min-h-0 flex-1 flex-col gap-2">
+{#snippet disabledPill()}
 	{#if disabledCount > 0}
-		<div class="flex justify-end" data-queue-disabled-pill>
+		<div class="shrink-0" data-queue-disabled-pill>
 			<button
 				type="button"
 				onclick={() => on_tab?.('automations')}
-				class="inline-flex items-center gap-1.5 rounded-full border border-tone-warning-border bg-tone-warning-bg px-2.5 py-1 text-xs font-medium text-tone-warning-text tabular-nums transition-colors hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+				class="inline-flex h-7 items-center gap-1.5 rounded-full border border-tone-warning-border bg-tone-warning-bg px-2.5 text-xs font-medium text-tone-warning-text tabular-nums transition-colors hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
 			>
 				<Icon name="lucide:triangle-alert" class="size-3.5 shrink-0" />
 				<span>
@@ -1002,11 +1139,14 @@
 			</button>
 		</div>
 	{/if}
+{/snippet}
 
+<div class="flex h-full min-h-0 flex-1 flex-col gap-2">
 	{#if on_tab !== undefined}
 		<Tabs
 			level={2}
 			value={tab}
+			{...(disabledCount > 0 ? { trailing: disabledPill } : {})}
 			on_value_change={(next) => {
 				if (next === 'runs' || next === 'automations') on_tab(next);
 			}}

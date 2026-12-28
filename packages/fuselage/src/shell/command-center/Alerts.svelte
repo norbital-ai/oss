@@ -4,7 +4,7 @@
 	import { Badge, Button, Input, Spinner, TableSkeleton, toast } from '@norbital-ai/ui';
 	import { watch } from '@norbital-ai/ui/behaviors';
 	import { fork, observe_once } from '@norbital-ai/ui/effect';
-	import { Scroll } from '@norbital-ai/ui/layout';
+	import { Cluster, Scroll } from '@norbital-ai/ui/layout';
 	import type { ShellApi } from '../api-types.ts';
 
 	let {
@@ -90,133 +90,142 @@
 
 {#if alerts.current !== undefined}
 	{@const { ai_monthly_cap: cap, ai_monthly_spent: spent } = alerts.current}
-	<Scroll name="workspace-alerts" size="fill">
-		<form onsubmit={save} class="flex max-w-2xl flex-col gap-5 pb-4 text-xs">
-			<div class="flex flex-col gap-0.5 border-b border-border/60 pb-3">
-				<h2 class="text-sm font-semibold">{t('System notifications')}</h2>
-				<p class="text-meta">
-					{t(
-						'Choose which system-level notifications this workspace sends. Personal email or SMS opt-in is managed in each member’s account Notifications menu.'
-					)}
-				</p>
-			</div>
+	<form onsubmit={save} class="flex h-full min-h-0 flex-1 flex-col gap-3" data-workspace-alerts>
+		<Scroll name="workspace-alerts" size="fill">
+			<div class="flex w-full flex-col gap-5 pb-4 text-xs">
+				<div class="flex flex-col gap-0.5 border-b border-border/60 pb-3">
+					<h2 class="text-sm font-semibold">{t('System notifications')}</h2>
+					<p class="text-meta">
+						{t(
+							'Choose which system-level notifications this workspace sends. Personal email or SMS opt-in is managed in each member’s account Notifications menu.'
+						)}
+					</p>
+				</div>
 
-			<div class="flex flex-col gap-3">
-				<p class="text-overline">{t('Reliability & usage')}</p>
-				<label class="flex items-start gap-2.5">
-					<input type="checkbox" class="mt-0.5" bind:checked={automationFailed} />
-					<span>
-						<strong class="block font-medium text-foreground">{t('Automation failures')}</strong>
-						<span class="text-meta">
-							{t('Alert when any scheduled, event, or manual automation finishes with an error.')}
-						</span>
-					</span>
-				</label>
-				<label class="flex items-start gap-2.5">
-					<input type="checkbox" class="mt-0.5" bind:checked={integrationFailed} />
-					<span>
-						<strong class="block font-medium text-foreground">
-							{t('Integration & sync failures')}
-						</strong>
-						<span class="text-meta">
-							{t('Alert when a connection or sync fails, or a message cannot be sent.')}
-						</span>
-					</span>
-				</label>
-				<label class="flex items-start gap-2.5">
-					<input type="checkbox" class="mt-0.5" bind:checked={storageNearlyFull} />
-					<span>
-						<strong class="block font-medium text-foreground">{t('Storage capacity warnings')}</strong>
-						<span class="text-meta">
-							{t('Alert administrators when the workspace database approaches its storage limit.')}
-						</span>
-					</span>
-				</label>
-				<div class="flex flex-col gap-2">
+				<div class="flex flex-col gap-3">
+					<p class="text-overline">{t('Reliability & usage')}</p>
 					<label class="flex items-start gap-2.5">
-						<input type="checkbox" class="mt-0.5" bind:checked={aiSpend} />
+						<input type="checkbox" class="mt-0.5" bind:checked={automationFailed} />
 						<span>
-							<span class="flex flex-wrap items-center gap-1.5">
-								<strong class="font-medium text-foreground">
-									{t('Monthly AI budget threshold')}
-								</strong>
-								{#if cap === null || cap <= 0}
-									<Badge variant="outline">{t('No monthly limit set')}</Badge>
-								{/if}
-							</span>
-							<span class="text-meta block">
-								{#if cap !== null && cap > 0}
-									{t('Current month')}: {money(spent)} / {money(cap)} ({Math.round(
-										(spent / cap) * 100
-									)}%)
-								{:else}
-									{t(
-										'Set a workspace monthly AI limit in Settings → Organization → Assistant to activate budget alerts.'
-									)}
-								{/if}
+							<strong class="block font-medium text-foreground">{t('Automation failures')}</strong>
+							<span class="text-meta">
+								{t('Alert when any scheduled, event, or manual automation finishes with an error.')}
 							</span>
 						</span>
 					</label>
-					{#if aiSpend}
-						<label class="ml-6 flex max-w-44 flex-col gap-1">
-							<span class="text-meta">{t('Alert threshold (%)')}</span>
-							<Input type="number" min="1" max="100" required bind:value={aiSpendThreshold} />
+					<label class="flex items-start gap-2.5">
+						<input type="checkbox" class="mt-0.5" bind:checked={integrationFailed} />
+						<span>
+							<strong class="block font-medium text-foreground">
+								{t('Integration & sync failures')}
+							</strong>
+							<span class="text-meta">
+								{t('Alert when a connection or sync fails, or a message cannot be sent.')}
+							</span>
+						</span>
+					</label>
+					<label class="flex items-start gap-2.5">
+						<input type="checkbox" class="mt-0.5" bind:checked={storageNearlyFull} />
+						<span>
+							<strong class="block font-medium text-foreground">{t('Storage capacity warnings')}</strong>
+							<span class="text-meta">
+								{t('Alert administrators when the workspace database approaches its storage limit.')}
+							</span>
+						</span>
+					</label>
+					<div class="flex flex-wrap items-center justify-between gap-3">
+						<label class="flex min-w-0 flex-1 items-start gap-2.5">
+							<input type="checkbox" class="mt-0.5" bind:checked={aiSpend} />
+							<span>
+								<span class="flex flex-wrap items-center gap-1.5">
+									<strong class="font-medium text-foreground">
+										{t('Monthly AI budget threshold')}
+									</strong>
+									{#if cap === null || cap <= 0}
+										<Badge variant="outline">{t('No monthly limit set')}</Badge>
+									{/if}
+								</span>
+								<span class="text-meta block">
+									{#if cap !== null && cap > 0}
+										{t('Current month')}: {money(spent)} / {money(cap)} ({Math.round(
+											(spent / cap) * 100
+										)}%)
+									{:else}
+										{t(
+											'Set a workspace monthly AI limit in Settings → Organization → Assistant to activate budget alerts.'
+										)}
+									{/if}
+								</span>
+							</span>
 						</label>
-					{/if}
+						{#if aiSpend}
+							<label class="inline-flex shrink-0 items-center gap-1.5 text-xs">
+								<span class="text-meta">{t('Alert threshold (%)')}</span>
+								<Input
+									class="h-7 w-16 text-right font-mono tabular-nums"
+									type="number"
+									min="1"
+									max="100"
+									required
+									bind:value={aiSpendThreshold}
+								/>
+							</label>
+						{/if}
+					</div>
+				</div>
+
+				<div class="flex flex-col gap-3 border-t border-border/60 pt-4">
+					<p class="text-overline">{t('Workspace lifecycle & Bulletin')}</p>
+					<label class="flex items-start gap-2.5">
+						<input type="checkbox" class="mt-0.5" bind:checked={maintenance} />
+						<span>
+							<strong class="block font-medium text-foreground">{t('Maintenance notices')}</strong>
+							<span class="text-meta">
+								{t('Notify members when maintenance is scheduled or cancelled, and alert administrators if it fails.')}
+							</span>
+						</span>
+					</label>
+					<label class="flex items-start gap-2.5">
+						<input type="checkbox" class="mt-0.5" bind:checked={deployments} />
+						<span>
+							<strong class="block font-medium text-foreground">{t('Deployments & runtime updates')}</strong>
+							<span class="text-meta">
+								{t('Notify administrators when changes merge to live or the workspace runtime upgrades.')}
+							</span>
+						</span>
+					</label>
+					<label class="flex items-start gap-2.5">
+						<input type="checkbox" class="mt-0.5" bind:checked={bulletinAdmin} />
+						<span>
+							<strong class="block font-medium text-foreground">{t('Bulletin & Norbius escalations')}</strong>
+							<span class="text-meta">
+								{t('Notify administrators about new tickets, merge requests, Norbius questions, and stalled Auto-fix queues.')}
+							</span>
+						</span>
+					</label>
+					<label class="flex items-start gap-2.5">
+						<input type="checkbox" class="mt-0.5" bind:checked={bulletinEmail} />
+						<span>
+							<strong class="block font-medium text-foreground">{t('Bulletin email & SMS notifications')}</strong>
+							<span class="text-meta">
+								{t('Send email or SMS for Bulletin comments, @mentions and status updates by default. Turning this off keeps Bulletin updates in-app only across this workspace.')}
+							</span>
+						</span>
+					</label>
 				</div>
 			</div>
+		</Scroll>
 
-			<div class="flex flex-col gap-3 border-t border-border/60 pt-4">
-				<p class="text-overline">{t('Workspace lifecycle & Bulletin')}</p>
-				<label class="flex items-start gap-2.5">
-					<input type="checkbox" class="mt-0.5" bind:checked={maintenance} />
-					<span>
-						<strong class="block font-medium text-foreground">{t('Maintenance notices')}</strong>
-						<span class="text-meta">
-							{t('Notify members when maintenance is scheduled or cancelled, and alert administrators if it fails.')}
-						</span>
-					</span>
-				</label>
-				<label class="flex items-start gap-2.5">
-					<input type="checkbox" class="mt-0.5" bind:checked={deployments} />
-					<span>
-						<strong class="block font-medium text-foreground">{t('Deployments & runtime updates')}</strong>
-						<span class="text-meta">
-							{t('Notify administrators when changes merge to live or the workspace runtime upgrades.')}
-						</span>
-					</span>
-				</label>
-				<label class="flex items-start gap-2.5">
-					<input type="checkbox" class="mt-0.5" bind:checked={bulletinAdmin} />
-					<span>
-						<strong class="block font-medium text-foreground">{t('Bulletin & Norbius escalations')}</strong>
-						<span class="text-meta">
-							{t('Notify administrators about new tickets, merge requests, Norbius questions, and stalled Auto-fix queues.')}
-						</span>
-					</span>
-				</label>
-				<label class="flex items-start gap-2.5">
-					<input type="checkbox" class="mt-0.5" bind:checked={bulletinEmail} />
-					<span>
-						<strong class="block font-medium text-foreground">{t('Bulletin email & SMS notifications')}</strong>
-						<span class="text-meta">
-							{t('Send email or SMS for Bulletin comments, @mentions and status updates by default. Turning this off keeps Bulletin updates in-app only across this workspace.')}
-						</span>
-					</span>
-				</label>
-			</div>
-
-			<div class="flex items-center justify-between gap-3 border-t border-border/60 pt-3">
-				<span role="alert" class="text-destructive">
-					{saving.kind === 'failed' ? saving.message : ''}
-				</span>
-				<Button type="submit" class="h-8 px-3 text-xs" disabled={saving.kind === 'saving'}>
-					{#if saving.kind === 'saving'}<Spinner class="size-3.5" />{/if}
-					{t(saving.kind === 'saving' ? 'Saving…' : 'Save alert settings')}
-				</Button>
-			</div>
-		</form>
-	</Scroll>
+		<Cluster gap="sm" justify="between" class="shrink-0 border-t border-border/60 pt-3">
+			<span role="alert" class="text-xs text-destructive">
+				{saving.kind === 'failed' ? saving.message : ''}
+			</span>
+			<Button type="submit" disabled={saving.kind === 'saving'}>
+				{#if saving.kind === 'saving'}<Spinner class="size-3.5" />{/if}
+				{t(saving.kind === 'saving' ? 'Saving…' : 'Save alert settings')}
+			</Button>
+		</Cluster>
+	</form>
 {:else if alerts.error !== undefined}
 	<p role="alert" class="text-xs text-destructive">{alerts.error.message}</p>
 {:else}

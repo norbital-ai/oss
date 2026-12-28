@@ -5,7 +5,7 @@
 <script lang="ts">
 	import { Button, Icon, Image } from '@norbital-ai/ui';
 	import { based } from './nav.ts';
-	import { Center, Cluster, Frame, Inline, Scroll, Stack } from '@norbital-ai/ui/layout';
+	import { Center, Frame, Inline, Scroll, Stack } from '@norbital-ai/ui/layout';
 	import type { first_app, NavItem, NavModel } from './model.ts';
 
 	let {
@@ -38,58 +38,57 @@
 			e.preventDefault();
 			on_navigate(app.href);
 		}}
-		class="group w-68 max-w-[calc(100vw-3rem)] shrink-0 overflow-hidden rounded-lg border bg-card outline-none transition-colors duration-150 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+		class="group flex w-full flex-col overflow-hidden rounded-xl border border-border/80 bg-card outline-none transition-[background-color,transform] duration-150 hover:bg-accent/50 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-ring"
 	>
-		<Stack gap="none">
-			<Frame ratio="banner" class="relative bg-linear-to-br from-muted via-background to-brand/10">
-				{#if app.thumbnail}
-					<Image
-						src={app.thumbnail}
-						alt=""
-						class="absolute inset-0 size-full"
-						image_class="size-full object-cover"
-						loading="lazy"
-					/>
-				{:else}
-					<Inline size="fill" justify="center" align="center" aria-hidden="true"
-						><Icon name={app.icon ?? 'lucide:layout-grid'} class="size-10 text-brand/45" /></Inline
-					>
-				{/if}
-			</Frame>
-			<Inline align="start" gap="sm" class="p-3">
-				<Inline
-					justify="center"
-					align="center"
-					class="size-8 rounded-md border border-input bg-background text-foreground shadow-xs"
+		<Frame ratio="banner" class="relative w-full bg-linear-to-br from-muted via-background to-brand/10">
+			{#if app.thumbnail}
+				<Image
+					src={app.thumbnail}
+					alt=""
+					class="absolute inset-0 size-full"
+					image_class="size-full object-cover"
+					loading="lazy"
+				/>
+			{:else}
+				<Inline size="fill" justify="center" align="center" aria-hidden="true"
+					><Icon name={app.icon ?? 'lucide:layout-grid'} class="size-10 text-brand/45" /></Inline
 				>
-					<Icon name={app.icon ?? 'lucide:file-text'} class="size-4" />
-				</Inline>
-				<Stack gap="xs" size="fill" class="min-w-0">
-					<p class="truncate text-xs font-semibold text-foreground">{app.label}</p>
-					<p class="line-clamp-2 min-h-8 text-micro leading-4 text-muted-foreground">
-						{app.description ?? ''}
-					</p>
-				</Stack>
+			{/if}
+		</Frame>
+		<Inline align="start" gap="sm" class="p-3">
+			<Inline
+				justify="center"
+				align="center"
+				class="size-8 shrink-0 rounded-md border border-input bg-background text-foreground shadow-xs"
+			>
+				<Icon name={app.icon ?? 'lucide:file-text'} class="size-4" />
 			</Inline>
-		</Stack>
+			<Stack gap="xs" size="fill" class="min-w-0">
+				<p class="truncate text-xs font-semibold text-foreground">{app.label}</p>
+				<p class="line-clamp-2 min-h-8 text-micro leading-4 text-muted-foreground">
+					{app.description ?? ''}
+				</p>
+			</Stack>
+		</Inline>
 	</a>
 {/snippet}
 
 <Scroll name={t('Workspace overview')} size="fill" inset>
 	<Center measure="wide">
-		<Stack gap="xl" class="py-2 sm:py-4 lg:py-6">
-			<Stack as="header" gap="xs">
-				<Cluster justify="between" align="center" gap="sm">
-					<h1 class="text-base font-semibold text-foreground">{model.workspace.name}</h1>
-					{#if on_tour !== null}
-						<Button variant="outline" onclick={on_tour}
-							><Icon name="lucide:compass" class="size-4" />{t('Show me around')}</Button
-						>
-					{/if}
-				</Cluster>
-				{#if apps.length > 0}<p class="text-meta">{t('Pick an application')}</p>{/if}
-			</Stack>
-			<Stack as="section" gap="sm">
+		<Stack gap="lg" class="py-3 sm:py-4 lg:py-6">
+			<header class="flex flex-wrap items-center justify-between gap-2">
+				<div class="min-w-0">
+					<!-- Mobile top bar already shows workspace.name; avoid repeating it directly underneath. -->
+					<h1 class="hidden text-base font-semibold text-foreground md:block">{model.workspace.name}</h1>
+					{#if apps.length > 0}<p class="text-meta">{t('Pick an application')}</p>{/if}
+				</div>
+				{#if on_tour !== null}
+					<Button variant="outline" class="h-8 shrink-0 text-xs" onclick={on_tour}
+						><Icon name="lucide:compass" class="size-3.5" />{t('Show me around')}</Button
+					>
+				{/if}
+			</header>
+			<Stack as="section" gap="md">
 				<h2 class="text-overline">{t('Applications')}</h2>
 				{#if apps.length === 0}
 					<Stack
@@ -116,16 +115,9 @@
 					</Stack>
 				{:else}
 					{#if standalone.length > 0}
-						<Scroll
-							axis="x"
-							snap
-							name="overview-apps"
-							layout="inline"
-							gap="sm"
-							class="-mx-1 scroll-px-1 px-1 pb-2"
-						>
+						<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
 							{#each standalone as app (app.key)}{@render card(app)}{/each}
-						</Scroll>
+						</div>
 					{/if}
 					{#each grouped as group (group.key)}
 						<Stack as="section" gap="sm" class="border-l-2 border-brand/40 pl-3">
@@ -133,7 +125,7 @@
 								<Inline
 									justify="center"
 									align="center"
-									class="size-8 rounded-md border border-input bg-background text-foreground shadow-xs"
+									class="size-8 shrink-0 rounded-md border border-input bg-background text-foreground shadow-xs"
 								>
 									<Icon name={group.icon ?? 'lucide:layout-grid'} class="size-4" />
 								</Inline>
@@ -144,16 +136,9 @@
 										</p>{/if}
 								</Stack>
 							</Inline>
-							<Scroll
-								axis="x"
-								snap
-								name={`overview-group-${group.key}`}
-								layout="inline"
-								gap="sm"
-								class="-mx-1 scroll-px-1 px-1 pb-2"
-							>
+							<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
 								{#each group.children ?? [] as child (child.key)}{@render card(child)}{/each}
-							</Scroll>
+							</div>
 						</Stack>
 					{/each}
 				{/if}

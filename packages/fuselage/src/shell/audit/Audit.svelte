@@ -19,7 +19,6 @@
 		nodeParts,
 		StructuredData,
 		Table,
-		ToolbarSearch,
 		ViewPopover,
 		viewState,
 		type Catalog,
@@ -28,7 +27,6 @@
 		type Offer,
 		type UiContext
 	} from '@norbital-ai/ui';
-	import { Cluster } from '@norbital-ai/ui/layout';
 	import { fork, observe_once } from '@norbital-ai/ui/effect';
 	import { Effect, Result, Schema } from 'effect';
 	import { create_clipboard, Debounced } from '@norbital-ai/ui/behaviors';
@@ -525,78 +523,107 @@
 	</div>
 {/snippet}
 
-<div class="flex h-full min-h-0 flex-1 flex-col gap-3">
+{#snippet auditHeader()}
+	<div class="flex flex-col" data-audit-toolbar>
+		<div class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-card px-2 py-1.5">
+			<ViewPopover
+				{ctx}
+				{view}
+				catalog={auditCatalog}
+				model="$audit"
+				sortable={['at']}
+				capabilities={BACKEND_FILTER_CAPABILITIES}
+			/>
+			<div
+				class="flex h-8 min-w-36 flex-1 items-center gap-1.5 rounded-sm border border-border-control bg-surface-input px-2 focus-within:border-ring/70"
+			>
+				<Icon name="lucide:search" class="size-3.5 shrink-0 text-muted-foreground" />
+				<input
+					type="search"
+					bind:value={text}
+					placeholder={t('Search audit events and payloads')}
+					aria-label={t('Search audit events and payloads')}
+					class="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground [@media(pointer:coarse)]:text-base"
+					data-audit-search
+				/>
+				{#if text !== ''}
+					<button
+						type="button"
+						class="grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+						aria-label={t('Clear')}
+						onclick={() => (text = '')}
+					>
+						<Icon name="lucide:x" class="size-3" />
+					</button>
+				{/if}
+			</div>
+			<div class="flex shrink-0 items-center gap-1.5">
+				<AutoRefresh {t} on_refresh={refresh} />
+				<button
+					type="button"
+					class="grid size-8 shrink-0 place-items-center rounded-sm border border-border bg-card text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-45"
+					aria-label={t('Refresh audit events')}
+					title={t('Refresh audit events')}
+					disabled={page.loading}
+					onclick={refresh}
+					data-audit-refresh
+				>
+					<Icon name="lucide:refresh-cw" class={page.loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
+				</button>
+			</div>
+		</div>
+		{#if auditChips.length > 0}
+			<div class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-muted/20 px-2.5 py-1.5 text-xs">
+				{#each auditChips as chip (chip.index)}
+					<span class="inline-flex max-w-full items-center gap-1 rounded-sm border border-border bg-card px-2 py-0.5 text-xs">
+						<FilterSummary parts={chip.parts} />
+						<button
+							type="button"
+							class="text-muted-foreground transition-colors hover:text-foreground"
+							aria-label={t('Remove filter')}
+							onclick={() => view.setRows(view.rows.filter((_, idx) => idx !== chip.index))}
+						>
+							×
+						</button>
+					</span>
+				{/each}
+				<button
+					type="button"
+					class="text-xs text-muted-foreground transition-colors hover:text-foreground"
+					onclick={() => view.clear()}
+				>
+					{t('Clear')}
+				</button>
+			</div>
+		{/if}
+	</div>
+{/snippet}
+
+<div class="flex h-full min-h-0 flex-1 flex-col gap-2">
 	{#if (admin ? error : t('Administrator access required.')) !== null}<p
 			role="alert"
-			class="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+			class="shrink-0 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
 		>
 			{admin ? error : t('Administrator access required.')}
 		</p>{/if}
 	{#if admin}
-		<div class="flex flex-col gap-2" data-audit-toolbar>
-			<Cluster justify="between" align="center" gap="sm">
-				<Cluster align="center" gap="sm" class="min-w-0 flex-1">
-					<ToolbarSearch bind:value={text} label={t('Search audit events and payloads')} />
-					<ViewPopover
-						{ctx}
-						{view}
-						catalog={auditCatalog}
-						model="$audit"
-						sortable={['at']}
-						capabilities={BACKEND_FILTER_CAPABILITIES}
-					/>
-				</Cluster>
-				<Cluster align="center" gap="xs" class="shrink-0">
-					<AutoRefresh {t} on_refresh={refresh} />
-					<Button
-						size="icon"
-						variant="ghost"
-						aria-label={t('Refresh audit events')}
-						hint={t('Refresh audit events')}
-						disabled={page.loading}
-						onclick={refresh}
-						data-audit-refresh
-					>
-						<Icon name="lucide:refresh-cw" class="size-4" />
-					</Button>
-				</Cluster>
-			</Cluster>
-			{#if auditChips.length > 0}
-				<div class="flex flex-wrap items-center gap-1.5">
-					{#each auditChips as chip (chip.index)}
-						<span class="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-muted/40 py-0.5 pr-1 pl-2.5 text-xs">
-							<FilterSummary parts={chip.parts} />
-							<button
-								type="button"
-								class="grid size-4 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-								aria-label={t('Remove filter')}
-								onclick={() => view.setRows(view.rows.filter((_, idx) => idx !== chip.index))}
-							>
-								<Icon name="lucide:x" class="size-3" />
-							</button>
-						</span>
-					{/each}
-					<Button variant="ghost" class="h-6 px-2 text-xs text-muted-foreground" onclick={() => view.clear()}>
-						{t('Clear')}
-					</Button>
-				</div>
-			{/if}
-		</div>
-		<div class="flex min-h-64 min-w-0 flex-1 flex-col" aria-busy={page.loading} data-audit-table>
+		<div class="flex min-h-0 min-w-0 flex-1 flex-col" aria-busy={page.loading} data-audit-table>
 			<Table
 				{ctx}
 				of={rows}
 				key="audit-events"
+				chrome="integrated"
 				toolbar={false}
+				header={auditHeader}
 				controlled
 				{empty}
 				footer={pager}
 				columns={[
-					{ field: 'event', label: t('Event'), cell: event, width: 260 },
-					{ field: 'at', label: t('When'), cell: at, width: 190 },
-					{ field: 'what', label: t('What'), cell: what, width: 200 },
+					{ field: 'event', label: t('Event'), cell: event },
+					{ field: 'at', label: t('When'), cell: at, width: 205 },
+					{ field: 'what', label: t('What'), cell: what, width: 210 },
 					{ field: 'actor', label: t('Who'), cell: actor, width: 220 },
-					{ field: 'status', label: t('Outcome'), cell: state, width: 140 }
+					{ field: 'status', label: t('Outcome'), cell: state, width: 130 }
 				]}
 				on_open={choose}
 			/>

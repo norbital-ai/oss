@@ -748,6 +748,7 @@
 			{ctx}
 			of={envoyRows}
 			key="envoys"
+			chrome="integrated"
 			on_open={(row) => goEnvoy(row.id)}
 			toolbar={{
 				title: t('Envoys'),

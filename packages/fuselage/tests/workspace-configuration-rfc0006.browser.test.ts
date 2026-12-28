@@ -1009,3 +1009,118 @@ it('EnvoyFields: defaults triage=true when has_system1, sets triage_scope=all wh
 		target.remove();
 	}
 });
+
+it('Queue Runs tab: renders roots inside integrated Table and expands child execution steps into NestedTable', async () => {
+	Object.defineProperty(window, 'fuselage_live_mode', { value: 'snapshot', configurable: true });
+	const runtime = ManagedRuntime.make(Layer.empty),
+		dispose = mount_edge(runtime);
+	const scope = Effect.runSync(Scope.make());
+	const fuselage = await makeFuselage(runtime, scope, {
+		fetch: async () =>
+			Response.json({
+				answers: [
+					{
+						rows: [
+							{
+								id: 'run-parent',
+								automation: 'daily_sync',
+								cause: 'cron',
+								status: 'succeeded',
+								due_at: '2026-12-28T06:00:00.000Z',
+								alive_at: '2026-12-28T06:00:10.000Z',
+								finished_at: '2026-12-28T06:00:10.000Z',
+								attempt_count: 1,
+								trigger: { kind: 'system', cause: 'cron', zone: 'UTC', at: '2026-12-28T06:00:00.000Z' },
+								error: null,
+								progress: null,
+								detail: 'summary'
+							},
+							{
+								id: 'run-child',
+								automation: 'fuselage.mail',
+								cause: 'schedule',
+								status: 'failed',
+								due_at: '2026-12-28T06:00:04.000Z',
+								alive_at: '2026-12-28T06:00:05.000Z',
+								finished_at: '2026-12-28T06:00:05.000Z',
+								attempt_count: 1,
+								trigger: {
+									kind: 'system',
+									cause: 'schedule',
+									key: null,
+									at: '2026-12-28T06:00:04.000Z',
+									by: { run: 'run-parent', automation: 'daily_sync' }
+								},
+								error: { code: 'upstream' },
+								progress: null,
+								detail: 'summary'
+							}
+						],
+						next: null
+					}
+				]
+			})
+	});
+	const viewClient = view_client(fuselage, { models: {}, queries: {} }, fuselage.catalog);
+	const ctx = {
+		ui: {
+			fuselage: viewClient,
+			kinds: { catalog: fuselage.catalog, locale: 'en', zone: 'UTC' }
+		}
+	};
+	const api = {
+		...nativeApi,
+		queue_automations: () => Effect.succeed({ disabled_count: 0, automations: [] }),
+		run: (id: string) =>
+			Effect.succeed({
+				id,
+				automation: id === 'run-child' ? 'fuselage.mail' : 'daily_sync',
+				cause: 'schedule',
+				status: 'failed',
+				due_at: '2026-12-28T06:00:04.000Z',
+				alive_at: '2026-12-28T06:00:05.000Z',
+				finished_at: '2026-12-28T06:00:05.000Z',
+				attempt_count: 1,
+				trigger: { kind: 'system', cause: 'schedule', key: null, by: { run: 'run-parent', automation: 'daily_sync' } },
+				error: { code: 'upstream' },
+				progress: null,
+				detail: 'full' as const,
+				input: {},
+				result: null,
+				attempts: []
+			})
+	};
+	const target = document.createElement('div');
+	target.style.height = '680px';
+	target.style.display = 'flex';
+	target.style.flexDirection = 'column';
+	document.body.replaceChildren(target);
+	const view = mount(RunsFixture, {
+		target,
+		props: {
+			ctx,
+			api,
+			fuselage,
+			t: (x: string) => x,
+			admin: true,
+			tab: 'runs'
+		}
+	});
+	await page.viewport(1200, 900);
+	try {
+		await expect.element(page.getByText('Daily sync', { exact: true })).toBeVisible();
+		expect(target.querySelector('[data-nested-table]')).toBeNull();
+		const expandBtn = target.querySelector<HTMLButtonElement>('tbody button[aria-expanded="false"]');
+		expect(expandBtn).not.toBeNull();
+		expandBtn?.click();
+		await expect.poll(() => target.querySelector('[data-nested-table]')).not.toBeNull();
+		await expect.element(page.getByText('mail', { exact: true })).toBeVisible();
+		await expect.element(page.getByText('upstream', { exact: true })).toBeVisible();
+	} finally {
+		await unmount(view);
+		await runtime.runPromise(Scope.close(scope, Exit.void));
+		await dispose();
+		target.remove();
+		Reflect.deleteProperty(window, 'fuselage_live_mode');
+	}
+});

@@ -243,6 +243,8 @@ comments, @mentions, #ticket references, and subscription controls. Norbius thre
 	sheet={cards.sheet}
 	memory="workspace-member-ticket-sheet"
 	title={opened ? `#${opened.ticket.number} ${opened.ticket.title}` : t('Ticket details')}
+	number={opened?.ticket.number}
+	subject={opened?.ticket.title}
 	marks={opened === null ? [] : [KIND[opened.ticket.kind], TICKET_STATUS[opened.ticket.status]]}
 	onClose={() => onNavigate(`/workspace/bulletin/tickets/${tab}`)}
 	{t}
@@ -252,7 +254,7 @@ comments, @mentions, #ticket references, and subscription controls. Norbius thre
 			{@const { ticket, subscribed } = opened}
 			<Button
 				variant={subscribed ? 'secondary' : 'ghost'}
-				class="h-7 px-2 text-xs"
+				class="h-8 px-2 text-xs"
 				disabled={write.busy}
 				aria-pressed={subscribed}
 				aria-label={t(subscribed ? 'Unsubscribe from updates' : 'Subscribe to updates')}
@@ -302,35 +304,31 @@ comments, @mentions, #ticket references, and subscription controls. Norbius thre
 		{#if opened !== null}
 			{@const { ticket, reports, messages, links } = opened}
 			<Stack gap="md">
-				<Stack gap="xs">
-					<h2 class="text-heading break-words text-foreground">
-						<span class="mr-1.5 font-mono text-sm font-medium text-muted-foreground tabular-nums"
-							>#{ticket.number}</span
-						>
-						<span>{ticket.title}</span>
-					</h2>
-					{#if reports.length > 0}
-						<Stack gap="xs">
-							{#each reports as report (report.id)}
-								<div class="rounded-md border border-border bg-muted/20 p-3 text-sm">
-									<div class="mb-1 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-										<span class="font-medium text-foreground">{report.by ?? t('Member')}</span>
-										<span class="tabular-nums">{age(report.created_at, t)}</span>
+				{#if reports.length > 0 || links.length > 0 || ticket.status === 'working'}
+					<Stack gap="xs">
+						{#if reports.length > 0}
+							<Stack gap="xs">
+								{#each reports as report (report.id)}
+									<div class="rounded-md border border-border bg-muted/20 p-3 text-sm">
+										<div class="mb-1 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+											<span class="font-medium text-foreground">{report.by ?? t('Member')}</span>
+											<span class="tabular-nums">{age(report.created_at, t)}</span>
+										</div>
+										<p class="break-words whitespace-pre-wrap text-foreground">{report.text}</p>
 									</div>
-									<p class="break-words whitespace-pre-wrap text-foreground">{report.text}</p>
-								</div>
-							{/each}
-						</Stack>
-					{/if}
-					{#if links.length > 0}
-						<LinkedTickets {links} {onNavigate} {t} />
-					{/if}
-					{#if ticket.status === 'working'}
-						<p class="rounded-md border border-info/40 bg-info/5 px-3 py-2 text-xs text-foreground">
-							{t('This ticket is being worked on. You will be notified when there is an update.')}
-						</p>
-					{/if}
-				</Stack>
+								{/each}
+							</Stack>
+						{/if}
+						{#if links.length > 0}
+							<LinkedTickets {links} {onNavigate} {t} />
+						{/if}
+						{#if ticket.status === 'working'}
+							<p class="rounded-md border border-info/40 bg-info/5 px-3 py-2 text-xs text-foreground">
+								{t('This ticket is being worked on. You will be notified when there is an update.')}
+							</p>
+						{/if}
+					</Stack>
+				{/if}
 				<Stack gap="xs">
 					<h3 class="text-xs font-medium text-muted-foreground">{t('Comments')}</h3>
 					{#if messages.length === 0}

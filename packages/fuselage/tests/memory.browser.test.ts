@@ -75,7 +75,7 @@ for (const width of [1200, 390])
 			await page.screenshot({ path: `../../../.vitest/memory-${width}.png` });
 			await page.getByRole('searchbox', { name: 'Find a note' }).fill('invoice');
 			await expect.poll(() => page.getByText('Backorder').elements().length).toBe(0);
-			await page.getByRole('button', { name: /Net 30/ }).click();
+			await page.getByText('Net 30', { exact: true }).click();
 			await page.getByLabelText('What Norbius should know').fill('Paid within 30 days of delivery.');
 			await page.screenshot({ path: `../../../.vitest/memory-edit-${width}.png` });
 			await page.getByRole('button', { name: 'Save' }).click();
@@ -86,7 +86,7 @@ for (const width of [1200, 390])
 			await page.getByLabelText('What it is about').fill('Starter kit');
 			await page.getByLabelText('What Norbius should know').fill('Sold as one item.');
 			await page.getByRole('button', { name: 'Save' }).click();
-			await page.getByRole('button', { name: /Starter kit/ }).click();
+			await page.getByText('Starter kit', { exact: true }).click();
 			await page.getByRole('button', { name: 'Remove' }).click();
 			await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
 			await expect.poll(() => page.getByText('Sold as one item.').elements().length).toBe(0);
@@ -113,9 +113,9 @@ it('a retired note says what replaced it, and is restored into use', async () =>
 		// a list an administrator opens for a member adds no note
 		expect(page.getByRole('button', { name: 'Add a note' }).elements()).toHaveLength(0);
 		await expect.element(page.getByText('Superseded', { exact: true })).toBeVisible();
-		await page.getByRole('button', { name: /Acme payment terms/ }).click();
+		await page.getByText('Acme payment terms', { exact: true }).click();
 		await expect.element(page.getByText('Superseded by “Acme terms”: Norbius no longer uses it.')).toBeVisible();
-		await expect.element(page.getByText('payment terms', { exact: true })).toBeVisible();
+		await expect.element(page.getByRole('dialog').last().getByText('payment terms', { exact: true })).toBeVisible();
 		await page.getByRole('button', { name: 'Restore' }).click();
 		await expect.poll(() => page.getByText('Superseded', { exact: true }).elements().length).toBe(0);
 		expect(view.restored).toEqual(['d']);
@@ -192,3 +192,29 @@ for (const width of [1200, 390])
 			await page.viewport(1200, 900);
 		}
 	});
+
+it('hides the owner combobox when only workspace memory exists', async () => {
+	const upkeep: { current: MemoryUpkeep; turned: boolean[] } = {
+		current: { on: true, last: null },
+		turned: []
+	};
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const target = document.createElement('div');
+	document.body.append(target);
+	const app = mount(MemoryCenter, {
+		target,
+		props: {
+			owners: [{ id: null, name: null, notes: 0, current: 0 }],
+			notes: { '': [] },
+			upkeep
+		}
+	});
+	try {
+		await expect.element(page.getByText('Nothing is remembered yet')).toBeVisible();
+		expect(page.getByRole('combobox', { name: 'Whose notes' }).elements()).toHaveLength(0);
+	} finally {
+		await unmount(app);
+		target.remove();
+		await dispose();
+	}
+});

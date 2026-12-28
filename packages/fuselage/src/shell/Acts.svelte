@@ -34,16 +34,16 @@
 	<!-- one line in a table row: the first action as a button, the others behind "…" -->
 {:else if first !== undefined}
 	<span class="flex flex-nowrap items-center gap-1 whitespace-nowrap">
-		<Button variant={first.variant ?? 'ghost'} onclick={run(first)}>{first.label}</Button>
+		<Button variant={first.variant ?? 'ghost'} class="h-6 px-2 font-sans text-xs" onclick={run(first)}>{first.label}</Button>
 		{#if rest.length > 0}
 			<Popover.Root bind:open>
 				<Popover.Trigger
-					class="inline-flex size-8 max-sm:size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+					class="inline-flex size-6 max-sm:size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
 					aria-label={more}
 					title={more}
 					onclick={(e: MouseEvent) => e.stopPropagation()}
 				>
-					<Icon name="lucide:ellipsis" class="size-4" />
+					<Icon name="lucide:ellipsis" class="size-3.5" />
 				</Popover.Trigger>
 				<Popover.Content align="end" class="grid w-auto min-w-40 gap-0.5 p-1">
 					{#each rest as a (a.label)}

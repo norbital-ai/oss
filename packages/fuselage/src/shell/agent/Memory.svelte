@@ -1,9 +1,10 @@
 <!--
-	Norbius's notes of one owner: the list it reads in every chat, each opened to change, restore or remove it. The account
-	menu's sheet shows a member's own; the command center's Memory tab an administrator's choice of the workspace's or any
-	member's. A note the upkeep pass retired stays at the foot of the list, marked, until someone restores or removes it.
+	Norbius's notes of one owner: rendered inside a standard LogViewer-style integrated `<Table>` with
+	inline search, Active/Retired status filter, and a `<Sheet>` editor for adding, editing, restoring,
+	or removing notes.
 -->
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { Effect } from 'effect';
 	import {
 		Badge,
@@ -12,34 +13,50 @@
 		EmptyState,
 		Icon,
 		Input,
+		Popover,
+		Sheet,
 		Spinner,
-		Textarea
+		Table,
+		TableSkeleton,
+		Textarea,
+		type UiContext
 	} from '@norbital-ai/ui';
 	import { fork, observe_once } from '@norbital-ai/ui/effect';
 	import { watch } from '@norbital-ai/ui/behaviors';
-	import { Inline, Scroll, Stack } from '@norbital-ai/ui/layout';
+	import { Inline, Stack } from '@norbital-ai/ui/layout';
 	import type { MemoryNote, MemoryScope } from '../../protocol/shell-schemas.ts';
 	import type { ShellApi } from '../api-types.ts';
 	import { problem_of, type Act } from './acts.svelte.ts';
 
 	let {
+		ctx,
 		api,
 		load,
 		create,
 		about,
+		controls = undefined,
+		trailing = undefined,
+		strip = undefined,
 		on_change = () => {},
 		selected = null,
 		on_select,
 		locale,
 		t
 	}: {
+		ctx?: UiContext | undefined;
 		api: { readonly agent: Pick<ShellApi['agent'], 'save_memory' | 'forget_memory' | 'restore_memory'> };
 		/** The notes the list shows. */
 		load: () => ReturnType<ShellApi['agent']['memory']>;
 		/** The kind of note Add makes; null: none is added here. */
 		create: MemoryScope | null;
-		/** What these notes are, above the list: a catalogue key. */
+		/** What these notes are: a catalogue key shown behind the toolbar info icon and in empty hints. */
 		about: string;
+		/** Optional leading controls in the integrated toolbar (e.g. owner switcher). */
+		controls?: Snippet | undefined;
+		/** Optional trailing controls in the integrated toolbar (e.g. Tidy memory switch). */
+		trailing?: Snippet | undefined;
+		/** Optional slim sub-header strip inside the card directly under the toolbar. */
+		strip?: Snippet | undefined;
 		/** After a change lands, for a view that counts the notes. */
 		on_change?: () => void;
 		/** Note id deep-linked from `/personal/settings/memory/<id>`. */
@@ -48,6 +65,8 @@
 		locale: string;
 		t: (key: string) => string;
 	} = $props();
+
+	const tableCtx = $derived<UiContext>(ctx ?? { ui: { kinds: { locale } } });
 
 	const RETIRED: { readonly [status in Exclude<MemoryNote['status'], 'current'>]: string } = {
 		superseded: 'Superseded',
@@ -59,20 +78,42 @@
 	let view = $state<{ readonly kind: 'list' } | { readonly kind: 'open' | 'saving'; readonly target: Target }>({
 		kind: 'list'
 	});
+	type StatusFilter = 'all' | 'current' | 'retired';
+	let statusFilter = $state<StatusFilter>('all');
 	let title = $state('');
 	let text = $state('');
 	let find = $state('');
 	let error = $state<string | null>(null);
 
 	const notes = $derived(read.current?.notes ?? []);
+	const retiredCount = $derived(notes.filter((n) => n.status !== 'current').length);
+	const activeCount = $derived(notes.length - retiredCount);
 	const found = $derived.by(() => {
-		const words = find.trim().toLowerCase().split(/\s+/);
+		const words = find.trim().toLowerCase().split(/\s+/).filter(Boolean);
 		return notes.filter((note) => {
-			const all = `${note.title} ${note.text} ${note.concepts.join(' ')}`.toLowerCase();
+			if (statusFilter === 'current' && note.status !== 'current') return false;
+			if (statusFilter === 'retired' && note.status === 'current') return false;
+			if (words.length === 0) return true;
+			const all = `${note.title} ${note.text} ${note.concepts.join(' ')} ${note.saved_by ?? ''}`.toLowerCase();
 			return words.every((word) => all.includes(word));
 		});
 	});
 	const day = $derived(new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }));
+
+	const tableRows = $derived(
+		found.map((note) => ({
+			id: note.id,
+			title: note.title,
+			text: note.text,
+			concepts: note.concepts,
+			status: note.status,
+			status_label: note.status === 'current' ? t('Active') : t(RETIRED[note.status]),
+			updated: `${day.format(new Date(note.at))}${note.saved_by === null ? '' : ` · ${note.saved_by}`}`,
+			note
+		}))
+	);
+	type MemoryRow = (typeof tableRows)[number];
+
 	const open = (target: Target, syncUrl = true) => {
 		view = { kind: 'open', target };
 		title = target.kind === 'note' ? target.note.title : '';
@@ -116,77 +157,189 @@
 	});
 </script>
 
-<div class="flex h-full min-h-0 flex-1 flex-col gap-3" data-memory>
-	{#if view.kind === 'list'}
-		<p class="text-meta">{t(about)}</p>
-		{#if read.error}
-			<EmptyState
-				tone="danger"
-				icon="inbox"
-				title={t('The memory could not be read.')}
-				hint={read.error.message}
-			/>
-		{:else if read.current === undefined}
-			<p role="status" aria-label={t('Loading…')}><Spinner class="size-4" /></p>
-		{:else}
-			<Inline gap="sm">
-				<Input
-					class="min-w-0 flex-1"
+{#snippet noteCell({ row }: { row: MemoryRow; value: unknown })}
+	<span
+		class="flex w-full min-w-0 items-baseline gap-2 text-left"
+		data-memory-note={row.id}
+		data-memory-status={row.status}
+	>
+		<span
+			class="shrink-0 font-medium {row.status === 'current' ? 'text-foreground' : 'text-muted-foreground'}"
+		>
+			{row.title}
+		</span>
+		<span class="min-w-0 flex-1 truncate text-muted-foreground" title={row.text}>
+			{row.text}
+		</span>
+	</span>
+{/snippet}
+
+{#snippet conceptsCell({ row }: { row: MemoryRow; value: unknown })}
+	{#if row.concepts.length === 0}
+		<span class="text-muted-foreground">—</span>
+	{:else}
+		<div class="flex items-center gap-1 overflow-hidden">
+			{#each row.concepts.slice(0, 3) as concept (concept)}
+				<Badge variant="outline" class="h-5 px-1.5 py-0 text-micro font-normal">{concept}</Badge>
+			{/each}
+			{#if row.concepts.length > 3}
+				<span class="text-micro text-muted-foreground tabular-nums">+{row.concepts.length - 3}</span>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet statusCell({ row }: { row: MemoryRow; value: unknown })}
+	{#if row.status === 'current'}
+		<span class="text-tone-success-text font-medium">{row.status_label}</span>
+	{:else}
+		<Badge variant="outline" class="h-5 px-1.5 py-0 text-micro">{row.status_label}</Badge>
+	{/if}
+{/snippet}
+
+{#snippet updatedCell({ row }: { row: MemoryRow; value: unknown })}
+	<span class="text-muted-foreground tabular-nums">{row.updated}</span>
+{/snippet}
+
+{#snippet memoryHeader()}
+	<div class="flex flex-col">
+		<div class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-card px-2 py-1.5">
+			{#if controls !== undefined}
+				<div class="flex shrink-0 items-center gap-1.5">{@render controls()}</div>
+			{/if}
+			{#if retiredCount > 0}
+				<div
+					class="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-sm bg-surface-track p-0.5 text-xs"
+					role="group"
+					aria-label={t('Filter notes')}
+				>
+					{#each [
+						{ id: 'all', label: t('All'), count: notes.length },
+						{ id: 'current', label: t('Active'), count: activeCount },
+						{ id: 'retired', label: t('Retired'), count: retiredCount }
+					] as const as item (item.id)}
+						<button
+							type="button"
+							aria-pressed={statusFilter === item.id}
+							onclick={() => (statusFilter = item.id)}
+							class="inline-flex h-full items-center rounded-[3px] px-2 font-medium tabular-nums transition-colors {statusFilter ===
+							item.id
+								? 'bg-surface-active text-foreground inset-ring-1 inset-ring-border-active shadow-active'
+								: 'text-content-secondary hover:text-foreground'}"
+						>
+							{item.label} ({item.count})
+						</button>
+					{/each}
+				</div>
+			{/if}
+			<div
+				class="flex h-8 min-w-36 flex-1 items-center gap-1.5 rounded-sm border border-border-control bg-surface-input px-2 focus-within:border-ring/70"
+			>
+				<Icon name="lucide:search" class="size-3.5 shrink-0 text-muted-foreground" />
+				<input
 					type="search"
+					bind:value={find}
 					placeholder={t('Find a note')}
 					aria-label={t('Find a note')}
-					bind:value={find}
+					class="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground [@media(pointer:coarse)]:text-base"
 				/>
-				{#if create !== null}
-					<Button onclick={() => open({ kind: 'new', scope: create })}>
-						<Icon name="lucide:plus" class="size-3.5" />{t('Add a note')}
-					</Button>
+				{#if find !== ''}
+					<button
+						type="button"
+						class="grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+						aria-label={t('Clear')}
+						onclick={() => (find = '')}
+					>
+						<Icon name="lucide:x" class="size-3" />
+					</button>
 				{/if}
-			</Inline>
-			{#if found.length === 0}
+			</div>
+			<Popover.Root>
+				<Popover.Trigger
+					class="grid size-8 shrink-0 place-items-center rounded-sm border border-border bg-card text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+					aria-label={t('About these notes')}
+					title={t(about)}
+				>
+					<Icon name="lucide:info" class="size-3.5" />
+				</Popover.Trigger>
+				<Popover.Content align="end" class="w-[min(22rem,calc(100vw-1rem))] p-3 text-xs leading-relaxed">
+					{t(about)}
+				</Popover.Content>
+			</Popover.Root>
+			{#if trailing !== undefined}
+				<div class="flex shrink-0 items-center gap-1.5">{@render trailing()}</div>
+			{/if}
+			{#if create !== null}
+				<Button class="h-8 px-2.5 text-xs" onclick={() => open({ kind: 'new', scope: create })}>
+					<Icon name="lucide:plus" class="size-3.5" />{t('Add a note')}
+				</Button>
+			{/if}
+		</div>
+		{#if strip !== undefined}
+			{@render strip()}
+		{/if}
+	</div>
+{/snippet}
+
+<div class="flex h-full min-h-0 flex-1 flex-col" data-memory>
+	{#if read.error}
+		<EmptyState
+			variant="inset"
+			tone="danger"
+			icon="inbox"
+			title={t('The memory could not be read.')}
+			hint={read.error.message}
+		/>
+	{:else if read.current === undefined}
+		<div role="status" aria-busy="true" aria-label={t('Loading…')}>
+			<TableSkeleton />
+		</div>
+	{:else}
+		<Table
+			ctx={tableCtx}
+			of={tableRows}
+			key="agent-memory"
+			chrome="integrated"
+			toolbar={false}
+			header={memoryHeader}
+			controlled
+			on_open={(row) => open({ kind: 'note', note: row.note })}
+			columns={[
+				{ field: 'title', label: t('Note'), cell: noteCell },
+				{ field: 'concepts', label: t('Concepts'), cell: conceptsCell, width: 200 },
+				{ field: 'status', label: t('Status'), cell: statusCell, width: 120 },
+				{ field: 'updated', label: t('Updated'), align: 'end', cell: updatedCell, width: 230 }
+			]}
+		>
+			{#snippet empty()}
 				<EmptyState
+					variant="inset"
 					icon="inbox"
 					title={t(notes.length === 0 ? 'Nothing is remembered yet' : 'No note matches')}
-					{...notes.length === 0 && create === 'personal'
-						? { hint: t('Add a note, or tell Norbius “remember that…” in a chat.') }
-						: {}}
+					hint={notes.length === 0
+						? create === 'personal'
+							? t('Add a note, or tell Norbius “remember that…” in a chat.')
+							: t(about)
+						: t('Try clearing the search or switching the filter.')}
 				/>
-			{:else}
-				<Scroll name="memory-notes" size="fill">
-					<ul class="divide-y divide-border">
-						{#each found as note (note.id)}
-							<li>
-								<button
-									type="button"
-									class="flex w-full flex-col gap-0.5 rounded-md px-2 py-2.5 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
-									data-memory-note={note.id}
-									data-memory-status={note.status}
-									onclick={() => open({ kind: 'note', note })}
-								>
-									<span class="flex min-w-0 items-start gap-2">
-										<span
-											class="min-w-0 flex-1 text-sm font-medium wrap-anywhere {note.status === 'current'
-												? ''
-												: 'text-muted-foreground'}">{note.title}</span
-										>
-										{#if note.status !== 'current'}
-											<Badge variant="outline" class="shrink-0">{t(RETIRED[note.status])}</Badge>
-										{/if}
-									</span>
-									<span class="line-clamp-2 text-sm text-muted-foreground wrap-anywhere">
-										{note.text}
-									</span>
-									<span class="text-tiny text-muted-foreground">
-										{day.format(new Date(note.at))}{note.saved_by === null ? '' : ` · ${note.saved_by}`}
-									</span>
-								</button>
-							</li>
-						{/each}
-					</ul>
-				</Scroll>
-			{/if}
-		{/if}
-	{:else}
+			{/snippet}
+		</Table>
+	{/if}
+</div>
+
+<Sheet
+	open={view.kind !== 'list'}
+	on_open_change={(next) => {
+		if (!next && view.kind !== 'saving') closeView();
+	}}
+	title={view.kind !== 'list'
+		? view.target.kind === 'new'
+			? t('Add a note')
+			: view.target.note.title
+		: t('Note')}
+	memory="memory-note-editor"
+>
+	{#if view.kind !== 'list'}
 		{@const target = view.target}
 		{@const note = target.kind === 'note' ? target.note : null}
 		{@const saving = view.kind === 'saving'}
@@ -264,4 +417,4 @@
 			</Inline>
 		</form>
 	{/if}
-</div>
+</Sheet>

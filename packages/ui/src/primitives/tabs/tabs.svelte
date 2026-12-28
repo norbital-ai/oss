@@ -169,7 +169,7 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 	<div
 		class={cn(
 			// one column of the container's width: a strip measured against its own contents would shrink as tabs move to More
-			'grid h-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-2 md:gap-4',
+			'grid h-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-2 md:gap-2.5',
 			vertical &&
 				'@2xl:grid-cols-[minmax(10rem,12.5rem)_minmax(0,1fr)] @2xl:grid-rows-[minmax(0,1fr)] @2xl:gap-5',
 			className

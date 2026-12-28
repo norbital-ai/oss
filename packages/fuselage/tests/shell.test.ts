@@ -1047,7 +1047,7 @@ describe('preview environments drop the meta tools', () => {
 		const admin = member([], {}, true).actor,
 			staff = member([]).actor;
 		// tethered (Studio served): includes metrics & activity alongside logs, audit, queue, people,
-		// Norbius's memory and alerts
+		// and Norbius's memory (workspace alerts are configured under Organization → Notifications)
 		expect(command_center_tabs(surfaces(m, admin, true, true), true, false)).toEqual([
 			'metrics',
 			'activity',
@@ -1055,8 +1055,7 @@ describe('preview environments drop the meta tools', () => {
 			'audit',
 			'queue',
 			'people',
-			'memory',
-			'alerts'
+			'memory'
 		]);
 		// untethered (no Studio host): host-agnostic tabs only; without Norbius for staff, no memory
 		expect(command_center_tabs(surfaces(m, admin, true), true, false)).toEqual([
@@ -1064,8 +1063,7 @@ describe('preview environments drop the meta tools', () => {
 			'audit',
 			'queue',
 			'people',
-			'memory',
-			'alerts'
+			'memory'
 		]);
 		expect(
 			command_center_tabs(surfaces({ agent: { skills: {} } }, admin, true), true, false)

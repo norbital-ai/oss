@@ -310,103 +310,111 @@
 		fork(saveGeneral());
 	}}
 >
-	<Scroll name="general-settings" size="fill" layout="stack" gap="md">
-		<div class="flex max-w-3xl flex-col gap-4">
-			<!-- Identity & Branding (unified single-save) -->
-			<section class="flex flex-col gap-4 rounded-lg border border-border bg-card p-4">
+	<Scroll name="general-settings" size="fill">
+		<div class="flex w-full flex-col gap-5 pb-4 text-xs">
+			<!-- Identity & Branding -->
+			<section class="flex flex-col gap-3">
 				<div class="flex flex-col gap-0.5">
-					<h3 class="text-sm font-medium text-foreground">{t('Identity & branding')}</h3>
+					<p class="text-overline">{t('Identity & branding')}</p>
 					<p class="text-meta">
 						{t('Shown in the sidebar, page titles, and emails. Changes take effect immediately.')}
 					</p>
 				</div>
 
-				{#if hasWorkspaceModel}
-					{#if workspaceRow?.error !== undefined}
-						<p role="alert" class="text-sm text-destructive">{workspaceRow.error.message}</p>
-					{/if}
-					<FieldControl
-						id={displayNameId}
-						label={t('Display name')}
-						help={t('Leave blank to display the workspace handle.')}
-					>
-						<Input
-							id={displayNameId}
-							class="h-8 max-w-md"
-							value={nameDraft}
-							placeholder={workspace.handle ?? workspace.name}
-							disabled={saveState._tag === 'saving' || workspaceRow?.loading === true}
-							oninput={(event) => {
-								nameTouched = true;
-								nameDraft = event.currentTarget.value;
-							}}
-							data-general-display-name
-						/>
-					</FieldControl>
+				{#if hasWorkspaceModel && workspaceRow?.error !== undefined}
+					<p role="alert" class="text-xs text-destructive">{workspaceRow.error.message}</p>
 				{/if}
 
-				{#if workspace.organization === true}
-					<div class="flex flex-col gap-1.5 text-sm">
-						<span class="text-label">{t('Logo')}</span>
-						<p class="text-meta">{t('PNG, SVG, WebP or JPEG up to 256 KiB.')}</p>
-						<div class="flex flex-wrap items-center gap-3 pt-1">
-							{#if logoDraft !== null}
-								<img
-									src={logoDraft}
-									alt={t('Logo')}
-									class="size-10 shrink-0 rounded-md border border-border bg-background object-contain p-1"
-									data-general-logo-preview
-								/>
-							{:else}
-								<div
-									class="grid size-10 shrink-0 place-items-center rounded-md border border-dashed border-border text-muted-foreground"
-								>
-									<Icon name="lucide:image" class="size-4" />
-								</div>
-							{/if}
-							<input
-								id={logoInputId}
-								type="file"
-								accept="image/png,image/svg+xml,image/webp,image/jpeg"
-								aria-label={t('Logo')}
-								disabled={saveState._tag === 'saving'}
-								class="text-xs file:mr-2 file:rounded-md file:border file:border-border file:bg-secondary file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-foreground hover:file:bg-muted"
-								onchange={(event) => pickLogo(event.currentTarget.files?.[0])}
+				<div class="grid gap-4 md:grid-cols-2 md:items-start">
+					{#if hasWorkspaceModel}
+						<FieldControl
+							id={displayNameId}
+							label={t('Display name')}
+							help={t('Leave blank to display the workspace handle.')}
+						>
+							<Input
+								id={displayNameId}
+								class="h-8 w-full max-w-md"
+								value={nameDraft}
+								placeholder={workspace.handle ?? workspace.name}
+								disabled={saveState._tag === 'saving' || workspaceRow?.loading === true}
+								oninput={(event) => {
+									nameTouched = true;
+									nameDraft = event.currentTarget.value;
+								}}
+								data-general-display-name
 							/>
-							{#if logoDraft !== null}
-								<Button
-									type="button"
-									variant="ghost"
+						</FieldControl>
+					{/if}
+
+					{#if workspace.organization === true}
+						<div class="flex flex-col gap-1.5">
+							<div class="flex flex-wrap items-baseline justify-between gap-2">
+								<span class="text-label">{t('Logo')}</span>
+								<span class="text-micro text-muted-foreground">
+									{t('PNG, SVG, WebP or JPEG up to 256 KiB.')}
+								</span>
+							</div>
+							<div class="flex flex-wrap items-center gap-2.5">
+								{#if logoDraft !== null}
+									<img
+										src={logoDraft}
+										alt={t('Logo')}
+										class="size-8 shrink-0 rounded-control border border-border bg-background object-contain p-0.5"
+										data-general-logo-preview
+									/>
+								{:else}
+									<div
+										class="grid size-8 shrink-0 place-items-center rounded-control border border-dashed border-border text-muted-foreground"
+									>
+										<Icon name="lucide:image" class="size-4" />
+									</div>
+								{/if}
+								<input
+									id={logoInputId}
+									type="file"
+									accept="image/png,image/svg+xml,image/webp,image/jpeg"
+									aria-label={t('Logo')}
 									disabled={saveState._tag === 'saving'}
-									onclick={() => {
-										logoTouched = true;
-										logoDraft = null;
-									}}
-								>
-									{t('Remove logo')}
-								</Button>
-							{/if}
+									class="min-w-0 flex-1 text-xs file:mr-2 file:rounded-control file:border file:border-border file:bg-secondary file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-foreground hover:file:bg-muted"
+									onchange={(event) => pickLogo(event.currentTarget.files?.[0])}
+								/>
+								{#if logoDraft !== null}
+									<Button
+										type="button"
+										variant="ghost"
+										class="h-8 px-2 text-xs"
+										disabled={saveState._tag === 'saving'}
+										onclick={() => {
+											logoTouched = true;
+											logoDraft = null;
+										}}
+									>
+										{t('Remove logo')}
+									</Button>
+								{/if}
+							</div>
 						</div>
-					</div>
-				{/if}
+					{/if}
+				</div>
 
 				{#if saveState._tag === 'error'}
-					<p role="alert" class="text-sm text-destructive">{saveState.message}</p>
+					<p role="alert" class="text-xs text-destructive">{saveState.message}</p>
 				{/if}
 			</section>
 
 			<!-- Workspace address (handle) -->
 			<section
-				class="flex flex-col gap-3 rounded-lg border border-border bg-card p-4"
+				class="flex flex-col gap-2 border-t border-border/60 pt-4"
 				data-workspace-address
 			>
-				<div class="flex flex-wrap items-start justify-between gap-3">
+				<p class="text-overline">{t('Workspace address')}</p>
+				<div class="flex flex-wrap items-center justify-between gap-3">
 					<div class="min-w-0 flex-1">
-						<h3 class="text-sm font-medium text-foreground">{t('Workspace address')}</h3>
-						<p class="mt-1 font-mono text-xs text-foreground [overflow-wrap:break-word]">
+						<p class="font-mono text-xs font-medium text-foreground [overflow-wrap:break-word]">
 							{currentAddress}
 						</p>
-						<p class="mt-1 text-meta">
+						<p class="mt-0.5 text-meta">
 							{t('The handle used in workspace URLs, webhook endpoints, and member sign-in.')}
 						</p>
 					</div>
@@ -426,11 +434,11 @@
 
 			<!-- Fixed in workspace source -->
 			<section
-				class="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-4"
+				class="flex flex-col gap-2.5 border-t border-border/60 pt-4"
 				data-fixed-in-source
 			>
 				<div class="flex flex-wrap items-center justify-between gap-2">
-					<h3 class="text-sm font-medium text-foreground">{t('Fixed in workspace source')}</h3>
+					<p class="text-overline">{t('Fixed in workspace source')}</p>
 					<Badge variant="outline">{t('Read-only from source')}</Badge>
 				</div>
 				<p class="text-meta">
@@ -438,22 +446,22 @@
 						'Defined in workspace source because dates, financial records, and translations depend on them.'
 					)}
 				</p>
-				<Grid minimum="compact" gap="md" class="pt-1">
-					<div class="flex min-w-0 flex-col gap-0.5 text-sm">
+				<Grid minimum="compact" gap="sm" class="pt-0.5">
+					<div class="flex min-w-0 flex-col gap-0.5">
 						<span class="text-meta">{t('Locale')}</span>
 						<span class="font-mono text-xs text-foreground">{workspace.locale}</span>
 					</div>
-					<div class="flex min-w-0 flex-col gap-0.5 text-sm">
+					<div class="flex min-w-0 flex-col gap-0.5">
 						<span class="text-meta">{t('Time zone')}</span>
 						<span class="font-mono text-xs text-foreground">{workspace.tz}</span>
 					</div>
-					<div class="flex min-w-0 flex-col gap-0.5 text-sm">
+					<div class="flex min-w-0 flex-col gap-0.5">
 						<span class="text-meta">{t('Default currency')}</span>
 						<span class="font-mono text-xs text-foreground">
 							{manifest_workspace?.currency ?? '—'}
 						</span>
 					</div>
-					<div class="flex min-w-0 flex-col gap-0.5 text-sm">
+					<div class="flex min-w-0 flex-col gap-0.5">
 						<span class="text-meta">{t('Compiled languages')}</span>
 						<span class="text-xs text-foreground">{compiledLanguages}</span>
 					</div>
@@ -463,7 +471,7 @@
 	</Scroll>
 
 	{#if hasWorkspaceModel || workspace.organization === true}
-		<Cluster gap="sm" justify="end" class="shrink-0 border-t border-border pt-3">
+		<Cluster gap="sm" justify="end" class="shrink-0 border-t border-border/60 pt-3">
 			{#if formDirty}
 				<Button
 					type="button"

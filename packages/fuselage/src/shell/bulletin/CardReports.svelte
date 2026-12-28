@@ -69,9 +69,9 @@ merges them all into another card, or links/reassigns this ticket as solved by a
 			<Button
 				{...props}
 				variant="ghost"
-				class="px-2 text-muted-foreground hover:text-foreground"
+				class="h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
 				aria-label={`${t('Grouped reports')} (${reports.length})`}
-				title={t('Grouped reports')}
+				hint={t('Grouped reports')}
 			>
 				<Icon name="lucide:layers" class="size-4" />
 				<span class="tabular-nums">{reports.length}</span>

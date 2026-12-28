@@ -101,8 +101,22 @@ it('lets administrators comment, subscribe, mark an item done or explicitly assi
 			expect(posted).toEqual([]);
 			await page.getByRole('button', { name: 'Subscribe to updates' }).click();
 			await expect.poll(() => posted.at(-1)).toMatch(/\/ext\/improvements\/one\/subscribe$/);
-			// Mark as done sits in the sheet footer alongside Assign to Norbius
-			await page.getByRole('button', { name: 'Mark as done' }).click();
+			// Mark as done and Dismiss live inside the inline More actions menu beside Add comment
+			await expect.element(page.getByRole('button', { name: 'Mark as done' })).not.toBeInTheDocument();
+			await expect.element(page.getByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
+			const moreBtn = document.querySelector<HTMLElement>('[data-card-actions]');
+			const addCommentBtn = [...document.querySelectorAll<HTMLElement>('button')].find(
+				(b) => b.textContent?.trim() === 'Add comment'
+			);
+			if (moreBtn === null || addCommentBtn === undefined) {
+				throw new Error('Expected inline More actions and Add comment buttons');
+			}
+			expect(
+				Math.abs(moreBtn.getBoundingClientRect().top - addCommentBtn.getBoundingClientRect().top)
+			).toBeLessThanOrEqual(4);
+			await page.getByRole('button', { name: 'More actions' }).click();
+			await expect.element(page.getByRole('menuitem', { name: 'Dismiss' })).toBeVisible();
+			await page.getByRole('menuitem', { name: 'Mark as done' }).click();
 			await expect.poll(() => posted.at(-1)).toMatch(/\/ext\/improvements\/one\/done$/);
 			// Continue with Norbius starts System Norbius in-place on this card
 			await page.getByRole('button', { name: 'Assign to Norbius' }).click();
@@ -143,15 +157,17 @@ it('lets administrators comment, subscribe, mark an item done or explicitly assi
 	);
 });
 
-it('renders pending tenant-write confirmation cards and displays all grouped reports in CardHeading', async () => {
+it('renders pending tenant-write confirmation cards, hoists the title into the sheet header, avoids duplicate chrome, and simplifies references', async () => {
 	const confirmed: string[] = [];
+	const navigated: string[] = [];
+	const openedConversations: string[] = [];
 	const blockedThread = {
 		id: 'imp-confirm',
 		number: 2,
 		kind: 'request' as const,
 		origin: 'ticket' as const,
 		status: 'blocked' as const,
-		title: 'Please add LC Tay and Jay Tan Ju Reen',
+		title: 'Please add Alex Morgan and Jordan Lee',
 		route: null,
 		seen: 2,
 		report_count: 2,
@@ -167,14 +183,48 @@ it('renders pending tenant-write confirmation cards and displays all grouped rep
 			await expect.element(page.getByText('Waiting for your approval')).not.toBeInTheDocument();
 			await expect.element(page.getByText('Agent needs your answer')).not.toBeInTheDocument();
 			// Additional grouped report is visible directly in the card description (not hidden behind popover)
-			await expect
-				.element(page.getByText(/Please add Daryl as well/))
-				.toBeVisible();
+			await expect.element(page.getByText(/Please add Sam Patel as well/)).toBeVisible();
+			// Title is hoisted into the Sheet header, not duplicated inside the scrollable body
+			const sheetHeader = document.querySelector<HTMLElement>('[role="dialog"] header');
+			const sheetBody = document.querySelector<HTMLElement>('[data-sheet-body]');
+			expect(sheetHeader?.textContent).toContain('#2');
+			expect(sheetHeader?.textContent).toContain('Please add Alex Morgan and Jordan Lee');
+			expect(sheetBody?.querySelector('h2')).toBeNull();
+			// Redundant "2 reports · 1 person" strip is gone from the body (already on header layers button)
+			expect(sheetBody?.textContent).not.toContain('2 reports');
+			expect(sheetBody?.textContent).not.toContain('1 person');
+			// Full transcript appears once in the header, never duplicated in the tab bar
+			expect(document.querySelectorAll('[aria-label="Full transcript"]')).toHaveLength(1);
+			expect(sheetBody?.textContent).not.toContain('Full transcript');
+			// Needs you board card does not repeat the "Needs you" badge inside the Needs you lane
+			const needsYouCard = document.querySelector<HTMLElement>('[data-board-card="imp-confirm"]');
+			expect(needsYouCard?.textContent).not.toContain('Needs you');
+			// References render as compact flat chips (no nested "Linked & referenced issues" heading)
+			const linked = document.querySelector<HTMLElement>('[data-linked-tickets]');
+			expect(linked?.textContent).toContain('References');
+			expect(linked?.textContent).toContain('#4');
+			expect(linked?.textContent).not.toContain('Linked & referenced issues');
+			expect(linked?.textContent).not.toContain('Auto-linked');
+			// Action menu sits inline on the same row as Answer & resume
+			const moreBtn = document.querySelector<HTMLElement>('[data-card-actions]');
+			const resumeBtn = [...document.querySelectorAll<HTMLElement>('button')].find(
+				(b) => b.textContent?.trim() === 'Answer & resume'
+			);
+			if (moreBtn === null || resumeBtn === undefined) {
+				throw new Error('Expected inline More actions and Answer & resume buttons');
+			}
+			expect(
+				Math.abs(moreBtn.getBoundingClientRect().top - resumeBtn.getBoundingClientRect().top)
+			).toBeLessThanOrEqual(4);
 			await expect
 				.element(page.getByRole('button', { name: 'Show full description' }))
 				.toBeVisible();
 			await page.getByRole('button', { name: 'Show full description' }).click();
 			await expect.element(page.getByRole('button', { name: 'Show less' })).toBeVisible();
+			await page.getByRole('button', { name: 'Full transcript' }).click();
+			expect(openedConversations).toEqual(['conv-confirm-1']);
+			await document.querySelector<HTMLButtonElement>('[data-linked-ticket="imp-4"]')?.click();
+			expect(navigated.at(-1)).toBe('/workspace/bulletin/imp-4');
 			await expect.element(page.getByText('Allow Norbius to do this?')).toBeVisible();
 			await expect.element(page.getByText('Invite members')).toBeVisible();
 			await expect
@@ -183,7 +233,12 @@ it('renders pending tenant-write confirmation cards and displays all grouped rep
 			await page.getByRole('button', { name: 'Approve' }).click();
 			await expect.poll(() => confirmed.at(-1)).toMatch(/\/__fuselage\/act$/);
 		},
-		{ admin: true, path: 'imp-confirm' },
+		{
+			admin: true,
+			path: 'imp-confirm',
+			onNavigate: (href: string) => void navigated.push(href),
+			onConversation: (id: string) => void openedConversations.push(id)
+		},
 		(url) => {
 			if (url.endsWith('/mentions')) return { people: [], tickets: [] };
 			if (url.endsWith('/__fuselage/act')) {
@@ -201,7 +256,7 @@ it('renders pending tenant-write confirmation cards and displays all grouped rep
 									call: {
 										name: 'settings',
 										scope: 'task:settings:inviteMany',
-										input: { op: 'inviteMany', input: { invitations: [{ email: 'lc@example.com' }] } }
+										input: { op: 'inviteMany', input: { invitations: [{ email: 'alex@example.com' }] } }
 									}
 								}
 							]
@@ -218,7 +273,7 @@ it('renders pending tenant-write confirmation cards and displays all grouped rep
 							kind: 'request',
 							by: 'member@example.com',
 							route: null,
-							text: 'Line 1: Please add LC Tay and Jay Tan Ju Reen to the workspace.\nLine 2: Neither has an account yet.\nLine 3: They are named on the AP Tech Pantone 295C form.',
+							text: 'Line 1: Please add Alex Morgan and Jordan Lee to the workspace.\nLine 2: Neither has an account yet.\nLine 3: They are named on the Acme sample order form.',
 							files: [],
 							created_at: '2030-01-01T00:00:00.000Z'
 						},
@@ -228,13 +283,24 @@ it('renders pending tenant-write confirmation cards and displays all grouped rep
 							kind: 'request',
 							by: 'member@example.com',
 							route: null,
-							text: 'Please add Daryl as well.',
+							text: 'Please add Sam Patel as well.',
 							files: [],
 							created_at: '2030-01-01T00:30:00.000Z'
 						}
 					],
 					timeline: [],
-					links: [],
+					links: [
+						{
+							id: 'imp-4',
+							number: 4,
+							title: 'Two things for the administrators',
+							status: 'done',
+							kind: 'reference',
+							direction: 'outgoing',
+							by: 'Norbius',
+							at: '2030-01-01T00:45:00.000Z'
+						}
+					],
 					subscribed: true
 				};
 			if (url.endsWith('/ext/improvements'))

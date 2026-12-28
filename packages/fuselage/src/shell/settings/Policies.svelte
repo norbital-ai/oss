@@ -10,7 +10,6 @@
 		Button,
 		EmptyState,
 		Icon,
-		Input,
 		Sheet,
 		Table,
 		type UiContext
@@ -42,6 +41,7 @@
 	type FilterKind = 'all' | 'custom' | 'public';
 	let filter = $state<FilterKind>('all');
 	let search = $state('');
+	let baselineOpen = $state(false);
 
 	const isPublicPolicy = (policy: PolicySummary): boolean =>
 		policy.used_by.public_apps.length > 0 || policy.used_by.public_kiosks.length > 0;
@@ -195,116 +195,143 @@
 	</Badge>
 {/snippet}
 
-<div class="flex h-full min-h-0 flex-1 flex-col gap-3" data-policies-inspector>
-	<!-- Collapsible Workspace Baseline & Platform Security Limits strip -->
-	<details
-		class="shrink-0 rounded-lg border border-border bg-muted/20 px-3.5 py-2.5 text-xs"
-		data-policies-baseline-strip
-	>
-		<summary class="flex cursor-pointer flex-wrap items-center justify-between gap-2 font-medium text-foreground">
-			<Inline gap="xs" align="center">
-				<Icon name="lucide:shield" class="size-3.5 text-muted-foreground" />
-				<span>{t('Workspace baseline & platform security limits')}</span>
-			</Inline>
-			<Badge variant="outline" class="text-micro font-normal">{t('Read-only from source')}</Badge>
-		</summary>
-		<dl class="mt-3 divide-y divide-border/60">
-			<div class="grid gap-1 py-2 sm:grid-cols-[11rem_1fr]">
-				<dt class="font-medium text-foreground">{t('Member defaults')}</dt>
-				<dd class="flex flex-wrap gap-x-3 gap-y-1 font-mono text-micro text-muted-foreground tabular-nums">
-					{#each MEMBER_RATE_DEFAULTS as rule (rule.key)}
-						<span>{rule.key}: {rule.rate} ({t(PER_LABELS[rule.per])})</span>
-					{/each}
-				</dd>
+{#snippet policiesHeader()}
+	<div class="flex flex-col">
+		<div class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-card px-2 py-1.5">
+			<div
+				class="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-sm bg-surface-track p-0.5 text-xs"
+				role="group"
+				aria-label={t('Filter policies')}
+			>
+				{#each [
+					{ id: 'all', label: t('All'), count: counts.all },
+					{ id: 'custom', label: t('Custom limits'), count: counts.custom },
+					{ id: 'public', label: t('Public'), count: counts.public }
+				] as const as item (item.id)}
+					<button
+						type="button"
+						aria-pressed={filter === item.id}
+						data-policies-filter={item.id}
+						onclick={() => (filter = item.id)}
+						class="inline-flex h-full items-center rounded-[3px] px-2 font-medium tabular-nums transition-colors {filter ===
+						item.id
+							? 'bg-surface-active text-foreground inset-ring-1 inset-ring-border-active shadow-active'
+							: 'text-content-secondary hover:text-foreground'}"
+					>
+						{item.label} ({item.count})
+					</button>
+				{/each}
 			</div>
-			<div class="grid gap-1 py-2 sm:grid-cols-[11rem_1fr]">
-				<dt class="font-medium text-foreground">{t('Visitor defaults')}</dt>
-				<dd class="flex flex-wrap gap-x-3 gap-y-1 font-mono text-micro text-muted-foreground tabular-nums">
-					{#each VISITOR_RATE_DEFAULTS as rule (rule.key)}
-						<span>{rule.key}: {rule.rate} ({t(PER_LABELS[rule.per])})</span>
-					{/each}
-				</dd>
-			</div>
-			<div class="grid gap-1 py-2 sm:grid-cols-[11rem_1fr]">
-				<dt class="font-medium text-foreground">{t('Platform security walls')}</dt>
-				<dd class="flex flex-wrap gap-x-3 gap-y-1 font-mono text-micro text-muted-foreground tabular-nums">
-					{#each PLATFORM_SECURITY_LIMITS as rule (rule.key)}
-						<span>{limitLabel(rule.key)}: {rule.rate} ({t(PER_LABELS[rule.per])})</span>
-					{/each}
-				</dd>
-			</div>
-		</dl>
-	</details>
 
-	<!-- Search & filter pills -->
-	<div class="flex shrink-0 flex-wrap items-center justify-between gap-2">
-		<div class="w-64 max-w-full">
-			<Input
-				type="search"
-				class="h-8"
-				placeholder={t('Search policies…')}
-				aria-label={t('Search policies')}
-				bind:value={search}
-				data-policies-search
-			/>
-		</div>
-		<div
-			class="inline-flex h-8 items-center gap-0.5 rounded-control bg-surface-track p-0.5 text-xs"
-			role="group"
-			aria-label={t('Filter policies')}
-		>
-			{#each [
-				{ id: 'all', label: t('All'), count: counts.all },
-				{ id: 'custom', label: t('Custom limits'), count: counts.custom },
-				{ id: 'public', label: t('Public'), count: counts.public }
-			] as const as item (item.id)}
-				<button
-					type="button"
-					aria-pressed={filter === item.id}
-					data-policies-filter={item.id}
-					onclick={() => (filter = item.id)}
-					class="inline-flex h-full items-center rounded-inset px-2.5 font-medium tabular-nums transition-colors {filter ===
-					item.id
-						? 'bg-surface-active text-foreground inset-ring-1 inset-ring-border-active shadow-active'
-						: 'text-content-secondary hover:text-foreground'}"
-				>
-					{item.label} ({item.count})
-				</button>
-			{/each}
-		</div>
-	</div>
-
-	<!-- Policies Table -->
-	<div class="flex min-h-0 flex-1 flex-col">
-		<Table
-			{ctx}
-			of={tableRows}
-			key="organization_policies"
-			on_open={(row) =>
-				on_navigate(`/workspace/organization/policies/${encodeURIComponent(row.name)}`)}
-			toolbar={{
-				title: t('Policies & rate limits'),
-				description: t('Inspect what each policy grants, where it is used, and its effective rate limits.')
-			}}
-			columns={[
-				{ field: 'name', label: t('Policy'), cell: nameCell },
-				{ field: 'description', label: t('Description') },
-				{ field: 'used_by', label: t('Used by') },
-				{ field: 'rate_limits', label: t('Rate limits'), cell: rateCell }
-			]}
-		>
-			{#snippet empty()}
-				<EmptyState
-					variant="inset"
-					icon="shield"
-					title={policies.length === 0 ? t('No policies declared') : t('No matching policies')}
-					hint={policies.length === 0
-						? t('Policies are declared in workspace source and assigned to teams or envoys.')
-						: t('Try clearing the search or switching the filter.')}
+			<div
+				class="flex h-8 min-w-36 flex-1 items-center gap-1.5 rounded-sm border border-border-control bg-surface-input px-2 focus-within:border-ring/70"
+			>
+				<Icon name="lucide:search" class="size-3.5 shrink-0 text-muted-foreground" />
+				<input
+					type="search"
+					bind:value={search}
+					placeholder={t('Search policies…')}
+					aria-label={t('Search policies')}
+					data-policies-search
+					class="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground [@media(pointer:coarse)]:text-base"
 				/>
-			{/snippet}
-		</Table>
+				{#if search !== ''}
+					<button
+						type="button"
+						class="grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+						aria-label={t('Clear')}
+						onclick={() => (search = '')}
+					>
+						<Icon name="lucide:x" class="size-3" />
+					</button>
+				{/if}
+			</div>
+
+			<button
+				type="button"
+				aria-expanded={baselineOpen}
+				onclick={() => (baselineOpen = !baselineOpen)}
+				data-policies-baseline-toggle
+				class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-sm border border-border bg-card px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+			>
+				<Icon name="lucide:shield" class="size-3.5 shrink-0" />
+				<span>{t('Baseline limits')}</span>
+				<Icon
+					name={baselineOpen ? 'lucide:chevron-up' : 'lucide:chevron-down'}
+					class="size-3 shrink-0"
+				/>
+			</button>
+		</div>
+
+		{#if baselineOpen}
+			<div
+				class="shrink-0 border-b border-border bg-muted/20 px-3 py-2 text-xs"
+				data-policies-baseline-strip
+			>
+				<div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+					<span class="font-medium text-foreground">{t('Workspace baseline & platform security limits')}</span>
+					<Badge variant="outline" class="h-5 text-micro font-normal">{t('Read-only from source')}</Badge>
+				</div>
+				<dl class="divide-y divide-border/50">
+					<div class="grid gap-1 py-1.5 sm:grid-cols-[11rem_1fr]">
+						<dt class="font-medium text-foreground">{t('Member defaults')}</dt>
+						<dd class="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-micro text-muted-foreground tabular-nums">
+							{#each MEMBER_RATE_DEFAULTS as rule (rule.key)}
+								<span>{rule.key}: {rule.rate} ({t(PER_LABELS[rule.per])})</span>
+							{/each}
+						</dd>
+					</div>
+					<div class="grid gap-1 py-1.5 sm:grid-cols-[11rem_1fr]">
+						<dt class="font-medium text-foreground">{t('Visitor defaults')}</dt>
+						<dd class="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-micro text-muted-foreground tabular-nums">
+							{#each VISITOR_RATE_DEFAULTS as rule (rule.key)}
+								<span>{rule.key}: {rule.rate} ({t(PER_LABELS[rule.per])})</span>
+							{/each}
+						</dd>
+					</div>
+					<div class="grid gap-1 py-1.5 sm:grid-cols-[11rem_1fr]">
+						<dt class="font-medium text-foreground">{t('Platform security walls')}</dt>
+						<dd class="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-micro text-muted-foreground tabular-nums">
+							{#each PLATFORM_SECURITY_LIMITS as rule (rule.key)}
+								<span>{limitLabel(rule.key)}: {rule.rate} ({t(PER_LABELS[rule.per])})</span>
+							{/each}
+						</dd>
+					</div>
+				</dl>
+			</div>
+		{/if}
 	</div>
+{/snippet}
+
+<div class="flex h-full min-h-0 flex-1 flex-col" data-policies-inspector>
+	<Table
+		{ctx}
+		of={tableRows}
+		key="organization_policies"
+		chrome="integrated"
+		toolbar={false}
+		header={policiesHeader}
+		controlled
+		on_open={(row) =>
+			on_navigate(`/workspace/organization/policies/${encodeURIComponent(row.name)}`)}
+		columns={[
+			{ field: 'name', label: t('Policy'), cell: nameCell },
+			{ field: 'description', label: t('Description') },
+			{ field: 'used_by', label: t('Used by') },
+			{ field: 'rate_limits', label: t('Rate limits'), cell: rateCell }
+		]}
+	>
+		{#snippet empty()}
+			<EmptyState
+				variant="inset"
+				icon="shield"
+				title={policies.length === 0 ? t('No policies declared') : t('No matching policies')}
+				hint={policies.length === 0
+					? t('Policies are declared in workspace source and assigned to teams or envoys.')
+					: t('Try clearing the search or switching the filter.')}
+			/>
+		{/snippet}
+	</Table>
 </div>
 
 <!-- Policy Detail Sheet -->

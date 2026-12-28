@@ -36,20 +36,19 @@
 		<AppHeader src={banner ?? null} icon={icon ?? null} {title} description={description ?? null} />
 	{/if}
 	{#if bounded}
-		<Bound inset size="fill" clip class="flex flex-col gap-3 py-4">
+		<Bound inset size="fill" clip class="flex flex-col gap-2.5 py-2.5">
 			{#if error !== null}<p
 					role="alert"
 					class="shrink-0 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
 				>
 					{error}
 				</p>{/if}
-			<!-- clipped a scrollbar's width past its edge: the page's tab panel keeps its bar in the side inset (`base.css`) -->
-			<div class="flex min-h-0 flex-1 flex-col overflow-clip [overflow-clip-margin:0.5rem]" data-page-tabs>
+			<div class="flex min-h-0 flex-1 flex-col" data-page-tabs>
 				{@render children()}
 			</div>
 		</Bound>
 	{:else}
-		<Scroll {name} layout="stack" gap="md" size="fill" inset class="py-4">
+		<Scroll {name} layout="stack" gap="md" size="fill" inset class="py-2.5">
 			{#if error !== null}<p
 					role="alert"
 					class="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"

@@ -1127,15 +1127,6 @@
 		scrollbar-color: transparent transparent;
 	}
 }
-/* A page whose tabs are its body (`data-page-tabs`): the panel under the strip is the page's scroll. Its bar stands
-	beside the content, in the page's side inset, whether or not there is more to scroll, so the strip and what is under
-	it end on one line. Only where the bar has the width set above: iOS draws its own over the content and takes none. */
-@supports selector(::-webkit-scrollbar) and (not (-webkit-touch-callout: none)) {
-	[data-page-tabs] [data-tab-panels] > [role='tabpanel']:not([role='tabpanel'] [role='tabpanel']) {
-		overflow-y: scroll;
-		margin-inline-end: -8px;
-	}
-}
 /* Bounded inline `Scroll` regions (`size="content"` with edge fade) rely on the fade alone: hiding
 	the native classic scrollbar prevents Windows/Linux from allocating a layout gutter that macOS
 	overlay scrollbars never take, and stops `mask-image` from slicing a classic thumb. */
@@ -1289,6 +1280,17 @@ html {
 	touch-action: manipulation;
 	-webkit-text-size-adjust: 100%;
 	-webkit-tap-highlight-color: transparent;
+	background-color: var(--background);
+}
+
+/* Installed standalone PWA: lock document canvas to the active theme surface and suppress rubber-band
+   document overscroll so iOS/Android safe areas never expose a white cutout behind the shell. */
+@media (display-mode: standalone) {
+	html,
+	body {
+		background-color: var(--background);
+		overscroll-behavior-y: none;
+	}
 }
 /* In the base layer, so a drag handle's `touch-none` or a copyable button's `select-text` still wins:
    unlayered, a <button> handle stayed pannable and long-pressing a control selected its label on touch. */

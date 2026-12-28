@@ -222,7 +222,7 @@ const document = (
 <meta name="theme-color" content="#08090a" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="${escape(title)}">
 <title>${escape(title)}</title>
 <link rel="icon" href="/assets/fuselage-favicon.ico" sizes="any">
@@ -232,7 +232,8 @@ const document = (
 <script>(function(){var t;try{t=localStorage.getItem('fuselage.theme')}catch(e){}var d=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.classList.add('dark');document.documentElement.style.colorScheme=d?'dark':'light'})()</script>
 <script>${preboot_script()}</script>
 <style>
-body{margin:0}
+html,body{margin:0;background-color:#fdfdfc}
+html.dark,html.dark body{background-color:#08090a}
 ${accessStyles}
 #fuselage-loading{position:fixed;inset:0;z-index:1;overflow:auto}
 </style>

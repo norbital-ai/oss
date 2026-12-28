@@ -117,6 +117,10 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		fit_content?: boolean;
 		/** The chrome: title, description, search, filter and sort, the actions menu and New (`ViewToolbar`). */
 		toolbar?: Toolbar<R>;
+		/** `'integrated'` embeds a compact LogViewer-style toolbar inside the table card and tightens row height. */
+		chrome?: 'default' | 'integrated';
+		/** Custom integrated top bar rendered inside the table card when `chrome="integrated"` and `toolbar={false}`. */
+		header?: Snippet;
 		/** The page's own cursor controls, in place of the range and pager. */
 		footer?: Snippet;
 		/** Local arrays: the caller filters, sorts and pages; the rows show as given. */
@@ -135,6 +139,10 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		has_row_detail?: (row: R) => boolean;
 		/** Collapsible detail toggles. */
 		collapsible_detail?: boolean;
+		/** Start collapsible `row_detail` bands closed instead of expanded (default `false`). */
+		default_detail_collapsed?: boolean;
+		/** Optional initial open predicate per row when `collapsible_detail` is enabled. */
+		detail_open?: (row: R) => boolean;
 		/** Extra relation layers read inline with each model page. */
 		include?: { readonly [path: string]: Layer };
 		/** Called when the settled page rows change. */
@@ -298,6 +306,8 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		layout = 'responsive',
 		fit_content = false,
 		toolbar = {},
+		chrome = 'default',
+		header,
 		footer: customFooter,
 		controlled: rawControlled,
 		embedded: rawEmbedded,
@@ -307,6 +317,8 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		row_detail,
 		has_row_detail,
 		collapsible_detail = false,
+		default_detail_collapsed = false,
+		detail_open,
 		include,
 		on_rows,
 		actions = [],
@@ -354,6 +366,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	const kind = $derived(tableSource._tag);
 	const controlled = $derived(kind === 'local' && rawControlled === true);
 	const embedded = $derived(kind === 'local' && rawEmbedded === true);
+	const integrated = $derived(!embedded && chrome === 'integrated');
 	const on_change = $derived<((next: RowIn<S>[]) => void) | undefined>(
 		kind === 'local' ? rawOnChange : undefined
 	);
@@ -2713,16 +2726,22 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	provide_nested_table_coordinator(nestedCoordinator);
 	onDestroy(() => nestedCoordinator.destroy());
 
-	const collapsedDetails = new SvelteSet<string>();
+	const toggledDetails = new SvelteSet<string>();
 	const detailKeyOf = (row: ReadRow, index: number): string =>
 		typeof row['id'] === 'string' ? row['id'] : String(index);
 	const rowHasDetail = (row: ReadRow): boolean =>
 		row_detail !== undefined && (has_row_detail === undefined || has_row_detail(row));
-	const isDetailOpen = (row: ReadRow, index: number): boolean =>
-		rowHasDetail(row) && (!collapsible_detail || !collapsedDetails.has(detailKeyOf(row, index)));
+	const baseDetailOpen = (row: ReadRow): boolean =>
+		detail_open !== undefined ? detail_open(row) : !default_detail_collapsed;
+	const isDetailOpen = (row: ReadRow, index: number): boolean => {
+		if (!rowHasDetail(row)) return false;
+		if (!collapsible_detail) return true;
+		const key = detailKeyOf(row, index);
+		return toggledDetails.has(key) ? !baseDetailOpen(row) : baseDetailOpen(row);
+	};
 	function toggleDetail(key: string) {
-		if (collapsedDetails.has(key)) collapsedDetails.delete(key);
-		else collapsedDetails.add(key);
+		if (toggledDetails.has(key)) toggledDetails.delete(key);
+		else toggledDetails.add(key);
 	}
 	const anyDetailEligible = $derived(
 		row_detail !== undefined && shownRows.some((row) => rowHasDetail(row))
@@ -2731,15 +2750,13 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		row_detail !== undefined && shownRows.some((row, index) => isDetailOpen(row, index))
 	);
 	function toggleAllDetails() {
-		if (anyDetailExpanded) {
-			for (let index = 0; index < shownRows.length; index++) {
-				const row = shownRows[index];
-				if (row !== undefined && rowHasDetail(row)) {
-					collapsedDetails.add(detailKeyOf(row, index));
-				}
-			}
-		} else {
-			collapsedDetails.clear();
+		const nextOpen = !anyDetailExpanded;
+		for (let index = 0; index < shownRows.length; index++) {
+			const row = shownRows[index];
+			if (row === undefined || !rowHasDetail(row)) continue;
+			const key = detailKeyOf(row, index);
+			if (baseDetailOpen(row) === nextOpen) toggledDetails.delete(key);
+			else toggledDetails.add(key);
 		}
 	}
 	const shownRowSignature = $derived(
@@ -3494,13 +3511,16 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 <section
 	class={embedded
 		? '@container min-w-0'
-		: '@container flex h-full min-h-72 min-w-0 flex-1 flex-col gap-2'}
+		: integrated
+			? '@container flex h-full min-h-0 min-w-0 flex-1 flex-col'
+			: '@container flex h-full min-h-72 min-w-0 flex-1 flex-col gap-2'}
 	{@attach ctx.ui.landmarks?.anchor(landmark)}
 	data-view="table"
 	data-source={kind}
+	data-chrome={integrated ? 'integrated' : undefined}
 	data-embedded={embedded || undefined}
 >
-	{#if !embedded}<ViewToolbar
+	{#if !embedded && !integrated}<ViewToolbar
 			{ctx}
 			{landmark}
 			config={toolbar}
@@ -3534,7 +3554,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 					? msg(text, 'table.locked')
 					: false}
 		/>{/if}
-	{#if notice}<p
+	{#if !integrated && notice}<p
 			role={notice.kind === 'error' ? 'alert' : 'status'}
 			class={notice.kind === 'error' ? 'text-destructive text-sm' : 'text-muted-foreground text-sm'}
 		>
@@ -3556,13 +3576,19 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	{#snippet content(rows: readonly ReadRow[])}
 		{#if rows.length === 0}
 			{#if empty}
-				<div class={emptyCard} data-table-card>
+				<div
+					class={integrated ? 'flex min-h-0 min-w-0 flex-1 flex-col justify-center overflow-hidden' : emptyCard}
+					data-table-card={integrated ? undefined : ''}
+				>
 					{@render empty()}
 				</div>
 			{:else}
 				<!-- an empty view says what is missing and offers the way forward, inside the table's own card -->
 				{@const what = model === '' ? msg(text, 'table.rows') : lowerLead(label(text, model))}
-				<div class={emptyCard} data-table-card>
+				<div
+					class={integrated ? 'flex min-h-0 min-w-0 flex-1 flex-col justify-center overflow-hidden' : emptyCard}
+					data-table-card={integrated ? undefined : ''}
+				>
 					{#if filtered}
 						<EmptyState
 							variant="inset"
@@ -3601,8 +3627,10 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 			<div
 				class={embedded
 					? 'min-w-0'
-					: 'bg-card flex min-h-0 min-w-0 flex-1 flex-col rounded-md border'}
-				data-table-card
+					: integrated
+						? 'flex min-h-0 min-w-0 flex-1 flex-col'
+						: 'bg-card flex min-h-0 min-w-0 flex-1 flex-col rounded-md border'}
+				data-table-card={integrated ? undefined : ''}
 			>
 				<!-- its own scroll port : the grey header sticks, pinned columns stay while the rest scrolls sideways.
 					     Every column keeps its natural width (a long value stops at max-w-80): a table wider than the card scrolls, so
@@ -3615,7 +3643,9 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 						{@attach row_detail !== undefined ? syncDetailViewportWidth : undefined}
 						class={embedded
 							? 'min-w-0 overflow-x-auto [overflow-anchor:none]'
-							: 'min-h-0 flex-1 overflow-auto rounded-t-md [overflow-anchor:none]'}
+							: integrated
+								? 'min-h-0 flex-1 overflow-auto [overflow-anchor:none]'
+								: 'min-h-0 flex-1 overflow-auto rounded-t-md [overflow-anchor:none]'}
 						aria-busy={refreshing || undefined}
 						data-table-wide
 						oncopy={handleTableCopy}
@@ -3805,7 +3835,10 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 							data-inline-grid={inlineEditEnabled || undefined}
 							{@attach cols.table_node}
 							class={[
-								'group/table min-w-full border-separate border-spacing-0 text-xs [overflow-wrap:normal] [&>tbody>tr>td]:h-9 [&>tbody>tr>td]:border-b [&>tbody>tr:not([data-row-detail])>td]:border-border/70 [&>tbody>tr[data-row-detail]>td]:border-border [&>tbody>tr:last-child>td]:border-b-0 [&>tbody>tr>td]:px-3 [&>tbody>tr>td]:py-0 [&>tbody>tr>td]:whitespace-nowrap [&>thead>tr>th]:h-8 [&>thead>tr>th]:border-b [&>thead>tr>th]:px-3 [&>thead>tr>th]:text-left [&>thead>tr>th]:text-xs [&>thead>tr>th]:text-muted-foreground [&>thead>tr>th]:font-medium',
+								'group/table min-w-full border-separate border-spacing-0 text-xs [overflow-wrap:normal] [&>tbody>tr>td]:border-b [&>tbody>tr:not([data-row-detail])>td]:border-border/70 [&>tbody>tr[data-row-detail]>td]:border-border [&>tbody>tr:last-child>td]:border-b-0 [&>tbody>tr>td]:px-3 [&>tbody>tr>td]:py-0 [&>tbody>tr>td]:whitespace-nowrap [&>thead>tr>th]:border-b [&>thead>tr>th]:px-3 [&>thead>tr>th]:text-left [&>thead>tr>th]:text-muted-foreground [&>thead>tr>th]:font-medium',
+								integrated
+									? '[&>tbody>tr>td]:h-8 [&>thead>tr>th]:h-7 [&>thead>tr>th]:text-micro'
+									: '[&>tbody>tr>td]:h-9 [&>thead>tr>th]:h-8 [&>thead>tr>th]:text-xs',
 								cols.locked ? 'table-fixed' : 'w-max'
 							]}
 							style={cols.locked ? `width:${cols.total_width}px` : undefined}
@@ -5326,6 +5359,67 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	{/snippet}
 	{#if embedded}
 		{@render content(shownRows)}
+	{:else if integrated}
+		<div
+			class="bg-card flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-control border border-border"
+			data-table-card
+		>
+			{#if header !== undefined}
+				<div class="shrink-0">{@render header()}</div>
+			{:else if toolbar !== false}
+				<ViewToolbar
+					{ctx}
+					{landmark}
+					config={toolbar}
+					model={model || undefined}
+					view={canFilter ? vs : undefined}
+					{catalog}
+					{source}
+					author={where}
+					hidden_author={hidden_where}
+					sortable={sorts}
+					groupable={groupable.length > 0 ? groupable : undefined}
+					groupBy={activeGroupBy}
+					onGroupBy={setGroupBy}
+					bind:q={qText}
+					searchable={canSearch}
+					selected={selectable ? [...selected] : undefined}
+					on_settled={clearSelection}
+					{exporter}
+					on_add={kind === 'local' && on_change && add
+						? () => on_change([...(tableSource._tag === 'local' ? tableSource.rows : []), add()])
+						: undefined}
+					on_probe={kind === 'model'
+						? (p) => {
+								probe = p;
+								restart({});
+							}
+						: undefined}
+					locked={modelReadonly || (inlineEditEnabled && !hasAnyEditableColumn)
+						? msg(text, 'table.readonly')
+						: allRowsLocked
+							? msg(text, 'table.locked')
+							: false}
+					integrated
+				/>
+			{/if}
+			{#if notice}<p
+					role={notice.kind === 'error' ? 'alert' : 'status'}
+					class={[
+						'shrink-0 border-b border-border px-3 py-1.5 text-xs',
+						notice.kind === 'error' ? 'bg-tone-destructive-bg text-tone-destructive-text' : 'text-muted-foreground'
+					]}
+				>
+					{notice.message}
+				</p>{/if}
+			<ReadGate
+				{ctx}
+				state={displayView}
+				what={model === '' ? catalogText(text, 'table.rows', 'these rows') : label(text, model)}
+			>
+				{#snippet children(rows)}{@render content(rows)}{/snippet}
+			</ReadGate>
+		</div>
 	{:else}
 		<ReadGate
 			{ctx}

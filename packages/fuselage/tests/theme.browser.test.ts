@@ -171,6 +171,36 @@ it('previews runtime theme edits live in Organization → Appearance, saves, cac
 		expect(saves[1]).toEqual({ reset: true });
 		expect(document.getElementById(WORKSPACE_THEME_STYLE_ID)).toBeNull();
 		expect(localStorage.getItem(workspaceThemeStorageKey())).toBeNull();
+
+		// Live preview reacts immediately to Light/Dark mode toggle, preview tab switches, and dark token edits
+		const preview = target.querySelector<HTMLElement>('[data-theme-preview]');
+		if (preview === null) throw new Error('Missing preview canvas');
+		await clickSelector('[data-theme-token-mode="light"]');
+		await expect.poll(() => getComputedStyle(preview).backgroundColor).toBe('rgb(253, 253, 252)');
+		await clickSelector('[data-theme-token-mode="dark"]');
+		await expect.poll(() => getComputedStyle(preview).backgroundColor).toBe('rgb(8, 9, 10)');
+
+		// Preview tabs genuinely switch rendered widgets
+		expect(target.querySelector('[data-theme-preview-view="overview"]')).not.toBeNull();
+		await clickSelector('[data-theme-preview-tab="board"]');
+		expect(target.querySelector('[data-theme-preview-view="board"]')).not.toBeNull();
+		await clickSelector('[data-theme-preview-tab="table"]');
+		expect(target.querySelector('[data-theme-preview-view="table"]')).not.toBeNull();
+
+		// Editing a dark token in the Tokens inspector immediately updates the dark preview canvas
+		await clickSelector('[data-theme-inspector="tokens"]');
+		const surfacesBtn = [...target.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+			b.textContent?.includes('Surfaces & text')
+		);
+		if (surfacesBtn === undefined) throw new Error('Missing Surfaces & text group');
+		surfacesBtn.click();
+		await tick();
+		const bgInput = target.querySelector<HTMLInputElement>('[data-theme-token="dark.background"]');
+		if (bgInput === null) throw new Error('Missing dark.background input');
+		bgInput.value = '#101820';
+		bgInput.dispatchEvent(new Event('input', { bubbles: true }));
+		await tick();
+		await expect.poll(() => getComputedStyle(preview).backgroundColor).toBe('rgb(16, 24, 32)');
 	} finally {
 		await unmount(view);
 		await dispose();

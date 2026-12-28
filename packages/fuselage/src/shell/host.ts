@@ -2723,6 +2723,8 @@ WHERE u.id = $1`,
 				scope,
 				start_url: scope,
 				display: 'standalone',
+				background_color: '#fdfdfc',
+				theme_color: '#fdfdfc',
 				icons: workspace.icons ?? []
 			}),
 			{ headers: { 'content-type': 'application/manifest+json' } }

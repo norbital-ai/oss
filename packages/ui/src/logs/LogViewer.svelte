@@ -294,7 +294,7 @@ split/inline `<LogInspector>`.
 	);
 
 	const gridTemplate = $derived.by(() => {
-		const timeWidth = timeFormat === 'utc' ? '12.5rem' : timeFormat === 'relative' ? '5.5rem' : '10.25rem';
+		const timeWidth = timeFormat === 'utc' ? '12.5rem' : timeFormat === 'relative' ? '5.5rem' : '10.75rem';
 		const mid = visibleColumns.map((c) => c.width ?? '9rem').join(' ');
 		return mid === ''
 			? `${timeWidth} 3.75rem minmax(0, 1fr)`
@@ -852,7 +852,7 @@ split/inline `<LogInspector>`.
 										title={ts.title}
 										class="whitespace-nowrap"
 									>
-										{#if ts.date !== ''}<span class="text-muted-foreground">{ts.date} </span>{/if}<span class="text-foreground">{ts.time}</span>
+										{#if ts.date !== ''}<span class="mr-1.5 text-muted-foreground">{ts.date}</span>{/if}<span class="text-foreground">{ts.time}</span>
 									</time>
 									<span class={cn('font-medium uppercase', TAG_TONE[tone])}>{tag}</span>
 									{#each visibleColumns as col (col.key)}

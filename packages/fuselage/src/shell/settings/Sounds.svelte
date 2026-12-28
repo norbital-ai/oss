@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { Button, Icon, cn } from '@norbital-ai/ui';
 	import { create_radio_group, create_switch, watch } from '@norbital-ai/ui/behaviors';
-	import { Stack, Inline } from '@norbital-ai/ui/layout';
 	import type { SoundStatus } from '../sounds.ts';
 
 	type NotificationPreferencesProps = {
@@ -87,14 +86,14 @@
 	);
 </script>
 
-<Stack gap="lg">
+<div class="flex flex-col gap-5 text-xs">
 	{#if notifications !== undefined && (section === 'all' || section === 'notifications')}
-		<Stack gap="sm">
-			<p class="text-xs font-medium text-foreground">{t('Delivery channel')}</p>
+		<section class="flex flex-col gap-2">
+			<p class="text-overline">{t('Delivery channel')}</p>
 			<div
 				{...channelRadio.root_attrs()}
 				aria-label={t('Delivery channel')}
-				class="grid gap-2"
+				class="grid max-w-xl gap-2 sm:grid-cols-2"
 				data-notification-channel
 			>
 				{#each CHANNELS as ch (ch)}
@@ -113,7 +112,7 @@
 						{disabled}
 						data-channel={ch}
 						class={cn(
-							'flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+							'flex w-full items-center gap-2.5 rounded-control border px-3 py-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
 							selected ? 'border-primary bg-accent/60' : 'border-border hover:bg-accent/40'
 						)}
 					>
@@ -122,121 +121,177 @@
 							class="size-4 shrink-0 text-muted-foreground"
 						/>
 						<span class="min-w-0 flex-1">
-							<span class="block text-sm font-medium">{t(ch === 'email' ? 'Email' : 'SMS')}</span>
-							<span class="block truncate text-xs text-muted-foreground">{destination}</span>
+							<span class="block font-medium">{t(ch === 'email' ? 'Email' : 'SMS')}</span>
+							<span class="block truncate text-meta">{destination}</span>
 						</span>
 						{#if selected}
-							<Icon name="lucide:check" class="size-4 shrink-0 text-primary" />
+							<Icon name="lucide:check" class="size-3.5 shrink-0 text-primary" />
 						{/if}
 					</button>
 				{/each}
 			</div>
-			<p class="text-xs text-muted-foreground">
+			<p class="text-meta">
 				{t('Where your approval requests, alerts and Norbius runs reach you outside the app.')}
 			</p>
-		</Stack>
+		</section>
 
-		<Stack gap="sm">
-			<Button
-				variant="outline"
-				{...approvalsSwitch.attrs()}
-				disabled={notifications.saving === true || !hasAnyDestination}
-				aria-label={t('Notify when approval is needed')}
-				data-notification-approvals
-				class="w-full justify-start"
-			>
-				<Icon name="lucide:shield-check" class="size-4" />
-				<span>{t('Approval alerts')}</span>
-				<span class="ml-auto text-muted-foreground"
-					>{t(notifications.approvals ? 'On' : 'Off')}</span
-				>
-			</Button>
-			<p class="text-xs text-muted-foreground">
-				{t('Send an email or SMS when a workspace approval request needs your decision.')}
-			</p>
-		</Stack>
-
-		{#if notifications.alerts !== undefined}
-			<Stack gap="sm">
-				<Button
-					variant="outline"
-					{...alertsSwitch.attrs()}
+		<section class="flex flex-col gap-3.5 border-t border-border/60 pt-4">
+			<div class="flex flex-wrap items-start justify-between gap-3">
+				<div class="min-w-0 flex-1">
+					<p class="font-medium text-foreground">{t('Approval alerts')}</p>
+					<p class="mt-0.5 text-meta">
+						{t('Send an email or SMS when a workspace approval request needs your decision.')}
+					</p>
+				</div>
+				<button
+					{...approvalsSwitch.attrs()}
 					disabled={notifications.saving === true || !hasAnyDestination}
-					aria-label={t('Notify when the workspace needs attention')}
-					data-notification-alerts
-					class="w-full justify-start"
+					aria-label={t('Notify when approval is needed')}
+					data-notification-approvals
+					class="inline-flex shrink-0 items-center gap-2 rounded-control text-xs font-medium text-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
 				>
-					<Icon name="lucide:bell-ring" class="size-4" />
-					<span>{t('Workspace alerts')}</span>
-					<span class="ml-auto text-muted-foreground">{t(notifications.alerts ? 'On' : 'Off')}</span>
-				</Button>
-				<p class="text-xs text-muted-foreground">
-					{t('Send an email or SMS when the workspace needs an administrator. The bell always shows it.')}
-				</p>
-			</Stack>
-		{/if}
+					<span
+						class={[
+							'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors',
+							notifications.approvals ? 'bg-primary' : 'bg-muted-foreground/30'
+						]}
+					>
+						<span
+							class={[
+								'inline-block size-3.5 rounded-full bg-background transition-transform',
+								notifications.approvals ? 'translate-x-4.5' : 'translate-x-1'
+							]}
+						></span>
+					</span>
+					<span class="min-w-[2rem] text-left">{t(notifications.approvals ? 'On' : 'Off')}</span>
+				</button>
+			</div>
 
-		<Stack gap="sm">
-			<Button
-				variant="outline"
-				{...bulletinSwitch.attrs()}
-				disabled={notifications.saving === true || !hasAnyDestination}
-				aria-label={t('Notify by email or SMS for Bulletin updates')}
-				data-notification-bulletin
-				class="w-full justify-start"
-			>
-				<Icon name="lucide:message-square-text" class="size-4" />
-				<span>{t('Bulletin updates')}</span>
-				<span class="ml-auto text-muted-foreground"
-					>{t(notifications.bulletin ? 'On' : 'Off')}</span
+			{#if notifications.alerts !== undefined}
+				<div class="flex flex-wrap items-start justify-between gap-3">
+					<div class="min-w-0 flex-1">
+						<p class="font-medium text-foreground">{t('Workspace alerts')}</p>
+						<p class="mt-0.5 text-meta">
+							{t('Send an email or SMS when the workspace needs an administrator. The bell always shows it.')}
+						</p>
+					</div>
+					<button
+						{...alertsSwitch.attrs()}
+						disabled={notifications.saving === true || !hasAnyDestination}
+						aria-label={t('Notify when the workspace needs attention')}
+						data-notification-alerts
+						class="inline-flex shrink-0 items-center gap-2 rounded-control text-xs font-medium text-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+					>
+						<span
+							class={[
+								'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors',
+								notifications.alerts ? 'bg-primary' : 'bg-muted-foreground/30'
+							]}
+						>
+							<span
+								class={[
+									'inline-block size-3.5 rounded-full bg-background transition-transform',
+									notifications.alerts ? 'translate-x-4.5' : 'translate-x-1'
+								]}
+							></span>
+						</span>
+						<span class="min-w-[2rem] text-left">{t(notifications.alerts ? 'On' : 'Off')}</span>
+					</button>
+				</div>
+			{/if}
+
+			<div class="flex flex-wrap items-start justify-between gap-3">
+				<div class="min-w-0 flex-1">
+					<p class="font-medium text-foreground">{t('Bulletin updates')}</p>
+					<p class="mt-0.5 text-meta">
+						{t(
+							'Send an email or SMS for Bulletin comments, @mentions and ticket status changes. The in-app bell always shows them.'
+						)}
+					</p>
+				</div>
+				<button
+					{...bulletinSwitch.attrs()}
+					disabled={notifications.saving === true || !hasAnyDestination}
+					aria-label={t('Notify by email or SMS for Bulletin updates')}
+					data-notification-bulletin
+					class="inline-flex shrink-0 items-center gap-2 rounded-control text-xs font-medium text-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
 				>
-			</Button>
-			<p class="text-xs text-muted-foreground">
-				{t(
-					'Send an email or SMS for Bulletin comments, @mentions and ticket status changes. The in-app bell always shows them.'
-				)}
-			</p>
-		</Stack>
+					<span
+						class={[
+							'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors',
+							notifications.bulletin ? 'bg-primary' : 'bg-muted-foreground/30'
+						]}
+					>
+						<span
+							class={[
+								'inline-block size-3.5 rounded-full bg-background transition-transform',
+								notifications.bulletin ? 'translate-x-4.5' : 'translate-x-1'
+							]}
+						></span>
+					</span>
+					<span class="min-w-[2rem] text-left">{t(notifications.bulletin ? 'On' : 'Off')}</span>
+				</button>
+			</div>
+		</section>
 
 		{#if section === 'all'}
-			<div class="h-px bg-border"></div>
+			<div class="h-px bg-border/60"></div>
 		{/if}
 	{/if}
 
 	{#if section === 'all' || section === 'preferences'}
-	<Stack gap="sm">
-		<Button
-			variant="outline"
-			{...soundSwitch.attrs()}
-			aria-label={t('Play sounds')}
-			class="w-full justify-start"
-		>
-			<Icon name={enabled ? 'lucide:volume-1' : 'lucide:volume-x'} class="size-4" />
-			<span>{t('Play sounds')}</span><span class="ml-auto">{t(enabled ? 'On' : 'Off')}</span>
-		</Button>
-		<p class="text-sm text-muted-foreground">
-			{t(
-				'Chimes for notifications, approvals and Norbius completions. Saved for your account in this browser.'
-			)}
-		</p>
-	</Stack>
-	<Stack gap="sm">
-		<Inline
-			><Button variant="outline" disabled={!enabled || status === 'unavailable'} onclick={on_test}>
-				<Icon name="lucide:play" class="size-4" />{t('Test sound')}
-			</Button></Inline
-		>
-		<p role="status" class="text-sm text-muted-foreground">
-			{#if !enabled}{t('Sounds are off.')}
-			{:else if status === 'unavailable'}{t('This browser does not support sound playback.')}
-			{:else if status === 'needs-gesture'}{t('Click Test sound to enable audio in this browser.')}
-			{:else if status === 'blocked'}{t(
-					'Audio is blocked or paused. Allow sound in your browser’s site settings, then click Test sound.'
-				)}
-			{:else}{t(
-					'Browser audio is ready. If you hear nothing, check the tab’s mute setting and your device volume.'
-				)}{/if}
-		</p>
-	</Stack>
+		<section class="flex flex-col gap-1.5">
+			<div class="flex flex-wrap items-center justify-between gap-3">
+				<div class="min-w-0 flex-1">
+					<p class="font-medium text-foreground">{t('Play sounds')}</p>
+					<p class="mt-0.5 text-meta">
+						{t(
+							'Chimes for notifications, approvals and Norbius completions. Saved for your account in this browser.'
+						)}
+					</p>
+				</div>
+				<div class="flex shrink-0 flex-wrap items-center gap-3">
+					<Button
+						variant="outline"
+						class="h-7 px-2.5 text-xs"
+						disabled={!enabled || status === 'unavailable'}
+						onclick={on_test}
+					>
+						<Icon name="lucide:play" class="size-3" />{t('Test sound')}
+					</Button>
+					<button
+						{...soundSwitch.attrs()}
+						aria-label={t('Play sounds')}
+						class="inline-flex shrink-0 items-center gap-2 rounded-control text-xs font-medium text-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+					>
+						<span
+							class={[
+								'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors',
+								enabled ? 'bg-primary' : 'bg-muted-foreground/30'
+							]}
+						>
+							<span
+								class={[
+									'inline-block size-3.5 rounded-full bg-background transition-transform',
+									enabled ? 'translate-x-4.5' : 'translate-x-1'
+								]}
+							></span>
+						</span>
+						<span class="min-w-[2rem] text-left">{t(enabled ? 'On' : 'Off')}</span>
+					</button>
+				</div>
+			</div>
+			<p role="status" class="text-meta">
+				{#if !enabled}{t('Sounds are off.')}
+				{:else if status === 'unavailable'}{t('This browser does not support sound playback.')}
+				{:else if status === 'needs-gesture'}{t('Click Test sound to enable audio in this browser.')}
+				{:else if status === 'blocked'}{t(
+						'Audio is blocked or paused. Allow sound in your browser’s site settings, then click Test sound.'
+					)}
+				{:else}{t(
+						'Browser audio is ready. If you hear nothing, check the tab’s mute setting and your device volume.'
+					)}{/if}
+			</p>
+		</section>
 	{/if}
-</Stack>
+</div>

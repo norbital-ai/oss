@@ -1,6 +1,7 @@
 <!--
 @component
-The sheet the open card is read and worked in: its kind and status in the header, its composer and actions pinned below.
+The sheet the open card is read and worked in: its #number, title and status in the header, its composer and actions
+pinned below.
 -->
 <script lang="ts">
 	import { Badge, Sheet } from '@norbital-ai/ui';
@@ -14,6 +15,10 @@ The sheet the open card is read and worked in: its kind and status in the header
 		sheet,
 		memory,
 		title,
+		heading,
+		number,
+		subject,
+		route = null,
 		marks,
 		actions: beside,
 		footer,
@@ -26,8 +31,13 @@ The sheet the open card is read and worked in: its kind and status in the header
 		/** What its width is remembered under. */
 		memory: string;
 		title: string;
+		/** Optional custom heading (e.g. inline-editable title for administrators). */
+		heading?: Snippet | undefined;
+		number?: number | undefined;
+		subject?: string | undefined;
+		route?: string | null | undefined;
 		marks: readonly Mark[];
-		actions?: Snippet;
+		actions?: Snippet | undefined;
 		footer: Snippet;
 		children: Snippet;
 		onClose: () => void;
@@ -47,11 +57,29 @@ The sheet the open card is read and worked in: its kind and status in the header
 >
 	{#snippet header()}
 		{#if sheet.status === 'ready'}
-			<Cluster gap="xs">
-				{#each marks as mark (mark)}
-					<Badge variant={mark.variant}>{t(mark.label)}</Badge>
-				{/each}
-			</Cluster>
+			<div class="flex min-w-0 flex-col gap-1">
+				{#if heading}
+					{@render heading()}
+				{:else if subject !== undefined}
+					<h2
+						class="line-clamp-2 min-w-0 text-base leading-snug font-medium break-words text-foreground md:text-heading"
+						title={subject}
+					>
+						{#if number !== undefined}<span
+								class="mr-1.5 font-mono text-sm font-medium text-muted-foreground tabular-nums"
+								>#{number}</span
+							>{/if}<span>{subject}</span>
+					</h2>
+				{/if}
+				<Cluster gap="xs" class="items-center">
+					{#each marks as mark (mark)}
+						<Badge variant={mark.variant}>{t(mark.label)}</Badge>
+					{/each}
+					{#if route}
+						<code class="truncate font-mono text-micro text-muted-foreground">{route}</code>
+					{/if}
+				</Cluster>
+			</div>
 		{/if}
 	{/snippet}
 	{#snippet actions()}

@@ -532,15 +532,16 @@
 {/snippet}
 
 {#if tab !== null}
-	<Stack gap="md" size="fill" data-workspace-connections={show}>
+	<Stack gap="sm" size="fill" data-workspace-connections={show}>
 		{#if offers.error !== undefined}
-			<p role="alert" class="text-sm text-destructive">{t(offers.error.message)}</p>
+			<p role="alert" class="shrink-0 text-xs text-destructive">{t(offers.error.message)}</p>
 		{/if}
 
 		<Table
 			{ctx}
 			of={tableRows}
 			key={`workspace-connections-${show}`}
+			chrome="integrated"
 			on_open={(row) => goInstance(row.id)}
 			toolbar={{
 				title: t(tab.title),
@@ -574,18 +575,52 @@
 						]}
 		>
 			{#snippet empty()}
-				<EmptyState variant="inset" icon="link" title={t(tab.none)} hint={t(tab.none_hint)}>
-					{#if workspaceDefinitions.length > 0}
-						<Button variant="outline" onclick={add} data-connection-add>
-							<Icon name="lucide:plus" class="size-4" />{t(tab.add)}
-						</Button>
-					{/if}
-				</EmptyState>
+				{#if tableRows.length === 0 && unset.length > 0}
+					<div class="flex h-full min-h-0 w-full flex-col overflow-y-auto px-4 py-6">
+						<div class="m-auto flex w-full max-w-4xl flex-col gap-5">
+							<EmptyState variant="inset" icon="link" title={t(tab.none)} hint={t(tab.none_hint)} />
+							<div class="flex flex-col gap-2.5 border-t border-border/60 pt-4">
+								<p class="text-overline">{t('Available to connect')}</p>
+								<Grid minimum="card" gap="sm">
+									{#each unset as def (def.name)}
+										<div
+											class="flex min-w-0 items-start justify-between gap-3 overflow-hidden rounded-control border border-border bg-background px-3 py-2.5"
+											data-available-connection={def.name}
+										>
+											<div class="flex min-w-0 flex-1 items-start gap-2.5">
+												<span class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-control border border-border bg-card">
+													<Icon name={offerOf(def.name)?.providers[0]?.icon ?? driverIcon(def.driver)} class="size-4" />
+												</span>
+												<div class="min-w-0 flex-1">
+													<p class="truncate text-xs font-medium text-foreground">{defTitle(def)}</p>
+													{#if def.description !== ''}
+														<p class="line-clamp-2 text-meta" title={t(def.description)}>{t(def.description)}</p>
+													{/if}
+												</div>
+											</div>
+											<Button variant="outline" class="h-7 shrink-0 self-center px-2.5 text-xs" onclick={() => installDefinition(def)}>
+												{t('Set up')}
+											</Button>
+										</div>
+									{/each}
+								</Grid>
+							</div>
+						</div>
+					</div>
+				{:else}
+					<EmptyState variant="inset" icon="link" title={t(tab.none)} hint={t(tab.none_hint)}>
+						{#if workspaceDefinitions.length > 0}
+							<Button variant="outline" onclick={add} data-connection-add>
+								<Icon name="lucide:plus" class="size-4" />{t(tab.add)}
+							</Button>
+						{/if}
+					</EmptyState>
+				{/if}
 			{/snippet}
 		</Table>
 
-		{#if unset.length > 0}
-			<Stack gap="xs" class="max-h-[45%] shrink-0 overflow-y-auto pr-0.5">
+		{#if tableRows.length > 0 && unset.length > 0}
+			<Stack gap="xs" class="max-h-[40%] shrink-0 overflow-y-auto pr-0.5">
 				<p class="text-overline">{t('Available to connect')}</p>
 				<Grid minimum="card" gap="sm">
 					{#each unset as def (def.name)}
@@ -598,13 +633,13 @@
 									<Icon name={offerOf(def.name)?.providers[0]?.icon ?? driverIcon(def.driver)} class="size-4" />
 								</span>
 								<div class="min-w-0 flex-1">
-									<p class="truncate text-sm font-medium text-foreground">{defTitle(def)}</p>
+									<p class="truncate text-xs font-medium text-foreground">{defTitle(def)}</p>
 									{#if def.description !== ''}
 										<p class="line-clamp-2 text-meta" title={t(def.description)}>{t(def.description)}</p>
 									{/if}
 								</div>
 							</div>
-							<Button variant="outline" class="shrink-0 self-center" onclick={() => installDefinition(def)}>
+							<Button variant="outline" class="h-7 shrink-0 self-center px-2.5 text-xs" onclick={() => installDefinition(def)}>
 								{t('Set up')}
 							</Button>
 						</div>

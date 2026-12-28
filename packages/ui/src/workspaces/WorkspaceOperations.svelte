@@ -221,29 +221,6 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 						: format_metric_value('seconds', row.dwell_ms / 1000, host.locale)
 			}))
 	);
-	const ACCESS: { readonly [audience: string]: string } = {
-		staff: 'Norbius (staff)',
-		member: 'Norbius (member)',
-		channel: 'Envoy',
-		system: 'System agent'
-	};
-	const cost = (value: number) =>
-		new Intl.NumberFormat(host.locale, {
-			style: 'currency',
-			currency: 'USD',
-			maximumFractionDigits: 4
-		}).format(value);
-	const turnRows = $derived(
-		(data.activity?.turns ?? []).map((row) => ({
-			id: row.audience,
-			used_by: t(ACCESS[row.audience] ?? row.audience),
-			turns: row.turns,
-			failed: row.failed,
-			steps: row.steps,
-			tool_errors: row.tool_errors,
-			cost: cost(row.cost)
-		}))
-	);
 
 	// Group telemetry KPI charts into focused domain tabs so operators never scroll a wall of 18+ charts.
 	type TelemetryChart = WorkspaceOperationsData['usage'][number];
@@ -396,73 +373,47 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 		>{row.status}</Badge
 	>
 {/snippet}
+{#snippet activityTrailing()}
+	{@const use = data.activity}
+	{#if use !== null && !(use.people === 0 && use.pages.length === 0)}
+		<span class="px-1 text-meta tabular-nums">{t('People who opened a page')}: {use.people}</span>
+	{/if}
+	{@render ranges()}
+{/snippet}
 {#snippet activity()}
 	{@const use = data.activity}
 	{#if use === null}{@render unserved()}{:else}
-		<div class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3">
-			<div class="flex shrink-0 flex-wrap items-center justify-between gap-3">
-				<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-					<h2 class="text-sm font-semibold">{t('Activity')}</h2>
-					{#if !(use.people === 0 && use.pages.length === 0 && use.turns.length === 0)}
-						<span class="text-meta tabular-nums"
-							>{t('People who opened a page')}: {use.people}</span
-						>
-					{/if}
-				</div>
-				{@render ranges()}
-			</div>
-			{#if use.people === 0 && use.pages.length === 0 && use.turns.length === 0}
-				<EmptyState
-					variant="inset"
-					size="fill"
-					icon="history"
-					title={t('No activity recorded in this range.')}
-				/>
-			{:else}
-				<div class="flex min-h-0 flex-1 flex-col">
-					<Table
-						{ctx}
-						of={pageRows}
-						key="activity-pages"
-						layout="grid"
-						toolbar={{
-							title: t('Pages'),
-							description: false,
-							filter: false,
-							export: false,
-							select: false,
-							new: false
-						}}
-						columns={[
-							{ field: 'route', label: t('Page'), cell: routeCell },
-							{ field: 'views', label: t('Views'), align: 'end', width: 96 },
-							{ field: 'people', label: t('People'), align: 'end', width: 96 },
-							{ field: 'dwell', label: t('Average time open'), align: 'end', width: 175 }
-						]}
+		<div class="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+			<Table
+				{ctx}
+				of={pageRows}
+				key="activity-pages"
+				chrome="integrated"
+				layout="grid"
+				toolbar={{
+					title: t('Pages'),
+					description: false,
+					filter: false,
+					export: false,
+					select: false,
+					new: false,
+					trailing: activityTrailing
+				}}
+				columns={[
+					{ field: 'route', label: t('Page'), cell: routeCell },
+					{ field: 'views', label: t('Views'), align: 'end', width: 96 },
+					{ field: 'people', label: t('People'), align: 'end', width: 96 },
+					{ field: 'dwell', label: t('Average time open'), align: 'end', width: 175 }
+				]}
+			>
+				{#snippet empty()}
+					<EmptyState
+						variant="inset"
+						icon="history"
+						title={t('No activity recorded in this range.')}
 					/>
-				</div>
-				{#if turnRows.length > 0}
-					<section class="flex shrink-0 flex-col gap-1.5" aria-label={t('Assistant activity')}>
-						<h3 class="text-xs font-semibold text-foreground">{t('Assistant activity')}</h3>
-						<Table
-							{ctx}
-							of={turnRows}
-							key="activity-turns"
-							controlled
-							embedded
-							toolbar={false}
-							columns={[
-								{ field: 'used_by', label: t('Used by') },
-								{ field: 'turns', label: t('Turns'), align: 'end', width: 84 },
-								{ field: 'failed', label: t('Failed'), align: 'end', width: 84 },
-								{ field: 'steps', label: t('Steps'), align: 'end', width: 84 },
-								{ field: 'tool_errors', label: t('Tool errors'), align: 'end', width: 100 },
-								{ field: 'cost', label: t('Cost'), align: 'end', width: 110 }
-							]}
-						/>
-					</section>
-				{/if}
-			{/if}
+				{/snippet}
+			</Table>
 		</div>
 	{/if}
 {/snippet}
@@ -669,6 +620,7 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 				{ctx}
 				of={memberRows}
 				key="users"
+				chrome="integrated"
 				toolbar={{
 					title: t('Users'),
 					description: false,

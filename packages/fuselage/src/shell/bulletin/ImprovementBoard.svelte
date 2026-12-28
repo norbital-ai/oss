@@ -105,21 +105,35 @@ read; the browser skips the cards out of sight.
 					onOpen(card.id);
 				}}
 			>
-				<span class="flex items-center justify-between gap-2">
-					<span class="flex min-w-0 items-center gap-1">
+				<span class="flex items-start justify-between gap-2">
+					<span class="flex min-w-0 flex-wrap items-center gap-1">
 						<span class="font-mono text-micro text-muted-foreground tabular-nums">#{card.number}</span>
 						<Badge variant="outline">{card.kindLabel}</Badge>
-						{#if lane === 'yours' || lane === 'closed'}
+						{#if lane === 'closed'}
 							<Badge variant={status.variant}>{card.statusLabel}</Badge>
 						{/if}
+						{#if card.change_id !== null}
+							<span
+								class="shrink-0 whitespace-nowrap rounded-badge border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-micro text-foreground tabular-nums"
+							>
+								!{card.change_id}
+							</span>
+						{/if}
 					</span>
-					{#if card.change_id !== null}
-						<span
-							class="rounded-badge border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-micro text-foreground tabular-nums"
-						>
-							!{card.change_id}
-						</span>
-					{/if}
+					<span
+						class="flex shrink-0 items-center gap-1.5 pt-0.5 text-micro text-muted-foreground tabular-nums"
+					>
+						{#if card.report_count > 1}
+							<span
+								class="inline-flex items-center gap-0.5"
+								title={`${card.report_count} ${t('reports')}`}
+							>
+								<Icon name="lucide:layers" class="size-3" />
+								{card.report_count}
+							</span>
+						{/if}
+						<span>{age(card.updated_at, t)}</span>
+					</span>
 				</span>
 				<span class="line-clamp-2 text-[13px] leading-snug font-medium text-foreground">{card.title}</span>
 				{#if card.route !== null}
@@ -128,19 +142,6 @@ read; the browser skips the cards out of sight.
 				{#if card.last !== null}
 					<span class="text-meta line-clamp-2">{card.last}</span>
 				{/if}
-				<span
-					class="flex flex-wrap items-center justify-between gap-1.5 border-t border-border/50 pt-1.5 text-micro text-muted-foreground"
-				>
-					<span class="inline-flex items-center gap-1 tabular-nums">
-						<Icon name="lucide:layers" class="size-3" />
-						{card.report_count}
-						{t(card.report_count === 1 ? 'report' : 'reports')}
-						{#if card.reporters > 1}
-							· {card.reporters} {t('people')}
-						{/if}
-					</span>
-					<span>{age(card.updated_at, t)}</span>
-				</span>
 			</button>
 		</div>
 	{:else}

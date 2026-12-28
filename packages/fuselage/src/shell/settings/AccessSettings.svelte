@@ -183,17 +183,14 @@
 		fork(saveAccess());
 	}}
 >
-	<Scroll name="access-settings" size="fill" layout="stack" gap="md">
-		<div class="flex max-w-3xl flex-col gap-4">
+	<Scroll name="access-settings" size="fill">
+		<div class="flex w-full flex-col gap-5 pb-4 text-xs">
 			<!-- Self sign-up admission -->
-			<section
-				class="flex flex-col gap-3 rounded-lg border border-border bg-card p-4"
-				data-access-signup
-			>
+			<section class="flex flex-col gap-2.5" data-access-signup>
 				{#if settings.signup !== null}
 					<div class="flex flex-wrap items-start justify-between gap-3">
 						<div class="min-w-0 flex-1">
-							<h3 class="text-sm font-medium text-foreground">{t('Self sign-up')}</h3>
+							<p class="text-overline">{t('Self sign-up')}</p>
 							<p class="mt-0.5 text-meta">
 								{t('Allow newcomers to join this workspace without an invitation.')}
 							</p>
@@ -203,7 +200,7 @@
 							aria-label={t('Newcomers may sign up')}
 							disabled={togglingSignup}
 							data-access-signup-switch
-							class="inline-flex shrink-0 items-center gap-2 rounded-md text-xs font-medium text-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+							class="inline-flex shrink-0 items-center gap-2 rounded-control text-xs font-medium text-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
 						>
 							<span
 								class={[
@@ -223,7 +220,7 @@
 							</span>
 						</button>
 					</div>
-					<div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/60 pt-3 text-xs">
+					<div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
 						<Inline gap="xs" align="center">
 							<span class="text-muted-foreground">{t('Via')}:</span>
 							<span class="font-medium text-foreground">{signupViaText}</span>
@@ -251,12 +248,10 @@
 						{/if}
 					</div>
 				{:else}
-					<div class="flex items-start gap-3">
-						<span class="grid size-8 shrink-0 place-items-center rounded-md border border-border bg-muted/40 text-muted-foreground">
-							<Icon name="lucide:lock" class="size-4" />
-						</span>
+					<div class="flex items-start gap-2.5">
+						<Icon name="lucide:lock" class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
 						<div class="min-w-0 flex-1">
-							<h3 class="text-sm font-medium text-foreground">{t('Invite-only')}</h3>
+							<p class="font-medium text-foreground">{t('Invite-only')}</p>
 							<p class="mt-0.5 text-meta">
 								{t(
 									'Self sign-up is not declared in workspace source. Only invited members may join this workspace.'
@@ -267,102 +262,97 @@
 				{/if}
 			</section>
 
-			<!-- Session lifetime -->
-			<section
-				class="flex flex-col gap-3 rounded-lg border border-border bg-card p-4"
-				data-access-sessions
-			>
-				<Stack gap="xs">
-					<h3 class="text-sm font-medium text-foreground">{t('Session duration')}</h3>
-					<div class="flex flex-wrap gap-1.5" role="group" aria-label={t('Session duration')}>
-						{#each sessionOptions as days (days)}
-							{@const active = sessionDays === days}
-							<button
-								type="button"
-								aria-pressed={active}
-								data-session-preset={days}
-								onclick={() => {
-									dirtyTouched = true;
-									sessionDays = days;
-								}}
-								class="min-h-8 rounded-md border px-3 text-xs font-medium tabular-nums transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 {active
-									? 'border-primary bg-primary text-primary-foreground'
-									: 'border-border-control bg-background text-foreground hover:bg-surface-hover'}"
-							>
-								{daysLabel(days)}
-							</button>
-						{/each}
+			<!-- Session lifetime & invitation expiry -->
+			<section class="flex flex-col gap-4 border-t border-border/60 pt-4">
+				<div class="flex flex-col gap-2" data-access-sessions>
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<span class="font-medium text-foreground">{t('Session duration')}</span>
+						<div class="flex flex-wrap gap-1.5" role="group" aria-label={t('Session duration')}>
+							{#each sessionOptions as days (days)}
+								{@const active = sessionDays === days}
+								<button
+									type="button"
+									aria-pressed={active}
+									data-session-preset={days}
+									onclick={() => {
+										dirtyTouched = true;
+										sessionDays = days;
+									}}
+									class="min-h-7 rounded-control border px-2.5 text-xs font-medium tabular-nums transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-10 {active
+										? 'border-primary bg-primary text-primary-foreground'
+										: 'border-border-control bg-background text-foreground hover:bg-surface-hover'}"
+								>
+									{daysLabel(days)}
+								</button>
+							{/each}
+						</div>
 					</div>
-				</Stack>
-				<p class="text-meta" data-session-preview>
-					{t(
-						'Active members stay signed in automatically. Anyone inactive for {days} is signed out. Applies to new sessions and existing sessions on their next daily refresh.'
-					).replace('{days}', daysLabel(sessionDays))}
-				</p>
-				{#if sessionDays === 1}
-					<div
-						role="status"
-						class="flex items-start gap-2 rounded-md border border-tone-warning-border bg-tone-warning-bg px-3 py-2 text-xs text-tone-warning-text"
-						data-session-warning
-					>
-						<Icon name="lucide:triangle-alert" class="mt-0.5 size-4 shrink-0" />
-						<span>{t('Frequent sign-ins: members will be asked to verify again after 1 day away.')}</span>
-					</div>
-				{:else if sessionDays >= 90}
-					<div
-						role="status"
-						class="flex items-start gap-2 rounded-md border border-tone-warning-border bg-tone-warning-bg px-3 py-2 text-xs text-tone-warning-text"
-						data-session-warning
-					>
-						<Icon name="lucide:triangle-alert" class="mt-0.5 size-4 shrink-0" />
-						<span>
-							{t(
-								'Long-lived sessions on unattended devices remain signed in for up to {days} without activity.'
-							).replace('{days}', daysLabel(sessionDays))}
-						</span>
-					</div>
-				{/if}
-			</section>
+					<p class="text-meta" data-session-preview>
+						{t(
+							'Active members stay signed in automatically. Anyone inactive for {days} is signed out. Applies to new sessions and existing sessions on their next daily refresh.'
+						).replace('{days}', daysLabel(sessionDays))}
+					</p>
+					{#if sessionDays === 1}
+						<div
+							role="status"
+							class="flex items-start gap-2 rounded-control border border-tone-warning-border bg-tone-warning-bg px-3 py-2 text-xs text-tone-warning-text"
+							data-session-warning
+						>
+							<Icon name="lucide:triangle-alert" class="mt-0.5 size-3.5 shrink-0" />
+							<span>{t('Frequent sign-ins: members will be asked to verify again after 1 day away.')}</span>
+						</div>
+					{:else if sessionDays >= 90}
+						<div
+							role="status"
+							class="flex items-start gap-2 rounded-control border border-tone-warning-border bg-tone-warning-bg px-3 py-2 text-xs text-tone-warning-text"
+							data-session-warning
+						>
+							<Icon name="lucide:triangle-alert" class="mt-0.5 size-3.5 shrink-0" />
+							<span>
+								{t(
+									'Long-lived sessions on unattended devices remain signed in for up to {days} without activity.'
+								).replace('{days}', daysLabel(sessionDays))}
+							</span>
+						</div>
+					{/if}
+				</div>
 
-			<!-- Invitation expiry -->
-			<section
-				class="flex flex-col gap-3 rounded-lg border border-border bg-card p-4"
-				data-access-invitations
-			>
-				<Stack gap="xs">
-					<h3 class="text-sm font-medium text-foreground">{t('Invitation expiry')}</h3>
-					<div class="flex flex-wrap gap-1.5" role="group" aria-label={t('Invitation expiry')}>
-						{#each invitationOptions as days (days)}
-							{@const active = invitationDays === days}
-							<button
-								type="button"
-								aria-pressed={active}
-								data-invitation-preset={days}
-								onclick={() => {
-									dirtyTouched = true;
-									invitationDays = days;
-								}}
-								class="min-h-8 rounded-md border px-3 text-xs font-medium tabular-nums transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 {active
-									? 'border-primary bg-primary text-primary-foreground'
-									: 'border-border-control bg-background text-foreground hover:bg-surface-hover'}"
-							>
-								{daysLabel(days)}
-							</button>
-						{/each}
+				<div class="flex flex-col gap-1.5 pt-1" data-access-invitations>
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<span class="font-medium text-foreground">{t('Invitation expiry')}</span>
+						<div class="flex flex-wrap gap-1.5" role="group" aria-label={t('Invitation expiry')}>
+							{#each invitationOptions as days (days)}
+								{@const active = invitationDays === days}
+								<button
+									type="button"
+									aria-pressed={active}
+									data-invitation-preset={days}
+									onclick={() => {
+										dirtyTouched = true;
+										invitationDays = days;
+									}}
+									class="min-h-7 rounded-control border px-2.5 text-xs font-medium tabular-nums transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-10 {active
+										? 'border-primary bg-primary text-primary-foreground'
+										: 'border-border-control bg-background text-foreground hover:bg-surface-hover'}"
+								>
+									{daysLabel(days)}
+								</button>
+							{/each}
+						</div>
 					</div>
-				</Stack>
-				<p class="text-meta tabular-nums" data-invitation-preview>
-					{t('An invitation sent now expires on {date}.').replace('{date}', exampleExpiryDate)}
-				</p>
+					<p class="text-meta tabular-nums" data-invitation-preview>
+						{t('An invitation sent now expires on {date}.').replace('{date}', exampleExpiryDate)}
+					</p>
+				</div>
 			</section>
 
 			<!-- Emergency sign-out -->
 			<section
-				class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/20 p-4"
+				class="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4"
 				data-access-sign-out-all
 			>
 				<div class="min-w-0 flex-1">
-					<h3 class="text-sm font-medium text-foreground">{t('Active member sessions')}</h3>
+					<p class="font-medium text-foreground">{t('Active member sessions')}</p>
 					<p class="mt-0.5 text-meta">
 						{t('Revoke workspace sessions across all browsers and apps. Members sign in again with a fresh code.')}
 					</p>
@@ -383,7 +373,7 @@
 		</div>
 	</Scroll>
 
-	<Cluster gap="sm" justify="end" class="shrink-0 border-t border-border pt-3">
+	<Cluster gap="sm" justify="end" class="shrink-0 border-t border-border/60 pt-3">
 		{#if isDirty}
 			<Button type="button" variant="ghost" disabled={savingAccess} onclick={resetAccess}>
 				{t('Reset')}

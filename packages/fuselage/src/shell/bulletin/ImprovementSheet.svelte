@@ -5,7 +5,7 @@ An administrator's sheet of the open card: what it is about across all grouped r
 -->
 <script lang="ts">
 	import { Badge, Button, Icon, initials, TabStrip, type UiContext } from '@norbital-ai/ui';
-	import { watch } from '@norbital-ai/ui/behaviors';
+	import { create_inline_edit, watch } from '@norbital-ai/ui/behaviors';
 	import { Inline, Stack } from '@norbital-ai/ui/layout';
 	import {
 		cardPath,
@@ -102,22 +102,68 @@ An administrator's sheet of the open card: what it is about across all grouped r
 	const comments = $derived(commentsOf(timeline));
 	const waiting = $derived(confirms.status === 'ready' ? confirms.items.length : 0);
 	const counted = (count: number) => (count > 0 ? { count } : {});
+	const edit = create_inline_edit({
+		value: () => card?.thread.title ?? '',
+		disabled: () => busy || card === null,
+		commit: (_id, text) => {
+			const title = text.trim();
+			if (card !== null && title !== '' && title !== card.thread.title)
+				act((id) => api.renameImprovement(id, title));
+		}
+	});
 </script>
 
 <CardSheet
 	{sheet}
 	memory="workspace-improvement-sheet"
 	title={card ? `#${card.thread.number} ${card.thread.title}` : t('Improvement details')}
+	route={card?.thread.route ?? null}
 	marks={card === null ? [] : [KIND[card.thread.kind], STATUS[card.thread.status]]}
 	onClose={() => onNavigate('/workspace/bulletin')}
 	{t}
 >
+	{#snippet heading()}
+		{#if card !== null}
+			{@const { thread } = card}
+			{#if edit.is_editing(thread.id)}
+				<input
+					{@attach edit.input}
+					{...edit.input_attrs()}
+					onpointerdown={(event) => event.stopPropagation()}
+					class="-mx-1 min-w-0 rounded-sm bg-muted px-1 text-heading text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+					aria-label={t('Cluster title')}
+					maxlength={120}
+				/>
+			{:else}
+				<div class="group flex min-w-0 items-start gap-1.5">
+					<h2
+						class="line-clamp-2 min-w-0 text-base leading-snug font-medium break-words text-foreground md:text-heading"
+						title={thread.title}
+					>
+						<span class="mr-1.5 font-mono text-sm font-medium text-muted-foreground tabular-nums"
+							>#{thread.number}</span
+						><span>{thread.title}</span>
+					</h2>
+					<button
+						type="button"
+						class="grid size-6 shrink-0 place-items-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:opacity-100"
+						aria-label={t('Rename cluster')}
+						title={t('Rename cluster')}
+						disabled={busy}
+						onclick={() => edit.begin(thread.id, 'imperative')}
+					>
+						<Icon name="lucide:pencil" class="size-3.5" />
+					</button>
+				</div>
+			{/if}
+		{/if}
+	{/snippet}
 	{#snippet actions()}
 		{#if card !== null}
 			{@const { thread, reports, subscribed } = card}
 			<Button
 				variant={subscribed ? 'secondary' : 'ghost'}
-				class="h-7 px-2 text-xs"
+				class="h-8 px-2 text-xs"
 				disabled={busy}
 				aria-pressed={subscribed}
 				aria-label={t(subscribed ? 'Unsubscribe from updates' : 'Subscribe to updates')}
@@ -176,46 +222,33 @@ An administrator's sheet of the open card: what it is about across all grouped r
 		{#if card !== null}
 			{@const { thread, reports, links } = card}
 			<Stack gap="md">
-				<CardHeading {api} {thread} {reports} {links} {busy} {act} {onNavigate} {t} />
-				<div class="flex items-center justify-between gap-2 border-b border-border">
-					<TabStrip
-						items={[
-							{
-								name: 'thread',
-								title: t('Norbius thread'),
-								icon: 'lucide:bot',
-								...(waiting > 0 ? { icon_class: 'text-warning' } : {}),
-								...counted(said.length + waiting)
-							},
-							{
-								name: 'comments',
-								title: t('Comments'),
-								icon: 'lucide:message-square',
-								...counted(comments.length)
-							}
-						]}
-						value={desk.tab}
-						on_value_change={(name) => {
-							if (name === 'thread' || name === 'comments') {
-								desk.tab = name;
-								onNavigate(`/workspace/bulletin/${encodeURIComponent(thread.id)}/${name}`);
-							}
-						}}
-						label={t('Thread views')}
-						level={2}
-						class="border-b-0"
-					/>
-					{#if desk.tab === 'thread' && thread.conversation !== null && onConversation !== null}
-						{@const conversation = thread.conversation}
-						<Button
-							variant="ghost"
-							class="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
-							onclick={() => onConversation(conversation)}
-						>
-							<Icon name="lucide:scroll-text" class="size-3.5" />{t('Full transcript')}
-						</Button>
-					{/if}
-				</div>
+				<CardHeading {thread} {reports} {links} {onNavigate} {t} />
+				<TabStrip
+					items={[
+						{
+							name: 'thread',
+							title: t('Norbius thread'),
+							icon: 'lucide:bot',
+							...(waiting > 0 ? { icon_class: 'text-warning' } : {}),
+							...counted(said.length + waiting)
+						},
+						{
+							name: 'comments',
+							title: t('Comments'),
+							icon: 'lucide:message-square',
+							...counted(comments.length)
+						}
+					]}
+					value={desk.tab}
+					on_value_change={(name) => {
+						if (name === 'thread' || name === 'comments') {
+							desk.tab = name;
+							onNavigate(`/workspace/bulletin/${encodeURIComponent(thread.id)}/${name}`);
+						}
+					}}
+					label={t('Thread views')}
+					level={2}
+				/>
 				{#if desk.tab === 'thread'}
 					<Conversation {ctx} {api} {thread} {said} {confirms} {busy} {act} {t} />
 				{:else}
@@ -233,14 +266,14 @@ An administrator's sheet of the open card: what it is about across all grouped r
 								{#each comments as { id, actor, at, entry } (id)}
 									{#if entry._tag === 'Linked'}
 										<li
-											class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/20 px-3 py-2 text-xs text-muted-foreground"
+											class="flex flex-wrap items-center justify-between gap-2 px-1 py-0.5 text-meta"
 										>
 											<Inline gap="xs" class="min-w-0">
 												<Icon
 													name={entry.kind === 'solved_by'
 														? 'lucide:corner-down-right'
 														: 'lucide:link-2'}
-													class="size-3.5 shrink-0"
+													class="size-3 shrink-0 text-muted-foreground"
 												/>
 												<span class="truncate">
 													<strong class="font-medium text-foreground">{actor}</strong>
@@ -257,7 +290,7 @@ An administrator's sheet of the open card: what it is about across all grouped r
 												<button
 													type="button"
 													onclick={() => onNavigate(cardPath(entry.ticket))}
-													class="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 font-mono text-xs font-medium text-foreground hover:bg-accent"
+													class="inline-flex cursor-pointer items-center gap-1 rounded border border-border/80 bg-muted/40 px-1.5 py-0.5 font-mono text-xs font-medium text-foreground hover:bg-accent"
 												>
 													#{entry.number}
 													<span class="max-w-40 truncate font-sans font-normal text-muted-foreground"
@@ -265,7 +298,7 @@ An administrator's sheet of the open card: what it is about across all grouped r
 													>
 												</button>
 											</Inline>
-											<span class="shrink-0 text-meta tabular-nums">{age(at, t)}</span>
+											<span class="shrink-0 tabular-nums">{age(at, t)}</span>
 										</li>
 									{:else}
 										{@const isLegacyInternal =

@@ -82,7 +82,7 @@ const shown = async (
 	}
 };
 
-it('Activity renders Pages and Assistant activity inside bounded tables ordered by views', () =>
+it('Activity renders Pages inside an integrated bounded table ordered by views and omits Assistant activity', () =>
 	shown('activity', async () => {
 		const previous = { width: window.innerWidth, height: window.innerHeight };
 		await page.viewport(1200, 900);
@@ -94,15 +94,11 @@ it('Activity renders Pages and Assistant activity inside bounded tables ordered 
 				.elements()
 				.map((row) => row.querySelector('td, [role=cell]')?.textContent?.trim())
 				.filter((text): text is string => text !== undefined && text !== '');
-			// most viewed first, then the access points in the host's order
-			expect(cells).toEqual([
-				'/app/sales/orders',
-				'/app/sales/quotes',
-				'Norbius (staff)',
-				'System agent'
-			]);
+			// most viewed first; Assistant/Norbius usage belongs under Metrics → AI, not Activity
+			expect(cells).toEqual(['/app/sales/orders', '/app/sales/quotes']);
 			await expect.element(page.getByText('Not recorded')).toBeInTheDocument();
-			await expect.element(page.getByRole('row', { name: /System agent/ })).toBeInTheDocument();
+			expect(page.getByText('Assistant activity').elements()).toHaveLength(0);
+			expect(page.getByText('Norbius (staff)').elements()).toHaveLength(0);
 		} finally {
 			await page.viewport(previous.width, previous.height);
 		}

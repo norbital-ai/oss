@@ -1,22 +1,23 @@
 <!--
-	The command center's Memory tab: an administrator picks whose notes to manage, the workspace's or a member's, and
-	changes, restores or removes any of them; each change is in the audit trail under their name. Above the list, the switch
-	for the upkeep pass that tidies the memory after it changes, and what its last pass did.
+	The command center's Memory tab: an administrator manages workspace or member notes inside a standard
+	integrated table, with the owner picker shown only when member notes exist and a compact upkeep toggle.
 -->
 <script lang="ts">
 	import { Effect } from 'effect';
-	import { Checkbox, Combobox, EmptyState } from '@norbital-ai/ui';
+	import { Checkbox, Combobox, EmptyState, type UiContext } from '@norbital-ai/ui';
 	import { fork, observe_once } from '@norbital-ai/ui/effect';
 	import type { ShellApi } from '../api-types.ts';
 	import Notes from '../agent/Memory.svelte';
 
 	let {
+		ctx,
 		api,
 		t,
 		locale,
 		selected_owner = undefined,
 		on_owner
 	}: {
+		ctx?: UiContext | undefined;
 		api: {
 			readonly agent: Pick<
 				ShellApi['agent'],
@@ -52,6 +53,8 @@
 			...(one.id === null ? {} : { group: t('Members') })
 		}))
 	);
+	/** Only show the owner switcher when there are member scopes beyond Workspace. */
+	const multipleOwners = $derived(options.length > 1);
 	/** The owner shown: the one picked while they still keep notes, else the workspace. */
 	const owner = $derived(options.some((option) => option.value === picked) ? picked : WORKSPACE);
 	const day = $derived(new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }));
@@ -69,10 +72,10 @@
 	};
 </script>
 
-<div class="flex h-full min-h-0 flex-1 flex-col gap-3" data-memory-center>
-	<div class="flex flex-wrap items-start gap-x-6 gap-y-3">
+{#snippet ownerPicker()}
+	{#if multipleOwners}
 		<Combobox
-			class="w-full max-w-xs"
+			class="w-48"
 			searchable={options.length > 8}
 			aria-label={t('Whose notes')}
 			{options}
@@ -84,51 +87,72 @@
 				}
 			}}
 		/>
-		{#if upkeep.current !== undefined}
-			{@const state = upkeep.current}
-			<label class="flex min-w-0 grow basis-64 items-start gap-2 text-sm" data-memory-upkeep>
-				<Checkbox
-					class="mt-0.5"
-					checked={state.on}
-					disabled={switching.kind === 'saving'}
-					on_checked_change={(next) => turn(next)}
-				/>
-				<span class="min-w-0">
-					<span class="block font-medium">{t('Tidy memory')}</span>
-					<span class="text-meta block">
-						{t(
-							'After notes change, Norbius merges duplicates, notes what each is about, and retires notes that are superseded or no longer relevant. Nothing is deleted.'
-						)}
-					</span>
-					<span class="text-meta block tabular-nums" data-memory-last>
-						{state.last === null
-							? t('Not tidied yet.')
-							: t('Last tidied {at}: {merged} merged, {superseded} superseded, {obsolete} no longer relevant.')
-									.replace('{at}', day.format(new Date(state.last.at)))
-									.replace('{merged}', String(state.last.merged))
-									.replace('{superseded}', String(state.last.superseded))
-									.replace('{obsolete}', String(state.last.obsolete))}
-					</span>
-					{#if switching.kind === 'failed'}
-						<span role="alert" class="block text-destructive">{switching.message}</span>
-					{/if}
-				</span>
-			</label>
-		{:else if upkeep.error}
-			<p role="alert" class="text-sm text-destructive">{upkeep.error.message}</p>
-		{/if}
-	</div>
+	{/if}
+{/snippet}
+
+{#snippet upkeepControl()}
+	{#if upkeep.current !== undefined}
+		{@const state = upkeep.current}
+		<label
+			class="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-sm border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
+			title={t(
+				'After notes change, Norbius merges duplicates, notes what each is about, and retires notes that are superseded or no longer relevant. Nothing is deleted.'
+			)}
+			data-memory-upkeep
+		>
+			<Checkbox
+				checked={state.on}
+				disabled={switching.kind === 'saving'}
+				on_checked_change={(next) => turn(next)}
+			/>
+			<span>{t('Tidy memory')}</span>
+		</label>
+	{/if}
+{/snippet}
+
+{#snippet upkeepStrip()}
+	{#if upkeep.error}
+		<p role="alert" class="shrink-0 border-b border-border bg-tone-destructive-bg px-2.5 py-1 text-xs text-tone-destructive-text">
+			{upkeep.error.message}
+		</p>
+	{:else if switching.kind === 'failed'}
+		<p role="alert" class="shrink-0 border-b border-border bg-tone-destructive-bg px-2.5 py-1 text-xs text-tone-destructive-text">
+			{switching.message}
+		</p>
+	{:else if upkeep.current !== undefined}
+		{@const state = upkeep.current}
+		<div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-2.5 py-1 text-micro text-muted-foreground">
+			<span class="tabular-nums" data-memory-last>
+				{state.last === null
+					? t('Not tidied yet.')
+					: t('Last tidied {at}: {merged} merged, {superseded} superseded, {obsolete} no longer relevant.')
+							.replace('{at}', day.format(new Date(state.last.at)))
+							.replace('{merged}', String(state.last.merged))
+							.replace('{superseded}', String(state.last.superseded))
+							.replace('{obsolete}', String(state.last.obsolete))}
+			</span>
+		</div>
+	{/if}
+{/snippet}
+
+<div class="flex h-full min-h-0 flex-1 flex-col" data-memory-center>
 	{#if owners.error}
 		<EmptyState tone="danger" icon="inbox" title={t('The memory could not be read.')} hint={owners.error.message} />
 	{:else}
 		{#key owner}
 			<Notes
+				{ctx}
 				api={{ agent: api.agent }}
 				load={() => api.agent.memory_of(owner === WORKSPACE ? null : owner)}
 				create={owner === WORKSPACE ? 'workspace' : null}
 				about={owner === WORKSPACE
 					? 'Norbius reads these in every staff member’s chats: your terms, customers’ habits, how things are done here.'
 					: 'Norbius reads these only in this member’s chats. What you change here is in the audit trail under your name.'}
+				controls={multipleOwners ? ownerPicker : undefined}
+				trailing={upkeep.current !== undefined ? upkeepControl : undefined}
+				strip={upkeep.current !== undefined || upkeep.error !== undefined || switching.kind === 'failed'
+					? upkeepStrip
+					: undefined}
 				on_change={() => fork(owners.refetch())}
 				{locale}
 				{t}

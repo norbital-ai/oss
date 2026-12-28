@@ -1476,7 +1476,8 @@ it.each(['manual', 'envoy.create', 'no-policy'] as const)('opens the right chann
 			await expect.element(page.getByRole('radio', { name: /Main WhatsApp/ })).toBeVisible();
 			return;
 		}
-		await expect.element(page.getByRole('heading', { name: 'Channels', exact: true })).toBeVisible();
+		await expect.element(page.getByRole('tab', { name: 'Channels', exact: true })).toHaveAttribute('aria-selected', 'true');
+		await expect.element(page.getByRole('toolbar', { name: 'Channels' })).toBeVisible();
 		await expect.element(page.getByText('Main WhatsApp', { exact: true })).toBeVisible();
 		// Undeclared built-ins must NOT appear under Available to connect
 		await expect.element(page.getByText('Undeclared Discord')).not.toBeInTheDocument();
@@ -1601,6 +1602,8 @@ it('keeps Available to connect descriptions contained inside cards and scrolls S
 		const cardEl = target.querySelector<HTMLElement>('[data-available-connection="sales_whatsapp"]');
 		expect(cardEl).not.toBeNull();
 		if (cardEl !== null) {
+			// When no channels are connected yet, Available to connect sits inside the empty table card.
+			expect(cardEl.closest('[data-table-card]')).not.toBeNull();
 			expect(cardEl.scrollWidth).toBeLessThanOrEqual(cardEl.clientWidth + 1);
 			const btn = cardEl.querySelector('button');
 			expect(btn).not.toBeNull();

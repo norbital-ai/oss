@@ -560,14 +560,13 @@ export const COMMAND_CENTER_TABS = [
 	'audit',
 	'queue',
 	'people',
-	'memory',
-	'alerts'
+	'memory'
 ] as const;
 export type CommandCenterTab = (typeof COMMAND_CENTER_TABS)[number];
 
 export type CommandCenterRoute =
 	| { readonly kind: 'root' }
-	| { readonly kind: 'metrics' | 'activity' | 'logs' | 'alerts' }
+	| { readonly kind: 'metrics' | 'activity' | 'logs' }
 	| { readonly kind: 'audit'; readonly id?: string }
 	| {
 			readonly kind: 'queue';
@@ -811,7 +810,6 @@ function parseCommandCenter(rest: readonly string[]): CommandCenterRoute | null 
 		case 'metrics':
 		case 'activity':
 		case 'logs':
-		case 'alerts':
 			return a === undefined ? { kind: sub } : null;
 		case 'audit':
 			if (b !== undefined) return null;

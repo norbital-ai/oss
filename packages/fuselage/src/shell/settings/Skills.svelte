@@ -460,6 +460,7 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 		{ctx}
 		of={systemRows}
 		key={`skills-${scope}-system`}
+		chrome="integrated"
 		on_open={(row) => goSkill('system', row.name)}
 		toolbar={{
 			title: t('System skills'),
@@ -483,6 +484,7 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 		{ctx}
 		of={externalRows}
 		key={`skills-${scope}-external`}
+		chrome="integrated"
 		on_open={(row) => goSkill('external', row.name)}
 		toolbar={{
 			title: t('External skills'),
@@ -521,6 +523,7 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 		{ctx}
 		of={customRows}
 		key={`skills-${scope}-custom`}
+		chrome="integrated"
 		on_open={(row) => goSkill('custom', row.name)}
 		toolbar={{
 			title: t('Custom skills'),

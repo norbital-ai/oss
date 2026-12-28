@@ -1672,6 +1672,7 @@
 			{@render openingFeature()}
 		{:then { default: PersonalSettings }}
 			<PersonalSettings
+				ctx={pageContext()}
 				{api}
 				sub={current.route.sub ?? { kind: 'preferences' }}
 				on_navigate={navigate}
@@ -2095,15 +2096,14 @@
 			{/if}
 			<main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip bg-background">
 				{#if narrow.current && !embeddedCommandCenter}
-					<!-- the phone's one top bar: navigation, the open app's identity over its banner, the bell, Norbius, then the page's scope -->
+					<!-- Pinned solid top navigation bar anchored at top:0 so iOS 26+ standalone PWA keeps status bar and icons sharp. -->
 					<div
-						class="shrink-0"
+						class="fixed inset-x-0 top-0 z-30 bg-background"
 						{@attach tourAnchor(current.kind === 'page' ? 'page:' + url.pathname : undefined, 'h1')}
 					>
 						<AppHeader
 							scope_reveal={tourPresentation?.scope ?? null}
 							compact
-							src={hero?.src ?? null}
 							icon={hero?.icon ?? null}
 							title={mobileTitle}
 							description={mobileDescription}
@@ -2118,7 +2118,7 @@
 									aria-label={t('Open navigation')}
 									onclick={() => (navOpen = true)}
 								>
-									<Icon name="lucide:panel-bottom" class="size-4" />
+									<Icon name="lucide:menu" class="size-4" />
 								</Button>
 							{/snippet}
 							{#snippet trailing()}
@@ -2148,6 +2148,7 @@
 							{/snippet}
 						</AppHeader>
 					</div>
+					<div aria-hidden="true" class="h-[calc(3rem+env(safe-area-inset-top))] shrink-0"></div>
 				{/if}
 				{#if billingPaused}
 					<div

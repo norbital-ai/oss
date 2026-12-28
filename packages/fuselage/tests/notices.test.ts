@@ -82,10 +82,10 @@ describe('notice links and inline URL parsing', () => {
 			'https://status.norbital.ai/1'
 		);
 		expect(notice_target({ url: 'javascript:alert(1)' })).toBeNull();
-		expect(notice_target({ path: '/workspace/command-center/alerts', label: 'View alerts' })).toEqual({
+		expect(notice_target({ path: '/workspace/organization/notifications', label: 'View notifications' })).toEqual({
 			kind: 'path',
-			href: '/workspace/command-center/alerts',
-			label: 'View alerts'
+			href: '/workspace/organization/notifications',
+			label: 'View notifications'
 		});
 	});
 	it('finds an http(s) URL inside a sentence', () => {

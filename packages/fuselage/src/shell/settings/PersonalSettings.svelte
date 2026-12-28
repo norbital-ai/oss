@@ -5,7 +5,7 @@
 -->
 <script lang="ts">
 	import { Effect } from 'effect';
-	import { Button, Icon, Surface, Tabs, cn } from '@norbital-ai/ui';
+	import { Button, Icon, Tabs, cn, type UiContext } from '@norbital-ai/ui';
 	import { create_radio_group } from '@norbital-ai/ui/behaviors';
 	import { Inline, Scroll, Stack } from '@norbital-ai/ui/layout';
 	import type { ShellApi } from '../api-types.ts';
@@ -19,6 +19,7 @@
 	import organizationBanner from '../assets/banners/organization.jpg';
 
 	let {
+		ctx,
 		api,
 		sub,
 		on_navigate,
@@ -36,6 +37,7 @@
 		browser,
 		t
 	}: {
+		ctx?: UiContext | undefined;
 		api: ShellApi;
 		sub: PersonalSettingsSubRoute;
 		on_navigate: (href: string, replace?: boolean) => void;
@@ -113,79 +115,81 @@
 </script>
 
 {#snippet preferencesTab()}
-	<Scroll name="personal-preferences" size="fill" layout="stack" gap="lg">
-		<div class="flex max-w-xl flex-col gap-6">
-			{#if availableLanguages.length > 1}
-				<Stack gap="sm">
-					<p class="text-xs font-medium text-foreground">{t('Language')}</p>
+	<Scroll name="personal-preferences" size="fill">
+		<div class="flex w-full flex-col gap-5 pb-4 text-xs">
+			<div class={cn('grid gap-5', availableLanguages.length > 1 && 'md:grid-cols-2 md:items-start')}>
+				{#if availableLanguages.length > 1}
+					<section class="flex flex-col gap-2">
+						<p class="text-overline">{t('Language')}</p>
+						<div
+							{...langRadio.root_attrs()}
+							aria-label={t('Language')}
+							class="grid gap-2 sm:grid-cols-2"
+							data-personal-language
+						>
+							{#each availableLanguages as code (code)}
+								{@const selected = code === activeLanguage}
+								<button
+									{...langRadio.item_attrs(code)}
+									{@attach langRadio.item(code)}
+									type="button"
+									class={cn(
+										'flex items-center justify-between gap-2 rounded-control border px-3 py-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+										selected ? 'border-primary bg-accent/60 font-medium' : 'border-border hover:bg-accent/40'
+									)}
+								>
+									<span class="truncate">{languageLabel(code)}</span>
+									{#if selected}<Icon name="lucide:check" class="size-3.5 shrink-0 text-primary" />{/if}
+								</button>
+							{/each}
+						</div>
+					</section>
+				{/if}
+
+				<section class="flex flex-col gap-2">
+					<p class="text-overline">{t('Appearance')}</p>
 					<div
-						{...langRadio.root_attrs()}
-						aria-label={t('Language')}
-						class="grid gap-2 sm:grid-cols-2"
-						data-personal-language
+						{...themeRadio.root_attrs()}
+						aria-label={t('Appearance')}
+						class="grid grid-cols-3 gap-2"
+						data-personal-theme
 					>
-						{#each availableLanguages as code (code)}
-							{@const selected = code === activeLanguage}
+						{#each THEMES as x (x)}
+							{@const selected = theme === x}
 							<button
-								{...langRadio.item_attrs(code)}
-								{@attach langRadio.item(code)}
+								{...themeRadio.item_attrs(x)}
+								{@attach themeRadio.item(x)}
 								type="button"
 								class={cn(
-									'flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+									'flex items-center justify-center gap-2 rounded-control border px-3 py-2 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
 									selected ? 'border-primary bg-accent/60 font-medium' : 'border-border hover:bg-accent/40'
 								)}
 							>
-								<span class="truncate">{languageLabel(code)}</span>
-								{#if selected}<Icon name="lucide:check" class="size-4 shrink-0 text-primary" />{/if}
+								<Icon name={THEME_ICON[x]} class="size-3.5 shrink-0" />
+								<span>{t(THEME_LABEL[x])}</span>
 							</button>
 						{/each}
 					</div>
-				</Stack>
-			{/if}
+				</section>
+			</div>
 
-			<Stack gap="sm">
-				<p class="text-xs font-medium text-foreground">{t('Appearance')}</p>
-				<div
-					{...themeRadio.root_attrs()}
-					aria-label={t('Appearance')}
-					class="grid grid-cols-3 gap-2"
-					data-personal-theme
-				>
-					{#each THEMES as x (x)}
-						{@const selected = theme === x}
-						<button
-							{...themeRadio.item_attrs(x)}
-							{@attach themeRadio.item(x)}
-							type="button"
-							class={cn(
-								'flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-								selected ? 'border-primary bg-accent/60 font-medium' : 'border-border hover:bg-accent/40'
-							)}
-						>
-							<Icon name={THEME_ICON[x]} class="size-4 shrink-0" />
-							<span>{t(THEME_LABEL[x])}</span>
-						</button>
-					{/each}
-				</div>
-			</Stack>
-
-			<div class="h-px bg-border"></div>
-
-			<Sounds
-				section="preferences"
-				enabled={chimes}
-				status={sound_status}
-				on_change={on_chimes}
-				on_test={on_test_sound}
-				{t}
-			/>
+			<div class="border-t border-border/60 pt-4">
+				<Sounds
+					section="preferences"
+					enabled={chimes}
+					status={sound_status}
+					on_change={on_chimes}
+					on_test={on_test_sound}
+					{t}
+				/>
+			</div>
 		</div>
 	</Scroll>
 {/snippet}
 
 {#snippet notificationsTab()}
-	<Scroll name="personal-notifications" size="fill" layout="stack" gap="lg">
-		<div class="max-w-xl">
+	<Scroll name="personal-notifications" size="fill">
+		<div class="w-full pb-4 text-xs">
 			<Sounds
 				section="notifications"
 				enabled={chimes}
@@ -201,6 +205,7 @@
 
 {#snippet memoryTab()}
 	<Memory
+		{ctx}
 		{api}
 		load={() =>
 			api.agent
@@ -224,36 +229,23 @@
 
 {#snippet browserTab()}
 	{#if browser !== undefined}
-		<Scroll name="personal-browser" size="fill" layout="stack" gap="md">
-			<div class="max-w-2xl">
-				<Surface
-					as="section"
-					tone="card"
-					padding="none"
-					radius="overlay"
-					class="min-w-0"
-					data-browser-sign-ins
-				>
-					<Inline align="start" gap="sm" class="p-4">
-						<span
-							class="grid size-9 shrink-0 place-items-center rounded-control border border-border bg-background"
-						>
-							<Icon name="lucide:globe" class="size-5" />
-						</span>
-						<Stack gap="xs" class="min-w-0 flex-1">
-							<p class="text-sm font-medium text-foreground">{t('Sites Norbius can read as you')}</p>
-							<p class="text-meta">
-								{t(
-									'Sign in to a site by hand and allow it. Norbius asks you before it changes anything there.'
-								)}
-							</p>
-						</Stack>
-						<Button variant="outline" href={`${based(browser)}?lang=${locale}`} data-sveltekit-reload>
-							{t('Open')}
-						</Button>
-					</Inline>
-				</Surface>
-			</div>
+		<Scroll name="personal-browser" size="fill">
+			<section class="flex w-full flex-wrap items-center justify-between gap-3 pb-4 text-xs" data-browser-sign-ins>
+				<Inline align="start" gap="sm" class="min-w-0 flex-1">
+					<Icon name="lucide:globe" class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+					<Stack gap="xs" class="min-w-0 flex-1">
+						<p class="font-medium text-foreground">{t('Sites Norbius can read as you')}</p>
+						<p class="text-meta">
+							{t(
+								'Sign in to a site by hand and allow it. Norbius asks you before it changes anything there.'
+							)}
+						</p>
+					</Stack>
+				</Inline>
+				<Button variant="outline" href={`${based(browser)}?lang=${locale}`} data-sveltekit-reload>
+					{t('Open')}
+				</Button>
+			</section>
 		</Scroll>
 	{/if}
 {/snippet}

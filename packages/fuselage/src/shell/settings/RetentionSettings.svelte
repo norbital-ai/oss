@@ -211,12 +211,12 @@
 		fork(submit());
 	}}
 >
-	<Scroll name="retention-settings" size="fill" layout="stack" gap="md">
-		<div class="flex max-w-3xl flex-col gap-4">
+	<Scroll name="retention-settings" size="fill">
+		<div class="flex w-full flex-col gap-5 pb-4 text-xs">
 			<!-- Header & last automatic pass status -->
-			<div class="flex flex-wrap items-start justify-between gap-2">
+			<div class="flex flex-wrap items-start justify-between gap-2 border-b border-border/60 pb-3">
 				<div class="min-w-0 flex-1">
-					<h3 class="text-sm font-medium text-foreground">{t('Data retention')}</h3>
+					<h2 class="text-sm font-semibold text-foreground">{t('Data retention')}</h2>
 					<p class="mt-0.5 text-meta">
 						{t(
 							'Choose how long temporary operational history stays in this workspace. Business records, uploaded files, chats, and unread notifications are never deleted.'
@@ -237,7 +237,7 @@
 			<!-- Quick Profiles -->
 			<section class="flex flex-col gap-2" data-retention-profiles>
 				<div class="flex items-center justify-between gap-2">
-					<span class="text-overline">{t('Quick profile')}</span>
+					<p class="text-overline">{t('Quick profile')}</p>
 					{#if activeProfile === 'custom'}
 						<Badge variant="outline">{t('Custom')}</Badge>
 					{/if}
@@ -250,19 +250,19 @@
 							aria-pressed={selected}
 							data-retention-profile={profile.id}
 							onclick={() => pickProfile(profile.runs, profile.notifications)}
-							class="flex min-w-0 flex-col gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring {selected
-								? 'border-ring bg-surface-active ring-1 ring-inset ring-ring'
-								: 'border-border bg-card hover:bg-surface-hover'}"
+							class="flex min-w-0 flex-col gap-0.5 rounded-control border px-3 py-2 text-left transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring {selected
+								? 'border-brand bg-brand-muted/35 text-foreground'
+								: 'border-border bg-background hover:bg-surface-hover'}"
 						>
 							<Inline gap="xs" align="center" justify="between" class="w-full">
-								<span class="truncate text-sm font-medium text-foreground">
+								<span class="truncate text-xs font-medium text-foreground">
 									{t(profile.title)}
 								</span>
 								{#if profile.recommended}
 									<Badge variant="brand" class="shrink-0 text-tiny">{t('Recommended')}</Badge>
 								{/if}
 							</Inline>
-							<span class="text-meta tabular-nums">
+							<span class="text-micro text-muted-foreground tabular-nums">
 								{t('{runs} runs · {notifs} read')
 									.replace('{runs}', daysLabel(profile.runs))
 									.replace('{notifs}', daysLabel(profile.notifications))}
@@ -272,127 +272,106 @@
 				</div>
 			</section>
 
-			<!-- Interactive Cutoff Timeline -->
-			<section
-				class="flex flex-col gap-3 rounded-lg border border-border bg-card p-4"
-				data-retention-timeline
-			>
+			<!-- Retention Windows + inline Cutoff Timeline (flat, no boxed cards) -->
+			<section class="flex flex-col gap-4 border-t border-border/60 pt-4">
 				<div class="flex flex-wrap items-center justify-between gap-2">
-					<span class="text-overline">{t('Cutoff timeline')}</span>
+					<p class="text-overline">{t('Retention windows')}</p>
 					<span class="font-mono text-micro text-muted-foreground">{workspace.tz}</span>
 				</div>
-				<div class="flex items-center justify-between text-micro text-muted-foreground">
-					<span>{t('Removed after cutoff')}</span>
-					<span>{t('Kept until today')}</span>
-				</div>
 
-				<!-- Finished runs track -->
-				<div class="flex flex-col gap-1" data-timeline-runs>
-					<div class="flex items-center justify-between gap-2 text-xs">
-						<span class="font-medium text-foreground">{t('Finished runs')}</span>
-						<span class="font-medium text-foreground tabular-nums">{daysLabel(runsDays)}</span>
-					</div>
-					<div class="flex h-2.5 w-full overflow-hidden rounded-full bg-muted">
-						<div
-							class="h-full bg-muted-foreground/20"
-							style="width: {100 - timelinePct(runsDays)}%"
-						></div>
-						<div class="h-full bg-primary" style="width: {timelinePct(runsDays)}%"></div>
-					</div>
-					<div class="flex items-center justify-between text-micro text-muted-foreground tabular-nums">
-						<span>{runsCutoffLabel}</span>
-						<span>{todayLabel}</span>
-					</div>
-				</div>
-
-				<!-- Read notifications track -->
-				<div class="flex flex-col gap-1" data-timeline-notifications>
-					<div class="flex items-center justify-between gap-2 text-xs">
-						<span class="font-medium text-foreground">{t('Read notifications')}</span>
-						<span class="font-medium text-foreground tabular-nums">
-							{daysLabel(notificationsDays)}
-						</span>
-					</div>
-					<div class="flex h-2.5 w-full overflow-hidden rounded-full bg-muted">
-						<div
-							class="h-full bg-muted-foreground/20"
-							style="width: {100 - timelinePct(notificationsDays)}%"
-						></div>
-						<div class="h-full bg-primary" style="width: {timelinePct(notificationsDays)}%"></div>
-					</div>
-					<div class="flex items-center justify-between text-micro text-muted-foreground tabular-nums">
-						<span>{notifCutoffLabel}</span>
-						<span>{todayLabel}</span>
-					</div>
-				</div>
-			</section>
-
-			<!-- Retention Windows Preset Pills -->
-			<section class="flex flex-col gap-4 rounded-lg border border-border bg-card p-4">
-				<span class="text-overline">{t('Retention windows')}</span>
-
-				<Stack gap="xs" data-retention-runs-presets>
-					<span class="text-sm font-medium text-foreground">{t('Finished automation runs')}</span>
-					<div class="flex flex-wrap gap-1.5" role="group" aria-label={t('Finished automation runs')}>
-						{#each runOptions as days (days)}
-							{@const active = runsDays === days}
-							<button
-								type="button"
-								aria-pressed={active}
-								data-runs-preset={days}
-								onclick={() => {
-									dirtyTouched = true;
-									runsDays = days;
-								}}
-								class="min-h-8 rounded-md border px-3 text-xs font-medium tabular-nums transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 {active
-									? 'border-primary bg-primary text-primary-foreground'
-									: 'border-border-control bg-background text-foreground hover:bg-surface-hover'}"
-							>
-								{daysLabel(days)}
-							</button>
-						{/each}
+				<div class="flex flex-col gap-2" data-retention-runs-presets>
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<span class="font-medium text-foreground">{t('Finished automation runs')}</span>
+						<div class="flex flex-wrap gap-1.5" role="group" aria-label={t('Finished automation runs')}>
+							{#each runOptions as days (days)}
+								{@const active = runsDays === days}
+								<button
+									type="button"
+									aria-pressed={active}
+									data-runs-preset={days}
+									onclick={() => {
+										dirtyTouched = true;
+										runsDays = days;
+									}}
+									class="min-h-7 rounded-control border px-2.5 text-xs font-medium tabular-nums transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-10 {active
+										? 'border-primary bg-primary text-primary-foreground'
+										: 'border-border-control bg-background text-foreground hover:bg-surface-hover'}"
+								>
+									{daysLabel(days)}
+								</button>
+							{/each}
+						</div>
 					</div>
 					<p class="text-meta">
 						{t(
 							'Includes completed sync outbox receipts and channel-only notices. Active sync cursors and unresolved sync errors are always kept.'
 						)}
 					</p>
-				</Stack>
+				</div>
 
-				<Stack gap="xs" data-retention-notifications-presets>
-					<span class="text-sm font-medium text-foreground">{t('Read notifications')}</span>
-					<div class="flex flex-wrap gap-1.5" role="group" aria-label={t('Read notifications')}>
-						{#each notifOptions as days (days)}
-							{@const active = notificationsDays === days}
-							<button
-								type="button"
-								aria-pressed={active}
-								data-notifications-preset={days}
-								onclick={() => {
-									dirtyTouched = true;
-									notificationsDays = days;
-								}}
-								class="min-h-8 rounded-md border px-3 text-xs font-medium tabular-nums transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 {active
-									? 'border-primary bg-primary text-primary-foreground'
-									: 'border-border-control bg-background text-foreground hover:bg-surface-hover'}"
-							>
-								{daysLabel(days)}
-							</button>
-						{/each}
+				<div class="flex flex-col gap-2" data-retention-notifications-presets>
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<span class="font-medium text-foreground">{t('Read notifications')}</span>
+						<div class="flex flex-wrap gap-1.5" role="group" aria-label={t('Read notifications')}>
+							{#each notifOptions as days (days)}
+								{@const active = notificationsDays === days}
+								<button
+									type="button"
+									aria-pressed={active}
+									data-notifications-preset={days}
+									onclick={() => {
+										dirtyTouched = true;
+										notificationsDays = days;
+									}}
+									class="min-h-7 rounded-control border px-2.5 text-xs font-medium tabular-nums transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-10 {active
+										? 'border-primary bg-primary text-primary-foreground'
+										: 'border-border-control bg-background text-foreground hover:bg-surface-hover'}"
+								>
+									{daysLabel(days)}
+								</button>
+							{/each}
+						</div>
 					</div>
 					<p class="text-meta">
 						{t('Applies only after a member marks a notification as read.')}
 					</p>
-				</Stack>
+				</div>
+
+				<!-- Compact Cutoff Timeline -->
+				<div class="flex flex-col gap-2.5 pt-1" data-retention-timeline>
+					<div class="flex flex-col gap-1" data-timeline-runs>
+						<div class="flex items-center justify-between gap-2 text-micro text-muted-foreground tabular-nums">
+							<span>{t('Finished runs')} · {runsCutoffLabel} → {todayLabel}</span>
+							<span class="font-medium text-foreground">{daysLabel(runsDays)}</span>
+						</div>
+						<div class="flex h-1.5 w-full overflow-hidden rounded-full bg-muted">
+							<div
+								class="h-full bg-muted-foreground/20"
+								style="width: {100 - timelinePct(runsDays)}%"
+							></div>
+							<div class="h-full bg-primary" style="width: {timelinePct(runsDays)}%"></div>
+						</div>
+					</div>
+					<div class="flex flex-col gap-1" data-timeline-notifications>
+						<div class="flex items-center justify-between gap-2 text-micro text-muted-foreground tabular-nums">
+							<span>{t('Read notifications')} · {notifCutoffLabel} → {todayLabel}</span>
+							<span class="font-medium text-foreground">{daysLabel(notificationsDays)}</span>
+						</div>
+						<div class="flex h-1.5 w-full overflow-hidden rounded-full bg-muted">
+							<div
+								class="h-full bg-muted-foreground/20"
+								style="width: {100 - timelinePct(notificationsDays)}%"
+							></div>
+							<div class="h-full bg-primary" style="width: {timelinePct(notificationsDays)}%"></div>
+						</div>
+					</div>
+				</div>
 			</section>
 
 			<!-- Next Cleanup Preview -->
-			<section
-				class="flex flex-col gap-2.5 rounded-lg border border-border bg-card p-4"
-				data-retention-preview
-			>
+			<section class="flex flex-col gap-2 border-t border-border/60 pt-4" data-retention-preview>
 				<Inline gap="xs" align="center" justify="between">
-					<span class="text-overline">{t('Next cleanup preview')}</span>
+					<p class="text-overline">{t('Next cleanup preview')}</p>
 					{#if previewRead.loading}
 						<Spinner class="size-3.5" />
 					{/if}
@@ -402,7 +381,7 @@
 				{:else if preview === null}
 					<p class="text-meta">{t('Calculating cleanup preview…')}</p>
 				{:else}
-					<ul class="space-y-1.5 text-xs text-foreground tabular-nums">
+					<ul class="space-y-1 text-xs text-foreground tabular-nums">
 						<li>
 							{t('{removed} finished runs will be removed ({kept} kept since {date})')
 								.replace('{removed}', fmtNum(runsRemoved))
@@ -428,10 +407,10 @@
 					{#if shorteningWithImpact}
 						<div
 							role="status"
-							class="flex items-start gap-2 rounded-md border border-tone-warning-border bg-tone-warning-bg px-3 py-2 text-xs text-tone-warning-text"
+							class="flex items-start gap-2 rounded-control border border-tone-warning-border bg-tone-warning-bg px-3 py-2 text-xs text-tone-warning-text"
 							data-retention-shortening-warning
 						>
-							<Icon name="lucide:triangle-alert" class="mt-0.5 size-4 shrink-0" />
+							<Icon name="lucide:triangle-alert" class="mt-0.5 size-3.5 shrink-0" />
 							<span>
 								{t(
 									'Shortening this window will permanently remove existing rows older than the new cutoff on the next daily cleanup. You will be asked to confirm before saving.'
@@ -444,34 +423,34 @@
 
 			<!-- Data Safety Ledger -->
 			<section
-				class="flex flex-col gap-2.5 rounded-lg border border-border bg-muted/20 p-4"
+				class="flex flex-col gap-2 border-t border-border/60 pt-4"
 				data-retention-safety-ledger
 			>
-				<span class="text-overline">{t('What stays safe & what the platform manages')}</span>
-				<dl class="divide-y divide-border/60 text-xs">
-					<div class="grid gap-1 py-2 sm:grid-cols-[14rem_1fr]">
+				<p class="text-overline">{t('What stays safe & what the platform manages')}</p>
+				<dl class="divide-y divide-border/50 text-xs">
+					<div class="grid gap-1 py-1.5 sm:grid-cols-[13rem_1fr]">
 						<dt class="font-medium text-foreground">{t('Business records & files')}</dt>
 						<dd class="text-muted-foreground">
 							{t('Kept indefinitely (256 revisions per row plus full initial anchor).')}
 						</dd>
 					</div>
-					<div class="grid gap-1 py-2 sm:grid-cols-[14rem_1fr]">
+					<div class="grid gap-1 py-1.5 sm:grid-cols-[13rem_1fr]">
 						<dt class="font-medium text-foreground">{t('Unread notifications')}</dt>
 						<dd class="text-muted-foreground">{t('Kept until read.')}</dd>
 					</div>
-					<div class="grid gap-1 py-2 sm:grid-cols-[14rem_1fr]">
+					<div class="grid gap-1 py-1.5 sm:grid-cols-[13rem_1fr]">
 						<dt class="font-medium text-foreground">{t('Conversations & memory')}</dt>
 						<dd class="text-muted-foreground">
 							{t('Kept indefinitely (7-day routing hints expire automatically).')}
 						</dd>
 					</div>
-					<div class="grid gap-1 py-2 sm:grid-cols-[14rem_1fr]">
+					<div class="grid gap-1 py-1.5 sm:grid-cols-[13rem_1fr]">
 						<dt class="font-medium text-foreground">{t('Audit trail & runtime logs')}</dt>
 						<dd class="text-muted-foreground">
 							{t('30-day rolling window (platform-managed, append-only).')}
 						</dd>
 					</div>
-					<div class="grid gap-1 py-2 sm:grid-cols-[14rem_1fr]">
+					<div class="grid gap-1 py-1.5 sm:grid-cols-[13rem_1fr]">
 						<dt class="font-medium text-foreground">{t('System hygiene')}</dt>
 						<dd class="text-muted-foreground">
 							{t('Daily automatic cleanup of expired sessions, challenges, and rate counters.')}
@@ -482,7 +461,7 @@
 		</div>
 	</Scroll>
 
-	<Cluster gap="sm" justify="end" class="shrink-0 border-t border-border pt-3">
+	<Cluster gap="sm" justify="end" class="shrink-0 border-t border-border/60 pt-3">
 		{#if isDirty}
 			<Button type="button" variant="ghost" disabled={saving} onclick={reset}>
 				{t('Reset')}
