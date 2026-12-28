@@ -328,9 +328,7 @@ it('shows members their accessible Bulletin tickets with unified comments, @ment
 				.toBeVisible();
 			await page.getByRole('button', { name: 'Unsubscribe from updates' }).click();
 			await expect.poll(() => posted.at(-1)).toMatch(/\/ext\/tickets\/t1\/subscribe$/);
-			await page
-				.getByPlaceholder('Write a comment… Use @ to mention people or # to link tickets')
-				.fill('jay@example.com');
+			await page.getByRole('textbox', { name: 'Comments' }).fill('jay@example.com');
 			await page.getByRole('button', { name: 'Add comment' }).click();
 			await expect.poll(() => posted.at(-1)).toMatch(/\/ext\/tickets\/t1\/comment$/);
 		},
@@ -459,9 +457,7 @@ it('separates the Norbius agent thread from unified Comments and supports ticket
 			await page.getByRole('button', { name: /#12/ }).click();
 			expect(moved.at(-1)).toBe('/workspace/bulletin/imp-12');
 
-			await page
-				.getByPlaceholder('Write a comment… Use @ to mention people or # to link tickets')
-				.fill('Noted, tracking');
+			await page.getByRole('textbox', { name: 'Comments' }).fill('Noted, tracking');
 			await page.getByRole('button', { name: 'Add comment' }).click();
 			await expect.poll(() => posted.at(-1)).toMatch(/\/ext\/improvements\/imp-1\/comment$/);
 		},

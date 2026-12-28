@@ -20,7 +20,8 @@ it('shows what is told and saves the administrator’s choices', async () => {
 		storage_nearly_full: true,
 		maintenance: true,
 		deployments: true,
-		bulletin_admin: true
+		bulletin_admin: true,
+		bulletin_email: true
 	};
 	const view = mount(Alerts, {
 		target,
@@ -56,7 +57,8 @@ it('shows what is told and saves the administrator’s choices', async () => {
 				storage_nearly_full: true,
 				maintenance: true,
 				deployments: false,
-				bulletin_admin: true
+				bulletin_admin: true,
+				bulletin_email: true
 			});
 		await page.getByRole('checkbox', { name: /AI budget/ }).click();
 		await page.getByRole('button', { name: 'Save alert settings' }).click();

@@ -32,6 +32,7 @@
 	let maintenance = $state(true);
 	let deployments = $state(true);
 	let bulletinAdmin = $state(true);
+	let bulletinEmail = $state(true);
 
 	watch(
 		() => alerts.current?.settings,
@@ -45,6 +46,7 @@
 			maintenance = settings.maintenance;
 			deployments = settings.deployments;
 			bulletinAdmin = settings.bulletin_admin;
+			bulletinEmail = settings.bulletin_email;
 		}
 	);
 
@@ -60,7 +62,8 @@
 					storage_nearly_full: storageNearlyFull,
 					maintenance,
 					deployments,
-					bulletin_admin: bulletinAdmin
+					bulletin_admin: bulletinAdmin,
+					bulletin_email: bulletinEmail
 				})
 				.pipe(
 					Effect.andThen(alerts.refetch()),
@@ -189,6 +192,15 @@
 						<strong class="block font-medium text-foreground">{t('Bulletin & Norbius escalations')}</strong>
 						<span class="text-meta">
 							{t('Notify administrators about new tickets, merge requests, Norbius questions, and stalled Auto-fix queues.')}
+						</span>
+					</span>
+				</label>
+				<label class="flex items-start gap-2.5">
+					<input type="checkbox" class="mt-0.5" bind:checked={bulletinEmail} />
+					<span>
+						<strong class="block font-medium text-foreground">{t('Bulletin email & SMS notifications')}</strong>
+						<span class="text-meta">
+							{t('Send email or SMS for Bulletin comments, @mentions and status updates by default. Turning this off keeps Bulletin updates in-app only across this workspace.')}
 						</span>
 					</span>
 				</label>

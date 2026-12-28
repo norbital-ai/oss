@@ -1164,7 +1164,7 @@ WHERE u.id = $1`,
 										: 'email'),
 							approvals: memberRow?.approvals ?? true,
 							...(auth.admin ? { alerts: memberRow?.alerts ?? true } : {}),
-							bulletin: memberRow?.bulletin ?? false,
+							bulletin: memberRow?.bulletin ?? true,
 							email: deliverableEmail,
 							phone: deliverablePhone,
 							sms_available: smsAvailable

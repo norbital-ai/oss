@@ -79,8 +79,17 @@ export class SidePanel {
 		if (this.covers) this.#shown = { kind: 'closed' };
 		await tick();
 		const { editor } = this.#chat;
-		editor?.focus();
-		editor?.setSelectionRange(editor.value.length, editor.value.length);
+		if (editor !== null) {
+			editor.focus();
+			const sel = window.getSelection();
+			if (sel !== null) {
+				const range = document.createRange();
+				range.selectNodeContents(editor);
+				range.collapse(false);
+				sel.removeAllRanges();
+				sel.addRange(range);
+			}
+		}
 	};
 
 	readonly measure = (node: HTMLElement): (() => void) => {

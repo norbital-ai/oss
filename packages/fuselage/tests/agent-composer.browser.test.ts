@@ -238,7 +238,7 @@ it('a button asking on the person’s behalf sends its words once', async () => 
 				.poll(() => host.acts.filter((act) => act.callable === 'sys_message.post').length)
 				.toBe(1);
 			expect(host.acts.at(-1)).toMatchObject({ input: { text: 'Fix the conflict' } });
-			await expect.element(message()).toHaveValue('');
+			await expect.element(message()).toHaveAttribute('data-value', '');
 		},
 		{ prompt: 'Fix the conflict', send: 'ask-1' }
 	);
@@ -397,7 +397,7 @@ it('under a coarse pointer Return is a new line, Send sends, and a queued messag
 				const acts = host.acts.length;
 				await message().fill('steer');
 				await userEvent.keyboard('{Enter}');
-				await expect.element(message()).toHaveValue('steer\n');
+				await expect.element(message()).toHaveAttribute('data-value', 'steer\n');
 				expect(host.acts).toHaveLength(acts);
 				await page.getByRole('button', { name: 'Change current task' }).click();
 				await expect
@@ -475,7 +475,7 @@ it('a time: only the future, sent as an instant; nothing to finish when idle', a
 		await schedule.click();
 		await expect.poll(() => list('scheduled')?.textContent).toContain('at noon');
 		expect(host.acts.at(-1)?.input).toMatchObject({ schedule: at.toISOString() });
-		await expect.element(message()).toHaveValue('');
+		await expect.element(message()).toHaveAttribute('data-value', '');
 	});
 });
 
@@ -502,7 +502,7 @@ it('a scheduled message can be edited inline without hijacking the composer and 
 			const inlineInput = page.getByRole('textbox', { name: 'Edit scheduled message' });
 			await expect.element(inlineInput).toHaveValue('draft');
 			// Main composer draft stays untouched
-			await expect.element(message()).toHaveValue('unsent composer draft');
+			await expect.element(message()).toHaveAttribute('data-value', 'unsent composer draft');
 			await inlineInput.fill('final');
 			await userEvent.keyboard('{Enter}');
 			await expect.poll(() => list('scheduled')?.textContent).toContain('final');
@@ -553,7 +553,7 @@ it('keeps an unsent draft when the chat is closed and reopened', async () => {
 	await withPanel({}, async (host, { remount }) => {
 		await message().fill('Keep this while I inspect the workspace');
 		await remount();
-		await expect.element(message()).toHaveValue('Keep this while I inspect the workspace');
+		await expect.element(message()).toHaveAttribute('data-value', 'Keep this while I inspect the workspace');
 		expect(host.acts).toEqual([]);
 	});
 });
@@ -568,7 +568,7 @@ it('restarts from any earlier message in a new chat and leaves the original inta
 		const restart = page.getByRole('button', { name: 'Restart in a new chat from this message', exact: true });
 		await expect.poll(() => document.querySelectorAll('[aria-label="Restart in a new chat from this message"]').length).toBe(2);
 		await restart.first().click();
-		await expect.element(message()).toHaveValue('Earlier request');
+		await expect.element(message()).toHaveAttribute('data-value', 'Earlier request');
 		expect(host.acts.at(-1)).toMatchObject({ callable: 'sys_message.restart', input: { message: 'first' } });
 		expect(host.rows).toEqual(rows);
 		expect(host.forks).toHaveLength(1);
@@ -1106,7 +1106,7 @@ it.each([320, 375, 390])('keeps composer controls reachable at %i px', async (wi
 			await expect.element(page.getByRole('combobox', { name: /Model/ })).toBeVisible();
 			await expect.poll(() => target.querySelector('[data-agent-rail]')?.textContent).toContain('Context');
 			await userEvent.keyboard('{Escape}');
-			await expect.element(message()).toHaveValue('Also include upcoming renewals');
+			await expect.element(message()).toHaveAttribute('data-value', 'Also include upcoming renewals');
 		});
 	} finally {
 		await cdp().send('Emulation.setTouchEmulationEnabled', { enabled: false });
@@ -1135,17 +1135,17 @@ it('keeps a newer draft separate from a late rejection and recovers both without
 			await message().fill('a different request');
 			pending.resolve();
 			await expect.element(page.getByText('Send declined', { exact: false })).toBeVisible();
-			await expect.element(message()).toHaveValue('a different request');
+			await expect.element(message()).toHaveAttribute('data-value', 'a different request');
 			await remount();
-			await expect.element(message()).toHaveValue('a different request');
+			await expect.element(message()).toHaveAttribute('data-value', 'a different request');
 			await page.getByRole('button', { name: 'Restore draft' }).click();
-			await expect.element(message()).toHaveValue('first request');
+			await expect.element(message()).toHaveAttribute('data-value', 'first request');
 			await expect.element(message()).toHaveFocus();
 			await page.getByRole('button', { name: 'Restore draft' }).click();
-			await expect.element(message()).toHaveValue('a different request');
+			await expect.element(message()).toHaveAttribute('data-value', 'a different request');
 			await page.getByRole('button', { name: 'Discard draft' }).click();
 			await expect.element(page.getByRole('button', { name: 'Restore draft' })).not.toBeInTheDocument();
-			await expect.element(message()).toHaveValue('a different request');
+			await expect.element(message()).toHaveAttribute('data-value', 'a different request');
 			expect(host.acts).toHaveLength(1);
 			expect(host.rows).toHaveLength(0);
 		} finally {
@@ -1166,7 +1166,7 @@ it('keeps the file and returns focus on upload refusal, then posts once on expli
 		await expect.poll(() => host.uploads).toBe(1);
 		await page.getByRole('button', { name: 'Send', exact: true }).click();
 		await expect.element(page.getByText('evidence.txt: Upload interrupted')).toBeVisible();
-		await expect.element(message()).toHaveValue('Check evidence');
+		await expect.element(message()).toHaveAttribute('data-value', 'Check evidence');
 		expect(host.acts).toHaveLength(0);
 		await expect.element(message()).toHaveFocus();
 		await userEvent.keyboard('{Enter}');
@@ -1265,7 +1265,7 @@ it.each([320, 390])('opens message actions on a phone and keeps the active draft
 			menu.click();
 			await expect.element(page.getByRole('menuitem', { name: 'Edit message' })).toBeVisible();
 			await userEvent.keyboard('{Escape}');
-			await expect.element(message()).toHaveValue('Draft a reply for each one');
+			await expect.element(message()).toHaveAttribute('data-value', 'Draft a reply for each one');
 			expect(host.acts).toHaveLength(0);
 			await page.viewport(width, 410);
 			await expect.poll(() => target.clientHeight).toBe(410);
@@ -1281,7 +1281,7 @@ it.each([320, 390])('opens message actions on a phone and keeps the active draft
 			await expect.poll(() => target.clientHeight).toBe(720);
 			await expect.element(page.getByRole('heading', { name: 'What would you like to work on?' })).toBeVisible();
 			expect(target.querySelector('[data-agent-empty]')?.textContent).toContain('type @');
-			await expect.element(message()).toHaveValue('');
+			await expect.element(message()).toHaveAttribute('data-value', '');
 		}, { conversation: null });
 	} finally {
 		document.documentElement.classList.remove('dark');
@@ -1311,7 +1311,7 @@ it('keeps the draft and the caret when the network drops a send, then posts once
 		await message().fill('Summarize the open renewals');
 		await userEvent.keyboard('{Enter}');
 		await expect.element(page.getByRole('alert')).toHaveTextContent('The workspace could not be reached.');
-		await expect.element(message()).toHaveValue('Summarize the open renewals');
+		await expect.element(message()).toHaveAttribute('data-value', 'Summarize the open renewals');
 		await expect.element(message()).toHaveFocus();
 		expect(target.querySelector('[data-role="user"]')).toBeNull();
 		expect(host.acts).toEqual([]);
@@ -1323,7 +1323,7 @@ it('keeps the draft and the caret when the network drops a send, then posts once
 		await expect.poll(() => target.querySelector('[data-role="user"]')?.getAttribute('aria-busy')).toBeNull();
 		expect(target.querySelectorAll('[data-role="user"]')).toHaveLength(1);
 		expect(target.querySelector('[role=alert]')).toBeNull();
-		await expect.element(message()).toHaveValue('');
+		await expect.element(message()).toHaveAttribute('data-value', '');
 		expect(host.acts).toMatchObject([{ callable: 'sys_message.post', input: { text: 'Summarize the open renewals' } }]);
 	});
 });
@@ -1512,18 +1512,18 @@ it('on a keyboard Shift+Enter is a new line, the Enter that confirms an IME comp
 	await withPanel({}, async (host) => {
 		await message().fill('Draft the renewal notice');
 		await userEvent.keyboard('{Shift>}{Enter}{/Shift}');
-		await expect.element(message()).toHaveValue('Draft the renewal notice\n');
+		await expect.element(message()).toHaveAttribute('data-value', 'Draft the renewal notice\n');
 		// Chromium marks the confirming key as composing; Safari reports it after the composition ended, as key code 229
 		for (const composing of [true, false]) {
 			const confirm = new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: composing, bubbles: true, cancelable: true });
 			message().element().dispatchEvent(confirm);
 			expect(confirm.defaultPrevented).toBe(false);
 		}
-		await expect.element(message()).toHaveValue('Draft the renewal notice\n');
+		await expect.element(message()).toHaveAttribute('data-value', 'Draft the renewal notice\n');
 		expect(host.acts).toEqual([]);
 		await userEvent.keyboard('{Enter}');
 		await expect.poll(() => host.acts).toMatchObject([{ callable: 'sys_message.post', input: { text: 'Draft the renewal notice' } }]);
-		await expect.element(message()).toHaveValue('');
+		await expect.element(message()).toHaveAttribute('data-value', '');
 		expect(host.acts).toHaveLength(1);
 	});
 });

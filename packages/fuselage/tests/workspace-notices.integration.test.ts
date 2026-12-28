@@ -437,7 +437,8 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 				storage_nearly_full: true,
 				maintenance: true,
 				deployments: true,
-				bulletin_admin: true
+				bulletin_admin: true,
+				bulletin_email: true
 			};
 			expect((yield* admin.alerts()).settings).toEqual(settings);
 			expect((yield* Effect.flip(staff.alerts())).status).toBe(403);
@@ -463,7 +464,8 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 				storage_nearly_full: true,
 				maintenance: true,
 				deployments: true,
-				bulletin_admin: true
+				bulletin_admin: true,
+				bulletin_email: true
 			});
 			// the host hears of it all the same
 			faults.length = 0;
@@ -525,7 +527,7 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 			expect((yield* staff.boot()).notifications).toEqual({
 				channel: 'email',
 				approvals: true,
-				bulletin: false,
+				bulletin: true,
 				email: 'rep@acme.com',
 				phone: null,
 				sms_available: true
@@ -535,7 +537,7 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 				channel: 'email',
 				approvals: true,
 				alerts: false,
-				bulletin: false
+				bulletin: true
 			});
 			expect((yield* admin.boot()).notifications?.alerts).toBe(false);
 			const t = yield* TestWorkspace,
@@ -549,20 +551,50 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 			expect(yield* hearers('Another fix waits on you')).toEqual(ADMINS);
 			expect(addressees()).toEqual(['Sms:+6591234567']);
 
-			// Bulletin updates: in-app bell by default, email/SMS only when opted in
+			// Bulletin updates: email/SMS auto opted in by default; workspace layer or member can opt out
 			sent.length = 0;
 			yield* notices.tell([
 				note('bul-1', 'Boss commented on #1', { to: { member: 'rep' }, bulletin: true })
 			]);
 			yield* t.run_due();
 			expect(yield* hearers('Boss commented on #1')).toEqual(['rep@acme.com']);
+			expect(addressees()).toEqual(['Mail:rep@acme.com']);
+
+			// Workspace-layer opt-out keeps Bulletin updates in-app only for every member
+			yield* admin.save_alerts({
+				automation_failed: true,
+				integration_failed: true,
+				ai_spend_threshold_pct: 80,
+				storage_nearly_full: true,
+				maintenance: true,
+				deployments: true,
+				bulletin_admin: true,
+				bulletin_email: false
+			});
+			sent.length = 0;
+			yield* notices.tell([
+				note('bul-ws-off', 'Boss updated #1', { to: { member: 'rep' }, bulletin: true })
+			]);
+			yield* t.run_due();
+			expect(yield* hearers('Boss updated #1')).toEqual(['rep@acme.com']);
 			expect(addressees()).toEqual([]);
 
-			expect(yield* staff.workspace_settings.notifications({ bulletin: true })).toEqual({
+			// Re-enable at workspace layer, then member opts out individually
+			yield* admin.save_alerts({
+				automation_failed: true,
+				integration_failed: true,
+				ai_spend_threshold_pct: 80,
+				storage_nearly_full: true,
+				maintenance: true,
+				deployments: true,
+				bulletin_admin: true,
+				bulletin_email: true
+			});
+			expect(yield* staff.workspace_settings.notifications({ bulletin: false })).toEqual({
 				channel: 'email',
 				approvals: true,
 				alerts: true,
-				bulletin: true
+				bulletin: false
 			});
 			sent.length = 0;
 			yield* notices.tell([
@@ -570,7 +602,7 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 			]);
 			yield* t.run_due();
 			expect(yield* hearers('Boss mentioned you on #1')).toEqual(['rep@acme.com']);
-			expect(addressees()).toEqual(['Mail:rep@acme.com']);
+			expect(addressees()).toEqual([]);
 
 			// Configurable system notification categories in Settings
 			yield* admin.save_alerts({
@@ -580,7 +612,8 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 				storage_nearly_full: true,
 				maintenance: false,
 				deployments: false,
-				bulletin_admin: true
+				bulletin_admin: true,
+				bulletin_email: true
 			});
 			yield* notices.tell([
 				note('dep-off', 'Merged change', { to: 'admins', category: 'deployments' }),

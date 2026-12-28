@@ -287,10 +287,14 @@ export {
 	type CommandItem,
 	type CommandMenuProps,
 	type CommandTrigger,
+	type ComposerChip,
 	MarkdownEditor,
 	ReadonlyMarkdown,
+	RichComposer,
+	type RichComposerProps,
 	RichMarkdownEditor,
-	highlighted_line
+	highlighted_line,
+	parseMarkdownMentions
 } from './editors/index.js';
 export {
 	default as Surface,

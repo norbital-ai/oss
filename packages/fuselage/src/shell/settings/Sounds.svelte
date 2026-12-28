@@ -193,7 +193,7 @@
 			</Button>
 			<p class="text-xs text-muted-foreground">
 				{t(
-					'Opt in to email or SMS for Bulletin comments, @mentions and ticket status changes. The in-app bell always shows them.'
+					'Send an email or SMS for Bulletin comments, @mentions and ticket status changes. The in-app bell always shows them.'
 				)}
 			</p>
 		</Stack>

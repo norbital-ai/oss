@@ -10,6 +10,7 @@ import {
 	findTrigger,
 	type CommandTrigger
 } from '../src/editors/command-menu.ts';
+import { parseMarkdownMentions } from '../src/editors/rich-composer.ts';
 import { lanes, monthGrid, step } from '../src/event-calendar/calendar.ts';
 import { markdown_blocks } from '../src/editors/markdown.ts';
 import ReadonlyMarkdown from '../src/editors/readonly-markdown.svelte';
@@ -87,6 +88,31 @@ test('scoped searches keep spaces, stop at newlines and use the nearest mention'
 		null,
 		'a character with a space after it is prose'
 	);
+	const scopedSlash: CommandTrigger = {
+		char: '/',
+		start: 'word',
+		spaces: (q) => q.startsWith('customers '),
+		items: () => Effect.succeed([])
+	};
+	assert.deepEqual(findTrigger('/customers Acme & Sons', 22, [scopedSlash]), {
+		trigger: scopedSlash,
+		start: 0,
+		query: 'customers Acme & Sons'
+	});
+	assert.equal(findTrigger('/hello world', 12, [scopedSlash]), null);
+});
+
+test('parseMarkdownMentions reconstructs workspace reference chips and ignores external URLs', () => {
+	assert.deepEqual(
+		parseMarkdownMentions('Check [@Acme](customers/c1) and [@Sales](/app/sales) vs [@ext](https://example.com)'),
+		[
+			'Check ',
+			{ kind: 'ref', label: '@Acme', text: '[@Acme](customers/c1)' },
+			' and ',
+			{ kind: 'ref', label: '@Sales', text: '[@Sales](/app/sales)' },
+			' vs [@ext](https://example.com)'
+		]
+	);
 });
 
 test('overlapping events share lanes by cluster; a month is whole Monday-first weeks', () => {
@@ -125,6 +151,10 @@ test('Markdown loads only same-origin images; a remote one is a link, never fetc
 	assert.doesNotMatch(remote, /<img/);
 	assert.match(remote, /<a href="https:\/\/evil\.example\/p\?d=secret" rel="noopener noreferrer nofollow"/);
 	assert.match(markdown_blocks('![chart](/files/chart.png)')?.join('') ?? '', /<img src="\/files\/chart\.png"/);
+	assert.match(
+		markdown_blocks('Ask [@Sales](/app/sales)')?.join('') ?? '',
+		/<a href="\/app\/sales" data-mention-link>@Sales<\/a>/
+	);
 });
 
 test('ReadonlyMarkdown shows Markdown once its parser has loaded, and is busy no longer', async () => {

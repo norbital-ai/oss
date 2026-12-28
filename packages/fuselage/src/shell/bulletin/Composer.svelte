@@ -1,16 +1,18 @@
 <!--
 @component
-Where a person writes on a card: the words, optional `@` (people + tickets) and `#` (tickets) autocomplete menu, and
-beneath them the row that sends them (`off`: nothing to send, or a write is under way). Ctrl or Cmd with Enter sends too.
+Where a person writes on a card: when `mentions` is supplied, uses `@norbital-ai/ui`'s shared `RichComposer` so
+selecting `@person` or `#ticket` inserts removable WYSIWYG badges matching `CommentText` and Space/Escape dismisses the
+menu immediately. Without `mentions` (e.g. steering Norbius), renders a plain `Textarea`. Ctrl/Cmd+Enter submits.
 -->
 <script lang="ts">
+	import { Effect } from 'effect';
 	import {
-		CommandMenu,
+		RichComposer,
 		Textarea,
 		type CommandItem,
-		type CommandTrigger
+		type CommandTrigger,
+		type ComposerChip
 	} from '@norbital-ai/ui';
-	import { Effect } from 'effect';
 	import type { Snippet } from 'svelte';
 	import type { BulletinMentionsResponse } from '../../protocol/bulletin.ts';
 
@@ -34,56 +36,64 @@ beneath them the row that sends them (`off`: nothing to send, or a write is unde
 		children: Snippet<[off: boolean]>;
 	} = $props();
 
-	let textareaEl = $state<HTMLTextAreaElement | null>(null);
-	/** Map of person id -> inserted `@Label` token so removed mentions aren't submitted. */
-	let picked = new Map<string, string>();
+	let editorEl = $state<HTMLElement | null>(null);
+	let mentionedIds = $state<readonly string[]>([]);
+
 	const text = $derived(value.trim());
 	const off = $derived(busy || text === '');
+	const compact = (input: string) => input.toLowerCase().replace(/\s+/g, '');
 
 	const matchingPeople = (query: string): readonly CommandItem[] => {
 		const q = query.trim().toLowerCase();
+		const qCompact = compact(q);
 		return (mentions?.people ?? [])
 			.filter(
 				(person) =>
 					q === '' ||
 					person.name.toLowerCase().includes(q) ||
+					compact(person.name).includes(qCompact) ||
 					(person.email?.toLowerCase().includes(q) ?? false)
 			)
 			.slice(0, 12)
-			.map((person) => {
-				const token = `@${person.name}`;
-				return {
-					id: `person:${person.id}`,
-					label: person.name,
-					...(person.email !== null && person.email !== person.name
-						? { description: person.email }
-						: {}),
-					icon: 'lucide:user',
-					group: t('People'),
-					insert: `${token} `,
-					run: () => {
-						picked.set(person.id, token);
-					}
-				};
-			});
+			.map((person): CommandItem => ({
+				id: `person:${person.id}`,
+				label: person.name,
+				...(person.email !== null && person.email !== person.name ? { description: person.email } : {}),
+				icon: 'lucide:user',
+				group: t('People'),
+				chip: {
+					id: person.id,
+					kind: 'mention',
+					label: `@${person.name}`,
+					text: `@${person.name}`
+				}
+			}));
 	};
 
 	const matchingTickets = (query: string): readonly CommandItem[] => {
 		const q = query.trim().replace(/^#/, '').toLowerCase();
+		const qCompact = compact(q);
 		return (mentions?.tickets ?? [])
 			.filter(
 				(ticket) =>
 					q === '' ||
 					String(ticket.number).includes(q) ||
-					ticket.title.toLowerCase().includes(q)
+					ticket.title.toLowerCase().includes(q) ||
+					compact(ticket.title).includes(qCompact)
 			)
 			.slice(0, 12)
-			.map((ticket) => ({
+			.map((ticket): CommandItem => ({
 				id: `ticket:${ticket.id}`,
 				label: `#${ticket.number} ${ticket.title}`,
 				icon: 'lucide:hash',
 				group: t('Tickets'),
-				insert: `#${ticket.number} `
+				chip: {
+					id: ticket.id,
+					kind: 'ticket',
+					label: `#${ticket.number}`,
+					sublabel: ticket.title,
+					text: `#${ticket.number}`
+				}
 			}));
 	};
 
@@ -94,48 +104,68 @@ beneath them the row that sends them (`off`: nothing to send, or a write is unde
 					{
 						char: '@',
 						start: 'word',
-						spaces: true,
-						items: (query) =>
-							Effect.succeed([...matchingPeople(query), ...matchingTickets(query)])
+						spaces: false,
+						items: (q) => Effect.succeed([...matchingPeople(q), ...matchingTickets(q)])
 					},
 					{
 						char: '#',
 						start: 'word',
 						spaces: false,
-						items: (query) => Effect.succeed(matchingTickets(query))
+						items: (q) => Effect.succeed(matchingTickets(q))
 					}
 				]
 	);
-</script>
 
-<form
-	class="flex w-full flex-col gap-2"
-	onsubmit={(event) => {
+	const handleChange = (next: string, chips: readonly ComposerChip[]) => {
+		value = next;
+		const ids = new Set<string>();
+		for (const chip of chips) {
+			if (chip.kind === 'mention' && chip.id !== undefined) ids.add(chip.id);
+		}
+		mentionedIds = [...ids];
+	};
+
+	const submit = (event: SubmitEvent) => {
 		event.preventDefault();
 		if (off) return;
-		const lower = text.toLowerCase();
-		const mentionedIds = [...picked.entries()]
-			.filter(([, token]) => lower.includes(token.toLowerCase()))
-			.map(([id]) => id);
-		picked = new Map();
-		onSend(text, mentionedIds);
-	}}
->
-	<Textarea
-		bind:ref={textareaEl}
-		bind:value
-		rows={2}
-		aria-label={label}
-		{placeholder}
-		disabled={busy}
-		onkeydown={(event) => {
-			if (!(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return;
-			event.preventDefault();
-			event.currentTarget.form?.requestSubmit();
-		}}
-	/>
-	{#if triggers.length > 0}
-		<CommandMenu textarea={textareaEl} {triggers} />
+		const sendingText = value.trim();
+		const sendingMentions = [...mentionedIds];
+		mentionedIds = [];
+		onSend(sendingText, sendingMentions);
+	};
+</script>
+
+<form class="flex w-full flex-col gap-2" onsubmit={submit}>
+	{#if mentions === null}
+		<Textarea
+			bind:value
+			rows={2}
+			aria-label={label}
+			{placeholder}
+			disabled={busy}
+			onkeydown={(event) => {
+				if (!(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return;
+				event.preventDefault();
+				event.currentTarget.form?.requestSubmit();
+			}}
+		/>
+	{:else}
+		<RichComposer
+			bind:editor={editorEl}
+			{value}
+			on_change={handleChange}
+			{triggers}
+			variant="boxed"
+			menu_side="top"
+			aria-label={label}
+			{placeholder}
+			disabled={busy}
+			onkeydown={(event) => {
+				if (!(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return;
+				event.preventDefault();
+				editorEl?.closest('form')?.requestSubmit();
+			}}
+		/>
 	{/if}
 	{@render children(off)}
 </form>

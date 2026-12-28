@@ -480,6 +480,9 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Bulletin & Norbius escalations': '公告板与 Norbius 待处理提醒',
 	'Notify administrators about new tickets, merge requests, Norbius questions, and stalled Auto-fix queues.':
 		'有新工单、合并请求、Norbius 提问或自动修复队列暂停时通知管理员。',
+	'Bulletin email & SMS notifications': '公告板邮件与短信通知',
+	'Send email or SMS for Bulletin comments, @mentions and status updates by default. Turning this off keeps Bulletin updates in-app only across this workspace.':
+		'默认通过邮件或短信发送公告板评论、@ 提及与状态更新。关闭后，本工作区的公告板更新仅在应用内显示。',
 	Metrics: '指标',
 	Activity: '活动',
 	'Metrics, activity, logs, audit, runs, AI transcripts, people and alerts across the workspace.':
@@ -1543,8 +1546,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 		'当工作区需要管理员处理时发送邮件或短信。通知铃铛中始终会显示。',
 	'Notify by email or SMS for Bulletin updates': '通过邮件或短信接收公告板更新通知',
 	'Bulletin updates': '公告板更新',
-	'Opt in to email or SMS for Bulletin comments, @mentions and ticket status changes. The in-app bell always shows them.':
-		'选择开启后，公告板评论、@ 提及和工单状态变更也会通过邮件或短信发送。应用内通知铃铛始终会显示。',
+	'Send an email or SMS for Bulletin comments, @mentions and ticket status changes. The in-app bell always shows them.':
+		'有公告板评论、@ 提及或工单状态变更时发送邮件或短信。应用内通知铃铛始终会显示。',
 	'Notify me when done': '完成时通知我',
 	'Cancel completion notification': '取消完成通知',
 	'We’ll email {destination} when Norbius finishes or needs you.':

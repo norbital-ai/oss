@@ -61,7 +61,7 @@ Renders a Bulletin comment body with highlighted `@mention` chips and clickable 
 			{seg.value}
 		{:else if seg.kind === 'mention'}
 			<span
-				class="inline rounded bg-info/15 px-1 py-0.5 font-medium text-info"
+				class="inline rounded bg-info/15 px-1 py-0.5 font-medium whitespace-nowrap text-info"
 			>{seg.value}</span>
 		{:else}
 			<button

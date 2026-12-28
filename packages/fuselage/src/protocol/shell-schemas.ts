@@ -20,7 +20,8 @@ export const WorkspaceAlerts = Schema.Struct({
 	storage_nearly_full: defaultOn,
 	maintenance: defaultOn,
 	deployments: defaultOn,
-	bulletin_admin: defaultOn
+	bulletin_admin: defaultOn,
+	bulletin_email: defaultOn
 });
 export type WorkspaceAlerts = typeof WorkspaceAlerts.Type;
 
@@ -31,7 +32,8 @@ export const DEFAULT_WORKSPACE_ALERTS: WorkspaceAlerts = {
 	storage_nearly_full: true,
 	maintenance: true,
 	deployments: true,
-	bulletin_admin: true
+	bulletin_admin: true,
+	bulletin_email: true
 };
 
 export const WorkspaceAlertsState = Schema.Struct({

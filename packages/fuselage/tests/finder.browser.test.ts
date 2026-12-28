@@ -194,10 +194,10 @@ it('Norbius slash and @ share scopes, skip unavailable models and insert scoped 
 			await userEvent.keyboard('{ArrowUp}');
 			await expect.poll(() => selected()?.textContent).toContain('customers');
 			await userEvent.keyboard('{Tab}');
-			await expect.element(input).toHaveValue('/customers ');
+			await expect.element(input).toHaveAttribute('data-value', '/customers ');
 			await expect.element(input).toHaveFocus();
 			await userEvent.keyboard('{ArrowLeft}');
-			await expect.element(input).toHaveValue('/');
+			await expect.element(input).toHaveAttribute('data-value', '/');
 		}
 		await input.fill('@');
 		await expect.element(page.getByRole('button', { name: /notes/ })).toBeEnabled();
@@ -205,11 +205,12 @@ it('Norbius slash and @ share scopes, skip unavailable models and insert scoped 
 		expect(requests).toEqual([]);
 		await input.fill('@cust');
 		await userEvent.keyboard('{Enter}');
-		await expect.element(input).toHaveValue('[@customers](/?find=customers) ');
+		await expect.element(input).toHaveAttribute('data-value', '[@customers](/?find=customers) ');
+		expect(target.querySelector('[data-composer-chip="ref"][data-chip-label="@customers"]')).not.toBeNull();
 		expect(requests).toEqual([]);
 		await input.fill('@notes');
 		await userEvent.keyboard('{Enter}');
-		await expect.element(input).toHaveValue('[@notes](/?find=notes) ');
+		await expect.element(input).toHaveAttribute('data-value', '[@notes](/?find=notes) ');
 		expect(requests).toEqual([]);
 		await input.fill('/customers Acme');
 		await expect.element(page.getByRole('button', { name: 'Acme', exact: true })).toBeVisible();
@@ -218,28 +219,29 @@ it('Norbius slash and @ share scopes, skip unavailable models and insert scoped 
 		await userEvent.keyboard('{ArrowUp}');
 		await expect.poll(() => selected()?.textContent?.trim()).toBe('Acme');
 		await userEvent.keyboard('{Enter}');
-		await expect.element(input).toHaveValue('[@Acme](customers/c1) ');
+		await expect.element(input).toHaveAttribute('data-value', '[@Acme](customers/c1) ');
+		expect(target.querySelector('[data-composer-chip="ref"][data-chip-label="@Acme"]')).not.toBeNull();
 		expect(requests).toEqual([
 			{ customers: { search: 'Acme', limit: 8, query: 'directory', fields: ['name'] } }
 		]);
 		await input.fill('@sales');
 		await userEvent.keyboard('{Enter}');
-		await expect.element(input).toHaveValue('[@Sales](/app/sales) ');
+		await expect.element(input).toHaveAttribute('data-value', '[@Sales](/app/sales) ');
 		expect(requests).toHaveLength(1);
 		await input.fill('@sales');
 		await userEvent.keyboard('{ArrowRight}');
-		await expect.element(input).toHaveValue('/sales ');
+		await expect.element(input).toHaveAttribute('data-value', '/sales ');
 		await expect.element(page.getByRole('button', { name: 'Reports', exact: true })).toBeVisible();
 		await page.getByRole('button', { name: 'Reports', exact: true }).click();
-		await expect.element(input).toHaveValue('[@Reports](/app/sales/reports) ');
+		await expect.element(input).toHaveAttribute('data-value', '[@Reports](/app/sales/reports) ');
 		await input.fill('/customers Acme');
 		await expect.element(page.getByRole('button', { name: 'Acme', exact: true })).toBeVisible();
 		await userEvent.keyboard('{Escape}');
-		await expect.element(input).toHaveValue('/');
+		await expect.element(input).toHaveAttribute('data-value', '/');
 		await input.fill('/customers Acme & Sons');
 		await expect.element(page.getByRole('button', { name: 'Acme', exact: true })).toBeVisible();
 		await userEvent.keyboard('{Enter}');
-		await expect.element(input).toHaveValue('[@Acme](customers/c1) ');
+		await expect.element(input).toHaveAttribute('data-value', '[@Acme](customers/c1) ');
 		expect(requests.at(-1)).toEqual({
 			customers: { search: 'Acme & Sons', limit: 8, query: 'directory', fields: ['name'] }
 		});
@@ -346,13 +348,14 @@ it('Norbius keeps multiword name lookup global and consumes Enter while scoped r
 	});
 	try {
 		const input = page.getByRole('textbox', { name: 'Message', exact: true });
+		// Pressing Space immediately dismisses @ mentions without firing unscoped record searches
 		await input.fill('@customers Acme');
-		await expect.element(page.getByRole('status')).toHaveTextContent('No results');
+		expect(document.querySelector('[data-command-menu]')).toBeNull();
 		expect(pending).toHaveLength(0);
 		await input.fill('Discuss @cust');
 		await expect.element(page.getByRole('button', { name: /customers.*Model/ })).toBeVisible();
 		await userEvent.keyboard('{Tab}');
-		await expect.element(input).toHaveValue('Discuss /customers ');
+		await expect.element(input).toHaveAttribute('data-value', 'Discuss /customers ');
 		await input.fill('Discuss /customers Acme');
 		await expect.element(page.getByRole('status')).toHaveTextContent('Searching…');
 		await userEvent.keyboard('{Enter}');
@@ -360,7 +363,8 @@ it('Norbius keeps multiword name lookup global and consumes Enter while scoped r
 		pending.shift()?.();
 		await expect.element(page.getByRole('button', { name: 'Acme', exact: true })).toBeVisible();
 		await userEvent.keyboard('{Enter}');
-		await expect.element(input).toHaveValue('Discuss [@Acme](customers/c1) ');
+		await expect.element(input).toHaveAttribute('data-value', 'Discuss [@Acme](customers/c1) ');
+		expect(target.querySelector('[data-composer-chip="ref"][data-chip-label="@Acme"]')).not.toBeNull();
 		expect(sends).toBe(0);
 	} finally {
 		await unmount(view);

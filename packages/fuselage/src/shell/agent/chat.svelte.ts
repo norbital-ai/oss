@@ -74,7 +74,7 @@ export class Chat {
 	/** What the plan was last told to do, until the host answers. */
 	plan_act = $state<'idle' | 'executing' | 'discarding'>('idle');
 	/** The message box, and the file picker beside it. */
-	editor = $state<HTMLTextAreaElement | null>(null);
+	editor = $state<HTMLElement | null>(null);
 	picker = $state<HTMLInputElement | null>(null);
 
 	constructor(props: AgentProps) {

@@ -78,11 +78,11 @@ steers Norbius on the Norbius tab, and performs status actions below.
 		>
 			{#snippet children(off)}
 				<div class="flex items-center justify-between gap-2">
-					<Inline gap="xs" class="text-meta">
+					<p class="flex min-w-0 flex-1 items-center gap-1.5 text-meta">
 						<Icon name="lucide:at-sign" class="size-3 shrink-0" />
-						<span>{t('Notifies creator, @mentioned people and subscribers.')}</span>
-					</Inline>
-					<Button type="submit" variant="brand" disabled={off}>{t('Add comment')}</Button>
+						<span class="min-w-0">{t('Notifies creator, @mentioned people and subscribers.')}</span>
+					</p>
+					<Button type="submit" variant="brand" class="shrink-0" disabled={off}>{t('Add comment')}</Button>
 				</div>
 			{/snippet}
 		</Composer>

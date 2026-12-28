@@ -4,7 +4,21 @@ import type { Effect } from 'effect';
 // The command menu's text model, pure so the keyboard flow is testable without a DOM: which trigger owns the caret,
 // and what the text becomes when an item is picked. The text stays a plain string; nothing is token-aware.
 
-/** One row of the menu. Picking it replaces the trigger and its query with `insert`, or runs `run`, or both. */
+/** An atomic removable inline badge inside `RichComposer` (a `@mention`, `#ticket`, or workspace reference). */
+export type ComposerChip = {
+	/** Optional machine identifier carried alongside the serialized text (e.g. mentioned user id). */
+	readonly id?: string;
+	/** Visual style of the inline badge: `'mention'` (`@person`), `'ticket'` (`#12 title`), or `'ref'` (workspace link). */
+	readonly kind: 'mention' | 'ticket' | 'ref';
+	/** Visible primary label inside the badge (e.g. `@Alice Tan`, `#12`, `@Acme`). */
+	readonly label: string;
+	/** Optional muted secondary label inside the badge (e.g. ticket title). */
+	readonly sublabel?: string;
+	/** Exact serialized string emitted into the composer's plain-text `value` (e.g. `@Alice Tan`, `#12`, `[@Acme](customers/c1)`). */
+	readonly text: string;
+};
+
+/** One row of the menu. Picking it replaces the trigger and its query with `chip` or `insert`, or runs `run`, or both. */
 export type CommandItem = {
 	id: string;
 	label: string;
@@ -15,6 +29,8 @@ export type CommandItem = {
 	disabled?: boolean;
 	/** The text that replaces `<char><query>`; default `<char><label> `. `run` alone removes the trigger text. */
 	insert?: string;
+	/** When set, `RichComposer` inserts an atomic removable WYSIWYG badge instead of plain text. */
+	chip?: ComposerChip;
 	/** Keep the menu open after inserting a scope, then search its records. */
 	keep?: boolean;
 	/** Optional deeper search, selected with Tab, → or the row's explore button. Enter picks the item itself. */
@@ -32,8 +48,8 @@ export type CommandItem = {
 export type CommandTrigger = {
 	char: string;
 	start: 'text' | 'line' | 'word';
-	/** Scoped searches keep a space-separated query; ordinary commands remain one word. */
-	spaces?: boolean;
+	/** Whether queries may span spaces: `false` (default) dismisses on Space; a function allows spaces only for active scopes. */
+	spaces?: boolean | ((query: string) => boolean);
 	items(query: string): Effect.Effect<readonly CommandItem[], ReadError | Error>;
 };
 export type Found = { trigger: CommandTrigger; start: number; query: string };
@@ -55,16 +71,18 @@ export function findTrigger(
 		if (trigger === undefined) continue;
 		const before = text.slice(0, i);
 		const ok =
-			!/^\s/.test(text.slice(i + 1, caret)) &&
+			!/^[\s\u00A0]/.test(text.slice(i + 1, caret)) &&
 			(trigger.start === 'text'
 				? i === 0
 				: trigger.start === 'line'
-					? /(^|\n)[ \t]*$/.test(before)
-					: i === 0 || /\s$/.test(before));
+					? /(^|\n)[ \t\u00A0]*$/.test(before)
+					: i === 0 || /[\s\u00A0(]$/.test(before));
 		// a trigger character that does not count here is part of the query (`@employees/Ali` under a line-start `/`)
 		if (ok) {
-			const query = text.slice(i + 1, caret);
-			return !trigger.spaces && /\s/.test(query) ? null : { trigger, start: i, query };
+			const query = text.slice(i + 1, caret).replaceAll('\u00A0', ' ');
+			const allowSpaces =
+				typeof trigger.spaces === 'function' ? trigger.spaces(query) : trigger.spaces === true;
+			return !allowSpaces && /\s/.test(query) ? null : { trigger, start: i, query };
 		}
 	}
 	return null;

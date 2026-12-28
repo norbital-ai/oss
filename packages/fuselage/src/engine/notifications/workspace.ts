@@ -106,10 +106,11 @@ export const WorkspaceNoticesLive = Layer.effect(
 			{ workspace } = yield* Manifest,
 			transport = yield* Transport,
 			{ fault: follow } = yield* AgentHost;
-		const recipient = ownRecipient(
-			transport.sms !== false,
-			'(n.alert IS TRUE AND p.alerts IS NOT FALSE) OR (n.bulletin IS TRUE AND p.bulletin IS TRUE)'
-		);
+		const recipientFor = (bulletinEmail: boolean) =>
+			ownRecipient(
+				transport.sms !== false,
+				`(n.alert IS TRUE AND p.alerts IS NOT FALSE) OR (n.bulletin IS TRUE AND ${bulletinEmail ? 'p.bulletin IS NOT FALSE' : 'false'})`
+			);
 
 		const enabledFor = (
 			category: WorkspaceNote['category'],
@@ -133,12 +134,13 @@ export const WorkspaceNoticesLive = Layer.effect(
 			notes: readonly LocalizedWorkspaceNote[]
 		) {
 			if (notes.length === 0) return;
-			const filtered = notes.some((note) => note.category !== undefined)
-				? yield* alertSettings(db).pipe(
-						Effect.map((settings) => notes.filter((note) => enabledFor(note.category, settings)))
-					)
-				: notes;
+			const needsSettings = notes.some(
+				(note) => note.category !== undefined || note.bulletin === true
+			);
+			const settings = needsSettings ? yield* alertSettings(db) : DEFAULT_WORKSPACE_ALERTS;
+			const filtered = notes.filter((note) => enabledFor(note.category, settings));
 			if (filtered.length === 0) return;
+			const recipient = recipientFor(settings.bulletin_email);
 			const c = new Chain();
 			noticePiece(
 				c,

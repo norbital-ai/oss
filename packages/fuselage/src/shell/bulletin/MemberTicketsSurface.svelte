@@ -80,7 +80,7 @@ comments, @mentions, #ticket references, and subscription controls. Norbius thre
 	};
 	const opened = $derived(cards.sheet.status === 'ready' ? cards.sheet.data : null);
 
-	let mentions = $state.raw<BulletinMentionsResponse | null>(null);
+	let mentions = $state.raw<BulletinMentionsResponse>({ people: [], tickets: [] });
 	watch(
 		() => openId,
 		(id) => {
@@ -284,11 +284,11 @@ comments, @mentions, #ticket references, and subscription controls. Norbius thre
 							<p role="alert" class="text-xs text-destructive">{write.problem}</p>
 						{/if}
 						<div class="flex items-center justify-between gap-2">
-							<Inline gap="xs" class="text-meta">
+							<p class="flex min-w-0 flex-1 items-center gap-1.5 text-meta">
 								<Icon name="lucide:at-sign" class="size-3 shrink-0" />
-								<span>{t('Notifies creator, @mentioned people and subscribers.')}</span>
-							</Inline>
-							<Button type="submit" variant="brand" disabled={off}>
+								<span class="min-w-0">{t('Notifies creator, @mentioned people and subscribers.')}</span>
+							</p>
+							<Button type="submit" variant="brand" class="shrink-0" disabled={off}>
 								{#if write.busy}<Spinner class="size-3.5" />{/if}
 								{t('Add comment')}
 							</Button>

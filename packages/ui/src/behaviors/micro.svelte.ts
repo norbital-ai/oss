@@ -24,13 +24,32 @@ export type InputHistory<T = string> = ReturnType<typeof create_input_history<T>
 function defaultAtEdge(direction: 'up' | 'down', event: KeyboardEvent): boolean {
 	const target = event.target;
 	if (target instanceof HTMLInputElement) return true;
-	if (!(target instanceof HTMLTextAreaElement)) return true;
-	const start = target.selectionStart ?? 0;
-	const end = target.selectionEnd ?? 0;
-	if (start !== end) return false;
-	const text = target.value;
-	if (direction === 'up') return !text.slice(0, start).includes('\n');
-	return !text.slice(end).includes('\n');
+	if (target instanceof HTMLTextAreaElement) {
+		const start = target.selectionStart ?? 0;
+		const end = target.selectionEnd ?? 0;
+		if (start !== end) return false;
+		const text = target.value;
+		if (direction === 'up') return !text.slice(0, start).includes('\n');
+		return !text.slice(end).includes('\n');
+	}
+	if (target instanceof HTMLElement && target.isContentEditable) {
+		const sel = window.getSelection();
+		if (sel === null || !sel.isCollapsed || sel.rangeCount === 0) return false;
+		const range = sel.getRangeAt(0);
+		if (!target.contains(range.startContainer)) return false;
+		const probe = document.createRange();
+		if (direction === 'up') {
+			probe.setStart(target, 0);
+			probe.setEnd(range.startContainer, range.startOffset);
+		} else {
+			probe.setStart(range.endContainer, range.endOffset);
+			probe.setEnd(target, target.childNodes.length);
+		}
+		const fragment = probe.cloneContents();
+		if (fragment.querySelector('br, div, p') !== null) return false;
+		return !(fragment.textContent ?? '').includes('\n');
+	}
+	return true;
 }
 
 /**

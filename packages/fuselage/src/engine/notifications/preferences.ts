@@ -46,7 +46,7 @@ WHERE u.id = $1`,
 	const channel = input.channel ?? row.channel ?? (hasEmail ? 'email' : sms && hasPhone ? 'sms' : 'email');
 	const approvals = input.approvals ?? row.approvals ?? true,
 		alerts = input.alerts ?? row.alerts ?? true,
-		bulletin = input.bulletin ?? row.bulletin ?? false;
+		bulletin = input.bulletin ?? row.bulletin ?? true;
 	if (
 		input.channel !== undefined ||
 		input.approvals === true ||

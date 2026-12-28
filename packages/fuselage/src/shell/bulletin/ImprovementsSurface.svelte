@@ -91,7 +91,7 @@ The Bulletin of an administrator: every card on the board, and the open one in i
 		});
 
 	const thread = $derived(cards.sheet.status === 'ready' ? cards.sheet.data.thread : null);
-	let mentions = $state.raw<BulletinMentionsResponse | null>(null);
+	let mentions = $state.raw<BulletinMentionsResponse>({ people: [], tickets: [] });
 	watch(
 		() => openId,
 		(id) => {

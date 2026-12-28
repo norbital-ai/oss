@@ -8,10 +8,17 @@
 		is_composing,
 		watch
 	} from '@norbital-ai/ui/behaviors';
-	import { Button, Icon, MarkdownEditor, type CommandItem } from '@norbital-ai/ui';
+	import {
+		Button,
+		Icon,
+		RichComposer,
+		parseMarkdownMentions,
+		type CommandItem,
+		type CommandTrigger
+	} from '@norbital-ai/ui';
 	import { Inline } from '@norbital-ai/ui/layout';
 	import { attachmentAccept } from '../../protocol/attachments.ts';
-	import { recordMentions } from '../finder/model.ts';
+	import { hasScopeQuery, recordMentions, searchScopes } from '../finder/model.ts';
 	import { commandKey } from '../keyboard.ts';
 	import type { Chat } from './chat.svelte.ts';
 	import ComposerDock from './ComposerDock.svelte';
@@ -105,6 +112,9 @@
 			run: () => chat.export()
 		}
 	]);
+	const availableScopes = $derived(
+		searchScopes(chat.props.nav ?? [], chat.props.catalog ?? {}, t, chat.props.entries ?? [])
+	);
 	// slash commands and @ mentions share the same app and record search
 	const scopes = (q: string, prefix: '@' | '/') =>
 		recordMentions(chat.props.catalog ?? {}, chat.props.read, q, t, {
@@ -120,6 +130,20 @@
 			),
 			...found
 		]);
+	const triggers = $derived<readonly CommandTrigger[]>([
+		{
+			char: '/',
+			start: 'word',
+			spaces: (q) => hasScopeQuery(availableScopes, q),
+			items: slash
+		},
+		{
+			char: '@',
+			start: 'word',
+			spaces: false,
+			items: (q) => scopes(q, '@')
+		}
+	]);
 </script>
 
 <div
@@ -177,16 +201,16 @@
 						</span>
 					</Inline>
 				{/if}
-				<MarkdownEditor
-					bind:textarea={chat.editor}
+				<RichComposer
+					bind:editor={chat.editor}
 					value={draft.value.text}
 					on_change={(text) => draft.edit({ text })}
-					rows={side.narrow ? 1 : 2}
-					commands={slash}
-					command_start="word"
-					mentions={(q) => scopes(q, '@')}
+					{triggers}
+					parse_chips={parseMarkdownMentions}
+					variant="plain"
+					menu_side="top"
 					aria-label={t('Message')}
-					class="[&_textarea]:max-h-[min(22dvh,10rem)] [&_textarea]:min-h-10 [&_textarea]:field-sizing-content [&_textarea]:resize-none [&_textarea]:border-0 [&_textarea]:bg-transparent [&_textarea]:px-0 [&_textarea]:py-1.5 [&_textarea]:text-sm [&_textarea]:leading-relaxed [&_textarea]:shadow-none [&_textarea]:focus-visible:ring-0"
+					class={side.narrow ? 'min-h-8' : 'min-h-12'}
 					placeholder={running ? t('Add a follow-up') : t('Message Norbius')}
 					onkeydown={keydown}
 					onpaste={paste}

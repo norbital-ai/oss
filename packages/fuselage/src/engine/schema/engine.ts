@@ -227,8 +227,9 @@ const REGISTRY = (): readonly Private[] => [
 		rank: 'table',
 		why: "a member's transactional notification channel (email or SMS) and whether approval requests, workspace alerts, and bulletin ticket updates reach them there",
 		sql: [
-			`create table if not exists fus_notification_preferences (member text primary key references sys_user(id) on delete cascade, channel text not null default 'email' check (channel in ('email', 'sms')), approvals boolean not null default true, alerts boolean not null default true, bulletin boolean not null default false, updated_at timestamptz not null default now())`,
-			`alter table fus_notification_preferences add column if not exists bulletin boolean not null default false`
+			`create table if not exists fus_notification_preferences (member text primary key references sys_user(id) on delete cascade, channel text not null default 'email' check (channel in ('email', 'sms')), approvals boolean not null default true, alerts boolean not null default true, bulletin boolean not null default true, updated_at timestamptz not null default now())`,
+			`alter table fus_notification_preferences add column if not exists bulletin boolean not null default true`,
+			`alter table fus_notification_preferences alter column bulletin set default true`
 		]
 	},
 	{

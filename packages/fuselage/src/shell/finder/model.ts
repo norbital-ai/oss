@@ -209,13 +209,27 @@ export function scopeQuery(scopes: readonly SearchScope[], input: string) {
 	return { explicit: true, scope: undefined, query: text };
 }
 
+/** Whether `/scope query` begins with a valid scope command name followed by whitespace. */
+export function hasScopeQuery(scopes: readonly SearchScope[], query: string): boolean {
+	const match = /^(\S+)\s/.exec(query);
+	const command = match?.[1];
+	if (command === undefined) return false;
+	return scopes.some((scope) => scope.command.toLowerCase() === command.toLowerCase());
+}
+
+const compactText = (value: string) => value.toLowerCase().replace(/\s+/g, '');
+
 export const scopeSuggestions = (scopes: readonly SearchScope[], query: string) => {
-	const words = handle_words(query.trim().toLowerCase()).split(/\s+/);
-	return scopes.filter((scope) =>
-		words.every((word) =>
-			has(`${handle_words(scope.command)} ${scope.label} ${scope.description}`, word)
-		)
-	);
+	const trimmed = query.trim().toLowerCase();
+	const words = handle_words(trimmed).split(/\s+/);
+	const compact = compactText(trimmed);
+	return scopes.filter((scope) => {
+		const haystack = `${handle_words(scope.command)} ${scope.label} ${scope.description}`;
+		return (
+			words.every((word) => has(haystack, word)) ||
+			(compact !== '' && compactText(`${scope.command} ${scope.label}`).includes(compact))
+		);
+	});
 };
 
 export const scopedPages = (scope: Extract<SearchScope, { kind: 'app' }>, query: string) =>
@@ -341,8 +355,15 @@ export const recordMentions = Effect.fn('Finder.recordMentions')(function* (
 	const scopes = searchScopes(nav, catalog, t, entries);
 	const explicit = prefix === '/' || query.startsWith('/');
 	const parsed = scopeQuery(scopes, explicit ? `/${query.replace(/^\//, '')}` : query);
-	const link = (label: string, href: string) =>
-		`[@${label.replace(/[\\[\]]/g, '\\$&')}](${href.startsWith('/') ? based(href) : href}) `;
+	const linkText = (label: string, href: string) =>
+		`[@${label.replace(/[\\[\]]/g, '\\$&')}](${href.startsWith('/') ? based(href) : href})`;
+	const link = (label: string, href: string) => `${linkText(label, href)} `;
+	const chip = (id: string, label: string, href: string) => ({
+		id,
+		kind: 'ref' as const,
+		label: `@${label}`,
+		text: linkText(label, href)
+	});
 	if (parsed.scope === undefined)
 		return manifestMatches(nav, scopes, parsed.query, t).map((hit): CommandItem => {
 			if (hit.kind === 'page')
@@ -351,15 +372,19 @@ export const recordMentions = Effect.fn('Finder.recordMentions')(function* (
 					label: hit.label,
 					description: `${t('Page')} · ${hit.context ?? ''}`,
 					icon: 'lucide:panel-top',
-					insert: link(hit.label, hit.href)
+					insert: link(hit.label, hit.href),
+					chip: chip(hit.key, hit.label, hit.href)
 				};
 			const scope = hit.scope;
+			const id = scope.kind === 'model' ? scope.model : `app:${scope.command}`;
+			const href = scopeHref(scope);
 			return {
-				id: scope.kind === 'model' ? scope.model : `app:${scope.command}`,
+				id,
 				label: scope.label,
 				description: `${t(scopeKind(scope))}${scope.description ? ` · ${scope.description}` : ''}`,
 				icon: scopeIcon(scope),
-				insert: link(scope.label, scopeHref(scope)),
+				insert: link(scope.label, href),
+				chip: chip(id, scope.label, href),
 				...(canDrill(scope)
 					? {
 							drill: {
@@ -377,7 +402,8 @@ export const recordMentions = Effect.fn('Finder.recordMentions')(function* (
 				id: scope.command,
 				label: scope.label,
 				description: t(scopeKind(scope)),
-				insert: link(scope.label, scope.href)
+				insert: link(scope.label, scope.href),
+				chip: chip(scope.command, scope.label, scope.href)
 			}
 		];
 	const hits =
@@ -394,12 +420,16 @@ export const recordMentions = Effect.fn('Finder.recordMentions')(function* (
 			keep: true,
 			back: true
 		},
-		...hits.map((hit): CommandItem => ({
-			id: hit.key,
-			label: hit.label,
-			depth: 1,
-			insert: link(hit.label, hit.kind === 'record' ? `${hit.model}/${hit.id}` : hit.href)
-		})),
+		...hits.map((hit): CommandItem => {
+			const href = hit.kind === 'record' ? `${hit.model}/${hit.id}` : hit.href;
+			return {
+				id: hit.key,
+				label: hit.label,
+				depth: 1,
+				insert: link(hit.label, href),
+				chip: chip(hit.key, hit.label, href)
+			};
+		}),
 		...(hits.length === 0 &&
 		parsed.query.trim() !== '' &&
 		(scope.kind === 'app' || scope.searchable)

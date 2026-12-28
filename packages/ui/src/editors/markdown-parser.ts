@@ -26,7 +26,15 @@ const marked = new Marked({
 		image: ({ href, text }) =>
 			/^(\.{1,2}\/|\/(?![/\\]))/.test(href)
 				? false
-				: `<a href="${escape(href)}" rel="noopener noreferrer nofollow" target="_blank">${escape(text || href)}</a>`
+				: `<a href="${escape(href)}" rel="noopener noreferrer nofollow" target="_blank">${escape(text || href)}</a>`,
+		// Workspace @mention links (`[@Acme](customers/c1)`) carry a data attribute so ReadonlyMarkdown styles them as pills
+		// matching RichComposer's WYSIWYG badges.
+		link: ({ href, title, text }) => {
+			if (!text.startsWith('@') || /^(?:https?:|mailto:)/i.test(href)) return false;
+			const clean = text.replace(/\\([\\[\]])/g, '$1');
+			const titleAttr = title ? ` title="${escape(title)}"` : '';
+			return `<a href="${escape(href)}" data-mention-link${titleAttr}>${escape(clean)}</a>`;
+		}
 	},
 	walkTokens(token) {
 		if (
