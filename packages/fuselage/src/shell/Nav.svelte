@@ -456,9 +456,11 @@
 			{@render identity()}
 		</div>
 	{:else}
-		<!-- Top-level platform-origin navigation: zero workspace-origin iframe or membership exposure -->
+		<!-- Top-level platform-origin navigation: zero workspace-origin iframe or membership exposure.
+		     `target="_self"` keeps Zen/Firefox pinned tabs in the same window across hosts. -->
 		<a
 			href={switchHref}
+			target="_self"
 			data-sveltekit-reload
 			data-testid="workspace-switcher"
 			title={t('Switch workspace')}

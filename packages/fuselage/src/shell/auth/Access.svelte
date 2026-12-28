@@ -59,11 +59,11 @@
 	{#snippet footer()}
 		<p class="access-switch text-muted-foreground">
 			{#if recovery}
-				<a href={recovery} class="underline underline-offset-4 hover:text-foreground"
+				<a href={recovery} target="_self" class="underline underline-offset-4 hover:text-foreground"
 					>{t('Open workspace recovery')}</a
 				>
 			{:else if apex}
-				<a href={apex} class="underline underline-offset-4 hover:text-foreground"
+				<a href={apex} target="_self" class="underline underline-offset-4 hover:text-foreground"
 					>{t('Choose a workspace')}</a
 				>
 			{/if}

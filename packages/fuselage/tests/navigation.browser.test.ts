@@ -110,11 +110,11 @@ it('account menu renders the multi-language Globe picker for declared languages 
 		}
 	});
 	try {
-		// the host's own origin is a direct top-level link in the same window; no workspace switcher iframe exists
+		// the host's own origin is a direct top-level link in the same window (`target="_self"` keeps Zen/Firefox pinned tabs in place); no workspace switcher iframe exists
 		const switcherLink = page.getByRole('link', { name: 'Acme: Switch workspace' });
 		await expect.element(switcherLink).toBeVisible();
 		expect(switcherLink.element().getAttribute('href')).toBe(switchBase);
-		expect(switcherLink.element().getAttribute('target')).toBeNull();
+		expect(switcherLink.element().getAttribute('target')).toBe('_self');
 		expect(document.querySelector('iframe[title="Switch workspace"]')).toBeNull();
 		await page.getByRole('button', { name: 'Open account menu' }).click();
 		const langButton = page.getByRole('button', { name: 'Switch language' });
