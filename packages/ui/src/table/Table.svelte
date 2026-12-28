@@ -117,9 +117,9 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		fit_content?: boolean;
 		/** The chrome: title, description, search, filter and sort, the actions menu and New (`ViewToolbar`). */
 		toolbar?: Toolbar<R>;
-		/** `'integrated'` embeds a compact LogViewer-style toolbar inside the table card and tightens row height. */
+		/** Card chrome style. */
 		chrome?: 'default' | 'integrated';
-		/** Custom integrated top bar rendered inside the table card when `chrome="integrated"` and `toolbar={false}`. */
+		/** Custom integrated header. */
 		header?: Snippet;
 		/** The page's own cursor controls, in place of the range and pager. */
 		footer?: Snippet;
@@ -139,9 +139,9 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		has_row_detail?: (row: R) => boolean;
 		/** Collapsible detail toggles. */
 		collapsible_detail?: boolean;
-		/** Start collapsible `row_detail` bands closed instead of expanded (default `false`). */
+		/** Start details closed. */
 		default_detail_collapsed?: boolean;
-		/** Optional initial open predicate per row when `collapsible_detail` is enabled. */
+		/** Initial detail open check. */
 		detail_open?: (row: R) => boolean;
 		/** Extra relation layers read inline with each model page. */
 		include?: { readonly [path: string]: Layer };

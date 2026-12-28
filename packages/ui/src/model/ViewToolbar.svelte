@@ -79,7 +79,7 @@
 				description?: string | false;
 				/** Default on where the model declares search fields. */
 				search?: boolean;
-				/** Custom placeholder/aria-label for the inline search box in integrated table chrome. */
+				/** Inline search placeholder. */
 				search_placeholder?: string;
 				/** The filter-and-sort popover. Default on. */
 				filter?: boolean;
@@ -248,7 +248,7 @@
 		on_probe?: (probe: { index: string; input: Json } | null) => void;
 		/** Optional table-level read-only/locked badge shown beside the title. */
 		locked?: string | false;
-		/** Render as a compact LogViewer-style single-row bar embedded at the top of the table card. */
+		/** Embed inside card. */
 		integrated?: boolean;
 	} = $props();
 	// a local source (a host's custom view) needs only words; the client is read when a model's action runs

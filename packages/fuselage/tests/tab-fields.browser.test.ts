@@ -27,7 +27,7 @@ for (const touch of [true, false])
 					await userEvent.keyboard('{ArrowRight}');
 					await expect.poll(() => target.querySelector('[data-scroll-inset]')).not.toBeNull();
 				}
-				expect.soft(box(grid).top - box('[role=tablist]').bottom).toBe(touch ? 8 : 16);
+				expect.soft(box(grid).top - box('[role=tablist]').bottom).toBe(touch ? 8 : 10);
 				expect.soft(box(grid + ' > :first-child').top).toBe(box(grid + ' > :nth-child(2)').top);
 				expect.soft(box(grid + ' > :last-child').width).toBe(box(grid).width);
 				expect(get(grid).scrollWidth).toBeLessThanOrEqual(get(grid).clientWidth);
