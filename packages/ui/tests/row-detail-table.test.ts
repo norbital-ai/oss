@@ -113,6 +113,24 @@ it.live(
 					target.querySelector('tr[data-row-detail="o3"]')?.hasAttribute('data-parent-selected'),
 					false
 				);
+				// Selected parent row and its nested detail band share the unified brand-selected surface class.
+				const detailO1 = target.querySelector<HTMLElement>('tr[data-row-detail="o1"]');
+				const railO1 = detailO1?.querySelector<HTMLElement>('[data-nested-rail]');
+				const nestedHeadO1 = detailO1?.querySelector<HTMLElement>('th[data-nested-col]');
+				const nestedCellO1 = detailO1?.querySelector<HTMLElement>('td[data-nested-cell]');
+				assert.match(detailO1?.className ?? '', /--color-brand\)_9%/);
+				assert.match(
+					railO1?.className ?? '',
+					/\[\[data-parent-selected\]_&\]:bg-\[color-mix\(in_oklab,var\(--color-brand\)_9%/
+				);
+				assert.match(
+					nestedHeadO1?.className ?? '',
+					/\[\[data-parent-selected\]_&\]:bg-\[color-mix\(in_oklab,var\(--color-brand\)_9%/
+				);
+				assert.match(
+					nestedCellO1?.className ?? '',
+					/\[\[data-parent-selected\]_&\]:bg-\[color-mix\(in_oklab,var\(--color-brand\)_9%/
+				);
 
 				// Collapsing o1 hides only o1's detail band and does not open the row.
 				const toggleO1 = target.querySelector<HTMLButtonElement>(

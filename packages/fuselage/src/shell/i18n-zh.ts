@@ -14,12 +14,16 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Reads only': '只读',
 	Changed: '已更改',
 	'Ask first': '先询问',
-	"A note Norbius keeps across chats: a member's own, or the workspace's.": 'Norbius 跨对话保留的一条记录：成员自己的或工作区的。',
+	"A note Norbius keeps across chats: a member's own, or the workspace's.":
+		'Norbius 跨对话保留的一条记录：成员自己的或工作区的。',
 	'Norbius memory': 'Norbius 的记忆',
-	'Memory': '记忆',
-	'Norbius reads these in every chat with you. Your administrators can see and manage them too, and you can ask Norbius to remember or forget something.': 'Norbius 在与您的每次对话中都会读取这些内容。管理员也能查看和管理它们，您也可以让 Norbius 记住或忘记某件事。',
-	'Norbius reads these in every staff member’s chats: your terms, customers’ habits, how things are done here.': 'Norbius 在每位员工的对话中都会读取这些内容：常用术语、客户习惯、本公司的做事方式。',
-	'Norbius reads these only in this member’s chats. What you change here is in the audit trail under your name.': 'Norbius 只在该成员的对话中读取这些内容。您在此所做的修改会以您的名义记入审计记录。',
+	Memory: '记忆',
+	'Norbius reads these in every chat with you. Your administrators can see and manage them too, and you can ask Norbius to remember or forget something.':
+		'Norbius 在与您的每次对话中都会读取这些内容。管理员也能查看和管理它们，您也可以让 Norbius 记住或忘记某件事。',
+	'Norbius reads these in every staff member’s chats: your terms, customers’ habits, how things are done here.':
+		'Norbius 在每位员工的对话中都会读取这些内容：常用术语、客户习惯、本公司的做事方式。',
+	'Norbius reads these only in this member’s chats. What you change here is in the audit trail under your name.':
+		'Norbius 只在该成员的对话中读取这些内容。您在此所做的修改会以您的名义记入审计记录。',
 	'Whose notes': '谁的记录',
 	'A member': '一位成员',
 	'No longer relevant': '不再适用',
@@ -29,17 +33,21 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Concepts: '概念',
 	Restore: '恢复',
 	'Tidy memory': '整理记忆',
-	'After notes change, Norbius merges duplicates, notes what each is about, and retires notes that are superseded or no longer relevant. Nothing is deleted.': '记录变更后，Norbius 会合并重复的记录、标注每条记录的主题，并停用已被取代或不再适用的记录。不会删除任何内容。',
+	'After notes change, Norbius merges duplicates, notes what each is about, and retires notes that are superseded or no longer relevant. Nothing is deleted.':
+		'记录变更后，Norbius 会合并重复的记录、标注每条记录的主题，并停用已被取代或不再适用的记录。不会删除任何内容。',
 	'Not tidied yet.': '尚未整理。',
-	'Last tidied {at}: {merged} merged, {superseded} superseded, {obsolete} no longer relevant.': '上次整理于 {at}：合并 {merged} 条，取代 {superseded} 条，{obsolete} 条不再适用。',
+	'Last tidied {at}: {merged} merged, {superseded} superseded, {obsolete} no longer relevant.':
+		'上次整理于 {at}：合并 {merged} 条，取代 {superseded} 条，{obsolete} 条不再适用。',
 	'The memory could not be read.': '无法读取记忆。',
 	'Find a note': '查找记录',
 	'Add a note': '添加记录',
 	'Nothing is remembered yet': '尚未记住任何内容',
 	'No note matches': '没有匹配的记录',
-	'Add a note, or tell Norbius “remember that…” in a chat.': '添加一条记录，或在对话中告诉 Norbius“请记住…”。',
+	'Add a note, or tell Norbius “remember that…” in a chat.':
+		'添加一条记录，或在对话中告诉 Norbius“请记住…”。',
 	'Remove “{title}”?': '移除“{title}”？',
-	'Norbius stops using it at once. Past replies stay as they are.': 'Norbius 会立即停止使用。过去的回复保持不变。',
+	'Norbius stops using it at once. Past replies stay as they are.':
+		'Norbius 会立即停止使用。过去的回复保持不变。',
 	'What it is about': '关于什么',
 	'A term, a customer, a habit': '一个术语、一位客户、一个习惯',
 	'What Norbius should know': 'Norbius 需要知道什么',
@@ -51,8 +59,10 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Saved to memory': '已保存到记忆',
 	'Removed from memory': '已从记忆中移除',
 	'Looked in memory for': '在记忆中查找',
-	'A note with this title already exists. Open it to change it.': '已有同名记录。请打开该记录进行修改。',
-	'This note was changed or removed meanwhile. Open it again.': '该记录刚被修改或移除。请重新打开。',
+	'A note with this title already exists. Open it to change it.':
+		'已有同名记录。请打开该记录进行修改。',
+	'This note was changed or removed meanwhile. Open it again.':
+		'该记录刚被修改或移除。请重新打开。',
 	'Your input': '请提供信息',
 	'Question details': '问题详情',
 	Dismiss: '关闭',
@@ -149,8 +159,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Ticket status': '工单状态',
 	'No open tickets': '暂无进行中的工单',
 	'No closed tickets': '暂无已关闭的工单',
-	'Tickets you create or are @mentioned on appear here.':
-		'您创建或被 @ 提及的工单会显示在这里。',
+	'Tickets you create or are @mentioned on appear here.': '您创建或被 @ 提及的工单会显示在这里。',
 	'Completed or closed tickets appear here.': '已完成或已关闭的工单会显示在这里。',
 	'Your tickets': '我的工单',
 	'Ticket details': '工单详情',
@@ -378,7 +387,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'This record is locked and cannot be changed.': '此记录已锁定，无法修改。',
 	'This record is waiting for approval. Only {who} may change it until that is decided.':
 		'此记录正在等待审批。审批完成前，只有{who}可以修改。',
-	'This file is not accepted here: {accept}, up to {max}.': '此处不接受该文件：仅限{accept}，最大 {max}。',
+	'This file is not accepted here: {accept}, up to {max}.':
+		'此处不接受该文件：仅限{accept}，最大 {max}。',
 	'any file': '任意文件',
 	image: '图片',
 	video: '视频',
@@ -920,7 +930,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Open workspace recovery': '打开工作区恢复',
 	'Email address': '邮箱地址',
 	'Send sign-in code': '发送登录验证码',
-	"We'll email you a six-digit code. No password required.": '我们会向您发送六位数验证码邮件。无需密码。',
+	"We'll email you a six-digit code. No password required.":
+		'我们会向您发送六位数验证码邮件。无需密码。',
 	'Enter your code': '输入验证码',
 	'Sent to {email}': '已发送至 {email}',
 	'Six-digit code': '六位验证码',
@@ -1323,7 +1334,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Reset: '重置',
 	'Add channel': '添加渠道',
 	'Delete envoy': '删除渠道助手',
-	'This removes the envoy and detaches it from its channels.': '这会删除该渠道助手并将其从渠道中解绑。',
+	'This removes the envoy and detaches it from its channels.':
+		'这会删除该渠道助手并将其从渠道中解绑。',
 	'Remove channel {name}?': '移除渠道 {name}？',
 	'This envoy will stop answering on this channel. Other envoys and stored messages stay intact.':
 		'此渠道助手将不再在此渠道上回复。其他渠道助手和已存储的消息将保持不变。',
@@ -1673,7 +1685,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'You do not have access to this integration.': '您无权访问此集成。',
 	'The host returned an invalid integration answer.': '主机返回了无效的集成响应。',
 	'The host returned invalid integrations.': '主机返回了无效的集成列表。',
-	'The host answered something that is not this integration’s status.': '主机返回的内容并非此集成的状态。',
+	'The host answered something that is not this integration’s status.':
+		'主机返回的内容并非此集成的状态。',
 	'The host returned invalid integration resources.': '主机返回了无效的集成资源列表。',
 	'The host returned invalid integration threads.': '主机返回了无效的集成对话列表。',
 	'The host returned invalid integration messages.': '主机返回了无效的集成消息列表。',
@@ -1682,13 +1695,17 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'The integration status stream was interrupted.': '集成状态流已中断。',
 
 	// Built-in integration descriptions
-	'Connect a workspace WhatsApp number for chats and groups.': '连接工作区 WhatsApp 号码以处理私聊和群组。',
+	'Connect a workspace WhatsApp number for chats and groups.':
+		'连接工作区 WhatsApp 号码以处理私聊和群组。',
 	'Connect a shared mailbox to receive and send email threads.': '连接共享邮箱以收发邮件往来。',
-	'Connect a Slack bot to workspace channels and direct messages.': '连接 Slack 机器人以接入工作区频道和私信。',
+	'Connect a Slack bot to workspace channels and direct messages.':
+		'连接 Slack 机器人以接入工作区频道和私信。',
 	'Connect a WeChat official account and follower chats.': '连接微信公众号及关注者对话。',
 	'Connect a Telegram bot for chats and groups.': '连接 Telegram 机器人以处理私聊和群组。',
-	'Sync your personal mailbox read-only for your own use.': '以只读方式为您同步个人邮箱，绝不代发消息。',
-	'Connect a Discord bot to server channels and direct messages.': '连接 Discord 机器人以接入服务器频道和私信。',
+	'Sync your personal mailbox read-only for your own use.':
+		'以只读方式为您同步个人邮箱，绝不代发消息。',
+	'Connect a Discord bot to server channels and direct messages.':
+		'连接 Discord 机器人以接入服务器频道和私信。',
 	'Connect Teams, Messenger, LINE, or another chat platform.':
 		'连接 Teams、Messenger、LINE 或其他聊天平台。',
 	'Sync your personal WhatsApp chats read-only for your own use.':
@@ -1697,7 +1714,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	// System model descriptions
 	'An API key: its name, lookup prefix and the hash of its secret.':
 		'API 密钥：名称、查询前缀及密钥哈希。',
-	'A sign-in code sent to an address, awaiting its entry.': '发送至指定地址、等待输入的登录验证码。',
+	'A sign-in code sent to an address, awaiting its entry.':
+		'发送至指定地址、等待输入的登录验证码。',
 	'Workspace display settings, editable by administrators. An absent name inherits the host display name.':
 		'工作区显示设置，可由管理员编辑。未设置名称时继承主机显示名称。',
 	'A stored file: its name, type, size, digest and the field it was uploaded to.':
@@ -1849,7 +1867,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Made by': '来源',
 	'Technical lines': '技术细节',
 	'No lines match': '没有匹配的日志',
-	'What people, automations, connections and Norbius do is written here as it happens.': '人员、自动化、连接和 Norbius 的操作会实时记录在此。',
+	'What people, automations, connections and Norbius do is written here as it happens.':
+		'人员、自动化、连接和 Norbius 的操作会实时记录在此。',
 	'After saving {what}': '保存“{what}”之后',
 	Someone: '某人',
 	'A visitor': '访客',
@@ -1892,7 +1911,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'The page {page} failed': '页面 {page} 出错',
 	'Took {seconds} s': '耗时 {seconds} 秒',
 	'Failed, and will run again': '失败，将再次运行',
-	'Keeps starting itself; slowed to once every {seconds} s': '不断自行启动，已限制为每 {seconds} 秒一次',
+	'Keeps starting itself; slowed to once every {seconds} s':
+		'不断自行启动，已限制为每 {seconds} 秒一次',
 	'{what} failed': '{what} 失败',
 	'Asked a question': '提出了问题',
 	'Could not answer': '无法回复',
@@ -1907,16 +1927,19 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'{count} waiting to be sent': '{count} 项等待发送',
 	'Stop trying to send this change?': '停止发送此变更？',
 	'Stop trying to send these {count} changes?': '停止发送这 {count} 项变更？',
-	'It stays as it is here and is not sent. Later changes to the same record can go out again.': '此处的内容保持不变，且不会发送。同一记录之后的变更可以继续发送。',
+	'It stays as it is here and is not sent. Later changes to the same record can go out again.':
+		'此处的内容保持不变，且不会发送。同一记录之后的变更可以继续发送。',
 	'Stop trying': '停止重试',
-	'The other side has stopped telling us about changes; we find them by checking instead.': '对方已停止通知变更，我们改为定期检查。',
+	'The other side has stopped telling us about changes; we find them by checking instead.':
+		'对方已停止通知变更，我们改为定期检查。',
 	'The first copy did not finish': '首次同步未完成',
 	'{count} changes could not be sent': '{count} 项变更无法发送',
 	'No reason was given': '未提供原因',
 	'Written between': '日期范围',
 	'All dates': '所有日期',
 	'Nothing yet': '暂无内容',
-	'What this connection reads, sends and fails at is written here as it happens.': '此连接读取、发送和失败的内容会实时记录在此。',
+	'What this connection reads, sends and fails at is written here as it happens.':
+		'此连接读取、发送和失败的内容会实时记录在此。',
 	Visitors: '访客',
 	'The workspace itself': '工作区自身',
 	Everyone: '所有人',
@@ -1958,12 +1981,14 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Folder (optional)': '文件夹（可选）',
 	'Branch, tag or commit (optional)': '分支、标签或提交（可选）',
 	'Choose a plugin': '选择插件',
-	'{name} is a list of plugins. Pick the one to look at.': '{name} 是一份插件列表。请选择要查看的插件。',
+	'{name} is a list of plugins. Pick the one to look at.':
+		'{name} 是一份插件列表。请选择要查看的插件。',
 	'Cannot be installed': '无法安装',
 	'A skill tells Norbius how to work for everyone here. Install only what you trust.':
 		'技能会决定 Norbius 如何为这里的每个人工作。请只安装您信任的内容。',
 	'It brings no skill.': '其中没有技能。',
-	'This version no longer has {names}: installing it removes them.': '此版本不再包含 {names}，安装后会将其移除。',
+	'This version no longer has {names}: installing it removes them.':
+		'此版本不再包含 {names}，安装后会将其移除。',
 	'Each is added as a connection. Norbius uses it once you have signed in and looked at its tools.':
 		'每个服务器都会添加为连接。您登录并查看其工具后，Norbius 才会使用。',
 	'Already connected': '已连接',
@@ -1987,17 +2012,21 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'It does not start with a --- name and description --- header that can be read.':
 		'它的开头没有可读取的 --- 名称和说明 --- 信息。',
 	'Its header gives no name.': '它的开头信息没有名称。',
-	'Its name must be small letters, digits and hyphens, at most 63 of them.': '名称只能使用小写字母、数字和连字符，且不超过 63 个字符。',
+	'Its name must be small letters, digits and hyphens, at most 63 of them.':
+		'名称只能使用小写字母、数字和连字符，且不超过 63 个字符。',
 	'Its name is not the name of its folder.': '它的名称与所在文件夹的名称不一致。',
-	'The platform or this workspace already has a skill with this name.': '平台或此工作区已有同名技能。',
+	'The platform or this workspace already has a skill with this name.':
+		'平台或此工作区已有同名技能。',
 	'Another part of the same source has this name.': '同一来源中已有其他内容使用此名称。',
 	'Its header gives no description.': '它的开头信息没有说明。',
 	'Its description is over 1,024 characters.': '它的说明超过 1,024 个字符。',
-	'It holds a link to another file, which is never followed.': '它包含指向其他文件的链接，系统不会读取这类链接。',
+	'It holds a link to another file, which is never followed.':
+		'它包含指向其他文件的链接，系统不会读取这类链接。',
 	'It is over 10 MiB.': '它超过 10 MiB。',
 	'It has over 2,000 files.': '它包含超过 2,000 个文件。',
 	'It is not kept in a git repository.': '它不在 git 仓库中。',
-	'Its repository is not on GitHub, GitLab or Codeberg.': '它的仓库不在 GitHub、GitLab 或 Codeberg 上。',
+	'Its repository is not on GitHub, GitLab or Codeberg.':
+		'它的仓库不在 GitHub、GitLab 或 Codeberg 上。',
 	'Added skills': '添加了技能',
 	'Adding skills…': '正在添加技能…',
 	'Changed a skill': '更改了技能',
@@ -2015,8 +2044,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'1 year': '1 年',
 	'1. Workspace AI is paused — no AI requests will run.':
 		'1. 工作区 AI 已暂停 — 不会执行任何 AI 请求。',
-	'1. Workspace ceiling is unlimited across all AI spend.':
-		'1. 工作区总 AI 花费未设上限。',
+	'1. Workspace ceiling is unlimited across all AI spend.': '1. 工作区总 AI 花费未设上限。',
 	'1. Workspace ceiling of {cap}/month caps all AI spend combined.':
 		'1. 工作区每月总上限为 {cap}，涵盖所有 AI 花费。',
 	'2. Per-member default is unlimited, overridden by any custom policy cap:':
@@ -2033,8 +2061,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Active member sessions': '活跃成员会话',
 	'Active members stay signed in automatically. Anyone inactive for {days} is signed out. Applies to new sessions and existing sessions on their next daily refresh.':
 		'活跃成员会自动保持登录；连续 {days} 无操作后将自动退出登录。适用于新会话以及现有会话的下一次每日刷新。',
-	'Active sessions switch to the new workspace address.':
-		'当前活跃会话将切换至新的工作区地址。',
+	'Active sessions switch to the new workspace address.': '当前活跃会话将切换至新的工作区地址。',
 	'Add a server by its address for your own interactive Norbius sessions.':
 		'按地址添加服务器，仅供您本人的 Norbius 交互会话使用。',
 	'Add a skill or plugin from a Git repository or zip archive.':
@@ -2059,8 +2086,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Always on': '始终开启',
 	'An invitation sent now expires on {date}.': '现在发出的邀请将于 {date} 过期。',
 	'Applies once a workspace monthly cap is set.': '设置工作区月度上限后生效。',
-	'Applies only after a member marks a notification as read.':
-		'仅在成员将通知标为已读后开始计算。',
+	'Applies only after a member marks a notification as read.': '仅在成员将通知标为已读后开始计算。',
 	Apps: '应用',
 	'Assistant settings saved.': '已保存助手设置。',
 	'Attach a connected workspace channel for this envoy to answer on.':
@@ -2115,8 +2141,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Connection status': '连接状态',
 	'Conversation ID': '对话 ID',
 	'Conversations & memory': '对话与记忆',
-	'Conversations this envoy participates in appear here.':
-		'此渠道助手参与的对话会显示在此处。',
+	'Conversations this envoy participates in appear here.': '此渠道助手参与的对话会显示在此处。',
 	'Could not save the tool rule.': '无法保存工具规则。',
 	'Create a personal skill, or ask Norbius to remember a repeatable workflow.':
 		'创建个人技能，或让 Norbius 记住可复用的工作流程。',
@@ -2385,8 +2410,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Unbound: '未绑定',
 	Unlimited: '无上限',
 	'Unread notifications': '未读通知',
-	'Use lowercase letters, numbers, and single hyphens.':
-		'请使用小写字母、数字和单个连字符。',
+	'Use lowercase letters, numbers, and single hyphens.': '请使用小写字母、数字和单个连字符。',
 	'Use this tool': '使用此工具',
 	'Uses System 1 to wait briefly for multi-line bursts, ignore unrelated group chatter, and skip marketing or automated emails. Filtered messages stay in history as context.':
 		'使用系统 1 短暂等待连续分段消息、忽略无关群聊闲谈并跳过营销或自动邮件。被筛选的消息仍保留在历史记录中作为上下文。',
@@ -2435,7 +2459,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'{count} tool steps': '{count} 个工具步骤',
 	'{name} is currently turned off. Running it once now does not turn its schedule or triggers back on.':
 		'{name} 当前处于关闭状态。立即运行一次不会重新开启其定时计划或触发器。',
-	'{name} turned off ({count} waiting stopped).': '{name} 已关闭（已中止 {count} 个等待中的运行）。',
+	'{name} turned off ({count} waiting stopped).':
+		'{name} 已关闭（已中止 {count} 个等待中的运行）。',
 	'{name} turned off.': '{name} 已关闭。',
 	'{name} turned on.': '{name} 已开启。',
 	'{n} MCP servers': '{n} 个 MCP 服务器',
@@ -2548,6 +2573,9 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Chart 3': '图表色 3',
 	'Clear override': '清除覆盖',
 	'Live preview': '实时预览',
+	'Filter members': '筛选成员',
+	'With email': '有邮箱',
+	'Active logins': '活跃登录',
 	'Updates workspace live': '实时生效预览',
 	Board: '看板',
 	'Approve quarterly budget': '审批季度预算',

@@ -6,12 +6,7 @@
 /** Live model rows grouped into state, enum or relation lanes; dragging a card updates its lane field under the viewer's grants. */
 export { default as Board } from './board/Board.svelte';
 /** Live model points on our vector basemap, with clusters, a detail card, an optional side list, overlays, multi-stop routes, clickable pins and record opening; search and filters retain the viewer's read scope. */
-export {
-	default as Map,
-	type MapOverlay,
-	type MapPin,
-	type MapRoute
-} from './map/Map.svelte';
+export { default as Map, type MapOverlay, type MapPin, type MapRoute } from './map/Map.svelte';
 /** A record frame with its label, permissions, approvals, revision history and authored tabs; renders the registered representation or generated form. */
 export { default as RecordShell } from './record/RecordShell.svelte';
 /** A record view that is one form: `RecordShell` around the model's `Form`, laid out by the representation's own `Section`s and `Field`s. */
@@ -52,6 +47,11 @@ export type { AutomationInputOf, AutomationKey, InsertOf, RecordOf, RowOf } from
 export type { SourceColumns, SourceRow, ViewSource } from './model/types.js';
 /** An approval request: its timeline of steps and the decisions the host allows the viewer. */
 export { default as ApprovalPanel } from './approval/ApprovalPanel.svelte';
+/** The rows an open approval request holds, for custom components that draw in-place approval diffs. */
+export { use_held_changes, type HeldChanges, type Held } from './approval/changed.svelte.js';
+/** Renders an in-place struck-through previous value beside its replacement value. */
+export { default as Changed } from './kinds/changed.svelte';
+export type { Former } from './kinds/show.svelte';
 /** The rows of its model a request holds, its name when it holds more than one ("Import · 60 Person-days"), and a decision in words ("Approved"). */
 export { heldRows, moveText, requestTitle } from './approval/row.js';
 export { default as RunStatus } from './runs/RunStatus.svelte';
@@ -107,12 +107,7 @@ export { default as FilterEditor, type FilterValue } from './filter/FilterEditor
 export { default as ViewPopover } from './filter/ViewPopover.svelte';
 export { default as FilterSummary } from './filter/FilterSummary.svelte';
 export { viewState, type ViewState } from './filter/view-state.svelte.js';
-export {
-	localFilterFields,
-	matches,
-	sortRows,
-	type LocalFilterField
-} from './filter/local.js';
+export { localFilterFields, matches, sortRows, type LocalFilterField } from './filter/local.js';
 export { complete, type Node, type Op, type Arg } from './filter/node.js';
 export { type SortKey } from './filter/order.js';
 export { type Catalog, type FilterStep, type Offer } from './filter/catalog.js';

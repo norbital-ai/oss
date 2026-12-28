@@ -260,7 +260,7 @@ quiet recessed header, sibling column width alignment and single-leader horizont
 	<div class="relative min-w-0" style={`padding-left:${indent}px`} data-nested-table-wrap>
 		<div
 			class={[
-				'group/nested border-border relative min-w-0 bg-[color-mix(in_oklab,var(--color-background)_48%,var(--color-card))] [[data-parent-selected]_&]:border-l-[color-mix(in_oklab,var(--color-brand)_42%,var(--color-border))]',
+				'group/nested border-border relative min-w-0 bg-[color-mix(in_oklab,var(--color-background)_48%,var(--color-card))] transition-colors [[data-parent-selected]_&]:bg-[color-mix(in_oklab,var(--color-brand)_9%,var(--color-card))] [[data-parent-selected]_&]:border-l-[color-mix(in_oklab,var(--color-brand)_42%,var(--color-border))]',
 				indent > 0 && 'border-l'
 			]}
 			data-nested-rail
@@ -311,7 +311,7 @@ quiet recessed header, sibling column width alignment and single-leader horizont
 								<th
 									data-nested-col={col.key}
 									class={[
-										'border-border/50 text-muted-foreground/80 h-6 border-b bg-[color-mix(in_oklab,var(--color-background)_48%,var(--color-card))] px-3 py-0 text-micro font-medium whitespace-nowrap select-none',
+										'border-border/50 text-muted-foreground/80 h-6 border-b bg-[color-mix(in_oklab,var(--color-background)_48%,var(--color-card))] px-3 py-0 text-micro font-medium whitespace-nowrap transition-colors select-none [[data-parent-selected]_&]:border-b-[color-mix(in_oklab,var(--color-brand)_18%,var(--color-border))] [[data-parent-selected]_&]:bg-[color-mix(in_oklab,var(--color-brand)_9%,var(--color-card))]',
 										col.align === 'end' ? 'text-right' : 'text-left'
 									]}
 								>
@@ -322,7 +322,7 @@ quiet recessed header, sibling column width alignment and single-leader horizont
 								<th
 									aria-hidden="true"
 									data-nested-filler
-									class="border-border/50 h-6 border-b bg-[color-mix(in_oklab,var(--color-background)_48%,var(--color-card))] p-0"
+									class="border-border/50 h-6 border-b bg-[color-mix(in_oklab,var(--color-background)_48%,var(--color-card))] p-0 transition-colors [[data-parent-selected]_&]:border-b-[color-mix(in_oklab,var(--color-brand)_18%,var(--color-border))] [[data-parent-selected]_&]:bg-[color-mix(in_oklab,var(--color-brand)_9%,var(--color-card))]"
 								></th>
 							{/if}
 						</tr>
@@ -341,11 +341,11 @@ quiet recessed header, sibling column width alignment and single-leader horizont
 									<td
 										data-nested-cell={col.key}
 										class={[
-											'border-border/35 text-foreground h-7.5 border-b px-3 py-0 align-middle whitespace-nowrap transition-colors group-last/nested-row:border-b-0 group-hover/nested-row:bg-[color-mix(in_oklab,var(--color-muted)_55%,var(--color-background))]',
+											'border-border/35 text-foreground h-7.5 border-b px-3 py-0 align-middle whitespace-nowrap transition-colors group-last/nested-row:border-b-0 group-hover/nested-row:bg-[color-mix(in_oklab,var(--color-muted)_55%,var(--color-background))] [[data-parent-selected]_&]:border-b-[color-mix(in_oklab,var(--color-brand)_14%,var(--color-border))] [[data-parent-selected]_&]:bg-[color-mix(in_oklab,var(--color-brand)_9%,var(--color-card))] [[data-parent-selected]_&]:group-hover/nested-row:bg-[color-mix(in_oklab,var(--color-brand)_14%,var(--color-card))]',
 											(col.align === 'end' || col.mono === true) && 'font-mono tabular-nums',
 											col.align === 'end' && 'text-right',
 											ci === 0 &&
-												'group-hover/nested-row:shadow-[inset_2px_0_0_0_var(--color-muted-foreground)]'
+												'group-hover/nested-row:shadow-[inset_2px_0_0_0_var(--color-muted-foreground)] [[data-parent-selected]_&]:group-hover/nested-row:shadow-[inset_2px_0_0_0_var(--color-brand)]'
 										]}
 										style={!locked ? `max-width:${maxW}px` : undefined}
 									>
@@ -358,7 +358,7 @@ quiet recessed header, sibling column width alignment and single-leader horizont
 									<td
 										aria-hidden="true"
 										data-nested-filler
-										class="border-border/35 h-7.5 border-b p-0 transition-colors group-last/nested-row:border-b-0 group-hover/nested-row:bg-[color-mix(in_oklab,var(--color-muted)_55%,var(--color-background))]"
+										class="border-border/35 h-7.5 border-b p-0 transition-colors group-last/nested-row:border-b-0 group-hover/nested-row:bg-[color-mix(in_oklab,var(--color-muted)_55%,var(--color-background))] [[data-parent-selected]_&]:border-b-[color-mix(in_oklab,var(--color-brand)_14%,var(--color-border))] [[data-parent-selected]_&]:bg-[color-mix(in_oklab,var(--color-brand)_9%,var(--color-card))] [[data-parent-selected]_&]:group-hover/nested-row:bg-[color-mix(in_oklab,var(--color-brand)_14%,var(--color-card))]"
 									></td>
 								{/if}
 							</tr>

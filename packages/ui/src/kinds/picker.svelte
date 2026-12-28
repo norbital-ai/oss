@@ -57,8 +57,8 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 	import Input from '../primitives/input/input.svelte';
 	import { label as title } from '@norbital-ai/store/label';
 	import { claimFieldControl, cn, ui_text, use_controls } from '../primitives/utils.js';
-	import { Effect } from 'effect';
-	import { observe_once as queryState } from '../effect/index.js';
+	import { Effect, Schedule } from 'effect';
+	import { fork, observe_once as queryState } from '../effect/index.js';
 	import { is_id } from '../form/form-state.svelte.js';
 	import { currencyOf, format, picker_read } from './kind.js';
 	import { by_id } from '../read/request.js';
@@ -103,7 +103,9 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 	const readFields = $derived([...new Set([...labels, ...extraSearchFields])]);
 	const searchPlaceholder = $derived.by((): string | undefined => {
 		if (searchFields.length === 0) return undefined;
-		const names = searchFields.map((f) => (fuselage !== undefined ? fieldLabel(fuselage, of, f) : f));
+		const names = searchFields.map((f) =>
+			fuselage !== undefined ? fieldLabel(fuselage, of, f) : f
+		);
 		return t('searchBy').replace('{fields}', names.join(t('listSeparator')));
 	});
 	type Hit = { id: string; text: string; codes: readonly string[]; found?: boolean };
@@ -171,7 +173,9 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 								of,
 								picker_read(target, readFields, { where: filter, order_by, limit, as_of }, q)
 							)
-						: { [of]: picker_read(target, readFields, { where: filter, order_by, limit, as_of }, q) },
+						: {
+								[of]: picker_read(target, readFields, { where: filter, order_by, limit, as_of }, q)
+							},
 					host.catalog
 				)
 			);
@@ -184,6 +188,11 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 			)
 		);
 	});
+	const TRANSIENT_CODES = new Set(['transport', 'busy', 'internal']);
+	const transientRead = (error: ReadError): boolean =>
+		error._tag === 'TransportFailed' ||
+		(error._tag === 'ReadFailed' && TRANSIENT_CODES.has(error.code));
+
 	const selected = queryState<Hit | null, ReadError>(() => {
 		const read = host.query,
 			id = value;
@@ -196,6 +205,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 				host.catalog
 			)
 		).pipe(
+			Effect.retry({ while: transientRead, times: 2, schedule: Schedule.spaced('80 millis') }),
 			Effect.map((answer): Hit => {
 				const row = answer[of]?.rows[0];
 				const text = row === undefined ? t('not_found') : textOf(row);
@@ -275,9 +285,25 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 			{@render selection()}
 		</button>
 	{:else}
-		<span {id} class={SELECT_VALUE} data-selector-value
-			data-ref={readonlyText && current?.found !== false ? 'one' : undefined}>
-			{#if value === null || current?.found === false}
+		<span
+			{id}
+			class={SELECT_VALUE}
+			data-selector-value
+			data-ref={readonlyText && current?.found !== false ? 'one' : undefined}
+		>
+			{#if value !== null && current?.found === false && selected.error !== undefined}
+				<button
+					type="button"
+					class="inline-flex min-w-0 cursor-pointer items-center gap-1 truncate text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+					data-picker-retry
+					onclick={(e) => {
+						e.stopPropagation();
+						fork(selected.refetch());
+					}}
+				>
+					<span class="truncate">{current.text}</span>
+				</button>
+			{:else if value === null || current?.found === false}
 				<span class="truncate text-muted-foreground">{current?.text || t('none')}</span>
 			{:else if readonlyText}
 				{@render selection()}

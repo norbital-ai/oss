@@ -113,6 +113,53 @@ test('a failed read of the selected record is not shown as not found', async () 
 		});
 		assert.doesNotMatch(target.textContent ?? '', /Not found/);
 		assert.equal(target.querySelector('[data-ref="one"]'), null);
+		assert.ok(target.querySelector('[data-picker-retry]'));
+	} finally {
+		await unmount(app);
+		target.remove();
+	}
+});
+
+test('readonly picker automatically retries transient selected-record failures', async () => {
+	const target = document.body.appendChild(document.createElement('div'));
+	let calls = 0;
+	const app = mount(Harness, {
+		target,
+		props: {
+			query: () =>
+				Effect.suspend(() => {
+					calls += 1;
+					if (calls < 2) {
+						return Effect.fail(
+							Object.assign(new Error('transient busy'), {
+								_tag: 'ReadFailed' as const,
+								code: 'busy'
+							})
+						);
+					}
+					return Effect.succeed({
+						companies: { rows: [{ id: 'c1', name: 'Acme Co' }], next: null }
+					});
+				}),
+			catalog: {
+				companies: {
+					record_label: 'record.name',
+					label: ['name'],
+					fields: { name: { kind: 'text' } }
+				}
+			},
+			part: 'picker',
+			view: Picker,
+			props: { of: 'companies', value: 'c1', readonly: true, on_change: () => {} }
+		}
+	});
+	try {
+		await vi.waitFor(() => {
+			flushSync();
+			assert.match(target.textContent ?? '', /Acme Co/);
+		});
+		assert.equal(calls, 2);
+		assert.ok(target.querySelector('[data-ref="one"]'));
 	} finally {
 		await unmount(app);
 		target.remove();
@@ -159,7 +206,10 @@ test('readonly picker renders a relationship icon and opens the target record wh
 		assert.equal(target.querySelectorAll('button').length, 1);
 		const valueEl = element<HTMLButtonElement>(target, '[data-selector-value][data-ref-open="u1"]');
 		assert.ok(!valueEl.className.includes('field-frame'), 'readonly picker has no input frame');
-		assert.ok(!valueEl.className.includes('border-border-control'), 'readonly picker has no control border');
+		assert.ok(
+			!valueEl.className.includes('border-border-control'),
+			'readonly picker has no control border'
+		);
 		assert.ok(!valueEl.className.includes('bg-surface-input'), 'readonly picker has no input fill');
 		valueEl.click();
 		assert.equal(new URL(location.href).searchParams.get('record'), 'sys_user/u1');
@@ -231,7 +281,11 @@ test('a picker of approved rows still names a chosen row that waits for approval
 				});
 			},
 			catalog: {
-				companies: { label: ['name'], record_label: 'record.name', fields: { name: { kind: 'text' } } }
+				companies: {
+					label: ['name'],
+					record_label: 'record.name',
+					fields: { name: { kind: 'text' } }
+				}
 			},
 			part: 'picker',
 			view: Picker,

@@ -15,6 +15,7 @@
 		Icon,
 		Input,
 		PhoneInput,
+		SegmentedControl,
 		Table,
 		TableSkeleton,
 		Tabs,
@@ -257,7 +258,10 @@
 			text: t('Verification email sent to {email}.').replace('{email}', trimmed)
 		};
 	});
-	const cancelEmail = Effect.fn('People.cancelEmail')(function* (memberId: string, revision: number) {
+	const cancelEmail = Effect.fn('People.cancelEmail')(function* (
+		memberId: string,
+		revision: number
+	) {
 		const res = yield* updateUser(memberId, revision, { email: null });
 		if (!res.ok) {
 			mutationError = res.message;
@@ -265,6 +269,14 @@
 		}
 		emailNotice = null;
 	});
+	let memberScope = $state<'all' | 'email' | 'active_email'>('all');
+	const memberWhere = $derived(
+		memberScope === 'email'
+			? { email: { is_null: false } }
+			: memberScope === 'active_email'
+				? { active: { eq: true }, email: { is_null: false } }
+				: undefined
+	);
 	let localTab = $state<'members' | 'invitations'>('members');
 	const activeTab = $derived(sub?.kind ?? localTab);
 	watch(
@@ -455,17 +467,32 @@
 		more={t('More actions')}
 	/>{/snippet}
 
+{#snippet memberScopeBar()}
+	<SegmentedControl
+		label={t('Filter members')}
+		value={memberScope}
+		options={[
+			{ value: 'all', label: t('All') },
+			{ value: 'email', label: t('With email') },
+			{ value: 'active_email', label: t('Active logins') }
+		]}
+		on_change={(next) => (memberScope = next)}
+	/>
+{/snippet}
+
 {#snippet membersTab()}
 	{#key s}
 		<Table
 			{ctx}
 			of="sys_user"
 			key="members"
+			{...memberWhere ? { hidden_where: memberWhere } : {}}
 			on_open={(row) => {
 				if (typeof row.id === 'string') openMember(row.id);
 			}}
 			toolbar={{
 				title: t('Members'),
+				trailing: memberScopeBar,
 				new: () => openInvite('one'),
 				export: true,
 				actions: [importAction]
