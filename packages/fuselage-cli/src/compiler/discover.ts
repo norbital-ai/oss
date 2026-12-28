@@ -4,6 +4,7 @@ import { Effect, FileSystem, Path } from 'effect';
 import { join } from 'node:path';
 import {
 	BUILTIN_FIELDS,
+	CONFIG_SEED,
 	SYSTEM,
 	LAYOUT_HELP,
 	NAME,
@@ -234,7 +235,11 @@ export const discover = Effect.fn('fuselage.discover')(function* (
 	// Seeds (see `seeder`): seed/+seeder.ts, and seed/public/** and seed/test/** rows (<model>.json[.gz]) beside
 	// their assets.json and assets/**. Nothing else lives in seed/. A workspace seeds its own
 	// models and the exposed system models.
-	const models = new Set([...of('model').map((f) => f.name), ...Object.keys(SYSTEM.exposures)]);
+	const models = new Set([
+		...of('model').map((f) => f.name),
+		...Object.keys(SYSTEM.exposures),
+		...CONFIG_SEED
+	]);
 	if (!system)
 		for (const path of yield* walk(join(root, 'seed'))) {
 			if (path === 'seed/+seeder.ts') continue;

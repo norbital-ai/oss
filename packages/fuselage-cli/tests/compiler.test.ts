@@ -298,6 +298,25 @@ describe('next compiler: discover', () => {
 			);
 		}).pipe(Effect.provide(NodeServices.layer))
 	);
+
+	it.live('admits seed/public/sys_config.json as a valid seedable system table', () =>
+		Effect.gen(function* () {
+			const root = yield* scratchPath(`compiler-seed-sys-config-${randomUUID()}`);
+			try {
+				mkdirSync(join(root, 'src'), { recursive: true });
+				mkdirSync(join(root, 'seed/public'), { recursive: true });
+				writeFileSync(join(root, 'src/+workspace.ts'), 'export default {};');
+				writeFileSync(
+					join(root, 'seed/public/sys_config.json'),
+					JSON.stringify([{ key: 'theme', value: JSON.stringify({ palette: 'neutral' }) }])
+				);
+				const { errors } = yield* discover(root);
+				expect(errors).toEqual([]);
+			} finally {
+				rmSync(root, { recursive: true, force: true });
+			}
+		}).pipe(Effect.provide(NodeServices.layer))
+	);
 });
 describe('next compiler: load', () => {
 	it.live('reports nested model name and reserved-field failures at their actual source path', () =>
