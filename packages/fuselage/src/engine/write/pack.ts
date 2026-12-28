@@ -26,6 +26,8 @@ import { decodeConfiguration, definitionOf } from '../integrations/instances.ts'
 import { scope_of } from '../../decl/runtime/integration.ts';
 import { catalog_of } from '../access/pred.ts';
 import { null_row_sql, q } from '@norbital-ai/store';
+import { WorkspaceThemeData } from '../../decl/theme.ts';
+import { THEME_KEY } from '../theme.ts';
 /** A seed pack's decoded `pack.json`: its name, hash, starting automations, row counts per model and asset list. */
 export type PackJson = typeof PackSchema.Type;
 export type SeedAsset = PackJson['assets'][number];
@@ -40,6 +42,10 @@ export type Pack = {
 };
 /** The system models a pack may seed, in load order: teams, their members, then integration instances (a personal one names its member). */
 export const IDENTITY = ['sys_team', 'sys_user', 'sys_integration'] as const;
+/** Runtime config table seedable exclusively for non-secret initial display settings (`theme`). */
+export const CONFIG_SEED = ['sys_config'] as const;
+const SEEDABLE_CONFIG_KEYS = new Set<string>([THEME_KEY]);
+const decodeSeedTheme = Schema.decodeUnknownSync(Schema.fromJsonString(WorkspaceThemeData));
 const IDENTITY_COLUMNS = {
 	sys_team: ['id', 'name', 'parent', 'policies'],
 	sys_user: ['id', 'name', 'email', 'kind', 'active', 'admin', 'team', 'phone', 'telegram', 'slack', 'discord', 'time_zone'],
@@ -52,11 +58,15 @@ const IDENTITY_COLUMNS = {
  * configured at runtime, never seeded.
  * The seeded instances come back as they are stored: their configuration decoded, its defaults filled.
  */
-export function decode_identity(m: EngineManifest, rows: Pack['rows']): Pack['rows'] {
+export function decode_identity(
+	m: Pick<EngineManifest, 'models' | 'policies' | 'integrations'>,
+	rows: Pack['rows']
+): Pack['rows'] {
 	const unknown = Object.keys(rows).find(
 		(c) =>
 			m.models[c] === undefined &&
 			!IDENTITY.some((i) => i === c) &&
+			!CONFIG_SEED.some((i) => i === c) &&
 			!SYNC_SEED.some((s) => s === c)
 	);
 	if (unknown !== undefined)
@@ -115,10 +125,36 @@ export function decode_identity(m: EngineManifest, rows: Pack['rows']): Pack['ro
 			? fail(configuration.problem)
 			: { ...row, configuration: configuration.value };
 	});
+	const configs = (rows['sys_config'] ?? []).map((row, i): { readonly key: string; readonly value: string } => {
+		const extra = Object.keys(row).find((k) => k !== 'key' && k !== 'value');
+		if (extra !== undefined)
+			throw FuselageError.make('seed_decode', 'decode', `seed sys_config[${i}]: '${extra}' is not a sys_config column`);
+		const key = row['key'],
+			value = row['value'];
+		if (typeof key !== 'string' || !SEEDABLE_CONFIG_KEYS.has(key))
+			throw FuselageError.make(
+				'seed_decode',
+				'decode',
+				`seed sys_config[${i}]: only ${[...SEEDABLE_CONFIG_KEYS].join(', ')} may be seeded in sys_config`
+			);
+		if (typeof value !== 'string')
+			throw FuselageError.make('seed_decode', 'decode', `seed sys_config[${i}]: '${key}' value must be a JSON string`);
+		try {
+			decodeSeedTheme(value);
+		} catch (error) {
+			throw FuselageError.make(
+				'seed_decode',
+				'decode',
+				`seed sys_config[${i}]: invalid '${key}' theme JSON: ${error instanceof Error ? error.message : String(error)}`
+			);
+		}
+		return { key, value };
+	});
 	return {
 		...rows,
 		...(rows['sys_team'] === undefined ? {} : { sys_team: teams }),
-		...(rows['sys_integration'] === undefined ? {} : { sys_integration: instances })
+		...(rows['sys_integration'] === undefined ? {} : { sys_integration: instances }),
+		...(rows['sys_config'] === undefined ? {} : { sys_config: configs })
 	};
 }
 const PackSchema = Schema.Struct({
@@ -262,7 +298,7 @@ export const packLoader = Effect.fn('Fuselage.packLoader')(function* (
 	pack: PackSource,
 	now: string
 ) {
-	const identities: ReadonlySet<string> = new Set(IDENTITY);
+	const identities: ReadonlySet<string> = new Set([...IDENTITY, ...CONFIG_SEED]);
 	const cat = catalog_of(m);
 	const names = Object.keys(pack.meta.rows);
 	const tenant = names.filter((c) => !identities.has(c));
@@ -320,6 +356,14 @@ export const packLoader = Effect.fn('Fuselage.packLoader')(function* (
 					params: [JSON.stringify(rows)]
 				});
 			}
+		for (const row of identity['sys_config'] ?? []) {
+			if (typeof row['key'] === 'string' && typeof row['value'] === 'string') {
+				statements.push({
+					text: 'insert into "sys_config" ("key", "value") values ($1, $2) on conflict ("key") do nothing',
+					params: [row['key'], row['value']]
+				});
+			}
+		}
 		return yield* db
 			.transaction({
 				statements,

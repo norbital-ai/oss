@@ -81,6 +81,7 @@ import {
 } from '@norbital-ai/host-api';
 import { TourPlan, TourPlanStreamEvent, TourPosition } from './tour.ts';
 import { based, base, href, SHELL, VISITOR_APP, type ShellBoot } from './nav.ts';
+import { WorkspaceThemeData } from '../decl/theme.ts';
 
 const requestFailure = (status: number, workspace?: typeof ShellWorkspace.Type): ShellError =>
 	new ShellError({
@@ -451,6 +452,7 @@ export function shell_api(
 			set_agent: (change) => setting(AgentChoiceAnswer, 'set_agent', change),
 			set_retention: (change) => setting(Retention, 'set_retention', change),
 			set_access: (change) => setting(AccessSettings, 'set_access', change),
+			set_theme: (change) => setting(Schema.NullOr(WorkspaceThemeData), 'set_theme', change),
 			setSignup: (change) => setting(Schema.Struct({ open: Schema.Boolean }), 'setSignup', change),
 			set_automation_enabled: (input) =>
 				setting(SetAutomationEnabledResult, 'set_automation_enabled', input),

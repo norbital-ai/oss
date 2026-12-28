@@ -74,6 +74,7 @@ import type { NavNode, ShellBoot, SkillTier } from './nav.ts';
 import { ManifestItemSchema } from './finder/manifest.ts';
 import { ReadCatalog } from '../protocol/read-answer.ts';
 import { OperationOutputs } from '../protocol/output-contract.ts';
+import { WorkspaceThemeData } from '../decl/theme.ts';
 
 const Optional = Schema.optionalKey(Schema.String);
 /** How a held call's card is approved: `session` allows similar calls too, `edits` are the rows the person changed. */
@@ -97,6 +98,7 @@ export const ShellWorkspace = Schema.Struct({
 	languages: Schema.optionalKey(Schema.Array(Schema.String)),
 	tz: Schema.String,
 	logo: Optional,
+	theme: Schema.optionalKey(WorkspaceThemeData),
 	environment: Optional,
 	handle: Optional,
 	apex: Optional,
@@ -320,7 +322,8 @@ export const ShellNoticeSchema = Schema.Struct({
 export const ShellMetaAnswer = Schema.Struct({
 	client: Schema.optionalKey(Schema.String),
 	notice: Schema.optionalKey(ShellNoticeSchema),
-	host_surfaces: Schema.optionalKey(Schema.Array(HostSurface))
+	host_surfaces: Schema.optionalKey(Schema.Array(HostSurface)),
+	theme: Schema.optionalKey(Schema.NullOr(WorkspaceThemeData))
 });
 export type ShellMeta = typeof ShellMetaAnswer.Type;
 export const ShellBootAnswer: Schema.Decoder<ShellBoot> = Schema.Struct({
@@ -495,7 +498,8 @@ export const SettingsAnswer: Schema.Decoder<Settings> = Schema.Struct({
 		Schema.Struct({ via: Schema.Array(Schema.Literals(['email', 'phone'])), open: Schema.Boolean })
 	),
 	retention: Retention,
-	access: AccessSettings
+	access: AccessSettings,
+	theme: Schema.NullOr(WorkspaceThemeData)
 });
 export const AgentChoiceAnswer: Schema.Decoder<SettingsNow['agent']> = Schema.Struct({
 	system1: Schema.NullOr(Schema.String),
@@ -509,6 +513,7 @@ export const SettingsNowAnswer: Schema.Decoder<SettingsNow> = Schema.Struct({
 	agent: AgentChoiceAnswer,
 	retention: Retention,
 	access: AccessSettings,
+	theme: Schema.NullOr(WorkspaceThemeData),
 	signup: Schema.NullOr(Schema.Struct({ via: Schema.Array(Schema.Literals(['email', 'phone'])), open: Schema.Boolean })),
 	disabled_automations: Schema.Array(Schema.String)
 });

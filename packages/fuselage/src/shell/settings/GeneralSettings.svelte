@@ -6,7 +6,7 @@
 	   `workspace.organization_rename_url`), with live availability check, 3-bullet impact summary,
 	   typed confirmation, and top-level SSO redirect to `result.redirect`.
 	3. Quiet read-only "Fixed in workspace source" card (Locale, Time zone, Default currency,
-	   Compiled languages, Theme).
+	   Compiled languages).
 -->
 <script lang="ts">
 	import { Effect, Schema } from 'effect';
@@ -300,14 +300,6 @@
 			.map((code) => languageLabel(code))
 			.join(', ')
 	);
-	const themeSummary = $derived.by(() => {
-		const theme = manifest_workspace?.theme;
-		const palette = theme?.palette ?? 'warm';
-		const accent = theme?.accent ?? 'orange';
-		const radius = theme?.radius ?? 'default';
-		const cap = (s: string) => (s.startsWith('#') ? s : s.charAt(0).toUpperCase() + s.slice(1));
-		return `${t(cap(palette))} · ${cap(accent)} · ${t(cap(radius))}`;
-	});
 </script>
 
 <form
@@ -443,7 +435,7 @@
 				</div>
 				<p class="text-meta">
 					{t(
-						'Defined in workspace source because dates, financial records, translations, and visual tokens depend on them.'
+						'Defined in workspace source because dates, financial records, and translations depend on them.'
 					)}
 				</p>
 				<Grid minimum="compact" gap="md" class="pt-1">
@@ -464,10 +456,6 @@
 					<div class="flex min-w-0 flex-col gap-0.5 text-sm">
 						<span class="text-meta">{t('Compiled languages')}</span>
 						<span class="text-xs text-foreground">{compiledLanguages}</span>
-					</div>
-					<div class="flex min-w-0 flex-col gap-0.5 text-sm">
-						<span class="text-meta">{t('Theme')}</span>
-						<span class="text-xs text-foreground">{themeSummary}</span>
 					</div>
 				</Grid>
 			</section>

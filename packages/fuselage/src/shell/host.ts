@@ -58,6 +58,7 @@ import { TenantDb } from '../engine/db/tenant-db.ts';
 import { attachmentsFor } from '../engine/agent/attachments.ts';
 import { AUTHORING_SKILLS, PLATFORM_SKILLS, platformFile } from '../engine/agent/skills.ts';
 import { AgentSettings, agentSettings } from '../engine/agent/settings.ts';
+import { cachedWorkspaceTheme } from '../engine/theme.ts';
 import { skillOf } from '../engine/agent/tools/helpers.ts';
 import { decodeOne } from '../engine/db/rows.ts';
 import { Secrets } from '../engine/secrets.ts';
@@ -982,7 +983,11 @@ const makeShell = Effect.gen(function* () {
 	): Effect.fn.Return<BootState, EngineError> {
 		const url = requestUrl(request);
 		const app = publicApp(url.searchParams.get('app'));
-		let ws = shellWorkspace();
+		const activeTheme = yield* cachedWorkspaceTheme(db);
+		let ws: ShellBoot['workspace'] = {
+			...shellWorkspace(),
+			...(activeTheme.theme === null ? {} : { theme: activeTheme.theme })
+		};
 		// a kiosk boot names its kiosk: signed-out callers boot only public kiosks (no sign-in, the
 		// requests run as the assigned policies); members boot any kiosk they may open, with the boot catalog
 		// cut to what the kiosk may read. Anything else is unauthenticated (signed-out) or forbidden.
@@ -1217,14 +1222,15 @@ WHERE u.id = $1`,
 		Effect.gen(function* () {
 			const noticePort = c.notice;
 			const auth = x.authority !== null && x.authority.actor.kind === 'member' ? x.authority : null;
-			const [notice, host_surfaces] = yield* Effect.all(
+			const [notice, host_surfaces, activeTheme] = yield* Effect.all(
 				[
 					auth !== null && noticePort !== undefined
 						? hostCall(() => noticePort(auth))
 						: Effect.succeed(null),
 					auth !== null && requestUrl(request).searchParams.has('surfaces')
 						? hostSurfaces(auth)
-						: Effect.succeed(undefined)
+						: Effect.succeed(undefined),
+					cachedWorkspaceTheme(db)
 				],
 				{ concurrency: 'unbounded' }
 			);
@@ -1233,7 +1239,8 @@ WHERE u.id = $1`,
 					value: {
 						...(c.client === undefined ? {} : { client: c.client }),
 						...(notice === null ? {} : { notice }),
-						...(host_surfaces === undefined ? {} : { host_surfaces })
+						...(host_surfaces === undefined ? {} : { host_surfaces }),
+						theme: activeTheme.theme
 					}
 				},
 				200,

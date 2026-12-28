@@ -26,7 +26,6 @@ import {
 	page_chunk_key,
 	preboot_script,
 	route,
-	theme_css,
 	type ShellManifest
 } from '@norbital-ai/fuselage/tooling';
 import type { Discovered } from '../discover.ts';
@@ -238,6 +237,7 @@ ${accessStyles}
 #fuselage-loading{position:fixed;inset:0;z-index:1;overflow:auto}
 </style>
 ${css.map((c) => `<link rel="stylesheet" href="/${c}">`).join('\n')}
+<script>(function(){var m=document.querySelector('meta[name="fuselage-base"]'),b=(m&&m.getAttribute('content'))||'',c;try{c=localStorage.getItem('fuselage.workspace.theme:'+b)}catch(e){}if(c){var s=document.createElement('style');s.id='fuselage-runtime-theme';s.textContent=c;document.head.appendChild(s)}})()</script>
 ${preloads.map((file) => `<link rel="modulepreload" href="/${file}">`).join('\n')}
 <script type="application/json" id="fuselage-initial-modules">${key({ css, native_modules }).replaceAll('<', '\\u003c')}</script>
 <script type="module" src="/${entry}"></script>
@@ -474,14 +474,14 @@ export const bundledIcons = (layer: readonly string[]): Plugin => {
 export const clientStyles = Effect.fn('fuselage.clientStyles')(function* (
 	root: string,
 	out: string,
-	theme: string
+	theme: string = ''
 ) {
 	const sources = (yield* sourceEntries(root)).map((entry) => join(root, entry));
 	return [
 		`@import ${key(createRequire(import.meta.url).resolve('@norbital-ai/ui/base.css'))};`,
 		...[SHELL, join(FUSELAGE, 'page'), ...sources].map((path) => `@source ${key(path)};`),
 		`@source not ${key(out)};`,
-		theme
+		...(theme === '' ? [] : [theme])
 	].join('\n');
 });
 
@@ -510,8 +510,7 @@ const spaEntry = Effect.fn('fuselage.spaEntry')(function* (
 		([name, file]) => `${key(name)}: () => import(${key(join(root, file.path))})`
 	);
 	const sessions = files.filter((f) => f.role === 'session');
-	const { theme: workspaceTheme, ...workspaceSettings } = m.workspace;
-	const themeStyles = theme_css(workspaceTheme);
+	const workspaceSettings = m.workspace;
 	const shell: ShellManifest = {
 		workspace: workspaceSettings,
 		apps: m.apps,
@@ -522,7 +521,7 @@ const spaEntry = Effect.fn('fuselage.spaEntry')(function* (
 	const gen = join(root, '.norbital', 'cache', 'client'),
 		styles = join(gen, 'client.css');
 	yield* fs.makeDirectory(gen, { recursive: true });
-	yield* fs.writeFileString(styles, yield* clientStyles(root, out, themeStyles));
+	yield* fs.writeFileString(styles, yield* clientStyles(root, out));
 	// the messages: the base (`+messages.ts`) under the workspace's matching `+<locale>.messages.ts`
 	const reps = files
 		.filter((f) => f.role === 'representation')
@@ -867,7 +866,6 @@ export const buildClient = Effect.fn('fuselage.buildClient')(function* (
 			routes
 		)
 	);
-	const themeStyles = theme_css(m.workspace.theme);
 	const publicPages: Record<string, { entry: string; css: string[] }> = {};
 	let discoveredSources: Readonly<Record<string, readonly string[]>> = {};
 	const publicEntries: Record<string, string> = {};
@@ -877,7 +875,7 @@ export const buildClient = Effect.fn('fuselage.buildClient')(function* (
 		const publicStyles = join(gen, `${encodeURIComponent(route)}.css`);
 		yield* fs.writeFileString(
 			publicStyles,
-			`@import ${key(require.resolve('@norbital-ai/ui/base.css'))};\n@source ${key(join(root, file.path))};\n@source ${key(join(SHELL, 'public', 'PublicPage.svelte'))};\n${themeStyles}`
+			`@import ${key(require.resolve('@norbital-ai/ui/base.css'))};\n@source ${key(join(root, file.path))};\n@source ${key(join(SHELL, 'public', 'PublicPage.svelte'))};\n`
 		);
 
 		const wrapper = yield* publicWrapper(root, file, route);
@@ -911,7 +909,7 @@ Effect.runPromise(hydrate_public_page(Page, ${key(route)})).catch((cause) => {
 				styles,
 				`@import ${key(require.resolve('@norbital-ai/ui/base.css'))};\n${sources
 					.map((path) => `@source ${key(path)};`)
-					.join('\n')}\n${themeStyles}`
+					.join('\n')}\n`
 			);
 		});
 		for (const [route, sources] of Object.entries(publicSources ?? {}))

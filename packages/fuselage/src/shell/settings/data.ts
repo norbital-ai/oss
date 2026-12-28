@@ -34,6 +34,13 @@ import {
 	saveAccessSettings
 } from '../../engine/identity/settings.ts';
 import { AgentSettings, agentSettings, saveAgentSettings } from '../../engine/agent/settings.ts';
+import {
+	mergeWorkspaceTheme,
+	SetThemeInput,
+	WorkspaceThemeData,
+	type WorkspaceThemeDataType
+} from '../../decl/theme.ts';
+import { saveWorkspaceTheme, THEME_KEY, workspaceTheme } from '../../engine/theme.ts';
 import { isObj } from '../../engine/agent/json.ts';
 import type { AgentChoice, SettingsNow } from '../../decl/workspace-client.ts';
 import type { PolicySummary } from '../../protocol/shell-schemas.ts';
@@ -178,6 +185,8 @@ export type Settings = {
 	retention: Retention;
 	/** Invitation expiry and sliding session duration, in days. */
 	access: AccessSettings;
+	/** Runtime visual theme (`null` = Fuselage default Warm Paper). */
+	theme: WorkspaceThemeDataType | null;
 };
 
 /**
@@ -215,6 +224,7 @@ export const settings = Effect.fn('shell.settings')(function* (
 		envoyChannels,
 		retention,
 		access,
+		themeRows,
 		pendingEmailChanges
 	] = yield* h.db.read([
 		// administrators first, then staff, then external members; by name, else address. Anonymous visitors are no members.
@@ -250,6 +260,7 @@ export const settings = Effect.fn('shell.settings')(function* (
 			`SELECT coalesce((SELECT value FROM sys_config WHERE key = '${RETENTION_KEY}'), '{}') AS value`
 		),
 		ACCESS_CONFIG,
+		sql(`SELECT value FROM sys_config WHERE key = '${THEME_KEY}'`),
 		sql(`SELECT key, value FROM sys_config WHERE key LIKE '${members.EMAIL_CHANGE_PREFIX}%'`)
 	]);
 	const idle: Delivery = {
@@ -390,7 +401,12 @@ export const settings = Effect.fn('shell.settings')(function* (
 			(yield* decode(
 				Schema.Struct({ value: Schema.fromJsonString(StoredAccessSettings) }),
 				access?.rows ?? []
-			))[0]?.value ?? ACCESS_DEFAULTS
+			))[0]?.value ?? ACCESS_DEFAULTS,
+		theme:
+			(yield* decode(
+				Schema.Struct({ value: Schema.fromJsonString(WorkspaceThemeData) }),
+				themeRows?.rows ?? []
+			))[0]?.value ?? null
 	};
 });
 
@@ -425,6 +441,7 @@ export const WorkspaceSettingsOp = Schema.Union([
 	Schema.Struct({ op: Schema.Literal('set_agent'), input: AgentSettings }),
 	Schema.Struct({ op: Schema.Literal('set_retention'), input: Retention }),
 	Schema.Struct({ op: Schema.Literal('set_access'), input: AccessSettings }),
+	Schema.Struct({ op: Schema.Literal('set_theme'), input: SetThemeInput }),
 	Schema.Struct({
 		op: Schema.Literal('set_automation_enabled'),
 		input: Schema.Struct({
@@ -500,12 +517,14 @@ export const settingsNow = Effect.fn('shell.settings_now')(function* (
 	const agent = yield* agentSettings(h.db),
 		{ settings: retention } = yield* retentionState(h.db),
 		access = yield* accessSettings(h.db),
+		theme = yield* workspaceTheme(h.db),
 		kept = yield* h.db.one(Schema.Struct({ value: Schema.String }), SIGNUP_CONFIG),
 		disabled_automations = yield* disabledAutomations(h.db);
 	const now: SettingsNow = {
 		agent: agentChoice(agent, manifest),
 		retention,
 		access,
+		theme,
 		signup:
 			h.signup === undefined
 				? null
@@ -605,6 +624,11 @@ export const applyWorkspaceSettings = Effect.fn('shell.workspace_settings_op')(f
 		case 'set_access':
 			yield* saveAccessSettings(h.db, op.input);
 			return op.input;
+		case 'set_theme': {
+			const current = op.input.reset === true ? null : yield* workspaceTheme(h.db);
+			const next = mergeWorkspaceTheme(current, op.input);
+			return yield* saveWorkspaceTheme(h.db, next);
+		}
 		case 'set_automation_enabled':
 			return yield* setAutomationEnabled(
 				{

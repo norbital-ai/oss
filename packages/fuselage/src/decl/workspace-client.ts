@@ -4,6 +4,7 @@ import type { AuditQuery, AuditRecord, AuditSummary, LogMaker } from '@norbital-
 import type { RunView } from '../engine/runs/rows.ts';
 import type { PageCall, Query } from '../page/page-fuselage.ts';
 import type { AccessSettings, Retention, RunCause, RunState } from '../protocol/shell-schemas.ts';
+import type { WorkspaceThemeDataType, WorkspaceThemeUpdate } from './theme.ts';
 import type { Given } from './fields.ts';
 import type { AutomationName } from './names.ts';
 import type { StartInput } from './runtime/facilities.ts';
@@ -110,6 +111,8 @@ export type SettingsNow = {
 	readonly agent: AgentChoice;
 	readonly retention: Retention;
 	readonly access: AccessSettings;
+	/** Runtime workspace visual theme (`null` = Fuselage default Warm Paper). */
+	readonly theme: WorkspaceThemeDataType | null;
 	/** Self sign-up: the means the workspace declares and whether it is open; `null` when it declares none. */
 	readonly signup: { readonly via: readonly ('email' | 'phone')[]; readonly open: boolean } | null;
 	/** Job automations currently turned off by an administrator. */
@@ -147,6 +150,8 @@ export interface Settings {
 	set_agent(change: Partial<Omit<AgentChoice, 'system'>> & { readonly system?: Partial<AgentChoice['system']> }): Call<AgentChoice>;
 	set_retention(change: Partial<Retention>): Call<Retention>;
 	set_access(change: Partial<AccessSettings>): Call<AccessSettings>;
+	/** Updates or resets (`{ reset: true }`) the workspace's runtime visual theme. */
+	set_theme(change: WorkspaceThemeUpdate): Call<WorkspaceThemeDataType | null>;
 	setSignup(change: { readonly open: boolean }): Call<{ readonly open: boolean }>;
 	/** Turns a declared `mode: 'job'` automation on or off; turning it off stops waiting queued runs and deletes armed timers. */
 	set_automation_enabled(input: {

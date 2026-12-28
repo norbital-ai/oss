@@ -636,13 +636,13 @@
 					bind:value={search}
 				/>
 			</div>
-			<div class="inline-flex items-center rounded-md border border-border bg-muted/30 p-0.5 text-xs">
+			<div class="inline-flex h-8 items-center gap-0.5 rounded-control bg-surface-track p-0.5 text-xs">
 				{#each (['all', 'ai', 'automations', 'system'] as const) as item (item)}
 					<button
 						type="button"
-						class="rounded-sm px-2 py-1 font-medium transition-colors {scope === item
-							? 'bg-background text-foreground shadow-xs'
-							: 'text-muted-foreground hover:text-foreground'}"
+						class="inline-flex h-full items-center rounded-inset px-2.5 font-medium transition-colors {scope === item
+							? 'bg-surface-active text-foreground inset-ring-1 inset-ring-border-active shadow-active'
+							: 'text-content-secondary hover:text-foreground'}"
 						onclick={() => (scope = item)}
 					>
 						{item === 'all'

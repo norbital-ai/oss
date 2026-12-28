@@ -7,7 +7,6 @@ import type { AppName, ModelName, PolicyName, WorkspaceIntegrationName } from '.
 import type { CurrencyCode, IanaZone, NonEmpty, Rate } from '../values.ts';
 import type { ChildName, GroupName, PageName } from './names.ts';
 import type { ConvertTarget } from './facilities.ts';
-import type { WorkspaceTheme } from '../theme.ts';
 
 /** One secret: the label and help Settings shows; its value is supplied at runtime and sealed in the tenant store. */
 type SecretDecl = { label: string; description?: string };
@@ -50,8 +49,6 @@ type NavigationVisibility<Model extends string, App extends string> = {
 	pages?: Partial<Record<`${App}/${string}`, readonly string[]>>;
 };
 type WorkspaceBase = {
-	/** Shared light/dark token overrides; omitted tokens keep Fuselage’s defaults. See `WorkspaceTheme`. */
-	theme?: WorkspaceTheme;
 	/** The workspace's IANA zone: `today`, date defaults and document numbers are read in it. */
 	tz: IanaZone;
 	/** The default locale tag. */
@@ -138,7 +135,6 @@ type SignupFor = {
 	challenge?: true;
 };
 type WorkspaceFor = {
-	theme?: WorkspaceTheme;
 	tz: IanaZone;
 	locale: string;
 	/**
@@ -212,13 +208,9 @@ export type LimitKey = 'act' | 'read' | 'agent' | 'register' | 'upload' | 'conve
  * seed/ (public/ ships in the release, test/ serves fuselage test, +seeder.ts)
  * migrations/ (generated, editable SQL and its proofs), tests/
  * ```
- * `theme` configures the look and feel of every application, the shell and public pages. Start with the high-level
- * presets — `palette` (`'warm' | 'neutral' | 'crisp'`), `accent` (preset name or `'#rrggbb'` hex with automatic
- * light/dark contrast foregrounds) and `radius` (`'sharp' | 'default' | 'soft'`) — and layer optional `light` and
- * `dark` token overrides on top; omitted tokens retain Fuselage's defaults. Semantic tokens (`surface-*`, `content-*`,
- * `border-*`, `tone-*`), `primary`/`accent`/`brand`, sidebar and chart tokens use CSS variable names without `--`.
- * Fonts use installed/bundled font stacks; this declaration never downloads a font or stylesheet. Changes go through
- * the workspace's normal preview and release.
+ * Visual theme (palette, accent, corner radius and light/dark token overrides) is a runtime workspace setting in
+ * Settings → Organization → Appearance (`ctx.settings.set_theme`), not a source declaration. Templates that want a
+ * non-default starting theme seed a `sys_config` row with `key: 'theme'` in `seed/public/sys_config.json`.
  * @param spec Workspace settings; integration accounts and credentials are created at runtime.
  * @returns The typed declaration unchanged. Compilation validates its references against this workspace's names.
  * @example
@@ -230,16 +222,6 @@ export type LimitKey = 'act' | 'read' | 'agent' | 'register' | 'upload' | 'conve
  *     { type: 'whatsapp', title: 'Sales WhatsApp', description: 'Syncs customer chats for deal tracking.' },
  *     { type: 'email', title: 'Sales Inbox', description: 'Syncs customer emails and attachments.' }
  *   ]
- * });
- * @example
- * export default workspace({
- *   tz: 'Asia/Singapore', locale: 'en-SG',
- *   theme: {
- *     palette: 'crisp',
- *     accent: '#1467a6',
- *     radius: 'default',
- *     light: { 'font-sans': 'Inter, system-ui, sans-serif' }
- *   }
  * });
  */
 export function workspace<const S extends WorkspaceBase>(

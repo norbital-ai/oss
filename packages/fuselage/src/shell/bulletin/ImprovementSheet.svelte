@@ -69,6 +69,7 @@ An administrator's sheet of the open card: what it is about across all grouped r
 		steer: '',
 		comment: ''
 	});
+	// svelte-ignore state_referenced_locally
 	let desk = $state(cleared(initialTab ?? 'thread'));
 	let initializedFor = $state<string | null>(null);
 	watch(

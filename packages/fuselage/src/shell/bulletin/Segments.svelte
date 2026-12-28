@@ -27,7 +27,7 @@ administrator writes to.
 
 <div
 	class={[
-		'items-center rounded-md border border-border bg-muted/40 p-0.5 text-xs',
+		'items-center rounded-control bg-surface-track p-0.5 text-xs',
 		small ? 'flex gap-1' : 'inline-flex h-8 gap-0.5'
 	]}
 	role={tabs ? 'tablist' : label === undefined ? undefined : 'group'}
@@ -39,11 +39,12 @@ administrator writes to.
 			role={tabs ? 'tab' : undefined}
 			aria-selected={tabs ? chosen : undefined}
 			class={[
-				'rounded-badge font-medium transition-colors',
+				'rounded-inset font-medium transition-colors',
 				small ? 'px-2 py-1' : 'inline-flex h-full items-center gap-1.5 px-2.5',
 				!small && !tabs && 'max-md:px-1.5',
-				chosen ? 'bg-background text-foreground' : 'text-muted-foreground hover:text-foreground',
-				chosen && !small && 'shadow-xs'
+				chosen
+					? 'bg-surface-active text-foreground inset-ring-1 inset-ring-border-active shadow-active'
+					: 'text-content-secondary hover:text-foreground'
 			]}
 			onclick={choose}
 		>

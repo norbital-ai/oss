@@ -106,7 +106,7 @@ Import behaviors from `@norbital-ai/ui/behaviors`, pass getter thunks (`items: (
 - Persist user layout preferences (e.g. resized pane width, collapsed sidebar) with `PersistedState` (or `create_cookie_storage`), never raw `localStorage.getItem`/`setItem` calls.
 - Debounce search/filter inputs with `Debounced` or `use_debounce`, never raw `setTimeout` timers.
 - Every visible label, shortcut hint, empty state, and tooltip comes from `ctx.t(...)`.
-- Pair workspace-wide visual identity with `theme: { palette, accent, radius }` in `src/+workspace.ts`.
+- Workspace-wide visual identity (palette, accent, radius, light/dark tokens) is configured at runtime under Organization → Appearance (`ctx.settings.set_theme`) or seeded via `seed/public/sys_config.json` (`key: "theme"`).
 
 ## 6. Heavy client-side viewers & interactive canvases (3D / WASM / media)
 

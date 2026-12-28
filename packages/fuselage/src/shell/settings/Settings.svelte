@@ -17,6 +17,7 @@
 		Tabs,
 		type UiContext
 	} from '@norbital-ai/ui';
+	import type { WorkspaceThemeDataType } from '../../decl/theme.ts';
 	import type { Json } from '../../decl/values.ts';
 	import { read_answer } from '../../protocol/read-answer.ts';
 	import type {
@@ -44,6 +45,7 @@
 	import Skills from './Skills.svelte';
 	import Teams from './Teams.svelte';
 	import GeneralSettings from './GeneralSettings.svelte';
+	import ThemeSettings from './ThemeSettings.svelte';
 	import RetentionSettings from './RetentionSettings.svelte';
 	import AccessSettings from './AccessSettings.svelte';
 	import AssistantSettings from './AssistantSettings.svelte';
@@ -67,6 +69,7 @@
 		manifest_workspace = undefined,
 		has_foundry = false,
 		on_logo_change = undefined,
+		on_theme_change = undefined,
 		read_catalog,
 		integration_uis,
 		tourPanel = null,
@@ -82,6 +85,7 @@
 		manifest_workspace?: ShellManifest['workspace'] | undefined;
 		has_foundry?: boolean;
 		on_logo_change?: ((logo: string | null) => void) | undefined;
+		on_theme_change?: ((theme: WorkspaceThemeDataType | null) => void) | undefined;
 		read_catalog: ShellBoot['read_catalog'];
 		/** What each integration draws of its own (`IntegrationUi`), by definition; Fuselage's otherwise. */
 		integration_uis?: { readonly [integration: string]: IntegrationUi } | undefined;
@@ -394,6 +398,14 @@
 				{on_logo_change}
 			/>
 		{/snippet}
+		{#snippet appearanceTab()}
+			<ThemeSettings
+				{t}
+				savedTheme={s.theme}
+				on_save={(input) => op('set_theme', input)}
+				{on_theme_change}
+			/>
+		{/snippet}
 		{#snippet billingTab()}
 			{#if workspace.billing !== undefined}
 				{@const embedded = `${workspace.billing}${workspace.billing.includes('?') ? '&' : '?'}embed=1`}
@@ -476,6 +488,7 @@
 				on_value_change={(next) => on_navigate(`/workspace/organization/${next}`)}
 				tabs={[
 					{ name: 'general', title: t('General'), icon: 'concept:workspace', body: generalTab },
+					{ name: 'appearance', title: t('Appearance'), icon: 'lucide:palette', body: appearanceTab },
 					...(workspace.billing !== undefined
 						? [{ name: 'billing', title: t('Billing'), icon: 'lucide:receipt', body: billingTab }]
 						: []),

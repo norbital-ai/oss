@@ -4,16 +4,13 @@ What a card is about: its #number and title (renamed in place), its description 
 newly arrived reports), linked tickets, and report count metadata.
 -->
 <script lang="ts">
-	import { Badge, Icon } from '@norbital-ai/ui';
+	import { Icon } from '@norbital-ai/ui';
 	import { create_inline_edit } from '@norbital-ai/ui/behaviors';
-	import { Cluster, Stack } from '@norbital-ai/ui/layout';
-	import {
-		cardPath,
-		type ImprovementReport,
-		type TicketLink
-	} from '../../protocol/bulletin.ts';
+	import { Stack } from '@norbital-ai/ui/layout';
+	import { type ImprovementReport, type TicketLink } from '../../protocol/bulletin.ts';
 	import type { CardPart } from './card.ts';
-	import { age, STATUS } from './labels.ts';
+	import LinkedTickets from './LinkedTickets.svelte';
+	import { age } from './labels.ts';
 
 	let {
 		api,
@@ -39,7 +36,10 @@ newly arrived reports), linked tickets, and report count metadata.
 		}
 	});
 	let whole = $state(false);
-	const primary = $derived(reports[0]?.text.trim() ?? '');
+	const storedDescription = $derived(thread.description?.trim() ?? '');
+	const primary = $derived(
+		reports.length > 0 ? (reports[0]?.text.trim() ?? '') : storedDescription
+	);
 	const extraReports = $derived(reports.slice(1));
 	const expandable = $derived(
 		primary.length > 140 || primary.includes('\n') || extraReports.length > 0
@@ -119,35 +119,7 @@ newly arrived reports), linked tickets, and report count metadata.
 		</div>
 	{/if}
 	{#if links.length > 0}
-		<Cluster gap="xs" class="pt-0.5">
-			{#each links as link (`${link.kind}:${link.direction}:${link.id}`)}
-				{@const st = STATUS[link.status]}
-				<button
-					type="button"
-					onclick={() => onNavigate(cardPath(link.id))}
-					class="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-1 text-xs text-foreground transition-colors hover:border-foreground/30 hover:bg-accent"
-				>
-					<Icon
-						name={link.kind === 'solved_by' ? 'lucide:corner-down-right' : 'lucide:link-2'}
-						class="size-3 shrink-0 text-muted-foreground"
-					/>
-					<span class="shrink-0 text-muted-foreground">
-						{t(
-							link.kind === 'solved_by'
-								? link.direction === 'outgoing'
-									? 'Solved by'
-									: 'Solves'
-								: link.direction === 'outgoing'
-									? 'References'
-									: 'Referenced by'
-						)}
-					</span>
-					<span class="shrink-0 font-mono font-medium">#{link.number}</span>
-					<span class="max-w-44 truncate">{link.title}</span>
-					<Badge variant={st.variant} class="shrink-0">{t(st.label)}</Badge>
-				</button>
-			{/each}
-		</Cluster>
+		<LinkedTickets {links} {onNavigate} {t} />
 	{/if}
 	<p class="text-meta">
 		{#if thread.route !== null}

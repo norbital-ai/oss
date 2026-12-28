@@ -15,6 +15,7 @@ import { Audit } from '../../audit.ts';
 import { audited, auditContext } from '../../audit-operation.ts';
 import { type IdentityHost, SIGNUP_KEY } from '../../identity/session.ts';
 import { ACCESS_KEY } from '../../identity/settings.ts';
+import { THEME_KEY } from '../../theme.ts';
 import { AUTOMATIONS_DISABLED_KEY } from '../../runs/disabled.ts';
 import { RETENTION_KEY } from '../../runs/retention.ts';
 import { isObj } from '../json.ts';
@@ -79,6 +80,8 @@ const targetOf = (change: WorkspaceSettingsOp) => {
 			return config(RETENTION_KEY);
 		case 'set_access':
 			return config(ACCESS_KEY);
+		case 'set_theme':
+			return config(THEME_KEY);
 		case 'setSignup':
 			return config(SIGNUP_KEY);
 		case 'set_automation_enabled':

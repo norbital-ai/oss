@@ -129,7 +129,15 @@
 		workspace_landing,
 		NORBIUS
 	} from './model.ts';
-	import { applyTheme, storedTheme, storeTheme, type Theme } from './theme.ts';
+	import {
+		applyTheme,
+		applyWorkspaceTheme,
+		storedTheme,
+		storeTheme,
+		subscribeWorkspaceThemeStorage,
+		type Theme
+	} from './theme.ts';
+	import type { WorkspaceThemeDataType } from '../decl/theme.ts';
 	import {
 		agent_panel,
 		challenge_queue,
@@ -296,8 +304,10 @@
 	const boot = $derived(bootState.status === 'ready' ? bootState.boot : null);
 	const fuselage = $derived(bootState.status === 'ready' ? bootState.fuselage : null);
 	const failure = $derived(bootState.status === 'failed' ? bootState.failure : null);
-	/** What the boot leaves to go stale, read again (`refreshMeta`): the host's sidebar notice and its surfaces' counts. */
-	let refreshed = $state<Pick<ShellBoot, 'notice' | 'host_surfaces'> | null>(null);
+	/** What the boot leaves to go stale, read again (`refreshMeta`): the host's sidebar notice, theme and surfaces' counts. */
+	let refreshed = $state<
+		(Pick<ShellBoot, 'notice' | 'host_surfaces'> & { readonly theme?: WorkspaceThemeDataType | null }) | null
+	>(null);
 	const configuration = $derived(boot?.admin === true ? systemUiIntent(url) : null);
 	const personalRead = $derived(
 		fuselage === null || boot?.actor?.kind !== 'member'
@@ -322,6 +332,19 @@
 	);
 	/** Reactive branding override updated by Organization → General without a full page reload. */
 	let logoOverride = $state<{ readonly value: string | null } | null>(null);
+	/** Reactive workspace theme override updated by Organization → Appearance without a full page reload. */
+	let themeOverride = $state<{ readonly value: WorkspaceThemeDataType | null } | null>(null);
+	$effect(() => {
+		const stopStorage = subscribeWorkspaceThemeStorage();
+		const onThemeRefresh = () => {
+			if (bootState.status === 'ready') fork(refreshMeta);
+		};
+		window.addEventListener('fuselage:theme-refresh', onThemeRefresh);
+		return () => {
+			stopStorage();
+			window.removeEventListener('fuselage:theme-refresh', onThemeRefresh);
+		};
+	});
 	const personal = $derived(personalRead?.current?.sys_user.rows[0]);
 	const workspace = $derived.by(() => {
 		if (bootState.status !== 'ready') return bootState.guest;
@@ -865,6 +888,7 @@
 				discard_stream();
 				// a failure that names no workspace keeps the one the last boot named
 				const nextGuest = result.failure.workspace ?? lastGuest();
+				applyWorkspaceTheme(nextGuest?.theme ?? null);
 				if (
 					result.failure.status === 401 &&
 					!printing &&
@@ -925,6 +949,8 @@
 			running ??= result.success.client;
 			refreshed = null;
 			logoOverride = null;
+			themeOverride = null;
+			applyWorkspaceTheme(result.success.workspace.theme ?? null);
 			bootState = { status: 'ready', boot: result.success, fuselage: client, app, kiosk };
 			environment =
 				result.success.surfaces.inbox && !embeddedCommandCenter
@@ -1041,6 +1067,10 @@
 	const refreshMeta = Effect.suspend(() => api.meta(boot?.host_surfaces !== undefined)).pipe(
 		Effect.map((next) => {
 			refreshed = next;
+			if ('theme' in next) {
+				themeOverride = { value: next.theme ?? null };
+				applyWorkspaceTheme(next.theme ?? null);
+			}
 		}),
 		Effect.catch((error) => Effect.logWarning('Failed to refresh the workspace metadata', error))
 	);
@@ -1694,6 +1724,10 @@
 				has_foundry={boot.surfaces.studio}
 				on_logo_change={(logo) => {
 					logoOverride = { value: logo };
+				}}
+				on_theme_change={(next) => {
+					themeOverride = { value: next };
+					applyWorkspaceTheme(next);
 				}}
 				read_catalog={boot.read_catalog}
 				integration_uis={config.integration_uis}

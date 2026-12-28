@@ -1,7 +1,7 @@
 import { Schema } from 'effect';
 
 /** Semantic CSS variables shared by Fuselage's shell and application components. */
-const THEME_TOKENS = [
+export const THEME_TOKENS = [
 	'background',
 	'foreground',
 	'card',
@@ -89,12 +89,12 @@ const THEME_TOKENS = [
 ] as const;
 
 /** Curated surface palettes: `warm` (Cream/Midnight default), `neutral` (Slate/Obsidian), `crisp` (White/Black). */
-const THEME_PALETTES = ['warm', 'neutral', 'crisp'] as const;
+export const THEME_PALETTES = ['warm', 'neutral', 'crisp'] as const;
 /** Named surface palette preset (`'warm'`, `'neutral'`, or `'crisp'`). */
 export type ThemePalette = (typeof THEME_PALETTES)[number];
 
 /** Curated brand accent presets; a hex `#rrggbb` is also accepted and auto-derived for light and dark modes. */
-const THEME_ACCENTS = [
+export const THEME_ACCENTS = [
 	'orange',
 	'blue',
 	'emerald',
@@ -111,7 +111,7 @@ export type ThemeAccentPreset = (typeof THEME_ACCENTS)[number];
 export type ThemeAccent = ThemeAccentPreset | `#${string}`;
 
 /** Workspace corner geometry preset: `sharp` (4px controls), `default` (6px controls), `soft` (8px controls). */
-const THEME_RADII = ['sharp', 'default', 'soft'] as const;
+export const THEME_RADII = ['sharp', 'default', 'soft'] as const;
 /** Named workspace corner radius preset (`'sharp'`, `'default'`, or `'soft'`). */
 export type ThemeRadius = (typeof THEME_RADII)[number];
 
@@ -119,9 +119,9 @@ export type ThemeRadius = (typeof THEME_RADII)[number];
 export type ThemeTokens = Partial<Record<(typeof THEME_TOKENS)[number], string>>;
 
 /**
- * Workspace-wide visual theme compiled into static CSS (zero runtime flash, automatic light/dark contrast).
- * High-level knobs (`palette`, `accent`, `radius`) restyle every surface and component in one declaration;
- * `light` and `dark` token overrides layer cleanly on top when finer control is needed.
+ * Runtime workspace visual theme kept in `sys_config` under `'theme'` and applied inline with zero FOUC.
+ * High-level knobs (`palette`, `accent`, `radius`) restyle every surface and component; `light` and `dark`
+ * token overrides layer cleanly on top when finer control is needed.
  */
 export type WorkspaceTheme = {
 	palette?: ThemePalette;
@@ -130,6 +130,19 @@ export type WorkspaceTheme = {
 	light?: ThemeTokens;
 	dark?: ThemeTokens;
 };
+
+/** Partial update accepted by `ctx.settings.set_theme(...)`: `null` clears a knob or token, `reset: true` starts from defaults. */
+export type WorkspaceThemeUpdate = {
+	readonly palette?: ThemePalette | null;
+	readonly accent?: ThemeAccent | null;
+	readonly radius?: ThemeRadius | null;
+	readonly light?: Partial<Record<(typeof THEME_TOKENS)[number], string | null>> | null;
+	readonly dark?: Partial<Record<(typeof THEME_TOKENS)[number], string | null>> | null;
+	readonly reset?: boolean;
+};
+
+/** Style element id injected into `<head>` for the active workspace's runtime theme. */
+export const WORKSPACE_THEME_STYLE_ID = 'fuselage-runtime-theme';
 
 type ModeMap = { light: ThemeTokens; dark: ThemeTokens };
 
@@ -391,11 +404,14 @@ const value = Schema.String.check(
 const tokens = Schema.Record(Schema.String, value).check(
 	Schema.makeFilter((values) => Object.keys(values).every((key) => allowed.has(key)))
 );
+const tokensUpdate = Schema.Record(Schema.String, Schema.NullOr(value)).check(
+	Schema.makeFilter((values) => Object.keys(values).every((key) => allowed.has(key)))
+);
 const AccentSchema = Schema.String.check(
 	Schema.makeFilter((text) => accentPresets.has(text) || HEX_COLOR.test(text))
 );
 
-/** The manifest boundary accepts curated presets and known tokens with one CSS value per token, never declarations or remote resources. */
+/** Validated runtime theme stored in `sys_config` under `'theme'`, never arbitrary declarations or remote resources. */
 export const WorkspaceThemeData = Schema.Struct({
 	palette: Schema.optionalKey(Schema.Literals(THEME_PALETTES)),
 	accent: Schema.optionalKey(AccentSchema),
@@ -403,13 +419,251 @@ export const WorkspaceThemeData = Schema.Struct({
 	light: Schema.optionalKey(tokens),
 	dark: Schema.optionalKey(tokens)
 });
+export type WorkspaceThemeDataType = typeof WorkspaceThemeData.Type;
+
+/** Validated input to `set_theme` (partial merge; `null` clears a knob or token, `reset: true` starts from defaults). */
+export const SetThemeInput = Schema.Struct({
+	palette: Schema.optionalKey(Schema.NullOr(Schema.Literals(THEME_PALETTES))),
+	accent: Schema.optionalKey(Schema.NullOr(AccentSchema)),
+	radius: Schema.optionalKey(Schema.NullOr(Schema.Literals(THEME_RADII))),
+	light: Schema.optionalKey(Schema.NullOr(tokensUpdate)),
+	dark: Schema.optionalKey(Schema.NullOr(tokensUpdate)),
+	reset: Schema.optionalKey(Schema.Boolean)
+});
+export type SetThemeInput = typeof SetThemeInput.Type;
+
+/** Baseline light/dark token values matching `@norbital-ai/ui/base.css` defaults for the Appearance editor pickers. */
+export const DEFAULT_THEME_TOKENS: Readonly<Record<'light' | 'dark', Readonly<Record<string, string>>>> = {
+	light: {
+		background: '#fdfdfc',
+		foreground: '#181816',
+		card: '#ffffff',
+		'card-foreground': '#181816',
+		popover: '#ffffff',
+		'popover-foreground': '#181816',
+		primary: '#181816',
+		'primary-foreground': '#fdfdfc',
+		secondary: '#efefee',
+		'secondary-foreground': '#181816',
+		muted: '#f4f4f3',
+		'muted-foreground': '#60615f',
+		accent: '#e9e9e8',
+		'accent-foreground': '#181816',
+		border: '#e5e5e3',
+		input: '#dcdcd9',
+		ring: '#b9440a',
+		brand: '#f06a24',
+		'brand-foreground': '#08090a',
+		sidebar: '#fafaf9',
+		'sidebar-foreground': '#181816',
+		'sidebar-accent': '#efefee',
+		'sidebar-border': '#e8e8e6',
+		destructive: '#cf2d56',
+		success: '#1f8a65',
+		warning: '#d6a43e',
+		info: '#3d7be0',
+		'chart-1': '#e8682b',
+		'chart-2': '#2a9d8f',
+		'chart-3': '#2f5d73',
+		'chart-4': '#e6b84c',
+		'chart-5': '#e89b3c',
+		radius: '0.75rem'
+	},
+	dark: {
+		background: '#08090a',
+		foreground: '#f7f8f8',
+		card: '#0f1011',
+		'card-foreground': '#f7f8f8',
+		popover: '#161718',
+		'popover-foreground': '#f7f8f8',
+		primary: '#f7f8f8',
+		'primary-foreground': '#08090a',
+		secondary: '#161718',
+		'secondary-foreground': '#d0d6e0',
+		muted: '#161718',
+		'muted-foreground': '#8a8f98',
+		accent: '#23252a',
+		'accent-foreground': '#f7f8f8',
+		border: '#23252a',
+		input: '#2a2c30',
+		ring: '#f06a24',
+		brand: '#f06a24',
+		'brand-foreground': '#08090a',
+		sidebar: '#0a0b0c',
+		'sidebar-foreground': '#f7f8f8',
+		'sidebar-accent': '#161718',
+		'sidebar-border': '#23252a',
+		destructive: '#e5486e',
+		success: '#2ca97c',
+		warning: '#e0b354',
+		info: '#5b95f0',
+		'chart-1': '#f07c41',
+		'chart-2': '#3bb3a5',
+		'chart-3': '#5487a1',
+		'chart-4': '#ecc466',
+		'chart-5': '#eea852',
+		radius: '0.75rem'
+	}
+};
+
+/** Representative hex swatch colours for the 9 curated accent presets. */
+export const ACCENT_SWATCHES: Readonly<Record<ThemeAccentPreset, string>> = {
+	orange: '#ea6c28',
+	blue: '#2563eb',
+	emerald: '#059669',
+	violet: '#7c3aed',
+	rose: '#e11d48',
+	amber: '#d97706',
+	teal: '#0d9488',
+	indigo: '#4f46e5',
+	slate: '#475569'
+};
+
+/** Curated starter presets for Organization → Appearance (inspired by tweakcn). */
+export const THEME_PRESETS: readonly {
+	readonly id: string;
+	readonly name: string;
+	readonly swatches: readonly [string, string, string, string];
+	readonly theme: WorkspaceThemeDataType | null;
+}[] = [
+	{
+		id: 'default',
+		name: 'Warm Paper',
+		swatches: ['#fdfdfc', '#f4f4f3', '#ea6c28', '#181816'],
+		theme: null
+	},
+	{
+		id: 'slate',
+		name: 'Slate',
+		swatches: ['#f4f5f7', '#e8eaee', '#475569', '#181a1f'],
+		theme: { palette: 'neutral', accent: 'slate', radius: 'default' }
+	},
+	{
+		id: 'crisp',
+		name: 'Crisp Mono',
+		swatches: ['#ffffff', '#f4f4f5', '#09090b', '#09090b'],
+		theme: { palette: 'crisp', accent: 'slate', radius: 'sharp' }
+	},
+	{
+		id: 'ocean',
+		name: 'Ocean Blue',
+		swatches: ['#f4f5f7', '#ffffff', '#1467a6', '#181a1f'],
+		theme: {
+			palette: 'neutral',
+			accent: '#1467a6',
+			light: { primary: '#1467a6', 'primary-foreground': '#ffffff' },
+			dark: { primary: '#3b8fd4', 'primary-foreground': '#0b0e13' }
+		}
+	},
+	{
+		id: 'forest',
+		name: 'Forest',
+		swatches: ['#fdfdfc', '#f4f4f3', '#059669', '#181816'],
+		theme: { palette: 'warm', accent: 'emerald', radius: 'default' }
+	},
+	{
+		id: 'indigo',
+		name: 'Indigo Studio',
+		swatches: ['#f4f5f7', '#ffffff', '#4f46e5', '#181a1f'],
+		theme: { palette: 'neutral', accent: 'indigo', radius: 'soft' }
+	},
+	{
+		id: 'rose',
+		name: 'Rose Editorial',
+		swatches: ['#fdfdfc', '#f4f4f3', '#e11d48', '#181816'],
+		theme: { palette: 'warm', accent: 'rose', radius: 'soft' }
+	},
+	{
+		id: 'amber',
+		name: 'Amber Ledger',
+		swatches: ['#fdfdfc', '#f4f4f3', '#d97706', '#181816'],
+		theme: { palette: 'warm', accent: 'amber', radius: 'sharp' }
+	}
+];
+
+const cleanTokens = (
+	record: Readonly<Record<string, string>> | undefined
+): Record<string, string> | undefined => {
+	if (record === undefined) return undefined;
+	const entries = Object.entries(record)
+		.map(([k, v]) => [k, v.trim()] as const)
+		.filter(([k, v]) => allowed.has(k) && v !== '')
+		.sort(([a], [b]) => a.localeCompare(b));
+	return entries.length === 0 ? undefined : Object.fromEntries(entries);
+};
+
+/** Canonical form of a runtime theme: drops default-equivalent knobs and empty maps; returns `null` for pure default. */
+export function normalizeWorkspaceTheme(
+	theme: WorkspaceThemeDataType | null | undefined
+): WorkspaceThemeDataType | null {
+	if (theme === null || theme === undefined) return null;
+	const palette = theme.palette !== undefined && theme.palette !== 'warm' ? theme.palette : undefined;
+	const accent = theme.accent !== undefined && theme.accent !== 'orange' ? theme.accent : undefined;
+	const radius = theme.radius !== undefined && theme.radius !== 'default' ? theme.radius : undefined;
+	const light = cleanTokens(theme.light);
+	const dark = cleanTokens(theme.dark);
+	if (
+		palette === undefined &&
+		accent === undefined &&
+		radius === undefined &&
+		light === undefined &&
+		dark === undefined
+	)
+		return null;
+	return {
+		...(palette === undefined ? {} : { palette }),
+		...(accent === undefined ? {} : { accent }),
+		...(radius === undefined ? {} : { radius }),
+		...(light === undefined ? {} : { light }),
+		...(dark === undefined ? {} : { dark })
+	};
+}
+
+const mergeModeTokens = (
+	base: Readonly<Record<string, string>> | undefined,
+	patch: Readonly<Record<string, string | null>> | null | undefined
+): Record<string, string> | undefined => {
+	if (patch === null) return undefined;
+	if (patch === undefined) return base === undefined ? undefined : { ...base };
+	const out: Record<string, string> = { ...(base ?? {}) };
+	for (const [k, v] of Object.entries(patch)) {
+		if (v === null) delete out[k];
+		else out[k] = v;
+	}
+	return Object.keys(out).length === 0 ? undefined : out;
+};
+
+/** Applies a `set_theme` update to the stored runtime theme and returns the canonical result (`null` = default). */
+export function mergeWorkspaceTheme(
+	current: WorkspaceThemeDataType | null,
+	patch: SetThemeInput
+): WorkspaceThemeDataType | null {
+	const base = patch.reset === true ? null : current;
+	const palette =
+		patch.palette === null ? undefined : (patch.palette ?? base?.palette);
+	const accent =
+		patch.accent === null ? undefined : (patch.accent ?? base?.accent);
+	const radius =
+		patch.radius === null ? undefined : (patch.radius ?? base?.radius);
+	const light = mergeModeTokens(base?.light, patch.light);
+	const dark = mergeModeTokens(base?.dark, patch.dark);
+	return normalizeWorkspaceTheme({
+		...(palette === undefined ? {} : { palette }),
+		...(accent === undefined ? {} : { accent }),
+		...(radius === undefined ? {} : { radius }),
+		...(light === undefined ? {} : { light }),
+		...(dark === undefined ? {} : { dark })
+	});
+}
 
 const isAccentPreset = (value: string): value is ThemeAccentPreset => accentPresets.has(value);
 
-function resolveMode(
-	theme: typeof WorkspaceThemeData.Type,
+/** Resolves the CSS variable overrides emitted for one color mode (`light` or `dark`). */
+export function resolveThemeTokens(
+	theme: WorkspaceThemeDataType | null | undefined,
 	mode: 'light' | 'dark'
 ): Record<string, string> {
+	if (theme === null || theme === undefined) return {};
 	const out: Record<string, string> = {};
 	const radius = theme.radius !== undefined ? RADIUS_PRESETS[theme.radius] : undefined;
 	if (radius !== undefined) out['radius'] = radius;
@@ -426,11 +680,11 @@ function resolveMode(
 }
 
 /** Stable, workspace-local CSS; variables inherit into portals and respect the viewer's light/dark choice. */
-export function theme_css(theme: typeof WorkspaceThemeData.Type | undefined): string {
-	if (theme === undefined) return '';
+export function theme_css(theme: WorkspaceThemeDataType | null | undefined): string {
+	if (theme === null || theme === undefined) return '';
 	return (['light', 'dark'] as const)
 		.map((mode) => {
-			const values = resolveMode(theme, mode);
+			const values = resolveThemeTokens(theme, mode);
 			const keys = Object.keys(values);
 			if (keys.length === 0) return '';
 			return `${mode === 'light' ? ':root:not(.dark)' : ':root.dark'}{${keys

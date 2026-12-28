@@ -5,6 +5,9 @@ import * as HttpServerResponse from 'effect/http/HttpServerResponse';
 import type { Artifact } from '../engine/artifact/read.ts';
 import type { CrossAnswer } from '../engine/contracts.ts';
 import { Activation, Guest, GuestLimits, Manifest, Reads } from '../engine/services.ts';
+import { TenantDb } from '../engine/db/tenant-db.ts';
+import { cachedWorkspaceTheme } from '../engine/theme.ts';
+import { WORKSPACE_THEME_STYLE_ID } from '../decl/theme.ts';
 import { RateLimits } from '../engine/access/limits.ts';
 import { ShellHandler, type PublicPageRoute } from '../shell/host.ts';
 import { audience_of, frame_policy, route, type ShellManifest } from '../shell/nav.ts';
@@ -105,6 +108,7 @@ export const public_pages = (artifact: Artifact) =>
 			const shell = yield* ShellHandler;
 			const guest = yield* Guest;
 			const reads = yield* Reads;
+			const db = yield* TenantDb;
 			const manifest = yield* Manifest;
 			const activation = yield* Activation;
 			const limits = yield* GuestLimits;
@@ -210,6 +214,11 @@ export const public_pages = (artifact: Artifact) =>
 					boot: { ...boot, messages: output.messages },
 					reads: output.reads
 				});
+				const { css: runtimeThemeCss } = yield* cachedWorkspaceTheme(db);
+				const runtimeThemeTag =
+					runtimeThemeCss === ''
+						? ''
+						: `<style id="${WORKSPACE_THEME_STYLE_ID}">${runtimeThemeCss}</style>`;
 				const html = document
 					.replace(
 						/\b(src|href)="\/(?!\/)/g,
@@ -224,7 +233,7 @@ export const public_pages = (artifact: Artifact) =>
 								case '__FUSELAGE_PUBLIC_LOCALE__':
 									return attribute(boot.workspace.locale);
 								case '<!--fuselage-public-head-->':
-									return output.head;
+									return `${runtimeThemeTag}${output.head}`;
 								case '<!--fuselage-public-body-->':
 									return output.body;
 								default:

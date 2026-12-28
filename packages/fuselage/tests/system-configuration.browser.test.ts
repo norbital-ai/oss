@@ -75,6 +75,7 @@ const settings: Settings = {
 	signup: null,
 	retention: { notifications_days: 30, runs_days: 90 },
 	access: { invitation_days: 7, session_days: 7 },
+	theme: null,
 	policy_catalogue: [],
 	has_system1: false
 };

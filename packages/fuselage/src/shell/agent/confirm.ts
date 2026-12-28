@@ -12,7 +12,8 @@ const SETTINGS_WORDS: { readonly [op: string]: string } = {
 	setSignup: 'Open or close sign-up',
 	set_agent: 'Change Assistant settings',
 	set_retention: 'Change data retention',
-	set_access: 'Change access settings'
+	set_access: 'Change access settings',
+	set_theme: 'Change workspace theme'
 };
 
 /** A tool whose name does not say what its card asks for, by scope. */

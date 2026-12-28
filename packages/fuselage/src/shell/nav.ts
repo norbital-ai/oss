@@ -10,6 +10,7 @@ import { automation_fields } from '../decl/runtime/automation-input.ts';
 import type { ManifestItem } from './finder/manifest.ts';
 import type { ReadCatalog } from '../protocol/read-answer.ts';
 import type { OperationOutputs } from '../protocol/output-contract.ts';
+import type { WorkspaceThemeDataType } from '../decl/theme.ts';
 import type { HostSurface, ShellNotice } from '@norbital-ai/host-api';
 
 type AppSpec = EngineManifest['apps'][string];
@@ -122,6 +123,7 @@ export function navigation_paths(
 			? [
 					'/workspace/organization',
 					'/workspace/organization/general',
+					'/workspace/organization/appearance',
 					'/workspace/organization/billing',
 					'/workspace/organization/assistant',
 					'/workspace/organization/notifications',
@@ -212,6 +214,7 @@ export type ShellBoot = {
 		languages?: readonly string[];
 		tz: string;
 		logo?: string;
+		theme?: WorkspaceThemeDataType;
 		environment?: string;
 		handle?: string;
 		apex?: string;
@@ -582,6 +585,7 @@ export type OrganizationSubRoute =
 	| {
 			readonly kind:
 				| 'general'
+				| 'appearance'
 				| 'billing'
 				| 'assistant'
 				| 'notifications'
@@ -862,7 +866,7 @@ function parseWorkspace(rest: readonly string[], hostSurfaces?: readonly HostSur
 			const [sub, id, ...extra] = tail;
 			if (extra.length > 0) return null;
 			const simple = named(
-				['general', 'billing', 'assistant', 'notifications', 'access', 'retention'] as const,
+				['general', 'appearance', 'billing', 'assistant', 'notifications', 'access', 'retention'] as const,
 				sub
 			);
 			if (simple !== undefined) return id === undefined ? { kind: 'organization', sub: { kind: simple } } : null;

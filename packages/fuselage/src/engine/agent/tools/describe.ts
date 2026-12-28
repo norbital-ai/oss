@@ -383,10 +383,11 @@ export const settingsLines = (
 ) =>
 	Effect.map(
 		settingsNow(host, manifest),
-		({ agent, access, retention, signup, disabled_automations }) => [
+		({ agent, access, retention, theme, signup, disabled_automations }) => [
 			`assistant now: ${JSON.stringify(agent)}; ${settingCall('set_agent')}`,
 			`access now, in days: ${JSON.stringify(access)}; ${settingCall('set_access')}`,
 			`retention cleanup now, workspace time: ${JSON.stringify(retention)}; ${settingCall('set_retention')}`,
+			`theme now: ${JSON.stringify(theme)}; ${settingCall('set_theme')}`,
 			`disabled automations now: ${JSON.stringify(disabled_automations)}; ${settingCall('set_automation_enabled')}`,
 			...(signup === null ? [] : [`sign-up now: ${JSON.stringify(signup)}; ${settingCall('setSignup')}`]),
 			...['notifications', 'inviteMany', 'revokeInvitation', 'resendInvitation'].map(settingCall)

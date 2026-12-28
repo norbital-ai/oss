@@ -11,7 +11,7 @@ Inspect the declaration and configuration model before deciding whether a change
 | Integration driver, config/credential schemas, webhooks, rate, `test`                  | `src/integration/<name>/+integration.ts`           |
 | Custom datatypes & renderers                                                           | `src/data/custom_field/<name>/`                    |
 | Policies, approval verdicts                                                            | `src/access_control/policy/`                       |
-| Staff membership entitlements, zone, locale, languages, theme, connections, limits, AI | `src/+workspace.ts`                                |
+| Staff membership entitlements, zone, locale, languages, connections, limits, AI | `src/+workspace.ts`                                |
 | Apps, pages, kiosks, automations, briefs, workspace skills, secrets                    | `src/app/`, `automation/`, `agent/`, `+secrets.ts` |
 
 ## Runtime (no release)
@@ -22,7 +22,7 @@ Inspect the declaration and configuration model before deciding whether a change
 | Member identities, affiliation, admin flag, supplemental grants                                                                   | guarded `sys_user.update`, invitations & declared membership models |
 | Connected accounts, workspace MCP servers (`mcp`) & personal MCP servers (`personal_mcp`)                                         | `sys_integration` rows (`/workspace/connection/*`, `/personal/connection/*`)                                          |
 | Envoys (name, audience, policies, DM/triage/task) & channel bindings (`scope`, `group_messages`; requires connected channel)      | `sys_envoy` & `sys_envoy_channel` rows (`/workspace/connection/envoys`)                                               |
-| Chat models, AI budgets, burst batching (`triage`), personal MCP toggle (`personal_mcp`), system agents, access, retention        | Organization (`/workspace/organization/*`, `sys_config`)                                                              |
+| Chat models, AI budgets, burst batching (`triage`), personal MCP toggle (`personal_mcp`), system agents, workspace theme, notifications, access, retention | Organization (`/workspace/organization/*`, `sys_config`) |
 | Job automations on/off (pause/resume scheduled and event-triggered jobs without a release)                                        | Command center → Queue → Automations (`/workspace/command-center/queue/automations`)                                  |
 | Auto-fix (on/off, triggers, read policies, spend limits)                                                                          | the Bulletin's header (`/workspace/bulletin`), on Colony                                                              |
 | Business catalogues, rates, formulas, extraction schemas, templates                                                               | validated runtime configuration models                                                                                |

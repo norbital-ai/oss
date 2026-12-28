@@ -249,7 +249,7 @@
 			/>
 		</div>
 		<div
-			class="inline-flex items-center rounded-md border border-border bg-muted/30 p-0.5 text-xs"
+			class="inline-flex h-8 items-center gap-0.5 rounded-control bg-surface-track p-0.5 text-xs"
 			role="group"
 			aria-label={t('Filter policies')}
 		>
@@ -263,10 +263,10 @@
 					aria-pressed={filter === item.id}
 					data-policies-filter={item.id}
 					onclick={() => (filter = item.id)}
-					class="rounded-badge px-2.5 py-1 font-medium tabular-nums transition-colors {filter ===
+					class="inline-flex h-full items-center rounded-inset px-2.5 font-medium tabular-nums transition-colors {filter ===
 					item.id
-						? 'bg-background text-foreground shadow-xs'
-						: 'text-muted-foreground hover:text-foreground'}"
+						? 'bg-surface-active text-foreground inset-ring-1 inset-ring-border-active shadow-active'
+						: 'text-content-secondary hover:text-foreground'}"
 				>
 					{item.label} ({item.count})
 				</button>

@@ -57,7 +57,10 @@ import { decodeClassifierConfigStrict, decodeListeningScopeStrict } from './scop
 import { madeByConnection } from '../log.ts';
 
 /** A definition by name: the workspace's, else one of fuselage's conversation definitions. */
-export const definitionOf = (m: EngineManifest, name: string): IntegrationSpec | undefined =>
+export const definitionOf = (
+	m: Pick<EngineManifest, 'integrations'>,
+	name: string
+): IntegrationSpec | undefined =>
 	Object.hasOwn(m.integrations, name)
 		? m.integrations[name]
 		: Object.hasOwn(SYSTEM.integrations, name)

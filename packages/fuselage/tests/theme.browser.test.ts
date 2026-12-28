@@ -1,9 +1,13 @@
 /// <reference types="@vitest/browser-playwright" />
 import { expect, it } from '@effect/vitest';
-import { createRawSnippet, mount, unmount } from 'svelte';
+import { Effect, Layer, ManagedRuntime } from 'effect';
+import { createRawSnippet, mount, tick, unmount } from 'svelte';
 import { Button, Surface } from '@norbital-ai/ui';
+import { mount_edge } from '@norbital-ai/ui/effect';
 import { cdp, page } from 'vitest/browser';
-import { theme_css } from '../src/decl/theme.ts';
+import { theme_css, WORKSPACE_THEME_STYLE_ID, type WorkspaceThemeDataType } from '../src/decl/theme.ts';
+import ThemeSettings from '../src/shell/settings/ThemeSettings.svelte';
+import { applyWorkspaceTheme, workspaceThemeStorageKey } from '../src/shell/theme.ts';
 import './support/shell.css';
 
 it('applies workspace colour, font and radius overrides to native controls in both modes', async () => {
@@ -105,5 +109,73 @@ it('keeps a compact desktop button and gives the same action a thumb-sized targe
 		await touch(false);
 		await unmount(view);
 		target.remove();
+	}
+});
+
+it('previews runtime theme edits live in Organization → Appearance, saves, caches, and resets cleanly', async () => {
+	const runtime = ManagedRuntime.make(Layer.empty);
+	const dispose = mount_edge(runtime);
+	const target = document.body.appendChild(document.createElement('div'));
+	const saves: Record<string, unknown>[] = [];
+	const callbacks: (WorkspaceThemeDataType | null)[] = [];
+	applyWorkspaceTheme(null);
+	const clickSelector = async (selector: string) => {
+		const el = target.querySelector<HTMLElement>(selector);
+		if (el === null) throw new Error(`Missing element ${selector}`);
+		el.click();
+		await tick();
+	};
+	const view = mount(ThemeSettings, {
+		target,
+		props: {
+			t: (key: string) => key,
+			savedTheme: null,
+			on_save: (input: { [key: string]: import('../src/decl/values.ts').Json | undefined }) =>
+				Effect.sync(() => {
+					saves.push(input);
+					if (Object.keys(input).length === 1 && input['reset'] === true) return null;
+					const { reset: _r, ...rest } = input;
+					return Object.fromEntries(
+						Object.entries(rest).flatMap(([k, v]) => (v === undefined ? [] : [[k, v]]))
+					);
+				}),
+			on_theme_change: (next: WorkspaceThemeDataType | null) => {
+				callbacks.push(next);
+			}
+		}
+	});
+	try {
+		// Clicking the Ocean Blue preset previews immediately in <head> without persisting to localStorage yet
+		await clickSelector('[data-theme-preset="ocean"]');
+		await expect
+			.poll(() => document.getElementById(WORKSPACE_THEME_STYLE_ID)?.textContent ?? '')
+			.toContain('--brand:#1467a6;');
+		expect(localStorage.getItem(workspaceThemeStorageKey())).toBeNull();
+
+		// Discard restores default cleanly
+		await clickSelector('[data-theme-discard]');
+		await expect.poll(() => document.getElementById(WORKSPACE_THEME_STYLE_ID)).toBeNull();
+
+		// Select Crisp palette + custom accent and Save -> persists to on_save + localStorage cache
+		await clickSelector('[data-theme-palette="crisp"]');
+		await clickSelector('[data-theme-accent="emerald"]');
+		await clickSelector('[data-theme-save]');
+		await expect.poll(() => saves.length).toBe(1);
+		expect(saves[0]).toMatchObject({ reset: true, palette: 'crisp', accent: 'emerald' });
+		expect(callbacks.at(-1)).toEqual({ palette: 'crisp', accent: 'emerald' });
+		expect(localStorage.getItem(workspaceThemeStorageKey())).toContain('--background:#ffffff;');
+
+		// Reset to default clears <style> and localStorage cache
+		await clickSelector('[data-theme-reset-default]');
+		await expect.poll(() => saves.length).toBe(2);
+		expect(saves[1]).toEqual({ reset: true });
+		expect(document.getElementById(WORKSPACE_THEME_STYLE_ID)).toBeNull();
+		expect(localStorage.getItem(workspaceThemeStorageKey())).toBeNull();
+	} finally {
+		await unmount(view);
+		await dispose();
+		await runtime.dispose();
+		target.remove();
+		applyWorkspaceTheme(null);
 	}
 });

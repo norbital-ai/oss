@@ -160,6 +160,7 @@ export const ThreadSummary = Schema.Struct({
 	origin: Schema.Literals(['ticket', 'system']),
 	status: Status,
 	title: Schema.String,
+	description: Schema.optionalKey(Schema.String),
 	route: Schema.NullOr(Schema.String),
 	seen: Schema.Number,
 	report_count: Schema.Number,

@@ -11,7 +11,7 @@ import { build, type Rolldown } from 'vite';
 import type { Json } from 'effect/Schema';
 import type { EngineManifest } from '@norbital-ai/fuselage/engine';
 import { decode_seed, type PackJson } from '@norbital-ai/fuselage/engine';
-import { decode_identity, IDENTITY, SYNC_SEED } from '@norbital-ai/fuselage/tooling';
+import { CONFIG_SEED, decode_identity, IDENTITY, SYNC_SEED } from '@norbital-ai/fuselage/tooling';
 import type { CheckDiagnostic } from '@norbital-ai/host-api';
 import { asset_path } from '@norbital-ai/fuselage/artifact';
 import { rowsIn, seedPack } from '../seed.ts';
@@ -249,7 +249,9 @@ function checkPack(
 			decode_seed(
 				m,
 				Object.fromEntries(
-					Object.entries(rows).filter(([c]) => !IDENTITY.some((model) => model === c))
+					Object.entries(rows).filter(
+						([c]) => !IDENTITY.some((model) => model === c) && !CONFIG_SEED.some((model) => model === c)
+					)
 				)
 			);
 		},
@@ -265,7 +267,7 @@ function checkPack(
 		return false;
 	}
 
-	const seedableSystem = [...IDENTITY, ...SYNC_SEED] as const;
+	const seedableSystem = [...IDENTITY, ...CONFIG_SEED, ...SYNC_SEED] as const;
 	for (const c of Object.keys(rows))
 		if (c.startsWith('sys_') && !seedableSystem.some((model) => model === c))
 			errors.push({

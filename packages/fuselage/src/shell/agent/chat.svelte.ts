@@ -64,6 +64,7 @@ export class Chat {
 	readonly draft: MessageDraft;
 	readonly models: ModelChoice;
 	readonly #outbox = message_outbox();
+	readonly #pendingThemeCalls = new Set<string>();
 	#last_send = $state.raw<LastSend>({ status: 'idle' });
 	restart = $state.raw<Restart>({ status: 'idle' });
 	asking = $state.raw<Asking | null>(null);
@@ -87,7 +88,23 @@ export class Chat {
 					: readPreference(storage_key)
 				: request.conversation;
 		this.open = new OpenConversation(props, this.acts, id, {
-			arrived: (rows) => this.#outbox.arrived(rows),
+			arrived: (rows) => {
+				this.#outbox.arrived(rows);
+				let refreshed = false;
+				for (const row of rows) {
+					const isThemeCall =
+						row.call?.scope === 'settings:set_theme' || row.call?.name === 'settings';
+					if (!isThemeCall) continue;
+					if (row.state === 'confirm' || row.state === 'approved' || row.state === 'running') {
+						this.#pendingThemeCalls.add(row.id);
+					} else if (row.state === null && this.#pendingThemeCalls.delete(row.id)) {
+						refreshed = true;
+					}
+				}
+				if (refreshed && typeof window !== 'undefined') {
+					window.dispatchEvent(new CustomEvent('fuselage:theme-refresh'));
+				}
+			},
 			gone: () => this.switch_to(null)
 		});
 		this.draft = new MessageDraft(props, this.acts, id);

@@ -58,6 +58,7 @@ export const SETTINGS_OPS = [
 	'set_agent',
 	'set_retention',
 	'set_access',
+	'set_theme',
 	'setSignup',
 	'set_automation_enabled',
 	'inviteMany',

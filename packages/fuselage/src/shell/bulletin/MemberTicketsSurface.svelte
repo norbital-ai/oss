@@ -31,7 +31,8 @@ comments, @mentions, #ticket references, and subscription controls. Norbius thre
 	import CardSheet from './CardSheet.svelte';
 	import CommentText from './CommentText.svelte';
 	import Composer from './Composer.svelte';
-	import { age, KIND, STATUS, TICKET_STATUS } from './labels.ts';
+	import LinkedTickets from './LinkedTickets.svelte';
+	import { age, KIND, TICKET_STATUS } from './labels.ts';
 	import Segments from './Segments.svelte';
 	import Waiting from './Waiting.svelte';
 
@@ -322,24 +323,7 @@ comments, @mentions, #ticket references, and subscription controls. Norbius thre
 						</Stack>
 					{/if}
 					{#if links.length > 0}
-						<Cluster gap="xs" class="pt-0.5">
-							{#each links as link (`${link.kind}:${link.direction}:${link.id}`)}
-								{@const st = STATUS[link.status]}
-								<button
-									type="button"
-									onclick={() => onNavigate(cardPath(link.id))}
-									class="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-1 text-xs text-foreground transition-colors hover:border-foreground/30 hover:bg-accent"
-								>
-									<Icon
-										name={link.kind === 'solved_by' ? 'lucide:corner-down-right' : 'lucide:link-2'}
-										class="size-3 shrink-0 text-muted-foreground"
-									/>
-									<span class="shrink-0 font-mono font-medium">#{link.number}</span>
-									<span class="max-w-44 truncate">{link.title}</span>
-									<Badge variant={st.variant} class="shrink-0">{t(st.label)}</Badge>
-								</button>
-							{/each}
-						</Cluster>
+						<LinkedTickets {links} {onNavigate} {t} />
 					{/if}
 					{#if ticket.status === 'working'}
 						<p class="rounded-md border border-info/40 bg-info/5 px-3 py-2 text-xs text-foreground">

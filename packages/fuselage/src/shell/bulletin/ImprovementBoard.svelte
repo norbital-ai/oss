@@ -95,7 +95,7 @@ read; the browser skips the cards out of sight.
 			<button
 				type="button"
 				class={[
-					'group bg-surface-raised text-card-foreground hover:border-border-control relative flex w-full cursor-pointer flex-col gap-1 overflow-clip rounded-control border p-[12px] text-left text-sm transition-colors [contain-intrinsic-height:auto_5rem] [content-visibility:auto] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none',
+					'group bg-surface-raised text-card-foreground hover:border-border-control relative flex w-full cursor-pointer flex-col gap-1 overflow-clip rounded-control max-md:rounded-overlay border p-[12px] text-left text-sm transition-colors [contain-intrinsic-height:auto_5rem] [content-visibility:auto] focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none',
 					grid && 'min-h-24'
 				]}
 				data-board-card={card.id}
@@ -121,7 +121,7 @@ read; the browser skips the cards out of sight.
 						</span>
 					{/if}
 				</span>
-				<span class="line-clamp-2 text-sm font-medium text-foreground">{card.title}</span>
+				<span class="line-clamp-2 text-[13px] leading-snug font-medium text-foreground">{card.title}</span>
 				{#if card.route !== null}
 					<code class="truncate font-mono text-micro text-muted-foreground">{card.route}</code>
 				{/if}
@@ -162,14 +162,14 @@ read; the browser skips the cards out of sight.
 	<section
 		aria-label={lane.label}
 		class={[
-			'group/lane flex min-h-0 flex-col gap-2 rounded-control border border-border-lane bg-surface-lane p-[10px] transition-colors motion-reduce:transition-none',
-			pager.paged ? 'rounded-overlay pt-0' : 'min-w-0 snap-start'
+			'group/lane flex min-h-0 flex-col gap-2 rounded-control border border-border-lane bg-surface-lane p-[10px] max-md:rounded-overlay max-md:pt-0 max-md:gap-1 transition-colors motion-reduce:transition-none',
+			pager.paged ? '' : 'min-w-0 snap-start'
 		]}
 		data-lane={lane.value}
 		inert={pager.paged && pager.active !== lane.value}
 	>
 		<header
-			class="flex min-h-6 items-center justify-between gap-2 px-[13px] text-[13px] font-medium"
+			class="flex min-h-6 items-center justify-between gap-2 border border-transparent px-[12px] text-[13px] font-medium"
 		>
 			<span class="flex min-w-0 items-center gap-1.5">
 				{@render dot(lane)}

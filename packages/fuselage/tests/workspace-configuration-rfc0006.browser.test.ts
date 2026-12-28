@@ -97,6 +97,7 @@ const baseSettings: Settings = {
 	},
 	retention: { notifications_days: 30, runs_days: 90 },
 	access: { invitation_days: 7, session_days: 7 },
+	theme: null,
 	policy_catalogue: [
 		{
 			name: 'operator',
@@ -353,8 +354,7 @@ it('General: unified name + logo save updates reactively without reload, renders
 				tz: 'Asia/Singapore',
 				locale: 'en',
 				currency: 'SGD',
-				languages: ['en', 'zh'],
-				theme: { palette: 'crisp', accent: 'blue', radius: 'soft' }
+				languages: ['en', 'zh']
 			},
 			on_logo_change: (logo: string | null) => logoCallbacks.push(logo)
 		}
