@@ -1,19 +1,22 @@
-# Norbital Convert behind a Node 26 server: pandoc + Typst (from the pandoc/typst image) write; MuPDF and Poppler read PDFs,
+# Norbital Convert on Bun 1.5: pandoc + Typst (from the pandoc/typst image) write; MuPDF and Poppler read PDFs,
 # office_oxide and LibreOffice documents and slides, Calamine sheets. Ubuntu 26.04: its Poppler and MuPDF are current.
-FROM node:26.15.1-bookworm-slim@sha256:83b11e2ee6dd5f53333df2d3ac948dc22e66696cc9c9ab2070ec87edda58db4b AS node
-FROM oven/bun:1.4.1-slim AS bun
+FROM oven/bun:1.5.0-debian@sha256:5093ee12bc622d7a9bff71ead39a6f248e68d4161646ed6a208daa9464464709 AS bun
 
-# bun installs; Node runs. This install serves the build (Chromium's version, the test image), never the runtime.
-FROM node AS dependencies
-COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+# Bun installs and runs. This install serves the build (AOT compilation, Chromium's version, the test image), never the runtime.
+FROM bun AS dependencies
 WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
 RUN bun install --production --frozen-lockfile --ignore-scripts
 
+# AOT-compiled server and ingest worker program files (`--compile-in-place` preserves `/app/src/` asset & external resolution).
+FROM dependencies AS aot-build
+COPY tsconfig.json ./
+COPY src ./src
+RUN bun run build
+
 # The system graph's install inputs and their digest, with the procedure that installs them: a change to either is a
 # new graph (`system-graph.sh`).
-FROM node AS system-graph
-COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+FROM bun AS system-graph
 COPY package.json bun.lock bunfig.toml /opt/system/convert/
 COPY system-graph.sh /opt/system-graph.sh
 RUN cd /opt/system/convert \
@@ -29,13 +32,14 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends zip unz
 	&& grep -q 'w:w="11906"' word/document.xml && zip -q a4.docx word/document.xml
 
 # office_oxide's released program, by architecture and digest.
-FROM node AS office-oxide
+FROM bun AS office-oxide
+WORKDIR /
 ARG OFFICE_OXIDE=0.1.16
 RUN set -e; case "$(uname -m)" in \
 		aarch64) arch=aarch64 sum=a906dd318cad572bf72078e6fc5ba01e87f6edfad05900393ec0f7278e2d3975 ;; \
 		x86_64) arch=x86_64 sum=4b250294ebe830085641c62dd0fa21b5e555145dbeb542371f43050470389494 ;; \
 	esac; \
-	node -e "fetch(process.argv[1]).then((r) => r.arrayBuffer()).then((b) => require('fs').writeFileSync('o.tgz', Buffer.from(b)))" \
+	bun -e "const r = await fetch(process.argv[1]); await Bun.write('o.tgz', await r.arrayBuffer());" \
 		"https://github.com/yfedoseev/office_oxide/releases/download/v$OFFICE_OXIDE/office_oxide-linux-$arch-$OFFICE_OXIDE.tar.gz"; \
 	echo "$sum  o.tgz" | sha256sum -c -; tar xzf o.tgz ./office-oxide
 
@@ -43,7 +47,7 @@ RUN set -e; case "$(uname -m)" in \
 # build ships its symbol table, which strip drops.
 FROM dependencies AS chromium
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends binutils \
-	&& PLAYWRIGHT_BROWSERS_PATH=/ms-playwright node node_modules/playwright-core/cli.js install chromium-headless-shell \
+	&& PLAYWRIGHT_BROWSERS_PATH=/ms-playwright bun node_modules/playwright-core/cli.js install chromium-headless-shell \
 	&& mv /ms-playwright/chromium_headless_shell-*/chrome-* /opt/chromium \
 	&& { [ -e /opt/chromium/headless_shell ] || ln -s chrome-headless-shell /opt/chromium/headless_shell; } \
 	&& strip "$(readlink -f /opt/chromium/headless_shell)"
@@ -59,10 +63,9 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends tini ut
 	&& groupadd -r -g 10001 convert && useradd -r -u 10001 -g convert convert \
 	&& mkdir -p /var/lib/convert && chown convert:convert /var/lib/convert \
 	&& mkdir /packages && chown 1000:1000 /packages
-COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=a4 /usr/local/bin/pandoc /usr/local/bin/typst /usr/local/bin/
-COPY --from=office-oxide office-oxide /usr/local/bin/
+COPY --from=office-oxide /office-oxide /usr/local/bin/
 COPY --from=chromium /opt/chromium /opt/chromium
 WORKDIR /app
 COPY package.json ./
@@ -71,7 +74,8 @@ COPY package.json ./
 COPY --from=system-graph /opt/system /opt/system
 COPY --from=system-graph --chmod=0555 /opt/system-graph.sh /opt/system-graph.sh
 RUN ln -s "/packages/system/convert/$(cat /opt/system/convert/.digest)/node_modules" node_modules
-COPY src ./src
+COPY --from=aot-build /app/build/server.aot /app/build/worker.aot ./build/
+COPY src/convert.lua ./src/convert.lua
 COPY --from=a4 /a4/a4.docx ./src/a4.docx
 # No OCR package and no OCR language data or model on disk (the published binding has OCR code compiled in; the
 # service never asks for it, which tests/ingest.test.ts proves).
@@ -79,14 +83,13 @@ RUN ! dpkg-query -W -f '${Package}\n' | grep -Ei 'tesseract|leptonica|liblept|pa
 	&& ! find / -xdev \( -iname '*tesseract*' -o -iname '*tessdata*' -o -iname 'liblept*' -o -iname '*paddle*' \
 		-o -iname '*easyocr*' -o -iname '*.traineddata' -o -iname '*.onnx' \) -print | grep .
 USER convert
-# Every job is a process, so each starts from the compile cache rather than parsing the source again.
-ENV CONVERT_DATA=/var/lib/convert PORT=8080 NODE_ENV=production NODE_COMPILE_CACHE=/tmp/convert-compile \
+ENV CONVERT_DATA=/var/lib/convert PORT=8080 NODE_ENV=production \
 	CONVERT_CHROMIUM_EXECUTABLE=/opt/chromium/headless_shell
 VOLUME /var/lib/convert
 EXPOSE 8080
-HEALTHCHECK --interval=10s --timeout=3s CMD node -e "fetch('http://localhost:8080/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+HEALTHCHECK --interval=10s --timeout=3s CMD bun -e "fetch('http://localhost:8080/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["node", "src/server.ts"]
+CMD ["/usr/local/bin/bun", "--aot-program-file", "/app/build/server.aot"]
 
 FROM dependencies AS test-dependencies
 RUN bun install --frozen-lockfile --ignore-scripts
@@ -96,12 +99,13 @@ USER root
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends poppler-utils unzip && rm -rf /var/lib/apt/lists/* \
 	&& rm node_modules
 COPY --from=test-dependencies /app/node_modules ./node_modules
+COPY src ./src
 COPY tests ./tests
 COPY tsconfig.json ./
 # Vitest writes its API token and cache under node_modules.
 RUN mkdir node_modules/.vitest node_modules/.vitest-cache && chown convert:convert node_modules/.vitest node_modules/.vitest-cache
 USER convert
 ENV CONVERT_TEST_PARSERS=1
-CMD ["node", "node_modules/vitest/vitest.mjs", "run"]
+CMD ["/usr/local/bin/bun", "--bun", "node_modules/vitest/vitest.mjs", "run"]
 
 FROM runtime AS final

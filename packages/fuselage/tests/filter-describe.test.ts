@@ -3,7 +3,7 @@
 // caller-scoped `lookup` tool and a `refuse` tool for clear caller-facing errors. The real native read
 // boundary also exercises strict exposure, variable and sort refusals independently of the planner.
 import { describe, expect, it } from '@effect/vitest';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import type { Arm, Authority, ModelAuthority } from '../src/engine/contracts.ts';
 import { Effect, Layer } from 'effect';
 import { clock_probe } from './support/clock-probe.ts';
@@ -221,10 +221,7 @@ describe('the real read boundary strictly validates the query shape the planner 
 					/'jobs' has no readable field 'internal_code'/
 				);
 				yield* refusesQuery({ notes: { like: '%pump%' } }, /'jobs' has no readable field 'notes'/);
-				yield* refusesQuery(
-					{ audit: { is: { note: { eq: 'x' } } } },
-					/'jobs' joins no 'audit'/
-				);
+				yield* refusesQuery({ audit: { is: { note: { eq: 'x' } } } }, /'jobs' joins no 'audit'/);
 				yield* refusesQuery(
 					{ assignee: { is: { rate: { gt: 10 } } } },
 					/'jobs\.assignee' has no readable field 'rate'/
@@ -259,10 +256,7 @@ describe('the real read boundary strictly validates the query shape the planner 
 			Effect.gen(function* () {
 				const noMembers = caller({ jobs: grant('jobs') });
 				yield* acceptsQuery({ assignee: { is: { name: { eq: 'Bob' } } } }, undefined, noMembers);
-				yield* refusesQuery(
-					{ audit: { is: { note: { eq: 'x' } } } },
-					/'jobs' joins no 'audit'/
-				);
+				yield* refusesQuery({ audit: { is: { note: { eq: 'x' } } } }, /'jobs' joins no 'audit'/);
 				yield* acceptsQuery(
 					{ assignee: { eq: '00000000-0000-4000-8000-000000000001' } },
 					undefined,
@@ -271,27 +265,25 @@ describe('the real read boundary strictly validates the query shape the planner 
 			})
 	);
 
-	it.effect(
-		'binds requestor/time variables and refuses invalid dates and expressions',
-		() =>
-			Effect.gen(function* () {
-				yield* acceptsQuery({
-					scheduled_on: { gte: { var: 'today - days(7)' }, lt: { var: 'today + days(1)' } }
-				});
-				yield* acceptsQuery({ window: { contains: { var: 'today' } } });
-				yield* refusesQuery({ scheduled_on: { eq: { var: 'now' } } }, /ISO date/);
-				yield* refusesQuery({ scheduled_on: { eq: { var: 'today - hours(1)' } } }, /whole days/);
-				yield* refusesQuery({ scheduled_on: { eq: { var: 'tomorrow' } } }, /Unknown variable/);
-				yield* refusesQuery({ scheduled_on: { eq: { var: 'actor.email' } } }, /not a date/);
-				yield* acceptsQuery({ title: { eq: { var: 'actor.id' } } });
-				yield* refusesQuery(
-					{ scheduled_on: { gte: { var: 'today - days(7)' } } },
-					/materialize time before reading/,
-					undefined,
-					caller(),
-					true
-				);
-			})
+	it.effect('binds requestor/time variables and refuses invalid dates and expressions', () =>
+		Effect.gen(function* () {
+			yield* acceptsQuery({
+				scheduled_on: { gte: { var: 'today - days(7)' }, lt: { var: 'today + days(1)' } }
+			});
+			yield* acceptsQuery({ window: { contains: { var: 'today' } } });
+			yield* refusesQuery({ scheduled_on: { eq: { var: 'now' } } }, /ISO date/);
+			yield* refusesQuery({ scheduled_on: { eq: { var: 'today - hours(1)' } } }, /whole days/);
+			yield* refusesQuery({ scheduled_on: { eq: { var: 'tomorrow' } } }, /Unknown variable/);
+			yield* refusesQuery({ scheduled_on: { eq: { var: 'actor.email' } } }, /not a date/);
+			yield* acceptsQuery({ title: { eq: { var: 'actor.id' } } });
+			yield* refusesQuery(
+				{ scheduled_on: { gte: { var: 'today - days(7)' } } },
+				/materialize time before reading/,
+				undefined,
+				caller(),
+				true
+			);
+		})
 	);
 
 	it.effect(
@@ -302,32 +294,26 @@ describe('the real read boundary strictly validates the query shape the planner 
 				yield* acceptsQuery({}, { assignee: 'asc' });
 				yield* acceptsQuery({}, { assignee: { name: 'asc' } });
 				yield* acceptsQuery({}, [{ assignee: { name: 'desc' } }, { title: 'asc' }]);
-				yield* refusesQuery(
-					{},
-					/'members\.rate' is not a field this caller reads/,
-					{ assignee: { rate: 'asc' } }
-				);
-				yield* refusesQuery(
-					{},
-					/order_by 'audit\.note': 'jobs' joins no 'audit'/,
-					{ audit: { note: 'asc' } }
-				);
+				yield* refusesQuery({}, /'members\.rate' is not a field this caller reads/, {
+					assignee: { rate: 'asc' }
+				});
+				yield* refusesQuery({}, /order_by 'audit\.note': 'jobs' joins no 'audit'/, {
+					audit: { note: 'asc' }
+				});
 				yield* refusesQuery({}, /not sortable/, { assignee: { bogus: 'asc' } });
 				yield* refusesQuery({}, /one \{ field/, { 'assignee.name': 'asc' });
 				const bare = caller({ jobs: grant('jobs', 'bare'), members: grant('members') });
-				yield* refusesQuery({}, /'jobs' has no readable field 'assignee'/, { assignee: 'asc' }, bare);
 				yield* refusesQuery(
 					{},
-					/'jobs' joins no 'assignee'/,
-					{ assignee: { name: 'asc' } },
+					/'jobs' has no readable field 'assignee'/,
+					{ assignee: 'asc' },
 					bare
 				);
+				yield* refusesQuery({}, /'jobs' joins no 'assignee'/, { assignee: { name: 'asc' } }, bare);
 				yield* refusesQuery({}, /'jobs' has no readable field 'notes'/, { notes: 'asc' });
-				yield* refusesQuery(
-					{},
-					/'jobs' has no readable field 'internal_code'/,
-					{ internal_code: 'asc' }
-				);
+				yield* refusesQuery({}, /'jobs' has no readable field 'internal_code'/, {
+					internal_code: 'asc'
+				});
 				yield* refusesQuery({}, /at most 4 keys/, [
 					'title',
 					'hours',
@@ -387,7 +373,7 @@ const nativeDescriber = (
 		Effect.succeed(batch.map(() => ({ rows: [], next: null, total: 0 })))
 ) => {
 	const ports = Layer.mergeAll(
-		NodeCrypto.layer,
+		BunCrypto.layer,
 		Layer.succeed(Manifest, m),
 		Layer.succeed(Reads, { run: read }),
 		Layer.succeed(TenantDb, db),
@@ -410,132 +396,153 @@ const bindings = {
 };
 
 describe('filter.describe uses ai.infer over the caller exposure with strict validation and refuse tool', () => {
-	it.effect('public options and exposed schema exclude hidden fields, omitted query fields and unexposed relations', () =>
-		Effect.gen(function* () {
-			const port = system2([submitAnswer({ where: { status: { eq: 'open' } } })]);
-			const filters = nativeDescriber(port);
-			const opt = yield* filters.options({ model: 'jobs', authority: caller(), bindings });
-			expect(opt.ok).toBe(true);
-			if (opt.ok) {
-				const labels = opt.fields.map((f) => f.label);
-				expect(labels).not.toContain('Internal code');
-				expect(labels).not.toContain('Notes');
-				expect(labels.some((l) => l.includes('Audit'))).toBe(false);
-				expect(labels).not.toContain('Assignee › Rate');
-			}
-			const r = yield* filters.describe({ model: 'jobs', text: 'open jobs', authority: caller(), bindings });
-			expect(r).toMatchObject({ ok: true, where: { status: { eq: 'open' } } });
-			const sys = present(port.requests[0]?.system);
-			const schemaSection = sys.slice(sys.indexOf('## Exposed schema'));
-			expect(schemaSection).not.toContain('"internal_code"');
-			expect(schemaSection).not.toContain('"notes"');
-			expect(schemaSection).not.toContain('"audit"');
-			// assignee layer omits rate (manager layer has fields: 'all')
-			expect(schemaSection).not.toContain('"assignee.rate"');
-			// caller without access to the model fails before calling AI
-			expect(
-				yield* nativeDescriber(system2([])).describe({
+	it.effect(
+		'public options and exposed schema exclude hidden fields, omitted query fields and unexposed relations',
+		() =>
+			Effect.gen(function* () {
+				const port = system2([submitAnswer({ where: { status: { eq: 'open' } } })]);
+				const filters = nativeDescriber(port);
+				const opt = yield* filters.options({ model: 'jobs', authority: caller(), bindings });
+				expect(opt.ok).toBe(true);
+				if (opt.ok) {
+					const labels = opt.fields.map((f) => f.label);
+					expect(labels).not.toContain('Internal code');
+					expect(labels).not.toContain('Notes');
+					expect(labels.some((l) => l.includes('Audit'))).toBe(false);
+					expect(labels).not.toContain('Assignee › Rate');
+				}
+				const r = yield* filters.describe({
 					model: 'jobs',
-					text: 'open',
-					authority: caller({}),
+					text: 'open jobs',
+					authority: caller(),
 					bindings
-				})
-			).toMatchObject({ ok: false, code: 'not_found' });
-		})
+				});
+				expect(r).toMatchObject({ ok: true, where: { status: { eq: 'open' } } });
+				const sys = present(port.requests[0]?.system);
+				const schemaSection = sys.slice(sys.indexOf('## Exposed schema'));
+				expect(schemaSection).not.toContain('"internal_code"');
+				expect(schemaSection).not.toContain('"notes"');
+				expect(schemaSection).not.toContain('"audit"');
+				// assignee layer omits rate (manager layer has fields: 'all')
+				expect(schemaSection).not.toContain('"assignee.rate"');
+				// caller without access to the model fails before calling AI
+				expect(
+					yield* nativeDescriber(system2([])).describe({
+						model: 'jobs',
+						text: 'open',
+						authority: caller({}),
+						bindings
+					})
+				).toMatchObject({ ok: false, code: 'not_found' });
+			})
 	);
 
-	it.effect('supports complex nested boolean compositions, multiple predicates per field, and multiple quantifiers on one relation', () =>
-		Effect.gen(function* () {
-			const complexWhere: Json = {
-				and: [
-					{
-						or: [
-							{ and: [{ status: { eq: 'open' } }, { hours: { gt: 8 } }] },
-							{ and: [{ status: { eq: 'done' } }, { hours: { lt: 2 } }] }
-						]
-					},
-					{ lines: { some: { and: [{ item: { like: '%pump%' } }, { qty: { gte: 2 } }] } } },
-					{ lines: { none: { amount: { gt: 1000 } } } }
-				]
-			};
-			const port = system2([
-				submitAnswer({
+	it.effect(
+		'supports complex nested boolean compositions, multiple predicates per field, and multiple quantifiers on one relation',
+		() =>
+			Effect.gen(function* () {
+				const complexWhere: Json = {
+					and: [
+						{
+							or: [
+								{ and: [{ status: { eq: 'open' } }, { hours: { gt: 8 } }] },
+								{ and: [{ status: { eq: 'done' } }, { hours: { lt: 2 } }] }
+							]
+						},
+						{ lines: { some: { and: [{ item: { like: '%pump%' } }, { qty: { gte: 2 } }] } } },
+						{ lines: { none: { amount: { gt: 1000 } } } }
+					]
+				};
+				const port = system2([
+					submitAnswer({
+						where: complexWhere,
+						order_by: [{ status: 'asc' }, { scheduled_on: 'desc' }]
+					})
+				]);
+				const r = yield* nativeDescriber(port).describe({
+					model: 'jobs',
+					text: '(open with >8h OR done with <2h), has a pump line with qty >= 2, and no line over 1000, sort by status then newest',
+					authority: caller(),
+					bindings
+				});
+				expect(r).toMatchObject({
+					ok: true,
 					where: complexWhere,
 					order_by: [{ status: 'asc' }, { scheduled_on: 'desc' }]
-				})
-			]);
-			const r = yield* nativeDescriber(port).describe({
-				model: 'jobs',
-				text: '(open with >8h OR done with <2h), has a pump line with qty >= 2, and no line over 1000, sort by status then newest',
-				authority: caller(),
-				bindings
-			});
-			expect(r).toMatchObject({
-				ok: true,
-				where: complexWhere,
-				order_by: [{ status: 'asc' }, { scheduled_on: 'desc' }]
-			});
-			expect(port.requests[0]?.reasoning_effort).toBe('low');
-			// real read boundary also accepts the exact generated query
-			if (r.ok) yield* acceptsQuery(present(r.where), r.order_by);
-		})
+				});
+				expect(port.requests[0]?.reasoning_effort).toBe('low');
+				// real read boundary also accepts the exact generated query
+				if (r.ok) yield* acceptsQuery(present(r.where), r.order_by);
+			})
 	);
 
-	it.effect('supports relative time variables, period operators, two-hop relations, and multi-key sorting', () =>
-		Effect.gen(function* () {
-			const where: Json = {
-				and: [
-					{ scheduled_on: { gte: { var: 'today' }, lt: { var: 'today + days(1)' } } },
-					{ window: { contains: { var: 'today' } } },
-					{ assignee: { is: { manager: { is: { name: { like: '%alice%' } } } } } }
-				]
-			};
-			const order_by: Json = [{ assignee: { name: 'asc' } }, { hours: 'desc' }];
-			const port = system2([submitAnswer({ where, order_by })]);
-			const r = yield* nativeDescriber(port).describe({
-				model: 'jobs',
-				text: 'today, window active today, manager alice, sort by assignee then highest hours',
-				authority: caller(),
-				bindings
-			});
-			expect(r).toMatchObject({ ok: true, where, order_by });
-			if (r.ok) yield* acceptsQuery(present(r.where), r.order_by);
-		})
+	it.effect(
+		'supports relative time variables, period operators, two-hop relations, and multi-key sorting',
+		() =>
+			Effect.gen(function* () {
+				const where: Json = {
+					and: [
+						{ scheduled_on: { gte: { var: 'today' }, lt: { var: 'today + days(1)' } } },
+						{ window: { contains: { var: 'today' } } },
+						{ assignee: { is: { manager: { is: { name: { like: '%alice%' } } } } } }
+					]
+				};
+				const order_by: Json = [{ assignee: { name: 'asc' } }, { hours: 'desc' }];
+				const port = system2([submitAnswer({ where, order_by })]);
+				const r = yield* nativeDescriber(port).describe({
+					model: 'jobs',
+					text: 'today, window active today, manager alice, sort by assignee then highest hours',
+					authority: caller(),
+					bindings
+				});
+				expect(r).toMatchObject({ ok: true, where, order_by });
+				if (r.ok) yield* acceptsQuery(present(r.where), r.order_by);
+			})
 	);
 
-	it.effect('refuses unexposed fields and UI-incompatible syntax on submit, feeds exact error back so model repairs', () =>
-		Effect.gen(function* () {
-			const port = system2([
-				// Turn 1: tries unexposed field `notes`
-				submitAnswer({ where: { notes: { like: '%pump%' } } }),
-				// Turn 2: tries UI-incompatible `like` without leading/trailing `%`
-				submitAnswer({ where: { title: { like: 'pump' } } }),
-				// Turn 3: tries `not` nested inside `is` (UI `fromWhere` forbids it)
-				submitAnswer({ where: { assignee: { is: { not: { name: { eq: 'Bob' } } } } } }),
-				// Turn 4: repairs cleanly
-				submitAnswer({ where: { not: { assignee: { is: { name: { eq: 'Bob' } } } } } })
-			]);
-			const r = yield* nativeDescriber(port).describe({
-				model: 'jobs',
-				text: 'jobs not assigned to Bob',
-				authority: caller(),
-				bindings
-			});
-			expect(r).toMatchObject({
-				ok: true,
-				where: { not: { assignee: { is: { name: { eq: 'Bob' } } } } }
-			});
-			expect(port.requests).toHaveLength(4);
-			expect(port.requests[1]?.messages.at(-1)).toMatchObject({
-				content: { result: { error: expect.stringContaining("'jobs.notes' is not a field this caller reads") } }
-			});
-			expect(port.requests[2]?.messages.at(-1)).toMatchObject({
-				content: { result: { error: expect.stringContaining("start and end with '%'") } }
-			});
-			expect(port.requests[3]?.messages.at(-1)).toMatchObject({
-				content: { result: { error: expect.stringContaining("cannot be nested directly inside a one-relation 'is'") } }
-			});
-		})
+	it.effect(
+		'refuses unexposed fields and UI-incompatible syntax on submit, feeds exact error back so model repairs',
+		() =>
+			Effect.gen(function* () {
+				const port = system2([
+					// Turn 1: tries unexposed field `notes`
+					submitAnswer({ where: { notes: { like: '%pump%' } } }),
+					// Turn 2: tries UI-incompatible `like` without leading/trailing `%`
+					submitAnswer({ where: { title: { like: 'pump' } } }),
+					// Turn 3: tries `not` nested inside `is` (UI `fromWhere` forbids it)
+					submitAnswer({ where: { assignee: { is: { not: { name: { eq: 'Bob' } } } } } }),
+					// Turn 4: repairs cleanly
+					submitAnswer({ where: { not: { assignee: { is: { name: { eq: 'Bob' } } } } } })
+				]);
+				const r = yield* nativeDescriber(port).describe({
+					model: 'jobs',
+					text: 'jobs not assigned to Bob',
+					authority: caller(),
+					bindings
+				});
+				expect(r).toMatchObject({
+					ok: true,
+					where: { not: { assignee: { is: { name: { eq: 'Bob' } } } } }
+				});
+				expect(port.requests).toHaveLength(4);
+				expect(port.requests[1]?.messages.at(-1)).toMatchObject({
+					content: {
+						result: {
+							error: expect.stringContaining("'jobs.notes' is not a field this caller reads")
+						}
+					}
+				});
+				expect(port.requests[2]?.messages.at(-1)).toMatchObject({
+					content: { result: { error: expect.stringContaining("start and end with '%'") } }
+				});
+				expect(port.requests[3]?.messages.at(-1)).toMatchObject({
+					content: {
+						result: {
+							error: expect.stringContaining("cannot be nested directly inside a one-relation 'is'")
+						}
+					}
+				});
+			})
 	);
 
 	it.effect('refuse tool passes the model error message directly back to the caller', () =>
@@ -564,50 +571,87 @@ describe('filter.describe uses ai.infer over the caller exposure with strict val
 		})
 	);
 
-	it.effect('lookup tool resolves named records on demand under caller authority and blocks unreadable models', () =>
-		Effect.gen(function* () {
-			let reads = 0;
-			const bobId = '00000000-0000-4000-8000-000000000007';
-			const streamed: unknown[] = [];
-			const port = system2([
-				// Turn 1: tries an unreadable model (`audits`) and a readable model (`members`)
-				turn(
-					{ name: 'lookup', input: { model: 'audits', query: 'x' }, id: 'l1' },
-					{ name: 'lookup', input: { model: 'members', query: 'bob tan' }, id: 'l2' }
-				),
-				// Turn 2: builds filter from looked-up ID
-				submitAnswer({ where: { assignee: { is: { id: { eq: bobId } } } } })
-			]);
-			const r = yield* nativeDescriber(port, manifest, (batch) => {
-				reads += batch.length;
-				return Effect.succeed(batch.map(() => ({ rows: [{ id: bobId, name: 'Bob Tan' }], next: null, total: 1 })));
-			}).describe({
-				model: 'jobs',
-				text: 'jobs for bob tan',
-				authority: caller(),
-				bindings,
-				onStep: (step) => streamed.push(step)
-			});
-			expect(r).toMatchObject({
-				ok: true,
-				where: { assignee: { is: { id: { eq: bobId } } } }
-			});
-			expect(streamed.length).toBeGreaterThanOrEqual(4);
-			expect(r.ok && r.steps?.some((s) => s.label.includes('Found 1 Members match'))).toBe(true);
-			expect(reads).toBe(1);
-			// audits lookup was refused without hitting DB
-			expect(port.requests[1]?.messages.slice(-2)).toMatchObject([
-				{ content: { id: 'l1', result: { error: expect.stringContaining('not readable') } } },
-				{ content: { id: 'l2', result: { model: 'members', rows: [{ id: bobId, name: 'Bob Tan' }] } } }
-			]);
-		})
+	it.effect(
+		'lookup tool resolves named records on demand under caller authority and blocks unreadable models',
+		() =>
+			Effect.gen(function* () {
+				let reads = 0;
+				const bobId = '00000000-0000-4000-8000-000000000007';
+				const streamed: unknown[] = [];
+				const port = system2([
+					// Turn 1: tries an unreadable model (`audits`) and a readable model (`members`)
+					turn(
+						{ name: 'lookup', input: { model: 'audits', query: 'x' }, id: 'l1' },
+						{ name: 'lookup', input: { model: 'members', query: 'bob tan' }, id: 'l2' }
+					),
+					// Turn 2: builds filter from looked-up ID
+					submitAnswer({ where: { assignee: { is: { id: { eq: bobId } } } } })
+				]);
+				const r = yield* nativeDescriber(port, manifest, (batch) => {
+					reads += batch.length;
+					return Effect.succeed(
+						batch.map(() => ({ rows: [{ id: bobId, name: 'Bob Tan' }], next: null, total: 1 }))
+					);
+				}).describe({
+					model: 'jobs',
+					text: 'jobs for bob tan',
+					authority: caller(),
+					bindings,
+					onStep: (step) => streamed.push(step)
+				});
+				expect(r).toMatchObject({
+					ok: true,
+					where: { assignee: { is: { id: { eq: bobId } } } }
+				});
+				expect(streamed.length).toBeGreaterThanOrEqual(4);
+				expect(r.ok && r.steps?.some((s) => s.label.includes('Found 1 Members match'))).toBe(true);
+				expect(reads).toBe(1);
+				// audits lookup was refused without hitting DB
+				expect(port.requests[1]?.messages.slice(-2)).toMatchObject([
+					{ content: { id: 'l1', result: { error: expect.stringContaining('not readable') } } },
+					{
+						content: {
+							id: 'l2',
+							result: { model: 'members', rows: [{ id: bobId, name: 'Bob Tan' }] }
+						}
+					}
+				]);
+			})
 	);
 
-	it.effect('describes a $local roster from its supplied fields without DB reads or lookup tool', () =>
-		Effect.gen(function* () {
-			let reads = 0;
-			const port = system2([
-				submitAnswer({
+	it.effect(
+		'describes a $local roster from its supplied fields without DB reads or lookup tool',
+		() =>
+			Effect.gen(function* () {
+				let reads = 0;
+				const port = system2([
+					submitAnswer({
+						where: {
+							and: [
+								{ title: { like: '%pump%room%' } },
+								{ hours: { gt: 3 } },
+								{ active: { eq: true } }
+							]
+						},
+						order_by: { hours: 'desc' }
+					})
+				]);
+				const r = yield* nativeDescriber(port, manifest, (batch) => {
+					reads += batch.length;
+					return Effect.succeed(batch.map(() => ({ rows: [], next: null, total: 0 })));
+				}).describe({
+					model: '$local',
+					text: 'active title contains "pump room" and hours over 3, highest hours first',
+					localFields: [
+						{ name: 'title', label: 'Title', kind: 'text' },
+						{ name: 'hours', label: 'Hours', kind: 'number' },
+						{ name: 'active', label: 'Active', kind: 'bool' }
+					],
+					authority: caller({}),
+					bindings
+				});
+				expect(r).toMatchObject({
+					ok: true,
 					where: {
 						and: [
 							{ title: { like: '%pump%room%' } },
@@ -616,36 +660,10 @@ describe('filter.describe uses ai.infer over the caller exposure with strict val
 						]
 					},
 					order_by: { hours: 'desc' }
-				})
-			]);
-			const r = yield* nativeDescriber(port, manifest, (batch) => {
-				reads += batch.length;
-				return Effect.succeed(batch.map(() => ({ rows: [], next: null, total: 0 })));
-			}).describe({
-				model: '$local',
-				text: 'active title contains "pump room" and hours over 3, highest hours first',
-				localFields: [
-					{ name: 'title', label: 'Title', kind: 'text' },
-					{ name: 'hours', label: 'Hours', kind: 'number' },
-					{ name: 'active', label: 'Active', kind: 'bool' }
-				],
-				authority: caller({}),
-				bindings
-			});
-			expect(r).toMatchObject({
-				ok: true,
-				where: {
-					and: [
-						{ title: { like: '%pump%room%' } },
-						{ hours: { gt: 3 } },
-						{ active: { eq: true } }
-					]
-				},
-				order_by: { hours: 'desc' }
-			});
-			expect(reads).toBe(0);
-			expect(port.requests[0]?.tools?.map((t) => t.name)).not.toContain('lookup');
-		})
+				});
+				expect(reads).toBe(0);
+				expect(port.requests[0]?.tools?.map((t) => t.name)).not.toContain('lookup');
+			})
 	);
 
 	it.effect('fails closed on unavailable AI, provider errors, and whole-deadline timeout', () =>
@@ -677,7 +695,9 @@ describe('filter.describe uses ai.infer over the caller exposure with strict val
 			const slow = system2([
 				(_req, signal) =>
 					new Promise<AiResponse>((_, reject) => {
-						signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+						signal.addEventListener('abort', () =>
+							reject(new DOMException('Aborted', 'AbortError'))
+						);
 					})
 			]);
 			expect(
@@ -694,72 +714,77 @@ describe('filter.describe uses ai.infer over the caller exposure with strict val
 		})
 	);
 
-	it.effect('supports inline JSON object and discriminated union filters in describe and options, rejecting bare not inside a union arm', () =>
-		Effect.gen(function* () {
-			const unionManifest: EngineManifest = {
-				...manifest,
-				models: {
-					...manifest.models,
-					terms: {
-						description: 'Contract terms',
-						record_label: 'record.label',
-						fields: {
-							label: { kind: 'text' },
-							rate: {
-								kind: 'json',
-								optional: true,
-								shape: {
-									kind: 'union',
-									by: 'unit',
-									arms: {
-										MONTHLY: { amount: { kind: 'number' } },
-										HOURLY: { amount: { kind: 'number' } }
+	it.effect(
+		'supports inline JSON object and discriminated union filters in describe and options, rejecting bare not inside a union arm',
+		() =>
+			Effect.gen(function* () {
+				const unionManifest: EngineManifest = {
+					...manifest,
+					models: {
+						...manifest.models,
+						terms: {
+							description: 'Contract terms',
+							record_label: 'record.label',
+							fields: {
+								label: { kind: 'text' },
+								rate: {
+									kind: 'json',
+									optional: true,
+									shape: {
+										kind: 'union',
+										by: 'unit',
+										arms: {
+											MONTHLY: { amount: { kind: 'number' } },
+											HOURLY: { amount: { kind: 'number' } }
+										}
 									}
 								}
 							}
 						}
+					},
+					exposures: {
+						...manifest.exposures,
+						terms: { queries: { default: { terms: { fields: 'all' } } } }
 					}
-				},
-				exposures: {
-					...manifest.exposures,
-					terms: { queries: { default: { terms: { fields: 'all' } } } }
+				};
+				const termsAuthority = caller({
+					terms: {
+						read: { default: { terms: [arm] } },
+						create: [],
+						update: [],
+						delete: [],
+						erase: [],
+						moves: {}
+					}
+				});
+				const port = system2([
+					// Turn 1: tries bare `not` inside union arm (rejected for UI compatibility)
+					submitAnswer({ where: { rate: { MONTHLY: { not: { amount: { eq: 3000 } } } } } }),
+					// Turn 2: repairs to valid arm range + ne
+					submitAnswer({ where: { rate: { MONTHLY: { amount: { gt: 5000 } } } } })
+				]);
+				const filters = nativeDescriber(port, unionManifest);
+				const opt = yield* filters.options({ model: 'terms', authority: termsAuthority, bindings });
+				expect(opt.ok).toBe(true);
+				if (opt.ok) {
+					const labels = opt.fields.map((f) => f.label);
+					expect(labels).toContain('Rate › Unit');
+					expect(labels).toContain('Rate (MONTHLY) › Amount');
 				}
-			};
-			const termsAuthority = caller({
-				terms: {
-					read: { default: { terms: [arm] } },
-					create: [],
-					update: [],
-					delete: [],
-					erase: [],
-					moves: {}
-				}
-			});
-			const port = system2([
-				// Turn 1: tries bare `not` inside union arm (rejected for UI compatibility)
-				submitAnswer({ where: { rate: { MONTHLY: { not: { amount: { eq: 3000 } } } } } }),
-				// Turn 2: repairs to valid arm range + ne
-				submitAnswer({ where: { rate: { MONTHLY: { amount: { gt: 5000 } } } } })
-			]);
-			const filters = nativeDescriber(port, unionManifest);
-			const opt = yield* filters.options({ model: 'terms', authority: termsAuthority, bindings });
-			expect(opt.ok).toBe(true);
-			if (opt.ok) {
-				const labels = opt.fields.map((f) => f.label);
-				expect(labels).toContain('Rate › Unit');
-				expect(labels).toContain('Rate (MONTHLY) › Amount');
-			}
-			const r = yield* filters.describe({
-				model: 'terms',
-				text: 'monthly pay over 5000',
-				authority: termsAuthority,
-				bindings
-			});
-			expect(r).toMatchObject({ ok: true, where: { rate: { MONTHLY: { amount: { gt: 5000 } } } } });
-			expect(port.requests).toHaveLength(2);
-			expect(port.requests[1]?.messages.at(-1)).toMatchObject({
-				content: { result: { error: expect.stringContaining("bare 'not' inside a union arm") } }
-			});
-		})
+				const r = yield* filters.describe({
+					model: 'terms',
+					text: 'monthly pay over 5000',
+					authority: termsAuthority,
+					bindings
+				});
+				expect(r).toMatchObject({
+					ok: true,
+					where: { rate: { MONTHLY: { amount: { gt: 5000 } } } }
+				});
+				expect(port.requests).toHaveLength(2);
+				expect(port.requests[1]?.messages.at(-1)).toMatchObject({
+					content: { result: { error: expect.stringContaining("bare 'not' inside a union arm") } }
+				});
+			})
 	);
 });

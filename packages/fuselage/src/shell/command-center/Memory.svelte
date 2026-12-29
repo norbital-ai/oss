@@ -42,7 +42,11 @@
 	const upkeep = observe_once(() => api.agent.memory_upkeep());
 	let localPicked = $state(WORKSPACE);
 	const picked = $derived(selected_owner ?? localPicked);
-	let switching = $state<{ readonly kind: 'idle' } | { readonly kind: 'saving' } | { readonly kind: 'failed'; readonly message: string }>({
+	let switching = $state<
+		| { readonly kind: 'idle' }
+		| { readonly kind: 'saving' }
+		| { readonly kind: 'failed'; readonly message: string }
+	>({
 		kind: 'idle'
 	});
 	const options = $derived(
@@ -57,7 +61,9 @@
 	const multipleOwners = $derived(options.length > 1);
 	/** The owner shown: the one picked while they still keep notes, else the workspace. */
 	const owner = $derived(options.some((option) => option.value === picked) ? picked : WORKSPACE);
-	const day = $derived(new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }));
+	const day = $derived(
+		new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
+	);
 	const turn = (on: boolean) => {
 		switching = { kind: 'saving' };
 		fork(
@@ -112,20 +118,30 @@
 
 {#snippet upkeepStrip()}
 	{#if upkeep.error}
-		<p role="alert" class="shrink-0 border-b border-border bg-tone-destructive-bg px-2.5 py-1 text-xs text-tone-destructive-text">
+		<p
+			role="alert"
+			class="shrink-0 border-b border-border bg-tone-destructive-bg px-2.5 py-1 text-xs text-tone-destructive-text"
+		>
 			{upkeep.error.message}
 		</p>
 	{:else if switching.kind === 'failed'}
-		<p role="alert" class="shrink-0 border-b border-border bg-tone-destructive-bg px-2.5 py-1 text-xs text-tone-destructive-text">
+		<p
+			role="alert"
+			class="shrink-0 border-b border-border bg-tone-destructive-bg px-2.5 py-1 text-xs text-tone-destructive-text"
+		>
 			{switching.message}
 		</p>
 	{:else if upkeep.current !== undefined}
 		{@const state = upkeep.current}
-		<div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-2.5 py-1 text-micro text-muted-foreground">
+		<div
+			class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-2.5 py-1 text-micro text-muted-foreground"
+		>
 			<span class="tabular-nums" data-memory-last>
 				{state.last === null
 					? t('Not tidied yet.')
-					: t('Last tidied {at}: {merged} merged, {superseded} superseded, {obsolete} no longer relevant.')
+					: t(
+							'Last tidied {at}: {merged} merged, {superseded} superseded, {obsolete} no longer relevant.'
+						)
 							.replace('{at}', day.format(new Date(state.last.at)))
 							.replace('{merged}', String(state.last.merged))
 							.replace('{superseded}', String(state.last.superseded))
@@ -137,7 +153,12 @@
 
 <div class="flex h-full min-h-0 flex-1 flex-col" data-memory-center>
 	{#if owners.error}
-		<EmptyState tone="danger" icon="inbox" title={t('The memory could not be read.')} hint={owners.error.message} />
+		<EmptyState
+			tone="danger"
+			icon="inbox"
+			title={t('The memory could not be read.')}
+			hint={owners.error.message}
+		/>
 	{:else}
 		{#key owner}
 			<Notes
@@ -150,7 +171,9 @@
 					: 'Norbius reads these only in this member’s chats. What you change here is in the audit trail under your name.'}
 				controls={multipleOwners ? ownerPicker : undefined}
 				trailing={upkeep.current !== undefined ? upkeepControl : undefined}
-				strip={upkeep.current !== undefined || upkeep.error !== undefined || switching.kind === 'failed'
+				strip={upkeep.current !== undefined ||
+				upkeep.error !== undefined ||
+				switching.kind === 'failed'
 					? upkeepStrip
 					: undefined}
 				on_change={() => fork(owners.refetch())}

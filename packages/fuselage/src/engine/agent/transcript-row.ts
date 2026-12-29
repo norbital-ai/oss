@@ -197,7 +197,9 @@ const marksOf = (
 			return given({ receipts, asked, question, answered, usage });
 		}
 		case 'report':
-			return { report: given({ conversation: meta.conversation, asked: meta.asked, held: meta.held }) };
+			return {
+				report: given({ conversation: meta.conversation, asked: meta.asked, held: meta.held })
+			};
 		case 'confirm': {
 			const { name, input } = meta.inner ?? meta.call;
 			return { call: given({ name, input, scope: meta.scope, pre_trace: traceOf(step) }) };

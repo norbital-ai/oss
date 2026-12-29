@@ -39,7 +39,12 @@
 </script>
 
 <div class="flex items-center justify-between gap-1">
-	<button type="button" class={ARROW} aria-label={t('previous')} onclick={() => calendar.prev_month()}>
+	<button
+		type="button"
+		class={ARROW}
+		aria-label={t('previous')}
+		onclick={() => calendar.prev_month()}
+	>
 		<Icon icon="lucide:chevron-left" class="size-4" />
 	</button>
 	<div class="flex gap-1">

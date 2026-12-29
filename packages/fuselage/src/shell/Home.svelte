@@ -40,7 +40,10 @@
 		}}
 		class="group flex w-full flex-col overflow-hidden rounded-xl border border-border/80 bg-card outline-none transition-[background-color,transform] duration-150 hover:bg-accent/50 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-ring"
 	>
-		<Frame ratio="banner" class="relative w-full bg-linear-to-br from-muted via-background to-brand/10">
+		<Frame
+			ratio="banner"
+			class="relative w-full bg-linear-to-br from-muted via-background to-brand/10"
+		>
 			{#if app.thumbnail}
 				<Image
 					src={app.thumbnail}
@@ -79,7 +82,9 @@
 			<header class="flex flex-wrap items-center justify-between gap-2">
 				<div class="min-w-0">
 					<!-- Mobile top bar already shows workspace.name; avoid repeating it directly underneath. -->
-					<h1 class="hidden text-base font-semibold text-foreground md:block">{model.workspace.name}</h1>
+					<h1 class="hidden text-base font-semibold text-foreground md:block">
+						{model.workspace.name}
+					</h1>
 					{#if apps.length > 0}<p class="text-meta">{t('Pick an application')}</p>{/if}
 				</div>
 				{#if on_tour !== null}
@@ -101,10 +106,14 @@
 						<span class="text-meta">{t('No applications available')}</span>
 						{#if start === 'ask'}
 							<Button class="mt-2" onclick={() => on_ask(t('Build my first app: '))} data-home-ask>
-								<Icon name="concept:agents" class="size-3.5" />{t('Ask Norbius to build your first app')}
+								<Icon name="concept:agents" class="size-3.5" />{t(
+									'Ask Norbius to build your first app'
+								)}
 							</Button>
 						{:else if start === 'studio'}
-							<Button class="mt-2" onclick={() => on_navigate('/workspace/foundry')}>{t('Open Foundry')}</Button>
+							<Button class="mt-2" onclick={() => on_navigate('/workspace/foundry')}
+								>{t('Open Foundry')}</Button
+							>
 						{:else}
 							<p class="max-w-72 pt-1 text-center text-sm">
 								{start === 'access'

@@ -104,9 +104,17 @@ async function show({
 		get: (model, id, layers, options) => {
 			if (script.get !== undefined) return script.get(model, id, layers, options);
 			const row = input.find((row) => row.id === id);
-			return row === undefined ? null : Object.fromEntries(
-				Object.entries(row).filter(([field]) => field === 'id' || field === 'revision' || options?.fields === undefined || options.fields.includes(field))
-			);
+			return row === undefined
+				? null
+				: Object.fromEntries(
+						Object.entries(row).filter(
+							([field]) =>
+								field === 'id' ||
+								field === 'revision' ||
+								options?.fields === undefined ||
+								options.fields.includes(field)
+						)
+					);
 		},
 		read: (model, options) => {
 			assert.equal(model, 'jobs');
@@ -211,7 +219,12 @@ it.live(
 							name: 'Mark reviewed',
 							requires_selection: true,
 							run: (ids) =>
-								fuselage.act({ 'jobs.update': ids.map((id) => ({ target: { id, revision: 1 }, set: { reviewed: true } })) })
+								fuselage.act({
+									'jobs.update': ids.map((id) => ({
+										target: { id, revision: 1 },
+										set: { reviewed: true }
+									}))
+								})
 						}
 					]
 				})
@@ -229,7 +242,10 @@ it.live(
 			assert.deepEqual(acts, [
 				{
 					callable: 'jobs.update',
-					input: ['a', 'c', 'b'].map((id) => ({ target: { id, revision: 1 }, set: { reviewed: true } }))
+					input: ['a', 'c', 'b'].map((id) => ({
+						target: { id, revision: 1 },
+						set: { reviewed: true }
+					}))
 				}
 			]);
 			assert.equal(target.querySelector('[data-selected-count]'), null);
@@ -290,11 +306,7 @@ it.live(
 				{ callable: 'jobs.delete', input: [{ target: { id: 'c', revision: 1 } }] },
 				{ callable: 'jobs.delete', input: [{ target: { id: 'c', revision: 1 } }] }
 			]);
-			assert.deepEqual(confirmations, [
-				'Delete 1 record?',
-				'Delete 1 record?',
-				'Delete 1 record?'
-			]);
+			assert.deepEqual(confirmations, ['Delete 1 record?', 'Delete 1 record?', 'Delete 1 record?']);
 			assert.equal(target.querySelector('[data-selected-count]'), null);
 			assert.equal(select(target, 'c').getAttribute('aria-checked'), 'false');
 		})
@@ -467,7 +479,9 @@ it.live('a phone can select from the card menu, then tap checkboxes without drag
 		assert.equal(card(target, 'a').querySelector('[data-select-row]'), null);
 		element<HTMLButtonElement>(target, '[data-card-move]').click();
 		await settle();
-		const select = Array.from(document.querySelectorAll('button')).find((button) => button.textContent.trim() === 'Select');
+		const select = Array.from(document.querySelectorAll('button')).find(
+			(button) => button.textContent.trim() === 'Select'
+		);
 		assert.ok(select);
 		select.click();
 		await settle();

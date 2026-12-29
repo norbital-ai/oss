@@ -80,11 +80,19 @@ const protocolFailure = (operation: string, detail: string) => {
 		sqlstate: 'XX000',
 		message: `The database ${operation} returned ${detail}.${operation === 'transaction' ? ' Its commit or rollback outcome is unverified.' : ''}`
 	};
-	return operation === 'transaction' ? DbError.make({ ...fields, outcome_unknown: true }) : DbError.make(fields);
+	return operation === 'transaction'
+		? DbError.make({ ...fields, outcome_unknown: true })
+		: DbError.make(fields);
 };
-const complete = (rows: readonly Rows[], expected: number, operation: string): Effect.Effect<readonly Rows[], DbError> => {
+const complete = (
+	rows: readonly Rows[],
+	expected: number,
+	operation: string
+): Effect.Effect<readonly Rows[], DbError> => {
 	if (rows.length !== expected)
-		return Effect.fail(protocolFailure(operation, `${rows.length} statement results; expected ${expected}`));
+		return Effect.fail(
+			protocolFailure(operation, `${rows.length} statement results; expected ${expected}`)
+		);
 	for (let index = 0; index < expected; index++)
 		if (rows[index] === undefined)
 			return Effect.fail(protocolFailure(operation, `no result for statement ${index + 1}`));
@@ -132,7 +140,9 @@ export class TenantDb extends Context.Service<TenantDb, TenantDbShape>()('fusela
 				if (yield* SqlOwed) return;
 				writes++;
 				const written = new Set(
-					texts.flatMap((text) => Array.from(text.matchAll(WRITTEN), ([, name]) => name?.toLowerCase()))
+					texts.flatMap((text) =>
+						Array.from(text.matchAll(WRITTEN), ([, name]) => name?.toLowerCase())
+					)
 				);
 				if (written.has('user') || written.has('session')) identity++;
 				if (written.has('integration')) integrations++;
@@ -140,9 +150,10 @@ export class TenantDb extends Context.Service<TenantDb, TenantDbShape>()('fusela
 				if (written.has('config')) configs++;
 			});
 		const raw: RawDb = {
-			read: (statements) => Effect.andThen(settled, adapter.read(statements)).pipe(
-				Effect.flatMap((rows) => complete(rows, statements.length, 'read'))
-			),
+			read: (statements) =>
+				Effect.andThen(settled, adapter.read(statements)).pipe(
+					Effect.flatMap((rows) => complete(rows, statements.length, 'read'))
+				),
 			write: (statement, lock) =>
 				Effect.andThen(settled, adapter.write(statement, lock)).pipe(
 					Effect.ensuring(wrote([statement.text]))
@@ -156,18 +167,17 @@ export class TenantDb extends Context.Service<TenantDb, TenantDbShape>()('fusela
 		const read = Effect.fn('Fuselage.tenantRead')(function* (statements: readonly Sql[]) {
 			const capture = yield* SqlReadCapture;
 			if (capture === undefined) return yield* raw.read(statements);
-			return yield* capture
-				.read(statements, raw.read)
-				.pipe(
-					Effect.provideService(SqlReadCapture, undefined),
-					Effect.flatMap((rows) => complete(rows, statements.length, 'captured read'))
-				);
+			return yield* capture.read(statements, raw.read).pipe(
+				Effect.provideService(SqlReadCapture, undefined),
+				Effect.flatMap((rows) => complete(rows, statements.length, 'captured read'))
+			);
 		});
-		const read_one = (statement: Sql) => Effect.flatMap(read([statement]), ([row]) =>
-			row === undefined
-				? Effect.fail(protocolFailure('read', 'no result for its statement'))
-				: Effect.succeed(row)
-		);
+		const read_one = (statement: Sql) =>
+			Effect.flatMap(read([statement]), ([row]) =>
+				row === undefined
+					? Effect.fail(protocolFailure('read', 'no result for its statement'))
+					: Effect.succeed(row)
+			);
 		const write: RawDb['write'] = Effect.fn('Fuselage.tenantWrite')(function* (statement, lock) {
 			const audit = yield* AuditMutation;
 			if (audit === undefined) return yield* raw.write(statement, lock);
@@ -178,7 +188,9 @@ export class TenantDb extends Context.Service<TenantDb, TenantDbShape>()('fusela
 				.pipe(Effect.provideService(AuditMutation, undefined));
 			const answer = rows[1];
 			if (answer === undefined)
-				return yield* Effect.fail(protocolFailure('transaction', 'no result for the audited write'));
+				return yield* Effect.fail(
+					protocolFailure('transaction', 'no result for the audited write')
+				);
 			return answer;
 		});
 		const transaction: RawDb['transaction'] = Effect.fn('Fuselage.tenantBatch')(function* (batch) {

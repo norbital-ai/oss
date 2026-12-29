@@ -32,7 +32,16 @@ it.effect('a model view reads the query the catalog gives the caller', () =>
 		});
 		const view = view_client(
 			fuselage,
-			{ models: { customers: { fields: { id: { kind: 'text' }, name: { kind: 'text' } }, always: [], heavy: [] } }, queries: { customers: { directory: { customers: { model: 'customers', fields: 'all' } } } } },
+			{
+				models: {
+					customers: {
+						fields: { id: { kind: 'text' }, name: { kind: 'text' } },
+						always: [],
+						heavy: []
+					}
+				},
+				queries: { customers: { directory: { customers: { model: 'customers', fields: 'all' } } } }
+			},
 			{ customers: { label: ['name'], fields: { name: { kind: 'text' } }, query: 'directory' } }
 		);
 		const answer = yield* view.model_query('customers', { customers: { limit: 1 } }, 'list');

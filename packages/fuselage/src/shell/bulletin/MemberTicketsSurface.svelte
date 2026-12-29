@@ -68,11 +68,7 @@ comments, @mentions, #ticket references, and subscription controls. Norbius thre
 	);
 	let localTab = $state<'open' | 'closed'>('open');
 	const tab = $derived<'open' | 'closed'>(
-		segments[0] === 'tickets'
-			? segments[1] === 'closed'
-				? 'closed'
-				: 'open'
-			: localTab
+		segments[0] === 'tickets' ? (segments[1] === 'closed' ? 'closed' : 'open') : localTab
 	);
 	const chooseTab = (next: 'open' | 'closed') => {
 		localTab = next;
@@ -288,7 +284,9 @@ comments, @mentions, #ticket references, and subscription controls. Norbius thre
 						<div class="flex items-center justify-between gap-2">
 							<p class="flex min-w-0 flex-1 items-center gap-1.5 text-meta">
 								<Icon name="lucide:at-sign" class="size-3 shrink-0" />
-								<span class="min-w-0">{t('Notifies creator, @mentioned people and subscribers.')}</span>
+								<span class="min-w-0"
+									>{t('Notifies creator, @mentioned people and subscribers.')}</span
+								>
 							</p>
 							<Button type="submit" variant="brand" class="shrink-0" disabled={off}>
 								{#if write.busy}<Spinner class="size-3.5" />{/if}
@@ -310,7 +308,9 @@ comments, @mentions, #ticket references, and subscription controls. Norbius thre
 							<Stack gap="xs">
 								{#each reports as report (report.id)}
 									<div class="rounded-md border border-border bg-muted/20 p-3 text-sm">
-										<div class="mb-1 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+										<div
+											class="mb-1 flex items-center justify-between gap-2 text-xs text-muted-foreground"
+										>
 											<span class="font-medium text-foreground">{report.by ?? t('Member')}</span>
 											<span class="tabular-nums">{age(report.created_at, t)}</span>
 										</div>
@@ -323,7 +323,9 @@ comments, @mentions, #ticket references, and subscription controls. Norbius thre
 							<LinkedTickets {links} {onNavigate} {t} />
 						{/if}
 						{#if ticket.status === 'working'}
-							<p class="rounded-md border border-info/40 bg-info/5 px-3 py-2 text-xs text-foreground">
+							<p
+								class="rounded-md border border-info/40 bg-info/5 px-3 py-2 text-xs text-foreground"
+							>
 								{t('This ticket is being worked on. You will be notified when there is an update.')}
 							</p>
 						{/if}

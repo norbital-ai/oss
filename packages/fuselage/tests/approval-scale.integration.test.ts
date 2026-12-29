@@ -271,28 +271,34 @@ it.effect(
 	600_000
 );
 
-it.effect('each row reads the open request holding it, a held deletion included, and none once it is released', () =>
-	Effect.gen(function* () {
-		const first = held(yield* upload('lookup-a', roster(1, 'lookup-a', 'new', siteA)));
-		const second = held(yield* upload('lookup-b', roster(1, 'lookup-b', 'new', siteA)));
-		const read = () => {
-			const columns = readOptions(
-				{ as: 'workspace' }, { now: NOW, today: TODAY, tz: 'UTC' },
-				{ approvals: new Set(['shifts']) }
-			).root?.('shifts', 's');
-			return value(`SELECT jsonb_agg(r."$approval" ORDER BY r.person) n FROM
+it.effect(
+	'each row reads the open request holding it, a held deletion included, and none once it is released',
+	() =>
+		Effect.gen(function* () {
+			const first = held(yield* upload('lookup-a', roster(1, 'lookup-a', 'new', siteA)));
+			const second = held(yield* upload('lookup-b', roster(1, 'lookup-b', 'new', siteA)));
+			const read = () => {
+				const columns = readOptions(
+					{ as: 'workspace' },
+					{ now: NOW, today: TODAY, tz: 'UTC' },
+					{ approvals: new Set(['shifts']) }
+				).root?.('shifts', 's');
+				return value(`SELECT jsonb_agg(r."$approval" ORDER BY r.person) n FROM
 				(SELECT s.person, ${columns?.map(([name, text]) => `(${text})::jsonb AS "${name}"`).join(', ')} FROM shifts s WHERE s.person LIKE 'lookup-%') r`);
-		};
-		const compare = (expected: unknown[]) => Effect.gen(function* () {
-			expect(yield* read()).toMatchObject(expected);
-		});
-		yield* compare([{ request_id: first }, { request_id: second }]);
-		// Hold a deletion, then close the other request without removing its roster row.
-		yield* exec(`UPDATE fus_approvals SET records = jsonb_set(records, '{0,op}', '"delete"') WHERE id = '${first}'`);
-		yield* compare([{ request_id: first, pending_delete: true }, { request_id: second }]);
-		expect(yield* decide(second, 'approve')).toMatchObject({ status: 'Approved' });
-		yield* compare([{ request_id: first, pending_delete: true }, null]);
-	}).pipe(Effect.provide(fixture))
+			};
+			const compare = (expected: unknown[]) =>
+				Effect.gen(function* () {
+					expect(yield* read()).toMatchObject(expected);
+				});
+			yield* compare([{ request_id: first }, { request_id: second }]);
+			// Hold a deletion, then close the other request without removing its roster row.
+			yield* exec(
+				`UPDATE fus_approvals SET records = jsonb_set(records, '{0,op}', '"delete"') WHERE id = '${first}'`
+			);
+			yield* compare([{ request_id: first, pending_delete: true }, { request_id: second }]);
+			expect(yield* decide(second, 'approve')).toMatchObject({ status: 'Approved' });
+			yield* compare([{ request_id: first, pending_delete: true }, null]);
+		}).pipe(Effect.provide(fixture))
 );
 
 it.effect('a refusal in the last batch leaves the entire request pending with no postings', () =>

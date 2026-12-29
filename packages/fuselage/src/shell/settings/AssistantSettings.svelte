@@ -34,10 +34,7 @@
 	import { Cluster, Inline, Scroll, Stack } from '@norbital-ai/ui/layout';
 	import type { AiModel } from '@norbital-ai/host-api';
 	import type { Json } from '../../decl/values.ts';
-	import {
-		DEFAULT_WORKSPACE_ALERTS,
-		type WorkspaceAlerts
-	} from '../../protocol/shell-schemas.ts';
+	import { DEFAULT_WORKSPACE_ALERTS, type WorkspaceAlerts } from '../../protocol/shell-schemas.ts';
 	import type { ShellManifest } from '../nav.ts';
 	import type { ShellApi } from '../api-types.ts';
 	import type { Settings } from './data.ts';
@@ -62,7 +59,10 @@
 		locale: string;
 		settings: Pick<Settings, 'has_system1' | 'envoys' | 'instances' | 'integrations'>;
 		manifest_workspace?: ShellManifest['workspace'] | undefined;
-		on_op: (name: string, input: { [key: string]: Json | undefined }) => Effect.Effect<Json | undefined>;
+		on_op: (
+			name: string,
+			input: { [key: string]: Json | undefined }
+		) => Effect.Effect<Json | undefined>;
 		on_navigate: (href: string) => void;
 		on_inspect_policy: (name: string) => void;
 	} = $props();
@@ -161,7 +161,9 @@
 			...(model.provider === undefined ? {} : { group: model.provider }),
 			...(model.price === undefined
 				? {}
-				: { suffix: `${usd(model.price.input, 4)} / ${usd(model.price.output, 4)} ${t('per M tokens')}` })
+				: {
+						suffix: `${usd(model.price.input, 4)} / ${usd(model.price.output, 4)} ${t('per M tokens')}`
+					})
 		}));
 	const labelOf = (models: readonly AiModel[], id: string) =>
 		models.find((model) => model.id === id)?.label ?? id;
@@ -180,11 +182,7 @@
 					: parseCap(draft.monthlyCap)
 	);
 	const resolvedMember = $derived(
-		draft === null
-			? null
-			: draft.memberMode === 'unlimited'
-				? null
-				: parseCap(draft.memberCap)
+		draft === null ? null : draft.memberMode === 'unlimited' ? null : parseCap(draft.memberCap)
 	);
 	const spendPct = $derived(
 		resolvedMonthly !== null && resolvedMonthly > 0
@@ -210,7 +208,8 @@
 		settings.instances.filter(
 			(instance) =>
 				workspaceConnection(instance) &&
-				settings.integrations.find((def) => def.name === instance.integration)?.conversation === true
+				settings.integrations.find((def) => def.name === instance.integration)?.conversation ===
+					true
 		)
 	);
 	const totalChannels = $derived(workspaceChannels.length);
@@ -218,7 +217,8 @@
 		workspaceChannels.filter((channel) => channel.classifier?.enabled === true).length
 	);
 	const activeSystem1Label = $derived.by(() => {
-		if (!settings.has_system1 && deciders.models.length === 0 && deciders.default === '') return null;
+		if (!settings.has_system1 && deciders.models.length === 0 && deciders.default === '')
+			return null;
 		const id = draft?.system1 ?? (deciders.default || null);
 		if (id === null) return null;
 		return labelOf(deciders.models, id);
@@ -259,7 +259,11 @@
 			localError = t('Enter a positive per-member monthly cap, or choose Unlimited.');
 			return;
 		}
-		if (translationSpent !== null && a.translationMode === 'cap' && parseCap(a.translationCap) <= 0) {
+		if (
+			translationSpent !== null &&
+			a.translationMode === 'cap' &&
+			parseCap(a.translationCap) <= 0
+		) {
 			localError = t('Enter a positive translation cap, or choose Paused.');
 			return;
 		}
@@ -379,7 +383,10 @@
 					<div class="flex flex-wrap items-baseline justify-between gap-2">
 						<div class="flex flex-wrap items-baseline gap-2">
 							<span class="text-overline">{t('Monthly AI spend')}</span>
-							<span class="font-mono text-sm font-medium text-foreground tabular-nums" data-assistant-spent>
+							<span
+								class="font-mono text-sm font-medium text-foreground tabular-nums"
+								data-assistant-spent
+							>
 								{usd(spentNow)}
 							</span>
 							{#if resolvedMonthly !== null && resolvedMonthly > 0}
@@ -415,7 +422,10 @@
 
 					<!-- Inline AI budget alert synced with sys_config 'alerts' -->
 					{#if alertsRead.current !== undefined}
-						<div class="flex flex-wrap items-center gap-2 pt-0.5 text-xs" data-assistant-inline-alert>
+						<div
+							class="flex flex-wrap items-center gap-2 pt-0.5 text-xs"
+							data-assistant-inline-alert
+						>
 							<label class="inline-flex items-center gap-2 text-foreground">
 								<Checkbox
 									checked={alertEnabled}
@@ -456,7 +466,9 @@
 					<div class="flex flex-col gap-0.5">
 						<p class="text-overline">{t('Spending limits')}</p>
 						<p class="text-meta">
-							{t('Changes apply to the next message. Use Paused to stop AI cleanly instead of typing zero.')}
+							{t(
+								'Changes apply to the next message. Use Paused to stop AI cleanly instead of typing zero.'
+							)}
 						</p>
 					</div>
 
@@ -603,7 +615,9 @@
 							open={customPolicyEntries.length > 0}
 							data-assistant-policies
 						>
-							<summary class="flex cursor-pointer items-center justify-between gap-2 font-medium text-foreground">
+							<summary
+								class="flex cursor-pointer items-center justify-between gap-2 font-medium text-foreground"
+							>
 								<span>{t('Per-policy member limits')}</span>
 								{#if customPolicyEntries.length > 0}
 									<Badge variant="outline" class="tabular-nums">{customPolicyEntries.length}</Badge>
@@ -725,7 +739,9 @@
 							open={a.models.length > 0}
 							data-assistant-models
 						>
-							<summary class="flex cursor-pointer items-center justify-between gap-2 font-medium text-foreground">
+							<summary
+								class="flex cursor-pointer items-center justify-between gap-2 font-medium text-foreground"
+							>
 								<span>{t('Restrict models members may use')}</span>
 								{#if a.models.length > 0}
 									<Badge variant="outline" class="tabular-nums">{a.models.length}</Badge>
@@ -772,10 +788,7 @@
 				</section>
 
 				<!-- Unified Triaging Section -->
-				<section
-					class="flex flex-col gap-3 border-t border-border/60 pt-4"
-					data-assistant-triaging
-				>
+				<section class="flex flex-col gap-3 border-t border-border/60 pt-4" data-assistant-triaging>
 					<div class="flex flex-wrap items-center justify-between gap-2">
 						<div class="flex flex-col gap-0.5">
 							<p class="text-overline">{t('Triaging')}</p>
@@ -1021,7 +1034,9 @@
 					</div>
 
 					<!-- Quiet status link to Workspace Memory -->
-					<div class="flex items-center justify-between gap-2 border-t border-border/50 pt-2.5 text-xs">
+					<div
+						class="flex items-center justify-between gap-2 border-t border-border/50 pt-2.5 text-xs"
+					>
 						<span class="text-muted-foreground">{t('Workspace memory & auto-tidying')}</span>
 						<button
 							type="button"

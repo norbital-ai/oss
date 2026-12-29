@@ -3,7 +3,16 @@
 	import Button from '../primitives/button/button.svelte';
 	import { use_controls, ui_text } from '../primitives/utils.js';
 
-	let { values, on_change, empty, id, readonly, disabled, range = false, item }: {
+	let {
+		values,
+		on_change,
+		empty,
+		id,
+		readonly,
+		disabled,
+		range = false,
+		item
+	}: {
 		values: readonly T[];
 		on_change(next: readonly T[]): void;
 		empty: T;
@@ -19,12 +28,16 @@
 	const off = $derived(disabled ?? controls.disabled);
 </script>
 
-<div class="grid gap-2" data-time-values={range ? undefined : ''} data-time-ranges={range ? '' : undefined}>
+<div
+	class="grid gap-2"
+	data-time-values={range ? undefined : ''}
+	data-time-ranges={range ? '' : undefined}
+>
 	{#each values as value, i (i)}
 		<div class="flex min-w-0 items-center gap-2">
 			{@render item(
 				value,
-				(next) => on_change(values.map((value, index) => index === i ? next : value)),
+				(next) => on_change(values.map((value, index) => (index === i ? next : value))),
 				id ? `${id}-${i}` : undefined
 			)}
 			{#if !locked}<Button

@@ -100,7 +100,8 @@ export function offerOf(
 		system: [system ?? '', `${instructions(mode, structured)}${schema}`.trim()]
 			.filter((part) => part !== '')
 			.join('\n\n'),
-		working: mode._tag === 'SingleInfer' ? [] : [...tools, ...(scripted ? [runJsTool] : []), ...finishing],
+		working:
+			mode._tag === 'SingleInfer' ? [] : [...tools, ...(scripted ? [runJsTool] : []), ...finishing],
 		finishing
 	};
 }

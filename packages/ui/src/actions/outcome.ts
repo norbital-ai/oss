@@ -10,7 +10,10 @@ import type {
 } from '../client/contract.js';
 import { msg } from '../text/messages.js';
 import { toast } from '../toast/toast.svelte.js';
-export function outcomeText<O extends OutcomeFeedback>(fuselage: Pick<ViewFuselage, 't'>, o: O): string {
+export function outcomeText<O extends OutcomeFeedback>(
+	fuselage: Pick<ViewFuselage, 't'>,
+	o: O
+): string {
 	switch (o.kind) {
 		case 'committed':
 			return msg(fuselage, 'outcome.saved');
@@ -27,16 +30,22 @@ export function outcomeText<O extends OutcomeFeedback>(fuselage: Pick<ViewFusela
 	}
 }
 /** Typed action failures as the form and toast presentation's settlement union. */
-export const actOutcome = (action: Effect.Effect<ActSuccess, ActFailure>): Effect.Effect<Outcome, ProtocolFailure> =>
+export const actOutcome = (
+	action: Effect.Effect<ActSuccess, ActFailure>
+): Effect.Effect<Outcome, ProtocolFailure> =>
 	action.pipe(
 		Effect.catchTags({
-			ActRefused: (error) => Effect.succeed({
-				kind: 'refused' as const, code: error.code, message: error.message,
-				...(error.field === undefined ? {} : { field: error.field }),
-				...(error.row === undefined ? {} : { row: error.row })
-			}),
+			ActRefused: (error) =>
+				Effect.succeed({
+					kind: 'refused' as const,
+					code: error.code,
+					message: error.message,
+					...(error.field === undefined ? {} : { field: error.field }),
+					...(error.row === undefined ? {} : { row: error.row })
+				}),
 			ActConflict: (error) => Effect.succeed({ kind: 'conflict' as const, records: error.records }),
-			ActUnknown: (error) => Effect.succeed({ kind: 'unknown' as const, invocation: error.invocation })
+			ActUnknown: (error) =>
+				Effect.succeed({ kind: 'unknown' as const, invocation: error.invocation })
 		})
 	);
 
@@ -54,5 +63,11 @@ export function notify<O extends OutcomeFeedback>(
 }
 
 /** Native forms present call results as a completed action and job receipts as their queue admission. */
-export const automation_outcome = (handle: AutomationHandle): Effect.Effect<Outcome, ProtocolFailure> =>
-	actOutcome(handle.mode === 'job' ? handle : handle.pipe(Effect.map((output) => ({ kind: 'committed' as const, output, records: [] }))));
+export const automation_outcome = (
+	handle: AutomationHandle
+): Effect.Effect<Outcome, ProtocolFailure> =>
+	actOutcome(
+		handle.mode === 'job'
+			? handle
+			: handle.pipe(Effect.map((output) => ({ kind: 'committed' as const, output, records: [] })))
+	);

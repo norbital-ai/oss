@@ -70,16 +70,18 @@ const fixture = Effect.gen(function* () {
 	};
 	const act = (model: 'folders' | 'documents', verb: 'create' | 'delete', input: Json) => {
 		const key = randomUUID();
-		return writes.acts(one_act({
-			model,
-			verb,
-			input,
-			authority: admin,
-			key,
-			issuedAt: bindings.now,
-			invocationId: key,
-			bindings
-		}));
+		return writes.acts(
+			one_act({
+				model,
+				verb,
+				input,
+				authority: admin,
+				key,
+				issuedAt: bindings.now,
+				invocationId: key,
+				bindings
+			})
+		);
 	};
 	const create = Effect.fnUntraced(function* (model: 'folders' | 'documents', input: Json) {
 		const { outcome } = yield* act(model, 'create', [input]);

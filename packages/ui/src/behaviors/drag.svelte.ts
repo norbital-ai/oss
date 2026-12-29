@@ -178,7 +178,13 @@ export type AutoScrollOptions = {
 /** Return value of `create_auto_scroll`. */
 export type AutoScroll = ReturnType<typeof create_auto_scroll>;
 
-function edgeVelocity(pos: number, start: number, end: number, edge: number, speed: number): number {
+function edgeVelocity(
+	pos: number,
+	start: number,
+	end: number,
+	edge: number,
+	speed: number
+): number {
 	const band = Math.min(edge, (end - start) / 3);
 	if (band <= 0) return 0;
 	if (pos < start + band) return -speed * Math.min(1, (start + band - pos) / band);
@@ -189,7 +195,10 @@ function edgeVelocity(pos: number, start: number, end: number, edge: number, spe
 function isScrollable(el: Element, axis: 'x' | 'y'): boolean {
 	const style = getComputedStyle(el);
 	const prop = axis === 'x' ? style.overflowX : style.overflowY;
-	return /auto|scroll|overlay/.test(prop) && (axis === 'x' ? el.scrollWidth > el.clientWidth : el.scrollHeight > el.clientHeight);
+	return (
+		/auto|scroll|overlay/.test(prop) &&
+		(axis === 'x' ? el.scrollWidth > el.clientWidth : el.scrollHeight > el.clientHeight)
+	);
 }
 
 /**
@@ -205,10 +214,12 @@ export function create_auto_scroll(options: AutoScrollOptions = {}) {
 	let active = false;
 
 	function findTarget(x: number, y: number): Element | null {
-		if (typeof document === 'undefined' || typeof document.elementsFromPoint !== 'function') return null;
+		if (typeof document === 'undefined' || typeof document.elementsFromPoint !== 'function')
+			return null;
 		const ignored = options.ignore?.();
 		for (const el of document.elementsFromPoint(x, y)) {
-			if (ignored !== null && ignored !== undefined && (el === ignored || ignored.contains(el))) continue;
+			if (ignored !== null && ignored !== undefined && (el === ignored || ignored.contains(el)))
+				continue;
 			if (isScrollable(el, 'x') || isScrollable(el, 'y')) return el;
 		}
 		return null;
@@ -223,8 +234,12 @@ export function create_auto_scroll(options: AutoScrollOptions = {}) {
 		if (scroller !== null) {
 			const rect = scroller.getBoundingClientRect();
 			const startX = rect.left + Math.max(0, options.inset_start_x?.() ?? 0);
-			const vx = isScrollable(scroller, 'x') ? edgeVelocity(px, startX, rect.right, edge, speed) : 0;
-			const vy = isScrollable(scroller, 'y') ? edgeVelocity(py, rect.top, rect.bottom, edge, speed) : 0;
+			const vx = isScrollable(scroller, 'x')
+				? edgeVelocity(px, startX, rect.right, edge, speed)
+				: 0;
+			const vy = isScrollable(scroller, 'y')
+				? edgeVelocity(py, rect.top, rect.bottom, edge, speed)
+				: 0;
 			if (vx !== 0 || vy !== 0) {
 				const prevL = scroller.scrollLeft;
 				const prevT = scroller.scrollTop;
@@ -284,7 +299,15 @@ export type TransferOptions = {
 	/** Current lists per container. */
 	readonly lists: () => TransferLists;
 	/** Called once on drop or keyboard commit with the next container map. */
-	readonly on_commit: (next: TransferLists, move: { readonly key: string; readonly from: string; readonly to: string; readonly index: number }) => void;
+	readonly on_commit: (
+		next: TransferLists,
+		move: {
+			readonly key: string;
+			readonly from: string;
+			readonly to: string;
+			readonly index: number;
+		}
+	) => void;
 	/** Optional predicate rejecting moves into a container. */
 	readonly can_drop?: (key: string, toContainer: string) => boolean;
 	/** Human-readable item label for screen-reader announcements. */
@@ -296,7 +319,12 @@ export type TransferOptions = {
 /** Return value of `create_transfer`. */
 export type Transfer = ReturnType<typeof create_transfer>;
 
-function transferItem(lists: TransferLists, key: string, to: string, index: number): Record<string, string[]> {
+function transferItem(
+	lists: TransferLists,
+	key: string,
+	to: string,
+	index: number
+): Record<string, string[]> {
 	const next: Record<string, string[]> = {};
 	for (const [col, items] of Object.entries(lists)) {
 		next[col] = items.filter((id) => id !== key);
@@ -322,7 +350,10 @@ export function create_transfer(options: TransferOptions) {
 	const labelOf = (key: string) => options.item_label?.(key) ?? key;
 	const containerName = (id: string) => options.container_label?.(id) ?? id;
 
-	function findContainer(lists: TransferLists, key: string): { container: string; index: number } | null {
+	function findContainer(
+		lists: TransferLists,
+		key: string
+	): { container: string; index: number } | null {
 		for (const [col, items] of Object.entries(lists)) {
 			const idx = items.indexOf(key);
 			if (idx >= 0) return { container: col, index: idx };
@@ -362,7 +393,11 @@ export function create_transfer(options: TransferOptions) {
 		if (nextIdx !== located.index) move(key, located.container, nextIdx, true);
 	}
 
-	function hitTest(x: number, y: number, draggingKey: string): { container: string; index: number } | null {
+	function hitTest(
+		x: number,
+		y: number,
+		draggingKey: string
+	): { container: string; index: number } | null {
 		for (const [colId, colEl] of containerEls.entries()) {
 			const rect = colEl.getBoundingClientRect();
 			if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) continue;
@@ -437,7 +472,9 @@ export function create_transfer(options: TransferOptions) {
 						to: landed.container,
 						index: landed.index
 					});
-					announce(`Dropped ${labelOf(key)} in ${containerName(landed.container)}, position ${landed.index + 1}`);
+					announce(
+						`Dropped ${labelOf(key)} in ${containerName(landed.container)}, position ${landed.index + 1}`
+					);
 				}
 			});
 			return (el) => {
@@ -546,7 +583,8 @@ export function create_tree_reorder(options: TreeReorderOptions) {
 			const rect = el.getBoundingClientRect();
 			if (y < rect.top || y > rect.bottom) continue;
 			const ratio = (y - rect.top) / Math.max(1, rect.height);
-			const position: TreePlace['position'] = ratio < 0.25 ? 'before' : ratio > 0.75 ? 'after' : 'inside';
+			const position: TreePlace['position'] =
+				ratio < 0.25 ? 'before' : ratio > 0.75 ? 'after' : 'inside';
 			const candidate: TreePlace = { target: row.id, position };
 			if (options.can_drop?.(draggingId, candidate) === false) return null;
 			return candidate;

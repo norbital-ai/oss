@@ -24,7 +24,8 @@ The built-in `money` custom field's renderer: the amount box with its currency a
 </script>
 
 {#if view.mode === 'edit'}
-	<MoneyInput {ctx}
+	<MoneyInput
+		{ctx}
 		value={view.value}
 		on_change={view.on_change}
 		{currency}

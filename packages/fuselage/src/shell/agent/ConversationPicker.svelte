@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import { create_toggle_group, matches_shortcut } from '@norbital-ai/ui/behaviors';
-	import { Combobox, Icon, RowMenu } from '@norbital-ai/ui';
+	import { Combobox, Icon, RowMenu, Spinner } from '@norbital-ai/ui';
 	import type { AgentConversation } from '../../protocol/wire.ts';
 	import { BRIEF_TIMESTAMP, date_time } from '../i18n.ts';
 	import { shortcutLabel } from '../keyboard.ts';
@@ -68,6 +68,35 @@
 	}
 	const group_of = (one: AgentConversation) =>
 		one.kind === 'group' ? `${t('Group')}: ${one.title ?? one.thread ?? ''}` : t('Direct messages');
+	const status_of = (
+		one: AgentConversation
+	): 'running' | 'question' | 'approval' | 'error' | 'done' | 'stopped' | 'idle' => {
+		if (one.status === 'running') return 'running';
+		if (one.indicator === 'approval') return 'approval';
+		if (one.indicator === 'question') return 'question';
+		if (one.indicator === 'error') return 'error';
+		if (one.status === 'stopped') return 'stopped';
+		if (one.indicator === 'done') return 'done';
+		return 'idle';
+	};
+	const status_label = (kind: ReturnType<typeof status_of>): string => {
+		switch (kind) {
+			case 'running':
+				return t('Running');
+			case 'question':
+				return t('Question');
+			case 'approval':
+				return t('Approval');
+			case 'error':
+				return t('Error');
+			case 'done':
+				return t('Done');
+			case 'stopped':
+				return t('Stopped');
+			case 'idle':
+				return t('Idle');
+		}
+	};
 	/** The shown view's matches; in an envoy's its direct messages first, then each group chat under its name. */
 	const options = $derived(
 		matches
@@ -78,16 +107,11 @@
 					group_of(a).localeCompare(group_of(b))
 			)
 			.map((one) => {
-				const status =
-					one.status === 'running'
-						? t('Running')
-						: one.status === 'stopped'
-							? t('Stopped')
-							: t('Idle');
+				const state = status_of(one);
 				return {
 					value: one.id,
 					label: name_of(one, chat.props),
-					description: `${date_time(one.at, undefined, BRIEF_TIMESTAMP)} · ${status}`,
+					description: `${date_time(one.at, undefined, BRIEF_TIMESTAMP)} · ${status_label(state)}`,
 					...(read_only ? { icon: 'lucide:lock' } : {}),
 					...(one.integration === null ? {} : { group: group_of(one) })
 				};
@@ -154,6 +178,57 @@
 		</div>
 	</div>
 {/snippet}
+{#snippet trail({ value: id }: { value: string })}
+	{@const one = listed.find((row) => row.id === id)}
+	{#if one !== undefined}
+		{@const state = status_of(one)}
+		{#if state === 'running'}
+			<span
+				class="grid size-4 place-items-center text-brand-text"
+				title={t('Running')}
+				data-session-state="running"
+			>
+				<Spinner class="size-3.5" />
+			</span>
+		{:else if state === 'question'}
+			<span
+				class="grid size-4 place-items-center text-warning"
+				title={t('Waiting for your answer')}
+				data-session-state="question"
+			>
+				<Icon name="lucide:message-circle-question" class="size-3.5" />
+			</span>
+		{:else if state === 'approval'}
+			<span
+				class="grid size-4 place-items-center text-warning"
+				title={t('Waiting for your approval')}
+				data-session-state="approval"
+			>
+				<Icon name="lucide:shield-alert" class="size-3.5" />
+			</span>
+		{:else if state === 'error'}
+			<span
+				class="grid size-4 place-items-center text-destructive"
+				title={t('Error')}
+				data-session-state="error"
+			>
+				<Icon name="lucide:circle-alert" class="size-3.5" />
+			</span>
+		{:else if state === 'done'}
+			<span class="grid size-4 place-items-center" title={t('Done')} data-session-state="done">
+				<span class="size-2 rounded-full bg-emerald-500"></span>
+			</span>
+		{:else if state === 'stopped'}
+			<span
+				class="grid size-4 place-items-center"
+				title={t('Stopped')}
+				data-session-state="stopped"
+			>
+				<span class="size-2 rounded-full bg-muted-foreground/50"></span>
+			</span>
+		{/if}
+	{/if}
+{/snippet}
 {#snippet actions({ value: id }: { value: string })}
 	{@const one = listed.find((row) => row.id === id)}
 	{#if one?.integration === null}
@@ -189,6 +264,7 @@
 	}}
 	{footer}
 	{empty}
+	{trail}
 	{actions}
 	onkeydown={next_view}
 	on_change={(id) => (id === null ? chat.fresh() : chat.select(id))}

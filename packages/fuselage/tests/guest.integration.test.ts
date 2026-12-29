@@ -35,7 +35,9 @@ const eventLog = Effect.gen(function* () {
 	const written: LogEvent[] = [];
 	const context = yield* Layer.build(
 		TelemetryLive.pipe(
-			Layer.provide(Logs.fromAbi({ write: (event) => void written.push(event), query: async () => [] }))
+			Layer.provide(
+				Logs.fromAbi({ write: (event) => void written.push(event), query: async () => [] })
+			)
 		)
 	);
 	return { written, open: Context.get(context, Telemetry).open };
@@ -60,8 +62,7 @@ describe('next guest telemetry', () => {
 					Effect.gen(function* () {
 						seen.push(log.written.length);
 						if (call++ === 0)
-							for (let i = 0; i < 250; i++)
-								yield* events.emit('info', 'model.call', { step: i });
+							for (let i = 0; i < 250; i++) yield* events.emit('info', 'model.call', { step: i });
 						return calls.map(() => ({ ok: true as const, value: 'answer' }));
 					})
 			};
@@ -102,7 +103,8 @@ describe('next guest telemetry', () => {
 					.invoke(
 						{ ...invocation, id: 'run-1:1' },
 						{
-							cross: (calls) => Effect.succeed(calls.map(() => ({ ok: true as const, value: null })))
+							cross: (calls) =>
+								Effect.succeed(calls.map(() => ({ ok: true as const, value: null })))
 						}
 					)
 					.pipe(madeBy({ by: 'automation', automation: 'a', run: 'run-1', person: 'u1' }))

@@ -11,7 +11,14 @@ import { Chain } from '../write/sql.ts';
 import { PRUNE } from './prune.ts';
 import { DISABLED_ERROR, isDisabledSql } from './disabled.ts';
 import { DRAIN_KEY_PREFIX, next_due } from './queue.ts';
-import { canInspectRun, RowSchema, RunViewRow, RUN_VIEW_COLUMNS, run_view, runPiece } from './rows.ts';
+import {
+	canInspectRun,
+	RowSchema,
+	RunViewRow,
+	RUN_VIEW_COLUMNS,
+	run_view,
+	runPiece
+} from './rows.ts';
 import { iso } from './time.ts';
 import { RUN_LEASE_MS } from './executor.ts';
 import { FailedRun, type makeRunsEnded } from './ended.ts';
@@ -62,7 +69,11 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 	stopping: Set<string>,
 	failed: Effect.Success<typeof makeRunsEnded>
 ) {
-	const m = yield* Manifest, db = yield* TenantDb, live = yield* Live, deadlines = yield* Deadlines, ends = yield* RunEnds;
+	const m = yield* Manifest,
+		db = yield* TenantDb,
+		live = yield* Live,
+		deadlines = yield* Deadlines,
+		ends = yield* RunEnds;
 	/**
 	 * Running rows `where` names lost their attempt: each goes back to the queue, or fails once it has lost 3 leases. A
 	 * close that interrupted a run is no lost lease (only a crash writes no `interrupted`): restarts cannot use up its
@@ -81,7 +92,10 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 	};
 	const ended = Effect.fn('Runs.ended')(function* (runs: readonly FailedRun[]) {
 		if (runs.length === 0) return;
-		yield* PubSub.publish(ends, runs.map((run) => run.id));
+		yield* PubSub.publish(
+			ends,
+			runs.map((run) => run.id)
+		);
 		yield* failed.lost(runs);
 	});
 	const boot = Effect.fn('Runs.boot')(function* (scope: string = '') {
@@ -97,18 +111,22 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 				OR ${translationDue(m, check)}) AS dirty,
 				least((SELECT min(due_at) FROM sys_run WHERE state = 'queued'), (SELECT min(due_at) FROM fus_timer))::text AS next,
 				(SELECT value FROM sys_config WHERE key = '${SCOPE_KEY}') AS scope`;
-			const checked = yield* db.one(BootCheck, { text: `SELECT ${checkSelect}`, params: check.params });
-			const held = Option.isSome(checked) ? checked.value.scope : null,
-				copied = scope !== '' && held !== null && held !== scope;
-			if (scope !== '' && held !== scope) {
-				// a copy of another environment: what ran or waited to answer there belongs to it, and stops here; so do its
-				// conversations, so a run or note that reaches one starts no turn here (only a person's own post there does)
-				if (copied) {
-					const c = new Chain(),
-						at = c.p(nowIso);
-					runPiece(c,
-						'inherited',
-						`UPDATE sys_run SET state = 'stopped', finished_at = ${at}::timestamptz, error = '{"code":"copied","message":"It was in flight in the environment this one was copied from, and goes on there."}'::jsonb
+		const checked = yield* db.one(BootCheck, {
+			text: `SELECT ${checkSelect}`,
+			params: check.params
+		});
+		const held = Option.isSome(checked) ? checked.value.scope : null,
+			copied = scope !== '' && held !== null && held !== scope;
+		if (scope !== '' && held !== scope) {
+			// a copy of another environment: what ran or waited to answer there belongs to it, and stops here; so do its
+			// conversations, so a run or note that reaches one starts no turn here (only a person's own post there does)
+			if (copied) {
+				const c = new Chain(),
+					at = c.p(nowIso);
+				runPiece(
+					c,
+					'inherited',
+					`UPDATE sys_run SET state = 'stopped', finished_at = ${at}::timestamptz, error = '{"code":"copied","message":"It was in flight in the environment this one was copied from, and goes on there."}'::jsonb
 						WHERE state = 'running' OR (state = 'queued' AND automation = '${TURN_RUN}')`,
 					{ returning: 'id' }
 				);
@@ -203,20 +221,21 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 					AND (NOT ${c.p(pruned)} OR q.automation <> ${c.p(PRUNE)}))
 				SELECT r.id, sum(r.bytes) OVER (ORDER BY r.visitor, r.due_at, r.id) - r.bytes AS before
 				FROM ranked r LEFT JOIN busy b ON b.automation = r.automation WHERE r.n <= ${room(c, 'r')}`
-			);
-			runPiece(c,
-				'claimed',
-				`WITH queue_head AS MATERIALIZED (SELECT q.id FROM sys_run q JOIN admitted a ON a.id = q.id
+		);
+		runPiece(
+			c,
+			'claimed',
+			`WITH queue_head AS MATERIALIZED (SELECT q.id FROM sys_run q JOIN admitted a ON a.id = q.id
 					WHERE a.before < ${CLAIM_BYTES} AND q.state = 'queued' AND q.due_at <= ${due}::timestamptz FOR UPDATE OF q SKIP LOCKED)
 				UPDATE sys_run q SET state = 'running', attempts = q.attempts + 1, started_at = ${due}::timestamptz,
 					run_key = coalesce(q.key, q.run_key),
 					key = CASE WHEN q.automation IN (SELECT jsonb_array_elements_text(${authored}::jsonb)) OR starts_with(q.key, '${DRAIN_KEY_PREFIX}') THEN NULL ELSE q.key END
 				WHERE q.id IN (SELECT id FROM queue_head) AND q.state = 'queued'`,
-				{ returning: 'q.*' }
-			);
-			c.cte(
-				'post_busy',
-				`SELECT automation, count(*)::int AS n FROM (
+			{ returning: 'q.*' }
+		);
+		c.cte(
+			'post_busy',
+			`SELECT automation, count(*)::int AS n FROM (
 					SELECT automation FROM sys_run WHERE state = 'running' AND id NOT IN (SELECT id FROM lost)
 					UNION ALL
 					SELECT automation FROM claimed
@@ -244,16 +263,20 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 						(SELECT min(started_at) FROM claimed)
 					) + interval '${RUN_LEASE_MS} milliseconds'
 				)::text AS next`
-			);
-			yield* ended(result.failed);
-			if (result.stopped.length > 0) yield* PubSub.publish(ends, result.stopped);
-			const answer: { readonly runs: readonly (typeof RowSchema.Type)[]; readonly next: string | null | undefined; readonly more: boolean } = {
-				runs: result.runs,
-				next: result.next,
-				more: result.more
-			};
-			return answer;
-		});
+		);
+		yield* ended(result.failed);
+		if (result.stopped.length > 0) yield* PubSub.publish(ends, result.stopped);
+		const answer: {
+			readonly runs: readonly (typeof RowSchema.Type)[];
+			readonly next: string | null | undefined;
+			readonly more: boolean;
+		} = {
+			runs: result.runs,
+			next: result.next,
+			more: result.more
+		};
+		return answer;
+	});
 	/**
 	 * When a claim next has work: the earliest queued run or armed timer with room, or the earliest lease to run
 	 * out. A run whose automation has no room is no reason to wake; its turn comes when the run ahead of it settles or
@@ -281,31 +304,38 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 				)
 			);
 	const stop = Effect.fn('Runs.stop')(function* (authority: Authority, id: string) {
-			const found = yield* db.one(RunViewRow, {
-				text: `SELECT ${RUN_VIEW_COLUMNS} FROM sys_run WHERE id = $1`,
-				params: [id]
-			});
-			if (Option.isNone(found) || !canInspectRun(authority, found.value))
-				return Option.none();
-			const c = new Chain();
-			c.params.push(id, iso(yield* Clock.currentTimeMillis));
-			runPiece(c, 'stopped', `UPDATE sys_run SET state = 'stopped',
+		const found = yield* db.one(RunViewRow, {
+			text: `SELECT ${RUN_VIEW_COLUMNS} FROM sys_run WHERE id = $1`,
+			params: [id]
+		});
+		if (Option.isNone(found) || !canInspectRun(authority, found.value)) return Option.none();
+		const c = new Chain();
+		c.params.push(id, iso(yield* Clock.currentTimeMillis));
+		runPiece(
+			c,
+			'stopped',
+			`UPDATE sys_run SET state = 'stopped',
 				key = CASE WHEN automation = ${c.p(SYNC_BACKFILL)} THEN key ELSE NULL END,
 				finished_at = $2::timestamptz, error = jsonb_build_object('code', 'stopped', 'message', 'The run was stopped.')
 				WHERE id = $1 AND state IN ('queued', 'running')`,
-				{ returning: RUN_VIEW_COLUMNS });
-			const result = yield* nativeCommit(db.write, live.publish, c,
-				StopResult,
-				"(SELECT coalesce(jsonb_agg(to_jsonb(s) - '__fuselage_capture'), '[]'::jsonb) FROM stopped s) AS rows");
-			if (result.rows.length > 0) {
-				const halt = halts.get(id);
-				if (halt !== undefined) {
-					stopping.add(id);
-					yield* Deferred.succeed(halt, undefined);
-				}
-				yield* PubSub.publish(ends, [id]);
+			{ returning: RUN_VIEW_COLUMNS }
+		);
+		const result = yield* nativeCommit(
+			db.write,
+			live.publish,
+			c,
+			StopResult,
+			"(SELECT coalesce(jsonb_agg(to_jsonb(s) - '__fuselage_capture'), '[]'::jsonb) FROM stopped s) AS rows"
+		);
+		if (result.rows.length > 0) {
+			const halt = halts.get(id);
+			if (halt !== undefined) {
+				stopping.add(id);
+				yield* Deferred.succeed(halt, undefined);
 			}
-			return Option.fromNullishOr(run_view(authority, result.rows[0] ?? found.value));
-		});
+			yield* PubSub.publish(ends, [id]);
+		}
+		return Option.fromNullishOr(run_view(authority, result.rows[0] ?? found.value));
+	});
 	return { boot, claim, next, view, stop };
 });

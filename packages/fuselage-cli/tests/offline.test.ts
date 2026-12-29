@@ -1,5 +1,5 @@
 import { expect, it } from '@effect/vitest';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { Effect, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
 
@@ -73,5 +73,5 @@ it.live(
 				expect(refused.status).toBe(1);
 				expect(refused.out).toBe('1');
 			}
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 );

@@ -45,7 +45,10 @@
 		locale: string;
 		workspace: Pick<ShellBoot['workspace'], 'tz'>;
 		retention: Retention;
-		on_save: (input: { notifications_days: number; runs_days: number }) => Effect.Effect<Json | undefined>;
+		on_save: (input: {
+			notifications_days: number;
+			runs_days: number;
+		}) => Effect.Effect<Json | undefined>;
 	} = $props();
 
 	const previewRead = observe_once(() => api.retention_preview());
@@ -74,7 +77,8 @@
 
 	// Derived directly from (runsDays, notificationsDays) — zero extra state booleans.
 	const activeProfile = $derived(
-		PROFILES.find((p) => p.runs === runsDays && p.notifications === notificationsDays)?.id ?? 'custom'
+		PROFILES.find((p) => p.runs === runsDays && p.notifications === notificationsDays)?.id ??
+			'custom'
 	);
 	const isDirty = $derived(
 		runsDays !== retention.runs_days || notificationsDays !== retention.notifications_days
@@ -123,9 +127,7 @@
 		shorteningRuns ? runsRemoved + outboxRemoved + channelNoticesRemoved : 0
 	);
 	const shorteningAffectedNotifs = $derived(shorteningNotifs ? notifsRemoved : 0);
-	const shorteningWithImpact = $derived(
-		shorteningAffectedRuns > 0 || shorteningAffectedNotifs > 0
-	);
+	const shorteningWithImpact = $derived(shorteningAffectedRuns > 0 || shorteningAffectedNotifs > 0);
 
 	let saving = $state(false);
 
@@ -282,7 +284,11 @@
 				<div class="flex flex-col gap-2" data-retention-runs-presets>
 					<div class="flex flex-wrap items-center justify-between gap-2">
 						<span class="font-medium text-foreground">{t('Finished automation runs')}</span>
-						<div class="flex flex-wrap gap-1.5" role="group" aria-label={t('Finished automation runs')}>
+						<div
+							class="flex flex-wrap gap-1.5"
+							role="group"
+							aria-label={t('Finished automation runs')}
+						>
 							{#each runOptions as days (days)}
 								{@const active = runsDays === days}
 								<button
@@ -340,7 +346,9 @@
 				<!-- Compact Cutoff Timeline -->
 				<div class="flex flex-col gap-2.5 pt-1" data-retention-timeline>
 					<div class="flex flex-col gap-1" data-timeline-runs>
-						<div class="flex items-center justify-between gap-2 text-micro text-muted-foreground tabular-nums">
+						<div
+							class="flex items-center justify-between gap-2 text-micro text-muted-foreground tabular-nums"
+						>
 							<span>{t('Finished runs')} · {runsCutoffLabel} → {todayLabel}</span>
 							<span class="font-medium text-foreground">{daysLabel(runsDays)}</span>
 						</div>
@@ -353,7 +361,9 @@
 						</div>
 					</div>
 					<div class="flex flex-col gap-1" data-timeline-notifications>
-						<div class="flex items-center justify-between gap-2 text-micro text-muted-foreground tabular-nums">
+						<div
+							class="flex items-center justify-between gap-2 text-micro text-muted-foreground tabular-nums"
+						>
 							<span>{t('Read notifications')} · {notifCutoffLabel} → {todayLabel}</span>
 							<span class="font-medium text-foreground">{daysLabel(notificationsDays)}</span>
 						</div>
@@ -390,7 +400,9 @@
 						</li>
 						{#if outboxRemoved > 0 || channelNoticesRemoved > 0}
 							<li class="text-muted-foreground">
-								{t('Also removes {outbox} completed sync receipts and {channel} channel-only notices.')
+								{t(
+									'Also removes {outbox} completed sync receipts and {channel} channel-only notices.'
+								)
 									.replace('{outbox}', fmtNum(outboxRemoved))
 									.replace('{channel}', fmtNum(channelNoticesRemoved))}
 							</li>

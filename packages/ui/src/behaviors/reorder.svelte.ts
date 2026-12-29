@@ -6,19 +6,21 @@ import { flushSync } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
 import { announce } from './announce.svelte.js';
 import { bind_drag, create_auto_scroll } from './drag.svelte.js';
+import {
+	clampMoveTarget,
+	move_item,
+	resolve_horizontal_swap,
+	resolveDropEdge,
+	sameOrder,
+	validateMoveCommit,
+	type HorizontalItemBox,
+	type ReorderDropEdge
+} from './reorder.kernel.js';
+
+export { move_item, resolve_horizontal_swap, type HorizontalItemBox, type ReorderDropEdge };
 
 /** Axis for keyboard and pointer reordering (`'vertical'`, `'horizontal'`, or `'grid'`). */
 export type ReorderOrientation = 'vertical' | 'horizontal' | 'grid';
-
-/** Which edge of a hovered drop target receives the dragged item (`'start'` or `'end'`). */
-export type ReorderDropEdge = 'start' | 'end';
-
-/** Layout geometry of one horizontal reorder item in viewport pixels. */
-export type HorizontalItemBox = {
-	readonly key: string;
-	readonly left: number;
-	readonly width: number;
-};
 
 /** Live pointer geometry during a pointer-capture reorder gesture. */
 export type ReorderDragState = {
@@ -75,92 +77,6 @@ export type ReorderOptions = {
 
 /** Return value of `create_reorder`. */
 export type Reorder = ReturnType<typeof create_reorder>;
-
-/** Returns a new array with the item at `from` moved to `to`. */
-export function move_item<T>(list: readonly T[], from: number, to: number): T[] {
-	if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) {
-		return [...list];
-	}
-	const next = [...list];
-	const [moved] = next.splice(from, 1);
-	if (moved !== undefined) next.splice(to, 0, moved);
-	return next;
-}
-
-/**
- * Pure post-swap-stable horizontal swap step: swaps `draggingKey` right when its leading right edge
- * passes a neighbor's midpoint + `hysteresis`, or left when its leading left edge passes a neighbor's
- * midpoint - `hysteresis`. Guarantees a `2 * hysteresis` anti-oscillation margin for all column widths.
- */
-export function resolve_horizontal_swap(
-	items: readonly string[],
-	boxes: readonly HorizontalItemBox[],
-	draggingKey: string,
-	floatLeft: number,
-	draggedWidth: number,
-	canDrop: (from: string, to: string) => boolean,
-	hysteresis = 6
-): { readonly next: readonly string[]; readonly changed: boolean } {
-	let curIdx = items.indexOf(draggingKey);
-	if (curIdx < 0 || boxes.length !== items.length) {
-		return { next: items, changed: false };
-	}
-
-	const next = [...items];
-	const working = boxes.map((b) => ({ key: b.key, left: b.left, width: b.width }));
-	const floatRight = floatLeft + draggedWidth;
-	let changed = false;
-
-	for (let guard = 0; guard < next.length; guard++) {
-		const right = working[curIdx + 1];
-		const cur = working[curIdx];
-		if (
-			cur !== undefined &&
-			right !== undefined &&
-			canDrop(draggingKey, right.key) &&
-			floatRight > right.left + right.width / 2 + hysteresis
-		) {
-			next[curIdx] = right.key;
-			next[curIdx + 1] = draggingKey;
-			// Update working layout geometry in-place so multi-column sweeps stay exact in one pass.
-			const curLeft = cur.left;
-			working[curIdx] = { key: right.key, left: curLeft, width: right.width };
-			working[curIdx + 1] = { key: draggingKey, left: curLeft + right.width, width: cur.width };
-			curIdx++;
-			changed = true;
-			continue;
-		}
-
-		const left = working[curIdx - 1];
-		if (
-			cur !== undefined &&
-			left !== undefined &&
-			canDrop(draggingKey, left.key) &&
-			floatLeft < left.left + left.width / 2 - hysteresis
-		) {
-			next[curIdx] = left.key;
-			next[curIdx - 1] = draggingKey;
-			const leftLeft = left.left;
-			working[curIdx - 1] = { key: draggingKey, left: leftLeft, width: cur.width };
-			working[curIdx] = { key: left.key, left: leftLeft + cur.width, width: left.width };
-			curIdx--;
-			changed = true;
-			continue;
-		}
-
-		break;
-	}
-
-	return { next: changed ? next : items, changed };
-}
-
-function sameOrder(a: readonly string[], b: readonly string[]): boolean {
-	if (a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i++) {
-		if (a[i] !== b[i]) return false;
-	}
-	return true;
-}
 
 /**
  * Headless pointer + keyboard reordering behavior for queues, lanes, checklists and columns.
@@ -257,8 +173,12 @@ export function create_reorder(options: ReorderOptions) {
 	}
 
 	const scroller = create_auto_scroll({
-		...(options.scroll_inset_start === undefined ? {} : { inset_start_x: options.scroll_inset_start }),
-		...(options.auto_scroll_disabled === undefined ? {} : { disabled: options.auto_scroll_disabled }),
+		...(options.scroll_inset_start === undefined
+			? {}
+			: { inset_start_x: options.scroll_inset_start }),
+		...(options.auto_scroll_disabled === undefined
+			? {}
+			: { disabled: options.auto_scroll_disabled }),
 		on_scroll: () => {
 			if (live && horizontal) evaluateLiveSwap();
 		}
@@ -266,12 +186,10 @@ export function create_reorder(options: ReorderOptions) {
 
 	function commit(fromIndex: number, toIndex: number): void {
 		const list = options.items();
-		if (fromIndex < 0 || toIndex < 0 || fromIndex >= list.length || toIndex >= list.length) return;
-		if (fromIndex === toIndex) return;
+		const next = validateMoveCommit(list, fromIndex, toIndex, canDrop);
+		if (next === null) return;
 		const movedKey = list[fromIndex];
-		const targetKey = list[toIndex];
-		if (movedKey === undefined || targetKey === undefined || !canDrop(movedKey, targetKey)) return;
-		const next = move_item(list, fromIndex, toIndex);
+		if (movedKey === undefined) return;
 		options.on_before_swap?.(next, null);
 		options.on_reorder(fromIndex, toIndex, next);
 		flushSync();
@@ -283,8 +201,8 @@ export function create_reorder(options: ReorderOptions) {
 		if (isDisabled(key)) return;
 		const list = options.items();
 		const from = list.indexOf(key);
-		if (from < 0) return;
-		const to = Math.max(0, Math.min(list.length - 1, from + delta));
+		const to = clampMoveTarget(list.length, from, delta);
+		if (to < 0) return;
 		commit(from, to);
 	}
 
@@ -305,12 +223,8 @@ export function create_reorder(options: ReorderOptions) {
 	}
 
 	function drop_edge(key: string): ReorderDropEdge | null {
-		if (dragging === null || over !== key || !canDrop(dragging, key)) return null;
-		const list = options.items();
-		const from = list.indexOf(dragging);
-		const to = list.indexOf(key);
-		if (from < 0 || to < 0 || from === to) return null;
-		return from > to ? 'start' : 'end';
+		if (over !== key) return null;
+		return resolveDropEdge(options.items(), dragging, key, canDrop);
 	}
 
 	return {
@@ -349,17 +263,20 @@ export function create_reorder(options: ReorderOptions) {
 					const el = itemEls.get(key);
 					const rect = el?.getBoundingClientRect();
 					originOrder = [...options.items()];
-					const fallbackBox =
-						options.item_boxes?.(originOrder).find((b) => b.key === key);
+					const fallbackBox = options.item_boxes?.(originOrder).find((b) => b.key === key);
 					const width = rect && rect.width > 0 ? rect.width : (fallbackBox?.width ?? 0);
-					const originLeft = rect && rect.width > 0 ? rect.left : (fallbackBox?.left ?? event.clientX);
+					const originLeft =
+						rect && rect.width > 0 ? rect.left : (fallbackBox?.left ?? event.clientX);
 					const state: ReorderDragState = {
 						key,
 						pointer_x: event.clientX,
 						pointer_y: event.clientY,
 						start_x: event.clientX,
 						start_y: event.clientY,
-						grab_offset_x: rect && rect.width > 0 ? event.clientX - rect.left : Math.max(0, event.clientX - originLeft),
+						grab_offset_x:
+							rect && rect.width > 0
+								? event.clientX - rect.left
+								: Math.max(0, event.clientX - originLeft),
 						grab_offset_y: rect && rect.height > 0 ? event.clientY - rect.top : 0,
 						origin_left: originLeft,
 						origin_top: rect?.top ?? event.clientY,
@@ -420,9 +337,7 @@ export function create_reorder(options: ReorderOptions) {
 						if (fromIndex >= 0 && toIndex >= 0 && fromIndex !== toIndex) {
 							options.on_reorder(fromIndex, toIndex, committed);
 							flushSync();
-							announce(
-								`Moved ${labelOf(key)} to position ${toIndex + 1} of ${committed.length}`
-							);
+							announce(`Moved ${labelOf(key)} to position ${toIndex + 1} of ${committed.length}`);
 						}
 						options.on_drag_end?.(prev.state, false);
 						return;

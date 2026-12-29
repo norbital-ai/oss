@@ -44,7 +44,11 @@ export function startOfDate(
 /** The instant of 00:00 on `date` in `tz`. */
 export function midnight(date: string, tz: string): string {
 	return DateTime.formatIso(
-		DateTime.makeZonedUnsafe(`${date}T00:00:00`, { timeZone: tz, adjustForTimeZone: true, disambiguation: 'compatible' })
+		DateTime.makeZonedUnsafe(`${date}T00:00:00`, {
+			timeZone: tz,
+			adjustForTimeZone: true,
+			disambiguation: 'compatible'
+		})
 	);
 }
 /** Resolve a tagged dynamic operand once against this invocation's caller authority. */
@@ -127,17 +131,29 @@ export type EvalEnv = {
 
 function field(env: EvalEnv, model: string, row: RowData, name: string): Json {
 	const dot = name.indexOf('.');
-	const head = dot < 0 ? name : name.slice(0, dot), descriptor = env.cat.models.get(model)?.fields.get(head);
-	const value = descriptor === undefined ? row[head] : ['timestamptz', 'daterange', 'tstzrange'].includes(descriptor.pg) ? row[descriptor.column] : storedField(descriptor, row);
+	const head = dot < 0 ? name : name.slice(0, dot),
+		descriptor = env.cat.models.get(model)?.fields.get(head);
+	const value =
+		descriptor === undefined
+			? row[head]
+			: ['timestamptz', 'daterange', 'tstzrange'].includes(descriptor.pg)
+				? row[descriptor.column]
+				: storedField(descriptor, row);
 	if (dot < 0) return value ?? null;
-	return Predicate.isObject(value) && value['model'] === name.slice(dot + 1) ? value['id'] ?? null : null;
+	return Predicate.isObject(value) && value['model'] === name.slice(dot + 1)
+		? (value['id'] ?? null)
+		: null;
 }
 function info(env: EvalEnv, c: string, name: string): FieldInfo {
 	const f = env.cat.models.get(c)?.fields.get(name);
 	if (f !== undefined) return f;
-	const dot = name.indexOf('.'), head = name.slice(0, dot), arm = name.slice(dot + 1);
-	const reference = env.cat.models.get(c)?.fields.get(head), target = env.cat.models.get(arm);
-	const key = target?.key[0], scalar = key === undefined ? undefined : target?.fields.get(key);
+	const dot = name.indexOf('.'),
+		head = name.slice(0, dot),
+		arm = name.slice(dot + 1);
+	const reference = env.cat.models.get(c)?.fields.get(head),
+		target = env.cat.models.get(arm);
+	const key = target?.key[0],
+		scalar = key === undefined ? undefined : target?.fields.get(key);
 	if (dot > 0 && reference?.arms?.includes(arm) === true && scalar !== undefined)
 		return { ...scalar, name, column: `${reference.column}__${arm}` };
 	const fields = [...(env.cat.models.get(c)?.fields.keys() ?? [])];
@@ -151,16 +167,21 @@ function info(env: EvalEnv, c: string, name: string): FieldInfo {
 export function canRead(env: EvalEnv, model: string, row: RowData, query?: string): boolean {
 	if (env.authority == null) return true;
 	const predicates = readPredicates(env.authority, model, query);
-	return predicates === undefined || predicates.some((where) =>
-		evaluate(env, model, where, row)
-	);
+	return predicates === undefined || predicates.some((where) => evaluate(env, model, where, row));
 }
-const cmp = (field: Pick<FieldInfo, 'pg' | 'email'>, op: Cmp, a: Json | undefined, b: Json | undefined): boolean => {
-	const left = comparable(a), right = comparable(b);
+const cmp = (
+	field: Pick<FieldInfo, 'pg' | 'email'>,
+	op: Cmp,
+	a: Json | undefined,
+	b: Json | undefined
+): boolean => {
+	const left = comparable(a),
+		right = comparable(b);
 	if (left === null || right === null) return op === 'ne' && left !== right;
 	if ((op === 'eq' || op === 'ne') && (field.pg === 'jsonb' || field.pg.endsWith('[]')))
 		return equal_json(left, right) === (op === 'eq');
-	const fold = (value: Json): Json => field.email === true && typeof value === 'string' ? value.toLowerCase() : value;
+	const fold = (value: Json): Json =>
+		field.email === true && typeof value === 'string' ? value.toLowerCase() : value;
 	const order = storedOrder(field, fold(left), fold(right));
 	if (order === undefined) throw invalid(`cannot compare a ${field.pg} value in memory`);
 	return op === 'eq'
@@ -182,8 +203,10 @@ function range(f: FieldInfo, v: Json | undefined): Range | null {
 	const period = storedRange(f, v);
 	if (period === undefined) throw invalid('a period needs valid stored bounds');
 	if (f.period_of === 'date') return { lo: period.from, hi: period.to === '' ? null : period.to };
-	const lo = instantOrder(period.from), hi = period.to === '' ? null : instantOrder(period.to);
-	if (lo === undefined || hi === undefined) throw invalid('an instant period needs valid instant bounds');
+	const lo = instantOrder(period.from),
+		hi = period.to === '' ? null : instantOrder(period.to);
+	if (lo === undefined || hi === undefined)
+		throw invalid('an instant period needs valid instant bounds');
 	return { lo, hi };
 }
 const below = (x: bigint | string, hi: bigint | string | null) => hi === null || x < hi;
@@ -202,8 +225,10 @@ export function evaluate(env: EvalEnv, c: string, p: Pred, row: RowData): boolea
 			return (field(env, c, row, p.field) === null) === p.is;
 		case 'cmp': {
 			const f = info(env, c, p.field);
-			const comparison = p.arg._tag === 'Field' && ['float4', 'float8'].includes(info(env, c, p.arg.field).pg)
-				? { ...f, pg: 'float8' } : f;
+			const comparison =
+				p.arg._tag === 'Field' && ['float4', 'float8'].includes(info(env, c, p.arg.field).pg)
+					? { ...f, pg: 'float8' }
+					: f;
 			const rhs =
 				p.arg._tag === 'Lit'
 					? p.arg.value
@@ -223,7 +248,8 @@ export function evaluate(env: EvalEnv, c: string, p: Pred, row: RowData): boolea
 			return typeof value === 'string' && normalize(value) === normalize(p.value);
 		}
 		case 'age': {
-			const value = instantOrder(field(env, c, row, p.field)), now = instantOrder(env.bindings.now);
+			const value = instantOrder(field(env, c, row, p.field)),
+				now = instantOrder(env.bindings.now);
 			if (now === undefined) throw invalid('an age predicate needs a valid invocation instant');
 			return value !== undefined && value < now - BigInt(p.seconds) * 1_000_000_000n;
 		}
@@ -233,7 +259,8 @@ export function evaluate(env: EvalEnv, c: string, p: Pred, row: RowData): boolea
 			let list: Json;
 			if (argument_list(p.args)) list = p.args;
 			else {
-				if (p.args._tag === 'Member') throw invalid('a composed member is decided by a read, not in memory');
+				if (p.args._tag === 'Member')
+					throw invalid('a composed member is decided by a read, not in memory');
 				list = operand(p.args, env.authority);
 			}
 			const found =
@@ -258,15 +285,17 @@ export function evaluate(env: EvalEnv, c: string, p: Pred, row: RowData): boolea
 							? field(env, c, row, p.arg.field)
 							: operand(p.arg, env.authority, env.bindings);
 				if (arg === null) return false;
-				const value = comparable(arg), x = f.period_of === 'date' ? value : instantOrder(value);
-				if (typeof x !== 'string' && typeof x !== 'bigint') throw invalid('a period compares with a date or instant');
+				const value = comparable(arg),
+					x = f.period_of === 'date' ? value : instantOrder(value);
+				if (typeof x !== 'string' && typeof x !== 'bigint')
+					throw invalid('a period compares with a date or instant');
 				return r.lo <= x && below(x, r.hi);
 			}
-			const end = (e: Arg): Json =>
-				e._tag === 'Lit' ? e.value : operand(e, env.authority);
+			const end = (e: Arg): Json => (e._tag === 'Lit' ? e.value : operand(e, env.authority));
 			const [lo, hi] = f.period_of === 'date' ? ['from', 'to'] : ['start', 'end'];
 			const o = range(f, { [lo]: end(p.lo), [hi]: end(p.hi) });
-			if (o === null || (o.hi !== null && (f.period_of === 'date' ? o.lo >= o.hi : o.lo > o.hi))) return false;
+			if (o === null || (o.hi !== null && (f.period_of === 'date' ? o.lo >= o.hi : o.lo > o.hi)))
+				return false;
 			if (p.op === 'overlaps')
 				return below(r.lo, o.hi) && below(o.lo, r.hi) && r.lo !== r.hi && o.lo !== o.hi;
 			// a bound in the span: the first day (start) from its start, the last day (end) up to its end; none unbounded
@@ -276,7 +305,8 @@ export function evaluate(env: EvalEnv, c: string, p: Pred, row: RowData): boolea
 			return o.lo <= r.lo && (o.hi === null || (r.hi !== null && r.hi <= o.hi));
 		}
 		case 'bound': {
-			const f = info(env, c, p.field), r = range(f, field(env, c, row, p.field));
+			const f = info(env, c, p.field),
+				r = range(f, field(env, c, row, p.field));
 			const at = r === null ? null : r[p.end];
 			if (p.test.op === 'null') return (at === null) === p.test.is;
 			// (the period of that one day or instant: its last day's exclusive bound beside the row's)
@@ -284,18 +314,29 @@ export function evaluate(env: EvalEnv, c: string, p: Pred, row: RowData): boolea
 			const o = range(f, { [lo]: p.test.arg, [hi]: p.test.arg })?.[p.end] ?? null;
 			if (at === null || o === null) return p.test.op === 'ne' && at !== o;
 			switch (p.test.op) {
-				case 'eq': return at === o;
-				case 'ne': return at !== o;
-				case 'lt': return at < o;
-				case 'lte': return at <= o;
-				case 'gt': return at > o;
-				case 'gte': return at >= o;
+				case 'eq':
+					return at === o;
+				case 'ne':
+					return at !== o;
+				case 'lt':
+					return at < o;
+				case 'lte':
+					return at <= o;
+				case 'gt':
+					return at > o;
+				case 'gte':
+					return at >= o;
 			}
+			return false;
 		}
 		case 'geo': {
 			const value = field(env, c, row, p.field);
 			if (value === null) return false;
-			if (!Predicate.isObject(value) || typeof value['lat'] !== 'number' || typeof value['lng'] !== 'number')
+			if (
+				!Predicate.isObject(value) ||
+				typeof value['lat'] !== 'number' ||
+				typeof value['lng'] !== 'number'
+			)
 				throw invalid('a geo predicate needs a point');
 			const v = { lat: value['lat'], lng: value['lng'] };
 			if (p.near !== undefined) return haversine(v, p.near[0]) <= p.near[1];

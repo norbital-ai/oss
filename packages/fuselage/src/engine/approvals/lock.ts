@@ -22,26 +22,46 @@ const relationEdges = (m: EngineManifest, cat: Catalog) =>
 	relations(m).all.flatMap((rel) => {
 		const action = rel.spec.on_delete ?? (rel.spec.owned === true ? 'cascade' : 'restrict');
 		return rel.targets.flatMap((parent) =>
-			cat.models.has(parent) && cat.models.get(rel.from)?.one.get(rel.fk)?.targets.includes(parent) === true
-				? [{
-					child: rel.from, fk: rel.targets.length > 1 ? `${rel.fk}__${parent}` : rel.fk, parent,
-					owned: rel.spec.owned === true, cascades: action === 'cascade' || action === 'set_null'
-				}]
-				: []);
+			cat.models.has(parent) &&
+			cat.models.get(rel.from)?.one.get(rel.fk)?.targets.includes(parent) === true
+				? [
+						{
+							child: rel.from,
+							fk: rel.targets.length > 1 ? `${rel.fk}__${parent}` : rel.fk,
+							parent,
+							owned: rel.spec.owned === true,
+							cascades: action === 'cascade' || action === 'set_null'
+						}
+					]
+				: []
+		);
 	});
 /**
  * The row images `source` touched (its direct and cascaded rows), plus the held parents of the owned children among them;
  * an erased row is none (`erasing`: the source carries the erasure flag), its erasure purges the requests holding it.
  */
-const touched = (m: EngineManifest, cat: Catalog, c: Chain, source: string, decision: boolean, erasing: boolean) => {
-	const own = [...(decision ? [] : [`cause IN ('direct', 'cascade')`]), ...(erasing ? ['NOT erased'] : [])].join(' AND ') || 'true';
+const touched = (
+	m: EngineManifest,
+	cat: Catalog,
+	c: Chain,
+	source: string,
+	decision: boolean,
+	erasing: boolean
+) => {
+	const own =
+		[
+			...(decision ? [] : [`cause IN ('direct', 'cascade')`]),
+			...(erasing ? ['NOT erased'] : [])
+		].join(' AND ') || 'true';
 	return [
 		`SELECT c, id FROM ${source} WHERE ${own}`,
-		...relationEdges(m, cat).filter((edge) => edge.owned).map(
-			({ child, fk, parent }) =>
-				`SELECT ${literal(parent)}::text, image.j ->> ${literal(fk)} FROM ${source}
+		...relationEdges(m, cat)
+			.filter((edge) => edge.owned)
+			.map(
+				({ child, fk, parent }) =>
+					`SELECT ${literal(parent)}::text, image.j ->> ${literal(fk)} FROM ${source}
 				CROSS JOIN LATERAL (VALUES (o),(n)) image(j) WHERE c = ${literal(child)} AND ${own}`
-		)
+			)
 	].join(' UNION ');
 };
 /** A checkpoint entry for each row `x` of `source`: its revision and row image before this statement (null: it did not exist). */
@@ -69,9 +89,7 @@ const eligible = (team: string, id: string, ref: string, previewBy: string) =>
 			OR (a.state = 'ChangesRequested' AND ${previewBy}::text IS NULL AND a.requestor = ${ref}), false)`;
 /** The actor's own team and member id, as `eligible` compares them (static identities have neither). */
 const own = (actor: EngineActor) =>
-	actor.kind === 'member'
-		? { team: actor.teams, id: actor.id }
-		: { team: [], id: null };
+	actor.kind === 'member' ? { team: actor.teams, id: actor.id } : { team: [], id: null };
 
 /**
  * The lock over `source` (the statement's `allp`): refuse any touched held record the actor may not change, and add the
@@ -122,7 +140,8 @@ export function lockPieces(
 			`SELECT * FROM jsonb_to_recordset(${literal(JSON.stringify(edges))}::jsonb)
 			AS edge(child text,fk text,parent text,owned boolean,cascades boolean)`
 		);
-		c.cte('ap_held',
+		c.cte(
+			'ap_held',
 			`SELECT a.id,a.state,a.step,a.route,a.requestor_user,a.eligible,a.records || (
 		WITH RECURSIVE reached(c,id) AS (
 			SELECT entry.value->>'collection',entry.value->>'id' FROM jsonb_array_elements(a.records) AS entry(value)
@@ -136,16 +155,24 @@ export function lockPieces(
 		JOIN reached using(c,id) WHERE NOT ${held('a.records', 'x.c', 'x.id')}) AS records
 	FROM ap_hit a WHERE a.eligible`
 		);
-		capturePiece(c, 'ap_extend', 'fus_approvals',
+		capturePiece(
+			c,
+			'ap_extend',
+			'fus_approvals',
 			`UPDATE fus_approvals a SET records=h.records FROM ap_held h WHERE a.id=h.id
-			${deferCheckpoint === undefined ? '' : `AND a.id<>${c.p(deferCheckpoint)}::uuid`} AND ${GATED}`);
+			${deferCheckpoint === undefined ? '' : `AND a.id<>${c.p(deferCheckpoint)}::uuid`} AND ${GATED}`
+		);
 	} else c.cte('ap_held', 'SELECT * FROM ap_hit WHERE eligible');
 	// A reviewer can edit a held row without moving its step or appending a decision.
 	// Invalidate earlier views once per touched request. Resubmission advances its own revision.
 	if (excludeRequest === undefined)
-		capturePiece(c, 'ap_edited', 'approval_request',
+		capturePiece(
+			c,
+			'ap_edited',
+			'approval_request',
 			`UPDATE approval_request SET revision = revision + 1 WHERE id IN
-			(SELECT id FROM ap_hit WHERE eligible AND state = 'Pending') AND ${GATED}`);
+			(SELECT id FROM ap_hit WHERE eligible AND state = 'Pending') AND ${GATED}`
+		);
 	return 'ap_held';
 }
 
@@ -218,7 +245,12 @@ const decodeHeld = Schema.decodeUnknownEffect(RowApprovalSchema);
 /** `$approval` of a row from the open request its read selected (query/reader.ts `heldColumns`). */
 export const rowApproval = (raw: unknown): Effect.Effect<RowApproval, FuselageError> =>
 	Effect.mapError(decodeHeld(raw), (error) =>
-		FuselageError.make('corrupt', 'decode', `The stored approval holding a record failed to decode: ${error.message}`, error)
+		FuselageError.make(
+			'corrupt',
+			'decode',
+			`The stored approval holding a record failed to decode: ${error.message}`,
+			error
+		)
 	);
 
 /**

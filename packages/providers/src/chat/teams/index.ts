@@ -116,7 +116,10 @@ export const teams: ChatPlatform<'webhook'> = {
 						);
 						if (!response.ok || answer.access_token === undefined)
 							throw new PlatformError(`Teams token answered ${response.status}`, response.status);
-						return { token: answer.access_token, ttl: (answer.expires_in ?? 0) * 1000 - TOKEN_EARLY_MS };
+						return {
+							token: answer.access_token,
+							ttl: (answer.expires_in ?? 0) * 1000 - TOKEN_EARLY_MS
+						};
 					}),
 				host.clock
 			)
@@ -229,9 +232,7 @@ export const teams: ChatPlatform<'webhook'> = {
 							Effect.tryPromise({
 								try: () =>
 									validator.check(request.headers.get('authorization') ?? '', {
-										...(decoded.serviceUrl === undefined
-											? {}
-											: { serviceUrl: decoded.serviceUrl })
+										...(decoded.serviceUrl === undefined ? {} : { serviceUrl: decoded.serviceUrl })
 									}),
 								catch: (cause) => cause
 							})

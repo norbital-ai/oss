@@ -38,7 +38,8 @@
 	}
 </script>
 
-<StructuredData {ctx}
+<StructuredData
+	{ctx}
 	{...props}
 	{value}
 	schema={schemaDocument}

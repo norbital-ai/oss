@@ -474,7 +474,8 @@ export function shell_api(
 							? error
 							: new ShellError({
 									code: 'protocol',
-									message: 'The server returned an unexpected response. Reload the page and try again.',
+									message:
+										'The server returned an unexpected response. Reload the page and try again.',
 									status: 200
 								})
 					)
@@ -875,7 +876,10 @@ export function shell_fuselage(
 }
 export type ShellFuselage = Effect.Success<ReturnType<typeof shell_fuselage>>;
 /** What a mounted page receives: the shell client without its native transport members, and the `ui` its views take. */
-export type ShellPageContext = Omit<ShellFuselage, 'native_query' | 'native_act' | 'observe' | 'closed' | 'sync'> &
+export type ShellPageContext = Omit<
+	ShellFuselage,
+	'native_query' | 'native_act' | 'observe' | 'closed' | 'sync'
+> &
 	UiContext;
 export const page_context = (
 	{

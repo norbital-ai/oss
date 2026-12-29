@@ -41,7 +41,8 @@ const TOO_MUCH = refusal(
 );
 
 /** Where a check's names stand: in the declarations it is given, narrowed to who asks, or in the workspace's own file. */
-const namesIn = (declarations: string) => (/\binterface Names \{/.test(declarations) ? SCOPE : NAMES_INDEX);
+const namesIn = (declarations: string) =>
+	/\binterface Names \{/.test(declarations) ? SCOPE : NAMES_INDEX;
 
 export const modulesQuestion = (
 	scopeDts: string,
@@ -75,7 +76,9 @@ export const modulesQuestion = (
 	}
 });
 
-export const typesQuestion = (input: TypeDescribeInput): ScriptQuestion<readonly DescribedType[]> => ({
+export const typesQuestion = (
+	input: TypeDescribeInput
+): ScriptQuestion<readonly DescribedType[]> => ({
 	files: [[PROBE, aliases(input.preamble, input.expressions)]],
 	entries: namesIn(input.preamble) === NAMES_INDEX ? [NAMES_INDEX, PROBE] : [PROBE],
 	options: {},
@@ -124,7 +127,12 @@ export const scriptQuestion = (input: ScriptCheckInput): ScriptQuestion<ScriptCh
 			[SCOPE, scope],
 			[SCRIPT, wrapped]
 		],
-		entries: [...(namesIn(input.scopeDts) === NAMES_INDEX ? [NAMES_INDEX] : []), FILE_TYPES, SCOPE, SCRIPT],
+		entries: [
+			...(namesIn(input.scopeDts) === NAMES_INDEX ? [NAMES_INDEX] : []),
+			FILE_TYPES,
+			SCOPE,
+			SCRIPT
+		],
 		options: { noErrorTruncation: true },
 		tooMuch: TOO_MUCH,
 		answer: async (s) => {

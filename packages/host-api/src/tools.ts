@@ -83,7 +83,9 @@ export type HostToolContext = {
 			readonly accept?: string;
 		},
 		signal: AbortSignal
-	): Promise<(HttpResponse & { readonly instance: string; readonly epoch: string | null }) | undefined>;
+	): Promise<
+		(HttpResponse & { readonly instance: string; readonly epoch: string | null }) | undefined
+	>;
 };
 /**
  * A host capability (`capabilities.tools`): a call of the agent's own, never one a script makes (a script has the
@@ -153,7 +155,7 @@ export type SearchAnswer =
 				readonly text: string;
 			}[];
 			readonly truncated: boolean;
-		readonly counts?: { readonly lines: number; readonly files: number };
+			readonly counts?: { readonly lines: number; readonly files: number };
 	  }
 	| { readonly error: string };
 /** A workspace's source files: the released tree, or an author's working tree. */
@@ -166,11 +168,7 @@ export type NoteAudience = 'everyone' | 'admins' | { readonly member: string };
 /** A path of the workspace a notice opens, and what its link says. */
 export type NoteLink = { readonly path: string; readonly label: string };
 /** System workspace notification categories configurable by workspace administrators in Settings. */
-export type WorkspaceAlertCategory =
-	| 'storage'
-	| 'maintenance'
-	| 'deployments'
-	| 'bulletin_admin';
+export type WorkspaceAlertCategory = 'storage' | 'maintenance' | 'deployments' | 'bulletin_admin';
 /**
  * What the host tells a workspace's people: a change merged, maintenance scheduled, a fix waiting to be merged. `at` is
  * ISO; a repeated `id` is one notice.

@@ -93,7 +93,6 @@ const manifest = {
 		}
 	},
 	automations: {},
-	
 
 	apps: {},
 	custom_fields: {},
@@ -162,7 +161,11 @@ function scriptedAi() {
 						return call('query.payslips', { name: 'default' });
 					const pay = /^(?:\[[^\]\n]*\] )?(pay|dynamic-pay) (\S+)$/m.exec(said);
 					if (pay !== null)
-						return call('update.payslips', [{ target: present(pay[2]), set: { status: 'paid' } }], pay[1] === 'dynamic-pay' ? '(ctx as any)' : 'ctx');
+						return call(
+							'update.payslips',
+							[{ target: present(pay[2]), set: { status: 'paid' } }],
+							pay[1] === 'dynamic-pay' ? '(ctx as any)' : 'ctx'
+						);
 					const find = /^(?:\[[^\]\n]*\] )?find (\S+)$/m.exec(said);
 					if (find !== null) return tool('history', { query: present(find[1]), scope: 'mine' });
 					return { content: `echo: ${said}`, tool_calls: [], finish: 'stop', usage };
@@ -181,7 +184,10 @@ const build = Effect.gen(function* () {
 	const ai = scriptedAi(),
 		slip = { cal_a: '', cal_b: '', ada_a: '' };
 	const context = yield* Layer.build(
-		with_envoys(with_accounts(TestWorkspace.layer({ manifest, ports: ai.layer }), runtime_accounts), runtimeEnvoys)
+		with_envoys(
+			with_accounts(TestWorkspace.layer({ manifest, ports: ai.layer }), runtime_accounts),
+			runtimeEnvoys
+		)
 	);
 	const t = Context.get(context, TestWorkspace),
 		agents = Context.get(context, Agents),
@@ -258,7 +264,10 @@ const build = Effect.gen(function* () {
 			.pipe(
 				Effect.map((raw) =>
 					typeof raw === 'string'
-						? Option.getOrElse(Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(raw), () => raw)
+						? Option.getOrElse(
+								Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(raw),
+								() => raw
+							)
 						: raw
 				)
 			);
@@ -290,7 +299,9 @@ describe("an entity hotline ({ var: 'actor.instance' }, dm: 'envoy')", () => {
 					yield* dm('hotline_a', '6591234567@s.whatsapp.net', `pay ${slip.ada_a}`);
 					expect(yield* lastResult()).toMatchObject({
 						error: 'TypeScript found 1 error; the script did not run.',
-						diagnostics: [{ message: expect.stringContaining("Property 'payslips' does not exist") }]
+						diagnostics: [
+							{ message: expect.stringContaining("Property 'payslips' does not exist") }
+						]
 					});
 					// and the engine refuses it where no type is looked at
 					yield* dm('hotline_a', '6591234567@s.whatsapp.net', `dynamic-pay ${slip.ada_a}`);

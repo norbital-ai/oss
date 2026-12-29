@@ -44,7 +44,8 @@ export const connectionReturnPath = (
 	ctx: Pick<DriverOpen, 'personal'>,
 	kind: 'integration' | 'channel' | 'mcp'
 ): SignInReturnPath => {
-	if (kind === 'mcp') return ctx.personal ? '/personal/connection/mcp' : '/workspace/connection/mcp';
+	if (kind === 'mcp')
+		return ctx.personal ? '/personal/connection/mcp' : '/workspace/connection/mcp';
 	if (kind === 'channel')
 		return ctx.personal ? '/personal/connection/channels' : '/workspace/connection/channels';
 	return ctx.personal ? '/personal/connection/channels' : '/workspace/connection/integrations';

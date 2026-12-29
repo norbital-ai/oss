@@ -191,7 +191,10 @@ export const mattermost: ChatPlatform<'history'> = {
 			// a connection that fails closes too
 			opened.addEventListener('close', () => {
 				if (closed || socket !== opened) return;
-				const wait = Math.min(BACKOFF_MS * 2 ** attempt++ + Math.random() * BACKOFF_MS, BACKOFF_MAX_MS);
+				const wait = Math.min(
+					BACKOFF_MS * 2 ** attempt++ + Math.random() * BACKOFF_MS,
+					BACKOFF_MAX_MS
+				);
 				reconnectFiber = Effect.runFork(
 					withClock(Effect.sleep(wait).pipe(Effect.andThen(Effect.sync(open))))
 				);

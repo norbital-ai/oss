@@ -17,7 +17,8 @@ export const VERBS: { readonly [verb: string]: string } = {
 	erase: 'Erased'
 };
 /** A handle's words. */
-export const words = (value: string) => value.replaceAll(/[._]/g, ' ').replaceAll(/\s+/g, ' ').trim();
+export const words = (value: string) =>
+	value.replaceAll(/[._]/g, ' ').replaceAll(/\s+/g, ' ').trim();
 const lead = (value: string) => value.replace(/^./, (character) => character.toUpperCase());
 /** A verb alone (`Updated`), or the handle's words where it has no verb of its own. */
 export const verbOf = (verb: string) => VERBS[verb] ?? lead(words(verb));
@@ -27,7 +28,9 @@ export const automation_name = (t: T, name: string): string => {
 		known = t(key),
 		effect = /^(\w+)\.effect\./.exec(name);
 	if (known !== key) return known;
-	return effect === null ? t(lead(words(name))) : t('After saving {what}').replace('{what}', label({ t }, effect[1] ?? ''));
+	return effect === null
+		? t(lead(words(name)))
+		: t('After saving {what}').replace('{what}', label({ t }, effect[1] ?? ''));
 };
 /** An action without a verb (an automation, a decision) keeps its words; a write names each of its writes. */
 export const phrase = (t: T, action: string) =>

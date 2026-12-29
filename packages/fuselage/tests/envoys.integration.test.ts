@@ -21,7 +21,11 @@ import { NOTICES } from '../src/engine/envoys/index.ts';
 import { sharedConnections } from '../src/engine/agent/tools/describe.ts';
 import { simulatedProviders, startSimulator } from '../../providers/src/simulator/index.ts';
 import { hookServer, host } from '../../providers/tests/kit.ts';
-import { TestWorkspace, type Kit, type WorkspaceServices } from '../../fuselage-cli/src/test/index.ts';
+import {
+	TestWorkspace,
+	type Kit,
+	type WorkspaceServices
+} from '../../fuselage-cli/src/test/index.ts';
 import { teams_sql } from './support/teams.ts';
 
 const TEAMS = { 't-con': { name: 'Contractors', policies: ['contractor'] } };
@@ -79,7 +83,6 @@ const manifest = {
 		}
 	},
 	automations: {},
-	
 
 	apps: {},
 	custom_fields: {},
@@ -171,7 +174,11 @@ function scriptedAi(sent: (instance: string) => string[]) {
 					const last = present(
 						request.messages.findLast(
 							// the step's notes (available actions) and conversation state are context, not what was said
-							(m) => !(typeof m.content === 'string' && /^\[(?:note\]|conversation state)/.test(m.content))
+							(m) =>
+								!(
+									typeof m.content === 'string' &&
+									/^\[(?:note\]|conversation state)/.test(m.content)
+								)
 						)
 					); // the step's closing note is the engine's, not a message
 					if (last.role === 'tool') {
@@ -324,10 +331,13 @@ const eventually = <A, E, R>(read: Effect.Effect<A, E, R>, done: (answer: A) => 
 const LIVE = { excludeTestServices: true };
 layer(
 	with_envoys(
-		with_accounts(TestWorkspace.layer({
-			manifest,
-			ports: ai.layer
-		}), runtime_accounts),
+		with_accounts(
+			TestWorkspace.layer({
+				manifest,
+				ports: ai.layer
+			}),
+			runtime_accounts
+		),
 		runtimeEnvoys
 	),
 	LIVE
@@ -605,13 +615,19 @@ layer(
 			expect(
 				yield* Effect.flip(admin.wire_act({ 'sys_envoy.create': [{ name: 'Silent desk' }] }))
 			).toMatchObject({ _tag: 'ActRefused', field: 'policies' });
-			const made = yield* admin.wire_act({ 'sys_envoy.create': [{ name: 'New desk', policies: ['desk'] }] });
+			const made = yield* admin.wire_act({
+				'sys_envoy.create': [{ name: 'New desk', policies: ['desk'] }]
+			});
 			const { id, revision } = present(made.records[0]);
 			const target = { id: Schema.decodeUnknownSync(id_of('sys_envoy'))(id), revision };
 			expect(
-				yield* Effect.flip(admin.wire_act({ 'sys_envoy.update': [{ target, set: { policies: [] } }] }))
+				yield* Effect.flip(
+					admin.wire_act({ 'sys_envoy.update': [{ target, set: { policies: [] } }] })
+				)
 			).toMatchObject({ _tag: 'ActRefused', field: 'policies' });
-			expect((yield* admin.wire_act({ 'sys_envoy.update': [{ target, set: { active: false } }] })).kind).toBe('committed');
+			expect(
+				(yield* admin.wire_act({ 'sys_envoy.update': [{ target, set: { active: false } }] })).kind
+			).toBe('committed');
 		})
 	);
 	it.effect(
@@ -637,7 +653,9 @@ layer(
 					yield* Effect.flip(
 						admin.wire_act({
 							'sys_envoy.create': [{ id: envoy, name: 'New desk', policies: ['desk'] }],
-							'sys_integration.create': [{ id: integration, integration: 'whatsapp', name: 'New line' }],
+							'sys_integration.create': [
+								{ id: integration, integration: 'whatsapp', name: 'New line' }
+							],
 							'sys_envoy_channel.create': [{ envoy, integration }]
 						})
 					)
@@ -645,11 +663,11 @@ layer(
 				expect(yield* state()).toEqual([{ desk: false, line: false, bound: false }]);
 				// once the channel exists and is connected & active, creating the envoy and binding in one act succeeds
 				expect(
-					(
-						yield* admin.wire_act({
-							'sys_integration.create': [{ id: integration, integration: 'whatsapp', name: 'New line' }]
-						})
-					).kind
+					(yield* admin.wire_act({
+						'sys_integration.create': [
+							{ id: integration, integration: 'whatsapp', name: 'New line' }
+						]
+					})).kind
 				).toBe('committed');
 				yield* t.db.write({
 					text: `UPDATE sys_integration SET status = '{"state":"connected"}'::jsonb WHERE id = $1`,
@@ -666,107 +684,107 @@ layer(
 				).toMatchObject({ _tag: 'ActRefused' });
 				expect(yield* state()).toEqual([{ desk: false, line: true, bound: false }]);
 				expect(
-					(
-						yield* admin.wire_act({
-							'sys_envoy.create': [{ id: envoy, name: 'New desk', policies: ['desk'] }],
-							'sys_envoy_channel.create': [{ envoy, integration }]
-						})
-					).kind
+					(yield* admin.wire_act({
+						'sys_envoy.create': [{ id: envoy, name: 'New desk', policies: ['desk'] }],
+						'sys_envoy_channel.create': [{ envoy, integration }]
+					})).kind
 				).toBe('committed');
 				expect(yield* state()).toEqual([{ desk: true, line: true, bound: true }]);
 			})
 	);
-	it.effect('a tenant-created envoy binds to a connected channel and queues its answer when outbound delivery is unpaired', () =>
-		Effect.gen(function* () {
-			const { t, rows, paused, steps } = yield* setup;
-			const created = yield* (yield* t.as(t.admin)).wire_act({
-				'sys_envoy.create': [
-				{
-					name: 'Runtime desk',
-					audience: 'private',
-					policies: ['desk'],
-					task: 'Answer the runtime line.',
-					group_messages: 'mention_or_reply',
-					delegation: 'disabled',
-					dm: 'union'
-				}
-			]
-			});
-			if (created.kind !== 'committed') throw new Error(created.kind);
-			const envoy = present(created.records[0]).id;
-			const line = yield* (yield* t.as(t.admin)).wire_act({
-				'sys_integration.create': [{ integration: 'whatsapp', name: 'Runtime line' }]
-			});
-			expect(line.kind).toBe('committed');
-			const instance = present(
-				(yield* t.db.read([
-					{ text: 'SELECT id FROM sys_integration WHERE name = $1', params: ['Runtime line'] }
-				]))[0]
-			).rows[0]?.['id'];
-			if (typeof instance !== 'string') throw new Error('Missing runtime line');
-			// unpaired channel is refused until connected
-			expect(
-				yield* Effect.flip(
-					(yield* t.as(t.admin)).wire_act({
-						'sys_envoy_channel.create': [
-							{
-								envoy: Schema.decodeUnknownSync(id_of('sys_envoy'))(envoy),
-								integration: Schema.decodeUnknownSync(id_of('sys_integration'))(instance)
-							}
-						]
-					})
-				)
-			).toMatchObject({ _tag: 'ActRefused' });
-			yield* t.db.write({
-				text: `UPDATE sys_integration SET status = '{"state":"connected"}'::jsonb WHERE id = $1`,
-				params: [instance]
-			});
-			const bound = yield* (yield* t.as(t.admin)).wire_act({
-				'sys_envoy_channel.create': [
-					{
-						envoy: Schema.decodeUnknownSync(id_of('sys_envoy'))(envoy),
-						integration: Schema.decodeUnknownSync(id_of('sys_integration'))(instance)
-					}
-				]
-			});
-			expect(bound.kind).toBe('committed');
-			// simulate channel temporarily disconnecting after binding so outbound reply queues
-			yield* t.db.write({
-				text: `UPDATE sys_integration SET status = '{"state":"unpaired"}'::jsonb WHERE id = $1`,
-				params: [instance]
-			});
-			yield* t.receive(instance, {
-				id: 'runtime-m1',
-				thread: '6591234567:14@s.whatsapp.net',
-				sent_at: t.clock.now(),
-				from: { handle: '6591234567:14@s.whatsapp.net', name: null },
-				text: 'hello runtime',
-				attachments: []
-			});
-			yield* paused();
-			yield* t.settled();
-			expect(steps()).toBe(1);
-			// the tenant row's task and name reach the turn, not only admission
-			expect(ai.requests.at(-1)?.system).toContain('Answer the runtime line.');
-			expect((yield* rows('hello runtime'))[0]).toMatchObject({
-				as: { envoy: { name: envoy, member: ADA, dm: true } }
-			});
-			expect(
-				yield* t.db.rows(
-					Schema.Struct({
-						status: Schema.String,
-						attempts: Schema.Number,
-						sent_at: Schema.Null,
-						claimed_at: Schema.Null
-					}),
-					{
-					text: "SELECT status,attempts,sent_at,claimed_at FROM sys_message WHERE integration=$1 AND direction='outbound'",
+	it.effect(
+		'a tenant-created envoy binds to a connected channel and queues its answer when outbound delivery is unpaired',
+		() =>
+			Effect.gen(function* () {
+				const { t, rows, paused, steps } = yield* setup;
+				const created = yield* (yield* t.as(t.admin)).wire_act({
+					'sys_envoy.create': [
+						{
+							name: 'Runtime desk',
+							audience: 'private',
+							policies: ['desk'],
+							task: 'Answer the runtime line.',
+							group_messages: 'mention_or_reply',
+							delegation: 'disabled',
+							dm: 'union'
+						}
+					]
+				});
+				if (created.kind !== 'committed') throw new Error(created.kind);
+				const envoy = present(created.records[0]).id;
+				const line = yield* (yield* t.as(t.admin)).wire_act({
+					'sys_integration.create': [{ integration: 'whatsapp', name: 'Runtime line' }]
+				});
+				expect(line.kind).toBe('committed');
+				const instance = present(
+					(yield* t.db.read([
+						{ text: 'SELECT id FROM sys_integration WHERE name = $1', params: ['Runtime line'] }
+					]))[0]
+				).rows[0]?.['id'];
+				if (typeof instance !== 'string') throw new Error('Missing runtime line');
+				// unpaired channel is refused until connected
+				expect(
+					yield* Effect.flip(
+						(yield* t.as(t.admin)).wire_act({
+							'sys_envoy_channel.create': [
+								{
+									envoy: Schema.decodeUnknownSync(id_of('sys_envoy'))(envoy),
+									integration: Schema.decodeUnknownSync(id_of('sys_integration'))(instance)
+								}
+							]
+						})
+					)
+				).toMatchObject({ _tag: 'ActRefused' });
+				yield* t.db.write({
+					text: `UPDATE sys_integration SET status = '{"state":"connected"}'::jsonb WHERE id = $1`,
 					params: [instance]
-				}
-				)
-			).toEqual([{ status: 'queued', attempts: 0, sent_at: null, claimed_at: null }]);
-			expect(t.fakes.links.sent.filter((item) => item.instance === instance)).toEqual([]);
-		})
+				});
+				const bound = yield* (yield* t.as(t.admin)).wire_act({
+					'sys_envoy_channel.create': [
+						{
+							envoy: Schema.decodeUnknownSync(id_of('sys_envoy'))(envoy),
+							integration: Schema.decodeUnknownSync(id_of('sys_integration'))(instance)
+						}
+					]
+				});
+				expect(bound.kind).toBe('committed');
+				// simulate channel temporarily disconnecting after binding so outbound reply queues
+				yield* t.db.write({
+					text: `UPDATE sys_integration SET status = '{"state":"unpaired"}'::jsonb WHERE id = $1`,
+					params: [instance]
+				});
+				yield* t.receive(instance, {
+					id: 'runtime-m1',
+					thread: '6591234567:14@s.whatsapp.net',
+					sent_at: t.clock.now(),
+					from: { handle: '6591234567:14@s.whatsapp.net', name: null },
+					text: 'hello runtime',
+					attachments: []
+				});
+				yield* paused();
+				yield* t.settled();
+				expect(steps()).toBe(1);
+				// the tenant row's task and name reach the turn, not only admission
+				expect(ai.requests.at(-1)?.system).toContain('Answer the runtime line.');
+				expect((yield* rows('hello runtime'))[0]).toMatchObject({
+					as: { envoy: { name: envoy, member: ADA, dm: true } }
+				});
+				expect(
+					yield* t.db.rows(
+						Schema.Struct({
+							status: Schema.String,
+							attempts: Schema.Number,
+							sent_at: Schema.Null,
+							claimed_at: Schema.Null
+						}),
+						{
+							text: "SELECT status,attempts,sent_at,claimed_at FROM sys_message WHERE integration=$1 AND direction='outbound'",
+							params: [instance]
+						}
+					)
+				).toEqual([{ status: 'queued', attempts: 0, sent_at: null, claimed_at: null }]);
+				expect(t.fakes.links.sent.filter((item) => item.instance === instance)).toEqual([]);
+			})
 	);
 	it.effect(
 		'a customer on a simulated Telegram goes through the real provider, the envoy answers, and the reply leaves the same way',
@@ -794,7 +812,8 @@ layer(
 							)
 						)
 				});
-				hook.route.to = (request) => Effect.runPromiseWith(services)(present(h.link.webhook)(request));
+				hook.route.to = (request) =>
+					Effect.runPromiseWith(services)(present(h.link.webhook)(request));
 				yield* present(h.link.pair)({ token: '424242:simulated' });
 				const before = sent('sales_tg').length,
 					answer = yield* Effect.promise(() =>
@@ -860,7 +879,11 @@ layer(
 				});
 				const unanswered = (from: string, text: string) =>
 					Effect.gen(function* () {
-						const before = { steps: steps(), sent: sent('field_wa').length, queued: yield* outbound };
+						const before = {
+							steps: steps(),
+							sent: sent('field_wa').length,
+							queued: yield* outbound
+						};
 						yield* say('field_wa', from, text);
 						expect(steps()).toBe(before.steps);
 						expect(sent('field_wa')).toHaveLength(before.sent);
@@ -881,12 +904,16 @@ layer(
 
 				expect(yield* bound).toEqual([fieldOpsEnvoy]);
 				expect(
-					(yield* admin.wire_act({ 'sys_envoy.update': [{ target: { id: envoy }, set: { active: false } }] })).kind
+					(yield* admin.wire_act({
+						'sys_envoy.update': [{ target: { id: envoy }, set: { active: false } }]
+					})).kind
 				).toBe('committed');
 				expect(yield* active).toEqual([{ active: false }]);
 				yield* unanswered(cal, 'is the desk closed?');
 				expect(
-					(yield* admin.wire_act({ 'sys_envoy.update': [{ target: { id: envoy }, set: { active: true } }] })).kind
+					(yield* admin.wire_act({
+						'sys_envoy.update': [{ target: { id: envoy }, set: { active: true } }]
+					})).kind
 				).toBe('committed');
 				expect(yield* active).toEqual([{ active: true }]);
 				yield* answered(ada, 'the desk is open again');
@@ -946,7 +973,10 @@ layer(
 						integration: SHARED_WA,
 						scope: {
 							dm: { mode: 'selected', teams: ['t-con'] },
-							groups: { mode: 'selected', threads: [{ id: 'eng-group@g.us', label: 'Engineering' }] }
+							groups: {
+								mode: 'selected',
+								threads: [{ id: 'eng-group@g.us', label: 'Engineering' }]
+							}
 						}
 					}
 				]

@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { expect, it } from '@effect/vitest';
 import { Effect, FileSystem } from 'effect';
 import { tree_hash } from '@norbital-ai/host-api';
@@ -36,5 +36,5 @@ it.live('generates editable migrations and preserves the previously published bu
 		expect(yield* tree_hash(editable)).not.toBe(previous);
 		expect(yield* tree_hash(bundle)).toBe(published);
 		expect(yield* tree_hash(join(bundle, 'migrations'))).toBe(previous);
-	}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+	}).pipe(Effect.scoped, Effect.provide(BunServices.layer))
 );

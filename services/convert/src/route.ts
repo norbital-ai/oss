@@ -1,6 +1,18 @@
 // Which reader a file goes to: by its mime type, then its name's extension, never a guess at its contents.
-export type Kind = 'pdf' | 'document' | 'slides' | 'sheets' | 'text' | 'image' | 'audio' | 'archive';
-type Reader = 'html' | 'office' | 'libreoffice' | 'workbook' | 'pdf' | 'pre' | 'csv' | 'json' | 'image' | 'audio' | 'archive';
+export type Kind =
+	'pdf' | 'document' | 'slides' | 'sheets' | 'text' | 'image' | 'audio' | 'archive';
+type Reader =
+	| 'html'
+	| 'office'
+	| 'libreoffice'
+	| 'workbook'
+	| 'pdf'
+	| 'pre'
+	| 'csv'
+	| 'json'
+	| 'image'
+	| 'audio'
+	| 'archive';
 const FORMATS: Record<string, { mime: string; kind: Kind; reader: Reader }> = {
 	pdf: { mime: 'application/pdf', kind: 'pdf', reader: 'pdf' },
 	doc: { mime: 'application/msword', kind: 'document', reader: 'office' },
@@ -18,14 +30,22 @@ const FORMATS: Record<string, { mime: string; kind: Kind; reader: Reader }> = {
 		kind: 'slides',
 		reader: 'office'
 	},
-	odp: { mime: 'application/vnd.oasis.opendocument.presentation', kind: 'slides', reader: 'libreoffice' },
+	odp: {
+		mime: 'application/vnd.oasis.opendocument.presentation',
+		kind: 'slides',
+		reader: 'libreoffice'
+	},
 	xls: { mime: 'application/vnd.ms-excel', kind: 'sheets', reader: 'workbook' },
 	xlsx: {
 		mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 		kind: 'sheets',
 		reader: 'workbook'
 	},
-	ods: { mime: 'application/vnd.oasis.opendocument.spreadsheet', kind: 'sheets', reader: 'libreoffice' },
+	ods: {
+		mime: 'application/vnd.oasis.opendocument.spreadsheet',
+		kind: 'sheets',
+		reader: 'libreoffice'
+	},
 	csv: { mime: 'text/csv', kind: 'sheets', reader: 'csv' },
 	tsv: { mime: 'text/tab-separated-values', kind: 'sheets', reader: 'csv' },
 	json: { mime: 'application/json', kind: 'sheets', reader: 'json' },
@@ -69,7 +89,10 @@ export function route(name: string, mime: string): Route {
 	const ext = dot === -1 ? '' : name.slice(dot + 1).toLowerCase();
 	const media = /^(audio|video)\/([\w.+-]+)$/.exec(type);
 	const subtype = media?.[2] ?? '';
-	if (type.startsWith('audio/') || (AUDIO.test(ext) && (type === '' || type === 'application/octet-stream' || media)))
+	if (
+		type.startsWith('audio/') ||
+		(AUDIO.test(ext) && (type === '' || type === 'application/octet-stream' || media))
+	)
 		return media?.[1] === 'video' && !CONTAINER.test(subtype === 'quicktime' ? 'mov' : subtype)
 			? { ok: false, message: NO_PARSER }
 			: { ok: true, ext, kind: 'audio', reader: 'audio', mime: type };
@@ -85,4 +108,8 @@ export function route(name: string, mime: string): Route {
 
 /** A file these readers take goes to an engine from the disk: its bytes are never read here. */
 export const fromDisk = (reader: Reader) =>
-	reader === 'office' || reader === 'libreoffice' || reader === 'workbook' || reader === 'pdf' || reader === 'archive';
+	reader === 'office' ||
+	reader === 'libreoffice' ||
+	reader === 'workbook' ||
+	reader === 'pdf' ||
+	reader === 'archive';

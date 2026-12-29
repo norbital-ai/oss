@@ -29,6 +29,9 @@ import { canonical } from '@norbital-ai/store';
 import type { OutputKind } from '@norbital-ai/store/kind';
 import { clock_default, duration_seconds } from '@norbital-ai/store/vars';
 import { label_paths } from '@norbital-ai/store/label';
+import { predicatesDisjoint } from './pred-dnf.kernel.ts';
+
+export { predicatesDisjoint };
 
 export const Finding = Schema.Struct({
 	code: Schema.String,
@@ -102,49 +105,94 @@ function workspaceRules({ m, bodies, at }: RuleContext): void {
 		at('workspace/landing', 'workspace', 'workspace', `landing names unknown app '${landing.app}'`);
 	const visibility = m.workspace.navigation_visibility;
 	if (visibility) {
-		const issue = (message: string) => at('workspace/navigation_visibility', 'workspace', 'workspace', message);
-		const {model,query,field} = visibility;
+		const issue = (message: string) =>
+			at('workspace/navigation_visibility', 'workspace', 'workspace', message);
+		const { model, query, field } = visibility;
 		const kind = m.models[model]?.fields[field];
 		const fields = queryFields(m, model, query);
-		if (!queryLayers(m,model,query)?.[model] || !kind || !['text','enum'].includes(kind.kind) || (fields && !fields.includes(field)))
+		if (
+			!queryLayers(m, model, query)?.[model] ||
+			!kind ||
+			!['text', 'enum'].includes(kind.kind) ||
+			(fields && !fields.includes(field))
+		)
 			issue(`visibility source '${model}.${query}' must expose its text or enum field '${field}'`);
 		const checkKeys = (keys: readonly string[]) => {
-			if (!keys.length || keys.some(key=>!key || (kind?.kind==='enum' && !kind.values.includes(key))))
+			if (
+				!keys.length ||
+				keys.some((key) => !key || (kind?.kind === 'enum' && !kind.values.includes(key)))
+			)
 				issue('each controlled route must list at least one valid visibility key');
 		};
-		for(const [app,keys] of Object.entries(visibility.apps ?? {})){
-			if (!m.apps[app] || (m.apps[app]?.audience !== undefined && m.apps[app]?.audience !== 'members') || m.apps[app]?.shell === 'kiosk')
+		for (const [app, keys] of Object.entries(visibility.apps ?? {})) {
+			if (
+				!m.apps[app] ||
+				(m.apps[app]?.audience !== undefined && m.apps[app]?.audience !== 'members') ||
+				m.apps[app]?.shell === 'kiosk'
+			)
 				issue(`visibility requires a member app, found '${app}'`);
 			checkKeys(keys);
 		}
-		for(const [path,keys] of Object.entries(visibility.pages ?? {})){
-			const slash = path.lastIndexOf('/'), app = m.apps[path.slice(0,slash)];
-			if (slash < 1 || !app?.pages[path.slice(slash + 1)] || (app.audience !== undefined && app.audience !== 'members') || app.shell==='kiosk')
+		for (const [path, keys] of Object.entries(visibility.pages ?? {})) {
+			const slash = path.lastIndexOf('/'),
+				app = m.apps[path.slice(0, slash)];
+			if (
+				slash < 1 ||
+				!app?.pages[path.slice(slash + 1)] ||
+				(app.audience !== undefined && app.audience !== 'members') ||
+				app.shell === 'kiosk'
+			)
 				issue(`visibility names unknown member page '${path}'`);
 			checkKeys(keys);
 		}
 	}
 	const binding = m.workspace.memberships;
 	if (binding !== undefined) {
-		const { model } = binding, fields = m.models[model]?.fields;
-		const issue = (message: string) => at('workspace/memberships', 'workspace', 'workspace', message);
-		if (!fields || model.startsWith('sys_') || m.relationships[model + '.member']?.to !== 'sys_user' ||
-			m.relationships[model + '.team']?.to !== 'sys_team' || fields.until?.kind !== 'date' || !fields.until.optional)
-			issue('memberships needs a workspace model with a member ref to sys_user, a team ref to sys_team, and an optional until date');
+		const { model } = binding,
+			fields = m.models[model]?.fields;
+		const issue = (message: string) =>
+			at('workspace/memberships', 'workspace', 'workspace', message);
+		if (
+			!fields ||
+			model.startsWith('sys_') ||
+			m.relationships[model + '.member']?.to !== 'sys_user' ||
+			m.relationships[model + '.team']?.to !== 'sys_team' ||
+			fields.until?.kind !== 'date' ||
+			!fields.until.optional
+		)
+			issue(
+				'memberships needs a workspace model with a member ref to sys_user, a team ref to sys_team, and an optional until date'
+			);
 		const protectedModels = [model];
 		if (binding.bundles) {
 			const { assignments, levels } = binding.bundles;
-			const left = m.relationships[assignments + '.role']?.to, right = m.relationships[levels + '.role']?.to;
+			const left = m.relationships[assignments + '.role']?.to,
+				right = m.relationships[levels + '.role']?.to;
 			const until = m.models[assignments]?.fields.until;
-			if (assignments.startsWith('sys_') || levels.startsWith('sys_') || typeof left !== 'string' || left !== right ||
-				m.relationships[assignments + '.member']?.to !== 'sys_user' || until?.kind !== 'date' || !until.optional ||
-				m.relationships[levels + '.team']?.to !== 'sys_team')
-				issue('membership bundles need member, role and optional until on assignments and a matching role and a team ref to sys_team on levels');
+			if (
+				assignments.startsWith('sys_') ||
+				levels.startsWith('sys_') ||
+				typeof left !== 'string' ||
+				left !== right ||
+				m.relationships[assignments + '.member']?.to !== 'sys_user' ||
+				until?.kind !== 'date' ||
+				!until.optional ||
+				m.relationships[levels + '.team']?.to !== 'sys_team'
+			)
+				issue(
+					'membership bundles need member, role and optional until on assignments and a matching role and a team ref to sys_team on levels'
+				);
 			protectedModels.push(assignments, levels);
 		}
-		if (new Set(protectedModels).size !== protectedModels.length ||
-			Object.entries(m.relationships).some(([key, rel]) => protectedModels.includes(key.split('.')[0] ?? '') && rel.owned))
-			issue('the membership model must be a separate root so a parent cannot create or remove grants');
+		if (
+			new Set(protectedModels).size !== protectedModels.length ||
+			Object.entries(m.relationships).some(
+				([key, rel]) => protectedModels.includes(key.split('.')[0] ?? '') && rel.owned
+			)
+		)
+			issue(
+				'the membership model must be a separate root so a parent cannot create or remove grants'
+			);
 	}
 	// self sign-up: the policies a newcomer holds exist, and the record that is them is matched on text fields
 	const signup = m.workspace.signup;
@@ -215,7 +263,12 @@ const collectTextComparisons = (
 			continue;
 		}
 		const spec = fields[key];
-		if (spec === undefined || spec.kind !== 'text' || spec.format !== undefined || spec.many === true)
+		if (
+			spec === undefined ||
+			spec.kind !== 'text' ||
+			spec.format !== undefined ||
+			spec.many === true
+		)
 			continue;
 		const add = (lit: string) => {
 			if (lit === '') return;
@@ -283,11 +336,16 @@ function modelRules({ m, bodies, at }: RuleContext): void {
 			)
 				range('text max is a positive integer');
 			if ('translate' in k) {
-				const refused = (message: string) => at('model/translate', 'model', model, `${f}: ${message}`);
+				const refused = (message: string) =>
+					at('model/translate', 'model', model, `${f}: ${message}`);
 				if ((m.workspace.languages ?? []).length < 2)
-					refused('the workspace has one language; declare another in +workspace.ts or remove translate');
+					refused(
+						'the workspace has one language; declare another in +workspace.ts or remove translate'
+					);
 				if (unique.has(f))
-					refused('a unique text names one record in every language; remove translate or the constraint');
+					refused(
+						'a unique text names one record in every language; remove translate or the constraint'
+					);
 			}
 			if (k.kind === 'file' && !(size_bytes(String(k.max)) > 0))
 				range('file max is a positive size');
@@ -310,7 +368,9 @@ function modelRules({ m, bodies, at }: RuleContext): void {
 			)
 				range('min is above max');
 			if (k.kind === 'seq') {
-				const tokens = [...String(k.pattern ?? '{0}').matchAll(/\{([^}]*)\}/g)].map((x) => x[0].slice(1, -1));
+				const tokens = [...String(k.pattern ?? '{0}').matchAll(/\{([^}]*)\}/g)].map((x) =>
+					x[0].slice(1, -1)
+				);
 				if (
 					tokens.filter((t) => /^0+$/.test(t)).length !== 1 ||
 					tokens.some((t) => !/^(0+|yyyy|yy|mm)$/.test(t))
@@ -325,14 +385,24 @@ function modelRules({ m, bodies, at }: RuleContext): void {
 					if (spec.fields[p] === undefined && m.relationships[`${model}.${p}`] === undefined)
 						at('model/seq', 'model', model, `${f}: per '${p}' is not a field`);
 				if (k.optional !== true && list(k.per).some((p) => spec.fields[p]?.optional === true))
-					at('model/seq', 'model', model, `${f}: a seq per an optional field is optional (no draw while it is null)`);
+					at(
+						'model/seq',
+						'model',
+						model,
+						`${f}: a seq per an optional field is optional (no draw while it is null)`
+					);
 				if (
 					k.start !== undefined &&
 					(k.pattern !== undefined ||
 						list(k.per).length !== 1 ||
 						Object.values(k.start).some((n) => !Number.isInteger(n) || n < 1))
 				)
-					at('model/seq', 'model', model, `${f}: a seq start is a floor of 1 or more per value of its one per field, without a pattern`);
+					at(
+						'model/seq',
+						'model',
+						model,
+						`${f}: a seq start is a floor of 1 or more per value of its one per field, without a pattern`
+					);
 			}
 			if (k.kind === 'state') {
 				const states = k.states;
@@ -353,8 +423,16 @@ function modelRules({ m, bodies, at }: RuleContext): void {
 								`${f}: '${s}' moves to '${to}', which is not a state`
 							);
 				for (const [state, rule] of Object.entries(states))
-					if (rule.stamp !== undefined && (spec.fields[rule.stamp]?.kind !== 'instant' || spec.fields[rule.stamp]?.many === true))
-						at('model/state', 'model', model, `${f}.${state}: stamp '${rule.stamp}' must name one stored instant field`);
+					if (
+						rule.stamp !== undefined &&
+						(spec.fields[rule.stamp]?.kind !== 'instant' || spec.fields[rule.stamp]?.many === true)
+					)
+						at(
+							'model/state',
+							'model',
+							model,
+							`${f}.${state}: stamp '${rule.stamp}' must name one stored instant field`
+						);
 				// every state is reachable from `initial` along `to` edges (an unreachable state's edges are dead)
 				const seen = new Set([String(k.initial)]);
 				for (const s of seen) for (const to of states[s]?.to ?? []) seen.add(to);
@@ -402,21 +480,40 @@ function modelRules({ m, bodies, at }: RuleContext): void {
 			const [field = l, ...tail] = l.split('.');
 			const relation = m.relationships[`${model}.${field}`];
 			if (relation === undefined) {
-				if (spec.fields[field] === undefined && spec.computed?.[field] === undefined && field !== 'id')
+				if (
+					spec.fields[field] === undefined &&
+					spec.computed?.[field] === undefined &&
+					field !== 'id'
+				)
 					at('model/label', 'model', model, `label reads unknown field '${l}'`);
 				const kind = spec.fields[field];
 				if (tail.length > 0 && kind?.kind === 'ref' && kind.many === true)
 					at('model/label', 'model', model, `label '${l}' must follow a to-one relation`);
 			} else if (tail.length > 0) {
-				const targets = list(relation.to), target = targets[0], leaf = tail[0];
+				const targets = list(relation.to),
+					target = targets[0],
+					leaf = tail[0];
 				if (targets.length !== 1 || target === undefined) {
-					at('model/label', 'model', model, `label '${l}' must follow a single-target to-one relation`);
+					at(
+						'model/label',
+						'model',
+						model,
+						`label '${l}' must follow a single-target to-one relation`
+					);
 					continue;
 				}
 				const own = m.models[target] ?? SYSTEM.models[target];
-				if (leaf === undefined || (own?.fields[leaf] === undefined && own?.computed?.[leaf] === undefined && leaf !== 'id'))
+				if (
+					leaf === undefined ||
+					(own?.fields[leaf] === undefined && own?.computed?.[leaf] === undefined && leaf !== 'id')
+				)
 					at('model/label', 'model', model, `label reads unknown field '${l}'`);
-				if (leaf !== undefined && tail.length > 1 && (m.relationships[`${target}.${leaf}`] ?? SYSTEM.relationships[`${target}.${leaf}`]) !== undefined)
+				if (
+					leaf !== undefined &&
+					tail.length > 1 &&
+					(m.relationships[`${target}.${leaf}`] ?? SYSTEM.relationships[`${target}.${leaf}`]) !==
+						undefined
+				)
 					at('model/label', 'model', model, `label '${l}' crosses more than one relation`);
 			}
 			if (l === 'id' || m.relationships[`${model}.${l}`] !== undefined)
@@ -606,12 +703,12 @@ function layerRules({ m, at }: RuleContext): void {
 				}
 				for (const path of Object.keys(read.scopes ?? {}))
 					if (layers[path] === undefined)
-						bad(
-							`queries.${query} names '${path}', which that query does not join`
-						);
+						bad(`queries.${query} names '${path}', which that query does not join`);
 			}
 			if (g.erase !== undefined && declared.erase === undefined)
-				bad(`an erase grant, but ${c} declares no erase: only a model holding personal data a law may require erasing opts into it`);
+				bad(
+					`an erase grant, but ${c} declares no erase: only a model holding personal data a law may require erasing opts into it`
+				);
 			for (const verb of ['create', 'update', 'delete'] as const) {
 				const arm = g[verb];
 				if (arm === undefined) continue;
@@ -651,58 +748,297 @@ const blindWrites = (m: EngineManifest, policies: readonly string[]): readonly s
 		for (const verb of ['update', 'delete', 'erase'] as const) {
 			const granting = grants.filter(([c, g]) => c === model && g[verb] !== undefined);
 			if (granting.length > 0 && granting.every(([, g]) => grantedQueries(g).length === 0))
-				out.push(`${verb} of ${model} is granted, but no policy that grants it reads ${model}; the write reaches no row`);
+				out.push(
+					`${verb} of ${model} is granted, but no policy that grants it reads ${model}; the write reaches no row`
+				);
 		}
 	return out;
 };
 
+const hasNonEmptyWhere = (where: unknown): boolean =>
+	Predicate.isObject(where) && Object.keys(where).length > 0;
+
+/** Whether `openQuery` exposes a strictly narrower set of root-model fields than `scopedQuery`. */
+const narrowerRootThan = (
+	m: EngineManifest,
+	model: string,
+	openQuery: string,
+	scopedQuery: string
+): boolean => {
+	const openRoot = queryLayers(m, model, openQuery)?.[model];
+	const scopedRoot = queryLayers(m, model, scopedQuery)?.[model];
+	if (openRoot === undefined || scopedRoot === undefined) return false;
+	if (openRoot.fields === 'all') return false;
+	if (scopedRoot.fields === 'all') return true;
+	return (
+		openRoot.fields.length < scopedRoot.fields.length &&
+		openRoot.fields.every((f) => scopedRoot.fields.includes(f))
+	);
+};
+
+/** Whether a lock's `where` unconditionally matches every row in `stateValue` (depends only on `stateField`). */
+const lockAppliesUnconditionallyToState = (
+	lockWhere: unknown,
+	stateName: string,
+	stateValue: string
+): boolean => {
+	if (!Predicate.isObject(lockWhere)) return false;
+	const keys = Object.keys(lockWhere);
+	if (keys.length === 0) return true;
+	if (keys.length === 1 && keys[0] === stateName) {
+		const cond = lockWhere[stateName];
+		if (cond === stateValue) return true;
+		if (Predicate.isObject(cond)) {
+			if (cond['eq'] === stateValue) return true;
+			if (Array.isArray(cond['in']) && cond['in'].includes(stateValue)) return true;
+			if (typeof cond['neq'] === 'string' && cond['neq'] !== stateValue) return true;
+			if (Array.isArray(cond['not_in']) && !cond['not_in'].includes(stateValue)) return true;
+		}
+	}
+	return false;
+};
+
 /**
- * A grant that cannot work: a state move the model does not declare, and a create whose admitted fields leave out one
- * the model requires.
+ * A grant that cannot work: undeclared moves, disjoint write/read scopes, unreachable moves, locked write fields,
+ * unsatisfiable create predicates, mixed query scopes, and missing required fields on root or owned child creates.
  */
 function grantRules({ m, at }: RuleContext): void {
+	const relationships = { ...SYSTEM.relationships, ...m.relationships };
+	const backFk = (above: string, rel: string): string | undefined => {
+		const entry = Object.entries(relationships).find(
+			([, r]) =>
+				r.inverse === rel && (typeof r.to === 'string' ? r.to === above : r.to.includes(above))
+		);
+		return entry?.[0].slice(entry[0].indexOf('.') + 1);
+	};
 	for (const [p, spec] of Object.entries(m.policies))
 		for (const [c, g] of Object.entries(spec.grants)) {
 			const declared = m.exposures[c] ?? SYSTEM.exposures[c];
 			if (declared === undefined) continue;
+			const modelSpec = m.models[c] ?? SYSTEM.models[c];
 			const moves = g.update?.moves;
 			const state = stateField(m, c);
 			if (moves !== undefined && moves !== 'all')
 				for (const [field, edges] of Object.entries(moves)) {
 					if (state?.name !== field) {
-						at('access/move', 'policy', p, `${c}: moves names '${field}', which is not ${c}'s state field`);
+						at(
+							'access/move',
+							'policy',
+							p,
+							`${c}: moves names '${field}', which is not ${c}'s state field`
+						);
 						continue;
 					}
 					for (const edge of edges) {
 						const [from = '', to = ''] = edge.split('->');
-						if (!(state.spec.states[from]?.to ?? []).includes(to))
-							at('access/move', 'policy', p, `${c}: moves.${field} lists '${edge}', which ${c} does not declare`);
+						if (!(state.spec.states[from]?.to ?? []).includes(to)) {
+							at(
+								'access/move',
+								'policy',
+								p,
+								`${c}: moves.${field} lists '${edge}', which ${c} does not declare`
+							);
+							continue;
+						}
+						if (
+							hasNonEmptyWhere(g.update?.where) &&
+							predicatesDisjoint({ [field]: { eq: from } }, g.update?.where)
+						) {
+							at(
+								'access/unreachable-move',
+								'policy',
+								p,
+								`${c}: update.moves '${edge}' starts from '${from}', which update.where excludes`
+							);
+						}
 					}
 				}
-			if ((g.update !== undefined || g.delete !== undefined || g.erase !== undefined) && grantedQueries(g).length === 0)
+			const queries = grantedQueries(g);
+			if (
+				(g.update !== undefined || g.delete !== undefined || g.erase !== undefined) &&
+				queries.length === 0
+			)
 				at(
 					'access/blind-write-policy',
 					'policy',
 					p,
 					`${c}: grants update/delete/erase without any query of ${c}; add queries so the write can reach rows`
 				);
-			const admitted = grantColumns(g.create, c);
-			if (admitted === undefined) continue;
-			const filled = declared.create?.filled?.[c] ?? [];
-			for (const col of declared.create?.columns[c] ?? []) {
-				if (admitted.includes(col) || filled.includes(col)) continue;
-				const field = (m.models[c] ?? SYSTEM.models[c])?.fields[col];
-				const rel = m.relationships[`${c}.${col}`];
-				const required =
-					rel !== undefined
-						? rel.optional !== true && rel.default === undefined
-						: field !== undefined && field.kind !== 'state' && field.optional !== true && field.default === undefined;
-				if (required)
-					at('access/create-required', 'policy', p, `${c}: create leaves out '${col}', which ${c} requires; every create would be refused`);
+
+			// access/disjoint-write-scope: every granted query's scope is statically disjoint from update.where / delete.where
+			if (queries.length > 0) {
+				for (const verb of ['update', 'delete'] as const) {
+					const writeWhere = g[verb]?.where;
+					if (!hasNonEmptyWhere(writeWhere)) continue;
+					const allDisjoint = queries.every(([, read]) => {
+						const qWhere = read.scopes?.[c];
+						return hasNonEmptyWhere(qWhere) && predicatesDisjoint(qWhere, writeWhere);
+					});
+					if (allDisjoint) {
+						at(
+							'access/disjoint-write-scope',
+							'policy',
+							p,
+							`${c}: ${verb}.where is statically disjoint from every query scope this policy grants on ${c}`
+						);
+					}
+				}
+			}
+
+			// access/mixed-query-scope: a policy restricts default or an actor-scoped query while another unscoped
+			// query on the same model is not strictly narrower on root fields (never fires when `default` itself is unscoped).
+			if (queries.length > 1) {
+				const defaultUnscoped = queries.some(
+					([name, read]) => name === 'default' && !hasNonEmptyWhere(read.scopes?.[c])
+				);
+				if (!defaultUnscoped) {
+					const scoped = queries.filter(
+						([name, read]) =>
+							hasNonEmptyWhere(read.scopes?.[c]) &&
+							(name === 'default' || namesActor(read.scopes?.[c]))
+					);
+					const unscoped = queries.filter(([, read]) => !hasNonEmptyWhere(read.scopes?.[c]));
+					if (scoped.length > 0 && unscoped.length > 0) {
+						for (const [openName] of unscoped) {
+							const narrower = scoped.every(([scopedName]) =>
+								narrowerRootThan(m, c, openName, scopedName)
+							);
+							if (!narrower) {
+								at(
+									'access/mixed-query-scope',
+									'policy',
+									p,
+									`${c}: unscoped query '${openName}' is not strictly narrower than scoped query (${scoped.map(([n]) => `'${n}'`).join(', ')})`
+								);
+							}
+						}
+					}
+				}
+			}
+
+			// access/locked-write-field: update.fields are locked in every state permitted by update.where
+			if (g.update !== undefined && modelSpec?.locks !== undefined && state !== undefined) {
+				const locks = Object.values(modelSpec.locks);
+				const updateCols = grantColumns(g.update, c) ?? declared.update?.columns[c] ?? [];
+				const nonStateCols = updateCols.filter((col) => col !== state.name);
+				if (locks.length > 0 && nonStateCols.length > 0) {
+					const allStates = Object.keys(state.spec.states);
+					const permitted = hasNonEmptyWhere(g.update.where)
+						? allStates.filter(
+								(s) => !predicatesDisjoint({ [state.name]: { eq: s } }, g.update?.where)
+							)
+						: allStates;
+					if (
+						permitted.length > 0 &&
+						permitted.every((s) =>
+							locks.some(
+								(lock) =>
+									lockAppliesUnconditionallyToState(lock.where, state.name, s) &&
+									nonStateCols.every((col) => !(lock.except ?? []).includes(col))
+							)
+						)
+					) {
+						at(
+							'access/locked-write-field',
+							'policy',
+							p,
+							`${c}: update admits fields (${nonStateCols.join(', ')}) that model locks forbid in every state permitted by update.where`
+						);
+					}
+				}
+			}
+
+			// access/unsatisfiable-create: create.where rejects initial state or non-writable field defaults without filled
+			if (g.create !== undefined && hasNonEmptyWhere(g.create.where) && modelSpec !== undefined) {
+				if (
+					state !== undefined &&
+					predicatesDisjoint({ [state.name]: { eq: state.spec.initial } }, g.create.where)
+				) {
+					at(
+						'access/unsatisfiable-create',
+						'policy',
+						p,
+						`${c}: create.where forbids initial state '${state.spec.initial}' of '${state.name}'`
+					);
+				}
+				const effectiveCreateCols = new Set(
+					grantColumns(g.create, c) ?? declared.create?.columns[c] ?? []
+				);
+				const filledCols = new Set(declared.create?.filled?.[c] ?? []);
+				for (const [f, field] of Object.entries(modelSpec.fields)) {
+					if (
+						effectiveCreateCols.has(f) ||
+						filledCols.has(f) ||
+						field.kind === 'state' ||
+						field.kind === 'seq' ||
+						field.kind === 'sum' ||
+						field.kind === 'count'
+					)
+						continue;
+					const defVal = 'default' in field ? field.default : undefined;
+					if (
+						typeof defVal === 'string' ||
+						typeof defVal === 'number' ||
+						typeof defVal === 'boolean'
+					) {
+						if (predicatesDisjoint({ [f]: { eq: defVal } }, g.create.where)) {
+							at(
+								'access/unsatisfiable-create',
+								'policy',
+								p,
+								`${c}: create.where contradicts non-writable field '${f}' default (${JSON.stringify(defVal)}) without create.filled`
+							);
+						}
+					} else if (defVal === undefined && field.optional === true) {
+						if (predicatesDisjoint({ [f]: { is_null: true } }, g.create.where)) {
+							at(
+								'access/unsatisfiable-create',
+								'policy',
+								p,
+								`${c}: create.where forbids null on non-writable optional field '${f}' without default or create.filled`
+							);
+						}
+					}
+				}
+			}
+
+			// access/create-required (root) and access/child-create-required (owned child write layers)
+			if (g.create?.columns !== undefined) {
+				const resolved = layer_models(c, declared, relationships).models;
+				for (const [layerPath, admitted] of Object.entries(g.create.columns)) {
+					const layerModel = resolved[layerPath];
+					if (layerModel === undefined) continue;
+					const isRoot = layerPath === c;
+					const dot = layerPath.lastIndexOf('.');
+					const fk = isRoot
+						? undefined
+						: backFk(resolved[layerPath.slice(0, dot)] ?? '', layerPath.slice(dot + 1));
+					const filled = declared.create?.filled?.[layerPath] ?? [];
+					for (const col of declared.create?.columns[layerPath] ?? []) {
+						if (col === fk || admitted.includes(col) || filled.includes(col)) continue;
+						const field = (m.models[layerModel] ?? SYSTEM.models[layerModel])?.fields[col];
+						const rel = relationships[`${layerModel}.${col}`];
+						const required =
+							rel !== undefined
+								? rel.optional !== true && rel.default === undefined
+								: field !== undefined &&
+									field.kind !== 'state' &&
+									field.optional !== true &&
+									field.default === undefined;
+						if (required)
+							at(
+								isRoot ? 'access/create-required' : 'access/child-create-required',
+								'policy',
+								p,
+								`${layerPath}: create leaves out '${col}', which ${layerModel} requires; every create would be refused`
+							);
+					}
+				}
 			}
 		}
 	for (const [name, a] of Object.entries(m.automations))
-		for (const message of blindWrites(m, a.policies)) at('access/blind-write', 'automation', name, message);
+		for (const message of blindWrites(m, a.policies))
+			at('access/blind-write', 'automation', name, message);
 }
 
 /** A rate admits at least one request per window. */
@@ -749,13 +1085,32 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 				);
 		for (const [field, kind] of Object.entries(a.input ?? {})) {
 			if (a.on?.length && !kind.optional && (kind.kind === 'rows' || kind.default === undefined))
-				at('automation/input', 'automation', name, `input.${field} needs a default or optional: true for automatic starts`);
+				at(
+					'automation/input',
+					'automation',
+					name,
+					`input.${field} needs a default or optional: true for automatic starts`
+				);
 			if (kind.kind !== 'rows') continue;
 			const model = m.exposures[kind.of] ?? SYSTEM.exposures[kind.of];
 			if (kind.of === 'sys_run' || model === undefined)
-				at('automation/rows', 'automation', name, `input.${field}: '${kind.of}' is no readable model`);
-			else if (!a.policies.some((policy) => m.policies[policy]?.grants[kind.of]?.queries?.['default'] !== undefined))
-				at('automation/rows', 'automation', name, `input.${field}: the automation's policies must grant ${kind.of}'s default query`);
+				at(
+					'automation/rows',
+					'automation',
+					name,
+					`input.${field}: '${kind.of}' is no readable model`
+				);
+			else if (
+				!a.policies.some(
+					(policy) => m.policies[policy]?.grants[kind.of]?.queries?.['default'] !== undefined
+				)
+			)
+				at(
+					'automation/rows',
+					'automation',
+					name,
+					`input.${field}: the automation's policies must grant ${kind.of}'s default query`
+				);
 		}
 		if (!bodies.automations.includes(name))
 			at(
@@ -789,7 +1144,13 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 				if (Predicate.isObject(v) && typeof v['var'] === 'string') {
 					return `where cannot reference variable '${v['var']}'; only static local stored fields are allowed`;
 				}
-				if (spec !== undefined && spec.fields[k] === undefined && spec.computed?.[k] === undefined && relationships[`${model}.${k}`] === undefined && !SYSTEM_COLUMNS.includes(k)) {
+				if (
+					spec !== undefined &&
+					spec.fields[k] === undefined &&
+					spec.computed?.[k] === undefined &&
+					relationships[`${model}.${k}`] === undefined &&
+					!SYSTEM_COLUMNS.includes(k)
+				) {
 					return `where names '${k}', which is not a local stored field of '${model}'`;
 				}
 				if (Predicate.isObject(v)) {
@@ -811,7 +1172,12 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 						at('automation/cron', 'automation', name, `'${on.cron}': ${parsed.failure.message}`);
 				} else if (typeof on.zone === 'string') {
 					if (!is_zone(on.zone))
-						at('automation/cron', 'automation', name, `cron zone '${on.zone}' is not a valid IANA time zone`);
+						at(
+							'automation/cron',
+							'automation',
+							name,
+							`cron zone '${on.zone}' is not a valid IANA time zone`
+						);
 					else {
 						const parsed = parse_cron(on.cron, on.zone);
 						if (Result.isFailure(parsed))
@@ -821,9 +1187,19 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 					const target = m.models[on.zone.model] ?? SYSTEM.models[on.zone.model];
 					const field = target?.fields[on.zone.field];
 					if (target === undefined)
-						at('automation/cron', 'automation', name, `cron zone model '${on.zone.model}' does not exist`);
+						at(
+							'automation/cron',
+							'automation',
+							name,
+							`cron zone model '${on.zone.model}' does not exist`
+						);
 					else if (field === undefined || field.kind !== 'text' || field.format !== 'zone')
-						at('automation/cron', 'automation', name, `cron zone '${on.zone.model}.${on.zone.field}' must be a text field with format: 'zone'`);
+						at(
+							'automation/cron',
+							'automation',
+							name,
+							`cron zone '${on.zone.model}.${on.zone.field}' must be a text field with format: 'zone'`
+						);
 					const parsed = parse_cron(on.cron, m.workspace.tz);
 					if (Result.isFailure(parsed))
 						at('automation/cron', 'automation', name, `'${on.cron}': ${parsed.failure.message}`);
@@ -831,7 +1207,12 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 				if (on.rest !== undefined) {
 					const secs = duration_seconds(on.rest, true);
 					if (secs === undefined || secs <= 0)
-						at('automation/cron', 'automation', name, `cron rest '${on.rest}' must be a positive duration`);
+						at(
+							'automation/cron',
+							'automation',
+							name,
+							`cron rest '${on.rest}' must be a positive duration`
+						);
 				}
 				continue;
 			}
@@ -843,14 +1224,20 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 				}
 				const resolved = resolveAtField(m, on.model, on.at);
 				if (resolved === undefined) {
-					at('automation/time', 'automation', name, `on.at: '${on.model}.${on.at}' must be a date, instant, or period bound (.from/.to/.start/.end)`);
+					at(
+						'automation/time',
+						'automation',
+						name,
+						`on.at: '${on.model}.${on.at}' must be a date, instant, or period bound (.from/.to/.start/.end)`
+					);
 					continue;
 				}
 				const isDate =
 					resolved.atKind === 'date' ||
 					resolved.atKind === 'date_from' ||
 					resolved.atKind === 'date_to';
-				const rawOffsets: readonly string[] = on.offset === undefined ? [] : typeof on.offset === 'string' ? [on.offset] : on.offset;
+				const rawOffsets: readonly string[] =
+					on.offset === undefined ? [] : typeof on.offset === 'string' ? [on.offset] : on.offset;
 				for (const raw of rawOffsets) {
 					if (raw !== '0' && parseOffset(raw, isDate) === undefined) {
 						at(
@@ -863,21 +1250,56 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 				}
 				if (!isDate) {
 					if (on.time !== undefined)
-						at('automation/time', 'automation', name, `on.time is only allowed on date triggers, not instant '${on.model}.${on.at}'`);
+						at(
+							'automation/time',
+							'automation',
+							name,
+							`on.time is only allowed on date triggers, not instant '${on.model}.${on.at}'`
+						);
 					if (on.zone !== undefined)
-						at('automation/time', 'automation', name, `on.zone is only allowed on date triggers, not instant '${on.model}.${on.at}'`);
+						at(
+							'automation/time',
+							'automation',
+							name,
+							`on.zone is only allowed on date triggers, not instant '${on.model}.${on.at}'`
+						);
 					if (on.every !== undefined)
-						at('automation/time', 'automation', name, `on.every is only allowed on date triggers, not instant '${on.model}.${on.at}'`);
+						at(
+							'automation/time',
+							'automation',
+							name,
+							`on.every is only allowed on date triggers, not instant '${on.model}.${on.at}'`
+						);
 				} else {
 					if (on.time !== undefined && !TIME_RE.test(on.time))
-						at('automation/time', 'automation', name, `on.time '${on.time}' must be HH:MM (00:00..23:59)`);
+						at(
+							'automation/time',
+							'automation',
+							name,
+							`on.time '${on.time}' must be HH:MM (00:00..23:59)`
+						);
 					if (on.zone !== undefined && resolveZoneSpec(m, on.model, on.zone) === undefined)
-						at('automation/time', 'automation', name, `on.zone '${on.zone}' must be an IANA zone or a path (<=2 refs) to a format:'zone' field`);
+						at(
+							'automation/time',
+							'automation',
+							name,
+							`on.zone '${on.zone}' must be an IANA zone or a path (<=2 refs) to a format:'zone' field`
+						);
 					if (on.every !== undefined && parsePeriod(on.every) === undefined)
-						at('automation/time', 'automation', name, `on.every '${on.every}' must be 1..999 d|w|mo|y`);
+						at(
+							'automation/time',
+							'automation',
+							name,
+							`on.every '${on.every}' must be 1..999 d|w|mo|y`
+						);
 				}
 				if (on.grain !== undefined && parseGrainSeconds(on.grain) === undefined)
-					at('automation/time', 'automation', name, `on.grain '${on.grain}' must be 1..999 s|min|h`);
+					at(
+						'automation/time',
+						'automation',
+						name,
+						`on.grain '${on.grain}' must be 1..999 s|min|h`
+					);
 				if (on.where !== undefined) {
 					const localErr = hasRelOrActorInWhere(on.model, on.where);
 					if (localErr !== undefined) at('automation/time', 'automation', name, localErr);
@@ -899,7 +1321,12 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 			if (on.changed !== undefined) {
 				for (const f of on.changed) {
 					if (modelSpec.fields[f] === undefined && relationships[`${on.model}.${f}`] === undefined)
-						at('automation/write', 'automation', name, `on.changed: '${f}' is not a field of '${on.model}'`);
+						at(
+							'automation/write',
+							'automation',
+							name,
+							`on.changed: '${f}' is not a field of '${on.model}'`
+						);
 				}
 			}
 			if (on.enters === true && on.where === undefined)
@@ -917,9 +1344,19 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 		if (a.mode !== 'call' && a.batch !== undefined) {
 			const seconds = duration_seconds(a.batch, true);
 			if (seconds === undefined || seconds < 0)
-				at('automation/write', 'automation', name, `batch: '${a.batch}' must be a non-negative duration`);
+				at(
+					'automation/write',
+					'automation',
+					name,
+					`batch: '${a.batch}' must be a non-negative duration`
+				);
 			if (!hasWriteTrigger)
-				at('automation/write', 'automation', name, `batch: requires at least one write trigger in on`);
+				at(
+					'automation/write',
+					'automation',
+					name,
+					`batch: requires at least one write trigger in on`
+				);
 		}
 	}
 }
@@ -934,9 +1371,16 @@ function policyRules({ m, bodies, at }: RuleContext): void {
 	for (const [p, spec] of Object.entries(m.policies)) {
 		for (const automation of spec.capabilities?.automations ?? [])
 			if (m.automations[automation] === undefined)
-				at('access/automation', 'policy', p, `'${automation}' is not an automation; manual sync controls use capabilities.syncs`);
+				at(
+					'access/automation',
+					'policy',
+					p,
+					`'${automation}' is not an automation; manual sync controls use capabilities.syncs`
+				);
 		for (const key of spec.capabilities?.syncs ?? []) {
-			const dot = key.lastIndexOf('.'), model = key.slice(0, dot), sync = key.slice(dot + 1);
+			const dot = key.lastIndexOf('.'),
+				model = key.slice(0, dot),
+				sync = key.slice(dot + 1);
 			const entry = m.exposures[model]?.syncs?.[sync];
 			if (dot < 1 || entry === undefined || entry.with === 'file' || entry.read !== true)
 				at('access/sync', 'policy', p, `'${key}' is not a remote read sync (model.sync_name)`);
@@ -973,7 +1417,8 @@ function policyRules({ m, bodies, at }: RuleContext): void {
 		}
 	}
 	for (const p of Object.keys(m.workspace.limits ?? {}))
-		if (m.policies[p] === undefined) at('access/limit', 'workspace', '', `limits names '${p}', which is not a policy`);
+		if (m.policies[p] === undefined)
+			at('access/limit', 'workspace', '', `limits names '${p}', which is not a policy`);
 	const seenConnections = new Set<string>();
 	for (const entry of m.workspace.connections ?? []) {
 		const def = definition(m, entry.type);
@@ -1113,24 +1558,40 @@ function integrationRules({ m, at }: RuleContext): void {
 	const declared = new Map<string, Set<string>>();
 	for (const d of Object.values({ ...SYSTEM.integrations, ...m.integrations }))
 		if (typeof d.driver !== 'string')
-			declared.set(d.driver.name, (declared.get(d.driver.name) ?? new Set()).add(canonical(driver_of(d))));
+			declared.set(
+				d.driver.name,
+				(declared.get(d.driver.name) ?? new Set()).add(canonical(driver_of(d)))
+			);
 	for (const [name, d] of Object.entries(m.integrations)) {
-		const bad = (code: string, message: string) => at(`integration/${code}`, 'integration_definition', name, message);
+		const bad = (code: string, message: string) =>
+			at(`integration/${code}`, 'integration_definition', name, message);
 		if (d.scope === 'personal' && driver_of(d).personal !== true)
 			bad('scope', "scope: 'personal' requires a driver that supports personal accounts");
 		if (typeof d.driver !== 'string') {
 			const { name: driver, ...contract } = d.driver;
 			if (Object.hasOwn(DRIVERS, driver))
-				bad('driver', `driver: '${driver}' is one of Fuselage's kinds; name it as a string or declare another name`);
+				bad(
+					'driver',
+					`driver: '${driver}' is one of Fuselage's kinds; name it as a string or declare another name`
+				);
 			else if ((declared.get(driver)?.size ?? 0) > 1)
-				bad('driver', `driver: '${driver}' is declared with another contract elsewhere; one name, one contract`);
+				bad(
+					'driver',
+					`driver: '${driver}' is declared with another contract elsewhere; one name, one contract`
+				);
 			if ((contract.conversation !== undefined) !== (contract.read === 'deliveries'))
 				bad('driver', "driver: a conversation is read as 'deliveries', and only a conversation is");
 			if ((contract.items !== undefined) !== (contract.read === 'items'))
 				bad('driver', "driver: pushed items are read as 'items', and only they are");
 			if (contract.credential === true && contract.request === undefined)
-				bad('driver', 'driver: a credential is sealed for requests; declare request or drop credential');
-			if (contract.conversation?.address !== undefined && !contract.conversation.address.includes('{}'))
+				bad(
+					'driver',
+					'driver: a credential is sealed for requests; declare request or drop credential'
+				);
+			if (
+				contract.conversation?.address !== undefined &&
+				!contract.conversation.address.includes('{}')
+			)
 				bad('driver', "driver: a conversation's address names the handle as {}");
 		}
 		if (d.every !== undefined) {
@@ -1140,20 +1601,33 @@ function integrationRules({ m, at }: RuleContext): void {
 				const n = Number(match[1]),
 					unit = match[2];
 				const ms =
-					unit === 's' ? n * 1_000 : unit === 'min' ? n * 60_000 : unit === 'h' ? n * 3_600_000 : n * 86_400_000;
-				if (ms < 5 * 60_000) bad('every', `every: '${d.every}' is below the minimum cadence ('5min')`);
+					unit === 's'
+						? n * 1_000
+						: unit === 'min'
+							? n * 60_000
+							: unit === 'h'
+								? n * 3_600_000
+								: n * 86_400_000;
+				if (ms < 5 * 60_000)
+					bad('every', `every: '${d.every}' is below the minimum cadence ('5min')`);
 			}
 		}
 		const webhook = d.webhook;
 		if (webhook?.handle !== true) {
-			if (webhook?.policies !== undefined) bad('webhook', 'webhook: policies are a handler\'s; declare handle or drop them');
+			if (webhook?.policies !== undefined)
+				bad('webhook', "webhook: policies are a handler's; declare handle or drop them");
 			continue;
 		}
 		for (const p of webhook.policies ?? [])
-			if (m.policies[p] === undefined) bad('webhook', `webhook.policies: there is no policy '${p}'`);
+			if (m.policies[p] === undefined)
+				bad('webhook', `webhook.policies: there is no policy '${p}'`);
 			else if (namesActor(m.policies[p].grants))
-				bad('webhook', `webhook.policies: '${p}' scopes by actor.*; a handler runs as the system identity; actor.* matches nothing`);
-		if (webhook.policies === undefined) bad('webhook', 'webhook.handle holds declared policies: name them in webhook.policies');
+				bad(
+					'webhook',
+					`webhook.policies: '${p}' scopes by actor.*; a handler runs as the system identity; actor.* matches nothing`
+				);
+		if (webhook.policies === undefined)
+			bad('webhook', 'webhook.handle holds declared policies: name them in webhook.policies');
 	}
 }
 const BUILTIN_PARSERS = ['xlsx', 'csv', 'tsv', 'json', 'ics', 'txt'];
@@ -1177,11 +1651,16 @@ function syncRules({ m, at }: RuleContext): void {
 			if (sync.with === 'file') {
 				if (sync.policies !== undefined)
 					bad('file', "a file's rows enter as the member importing; policies are a remote sync's");
-				if (sync.initialize !== undefined) bad('initialize', 'Only a remote sync can initialize replicas.');
-				if (sync.partitions !== undefined || sync.report_observation !== undefined || sync.batch !== undefined)
+				if (sync.initialize !== undefined)
+					bad('initialize', 'Only a remote sync can initialize replicas.');
+				if (
+					sync.partitions !== undefined ||
+					sync.report_observation !== undefined ||
+					sync.batch !== undefined
+				)
 					bad(
 						'file',
-						"a file sync runs on upload and export; partitions, report_observation and batch are remote options"
+						'a file sync runs on upload and export; partitions, report_observation and batch are remote options'
 					);
 				for (const p of sync.parser ?? [])
 					if (typeof p === 'string') {
@@ -1199,7 +1678,8 @@ function syncRules({ m, at }: RuleContext): void {
 			// its pages are written as the system identity holding exactly these: at least one, each declared, none
 			// scoped by an actor operand it lacks (it carries only `actor.instance`)
 			const policies = sync.policies ?? [];
-			if (policies.length === 0) bad('policies', 'policies: name at least one policy its pages are written as');
+			if (policies.length === 0)
+				bad('policies', 'policies: name at least one policy its pages are written as');
 			for (const p of policies)
 				if (m.policies[p] === undefined) bad('policies', `policies: there is no policy '${p}'`);
 				else if (namesActor(m.policies[p].grants, 'actor.instance'))
@@ -1280,7 +1760,12 @@ export function checkAdvice(
 			for (const verb of ['create', 'update'] as const)
 				for (const col of grantColumns(g[verb], c) ?? [])
 					if (!shown.some((fields) => fields?.includes(col)))
-						at('access/unseen-field', 'policy', p, `${c}: ${verb} admits '${col}', which no query this policy grants shows`);
+						at(
+							'access/unseen-field',
+							'policy',
+							p,
+							`${c}: ${verb} admits '${col}', which no query this policy grants shows`
+						);
 		}
 	// a model another's query joins is read through that model
 	const layered = new Set(
@@ -1294,7 +1779,90 @@ export function checkAdvice(
 	);
 	for (const c of Object.keys(m.exposures))
 		if (!read.has(c) && !layered.has(c))
-			at('access/unread', 'model', c, 'no policy reads this model; only an administrator sees its rows');
+			at(
+				'access/unread',
+				'model',
+				c,
+				'no policy reads this model; only an administrator sees its rows'
+			);
+
+	// limits/unused-target: flag workspace.limits.<policy> keys unreachable by that policy's declared surface
+	const publicPolicies = new Set<string>();
+	for (const spec of Object.values(m.apps)) {
+		if (Predicate.isObject(spec.audience) && Array.isArray(spec.audience.public)) {
+			for (const p of spec.audience.public) publicPolicies.add(p);
+		}
+	}
+	const hasConversationalIntegration =
+		(m.workspace.connections ?? []).some((conn) => conversational(definition(m, conn.type))) ||
+		Object.values(m.integrations).some((d) => conversational(d));
+	for (const [p, targets] of Object.entries(m.workspace.limits ?? {})) {
+		const spec = m.policies[p];
+		if (spec === undefined) continue;
+		const grants = Object.entries(spec.grants);
+		const canRead = grants.some(([, g]) => grantedQueries(g).length > 0);
+		const canWrite =
+			grants.some(
+				([, g]) =>
+					g.create !== undefined ||
+					g.update !== undefined ||
+					g.delete !== undefined ||
+					g.erase !== undefined
+			) ||
+			(spec.capabilities?.automations?.length ?? 0) > 0 ||
+			(spec.capabilities?.syncs?.length ?? 0) > 0;
+		const canUpload =
+			grants.some(([modelName, g]) => {
+				if (g.create === undefined && g.update === undefined) return false;
+				if (modelName === 'sys_file') return true;
+				const model = m.models[modelName];
+				if (model === undefined) return false;
+				return Object.values(model.fields).some((f) => f.kind === 'file');
+			}) ||
+			grants.some(([modelName]) =>
+				Object.values(m.exposures[modelName]?.syncs ?? {}).some((s) => s.with === 'file')
+			);
+		const canRegister =
+			m.workspace.signup !== undefined &&
+			(publicPolicies.has(p) || (m.workspace.signup.policies ?? []).includes(p));
+		const canConvert = m.workspace.convert !== undefined;
+		for (const key of Object.keys(targets)) {
+			let reachable = false;
+			switch (key) {
+				case 'read':
+					reachable = canRead;
+					break;
+				case 'act':
+					reachable = canWrite;
+					break;
+				case 'upload':
+					reachable = canUpload;
+					break;
+				case 'register':
+					reachable = canRegister;
+					break;
+				case 'convert':
+					reachable = canConvert;
+					break;
+				case 'agent':
+					reachable = !publicPolicies.has(p);
+					break;
+				case 'envoys.receive':
+					reachable = hasConversationalIntegration;
+					break;
+				default:
+					reachable = false;
+			}
+			if (!reachable) {
+				at(
+					'limits/unused-target',
+					'workspace',
+					'',
+					`limits.${p}.${key} is unreachable by policy '${p}' and workspace declarations`
+				);
+			}
+		}
+	}
 	return out;
 }
 
@@ -1316,7 +1884,9 @@ const answersRow = (o: OutputKind): boolean =>
 	(o.kind === 'object' &&
 		[...Object.values(o.fields), ...(o.rest === undefined ? [] : [o.rest])].some(answersRow)) ||
 	(o.kind === 'record' && answersRow(o.of)) ||
-	(o.kind === 'union' && 'arms' in o && Object.values(o.arms).some((arm) => Object.values(arm).some(answersRow)));
+	(o.kind === 'union' &&
+		'arms' in o &&
+		Object.values(o.arms).some((arm) => Object.values(arm).some(answersRow)));
 
 function visitorShape(
 	m: EngineManifest,
@@ -1355,9 +1925,13 @@ function visitorShape(
 					const spec = m.automations[name];
 					if (spec === undefined) continue; // access/automation names it
 					if (spec.mode !== 'call')
-						bad(`automations: '${name}' is a job; a ${options.title} only calls a mode: 'call' automation`);
+						bad(
+							`automations: '${name}' is a job; a ${options.title} only calls a mode: 'call' automation`
+						);
 					else if (spec.output !== undefined && answersRow(spec.output))
-						bad(`automations: '${name}' answers a whole row; a ${options.title} reads an output that lists its fields`);
+						bad(
+							`automations: '${name}' answers a whole row; a ${options.title} reads an output that lists its fields`
+						);
 				}
 		for (const [c, g] of Object.entries(s.grants)) {
 			if (c.startsWith('sys_')) {

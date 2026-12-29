@@ -46,6 +46,13 @@ import { comparable, inverted, json_path, period_end, period_test } from './valu
 import { label_expression, label_text_sql } from '../lang/label.ts';
 import { literal as lit, q } from '../sql.ts';
 import { UUID_PATTERN } from '../lang/kind.ts';
+import {
+	intersectScopePredicates,
+	isScopeUnrestricted,
+	normalizePredicate,
+	resolveScopeArms,
+	type ResolvedScope
+} from './predicate.kernel.ts';
 
 /** One statement with positional parameters (`$1…`): its text is its shape, whatever its parameters are. */
 export type Sql = { readonly text: string; readonly params: readonly Json[] };
@@ -60,7 +67,10 @@ export const OVER = '$over';
 /** The row after a counted read's rows (`ListRead.total`): `{"$total": n}`, every row the read matches. */
 export const TOTAL = '$total';
 /** `rows` followed by its total row, in the same statement: every row the read matches, counted `FROM …` or summed. */
-const counted = (rows: string, total: { readonly from: string } | { readonly sum: readonly string[] } | null) =>
+const counted = (
+	rows: string,
+	total: { readonly from: string } | { readonly sum: readonly string[] } | null
+) =>
 	total === null
 		? rows
 		: 'from' in total
@@ -103,7 +113,8 @@ export const read_content = (rows: string) =>
 /** The JSON text of a `jsonb` value, `null` for SQL null. */
 const jsonText = (jsonb: string) => `coalesce((${jsonb})::text, 'null')`;
 /** A list of JSON texts (`'[' … ']'`), in the order `by` gives; `[]` when there is none. */
-const listText = (text: string, by: string) => `'[' || string_agg(${text}, ', ' ORDER BY ${by}) || ']'`;
+const listText = (text: string, by: string) =>
+	`'[' || string_agg(${text}, ', ' ORDER BY ${by}) || ']'`;
 const NARROW = '$narrow';
 /** Past this many rows a hop's set is never held: testing each row through the relationship costs less. */
 const NARROW_MAX = 1000;
@@ -130,7 +141,8 @@ const pinned = (p: Pred | undefined): boolean =>
 		(p.t === 'in' && p.field === 'id' && !p.negated) ||
 		(p.t === 'and' && p.of.some(pinned)));
 /** A hop rows are found through (`Build.gate`): an `is`, or a `some` through the child's own column. */
-type Crossing = Extract<Pred, { t: 'one' }> | (Extract<Pred, { t: 'many' }> & { readonly q: 'some' });
+type Crossing =
+	Extract<Pred, { t: 'one' }> | (Extract<Pred, { t: 'many' }> & { readonly q: 'some' });
 const crossing = (p: Pred): p is Crossing => p.t === 'one' || (p.t === 'many' && p.q === 'some');
 /** The first hop a filter takes as a whole (a conjunct of it, not under `or` or `not`). */
 const gatedHop = (p: Pred | undefined): Crossing | undefined =>
@@ -228,7 +240,8 @@ export type RebindInput = {
 export type CompileOptions = {
 	readonly scope?: Scope | undefined;
 	/** More members of a root row, each its name and the SQL of its JSON text (never null), over the row at `alias`, scoped or not. */
-	readonly root?: ((model: string, alias: string) => readonly (readonly [string, string])[]) | undefined;
+	readonly root?:
+		((model: string, alias: string) => readonly (readonly [string, string])[]) | undefined;
 	/** A non-literal operand (`{ var }` …) to its value; without it they are `invalid`. */
 	readonly resolve?: ((o: Operand) => Fx<Json>) | undefined;
 	/** The zone a date bucket of an instant is cut in; UTC when unset. */
@@ -423,9 +436,10 @@ const scope = Effect.fnUntraced(function* (
 	query = b.queryOf(c.path)
 ) {
 	const arms = lv === 'scoped' ? b.scope?.rows(c.path, query) : undefined;
-	if (arms === undefined) return null;
-	if (arms.length === 0) return 'false';
-	return `(${(yield* Effect.forEach(arms, (arm) => pred(b, c, a, arm, RAW))).join(' OR ')})`;
+	const resolved = resolveScopeArms(lv, arms);
+	if (resolved.kind === 'unscoped') return null;
+	if (resolved.kind === 'deny') return 'false';
+	return `(${yield* pred(b, c, a, resolved.pred, RAW)})`;
 });
 const conj = (...parts: (string | null)[]) =>
 	parts.filter((x): x is string => x !== null).join(' AND ') || 'true';
@@ -482,7 +496,9 @@ const rhs = Effect.fnUntraced(function* (
 type Link = { t: ExposureInfo; link: (a: string, x: string) => Fx<string> };
 /** Whether a reader at `c` may cross `rel` into `target`: a scoped one only across what its query joins. */
 const joins = (b: Build, c: ExposureInfo, rel: string, target: string, lv: Level): boolean =>
-	lv !== 'scoped' || b.cat.layers.get(`${c.path}.${rel}`)?.name === target || exposed_relation(c, rel);
+	lv !== 'scoped' ||
+	b.cat.layers.get(`${c.path}.${rel}`)?.name === target ||
+	exposed_relation(c, rel);
 /**
  * The level a hop from `c` through `rel` into `target` reads: the layer `c`'s root query declares at that path (its
  * exposure, the root's arms for that path; the target model's own policies never apply). A scoped reader selects,
@@ -572,7 +588,10 @@ const hop = Effect.fnUntraced(function* (
 	if (known !== undefined) return known;
 	const many = p.t === 'many' ? c.model.many.get(p.rel) : undefined;
 	const [key, ...more] = c.model.key;
-	if (p.t === 'many' && (many === undefined || many.through !== undefined || key === undefined || more.length > 0))
+	if (
+		p.t === 'many' &&
+		(many === undefined || many.through !== undefined || key === undefined || more.length > 0)
+	)
 		return undefined;
 	const r = yield* relation(b, c, p.rel, p.target, lv);
 	const column = p.t === 'one' ? r.fk : key;
@@ -590,7 +609,12 @@ const hop = Effect.fnUntraced(function* (
 		Effect.gen(function* () {
 			const x = b.alias();
 			b.gate = through;
-			const where = conj(when, yield* scope(b, r.t, x, lv), yield* pred(b, r.t, x, filter, lv), `${value(x)} IS NOT NULL`);
+			const where = conj(
+				when,
+				yield* scope(b, r.t, x, lv),
+				yield* pred(b, r.t, x, filter, lv),
+				`${value(x)} IS NOT NULL`
+			);
 			return `SELECT ${value(x)} AS k FROM ${b.from(r.t.model.name)} ${x} WHERE ${where}`;
 		});
 	const body =
@@ -598,7 +622,10 @@ const hop = Effect.fnUntraced(function* (
 			? yield* side(null, undefined)
 			: `${yield* side(via.narrow, { p: inner, as: 'drive' })} UNION ALL ${yield* side(`NOT ${via.narrow}`, { p: inner, as: 'walk' })}`;
 	[b.gate, b.few] = [gate, few];
-	const set = b.cte(`SELECT k FROM (${body}) s LIMIT ${root?.limit ?? NARROW_MAX + 1}`, `$h${b.alias()}`);
+	const set = b.cte(
+		`SELECT k FROM (${body}) s LIMIT ${root?.limit ?? NARROW_MAX + 1}`,
+		`$h${b.alias()}`
+	);
 	const made: Hop = {
 		column,
 		set,
@@ -623,7 +650,9 @@ const searchLinks = Effect.fnUntraced(function* (
 		c.model.search.flatMap((f) => {
 			const rel = c.model.one.get(f);
 			// a link outside the reader's query is in no document it matches, as a field outside it is
-			return (rel?.targets ?? []).filter((target) => joins(b, c, f, target, lv)).map((target) => ({ rel: f, target }));
+			return (rel?.targets ?? [])
+				.filter((target) => joins(b, c, f, target, lv))
+				.map((target) => ({ rel: f, target }));
 		}),
 		({ rel, target }) =>
 			via.includes(target) || b.cat.models.get(target)?.search.length === 0
@@ -684,7 +713,8 @@ const recordLabel = Effect.fnUntraced(function* (
 	const label = c.model.record_label;
 	if (label === undefined) return undefined;
 	if (label.stored) {
-		if (lv === 'scoped' && !label.fields.every((field) => exposed_field(c, field))) return undefined;
+		if (lv === 'scoped' && !label.fields.every((field) => exposed_field(c, field)))
+			return undefined;
 		b.touch(c.model.name, RECORD_LABEL_COLUMN);
 		return `${a}.${q(RECORD_LABEL_COLUMN)}`;
 	}
@@ -751,7 +781,9 @@ const recordLabel = Effect.fnUntraced(function* (
 	const expression = program.sql((path) => position.get(path) ?? "'null'::jsonb", true);
 	// a label across a record the reader does not see is no label
 	const guarded =
-		present.length === 0 ? expression : `(CASE WHEN ${present.join(' AND ')} THEN ${expression} END)`;
+		present.length === 0
+			? expression
+			: `(CASE WHEN ${present.join(' AND ')} THEN ${expression} END)`;
 	return `(${label_text_sql(guarded, `(SELECT ${columns.join(', ') || '1 AS unused'} OFFSET 0) ${inputs}`, true)})`;
 });
 /** Resolve live label references under the target's own readable queries and row grants, including named-only queries. */
@@ -775,9 +807,7 @@ const labelReferences = Effect.fnUntraced(function* (
 			continue;
 		const queries = [
 			[DEFAULT_QUERY, b.cat.exposures.get(target)] as const,
-			...[...(b.cat.queries.get(target) ?? [])].map(
-				([name, query]) => [name, query.root] as const
-			)
+			...[...(b.cat.queries.get(target) ?? [])].map(([name, query]) => [name, query.root] as const)
 		];
 		for (const [query, t] of queries) {
 			if (t === undefined) continue;
@@ -855,14 +885,23 @@ const searchDoc = Effect.fnUntraced(function* (b: Build, c: ExposureInfo, a: str
 	if (index !== undefined) b.touch(c.model.name, SEARCH_COLUMN);
 	const readableLabel = yield* recordLabel(b, c, a, lv);
 	// a label across relations the reader reads unscoped (an arm keeping every row) is the one kept
-	const unscoped =
-		label?.stored !== false ||
-		label.paths.every((path) => {
+	const combinedLabelScope = (label?.stored === false ? label.paths : []).reduce<ResolvedScope>(
+		(acc, path) => {
 			const [field = path, ...tail] = path.split('.');
-			const arms = tail.length === 0 || !c.model.one.has(field) ? undefined : b.scope?.rows(`${c.path}.${field}`, b.queryOf(c.path));
-			return arms === undefined || arms.some((arm) => arm.t === 'const' && arm.value);
-		});
-	if (index !== undefined && hidden.length === 0 && (label === undefined || (readableLabel !== undefined && unscoped)))
+			const arms =
+				tail.length === 0 || !c.model.one.has(field)
+					? undefined
+					: b.scope?.rows(`${c.path}.${field}`, b.queryOf(c.path));
+			return intersectScopePredicates(acc, resolveScopeArms('scoped', arms));
+		},
+		{ kind: 'unscoped' }
+	);
+	const unscoped = label?.stored !== false || isScopeUnrestricted(combinedLabelScope);
+	if (
+		index !== undefined &&
+		hidden.length === 0 &&
+		(label === undefined || (readableLabel !== undefined && unscoped))
+	)
 		return { index, doc: index } satisfies Doc;
 	const parts: string[] = [];
 	if (readableLabel !== undefined) {
@@ -876,7 +915,8 @@ const searchDoc = Effect.fnUntraced(function* (b: Build, c: ExposureInfo, a: str
 	}
 	const spoken = readable.filter((f) => c.model.translated.includes(f));
 	if (spoken.length > 0) b.touch(c.model.name, I18N_COLUMN);
-	for (const f of spoken) parts.push(`coalesce(store_i18n_text(${a}.${q(I18N_COLUMN)}, ${lit(f)}), '')`);
+	for (const f of spoken)
+		parts.push(`coalesce(store_i18n_text(${a}.${q(I18N_COLUMN)}, ${lit(f)}), '')`);
 	const doc: Doc = {
 		index,
 		doc: parts.length === 0 ? "''::tsvector" : `fus_search_document(${parts.join(" || ' ' || ")})`
@@ -903,299 +943,311 @@ export const pred: (
 	a: string,
 	p: Pred,
 	lv: 'raw' | 'scoped'
-) => Fx<string> =
-	Effect.fnUntraced(function* (
-		b: Build,
-		c: ExposureInfo,
-		a: string,
-		p: Pred,
-		lv: 'raw' | 'scoped'
-	) {
-		switch (p.t) {
-			case 'const':
-				return p.value ? 'true' : 'false';
-			case 'and':
-			case 'or': {
-				if (p.of.length === 0) return p.t === 'and' ? 'true' : 'false';
-				const parts = yield* Effect.forEach(p.of, (x) => pred(b, c, a, x, lv));
-				return `(${parts.join(p.t === 'and' ? ' AND ' : ' OR ')})`;
-			}
-			// unknown collapses to false before negation, as in the JS evaluator
-			case 'not':
-				return `(NOT COALESCE(${yield* pred(b, c, a, p.of, lv)}, false))`;
-			case 'null':
-				return `(${yield* col(b, c, a, p.field, lv)} IS ${p.is ? '' : 'NOT '}NULL)`;
-			case 'cmp': {
-				const f = yield* fieldOf(b, c, p.field, lv);
-				const fold = (x: string) => (f.email === true ? `lower(${x})` : x);
-				return `(${fold(yield* col(b, c, a, p.field, lv))} ${OPS[p.op]} ${fold(yield* rhs(b, c, a, f, p.arg, lv, p))})`;
-			}
-			case 'like': {
-				const slot = b.slotOf(p);
-				return `(${yield* col(b, c, a, p.field, lv)} ILIKE ${b.bind(
-					p.pattern,
+) => Fx<string> = Effect.fnUntraced(function* (
+	b: Build,
+	c: ExposureInfo,
+	a: string,
+	p: Pred,
+	lv: 'raw' | 'scoped'
+) {
+	switch (p.t) {
+		case 'const':
+			return p.value ? 'true' : 'false';
+		case 'and':
+		case 'or': {
+			if (p.of.length === 0) return p.t === 'and' ? 'true' : 'false';
+			const parts = yield* Effect.forEach(p.of, (x) => pred(b, c, a, x, lv));
+			return `(${parts.join(p.t === 'and' ? ' AND ' : ' OR ')})`;
+		}
+		// unknown collapses to false before negation, as in the JS evaluator
+		case 'not':
+			return `(NOT COALESCE(${yield* pred(b, c, a, p.of, lv)}, false))`;
+		case 'null':
+			return `(${yield* col(b, c, a, p.field, lv)} IS ${p.is ? '' : 'NOT '}NULL)`;
+		case 'cmp': {
+			const f = yield* fieldOf(b, c, p.field, lv);
+			const fold = (x: string) => (f.email === true ? `lower(${x})` : x);
+			return `(${fold(yield* col(b, c, a, p.field, lv))} ${OPS[p.op]} ${fold(yield* rhs(b, c, a, f, p.arg, lv, p))})`;
+		}
+		case 'like': {
+			const slot = b.slotOf(p);
+			return `(${yield* col(b, c, a, p.field, lv)} ILIKE ${b.bind(
+				p.pattern,
+				'text',
+				slot === undefined
+					? undefined
+					: { kind: 'ir', slot, transform: { mode: 'raw' }, arrayExpr: false }
+			)})`;
+		}
+		case 'text': {
+			const slot = b.slotOf(p);
+			const normalize = (value: string) =>
+				p.mode === 'folded' ? `lower(${value})` : `regexp_replace(${value}, '\\D', '', 'g')`;
+			return `(${normalize(yield* col(b, c, a, p.field, lv))} = ${normalize(
+				b.bind(
+					p.value,
 					'text',
-					slot === undefined ? undefined : { kind: 'ir', slot, transform: { mode: 'raw' }, arrayExpr: false }
-				)})`;
-			}
-			case 'text': {
-				const slot = b.slotOf(p);
-				const normalize = (value: string) =>
-					p.mode === 'folded' ? `lower(${value})` : `regexp_replace(${value}, '\\D', '', 'g')`;
-				return `(${normalize(yield* col(b, c, a, p.field, lv))} = ${normalize(
-					b.bind(
-						p.value,
-						'text',
-						slot === undefined ? undefined : { kind: 'ir', slot, transform: { mode: 'raw' }, arrayExpr: false }
-					)
-				)})`;
-			}
-			case 'age':
-				return `(${yield* col(b, c, a, p.field, lv)} < ${b.once(`now() - ${b.bind(p.seconds, 'float8')} * interval '1 second'`)})`;
-			case 'in': {
-				const f = yield* fieldOf(b, c, p.field, lv);
-				const args = p.args;
-				if (!argument_list(args) && args._tag === 'Member') {
-					// the earlier member's rows are the composed statement's CTE `"m:<member>"`, already under its own scope;
-					// `field` may be a path through the member's relation arms (`employment_id.company_id`); a many arm's rows
-					// each give theirs (a lax jsonpath walks into the arrays)
-					const x = yield* col(b, c, a, p.field, lv),
-						m = b.alias(),
-						v = b.alias();
-					const path = lit(
-						`$${args.field
-							.split('.')
-							.map((part) => `."${part}"`)
-							.join('')}`
-					);
-					const hit = `(${x} = ANY(ARRAY(SELECT (${v} #>> '{}')::${f.pg} FROM ${q(args.member)} ${m}, jsonb_path_query(${m}.j::jsonb, ${path}) ${v} WHERE jsonb_typeof(${v}) <> 'null')))`;
-					return p.negated ? `(NOT COALESCE(${hit}, false))` : hit;
-				}
-				const raw = argument_list(args) ? args : yield* b.operand(args);
-				const list = (EffectArray.isArray<typeof raw>(raw) ? raw : raw === null ? [] : [raw]).map(
-					(x) => comparable(x)
+					slot === undefined
+						? undefined
+						: { kind: 'ir', slot, transform: { mode: 'raw' }, arrayExpr: false }
+				)
+			)})`;
+		}
+		case 'age':
+			return `(${yield* col(b, c, a, p.field, lv)} < ${b.once(`now() - ${b.bind(p.seconds, 'float8')} * interval '1 second'`)})`;
+		case 'in': {
+			const f = yield* fieldOf(b, c, p.field, lv);
+			const args = p.args;
+			if (!argument_list(args) && args._tag === 'Member') {
+				// the earlier member's rows are the composed statement's CTE `"m:<member>"`, already under its own scope;
+				// `field` may be a path through the member's relation arms (`employment_id.company_id`); a many arm's rows
+				// each give theirs (a lax jsonpath walks into the arrays)
+				const x = yield* col(b, c, a, p.field, lv),
+					m = b.alias(),
+					v = b.alias();
+				const path = lit(
+					`$${args.field
+						.split('.')
+						.map((part) => `."${part}"`)
+						.join('')}`
 				);
-				if (f.pg === 'uuid' && list.some((x) => typeof x !== 'string' || !UUID_PATTERN.test(x)))
-					return yield* invalid(`'${f.name}' takes ids`);
-				const column = yield* col(b, c, a, p.field, lv);
-				const x = f.email === true ? `lower(${column})` : column;
-				const inSpec: ParamSpec | undefined = argument_list(args)
-					? (() => {
-							const slot = b.slotOf(p);
-							return slot === undefined
-								? undefined
-								: {
-										kind: 'ir',
-										slot,
-										transform: { mode: 'in', name: f.name, pg: f.pg, email: f.email === true },
-										arrayExpr: true
-									};
-						})()
-					: args._tag === 'Var'
-						? {
-								kind: 'var',
-								operand: args,
-								transform: { mode: 'in', name: f.name, pg: f.pg, email: f.email === true },
-								arrayExpr: true
-							}
-						: undefined;
-				const hit = `(${x} = ANY(${b.bind(f.email === true ? list.map((v) => String(v).toLowerCase()) : list, `${f.pg}[]`, inSpec)}))`;
+				const hit = `(${x} = ANY(ARRAY(SELECT (${v} #>> '{}')::${f.pg} FROM ${q(args.member)} ${m}, jsonb_path_query(${m}.j::jsonb, ${path}) ${v} WHERE jsonb_typeof(${v}) <> 'null')))`;
 				return p.negated ? `(NOT COALESCE(${hit}, false))` : hit;
 			}
-			case 'has': {
-				const x = yield* col(b, c, a, p.field, lv);
-				const slot = b.slotOf(p);
-				return `(${x} @> ${b.bind(
-					[p.arg],
-					'text[]',
-					slot === undefined ? undefined : { kind: 'ir', slot, transform: { mode: 'has' }, arrayExpr: true }
-				)})`;
+			const raw = argument_list(args) ? args : yield* b.operand(args);
+			const list = (EffectArray.isArray<typeof raw>(raw) ? raw : raw === null ? [] : [raw]).map(
+				(x) => comparable(x)
+			);
+			if (f.pg === 'uuid' && list.some((x) => typeof x !== 'string' || !UUID_PATTERN.test(x)))
+				return yield* invalid(`'${f.name}' takes ids`);
+			const column = yield* col(b, c, a, p.field, lv);
+			const x = f.email === true ? `lower(${column})` : column;
+			const inSpec: ParamSpec | undefined = argument_list(args)
+				? (() => {
+						const slot = b.slotOf(p);
+						return slot === undefined
+							? undefined
+							: {
+									kind: 'ir',
+									slot,
+									transform: { mode: 'in', name: f.name, pg: f.pg, email: f.email === true },
+									arrayExpr: true
+								};
+					})()
+				: args._tag === 'Var'
+					? {
+							kind: 'var',
+							operand: args,
+							transform: { mode: 'in', name: f.name, pg: f.pg, email: f.email === true },
+							arrayExpr: true
+						}
+					: undefined;
+			const hit = `(${x} = ANY(${b.bind(f.email === true ? list.map((v) => String(v).toLowerCase()) : list, `${f.pg}[]`, inSpec)}))`;
+			return p.negated ? `(NOT COALESCE(${hit}, false))` : hit;
+		}
+		case 'has': {
+			const x = yield* col(b, c, a, p.field, lv);
+			const slot = b.slotOf(p);
+			return `(${x} @> ${b.bind(
+				[p.arg],
+				'text[]',
+				slot === undefined
+					? undefined
+					: { kind: 'ir', slot, transform: { mode: 'has' }, arrayExpr: true }
+			)})`;
+		}
+		case 'period': {
+			const f = yield* fieldOf(b, c, p.field, lv);
+			const x = yield* col(b, c, a, p.field, lv);
+			const date = f.period_of === 'date';
+			if (p.op === 'contains') {
+				const pg = date ? 'date' : 'timestamptz';
+				const at =
+					p.arg._tag === 'Field'
+						? yield* col(b, c, a, p.arg.field, lv)
+						: b.bind(
+								comparable(p.arg._tag === 'Lit' ? p.arg.value : yield* b.operand(p.arg)),
+								pg,
+								p.arg._tag === 'Var'
+									? {
+											kind: 'var',
+											operand: p.arg,
+											transform: { mode: 'period', pg },
+											arrayExpr: false
+										}
+									: undefined
+							);
+				return `(${x} @> ${at})`;
 			}
-			case 'period': {
-				const f = yield* fieldOf(b, c, p.field, lv);
-				const x = yield* col(b, c, a, p.field, lv);
-				const date = f.period_of === 'date';
-				if (p.op === 'contains') {
-					const pg = date ? 'date' : 'timestamptz';
-					const at =
-						p.arg._tag === 'Field'
-							? yield* col(b, c, a, p.arg.field, lv)
-							: b.bind(
-									comparable(p.arg._tag === 'Lit' ? p.arg.value : yield* b.operand(p.arg)),
-									pg,
-									p.arg._tag === 'Var'
-										? {
-												kind: 'var',
-												operand: p.arg,
-												transform: { mode: 'period', pg },
-												arrayExpr: false
-											}
-										: undefined
-								);
-					return `(${x} @> ${at})`;
-				}
-				if (p.lo._tag !== 'Lit' || p.hi._tag !== 'Lit') b.unusable();
-				const end = (e: Arg) => (e._tag === 'Lit' ? Effect.succeed(e.value) : b.operand(e));
-				// an exclusive date bound is the day after `to`; compare the inclusive ends
-				const [lo, hi] = [comparable(yield* end(p.lo)), comparable(yield* end(p.hi))];
-				if (date ? lo !== null && hi !== null && String(lo) > String(hi) : inverted(f, lo, hi))
-					return 'false';
-				const other = b.once(
-					date
-						? `daterange(${b.bind(lo, 'date')}, ${b.bind(hi, 'date')}, '[]')`
-						: `tstzrange(${b.bind(lo, 'timestamptz')}, ${b.bind(hi, 'timestamptz')}, '[)')`
+			if (p.lo._tag !== 'Lit' || p.hi._tag !== 'Lit') b.unusable();
+			const end = (e: Arg) => (e._tag === 'Lit' ? Effect.succeed(e.value) : b.operand(e));
+			// an exclusive date bound is the day after `to`; compare the inclusive ends
+			const [lo, hi] = [comparable(yield* end(p.lo)), comparable(yield* end(p.hi))];
+			if (date ? lo !== null && hi !== null && String(lo) > String(hi) : inverted(f, lo, hi))
+				return 'false';
+			const other = b.once(
+				date
+					? `daterange(${b.bind(lo, 'date')}, ${b.bind(hi, 'date')}, '[]')`
+					: `tstzrange(${b.bind(lo, 'timestamptz')}, ${b.bind(hi, 'timestamptz')}, '[)')`
+			);
+			return period_test(p.op, x, other, date);
+		}
+		case 'bound': {
+			const x = period_end(p.end, yield* col(b, c, a, p.field, lv), p.of);
+			return p.test.op === 'null'
+				? `(${x} IS ${p.test.is ? '' : 'NOT '}NULL)`
+				: `(${x} ${OPS[p.test.op]} ${b.bind(comparable(p.test.arg), p.of === 'date' ? 'date' : 'timestamptz')})`;
+		}
+		case 'geo': {
+			const x = yield* col(b, c, a, p.field, lv);
+			const [lat, lng] = [`(${x})[1]`, `(${x})[0]`];
+			if (p.near !== undefined)
+				return `(${metres(b, x, p.near[0])} <= ${b.bind(p.near[1], 'float8')})`;
+			const s = p.within;
+			if ('bbox' in s) {
+				const [u, v] = s.bbox;
+				return `(${lat} BETWEEN ${b.bind(Math.min(u.lat, v.lat), 'float8')} AND ${b.bind(Math.max(u.lat, v.lat), 'float8')} AND ${lng} BETWEEN ${b.bind(Math.min(u.lng, v.lng), 'float8')} AND ${b.bind(Math.max(u.lng, v.lng), 'float8')})`;
+			}
+			return `(${x} <@ ${b.bind(`(${s.polygon.map((pt) => `(${pt.lng},${pt.lat})`).join(',')})`, 'polygon')})`;
+		}
+		case 'search': {
+			const prevSearch = b.activeSearchSpec;
+			const slot = prevSearch === undefined ? b.slotOf(p) : undefined;
+			const searchSpec: ParamSpec | undefined =
+				prevSearch ??
+				(slot === undefined
+					? undefined
+					: { kind: 'ir', slot, transform: { mode: 'raw' }, arrayExpr: false });
+			b.activeSearchSpec = searchSpec;
+			try {
+				const own = matches(
+					yield* searchDoc(b, c, a, lv),
+					b.once(`fus_search_filter(${b.bind(p.text, 'text', searchSpec)})`)
 				);
-				return period_test(p.op, x, other, date);
-			}
-			case 'bound': {
-				const x = period_end(p.end, yield* col(b, c, a, p.field, lv), p.of);
-				return p.test.op === 'null'
-					? `(${x} IS ${p.test.is ? '' : 'NOT '}NULL)`
-					: `(${x} ${OPS[p.test.op]} ${b.bind(comparable(p.test.arg), p.of === 'date' ? 'date' : 'timestamptz')})`;
-			}
-			case 'geo': {
-				const x = yield* col(b, c, a, p.field, lv);
-				const [lat, lng] = [`(${x})[1]`, `(${x})[0]`];
-				if (p.near !== undefined)
-					return `(${metres(b, x, p.near[0])} <= ${b.bind(p.near[1], 'float8')})`;
-				const s = p.within;
-				if ('bbox' in s) {
-					const [u, v] = s.bbox;
-					return `(${lat} BETWEEN ${b.bind(Math.min(u.lat, v.lat), 'float8')} AND ${b.bind(Math.max(u.lat, v.lat), 'float8')} AND ${lng} BETWEEN ${b.bind(Math.min(u.lng, v.lng), 'float8')} AND ${b.bind(Math.max(u.lng, v.lng), 'float8')})`;
-				}
-				return `(${x} <@ ${b.bind(`(${s.polygon.map((pt) => `(${pt.lng},${pt.lat})`).join(',')})`, 'polygon')})`;
-			}
-			case 'search': {
-				const prevSearch = b.activeSearchSpec;
-				const slot = prevSearch === undefined ? b.slotOf(p) : undefined;
-				const searchSpec: ParamSpec | undefined =
-					prevSearch ??
-					(slot === undefined
-						? undefined
-						: { kind: 'ir', slot, transform: { mode: 'raw' }, arrayExpr: false });
-				b.activeSearchSpec = searchSpec;
-				try {
-					const own = matches(yield* searchDoc(b, c, a, lv), b.once(`fus_search_filter(${b.bind(p.text, 'text', searchSpec)})`));
-					const linked = yield* searchLinks(b, c, a, p.text, p.via ?? [], lv);
-					return linked.length === 0 ? own : `(${[own, ...linked].join(' OR ')})`;
-				} finally {
-					b.activeSearchSpec = prevSearch;
-				}
-			}
-			case 'similar': {
-				b.unusable();
-				if (p.vector === undefined)
-					return yield* invalid('$similar was not embedded before compiling');
-				// of what this reader reads: the nearest, and every row nearly as near (within SIMILAR_BAND of it), at most `top`
-				// ponytail: one cosine band for every model (measured on text-embedding-3-small); per-model bands if another drifts
-				const t = b.alias(),
-					n = b.alias(),
-					x = `${t}.${q(EMBEDDING_COLUMN)}`,
-					d = `(${x} <=> ${b.bind(`[${p.vector.join(',')}]`, 'vector')})`;
-				// an embedding cannot be rebuilt from what a reader sees: only rows it reads every embedded field of are near
-				const semantic = c.model.semantic?.fields ?? [];
-				b.touch(c.model.name, EMBEDDING_COLUMN);
-				yield* exposedAll(c, semantic, lv, '$similar');
-				return `(${a}."id" IN (SELECT ${n}."id" FROM (SELECT ${t}."id", ${d} AS d, min(${d}) OVER () AS best FROM ${b.from(c.model.name)} ${t} WHERE ${conj(yield* scope(b, c, t, lv), `${x} IS NOT NULL`)} ORDER BY ${d}, ${t}."id" LIMIT ${b.bind(p.top, 'int8')}) ${n} WHERE ${n}.d <= ${n}.best + ${SIMILAR_BAND}))`;
-			}
-			case 'path':
-			case 'each':
-			case 'arm': {
-				const base = p.field === ELEMENT ? b.elements.at(-1) : yield* col(b, c, a, p.field, lv);
-				if (base === undefined)
-					return yield* invalid('an element predicate outside a list quantifier');
-				const at = json_path(p.path);
-				if (p.t === 'arm') {
-					const inner = yield* pred(b, c, a, p.pred, lv);
-					return `(CASE WHEN (${base} #>> ${at}) = ${b.bind(p.arm, 'text')} THEN COALESCE(${inner}, false) ELSE false END)`;
-				}
-				const value = p.path.length === 0 ? base : `(${base} #> ${at})`;
-				if (p.t === 'each') {
-					const e = b.alias();
-					b.elements.push(`${e}.v`);
-					const inner = yield* pred(b, c, a, p.pred, lv);
-					b.elements.pop();
-					const items = `jsonb_array_elements(CASE WHEN jsonb_typeof(${value}) = 'array' THEN ${value} ELSE '[]'::jsonb END) ${e}(v)`;
-					if (p.q === 'some') return `EXISTS (SELECT 1 FROM ${items} WHERE ${inner})`;
-					if (p.q === 'none') return `(NOT EXISTS (SELECT 1 FROM ${items} WHERE ${inner}))`;
-					return `(NOT EXISTS (SELECT 1 FROM ${items} WHERE NOT COALESCE(${inner}, false)))`;
-				}
-				return pathTest(b, value, `(${base} #>> ${at})`, p.pg, p.test);
-			}
-			case 'json': {
-				const x = yield* col(b, c, a, p.field, lv);
-				return `(${x} @> ${b.bind(JSON.stringify(p.contains), 'jsonb')})`;
-			}
-			case 'sync': {
-				const key = c.model.syncs[p.sync];
-				if (key === undefined) return yield* invalid(`'${c.model.name}' has no write sync '${p.sync}'`);
-				if (p.status.length === 0) return 'false';
-				const id = keyAt(b, c, a),
-					pg = c.model.fields.get(c.model.key[0] ?? 'id')?.pg ?? 'text',
-					outbox = b.from('sys_outbox'),
-					sync = b.bind(key, 'text');
-				// the rows a connection's latest entry gives `state`: the sync's entries of those statuses (an index's), then
-				// each row by its key (the entry's text cast to the key's own type, so the key's index finds it)
-				const given = (state: SyncStatus) => {
-					const o = b.alias(),
-						newer = b.alias();
-					const record = pg === 'text' ? `${o}."record"` : `${o}."record"::${pg}`;
-					return `${id} IN (SELECT ${record} FROM ${outbox} ${o} WHERE ${o}."sync" = ${sync} AND ${o}."status" IN (${OUTBOX_STATUS[state].map(lit).join(', ')}) AND ${sync_visible(`${o}."status"`, `${o}."error"`)} AND NOT EXISTS (SELECT 1 FROM ${outbox} ${newer} WHERE ${newer}."sync" = ${o}."sync" AND ${newer}."instance" = ${o}."instance" AND ${newer}."record" = ${o}."record" AND ${newer}."seq" > ${o}."seq" AND ${sync_visible(`${newer}."status"`, `${newer}."error"`)}))`;
-				};
-				// a row's state is the first of SYNC_STATUS given: one of `status`, unless an earlier one outside it is given too
-				const states = p.status.map((state) =>
-					conj(
-						given(state),
-						...SYNC_STATUS.slice(0, SYNC_STATUS.indexOf(state))
-							.filter((s) => !p.status.includes(s))
-							.map((s) => `NOT (${given(s)})`)
-					)
-				);
-				return `(${states.join(' OR ')})`;
-			}
-			case 'one':
-			case 'many':
-			case 'count':
-			case 'agg': {
-				// a hop the statement tests on many rows is tested against its set, resolved once (`hop`)
-				const set = b.few ? undefined : yield* hop(b, c, p, lv);
-				const column = set === undefined ? '' : `${a}.${q(set.column)}`;
-				const as = b.gate?.p === p ? b.gate.as : undefined;
-				if (set !== undefined && as === 'drive') return `(${column} = ANY(ARRAY(SELECT k FROM ${set.set})))`;
-				// tested by key against the set, hashed once (never joined: a plan would read the rows the set points at)
-				const member = set === undefined ? '' : `COALESCE(${column} IN (SELECT k FROM ${set.set}), false)`;
-				if (set !== undefined && as === 'member') return member;
-				const r = yield* relation(b, c, p.rel, p.target, lv);
-				const t = b.alias();
-				// …and inside the test of one row, each hop by its set
-				const few = b.few;
-				b.few = false;
-				const from = `FROM ${b.from(r.t.model.name)} ${t} WHERE ${conj(yield* r.link(a, t), yield* scope(b, r.t, t, lv))}`;
-				const inner = p.t === 'agg' || p.t === 'count' ? 'true' : yield* pred(b, r.t, t, p.pred, lv);
-				b.few = few;
-				if (p.t === 'agg') {
-					const f = yield* fieldOf(b, r.t, p.of, lv);
-					const x =
-						p.fn === 'sum'
-							? `COALESCE(sum(${t}.${q(f.column)}), 0)`
-							: `${p.fn}(${t}.${q(f.column)})`;
-					const pg = p.fn === 'sum' || p.fn === 'avg' ? 'numeric' : f.pg;
-					return `((SELECT ${x} ${from}) ${p.op === 'ne' ? '<>' : OPS[p.op]} ${b.bind(comparable(p.arg), pg)})`;
-				}
-				if (p.t === 'count')
-					return `((SELECT count(*) ${from}) ${p.op === 'ne' ? '<>' : OPS[p.op]} ${b.bind(p.n, 'int8')})`;
-				// `none` holds where no child matches, `every` where none fails: the complement of the hop's set
-				const not = p.t === 'many' && p.q !== 'some' ? 'NOT ' : '';
-				const cond = p.t === 'many' && p.q === 'every' ? `NOT COALESCE(${inner}, false)` : inner;
-				const exists = not === '' ? `EXISTS (SELECT 1 ${from} AND ${cond})` : `(NOT EXISTS (SELECT 1 ${from} AND ${cond}))`;
-				// past its bound a row is tested through the relationship, one lookup each: fenced, so no plan hashes the
-				// whole related table instead
-				return set === undefined || as === 'walk'
-					? exists
-					: `(CASE WHEN ${set.narrow} THEN ${not}${member} ELSE ${not}EXISTS (SELECT 1 ${from} AND ${cond} OFFSET 0) END)`;
+				const linked = yield* searchLinks(b, c, a, p.text, p.via ?? [], lv);
+				return linked.length === 0 ? own : `(${[own, ...linked].join(' OR ')})`;
+			} finally {
+				b.activeSearchSpec = prevSearch;
 			}
 		}
-	});
+		case 'similar': {
+			b.unusable();
+			if (p.vector === undefined)
+				return yield* invalid('$similar was not embedded before compiling');
+			// of what this reader reads: the nearest, and every row nearly as near (within SIMILAR_BAND of it), at most `top`
+			// ponytail: one cosine band for every model (measured on text-embedding-3-small); per-model bands if another drifts
+			const t = b.alias(),
+				n = b.alias(),
+				x = `${t}.${q(EMBEDDING_COLUMN)}`,
+				d = `(${x} <=> ${b.bind(`[${p.vector.join(',')}]`, 'vector')})`;
+			// an embedding cannot be rebuilt from what a reader sees: only rows it reads every embedded field of are near
+			const semantic = c.model.semantic?.fields ?? [];
+			b.touch(c.model.name, EMBEDDING_COLUMN);
+			yield* exposedAll(c, semantic, lv, '$similar');
+			return `(${a}."id" IN (SELECT ${n}."id" FROM (SELECT ${t}."id", ${d} AS d, min(${d}) OVER () AS best FROM ${b.from(c.model.name)} ${t} WHERE ${conj(yield* scope(b, c, t, lv), `${x} IS NOT NULL`)} ORDER BY ${d}, ${t}."id" LIMIT ${b.bind(p.top, 'int8')}) ${n} WHERE ${n}.d <= ${n}.best + ${SIMILAR_BAND}))`;
+		}
+		case 'path':
+		case 'each':
+		case 'arm': {
+			const base = p.field === ELEMENT ? b.elements.at(-1) : yield* col(b, c, a, p.field, lv);
+			if (base === undefined)
+				return yield* invalid('an element predicate outside a list quantifier');
+			const at = json_path(p.path);
+			if (p.t === 'arm') {
+				const inner = yield* pred(b, c, a, p.pred, lv);
+				return `(CASE WHEN (${base} #>> ${at}) = ${b.bind(p.arm, 'text')} THEN COALESCE(${inner}, false) ELSE false END)`;
+			}
+			const value = p.path.length === 0 ? base : `(${base} #> ${at})`;
+			if (p.t === 'each') {
+				const e = b.alias();
+				b.elements.push(`${e}.v`);
+				const inner = yield* pred(b, c, a, p.pred, lv);
+				b.elements.pop();
+				const items = `jsonb_array_elements(CASE WHEN jsonb_typeof(${value}) = 'array' THEN ${value} ELSE '[]'::jsonb END) ${e}(v)`;
+				if (p.q === 'some') return `EXISTS (SELECT 1 FROM ${items} WHERE ${inner})`;
+				if (p.q === 'none') return `(NOT EXISTS (SELECT 1 FROM ${items} WHERE ${inner}))`;
+				return `(NOT EXISTS (SELECT 1 FROM ${items} WHERE NOT COALESCE(${inner}, false)))`;
+			}
+			return pathTest(b, value, `(${base} #>> ${at})`, p.pg, p.test);
+		}
+		case 'json': {
+			const x = yield* col(b, c, a, p.field, lv);
+			return `(${x} @> ${b.bind(JSON.stringify(p.contains), 'jsonb')})`;
+		}
+		case 'sync': {
+			const key = c.model.syncs[p.sync];
+			if (key === undefined)
+				return yield* invalid(`'${c.model.name}' has no write sync '${p.sync}'`);
+			if (p.status.length === 0) return 'false';
+			const id = keyAt(b, c, a),
+				pg = c.model.fields.get(c.model.key[0] ?? 'id')?.pg ?? 'text',
+				outbox = b.from('sys_outbox'),
+				sync = b.bind(key, 'text');
+			// the rows a connection's latest entry gives `state`: the sync's entries of those statuses (an index's), then
+			// each row by its key (the entry's text cast to the key's own type, so the key's index finds it)
+			const given = (state: SyncStatus) => {
+				const o = b.alias(),
+					newer = b.alias();
+				const record = pg === 'text' ? `${o}."record"` : `${o}."record"::${pg}`;
+				return `${id} IN (SELECT ${record} FROM ${outbox} ${o} WHERE ${o}."sync" = ${sync} AND ${o}."status" IN (${OUTBOX_STATUS[state].map(lit).join(', ')}) AND ${sync_visible(`${o}."status"`, `${o}."error"`)} AND NOT EXISTS (SELECT 1 FROM ${outbox} ${newer} WHERE ${newer}."sync" = ${o}."sync" AND ${newer}."instance" = ${o}."instance" AND ${newer}."record" = ${o}."record" AND ${newer}."seq" > ${o}."seq" AND ${sync_visible(`${newer}."status"`, `${newer}."error"`)}))`;
+			};
+			// a row's state is the first of SYNC_STATUS given: one of `status`, unless an earlier one outside it is given too
+			const states = p.status.map((state) =>
+				conj(
+					given(state),
+					...SYNC_STATUS.slice(0, SYNC_STATUS.indexOf(state))
+						.filter((s) => !p.status.includes(s))
+						.map((s) => `NOT (${given(s)})`)
+				)
+			);
+			return `(${states.join(' OR ')})`;
+		}
+		case 'one':
+		case 'many':
+		case 'count':
+		case 'agg': {
+			// a hop the statement tests on many rows is tested against its set, resolved once (`hop`)
+			const set = b.few ? undefined : yield* hop(b, c, p, lv);
+			const column = set === undefined ? '' : `${a}.${q(set.column)}`;
+			const as = b.gate?.p === p ? b.gate.as : undefined;
+			if (set !== undefined && as === 'drive')
+				return `(${column} = ANY(ARRAY(SELECT k FROM ${set.set})))`;
+			// tested by key against the set, hashed once (never joined: a plan would read the rows the set points at)
+			const member =
+				set === undefined ? '' : `COALESCE(${column} IN (SELECT k FROM ${set.set}), false)`;
+			if (set !== undefined && as === 'member') return member;
+			const r = yield* relation(b, c, p.rel, p.target, lv);
+			const t = b.alias();
+			// …and inside the test of one row, each hop by its set
+			const few = b.few;
+			b.few = false;
+			const from = `FROM ${b.from(r.t.model.name)} ${t} WHERE ${conj(yield* r.link(a, t), yield* scope(b, r.t, t, lv))}`;
+			const inner = p.t === 'agg' || p.t === 'count' ? 'true' : yield* pred(b, r.t, t, p.pred, lv);
+			b.few = few;
+			if (p.t === 'agg') {
+				const f = yield* fieldOf(b, r.t, p.of, lv);
+				const x =
+					p.fn === 'sum' ? `COALESCE(sum(${t}.${q(f.column)}), 0)` : `${p.fn}(${t}.${q(f.column)})`;
+				const pg = p.fn === 'sum' || p.fn === 'avg' ? 'numeric' : f.pg;
+				return `((SELECT ${x} ${from}) ${p.op === 'ne' ? '<>' : OPS[p.op]} ${b.bind(comparable(p.arg), pg)})`;
+			}
+			if (p.t === 'count')
+				return `((SELECT count(*) ${from}) ${p.op === 'ne' ? '<>' : OPS[p.op]} ${b.bind(p.n, 'int8')})`;
+			// `none` holds where no child matches, `every` where none fails: the complement of the hop's set
+			const not = p.t === 'many' && p.q !== 'some' ? 'NOT ' : '';
+			const cond = p.t === 'many' && p.q === 'every' ? `NOT COALESCE(${inner}, false)` : inner;
+			const exists =
+				not === ''
+					? `EXISTS (SELECT 1 ${from} AND ${cond})`
+					: `(NOT EXISTS (SELECT 1 ${from} AND ${cond}))`;
+			// past its bound a row is tested through the relationship, one lookup each: fenced, so no plan hashes the
+			// whole related table instead
+			return set === undefined || as === 'walk'
+				? exists
+				: `(CASE WHEN ${set.narrow} THEN ${not}${member} ELSE ${not}EXISTS (SELECT 1 ${from} AND ${cond} OFFSET 0) END)`;
+		}
+	}
+});
 
 /** A test of the value at a path: `value` the jsonb there, `text` its text (`#>>`), cast to `pg` to compare. */
 function pathTest(b: Build, value: string, text: string, pg: string, t: PathTest): string {
@@ -1262,7 +1314,14 @@ function wire_text(f: FieldInfo, x: string, a: string): string {
 	if (f.arms !== undefined) return jsonText(wire(f, x, a));
 	if (f.pg === 'numeric') return plainString(`(${x})::text`);
 	if (f.pg === 'timestamptz') return plainString(iso(x));
-	return f.pg === 'uuid' || f.pg === 'date' || f.pg === 'time' || f.pg === 'text' || f.pg === 'bool' || f.pg === 'int8' || f.pg === 'int4' || f.pg === 'jsonb'
+	return f.pg === 'uuid' ||
+		f.pg === 'date' ||
+		f.pg === 'time' ||
+		f.pg === 'text' ||
+		f.pg === 'bool' ||
+		f.pg === 'int8' ||
+		f.pg === 'int4' ||
+		f.pg === 'jsonb'
 		? valueText(f.pg, x)
 		: jsonText(wire(f, x, a));
 }
@@ -1285,28 +1344,39 @@ const item = Effect.fnUntraced(function* (
 const links = (b: Build, c: ExposureInfo, s: SelectIR): readonly string[] | undefined => {
 	const rels = Object.entries(s.relations);
 	// a label across a relation reads the record each row names, as a layer does
-	const hops = c.model.record_label?.stored === false && !b.staged
-		? c.model.record_label.paths.flatMap((path) => {
-				const [field = path, ...tail] = path.split('.');
-				return tail.length > 0 && c.model.one.has(field) ? [field] : [];
-			})
-		: [];
+	const hops =
+		c.model.record_label?.stored === false && !b.staged
+			? c.model.record_label.paths.flatMap((path) => {
+					const [field = path, ...tail] = path.split('.');
+					return tail.length > 0 && c.model.one.has(field) ? [field] : [];
+				})
+			: [];
 	if (rels.length === 0 && hops.length === 0) return undefined;
 	const out = new Set([...c.model.key, ...hops]);
 	for (const [rel, r] of rels) {
 		const one = c.model.one.get(rel);
 		if (one !== undefined)
-			for (const target of r.targets ?? [r.target]) out.add(one.targets.length > 1 ? `${rel}__${target}` : rel);
+			for (const target of r.targets ?? [r.target])
+				out.add(one.targets.length > 1 ? `${rel}__${target}` : rel);
 	}
 	for (const column of out) b.touch(c.model.name, column);
 	return [...out];
 };
 /** A level's rows as a named set of their links (`links`), read by every layer below it; `undefined` without layers. */
-const rowsOf = (b: Build, c: ExposureInfo, s: SelectIR, a: string, from: string, carry: readonly string[] = []) => {
+const rowsOf = (
+	b: Build,
+	c: ExposureInfo,
+	s: SelectIR,
+	a: string,
+	from: string,
+	carry: readonly string[] = []
+) => {
 	const columns = links(b, c, s);
 	return columns === undefined
 		? undefined
-		: b.cte(`SELECT ${[...columns.map((column) => `${a}.${q(column)}`), ...carry].join(', ')} FROM ${from}`);
+		: b.cte(
+				`SELECT ${[...columns.map((column) => `${a}.${q(column)}`), ...carry].join(', ')} FROM ${from}`
+			);
 };
 /**
  * The members of one level's row: the key, the fields, its label, its translations, and each selected relation as its rows read for the
@@ -1357,7 +1427,10 @@ export const items: (
 	if (c.model.record_label?.stored === false && !b.staged) {
 		const label = yield* recordLabel(b, c, a, lv, undefined, undefined, rows);
 		const fallback = key.length === 1 ? `${keyAt(b, c, a)}::text` : 'NULL::text';
-		out.push(['$label', `coalesce(to_json(coalesce(${label ?? 'NULL::text'}, ${fallback}))::text, 'null')`]);
+		out.push([
+			'$label',
+			`coalesce(to_json(coalesce(${label ?? 'NULL::text'}, ${fallback}))::text, 'null')`
+		]);
 	}
 	const spoken = b.i18n ? c.model.translated.filter((f) => fields.includes(f)) : [];
 	if (spoken.length > 0) {
@@ -1421,7 +1494,14 @@ const printed = Effect.fnUntraced(function* (
 	const rows =
 		o.found !== undefined && links(b, c, s) !== undefined
 			? b.cte(o.found)
-			: rowsOf(b, c, s, a, `${o.from}${ordered}${o.limit === null ? '' : ` LIMIT ${o.limit}`}`, o.carry);
+			: rowsOf(
+					b,
+					c,
+					s,
+					a,
+					`${o.from}${ordered}${o.limit === null ? '' : ` LIMIT ${o.limit}`}`,
+					o.carry
+				);
 	const inner = `SELECT ${[`${a}.*`, ...o.columns.map(([name, sql]) => `${sql} AS ${q(name)}`)].join(', ')} FROM ${rows === undefined ? `${o.from}${ordered}${o.limit === null ? '' : ` LIMIT ${o.limit}`}` : `${o.again(rows)}${ordered}`}`;
 	const members = [...(yield* root(b, c, a, s, lv, o.one, rows)), ...o.tail(a)];
 	return `SELECT ${object_text(members)} AS j FROM (${inner}) ${a}`;
@@ -1435,7 +1515,8 @@ const keyIn = (b: Build, c: ExposureInfo, a: string, rows: string) => {
 		: `(${c.model.key.map((k) => `${a}.${q(k)}`).join(', ')}) IN (SELECT ${c.model.key.map(q).join(', ')} FROM ${rows})`;
 };
 /** A map's member for the row at `a`: the JSON text kept under its key (`->>`), `fallback` when there is none. */
-const lookup = (map: string, key: string, fallback: string) => `coalesce(${map} ->> (${key})::text, ${fallback})`;
+const lookup = (map: string, key: string, fallback: string) =>
+	`coalesce(${map} ->> (${key})::text, ${fallback})`;
 /**
  * A relation's value on every row of a level, read for the whole level at once (`rows`, its rows as a set): one
  * statement-level map of its rows' text, keyed by the row each belongs to, which each row looks its own up in. A
@@ -1521,7 +1602,15 @@ const arm = Effect.fnUntraced(function* (
 	// numbered within its parent in its own order (the sort reads the rows' columns, not their text), then kept to its limit
 	const numbered = `(SELECT ${t}.*${through === undefined ? '' : `, ${owner} AS "$p"`}, row_number() OVER (PARTITION BY ${owner} ORDER BY ${ord}) AS "$n" FROM ${joined} WHERE ${where}) ${t} WHERE ${t}."$n" <= ${limit}`;
 	const by = through === undefined ? `${t}.${q(many.column)}` : `${t}."$p"`;
-	const members = yield* items(b, x.t, t, r.select, lv, false, rowsOf(b, x.t, r.select, t, numbered));
+	const members = yield* items(
+		b,
+		x.t,
+		t,
+		r.select,
+		lv,
+		false,
+		rowsOf(b, x.t, r.select, t, numbered)
+	);
 	return lookup(
 		`(SELECT jsonb_object_agg(g.p, g.v) FROM (SELECT ${by}::text AS p, ${listText(object_text(members), ord)} AS v FROM ${numbered} GROUP BY ${by}) g)`,
 		key,
@@ -1585,7 +1674,11 @@ const order_by = Effect.fnUntraced(function* (
 				return k;
 			}
 			if (f.period_of !== undefined) {
-				const k: Key = { expr: `lower(${expr})`, pg: f.period_of === 'date' ? 'date' : 'timestamptz', dir };
+				const k: Key = {
+					expr: `lower(${expr})`,
+					pg: f.period_of === 'date' ? 'date' : 'timestamptz',
+					dir
+				};
 				return k;
 			}
 			if (UNORDERED.has(f.kind) || UNORDERED.has(f.pg) || f.many === true)
@@ -1847,7 +1940,8 @@ export const compile = Effect.fn('Store.compile')(function* (
 	let search: string | null = null;
 	let first: Key[] = [];
 	/** The read's own search document when it is built as the read runs: built once a row (`lateral`), and what reads it. */
-	let built: { readonly lateral: string; readonly match: string; readonly first: Key[] } | undefined;
+	let built:
+		{ readonly lateral: string; readonly match: string; readonly first: Key[] } | undefined;
 	if (ir.search !== undefined) {
 		if (c.model.search.length === 0)
 			return yield* invalid(`'${c.name}' declares no searchable fields`);
@@ -1904,11 +1998,31 @@ export const compile = Effect.fn('Store.compile')(function* (
 					ir.where === undefined ? null : yield* pred(b, c, l, ir.where, lv),
 					lMatch
 				);
-			b.cte(`SELECT ${keyList(v)}, (${vx} <=> ${vecParam}) AS d FROM ${b.from(c.model.name)} ${v} WHERE ${vWhere} ORDER BY ${vx} <=> ${vecParam} LIMIT ${candidateLimit}`, '$vec', true);
-			b.cte(`SELECT ${keyList(vt)}, rank() OVER (ORDER BY ${vt}.d) AS r FROM "$vec" ${vt}`, '$vec_rank', true);
-			b.cte(`SELECT ${keyList(l)}, ${lRank} AS s FROM ${b.from(c.model.name)} ${l} WHERE ${lWhere} ORDER BY ${lRank} DESC, ${keyOrder(l)} LIMIT ${candidateLimit}`, '$fts', true);
-			b.cte(`SELECT ${keyList(ft)}, rank() OVER (ORDER BY ${ft}.s DESC) AS r FROM "$fts" ${ft}`, '$fts_rank', true);
-			b.cte(`SELECT ${keyCoalesce(fr, vr)}, (COALESCE(1.0 / (60 + ${fr}.r), 0) + COALESCE(1.0 / (60 + ${vr}.r), 0))::float8 AS score FROM "$fts_rank" ${fr} FULL OUTER JOIN "$vec_rank" ${vr} ON ${keyJoin(fr, vr)}`, '$fused', true);
+			b.cte(
+				`SELECT ${keyList(v)}, (${vx} <=> ${vecParam}) AS d FROM ${b.from(c.model.name)} ${v} WHERE ${vWhere} ORDER BY ${vx} <=> ${vecParam} LIMIT ${candidateLimit}`,
+				'$vec',
+				true
+			);
+			b.cte(
+				`SELECT ${keyList(vt)}, rank() OVER (ORDER BY ${vt}.d) AS r FROM "$vec" ${vt}`,
+				'$vec_rank',
+				true
+			);
+			b.cte(
+				`SELECT ${keyList(l)}, ${lRank} AS s FROM ${b.from(c.model.name)} ${l} WHERE ${lWhere} ORDER BY ${lRank} DESC, ${keyOrder(l)} LIMIT ${candidateLimit}`,
+				'$fts',
+				true
+			);
+			b.cte(
+				`SELECT ${keyList(ft)}, rank() OVER (ORDER BY ${ft}.s DESC) AS r FROM "$fts" ${ft}`,
+				'$fts_rank',
+				true
+			);
+			b.cte(
+				`SELECT ${keyCoalesce(fr, vr)}, (COALESCE(1.0 / (60 + ${fr}.r), 0) + COALESCE(1.0 / (60 + ${vr}.r), 0))::float8 AS score FROM "$fts_rank" ${fr} FULL OUTER JOIN "$vec_rank" ${vr} ON ${keyJoin(fr, vr)}`,
+				'$fused',
+				true
+			);
 			const fused = `"$fused" ${f} JOIN ${table} ON ${keyJoin(a, f)}`;
 			const body = yield* printed(b, c, a, ir.select, lv, {
 				one: false,
@@ -1939,13 +2053,21 @@ export const compile = Effect.fn('Store.compile')(function* (
 			// ranked, a row matching any word is found and those matching every word lead; sorted, nothing would lead, so a
 			// row matches every word
 			const ranks = (ir.order?.length ?? 0) === 0;
-			const query = b.once(ranks ? `fus_search_query(${term}, false)` : `fus_search_filter(${term})`);
+			const query = b.once(
+				ranks ? `fus_search_query(${term}, false)` : `fus_search_filter(${term})`
+			);
 			const linked = yield* searchLinks(b, c, a, ir.search, [], lv);
 			const match = (d: string, own = matches(doc, query, d)) =>
 				linked.length === 0 ? own : `(${own} OR ${linked.join(' OR ')})`;
 			const rank = (d: string): Key[] =>
 				ranks
-					? [{ expr: `((coalesce(${d} @@ ${b.once(`fus_search_query(${term}, true)`)}, false)::int * 2 + coalesce(ts_rank('{1,1,1,1}', ${d}, ${query}), 0) + 0.1 / (1 + length(${d})))::float8)`, pg: 'float8', dir: 'desc' }]
+					? [
+							{
+								expr: `((coalesce(${d} @@ ${b.once(`fus_search_query(${term}, true)`)}, false)::int * 2 + coalesce(ts_rank('{1,1,1,1}', ${d}, ${query}), 0) + 0.1 / (1 + length(${d})))::float8)`,
+								pg: 'float8',
+								dir: 'desc'
+							}
+						]
 					: [];
 			search = match(doc.doc);
 			first = rank(doc.doc);
@@ -1956,7 +2078,9 @@ export const compile = Effect.fn('Store.compile')(function* (
 				built = {
 					lateral: ` CROSS JOIN LATERAL (SELECT ${doc.doc} AS d OFFSET 0) ${d}`,
 					match: conj(
-						doc.index === undefined ? null : match(doc.index, `coalesce(${doc.index} @@ ${query}, false)`),
+						doc.index === undefined
+							? null
+							: match(doc.index, `coalesce(${doc.index} @@ ${query}, false)`),
 						match(`${d}.d`, `coalesce(${d}.d @@ ${query}, false)`)
 					),
 					first: rank(`${d}.d`)
@@ -1978,7 +2102,10 @@ export const compile = Effect.fn('Store.compile')(function* (
 		field,
 		dir: ir.order?.find((key) => key.field === field)?.dir ?? 'asc'
 	}));
-	const ordering = [...groupOrder, ...(ir.order ?? []).filter(({ field }) => !groups.includes(field))];
+	const ordering = [
+		...groupOrder,
+		...(ir.order ?? []).filter(({ field }) => !groups.includes(field))
+	];
 	// a computed sort key (a search's rank, a distance, a related or inline field) is computed once per row: the order,
 	// the cursor and a later page's seek all read it, and each would compute it again. Led by one, a page sorts every row
 	// its filter keeps: their ids and keys alone are read once (fenced), a related key joined once to the scan (never
@@ -1997,7 +2124,8 @@ export const compile = Effect.fn('Store.compile')(function* (
 		? yield* order_by(b, c, a, ordering, lv, built?.first ?? first, joins)
 		: yield* order_by(b, c, a, ordering, lv, first);
 	const ranked = b.alias();
-	const computed = groups.length === 0 ? keys.flatMap((k, i) => (column.test(k.expr) ? [] : [{ k, i }])) : [];
+	const computed =
+		groups.length === 0 ? keys.flatMap((k, i) => (column.test(k.expr) ? [] : [{ k, i }])) : [];
 	const lateral =
 		computed.length === 0 || led
 			? ''
@@ -2016,19 +2144,27 @@ export const compile = Effect.fn('Store.compile')(function* (
 			? seek(b, sorted, yield* decodeCursor(page.after, h, sorted.length))
 			: null;
 	const limit = pageLimit(page);
-	const take = b.bind(limit === 'all' ? STORE_LIMITS.page.all + 1 : limit + 1, 'int', { kind: 'take' });
+	const take = b.bind(limit === 'all' ? STORE_LIMITS.page.all + 1 : limit + 1, 'int', {
+		kind: 'take'
+	});
 	// a page crossing a hop its filter takes whole reads it from the side its reader's scope keeps narrow (`bounds`),
 	// decided before its filter compiles: a walked row is tested against the same set. A page led by a computed key reads
 	// every row its filter keeps, from the related side whenever the hop's set is held.
 	const arms = lv === 'scoped' ? b.scope?.rows(c.path, b.queryOf(c.path)) : undefined;
 	// a policy's arm compiles raw (its own paths, no exposure), as `scope` compiles it; the read's own `where` as the read
-	const gates = groups.length === 0 && c.model.key.length === 1 && c.model.key[0] === 'id' && !pinned(ir.where);
+	const gates =
+		groups.length === 0 && c.model.key.length === 1 && c.model.key[0] === 'id' && !pinned(ir.where);
 	const armHop = gates && arms?.length === 1 ? gatedHop(arms[0]) : undefined;
 	const gate = armHop ?? (gates ? gatedHop(ir.where) : undefined);
 	let set: Hop | undefined;
-	if (gate !== undefined && (gate.t === 'one' || c.model.many.get(gate.rel)?.through === undefined)) {
+	if (
+		gate !== undefined &&
+		(gate.t === 'one' || c.model.many.get(gate.rel)?.through === undefined)
+	) {
 		const bound = b.cte(
-			led ? `SELECT ${NARROW_MAX}::int8 AS d, ${NARROW_MAX}::int8 AS m` : bounds(take, c.model.name, gate.target),
+			led
+				? `SELECT ${NARROW_MAX}::int8 AS d, ${NARROW_MAX}::int8 AS m`
+				: bounds(take, c.model.name, gate.target),
 			'$bound'
 		);
 		set = yield* hop(b, c, gate, armHop === undefined ? lv : RAW, {
@@ -2037,13 +2173,19 @@ export const compile = Effect.fn('Store.compile')(function* (
 		});
 		// decided once per statement: every way and count of the read reads the one answer
 		if (set !== undefined)
-			b.cte(`SELECT h.n <= x.d AS v, h.n <= x.m AS m FROM (SELECT count(*) AS n FROM ${set.set}) h, ${bound} x`, NARROW);
+			b.cte(
+				`SELECT h.n <= x.d AS v, h.n <= x.m AS m FROM (SELECT count(*) AS n FROM ${set.set}) h, ${bound} x`,
+				NARROW
+			);
 	}
 	// the page's filter with its gating hop crossed as one way does (`Build.gate`); `kept` walks it
 	const way = (as: 'drive' | 'member' | 'walk') =>
 		Effect.gen(function* () {
 			b.gate = gate === undefined || set === undefined ? undefined : { p: gate, as };
-			const kept = [yield* scope(b, c, a, lv), ir.where === undefined ? null : yield* pred(b, c, a, ir.where, lv)];
+			const kept = [
+				yield* scope(b, c, a, lv),
+				ir.where === undefined ? null : yield* pred(b, c, a, ir.where, lv)
+			];
 			b.gate = undefined;
 			return kept;
 		});
@@ -2099,9 +2241,12 @@ export const compile = Effect.fn('Store.compile')(function* (
 				? `${table}${lateral} WHERE ${a}."id" IN (${linked === undefined ? ids.join(' UNION ALL ') : `SELECT ${ranked}."id" FROM (${ids.join(' UNION ALL ')}) ${ranked}`})`
 				: `${source}${lateral} WHERE ${groups.length === 0 ? conj(filter, after) : (after ?? 'true')}`;
 	// the cursor aside: a total counts every page
-	const counts = ways((when, kept) => `(SELECT count(*) FROM ${table} WHERE ${conj(when, ...kept, search)})`);
+	const counts = ways(
+		(when, kept) => `(SELECT count(*) FROM ${table} WHERE ${conj(when, ...kept, search)})`
+	);
 	// each sort key a column of the page's rows, so a page's cursor (`$k`) reads what its order read
-	const keyColumns = limit === 'all' ? [] : sorted.map((k, i): readonly [string, string] => [`$s${i}`, k.expr]);
+	const keyColumns =
+		limit === 'all' ? [] : sorted.map((k, i): readonly [string, string] => [`$s${i}`, k.expr]);
 	const body = yield* printed(b, c, a, ir.select, lv, {
 		one: false,
 		from,
@@ -2111,10 +2256,17 @@ export const compile = Effect.fn('Store.compile')(function* (
 		tail: (x) =>
 			keyColumns.length === 0
 				? []
-				: [['$k', `jsonb_build_array(${keyColumns.map(([name]) => `${x}.${q(name)}::text`).join(', ')})::text`]],
+				: [
+						[
+							'$k',
+							`jsonb_build_array(${keyColumns.map(([name]) => `${x}.${q(name)}::text`).join(', ')})::text`
+						]
+					],
 		// read again by key: led by a computed key, with the keys its rows were found by (never computed again)
 		again: (rows) =>
-			led ? `${rows} ${ranked} JOIN ${table} ON ${a}."id" = ${ranked}."id"` : `${table}${lateral} WHERE ${keyIn(b, c, a, rows)}`,
+			led
+				? `${rows} ${ranked} JOIN ${table} ON ${a}."id" = ${ranked}."id"`
+				: `${table}${lateral} WHERE ${keyIn(b, c, a, rows)}`,
 		found: ids === null ? undefined : ids.join(' UNION ALL '),
 		carry: led ? keys.map((_, i) => `${ranked}.${q(`$k${i}`)}`) : undefined
 	});
@@ -2242,7 +2394,11 @@ const joined: (
 		const x = yield* col(b, c, a, head, lv);
 		// (days are kept to the day after the last)
 		const last = of === 'date' ? `(upper(${x}) - 1)` : `upper(${x})`;
-		return { expr: end === PERIOD_ENDS[of][0] ? `lower(${x})` : last, f: field_info(p, { kind: of, optional: true }), at: a };
+		return {
+			expr: end === PERIOD_ENDS[of][0] ? `lower(${x})` : last,
+			f: field_info(p, { kind: of, optional: true }),
+			at: a
+		};
 	}
 	const rel = c.model.one.get(head);
 	const [target] = rel?.targets ?? [];
@@ -2264,7 +2420,10 @@ const joined: (
 	return yield* joined(b, hop.t, hop.x, tail.join('.'), lv, joins, at);
 });
 /** What a period's ends are called, its first one first: `term.from`, `slot.end`. */
-const PERIOD_ENDS: { readonly [of in 'date' | 'instant']: readonly string[] } = { date: ['from', 'to'], instant: ['start', 'end'] };
+const PERIOD_ENDS: { readonly [of in 'date' | 'instant']: readonly string[] } = {
+	date: ['from', 'to'],
+	instant: ['start', 'end']
+};
 /** An aggregate's columns (name, SQL) over the rows at alias `a`, its bucket keys (`GROUP BY`), and the joins they read. */
 const measures = Effect.fnUntraced(function* (
 	b: Build,
@@ -2292,7 +2451,8 @@ const measures = Effect.fnUntraced(function* (
 					: `(date_trunc('${bucket.unit}', ${day}, ${b.bind(b.tz, 'text')}) AT TIME ZONE ${b.bind(b.tz, 'text')})::date`;
 			pg = 'date';
 			// (a list, a period or a stored object is one value: rows of the same one are a group)
-		} else if (UNSORTABLE.has(f.kind) && f.pg !== 'jsonb') return yield* invalid(`'${bucket.field}' cannot be a bucket`);
+		} else if (UNSORTABLE.has(f.kind) && f.pg !== 'jsonb')
+			return yield* invalid(`'${bucket.field}' cannot be a bucket`);
 		groups.push({ expr: g, pg, dir: 'asc' });
 		key.push(
 			`${lit(bucket.field)}, ${bucket.unit === undefined ? wire(f, g, at) : `to_jsonb(${g}::text)`}`
@@ -2306,10 +2466,18 @@ const measures = Effect.fnUntraced(function* (
 		const pairs = yield* Effect.forEach(fields, (name) =>
 			Effect.gen(function* () {
 				const asked = yield* joined(b, c, a, name, lv, joins),
-					whole = asked.f.kind === 'period' && asked.f.many !== true && (fn === 'min' || fn === 'max');
+					whole =
+						asked.f.kind === 'period' && asked.f.many !== true && (fn === 'min' || fn === 'max');
 				// (a period is as early as its start)
 				const { expr, f, at } = whole
-					? yield* joined(b, c, a, `${name}.${asked.f.pg === 'daterange' ? 'from' : 'start'}`, lv, joins)
+					? yield* joined(
+							b,
+							c,
+							a,
+							`${name}.${asked.f.pg === 'daterange' ? 'from' : 'start'}`,
+							lv,
+							joins
+						)
 					: asked;
 				if ((fn === 'sum' || fn === 'avg') && !NUM.has(f.kind))
 					return yield* invalid(`'${name}' is not numeric`);
@@ -2363,7 +2531,9 @@ const aggregate = Effect.fnUntraced(function* (
 	const limit = pageLimit(page);
 	const take = limit === 'all' ? STORE_LIMITS.page.all + 1 : limit + 1;
 	const cursor: readonly (readonly [string, string])[] =
-		limit === 'all' ? [] : [['$k', `jsonb_build_array(${groups.map((k) => `${k.expr}::text`).join(', ')})`]];
+		limit === 'all'
+			? []
+			: [['$k', `jsonb_build_array(${groups.map((k) => `${k.expr}::text`).join(', ')})`]];
 	const sql = yield* b.sql(
 		`${printed([...cols, ...cursor])} FROM ${b.from(c.model.name)} ${a}${joins} WHERE ${where} GROUP BY ${groups.map((g) => g.expr).join(', ')}${having} ORDER BY ${groups.map((g) => g.expr).join(', ')} LIMIT ${b.bind(take, 'int', { kind: 'take' })}) r`
 	);
@@ -2407,8 +2577,8 @@ export const rebind_params = Effect.fnUntraced(function* (
 		t: { readonly name: string; readonly pg: string; readonly email: boolean },
 		arrayExpr: boolean
 	): Fx<{ readonly ok: true; readonly value: Json } | { readonly ok: false }> => {
-		const list = (EffectArray.isArray<typeof raw>(raw) ? raw : raw === null ? [] : [raw]).map(
-			(x) => comparable(x)
+		const list = (EffectArray.isArray<typeof raw>(raw) ? raw : raw === null ? [] : [raw]).map((x) =>
+			comparable(x)
 		);
 		if (t.pg === 'uuid' && list.some((x) => typeof x !== 'string' || !UUID_PATTERN.test(x)))
 			return invalid(`'${t.name}' takes ids`);
@@ -2503,9 +2673,10 @@ export const grant_sql = Effect.fn('Store.grant_sql')(function* (
 	const c = yield* exposure_of(cat, model),
 		b = new Build(cat, options),
 		a = b.alias();
-	b.few = pinned(p);
+	const normalized = normalizePredicate(p);
+	b.few = pinned(normalized);
 	return yield* b.sql(
-		`SELECT ${a}."id" AS id FROM ${b.from(c.model.name)} ${a} WHERE ${yield* pred(b, c, a, p, RAW)} ORDER BY ${a}."id"`
+		`SELECT ${a}."id" AS id FROM ${b.from(c.model.name)} ${a} WHERE ${yield* pred(b, c, a, normalized, RAW)} ORDER BY ${a}."id"`
 	);
 });
 /** For the live router and tests: a predicate under the reader's scope, as the WHERE of `SELECT id FROM <c>`. */
@@ -2518,9 +2689,10 @@ export const where_sql = Effect.fn('Store.where_sql')(function* (
 ) {
 	const { c, b, lv } = yield* start(cat, model, options, query);
 	const a = b.alias();
+	const normalized = normalizePredicate(p);
 	// rows named by id, or a write's images (`sources`), are few: each is tested through the hops it crosses
-	b.few = pinned(p) || options.sources !== undefined;
+	b.few = pinned(normalized) || options.sources !== undefined;
 	return yield* b.sql(
-		`SELECT ${a}."id" AS id FROM ${b.from(c.model.name)} ${a} WHERE ${conj(yield* scope(b, c, a, lv), yield* pred(b, c, a, p, lv))} ORDER BY ${a}."id"`
+		`SELECT ${a}."id" AS id FROM ${b.from(c.model.name)} ${a} WHERE ${conj(yield* scope(b, c, a, lv), yield* pred(b, c, a, normalized, lv))} ORDER BY ${a}."id"`
 	);
 });

@@ -1,11 +1,6 @@
 // What an agent engine is built from: the engine's own services, and what a host adds to every agent.
 import { Context, type Effect, type PubSub } from 'effect';
-import type {
-	AgentPorts,
-	TaskEnd,
-	TypingPort,
-	WorkspacePort
-} from '@norbital-ai/host-api';
+import type { AgentPorts, TaskEnd, TypingPort, WorkspacePort } from '@norbital-ai/host-api';
 import type { AuditShape } from '../audit.ts';
 import type { Authority, Bindings } from '../contracts.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';

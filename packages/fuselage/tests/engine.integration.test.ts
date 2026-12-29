@@ -6,7 +6,11 @@ import { vi } from 'vitest';
 import { Effect, Layer, Schema } from 'effect';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { LIMITS, type Authority, type ActOutcome as Outcome } from '../src/engine/contracts.ts';
-import { TestWorkspace, type Kit, type WorkspaceServices } from '../../fuselage-cli/src/test/index.ts';
+import {
+	TestWorkspace,
+	type Kit,
+	type WorkspaceServices
+} from '../../fuselage-cli/src/test/index.ts';
 import type { Json } from '../src/decl/values.ts';
 import { act_reply, q_reply, route_fixture, type FixtureRoute } from './support/route-fixture.ts';
 import { ACME, guest, manifest, seed } from './engine-fixture.ts';
@@ -98,7 +102,9 @@ layer(workspace, { excludeTestServices: true })('engine', (it) => {
 	it.effect('each act is one native batch; seq, roll-up, transform and state rules hold', () =>
 		Effect.gen(function* () {
 			const t = yield* TestWorkspace;
-			const route = yield* route_fixture(yield* Effect.context<TestWorkspace | WorkspaceServices>());
+			const route = yield* route_fixture(
+				yield* Effect.context<TestWorkspace | WorkspaceServices>()
+			);
 			const rep = yield* t.as(t.member(['rep']));
 			const created = yield* writes(
 				t,
@@ -163,7 +169,9 @@ layer(workspace, { excludeTestServices: true })('engine', (it) => {
 			const admin = (yield* t.as(t.admin)).authority;
 			const current = () => get(route, admin, 'orders', id);
 			expect(
-				yield* act(route, t, rep.authority, 'orders.delete', [{ target: present(yield* current()) }])
+				yield* act(route, t, rep.authority, 'orders.delete', [
+					{ target: present(yield* current()) }
+				])
 			).toMatchObject({ kind: 'refused', code: 'locked' });
 			yield* writes(
 				t,
@@ -175,7 +183,9 @@ layer(workspace, { excludeTestServices: true })('engine', (it) => {
 			yield* writes(
 				t,
 				1,
-				act(route, t, rep.authority, 'orders.delete', [{ target: present(yield* current()) }]).pipe(Effect.map(ok))
+				act(route, t, rep.authority, 'orders.delete', [{ target: present(yield* current()) }]).pipe(
+					Effect.map(ok)
+				)
 			);
 			expect(yield* get(route, rep.authority, 'orders', id)).toBeNull();
 			expect((yield* read(route, (yield* t.as(t.admin)).authority, 'lines')).rows).toEqual([]);
@@ -238,7 +248,9 @@ layer(workspace, { excludeTestServices: true })('engine', (it) => {
 				expect(
 					yield* act(route, t, (yield* t.as(a)).authority, 'orders.update', [
 						{
-							target: present(yield* get(route, (yield* t.as(t.admin)).authority, 'orders', theirs)),
+							target: present(
+								yield* get(route, (yield* t.as(t.admin)).authority, 'orders', theirs)
+							),
 							set: { note: 'x' }
 						}
 					])
@@ -307,7 +319,14 @@ layer(workspace, { excludeTestServices: true })('engine', (it) => {
 				expect(
 					yield* act(route, t, (yield* t.as(b)).authority, 'lines.update', [
 						{
-							target: present(yield* get(route, (yield* t.as(t.admin)).authority, 'lines', String(present(line)['id']))),
+							target: present(
+								yield* get(
+									route,
+									(yield* t.as(t.admin)).authority,
+									'lines',
+									String(present(line)['id'])
+								)
+							),
 							set: { amount: '6' }
 						}
 					])
@@ -315,7 +334,14 @@ layer(workspace, { excludeTestServices: true })('engine', (it) => {
 				ok(
 					yield* act(route, t, (yield* t.as(a)).authority, 'lines.update', [
 						{
-							target: present(yield* get(route, (yield* t.as(t.admin)).authority, 'lines', String(present(line)['id']))),
+							target: present(
+								yield* get(
+									route,
+									(yield* t.as(t.admin)).authority,
+									'lines',
+									String(present(line)['id'])
+								)
+							),
 							set: { amount: '7' }
 						}
 					])
@@ -334,7 +360,14 @@ layer(workspace, { excludeTestServices: true })('engine', (it) => {
 				expect(
 					yield* act(route, t, (yield* t.as(a)).authority, 'lines.update', [
 						{
-							target: present(yield* get(route, (yield* t.as(t.admin)).authority, 'lines', String(present(line)['id']))),
+							target: present(
+								yield* get(
+									route,
+									(yield* t.as(t.admin)).authority,
+									'lines',
+									String(present(line)['id'])
+								)
+							),
 							set: { amount: '8' }
 						}
 					])
@@ -346,14 +379,18 @@ layer(workspace, { excludeTestServices: true })('engine', (it) => {
 	it.effect('refuses past the row cap before it materializes the rows', () =>
 		Effect.gen(function* () {
 			const t = yield* TestWorkspace;
-			const route = yield* route_fixture(yield* Effect.context<TestWorkspace | WorkspaceServices>());
+			const route = yield* route_fixture(
+				yield* Effect.context<TestWorkspace | WorkspaceServices>()
+			);
 			const before = yield* count(route, t);
 			const rows = Array.from({ length: LIMITS.act.rows + 1 }, (_, n) => ({
 				title: `bulk-${n}`,
 				region: 'north',
 				customer: ACME
 			}));
-			expect(yield* act(route, t, (yield* t.as(t.admin)).authority, 'orders.create', rows)).toMatchObject({
+			expect(
+				yield* act(route, t, (yield* t.as(t.admin)).authority, 'orders.create', rows)
+			).toMatchObject({
 				kind: 'refused',
 				code: 'overflow'
 			});
@@ -397,12 +434,18 @@ layer(workspace, { excludeTestServices: true })('engine', (it) => {
 				);
 				expect(
 					yield* act(route, t, (yield* t.as(t.admin)).authority, 'orders.update', [
-						{ target: present(yield* get(route, (yield* t.as(t.admin)).authority, 'orders', id)), set: { title: 'locked after winning' } }
+						{
+							target: present(yield* get(route, (yield* t.as(t.admin)).authority, 'orders', id)),
+							set: { title: 'locked after winning' }
+						}
 					])
 				).toMatchObject({ kind: 'refused', code: 'locked', field: 'title' });
 				ok(
 					yield* act(route, t, (yield* t.as(t.admin)).authority, 'orders.update', [
-						{ target: present(yield* get(route, (yield* t.as(t.admin)).authority, 'orders', id)), set: { note: 'still editable' } }
+						{
+							target: present(yield* get(route, (yield* t.as(t.admin)).authority, 'orders', id)),
+							set: { note: 'still editable' }
+						}
 					])
 				);
 				ok(
@@ -424,11 +467,16 @@ layer(workspace, { excludeTestServices: true })('engine', (it) => {
 				// restating the locked row changes nothing: no write, no refusal (an unchanged re-import)
 				ok(
 					yield* act(route, t, (yield* t.as(t.admin)).authority, 'orders.update', [
-						{ target: present(yield* get(route, (yield* t.as(t.admin)).authority, 'orders', id)), set: { stage: 'won', archived: true } }
+						{
+							target: present(yield* get(route, (yield* t.as(t.admin)).authority, 'orders', id)),
+							set: { stage: 'won', archived: true }
+						}
 					])
 				);
 				expect(
-					yield* act(route, t, (yield* t.as(t.admin)).authority, 'orders.delete', [{ target: present(yield* get(route, (yield* t.as(t.admin)).authority, 'orders', id)) }])
+					yield* act(route, t, (yield* t.as(t.admin)).authority, 'orders.delete', [
+						{ target: present(yield* get(route, (yield* t.as(t.admin)).authority, 'orders', id)) }
+					])
 				).toMatchObject({ kind: 'refused', code: 'locked' });
 			}).pipe(Effect.scoped)
 	);

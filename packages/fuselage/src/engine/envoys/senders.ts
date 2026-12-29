@@ -81,7 +81,9 @@ export const directoryMatchesForHandles = Effect.fn('Agents.directoryMatchesForH
 	now: string
 ) {
 	if (kind === null || handles.length === 0) return EMPTY_DIRECTORY_MATCHES;
-	const canonicals = [...new Set(handles.map((h) => canonicalHandle(kind, h)).filter((h) => h !== ''))];
+	const canonicals = [
+		...new Set(handles.map((h) => canonicalHandle(kind, h)).filter((h) => h !== ''))
+	];
 	if (canonicals.length === 0) return EMPTY_DIRECTORY_MATCHES;
 	const rows = yield* db.rows(
 		Schema.Struct({

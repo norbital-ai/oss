@@ -39,8 +39,7 @@ function freezeDocumentScroll(doc: Document): () => void {
 	const body = doc.body;
 	if (body === null) return () => {};
 	const win = doc.defaultView;
-	const scrollbarWidth =
-		win !== null ? Math.max(0, win.innerWidth - root.clientWidth) : 0;
+	const scrollbarWidth = win !== null ? Math.max(0, win.innerWidth - root.clientWidth) : 0;
 	const supportsGutter =
 		typeof CSS !== 'undefined' &&
 		typeof CSS.supports === 'function' &&
@@ -116,7 +115,8 @@ function applyInert(keep: readonly Element[]): () => void {
 		visitedParents.add(parent);
 		for (const child of Array.from(parent.children)) {
 			if (keepSet.has(child) || !(child instanceof HTMLElement)) continue;
-			if (isLiveRegion(child) || child.querySelector('[data-norbital-announcer]') !== null) continue;
+			if (isLiveRegion(child) || child.querySelector('[data-norbital-announcer]') !== null)
+				continue;
 			const count = shared.inertCounts.get(child) ?? (child.inert ? Number.POSITIVE_INFINITY : 0);
 			if (count === 0) child.inert = true;
 			if (Number.isFinite(count)) shared.inertCounts.set(child, count + 1);

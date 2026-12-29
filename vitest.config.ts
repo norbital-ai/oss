@@ -1,4 +1,9 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
+
+const OFFLINE_PRELOAD = fileURLToPath(
+	new URL('./packages/fuselage-cli/test-offline.mjs', import.meta.url)
+);
 
 // oss's one suite: every package is a project of this one Vitest, so one worker pool and one transform cache serve them
 // all. Forks, no per-file isolation, and a minute's hang guard (a test waiting that long is stuck, never slow): a fork
@@ -8,6 +13,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
 	test: {
 		pool: 'forks',
+		execArgv: ['--preload', OFFLINE_PRELOAD],
 		isolate: false,
 		testTimeout: 60_000,
 		hookTimeout: 60_000,

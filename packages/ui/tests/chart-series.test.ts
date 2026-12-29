@@ -6,7 +6,11 @@ describe('chart series extraction', () => {
 		const agg = series(
 			{
 				rows: [
-					{ key: { status: 'posted' }, count: 2, sum: { amount: { amount: '1250.50', currency: 'USD' } } },
+					{
+						key: { status: 'posted' },
+						count: 2,
+						sum: { amount: { amount: '1250.50', currency: 'USD' } }
+					},
 					{ key: { status: 'draft' }, count: 1, sum: { amount: { amount: 400, currency: 'USD' } } },
 					{ key: { status: 'void' }, count: 0, sum: { amount: null } }
 				],
@@ -61,7 +65,9 @@ describe('chart series extraction', () => {
 	it('names a day in the reader’s words, with its year only over more than one', () => {
 		const days = [{ on: '2026-12-09' }, { on: '2027-01-22' }];
 		expect(axisText(days, 'on', 'en')('2026-12-14')).toBe('Dec 14');
-		expect(axisText([...days, { on: '2028-06-01' }], 'on', 'en')('2026-12-14')).toBe('Dec 14, 2026');
+		expect(axisText([...days, { on: '2028-06-01' }], 'on', 'en')('2026-12-14')).toBe(
+			'Dec 14, 2026'
+		);
 		expect(axisText([{ on: 'posted' }], 'on', 'en')('posted')).toBe('posted');
 	});
 

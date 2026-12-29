@@ -74,7 +74,9 @@ const manifest: EngineManifest = {
 							scopes: {
 								account: { owner: { eq: { var: 'actor.id' } } },
 								// a layer's scope crossing two hops
-								'account.deals.notes': { deal: { is: { account: { is: { owner: { eq: { var: 'actor.id' } } } } } } }
+								'account.deals.notes': {
+									deal: { is: { account: { is: { owner: { eq: { var: 'actor.id' } } } } } }
+								}
 							}
 						}
 					}
@@ -89,7 +91,9 @@ const manifest: EngineManifest = {
 				note: {
 					queries: {
 						default: {
-							scopes: { note: { deal: { is: { account: { is: { owner: { eq: { var: 'actor.id' } } } } } } } }
+							scopes: {
+								note: { deal: { is: { account: { is: { owner: { eq: { var: 'actor.id' } } } } } } }
+							}
 						}
 					}
 				}
@@ -212,21 +216,34 @@ const costOf = (root: Node, sizes: ReadonlyMap<string, number>): Cost => {
 		(n) => n['Parent Relationship'] === 'SubPlan' && !hashed.has(n['Subplan Name'] ?? '')
 	);
 	const deciding = new Set(
-		all.filter((n) => n['Subplan Name'] === 'CTE $narrow' || n['Subplan Name']?.startsWith('CTE $h') === true).flatMap(nodes)
+		all
+			.filter(
+				(n) =>
+					n['Subplan Name'] === 'CTE $narrow' || n['Subplan Name']?.startsWith('CTE $h') === true
+			)
+			.flatMap(nodes)
 	);
 	const read = (from: readonly Node[]) =>
 		from
 			.filter((n) => n['Relation Name'] !== undefined)
-			.reduce((sum, n) => sum + ((n['Actual Rows'] ?? 0) + (n['Rows Removed by Filter'] ?? 0)) * loops(n), 0);
+			.reduce(
+				(sum, n) => sum + ((n['Actual Rows'] ?? 0) + (n['Rows Removed by Filter'] ?? 0)) * loops(n),
+				0
+			);
 	const tableLoops = new Map<string, number>();
 	for (const n of all) {
 		const relation = n['Relation Name'];
-		if (relation !== undefined) tableLoops.set(relation, Math.max(tableLoops.get(relation) ?? 0, loops(n)));
+		if (relation !== undefined)
+			tableLoops.set(relation, Math.max(tableLoops.get(relation) ?? 0, loops(n)));
 	}
 	return {
 		rowScans: Math.max(
 			0,
-			...correlated.flatMap((n) => nodes(n).filter((x) => x['Relation Name'] !== undefined).map(loops))
+			...correlated.flatMap((n) =>
+				nodes(n)
+					.filter((x) => x['Relation Name'] !== undefined)
+					.map(loops)
+			)
 		),
 		tableLoops,
 		buffers: (root['Shared Hit Blocks'] ?? 0) + (root['Shared Read Blocks'] ?? 0),
@@ -423,7 +440,11 @@ it.live(
 					// accounts with their deals and each deal's notes: a layer under a layer, each read once for the page
 					'accounts with deals and their notes': (after?: string) =>
 						admin.wire_query({
-							account: { limit: LIMIT, deals: { notes: {} }, ...(after === undefined ? {} : { after }) }
+							account: {
+								limit: LIMIT,
+								deals: { notes: {} },
+								...(after === undefined ? {} : { after })
+							}
 						}),
 					// a rep's deals, by key and by their relationship, with both layers: the `is` hop scopes them
 					'rep deals by key': (after?: string) =>
@@ -460,10 +481,16 @@ it.live(
 						}),
 					// a chain of two hops on a root, and in a layer's scope: each resolved once, from the rep's own accounts
 					'rep notes through two hops': (after?: string) =>
-						member.wire_query({ note: { limit: LIMIT, ...(after === undefined ? {} : { after }) } }),
+						member.wire_query({
+							note: { limit: LIMIT, ...(after === undefined ? {} : { after }) }
+						}),
 					'accounts of a rep with deals and their notes': (after?: string) =>
 						member.wire_query({
-							account: { limit: LIMIT, deals: { notes: {} }, ...(after === undefined ? {} : { after }) }
+							account: {
+								limit: LIMIT,
+								deals: { notes: {} },
+								...(after === undefined ? {} : { after })
+							}
 						}),
 					'half the deals, through the hop': (after?: string) =>
 						admin.wire_query({
@@ -532,17 +559,29 @@ it.live(
 								.soft(cost.subplanLoops, `${at}: subplans run per page row`)
 								.toBeLessThanOrEqual((LIMIT + 1) * Math.max(cost.subplans, 1));
 						// a layer and a label read their rows for the whole page at once: no table is read once a row
-						expect.soft(cost.rowScans, `${at}: no subplan reads a table once a row`).toBeLessThanOrEqual(1);
+						expect
+							.soft(cost.rowScans, `${at}: no subplan reads a table once a row`)
+							.toBeLessThanOrEqual(1);
 						if (part !== 'count')
-							for (const table of name.startsWith('accounts') ? ['deal', 'note'] : name.startsWith('rep notes') ? [] : ['note'])
+							for (const table of name.startsWith('accounts')
+								? ['deal', 'note']
+								: name.startsWith('rep notes')
+									? []
+									: ['note'])
 								expect
-									.soft(cost.tableLoops.get(table) ?? 0, `${at}: its layer '${table}' is read once, not once a row`)
+									.soft(
+										cost.tableLoops.get(table) ?? 0,
+										`${at}: its layer '${table}' is read once, not once a row`
+									)
 									.toBeLessThanOrEqual(1);
 						// a chain of hops is resolved once from its narrow end: no table it crosses is read once a row
 						if (name.startsWith('rep') || name.includes('of a rep'))
 							for (const table of ['account', 'deal'])
 								expect
-									.soft(cost.tableLoops.get(table) ?? 0, `${at}: the hop into '${table}' is resolved once, not tested a row at a time`)
+									.soft(
+										cost.tableLoops.get(table) ?? 0,
+										`${at}: the hop into '${table}' is resolved once, not tested a row at a time`
+									)
 									.toBeLessThanOrEqual(1);
 					}
 					if (m.later !== undefined) {
@@ -551,7 +590,10 @@ it.live(
 							.soft(m.later.buffers, `${name}: a later page reads no more than the first`)
 							.toBeLessThanOrEqual(m.first.buffers * 1.25 + 8);
 						expect
-							.soft(m.later.scanned + m.later.decided, `${name}: a later page reads no more rows than the first`)
+							.soft(
+								m.later.scanned + m.later.decided,
+								`${name}: a later page reads no more rows than the first`
+							)
 							.toBeLessThanOrEqual((m.first.scanned + m.first.decided) * 1.25 + 8);
 					}
 				};
@@ -569,7 +611,8 @@ it.live(
 							count,
 							{ text: 'RESET track_functions', params: [] }
 						]);
-						const calls = (rows: typeof before) => Schema.decodeUnknownSync(Calls)(rows?.rows[0]).calls;
+						const calls = (rows: typeof before) =>
+							Schema.decodeUnknownSync(Calls)(rows?.rows[0]).calls;
 						return calls(after) - calls(before);
 					});
 				yield* seed(1, 1_000);
@@ -620,20 +663,39 @@ it.live(
 				);
 				// a search across a label that follows a relation finds its rows through the document the database keeps:
 				// the administrator's and the rep's (whose label crosses to every account it reads) build none
-				const across = yield* sentBy(admin.wire_query({ deal: { limit: LIMIT, search: 'account 77' } }));
-				const repAcross = yield* sentBy(member.wire_query({ deal: { limit: LIMIT, search: 'alpha' } }));
-				expect.soft(yield* documents(across.statement), 'a search across a related label builds no document').toBe(0);
-				expect.soft(yield* documents(repAcross.statement), 'a rep search across a related label builds no document').toBe(0);
+				const across = yield* sentBy(
+					admin.wire_query({ deal: { limit: LIMIT, search: 'account 77' } })
+				);
+				const repAcross = yield* sentBy(
+					member.wire_query({ deal: { limit: LIMIT, search: 'alpha' } })
+				);
+				expect
+					.soft(
+						yield* documents(across.statement),
+						'a search across a related label builds no document'
+					)
+					.toBe(0);
+				expect
+					.soft(
+						yield* documents(repAcross.statement),
+						'a rep search across a related label builds no document'
+					)
+					.toBe(0);
 				// a reader who sees only some of the accounts builds its own document for the rows the stored one finds alone
 				const viewerAcross = yield* sentBy(
-					(yield* t.as(t.member(['viewer']))).wire_query({ deal: { limit: LIMIT, search: 'alpha' } })
+					(yield* t.as(t.member(['viewer']))).wire_query({
+						deal: { limit: LIMIT, search: 'alpha' }
+					})
 				);
 				const candidates = yield* t.db.value(Schema.Number, {
 					text: "SELECT count(*)::int FROM deal WHERE fus_search @@ fus_search_query('alpha', false)",
 					params: []
 				});
 				expect
-					.soft(yield* documents(viewerAcross.statement), 'a partial reader builds documents for the rows the index finds')
+					.soft(
+						yield* documents(viewerAcross.statement),
+						'a partial reader builds documents for the rows the index finds'
+					)
 					.toBeLessThanOrEqual(2 * candidates + 4);
 				for (const [name, s] of [
 					['search', search.statement],
@@ -674,14 +736,22 @@ it.live(
 				expect.soft(agg.hashedWhole).toEqual([]);
 
 				// a search over the stored document builds none as it reads: the index finds its rows
-				expect.soft(yield* documents(search.statement), 'a search over a stored document builds none').toBe(0);
+				expect
+					.soft(yield* documents(search.statement), 'a search over a stored document builds none')
+					.toBe(0);
 
 				// a list of ids is one statement that finds its rows as one set, its layer read once for them all
 				const ids = Array.from({ length: 200 }, (_, i) => dealId(i * 37 + 1, 1));
-				const listed = yield* sentBy(admin.wire_query({ deal: { limit: 200, where: { id: { in: ids } }, notes: {} } }));
+				const listed = yield* sentBy(
+					admin.wire_query({ deal: { limit: 200, where: { id: { in: ids } }, notes: {} } })
+				);
 				const listedCost = costOf(yield* explain(parts(listed.statement).page), sizes);
-				expect.soft(listedCost.tableLoops.get('deal'), 'a list of ids: its rows found as one set').toBeLessThanOrEqual(1);
-				expect.soft(listedCost.tableLoops.get('note'), 'a list of ids: its layer read once').toBeLessThanOrEqual(1);
+				expect
+					.soft(listedCost.tableLoops.get('deal'), 'a list of ids: its rows found as one set')
+					.toBeLessThanOrEqual(1);
+				expect
+					.soft(listedCost.tableLoops.get('note'), 'a list of ids: its layer read once')
+					.toBeLessThanOrEqual(1);
 				expect.soft(listedCost.rowScans, 'a list of ids: no lookup an id').toBeLessThanOrEqual(1);
 				expect.soft(listedCost.temp, 'a list of ids: spills nothing').toBe(0);
 
@@ -689,14 +759,24 @@ it.live(
 				const engine = read_engine({ db: recorded, manifest });
 				const gets = yield* Effect.forEach(ids, (id) => lower_read(manifest, 'get', ['deal', id]));
 				reads.length = 0;
-				const got = yield* engine.run(gets, { as: 'workspace' }, { now: t.clock.now(), today: t.clock.now().slice(0, 10), tz: 'UTC' });
-				expect(got.map((row) => (row !== null && typeof row === 'object' && 'id' in row ? row['id'] : null))).toEqual(ids);
+				const got = yield* engine.run(
+					gets,
+					{ as: 'workspace' },
+					{ now: t.clock.now(), today: t.clock.now().slice(0, 10), tz: 'UTC' }
+				);
+				expect(
+					got.map((row) =>
+						row !== null && typeof row === 'object' && 'id' in row ? row['id'] : null
+					)
+				).toEqual(ids);
 				const batched = reads.filter((statement) => /"deal"/.test(statement.text));
 				expect(batched, 'a batch of gets: one statement').toHaveLength(1);
 				const [batch] = batched;
 				if (batch === undefined) throw new Error('no batch');
 				const batchCost = costOf(yield* explain(batch), sizes);
-				expect.soft(batchCost.tableLoops.get('deal'), 'a batch of gets: its rows found as one set').toBeLessThanOrEqual(1);
+				expect
+					.soft(batchCost.tableLoops.get('deal'), 'a batch of gets: its rows found as one set')
+					.toBeLessThanOrEqual(1);
 				expect.soft(batchCost.rowScans, 'a batch of gets: no lookup an id').toBeLessThanOrEqual(1);
 				expect.soft(batchCost.temp, 'a batch of gets: spills nothing').toBe(0);
 			})

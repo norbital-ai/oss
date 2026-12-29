@@ -99,9 +99,9 @@
 
 	/** Writes that stopped together, for one reason: settled together. */
 	const groups = $derived(
-		[...Map.groupBy(stopped.current ?? [], (letter) => letter.snapshot_group ?? letter.id).values()].flatMap(
-			(letters) => (letters[0] === undefined ? [] : [{ first: letters[0], letters }])
-		)
+		[
+			...Map.groupBy(stopped.current ?? [], (letter) => letter.snapshot_group ?? letter.id).values()
+		].flatMap((letters) => (letters[0] === undefined ? [] : [{ first: letters[0], letters }]))
 	);
 	let working = $state(false);
 	let syncError = $state<string | null>(null);
@@ -187,10 +187,16 @@
 			LOG_MAKERS.map((m) => ({ value: m.value, label: t(m.label) }))
 		),
 		...fieldOffers('event', t('Event'), 'text', [{ op: 'eq', opLabel: t('is') }]),
-		...fieldOffers('technical', t('Technical lines'), 'bool', [{ op: 'eq', opLabel: t('is') }], [
-			{ value: false, label: t('Hidden') },
-			{ value: true, label: t('Shown') }
-		])
+		...fieldOffers(
+			'technical',
+			t('Technical lines'),
+			'bool',
+			[{ op: 'eq', opLabel: t('is') }],
+			[
+				{ value: false, label: t('Hidden') },
+				{ value: true, label: t('Shown') }
+			]
+		)
 	]);
 	const view = viewState(() => ctx, {
 		key: () => 'conn-logs',
@@ -213,7 +219,11 @@
 	});
 	const key = $derived(JSON.stringify(query));
 
-	type Held = { readonly key: string; readonly rows: readonly LogLine[]; readonly next: string | null };
+	type Held = {
+		readonly key: string;
+		readonly rows: readonly LogLine[];
+		readonly next: string | null;
+	};
 	let held = $state.raw<Held | null>(null);
 	let older = $state.raw<{ readonly key: string; readonly after: string } | null>(null);
 
@@ -288,21 +298,33 @@
 >
 	{#if source.sync !== undefined}
 		<!-- its line is kept while the first read is out, so what follows does not move when it lands -->
-		<p class="min-h-5 max-w-full min-w-0 shrink-0 truncate text-meta" aria-live="polite" data-connection-freshness>
+		<p
+			class="min-h-5 max-w-full min-w-0 shrink-0 truncate text-meta"
+			aria-live="polite"
+			data-connection-freshness
+		>
 			{said.join(' · ')}{#if health.error !== undefined}{t(health.error.message)}{/if}
 		</p>
 		{#if health.current?.webhooks_quiet}
 			<p class="text-sm text-warning">
-				{t('The other side has stopped telling us about changes; we find them by checking instead.')}
+				{t(
+					'The other side has stopped telling us about changes; we find them by checking instead.'
+				)}
 			</p>
 		{/if}
 		{#if health.current !== undefined && (groups.length > 0 || health.current.initialization !== null)}
-			<section class="max-h-56 shrink-0 overflow-y-auto rounded-md bg-tone-warning-bg/60 px-3 py-2 text-sm" data-connection-stopped>
+			<section
+				class="max-h-56 shrink-0 overflow-y-auto rounded-md bg-tone-warning-bg/60 px-3 py-2 text-sm"
+				data-connection-stopped
+			>
 				<div class="flex flex-wrap items-center justify-between gap-2">
 					<p class="font-medium">
 						{health.current.initialization !== null
 							? t('The first copy did not finish')
-							: t('{count} changes could not be sent').replace('{count}', String(health.current.dead))}
+							: t('{count} changes could not be sent').replace(
+									'{count}',
+									String(health.current.dead)
+								)}
 					</p>
 					<Button
 						variant="outline"
@@ -313,22 +335,36 @@
 						}}>{t('Try again')}</Button
 					>
 				</div>
-				{#if health.current.initialization?.message}<p class="text-destructive wrap-anywhere">{health.current.initialization.message}</p>{/if}
+				{#if health.current.initialization?.message}<p class="text-destructive wrap-anywhere">
+						{health.current.initialization.message}
+					</p>{/if}
 				<ul>
 					{#each groups as { first, letters } (first.id)}
-						<li class="group flex min-w-0 items-center gap-3 border-t border-border/60 py-1.5 first:border-0">
+						<li
+							class="group flex min-w-0 items-center gap-3 border-t border-border/60 py-1.5 first:border-0"
+						>
 							<span class="min-w-0 flex-1">
 								<span class="block truncate">
 									{label({ t }, first.model)}{letters.length > 1 ? ` × ${letters.length}` : ''}
 									<span class="text-muted-foreground">· {ago(first.at)}</span>
 								</span>
-								<span class="block truncate text-muted-foreground" title={first.message ?? undefined}>{first.message ?? t('No reason was given')}</span>
+								<span
+									class="block truncate text-muted-foreground"
+									title={first.message ?? undefined}
+									>{first.message ?? t('No reason was given')}</span
+								>
 							</span>
-							<span class="flex shrink-0 gap-1 pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100">
+							<span
+								class="flex shrink-0 gap-1 pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100"
+							>
 								{#if letters.length === 1}
-									<Button variant="ghost" onclick={() => open_record(first.model, first.record)}>{t('Open')}</Button>
+									<Button variant="ghost" onclick={() => open_record(first.model, first.record)}
+										>{t('Open')}</Button
+									>
 								{/if}
-								<Button variant="ghost" disabled={working} onclick={() => stop(letters)}>{t('Stop trying')}</Button>
+								<Button variant="ghost" disabled={working} onclick={() => stop(letters)}
+									>{t('Stop trying')}</Button
+								>
 							</span>
 						</li>
 					{/each}

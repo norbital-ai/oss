@@ -71,7 +71,10 @@ const m = Result.getOrThrow(
 					}
 				}
 			},
-			deletion: { description: 'Judges deletions', grants: { orders: { queries: { default: {} }, delete: { verdict: true } } } },
+			deletion: {
+				description: 'Judges deletions',
+				grants: { orders: { queries: { default: {} }, delete: { verdict: true } } }
+			},
 			mover: {
 				description: '',
 				grants: { orders: { queries: { default: {} }, update: { verdict: true } } }
@@ -111,7 +114,10 @@ const Changes = Schema.Array(
 );
 /** Each policy's update `check`, as its authored `function*` would answer: the stored row, then the written one. */
 const verdicts: { readonly [target: string]: (c: { before: Json; after: Json }[]) => Json } = {
-	'deletion.orders.delete': (changes) => changes.every(({before,after}) => field(before,'region') === 'north' && after === null) ? {kind:'allow'} : {kind:'refuse',message:'Only northern deletions.'},
+	'deletion.orders.delete': (changes) =>
+		changes.every(({ before, after }) => field(before, 'region') === 'north' && after === null)
+			? { kind: 'allow' }
+			: { kind: 'refuse', message: 'Only northern deletions.' },
 	'routed.orders.update': () => ({
 		kind: 'approve',
 		flow: {
@@ -153,8 +159,9 @@ const policyChecks = with_each({
 			if (inv.kind !== 'policy' || verdict === undefined)
 				throw new Error(`Unexpected guest call ${inv.kind} ${inv.target}`);
 			const decoded = Schema.decodeUnknownSync(Changes)(inv.input);
-            if(inv.target==='deletion.orders.delete') expect(decoded.every(({set})=>Object.keys(set).length===0)).toBe(true);
-            const changes = decoded.map(({ before, after }) => ({ before, after }));
+			if (inv.target === 'deletion.orders.delete')
+				expect(decoded.every(({ set }) => Object.keys(set).length === 0)).toBe(true);
+			const changes = decoded.map(({ before, after }) => ({ before, after }));
 			return { kind: 'ok', output: verdict(changes) };
 		})
 });
@@ -298,22 +305,30 @@ describe('engine/write: columns, then one check over the stored and the written 
 				).toMatchObject({ kind: 'refused', code: 'refused', rule: 'stamp.employees.update' });
 			}).pipe(Effect.provide(JudgeFixtureLive))
 	);
- it.effect('two checked arms on one write cross into the guest once', () =>
-  Effect.gen(function* () {
-   const { create, update } = yield* JudgeFixture;
-   const north = yield* create('orders', { region: 'north', amount: '10' });
-   crossings.length = 0;
-   expect(yield* update('orders', north, { note: 'both' }, as(['mover', 'routed']))).toMatchObject({ kind: 'committed' });
-   expect(crossings).toEqual([2]);
-  }).pipe(Effect.provide(JudgeFixtureLive))
- );
- it.effect('delete verdicts receive the stored before image, an empty set and null after', () =>
-  Effect.gen(function*(){
-   const {run,create}=yield* JudgeFixture;
-   const north=yield* create('orders',{region:'north',amount:'10'}), south=yield* create('orders',{region:'south',amount:'10'});
-   expect(yield* run('orders','delete',[{target:south}],as(['deletion']))).toMatchObject({kind:'refused',code:'refused',rule:'deletion.orders.delete'});
-   expect(yield* run('orders','delete',[{target:north}],as(['deletion']))).toMatchObject({kind:'committed'});
-  }).pipe(Effect.provide(JudgeFixtureLive))
- );
-
+	it.effect('two checked arms on one write cross into the guest once', () =>
+		Effect.gen(function* () {
+			const { create, update } = yield* JudgeFixture;
+			const north = yield* create('orders', { region: 'north', amount: '10' });
+			crossings.length = 0;
+			expect(
+				yield* update('orders', north, { note: 'both' }, as(['mover', 'routed']))
+			).toMatchObject({ kind: 'committed' });
+			expect(crossings).toEqual([2]);
+		}).pipe(Effect.provide(JudgeFixtureLive))
+	);
+	it.effect('delete verdicts receive the stored before image, an empty set and null after', () =>
+		Effect.gen(function* () {
+			const { run, create } = yield* JudgeFixture;
+			const north = yield* create('orders', { region: 'north', amount: '10' }),
+				south = yield* create('orders', { region: 'south', amount: '10' });
+			expect(yield* run('orders', 'delete', [{ target: south }], as(['deletion']))).toMatchObject({
+				kind: 'refused',
+				code: 'refused',
+				rule: 'deletion.orders.delete'
+			});
+			expect(yield* run('orders', 'delete', [{ target: north }], as(['deletion']))).toMatchObject({
+				kind: 'committed'
+			});
+		}).pipe(Effect.provide(JudgeFixtureLive))
+	);
 });

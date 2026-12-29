@@ -211,9 +211,7 @@ it.effect(
 			// nearest first: through the URL text and back to the OrderBy
 			const order = { account: { spot: { near: { lat: 1.3291, lng: 103.769 } } } };
 			const keys = orderKeys(order);
-			assert.deepEqual(keys, [
-				{ field: 'account.spot', near: { lat: 1.3291, lng: 103.769 } }
-			]);
+			assert.deepEqual(keys, [{ field: 'account.spot', near: { lat: 1.3291, lng: 103.769 } }]);
 			assert.deepEqual(parseOrder(orderText(keys), sortable(catalog.jobs, true, catalog)), {
 				keys,
 				dropped: 0
@@ -308,7 +306,10 @@ it.effect(
 			assert.deepEqual(toWhere(catalog, 'jobs', required(rows[14])), {
 				window: { contains: { var: 'today' } }
 			});
-			assert.equal(fromWhere(catalog, 'jobs', { scheduled_on: { lt: { var: 'actor.email' } } }), null);
+			assert.equal(
+				fromWhere(catalog, 'jobs', { scheduled_on: { lt: { var: 'actor.email' } } }),
+				null
+			);
 			assert.deepEqual(toWhere(catalog, 'jobs', required(rows[18])), {
 				lines: { sum: { of: 'amount', gt: 100 } }
 			});
@@ -630,8 +631,19 @@ const offers = (c: string): readonly Offer[] =>
 			];
 /** A job as the host answers it: every field its query promises. */
 const JOB = {
-	revision: 1, title: '', hours: null, scheduled_on: null, due_on: null, status: 'scheduled', tags: [], meta: null,
-	window: null, salary: '0', assignee: null, account: 'a1', subject: { model: 'accounts', id: 'a1' }
+	revision: 1,
+	title: '',
+	hours: null,
+	scheduled_on: null,
+	due_on: null,
+	status: 'scheduled',
+	tags: [],
+	meta: null,
+	window: null,
+	salary: '0',
+	assignee: null,
+	account: 'a1',
+	subject: { model: 'accounts', id: 'a1' }
 };
 async function scripted(extra: Partial<ViewScript> = {}) {
 	const reads: { c: string; o: ReadOptions }[] = [];
@@ -745,49 +757,58 @@ it.live('filter metadata loads on opening, retries a failure on reopening, then 
 	})
 );
 
-it.live('the filter panel loads with its popover: the chips show without it, and it applies a filter they follow', () =>
-	Effect.gen(function* () {
-		const s = yield* browser(() => scripted());
-		const v = yield* browser(() =>
-			show(
-				{
-					part: 'table',
-					view: Table,
-					props: { of: 'jobs', columns: ['title'], initial_filter: { hours: { gt: 1 } } },
-					fuselage: s.fuselage,
-					catalog
-				},
-				'/'
-			)
-		);
-		const chips = () => [...document.querySelectorAll<HTMLElement>('[data-filter-chip]')].map(textOf);
-		assert.match(chips().join('|'), /^hours more than 1/i);
-		assert.equal(textOf(element<HTMLElement>(document, '[data-view-count]')), '1');
-		assert.ok(document.querySelector('[data-filter-panel]') === null, 'no panel before the popover opens');
-		element<HTMLElement>(document, '[data-view-trigger]').click();
-		flushSync();
-		assert.ok(element<HTMLElement>(document, '[data-view-panel]'), 'the popover frame shows at once');
-		yield* browser(() =>
-			vi.waitFor(() => {
-				flushSync();
-				element<HTMLElement>(document, '[data-view-panel] [data-filter-panel]');
-			})
-		);
-		assert.ok(document.querySelector('[data-panel-loading]') === null, 'the frame is filled');
-		element<HTMLDetailsElement>(document, '[data-view-details]').open = true;
-		const input = yield* browser(() =>
-			vi.waitFor(() => {
-				flushSync();
-				return element<HTMLInputElement>(document, '[data-cond=hours] input');
-			})
-		);
-		input.value = '5';
-		input.dispatchEvent(new Event('input', { bubbles: true }));
-		yield* browser(settle);
-		assert.deepEqual(s.last().where, { hours: { gt: 5 } });
-		assert.match(chips().join('|'), /^hours more than 5/i);
-		yield* browser(v.done);
-	})
+it.live(
+	'the filter panel loads with its popover: the chips show without it, and it applies a filter they follow',
+	() =>
+		Effect.gen(function* () {
+			const s = yield* browser(() => scripted());
+			const v = yield* browser(() =>
+				show(
+					{
+						part: 'table',
+						view: Table,
+						props: { of: 'jobs', columns: ['title'], initial_filter: { hours: { gt: 1 } } },
+						fuselage: s.fuselage,
+						catalog
+					},
+					'/'
+				)
+			);
+			const chips = () =>
+				[...document.querySelectorAll<HTMLElement>('[data-filter-chip]')].map(textOf);
+			assert.match(chips().join('|'), /^hours more than 1/i);
+			assert.equal(textOf(element<HTMLElement>(document, '[data-view-count]')), '1');
+			assert.ok(
+				document.querySelector('[data-filter-panel]') === null,
+				'no panel before the popover opens'
+			);
+			element<HTMLElement>(document, '[data-view-trigger]').click();
+			flushSync();
+			assert.ok(
+				element<HTMLElement>(document, '[data-view-panel]'),
+				'the popover frame shows at once'
+			);
+			yield* browser(() =>
+				vi.waitFor(() => {
+					flushSync();
+					element<HTMLElement>(document, '[data-view-panel] [data-filter-panel]');
+				})
+			);
+			assert.ok(document.querySelector('[data-panel-loading]') === null, 'the frame is filled');
+			element<HTMLDetailsElement>(document, '[data-view-details]').open = true;
+			const input = yield* browser(() =>
+				vi.waitFor(() => {
+					flushSync();
+					return element<HTMLInputElement>(document, '[data-cond=hours] input');
+				})
+			);
+			input.value = '5';
+			input.dispatchEvent(new Event('input', { bubbles: true }));
+			yield* browser(settle);
+			assert.deepEqual(s.last().where, { hours: { gt: 5 } });
+			assert.match(chips().join('|'), /^hours more than 5/i);
+			yield* browser(v.done);
+		})
 );
 
 it.live('Table: initial_filter seeds clearable rows, and a cleared choice survives a reload', () =>
@@ -799,7 +820,10 @@ it.live('Table: initial_filter seeds clearable rows, and a cleared choice surviv
 			initial_filter: { status: { eq: 'scheduled' } }
 		};
 		let v = yield* browser(() =>
-			show({ part: 'table', view: Table, props: props, fuselage: s.fuselage, catalog: catalog }, '/')
+			show(
+				{ part: 'table', view: Table, props: props, fuselage: s.fuselage, catalog: catalog },
+				'/'
+			)
 		);
 		assert.deepEqual(s.last().where, { status: { eq: 'scheduled' } });
 		element<HTMLElement>(document, '[data-view-trigger]').click();
@@ -815,7 +839,10 @@ it.live('Table: initial_filter seeds clearable rows, and a cleared choice surviv
 		assert.match(url, /jobs\.where=%7B%7D/);
 		yield* browser(v.done);
 		v = yield* browser(() =>
-			show({ part: 'table', view: Table, props: props, fuselage: s.fuselage, catalog: catalog }, url)
+			show(
+				{ part: 'table', view: Table, props: props, fuselage: s.fuselage, catalog: catalog },
+				url
+			)
 		);
 		assert.equal(s.last().where, undefined);
 		yield* browser(v.done);

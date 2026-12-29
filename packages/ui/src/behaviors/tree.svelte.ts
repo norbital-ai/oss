@@ -54,7 +54,9 @@ export type TreeOptions<T = unknown> = {
 export type Tree<T = unknown> = ReturnType<typeof create_tree<T>>;
 
 /** Builds a sorted directory-first `TreeNode[]` from slash-delimited file paths (e.g. Studio files). */
-export function tree_from_paths(paths: readonly string[]): TreeNode<{ readonly dir: boolean; readonly path: string }>[] {
+export function tree_from_paths(
+	paths: readonly string[]
+): TreeNode<{ readonly dir: boolean; readonly path: string }>[] {
 	type MutableNode = {
 		readonly id: string;
 		readonly label: string;
@@ -81,7 +83,9 @@ export function tree_from_paths(paths: readonly string[]): TreeNode<{ readonly d
 		}
 	}
 
-	const toNodes = (map: Map<string, MutableNode>): TreeNode<{ readonly dir: boolean; readonly path: string }>[] =>
+	const toNodes = (
+		map: Map<string, MutableNode>
+	): TreeNode<{ readonly dir: boolean; readonly path: string }>[] =>
 		[...map.values()]
 			.sort((a, b) => (a.dir === b.dir ? a.label.localeCompare(b.label) : a.dir ? -1 : 1))
 			.map((n) => ({

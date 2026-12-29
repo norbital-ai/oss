@@ -6,7 +6,7 @@
 import { sha256_hex } from '@norbital-ai/store';
 import { builtinModules } from 'node:module';
 import { readFile } from 'node:fs/promises';
-import { dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Deferred, Effect, Exit, FileSystem, Option, Result, Schedule, Schema } from 'effect';
 import { Worker } from 'node:worker_threads';
@@ -19,8 +19,8 @@ import {
 	decode_seed,
 	type SeedPack
 } from '@norbital-ai/fuselage/engine';
-import type { CheckDiagnostic, GuestProgram } from '@norbital-ai/host-api';
-import { PRELUDE } from '@norbital-ai/fuselage/tooling';
+import { isVerifySpecPath, type CheckDiagnostic, type GuestProgram } from '@norbital-ai/host-api';
+import { NON_MANIFEST_ROLES, PRELUDE } from '@norbital-ai/fuselage/tooling';
 import { module_script, type ImportDeclaration } from '@norbital-ai/host-api/node';
 import type { EvaluateInput } from './evaluate-worker.ts';
 import { discover, type Discovered } from '../discover.ts';
@@ -30,11 +30,12 @@ import { namesIndex, writeTypeSetup } from '../names.ts';
 import { seedPack } from '../seed.ts';
 import { migrationFileRules, prepare_migrations, type MigrationMode } from '../migrations.ts';
 import { FRESH, type Kept } from './kept.ts';
-import { messageRules } from './messages.ts';
+import { messageAdvice, messageRules, partialLocaleReleaseRules } from './messages.ts';
 import { performanceRules } from './performance.ts';
 import { checkAdvice, checkRules, Finding } from './rules.ts';
-import { sourceRules } from './source.ts';
+import { sourceAdvice, sourceRules } from './source.ts';
 import { workspaceEntry } from '../artifact/client-boundary.ts';
+import type { BundlerKind } from '../../cli/toolchain.kernel.ts';
 
 export type Stage =
 	'discover' | 'bundle' | 'evaluate' | 'manifest' | 'names' | 'seed' | 'schema' | 'rules';
@@ -93,15 +94,16 @@ const front = Effect.fn('fuselage.front')(function* (
 	stage: (s: Stage) => void,
 	errors: CheckDiagnostic[],
 	timing: boolean,
-	kept: Kept
+	kept: Kept,
+	bundler: BundlerKind
 ) {
 	stage('discover');
 	const { files, errors: layout } = yield* discover(root);
 	errors.push(...layout);
 	yield* writeTypeSetup(root);
 
-	const code = files.filter((f) => f.path.endsWith('.ts'));
-	const evaluated = yield* declarations(root, code, stage, errors, timing, kept);
+	const code = files.filter((f) => f.path.endsWith('.ts') && !NON_MANIFEST_ROLES.has(f.role));
+	const evaluated = yield* declarations(root, code, stage, errors, timing, kept, bundler);
 	if (evaluated === undefined) return undefined;
 
 	stage('manifest');
@@ -110,7 +112,7 @@ const front = Effect.fn('fuselage.front')(function* (
 	).pipe(Effect.mapError((cause) => new EvalError({ cause })));
 	const { manifest, errors: text } = yield* load(
 		root,
-		files.filter((f) => !f.path.endsWith('.ts'))
+		files.filter((f) => !f.path.endsWith('.ts') || NON_MANIFEST_ROLES.has(f.role))
 	);
 	errors.push(...text);
 	for (const f of code) manifest[f.role][f.name] = roles[f.role]?.[f.name];
@@ -158,22 +160,30 @@ const declarations = Effect.fn('fuselage.declarations')(function* (
 	stage: (s: Stage) => void,
 	errors: CheckDiagnostic[],
 	timing: boolean,
-	kept: Kept
+	kept: Kept,
+	bundler: BundlerKind
 ) {
 	const fs = yield* FileSystem.FileSystem;
-	// (a new module may be what an import now finds)
+	// (a new module may be what an import now finds; verify-role specs never enter manifest evaluation)
 	const names = (yield* fs.readDirectory(join(root, 'src'), { recursive: true }))
-		.filter((name) => !name.endsWith('.svelte'))
+		.filter(
+			(name) => !name.endsWith('.svelte') && !isVerifySpecPath(`src/${name.split(sep).join('/')}`)
+		)
 		.toSorted();
-	const last = kept.held(Declared, ['declared', ...names]);
+	const last = kept.held(Declared, ['declared', bundler, ...names]);
 	if (last !== undefined) {
-		const now = yield* Effect.option(digests(root, last.read.map(([path]) => path)));
+		const now = yield* Effect.option(
+			digests(
+				root,
+				last.read.map(([path]) => path)
+			)
+		);
 		if (Option.isSome(now) && now.value.every(([, digest], i) => digest === last.read[i]?.[1]))
 			return last.json;
 	}
 	stage('bundle');
 	const known = errors.length;
-	const guest = yield* bundle(root, code, errors);
+	const guest = yield* bundle(root, code, errors, false, [], bundler);
 	if (guest === undefined) return undefined;
 
 	stage('evaluate');
@@ -181,7 +191,7 @@ const declarations = Effect.fn('fuselage.declarations')(function* (
 	const json = yield* evaluated(guest.program, errors, { timing, twice: !before });
 	if (json !== undefined && errors.length === known) {
 		kept.hold(['evaluated'], true);
-		kept.hold(['declared', ...names], { json, read: yield* digests(root, guest.read) });
+		kept.hold(['declared', bundler, ...names], { json, read: yield* digests(root, guest.read) });
 	}
 	return json;
 });
@@ -192,9 +202,11 @@ type CompilerOptions = {
 	timing?: boolean;
 	/** What the checks before this one worked out; without it everything is worked out. */
 	kept?: Kept;
+	/** Guest bundler (`vite` default, or `bun` when running on Bun 1.5+). */
+	bundler?: BundlerKind;
 };
-/** The two halves of the work: a test run asks for both. */
-type Parts = { readonly diagnostics: boolean; readonly guest: boolean };
+/** The halves of the work: `compileManifest` skips `schema` and `diagnostics` for fast `fuselage verify`. */
+type Parts = { readonly diagnostics: boolean; readonly schema: boolean; readonly guest: boolean };
 /** What is wrong with the tables `m` makes, and with the migrations that lead to them. */
 const schema = Effect.fn('fuselage.schema')(function* (
 	root: string,
@@ -209,6 +221,22 @@ const schema = Effect.fn('fuselage.schema')(function* (
 	const prepared = yield* Effect.result(prepare_migrations(root, m, migrations));
 	if (Result.isSuccess(prepared)) return [];
 	const error = prepared.failure;
+	if (
+		error !== null &&
+		typeof error === 'object' &&
+		'code' in error &&
+		error.code === 'schema' &&
+		error instanceof Error &&
+		error.message.startsWith('proof/')
+	) {
+		return [
+			{
+				code: 'proof/sql',
+				path: 'src',
+				message: error.message
+			}
+		];
+	}
 	return [
 		{
 			code: 'schema/migrations',
@@ -239,7 +267,8 @@ const workspace = Effect.fn('fuselage.workspace')(function* (
 	const out: CheckResult = { stages, errors, advice: [], transforms: [] };
 
 	const kept = options.kept ?? FRESH;
-	const declared = yield* front(root, stage, errors, options.timing ?? true, kept);
+	const bundler: BundlerKind = options.bundler ?? 'vite';
+	const declared = yield* front(root, stage, errors, options.timing ?? true, kept, bundler);
 	if (declared === undefined) return out;
 	const { files, code, manifest, bodies, names } = declared;
 	if (names !== undefined) out.names = names;
@@ -271,36 +300,29 @@ const workspace = Effect.fn('fuselage.workspace')(function* (
 		// Identity rows are decoded by the identity area's seed path.
 		if (pack !== undefined)
 			out.seed = Object.fromEntries(Object.entries(pack).filter(([c]) => !c.startsWith('sys_')));
-		// the test pack (`seed/test/`) decodes against the same manifest; it is never provisioned
-		const test = Object.fromEntries(
-			Object.entries(yield* seedPack(root, errors, 'test')).filter(([c]) => !c.startsWith('sys_'))
-		);
-		const decodedTest = Result.try({
-			try: () => decode_seed(m, test),
-			catch: (cause) => new EvalError({ cause })
-		});
-		if (Result.isFailure(decodedTest))
-			errors.push({
-				code: 'seed/decode',
-				path: 'seed/test',
-				message:
-					decodedTest.failure.cause instanceof Error
-						? decodedTest.failure.cause.message
-						: String(decodedTest.failure.cause)
-			});
 	}
 
-	stage('schema');
-	const migrations = join(root, 'migrations');
-	const history = [
-		'schema',
-		...((yield* fs.exists(migrations))
-			? (yield* digests(migrations, (yield* fs.readDirectory(migrations)).toSorted())).flat()
-			: [])
-	];
-	const proved = over.held(Schema.Array(Finding), history) ?? (yield* schema(root, m, options.migrations));
-	over.hold(history, proved);
-	errors.push(...proved);
+	if (parts.schema) {
+		stage('schema');
+		const migrations = join(root, 'migrations');
+		const migrationFiles: string[] = [];
+		if (yield* fs.exists(migrations)) {
+			for (const entry of (yield* fs.readDirectory(migrations, { recursive: true })).toSorted()) {
+				const normalized = entry.split(sep).join('/');
+				if (normalized.split('/').some((part) => part.startsWith('.'))) continue;
+				if ((yield* fs.stat(join(migrations, entry))).type === 'File')
+					migrationFiles.push(normalized);
+			}
+		}
+		const history = [
+			'schema',
+			...(migrationFiles.length > 0 ? (yield* digests(migrations, migrationFiles)).flat() : [])
+		];
+		const proved =
+			over.held(Schema.Array(Finding), history) ?? (yield* schema(root, m, options.migrations));
+		over.hold(history, proved);
+		errors.push(...proved);
+	}
 
 	if (parts.diagnostics) {
 		stage('rules');
@@ -320,7 +342,9 @@ const workspace = Effect.fn('fuselage.workspace')(function* (
 					yield* fs.readFileString(join(src, entry))
 				);
 		errors.push(...sourceRules(m, sources, files, over));
+		out.advice.push(...sourceAdvice(sources, files, over));
 		errors.push(...messageRules(files, sources, m, over));
+		out.advice.push(...messageAdvice(files, sources));
 		errors.push(...performanceRules(m, sources, over));
 		const migrationsDir = join(root, 'migrations');
 		if (yield* fs.exists(migrationsDir)) {
@@ -334,8 +358,18 @@ const workspace = Effect.fn('fuselage.workspace')(function* (
 		}
 	}
 	if (parts.guest && errors.length === 0) {
-		const runtime = yield* bundle(root, code, errors, true, bodies.models);
-		if (runtime !== undefined) out.guest = runtime.program;
+		const localeFiles = files.filter((f) => f.role === 'locale');
+		if (localeFiles.length > 0) {
+			const localeSources = new Map<string, string>();
+			for (const lf of localeFiles) {
+				localeSources.set(lf.path, yield* fs.readFileString(join(root, lf.path)));
+			}
+			errors.push(...partialLocaleReleaseRules(files, localeSources));
+		}
+		if (errors.length === 0) {
+			const runtime = yield* bundle(root, code, errors, true, bodies.models, bundler);
+			if (runtime !== undefined) out.guest = runtime.program;
+		}
 	}
 	return out;
 });
@@ -343,15 +377,20 @@ const workspace = Effect.fn('fuselage.workspace')(function* (
 /** The names index of `dir` as its files stand; none while its declarations cannot be evaluated. */
 export const names = Effect.fn('fuselage.names')(function* (dir: string, kept: Kept) {
 	const fs = yield* FileSystem.FileSystem;
-	const declared = yield* front(yield* fs.realPath(dir), () => {}, [], false, kept);
+	const declared = yield* front(yield* fs.realPath(dir), () => {}, [], false, kept, 'vite');
 	return declared?.names;
 });
 /** Every authoring diagnostic; with `guest`, the program a host runs too, whose own faults a build otherwise finds. */
-export const check = (dir: string, { guest = false, ...options }: CompilerOptions & { readonly guest?: boolean } = {}) =>
-	workspace(dir, options, { diagnostics: true, guest });
+export const check = (
+	dir: string,
+	{ guest = false, ...options }: CompilerOptions & { readonly guest?: boolean } = {}
+) => workspace(dir, options, { diagnostics: true, schema: true, guest });
 /** Compiles the artifact inputs and migrations without running the authoring diagnostics. */
 export const compile = (dir: string, options: CompilerOptions = {}) =>
-	workspace(dir, options, { diagnostics: false, guest: true });
+	workspace(dir, options, { diagnostics: false, schema: true, guest: true });
+/** Compiles only the workspace `EngineManifest` (cached via `kept`), skipping PGlite schema replay and authoring rules. */
+export const compileManifest = (dir: string, options: CompilerOptions = {}) =>
+	workspace(dir, options, { diagnostics: false, schema: false, guest: false });
 
 /**
  * A policy's guest part: each write grant's `verdict` (`policy.<p>.grants.<model>.<op>.verdict`), a ctx-bearing generator
@@ -422,13 +461,264 @@ function runtimeEntry(
 	].join('\n');
 }
 
+type BunResolveArgs = {
+	readonly path: string;
+	readonly importer: string;
+	readonly namespace: string;
+	readonly resolveDir: string;
+	readonly kind: string;
+};
+type BunBuildPluginBuilder = {
+	readonly onResolve: (
+		options: { readonly filter: RegExp; readonly namespace?: string },
+		callback: (
+			args: BunResolveArgs
+		) =>
+			| { readonly path?: string; readonly namespace?: string; readonly external?: boolean }
+			| null
+			| undefined
+			| Promise<
+					| { readonly path?: string; readonly namespace?: string; readonly external?: boolean }
+					| null
+					| undefined
+			  >
+	) => void;
+	readonly onLoad: (
+		options: { readonly filter: RegExp; readonly namespace?: string },
+		callback: (args: { readonly path: string; readonly namespace: string }) =>
+			| {
+					readonly contents: string | Uint8Array;
+					readonly loader?: 'js' | 'ts' | 'tsx' | 'jsx';
+					readonly resolveDir?: string;
+			  }
+			| null
+			| undefined
+			| Promise<
+					| {
+							readonly contents: string | Uint8Array;
+							readonly loader?: 'js' | 'ts' | 'tsx' | 'jsx';
+							readonly resolveDir?: string;
+					  }
+					| null
+					| undefined
+			  >
+	) => void;
+	readonly resolve: (
+		specifier: string,
+		options: { readonly resolveDir: string; readonly kind: string }
+	) => Promise<{ readonly path: string; readonly errors?: readonly unknown[] }>;
+};
+type BunBuildFn = (options: {
+	readonly entrypoints: readonly string[];
+	readonly root: string;
+	readonly format: 'esm';
+	readonly target: 'browser';
+	readonly splitting: false;
+	readonly sourcemap: 'external';
+	readonly metafile: true;
+	readonly minify:
+		| false
+		| {
+				readonly whitespace: true;
+				readonly identifiers: true;
+				readonly syntax: true;
+				readonly keepNames: true;
+		  };
+	readonly plugins: readonly {
+		readonly name: string;
+		readonly setup: (build: BunBuildPluginBuilder) => void;
+	}[];
+}) => Promise<{
+	readonly success: boolean;
+	readonly outputs: readonly {
+		readonly kind: string;
+		readonly path: string;
+		readonly text: () => Promise<string>;
+	}[];
+	readonly logs: readonly { readonly message: string }[];
+	readonly metafile?: { readonly inputs?: Readonly<Record<string, unknown>> };
+}>;
+const hasBunBuild = (value: unknown): value is { readonly Bun: { readonly build: BunBuildFn } } => {
+	if (typeof value !== 'object' || value === null || !('Bun' in value)) return false;
+	const bun: unknown = value.Bun;
+	return (
+		typeof bun === 'object' && bun !== null && 'build' in bun && typeof bun.build === 'function'
+	);
+};
+const bunLoaderFor = (file: string): 'js' | 'ts' | 'tsx' | 'jsx' => {
+	const ext = extname(file);
+	if (ext === '.ts' || ext === '.mts' || ext === '.cts') return 'ts';
+	if (ext === '.tsx') return 'tsx';
+	if (ext === '.jsx') return 'jsx';
+	return 'js';
+};
+const VIRTUAL_NS = 'fuselage-virtual';
+const BYTES_NS = 'fuselage-bytes';
+
+/** Bundles the workspace guest module through native `Bun.build` with exact guest-wall parity. */
+const bundleWithBun = Effect.fn('fuselage.bundleWithBun')(function* (
+	root: string,
+	entry: string,
+	errors: CheckDiagnostic[],
+	runtime: boolean
+) {
+	const globalRuntime: unknown = globalThis;
+	if (!hasBunBuild(globalRuntime)) {
+		return yield* Effect.fail(
+			new BundleError({
+				cause: new Error('--bundler=bun requires running fuselage under Bun 1.5+')
+			})
+		);
+	}
+	const bunBuild = globalRuntime.Bun.build;
+	const assets: Record<string, Uint8Array> = {};
+	const bundled = yield* Effect.tryPromise({
+		try: (signal) =>
+			bunBuild({
+				entrypoints: [ENTRY],
+				root,
+				format: 'esm',
+				target: 'browser',
+				splitting: false,
+				sourcemap: 'external',
+				metafile: true,
+				minify: runtime
+					? { whitespace: true, identifiers: true, syntax: true, keepNames: true }
+					: false,
+				plugins: [
+					{
+						name: 'fuselage:guest-bun',
+						setup(pluginBuild) {
+							// repository-health:allow EFF3 -- Bun.build resolves through its Promise plugin ABI.
+							pluginBuild.onResolve({ filter: /.*/ }, async (args) => {
+								if (args.path === ENTRY) return { path: ENTRY, namespace: VIRTUAL_NS };
+								workspaceEntry(args.path);
+								if (args.path === '@norbital-ai/fuselage') return { path: FUSELAGE_INDEX };
+								if (args.path.endsWith(BYTES)) {
+									// repository-health:allow EFF3 -- Bun plugin resolver returns a Promise.
+									const resolved = await pluginBuild.resolve(args.path.slice(0, -BYTES.length), {
+										resolveDir: args.resolveDir,
+										kind: args.kind
+									});
+									if ((resolved.errors?.length ?? 0) > 0 || resolved.path === '') return undefined;
+									return { path: resolved.path, namespace: BYTES_NS };
+								}
+								if (!NODE.has(args.path) || args.namespace === VIRTUAL_NS) return undefined;
+								const from =
+									args.importer === '' ? 'src' : relative(root, args.importer).split(sep).join('/');
+								errors.push({
+									code: 'guest/node-import',
+									path: from,
+									message: `${from}: imports '${args.path}'; guest code runs in the isolate, which has no node modules`
+								});
+								return { path: args.path, external: true };
+							});
+							pluginBuild.onLoad({ filter: /.*/, namespace: VIRTUAL_NS }, () => ({
+								contents: entry,
+								loader: 'js',
+								resolveDir: root
+							}));
+							pluginBuild.onLoad({ filter: /.*/, namespace: BYTES_NS }, (args) =>
+								readFile(args.path, { signal }).then((bytes) => {
+									const sha = sha256_hex(bytes);
+									assets[sha] = bytes;
+									return {
+										contents: `export default globalThis[Symbol.for('norbital.fuselage.asset')](${JSON.stringify(sha)});`,
+										loader: 'js' as const
+									};
+								})
+							);
+							// repository-health:allow EFF3 -- Bun.build loads transformed sources via its Promise plugin ABI.
+							pluginBuild.onLoad({ filter: SCRIPT, namespace: 'file' }, async (args) => {
+								const rel = relative(root, args.path);
+								if (
+									rel.startsWith('..') ||
+									isAbsolute(rel) ||
+									rel.split(sep).includes('node_modules')
+								)
+									return undefined;
+								const source = await readFile(args.path, { encoding: 'utf8', signal });
+								if (!GENERATOR.test(source)) return undefined;
+								return { contents: `${EDGE}${source}`, loader: bunLoaderFor(args.path) };
+							});
+						}
+					}
+				]
+			}),
+		catch: (cause) => new BundleError({ cause })
+	}).pipe(Effect.result);
+	if (Result.isFailure(bundled)) {
+		const e = bundled.failure.cause;
+		errors.push({
+			code: 'bundle/failed',
+			path: 'src',
+			message: e instanceof Error ? e.message : String(e)
+		});
+		return undefined;
+	}
+	const result = bundled.success;
+	if (!result.success) {
+		const detail = result.logs
+			.map((logEntry) => logEntry.message)
+			.filter(Boolean)
+			.join('\n');
+		errors.push({
+			code: 'bundle/failed',
+			path: 'src',
+			message: detail === '' ? 'Bun.build failed to bundle guest.mjs' : detail
+		});
+		return undefined;
+	}
+	const entryOutput = result.outputs.find((output) => output.kind === 'entry-point');
+	if (entryOutput === undefined)
+		return yield* Effect.fail(
+			new BundleError({ cause: new Error('Bun.build emitted no guest chunk') })
+		);
+	const mapOutput = result.outputs.find((output) => output.kind === 'sourcemap');
+	const source = yield* Effect.tryPromise({
+		try: () => entryOutput.text(),
+		catch: (cause) => new BundleError({ cause })
+	});
+	const sourceMap =
+		mapOutput === undefined
+			? undefined
+			: yield* Effect.tryPromise({
+					try: () => mapOutput.text(),
+					catch: (cause) => new BundleError({ cause })
+				});
+	if (runtime && Buffer.byteLength(source) > GUEST_BYTES)
+		errors.push({
+			code: 'guest/size',
+			path: 'guest.mjs',
+			message: `guest.mjs is over 8 MiB`
+		});
+	const read = Object.keys(result.metafile?.inputs ?? {}).flatMap((raw) => {
+		if (raw.startsWith(`${VIRTUAL_NS}:`)) return [];
+		const cleaned = raw.replace(`${BYTES_NS}:`, '').replace(/\?.*$/, '');
+		const abs = isAbsolute(cleaned) ? cleaned : resolve(cleaned);
+		const path = relative(root, abs);
+		return /^(\.\.|\0)|\0|(^|\/)node_modules\//.test(path.split(sep).join('/')) || isAbsolute(path)
+			? []
+			: [path];
+	});
+	return {
+		program: {
+			source,
+			...(sourceMap === undefined ? {} : { source_map: sourceMap }),
+			...(Object.keys(assets).length > 0 ? { assets } : {})
+		},
+		read: [...new Set(read)]
+	};
+});
+
 /** Native ES modules for full declaration evaluation or the runner's callback projection, with the guest import walls. */
 const bundle = Effect.fn('fuselage.bundle')(function* (
 	root: string,
 	code: readonly Discovered[],
 	errors: CheckDiagnostic[],
 	runtime: boolean = false,
-	models: readonly string[] = []
+	models: readonly string[] = [],
+	bundler: BundlerKind = 'vite'
 ) {
 	const byRole = Map.groupBy(code, (f) => f.role);
 
@@ -439,6 +729,8 @@ const bundle = Effect.fn('fuselage.bundle')(function* (
 				...(byRole.has('sync') ? [WITH_SYNCS] : []),
 				`export default { ${[...byRole].map(([role, fs]) => `${role}: { ${fs.map((f) => `${JSON.stringify(f.name)}: ${role === 'model' ? withSyncs(code, f, `r${code.indexOf(f)}`) : `r${code.indexOf(f)}`}`).join(', ')} }`).join(', ')} };`
 			].join('\n');
+
+	if (bundler === 'bun') return yield* bundleWithBun(root, entry, errors, runtime);
 
 	const assets: Record<string, Uint8Array> = {};
 	const bundled = yield* Effect.tryPromise({
@@ -560,7 +852,9 @@ const bundle = Effect.fn('fuselage.bundle')(function* (
 		});
 	const read = chunk.moduleIds.flatMap((id) => {
 		const path = relative(root, id.replace(BYTES_ID, '').replace(/\?.*$/, ''));
-		return /^(\.\.|\0)|\0|(^|\/)node_modules\//.test(path.split(sep).join('/')) || isAbsolute(path) ? [] : [path];
+		return /^(\.\.|\0)|\0|(^|\/)node_modules\//.test(path.split(sep).join('/')) || isAbsolute(path)
+			? []
+			: [path];
 	});
 	return {
 		program: {
@@ -623,8 +917,7 @@ const evaluate = (script: string, assets: GuestProgram['assets']) =>
 				fail(error.message);
 			});
 			worker.once('exit', (code) => {
-				if (!Deferred.isDoneUnsafe(done))
-					fail(`module evaluation exited unexpectedly (${code})`);
+				if (!Deferred.isDoneUnsafe(done)) fail(`module evaluation exited unexpectedly (${code})`);
 			});
 			const checkCpu = Effect.tryPromise(() => worker.cpuUsage()).pipe(
 				Effect.tap((used) =>
@@ -687,7 +980,10 @@ const evaluated = Effect.fn('fuselage.evaluated')(function* (
 			const run = evaluate(script, program.assets);
 			// the cheaper of two runs counts: a busy machine only ever adds CPU time, never removes it
 			return Effect.flatMap(run, (first) =>
-				Effect.map(twice || slow(first) ? run : Effect.succeed(first), (second) => [first, second] as const)
+				Effect.map(
+					twice || slow(first) ? run : Effect.succeed(first),
+					(second) => [first, second] as const
+				)
 			);
 		}),
 		Effect.result

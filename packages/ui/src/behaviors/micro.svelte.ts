@@ -66,7 +66,8 @@ export function create_input_history<T = string>(options: InputHistoryOptions<T>
 	}
 
 	function onkeydown(event: KeyboardEvent): void {
-		if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+		if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+			return;
 		if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
 
 		const direction = event.key === 'ArrowUp' ? 'up' : 'down';
@@ -223,11 +224,22 @@ export type BindHoldOptions = {
 	/** Keys that start a keyboard hold (default `[' ', 'Enter']`). */
 	readonly keys?: readonly string[];
 	/** Called when press starts. */
-	readonly on_start?: (details: { readonly event: PointerEvent | KeyboardEvent; readonly input: HoldInput }) => void;
+	readonly on_start?: (details: {
+		readonly event: PointerEvent | KeyboardEvent;
+		readonly input: HoldInput;
+	}) => void;
 	/** Called once the press crosses `delay`. */
-	readonly on_hold: (details: { readonly event: PointerEvent | KeyboardEvent; readonly input: HoldInput }) => void;
+	readonly on_hold: (details: {
+		readonly event: PointerEvent | KeyboardEvent;
+		readonly input: HoldInput;
+	}) => void;
 	/** Called when the press lifts or cancels. */
-	readonly on_end?: (details: { readonly event: Event; readonly input: HoldInput; readonly held: boolean; readonly canceled: boolean }) => void;
+	readonly on_end?: (details: {
+		readonly event: Event;
+		readonly input: HoldInput;
+		readonly held: boolean;
+		readonly canceled: boolean;
+	}) => void;
 	/** Disable reactively. */
 	readonly disabled?: () => boolean;
 };
@@ -268,7 +280,12 @@ export function bind_hold(options: BindHoldOptions): Attachment<HTMLElement> {
 			options.on_end?.({ event, input: prev.input, held: wasHeld, canceled });
 		};
 
-		const beginPress = (event: PointerEvent | KeyboardEvent, input: HoldInput, startX: number, startY: number) => {
+		const beginPress = (
+			event: PointerEvent | KeyboardEvent,
+			input: HoldInput,
+			startX: number,
+			startY: number
+		) => {
 			resetPhase();
 			options.on_start?.({ event, input });
 			const timer = setTimeout(() => {
@@ -477,22 +494,83 @@ export function input_hints(
 	overrides: { readonly enterkeyhint?: EnterKeyHint } = {}
 ): InputHints {
 	const presets: Record<InputHintKind, InputHints> = {
-		search: { inputmode: 'search', enterkeyhint: 'search', autocapitalize: 'none', autocorrect: 'off', spellcheck: false },
-		email: { inputmode: 'email', autocomplete: 'email', autocapitalize: 'none', autocorrect: 'off', spellcheck: false },
+		search: {
+			inputmode: 'search',
+			enterkeyhint: 'search',
+			autocapitalize: 'none',
+			autocorrect: 'off',
+			spellcheck: false
+		},
+		email: {
+			inputmode: 'email',
+			autocomplete: 'email',
+			autocapitalize: 'none',
+			autocorrect: 'off',
+			spellcheck: false
+		},
 		tel: { inputmode: 'tel', autocomplete: 'tel' },
-		url: { inputmode: 'url', autocomplete: 'url', autocapitalize: 'none', autocorrect: 'off', spellcheck: false },
-		'one-time-code': { inputmode: 'numeric', autocomplete: 'one-time-code', autocapitalize: 'none', autocorrect: 'off', spellcheck: false },
-		numeric: { inputmode: 'numeric', autocapitalize: 'none', autocorrect: 'off', spellcheck: false },
-		decimal: { inputmode: 'decimal', autocapitalize: 'none', autocorrect: 'off', spellcheck: false },
+		url: {
+			inputmode: 'url',
+			autocomplete: 'url',
+			autocapitalize: 'none',
+			autocorrect: 'off',
+			spellcheck: false
+		},
+		'one-time-code': {
+			inputmode: 'numeric',
+			autocomplete: 'one-time-code',
+			autocapitalize: 'none',
+			autocorrect: 'off',
+			spellcheck: false
+		},
+		numeric: {
+			inputmode: 'numeric',
+			autocapitalize: 'none',
+			autocorrect: 'off',
+			spellcheck: false
+		},
+		decimal: {
+			inputmode: 'decimal',
+			autocapitalize: 'none',
+			autocorrect: 'off',
+			spellcheck: false
+		},
 		name: { autocomplete: 'name', autocapitalize: 'words', spellcheck: false },
-		username: { autocomplete: 'username', autocapitalize: 'none', autocorrect: 'off', spellcheck: false },
-		'current-password': { autocomplete: 'current-password', autocapitalize: 'none', autocorrect: 'off', spellcheck: false },
-		'new-password': { autocomplete: 'new-password', autocapitalize: 'none', autocorrect: 'off', spellcheck: false },
-		'postal-code': { autocomplete: 'postal-code', autocapitalize: 'characters', autocorrect: 'off', spellcheck: false },
-		message: { enterkeyhint: 'send', autocapitalize: 'sentences', autocorrect: 'on', spellcheck: true }
+		username: {
+			autocomplete: 'username',
+			autocapitalize: 'none',
+			autocorrect: 'off',
+			spellcheck: false
+		},
+		'current-password': {
+			autocomplete: 'current-password',
+			autocapitalize: 'none',
+			autocorrect: 'off',
+			spellcheck: false
+		},
+		'new-password': {
+			autocomplete: 'new-password',
+			autocapitalize: 'none',
+			autocorrect: 'off',
+			spellcheck: false
+		},
+		'postal-code': {
+			autocomplete: 'postal-code',
+			autocapitalize: 'characters',
+			autocorrect: 'off',
+			spellcheck: false
+		},
+		message: {
+			enterkeyhint: 'send',
+			autocapitalize: 'sentences',
+			autocorrect: 'on',
+			spellcheck: true
+		}
 	};
 	const base = presets[kind];
-	return overrides.enterkeyhint !== undefined ? { ...base, enterkeyhint: overrides.enterkeyhint } : base;
+	return overrides.enterkeyhint !== undefined
+		? { ...base, enterkeyhint: overrides.enterkeyhint }
+		: base;
 }
 
 /** Bounding box used by geometric spatial navigation. */

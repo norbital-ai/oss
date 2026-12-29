@@ -30,10 +30,9 @@ describe('Telegram updates', () => {
 		});
 	});
 	it('a group names itself by its chat title, and the name reaches the decoded message', () => {
-		const got = required(parseUpdate(
-			tg({ chat: { id: -9, type: 'supergroup', title: 'Site crew' }, text: 'hi' }),
-			bot
-		));
+		const got = required(
+			parseUpdate(tg({ chat: { id: -9, type: 'supergroup', title: 'Site crew' }, text: 'hi' }), bot)
+		);
 		expect(got.message).toMatchObject({ group: true, title: 'Site crew' });
 		expect(
 			required(parseUpdate(tg({ chat: { id: 5, type: 'private' }, text: 'hi' }), bot)).message
@@ -42,59 +41,75 @@ describe('Telegram updates', () => {
 	it('in a group: an @mention, a bot command for us, a reply to our message address the bot; anything else is ambient', () => {
 		const group = { chat: { id: -9, type: 'supergroup' } };
 		expect(
-			required(parseUpdate(
-				tg({
-					...group,
-					text: 'hey @deskbot status?',
-					entities: [{ type: 'mention', offset: 4, length: 8 }]
-				}),
-				bot
-			)).message
+			required(
+				parseUpdate(
+					tg({
+						...group,
+						text: 'hey @deskbot status?',
+						entities: [{ type: 'mention', offset: 4, length: 8 }]
+					}),
+					bot
+				)
+			).message
 		).toMatchObject({ mentioned: true, replied_to: false });
 		expect(
-			required(parseUpdate(
-				tg({
-					...group,
-					text: '/status@DeskBot',
-					entities: [{ type: 'bot_command', offset: 0, length: 15 }]
-				}),
-				bot
-			)).message
+			required(
+				parseUpdate(
+					tg({
+						...group,
+						text: '/status@DeskBot',
+						entities: [{ type: 'bot_command', offset: 0, length: 15 }]
+					}),
+					bot
+				)
+			).message
 		).toMatchObject({ mentioned: true, replied_to: false });
 		expect(
-			required(parseUpdate(
-				tg({ ...group, text: 'yes', reply_to_message: { message_id: 3, from: { id: 42 } } }),
-				bot
-			)).message
+			required(
+				parseUpdate(
+					tg({ ...group, text: 'yes', reply_to_message: { message_id: 3, from: { id: 42 } } }),
+					bot
+				)
+			).message
 		).toMatchObject({ mentioned: false, replied_to: true });
 		expect(
-			required(parseUpdate(
-				tg({ ...group, text: 'yes', reply_to_message: { message_id: 3, from: { id: 8 } } }),
-				bot
-			)).message
+			required(
+				parseUpdate(
+					tg({ ...group, text: 'yes', reply_to_message: { message_id: 3, from: { id: 8 } } }),
+					bot
+				)
+			).message
 		).toMatchObject({ mentioned: false, replied_to: false });
 		expect(
-			required(parseUpdate(
-				tg({ ...group, text: 'hey @other', entities: [{ type: 'mention', offset: 4, length: 6 }] }),
-				bot
-			)).message
+			required(
+				parseUpdate(
+					tg({
+						...group,
+						text: 'hey @other',
+						entities: [{ type: 'mention', offset: 4, length: 6 }]
+					}),
+					bot
+				)
+			).message
 		).toMatchObject({ mentioned: false, replied_to: false });
 	});
 	it('an edit carries its edit time as the version; a topic is its own conversation; media is named for the adapter to fetch', () => {
-		const got = required(parseUpdate(
-			tg(
-				{
-					chat: { id: -9, type: 'supergroup' },
-					is_topic_message: true,
-					message_thread_id: 3,
-					caption: 'site photo',
-					edit_date: 1_790_000_060,
-					photo: [{ file_id: 'small' }, { file_id: 'big' }]
-				},
-				true
-			),
-			bot
-		));
+		const got = required(
+			parseUpdate(
+				tg(
+					{
+						chat: { id: -9, type: 'supergroup' },
+						is_topic_message: true,
+						message_thread_id: 3,
+						caption: 'site photo',
+						edit_date: 1_790_000_060,
+						photo: [{ file_id: 'small' }, { file_id: 'big' }]
+					},
+					true
+				),
+				bot
+			)
+		);
 		expect(got.message).toMatchObject({
 			thread: '-9:thread:3',
 			text: 'site photo',
@@ -251,7 +266,9 @@ describe('the Telegram link', () => {
 			Effect.gen(function* () {
 				const f = bot(),
 					h = yield* host(telegram(), f, { credential: { token: '123:abc' } });
-				const secret = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ secret_token: Schema.String })))(required(f.calls[1]).body).secret_token;
+				const secret = Schema.decodeUnknownSync(
+					Schema.fromJsonString(Schema.Struct({ secret_token: Schema.String }))
+				)(required(f.calls[1]).body).secret_token;
 				const update = {
 					update_id: 1,
 					message: {
@@ -297,7 +314,9 @@ describe('the Telegram link', () => {
 						: undefined
 			]);
 			const h = yield* host(telegram(), f, { credential: { token: '123:abc' } });
-			const secret = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ secret_token: Schema.String })))(required(f.calls[1]).body).secret_token;
+			const secret = Schema.decodeUnknownSync(
+				Schema.fromJsonString(Schema.Struct({ secret_token: Schema.String }))
+			)(required(f.calls[1]).body).secret_token;
 			yield* required(h.link.webhook)(
 				new Request('https://internal/hook', {
 					method: 'POST',
@@ -333,7 +352,9 @@ describe('the Telegram link', () => {
 						}
 					}
 				);
-			const secret = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ secret_token: Schema.String })))(required(f.calls[1]).body).secret_token;
+			const secret = Schema.decodeUnknownSync(
+				Schema.fromJsonString(Schema.Struct({ secret_token: Schema.String }))
+			)(required(f.calls[1]).body).secret_token;
 			const update = {
 				update_id: 1,
 				message: {

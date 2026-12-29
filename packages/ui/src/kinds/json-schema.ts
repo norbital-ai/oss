@@ -297,8 +297,10 @@ export function jsonSchemaGroups(schema: Exclude<JsonSchema, boolean>, root: Jso
 	fields.sort((a, b) => {
 		const left = typeof a.schema === 'boolean' ? undefined : a.schema['x-norbital'];
 		const right = typeof b.schema === 'boolean' ? undefined : b.schema['x-norbital'];
-		return (left?.order ?? 0) - (right?.order ?? 0) ||
-			Number(Boolean(left?.section)) - Number(Boolean(right?.section));
+		return (
+			(left?.order ?? 0) - (right?.order ?? 0) ||
+			Number(Boolean(left?.section)) - Number(Boolean(right?.section))
+		);
 	});
 	for (const field of fields) {
 		const meta = typeof field.schema === 'boolean' ? undefined : field.schema['x-norbital'];

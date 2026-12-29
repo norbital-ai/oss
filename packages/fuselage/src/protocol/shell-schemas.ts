@@ -176,8 +176,7 @@ export const StoredAccessSettings = StoredAccessRaw.pipe(
 			decode: (raw) => ({
 				invitation_days:
 					raw.invitation_days === undefined ? 7 : clampInt(raw.invitation_days, 1, 90),
-				session_days:
-					raw.session_days === undefined ? 7 : clampInt(raw.session_days, 1, 365)
+				session_days: raw.session_days === undefined ? 7 : clampInt(raw.session_days, 1, 365)
 			}),
 			encode: (value) => value
 		})

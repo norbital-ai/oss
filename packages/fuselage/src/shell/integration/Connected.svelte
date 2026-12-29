@@ -37,9 +37,7 @@
 		Object.entries(aboutOf(c)).filter(([k, v]) => k !== 'account' || v !== account)
 	);
 	// a conversation provider tests only when it says it can; any other driver runs its definition's own test
-	const testable = $derived(
-		c !== null && (c.test !== undefined || c.conversation !== true)
-	);
+	const testable = $derived(c !== null && (c.test !== undefined || c.conversation !== true));
 	// a provider with nothing to pair (setup `none`) has nothing to reconnect or disconnect
 	const paired = $derived(active?.setup.kind !== 'none');
 	let to = $state('');

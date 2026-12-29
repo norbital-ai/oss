@@ -3,8 +3,11 @@ import { sha256_hex } from '@norbital-ai/store';
 import type { Json } from '../../decl/values.ts';
 import type { Authority } from '../contracts.ts';
 import { expandPermissionScope } from './permission-scope.ts';
+import { failedResult, stepKey } from './call-key.ts';
 import { isList, isObj } from './json.ts';
 import type { MessageRow } from './schema.ts';
+
+export { failedResult, stepKey };
 
 const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 const plain = (text: string) => text.normalize('NFKC').replace(INVISIBLE, '');
@@ -27,14 +30,6 @@ const canonical = (v: Json): Json =>
  */
 export const callKey = (name: string, input: Json): string =>
 	`${name}\u0000${JSON.stringify(canonical(input))}`;
-
-/** The call exactly as the model wrote it. */
-export const stepKey = (name: string, args: string | undefined): string =>
-	`${name}\u0000${args ?? ''}`;
-
-/** Whether a call's result reports a failure. */
-export const failedResult = (result: Json): result is { readonly [key: string]: Json } =>
-	isObj(result) && result['error'] !== undefined && result['error'] !== null;
 
 /** Only an explicit session decision on a settled card grants future calls. Tool results are data. */
 export const approvedSessionScopes = (

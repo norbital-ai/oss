@@ -169,27 +169,32 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 		Effect.gen(function* () {
 			const { t, sql } = yield* setup;
 			const id = randomUUID();
-			expect(yield* (yield* Callables).start({
-				automation: 'products.sync.erp', runs: [{ id, input: {} }],
-				authority: (yield* t.as(t.admin)).authority,
-				bindings: { now: t.clock.now(), today: '2026-09-25', tz: 'UTC' }
-			})).toMatchObject({ kind: 'refused', code: 'not_found' });
+			expect(
+				yield* (yield* Callables).start({
+					automation: 'products.sync.erp',
+					runs: [{ id, input: {} }],
+					authority: (yield* t.as(t.admin)).authority,
+					bindings: { now: t.clock.now(), today: '2026-09-25', tz: 'UTC' }
+				})
+			).toMatchObject({ kind: 'refused', code: 'not_found' });
 			expect(yield* sql('SELECT id FROM sys_run WHERE id=$1', [id])).toEqual([]);
 		})
 	);
-	it.effect("lists each automation's cron in its zone and one timer for each integration something reads through", () =>
-		Effect.gen(function* () {
-			const { crons } = yield* setup;
-			expect(yield* crons).toEqual([
-				{ id: 'tidy', cron: '*/15 * * * *', zone: 'UTC' },
-				{ id: 'nothing', cron: '*/5 * * * *', zone: 'UTC' },
-				{ id: 'watch', cron: '* * * * *', zone: 'UTC' },
-				{ id: 'peek', cron: '0 0 * * *', zone: 'Asia/Singapore' },
-				{ id: 'sync.read.erp', cron: '*/30 * * * *', zone: 'UTC' },
-				{ id: 'sync.read.desk', cron: '*/15 * * * *', zone: 'UTC' },
-				{ id: 'sync.read.cal', cron: '*/15 * * * *', zone: 'UTC' }
-			]);
-		})
+	it.effect(
+		"lists each automation's cron in its zone and one timer for each integration something reads through",
+		() =>
+			Effect.gen(function* () {
+				const { crons } = yield* setup;
+				expect(yield* crons).toEqual([
+					{ id: 'tidy', cron: '*/15 * * * *', zone: 'UTC' },
+					{ id: 'nothing', cron: '*/5 * * * *', zone: 'UTC' },
+					{ id: 'watch', cron: '* * * * *', zone: 'UTC' },
+					{ id: 'peek', cron: '0 0 * * *', zone: 'Asia/Singapore' },
+					{ id: 'sync.read.erp', cron: '*/30 * * * *', zone: 'UTC' },
+					{ id: 'sync.read.desk', cron: '*/15 * * * *', zone: 'UTC' },
+					{ id: 'sync.read.cal', cron: '*/15 * * * *', zone: 'UTC' }
+				]);
+			})
 	);
 
 	it.effect(
@@ -307,7 +312,11 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 			const runs = yield* heard;
 			expect(runs).toHaveLength(earlier + 1);
 			expect(runs).toContainEqual({
-				trigger: { kind: 'system', cause: 'write', changes: [{ model: 'sys_integration', verb: 'update', id: 'erp1' }] }
+				trigger: {
+					kind: 'system',
+					cause: 'write',
+					changes: [{ model: 'sys_integration', verb: 'update', id: 'erp1' }]
+				}
 			});
 			const [integration] = yield* sql(
 				`SELECT revision, status FROM sys_integration WHERE id = 'erp1'`
@@ -359,8 +368,10 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 			expect(yield* fire('sync.read.erp', atMinutes(130))).toMatchObject({ ran: false });
 			expect(requests).toBe(0);
 			yield* callables.sync_control({
-				model: 'products', sync: 'erp',
-				id: randomUUID(), input: {},
+				model: 'products',
+				sync: 'erp',
+				id: randomUUID(),
+				input: {},
 				authority: (yield* t.as(t.admin)).authority,
 				bindings: { now: t.clock.now(), today: '2026-09-25', tz: 'UTC' }
 			});
@@ -395,14 +406,20 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 					})
 				]
 			});
-			const AccountPage = Schema.Struct({ rows: Schema.Array(Schema.Struct({ id: id_of('sys_integration'), revision: Schema.Int })) });
-			const active = (value: boolean) => Effect.gen(function* () {
-				const instances = yield* (yield* t.as(t.admin)).query.sys_integration({ name: 'default' })
-					.pipe(Effect.flatMap(Schema.decodeUnknownEffect(AccountPage)));
-				const target = instances.rows.find((row) => row.id === 'erp1');
-				if (target === undefined) return yield* Effect.die('no erp1');
-				return yield* (yield* t.as(t.admin)).wire_act({ 'sys_integration.update': [{ target, set: { active: value } }] });
+			const AccountPage = Schema.Struct({
+				rows: Schema.Array(Schema.Struct({ id: id_of('sys_integration'), revision: Schema.Int }))
 			});
+			const active = (value: boolean) =>
+				Effect.gen(function* () {
+					const instances = yield* (yield* t.as(t.admin)).query
+						.sys_integration({ name: 'default' })
+						.pipe(Effect.flatMap(Schema.decodeUnknownEffect(AccountPage)));
+					const target = instances.rows.find((row) => row.id === 'erp1');
+					if (target === undefined) return yield* Effect.die('no erp1');
+					return yield* (yield* t.as(t.admin)).wire_act({
+						'sys_integration.update': [{ target, set: { active: value } }]
+					});
+				});
 			yield* active(false);
 			yield* active(true);
 			expect(yield* restOf(sql)).toMatchObject([
@@ -452,7 +469,9 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 			const [before] = yield* sql(ticks);
 			t.clock.set('2026-09-25T10:45:00.000Z');
 			// the calendar connection has no link in this workspace: its slot fails, and says so
-			expect((yield* Effect.flip(t.run_due())).runs).toMatchObject([{ automation: 'sync.read.cal' }]);
+			expect((yield* Effect.flip(t.run_due())).runs).toMatchObject([
+				{ automation: 'sync.read.cal' }
+			]);
 			yield* t.run_due();
 			const [after] = yield* sql(ticks);
 			expect(Number(after?.['n'])).toBe(Number(before?.['n']) + 1);
@@ -489,18 +508,20 @@ const Sleeping = Layer.unwrap(
 	)
 );
 layer(Sleeping, { excludeTestServices: true })('a sleeping database', (it) => {
-	it.effect('a cold start makes no trip; an authored slot checks disabled state quietly once and a warm-cache slot makes no trip', () =>
-		Effect.gen(function* () {
-			const { t, fire } = yield* setup;
-			expect(t.count).toMatchObject({ reads: 0, writes: 0 });
-			const writesBefore = t.db.writes();
-			expect(yield* fire('nothing', SLOT)).toEqual({ ran: false });
-			expect(t.db.writes()).toBe(writesBefore);
-			// Warm disabled-automations cache: a subsequent slot that reads nothing makes zero DB trips.
-			t.count.reset();
-			expect(yield* fire('nothing', NEXT)).toEqual({ ran: false });
-			expect(t.count).toMatchObject({ reads: 0, writes: 0 });
-		})
+	it.effect(
+		'a cold start makes no trip; an authored slot checks disabled state quietly once and a warm-cache slot makes no trip',
+		() =>
+			Effect.gen(function* () {
+				const { t, fire } = yield* setup;
+				expect(t.count).toMatchObject({ reads: 0, writes: 0 });
+				const writesBefore = t.db.writes();
+				expect(yield* fire('nothing', SLOT)).toEqual({ ran: false });
+				expect(t.db.writes()).toBe(writesBefore);
+				// Warm disabled-automations cache: a subsequent slot that reads nothing makes zero DB trips.
+				t.count.reset();
+				expect(yield* fire('nothing', NEXT)).toEqual({ ran: false });
+				expect(t.count).toMatchObject({ reads: 0, writes: 0 });
+			})
 	);
 	it.effect('a cron that rests reads once, and again only once the workspace was used', () =>
 		Effect.gen(function* () {

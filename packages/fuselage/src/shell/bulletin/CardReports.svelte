@@ -133,7 +133,9 @@ merges them all into another card, or links/reassigns this ticket as solved by a
 						value={target}
 						on_change={(next) => (target = next ?? '')}
 					/>
-					<Button disabled={busy || target === ''} onclick={() => linkTo(target)}>{t('Link')}</Button>
+					<Button disabled={busy || target === ''} onclick={() => linkTo(target)}
+						>{t('Link')}</Button
+					>
 				</Inline>
 				{#if !closed}
 					<label class="flex items-center gap-2 text-xs text-muted-foreground">

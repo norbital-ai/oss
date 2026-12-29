@@ -1,11 +1,24 @@
 // Durable queues share claim and lease mechanics; each queue keeps its admission, ordering and retry policy.
 import { Schema } from 'effect';
 import type { Chain } from './write/sql.ts';
+import { computeLeaseExpiryMs, computeRetryDelay } from './sync/outbox.kernel.ts';
 
 export const LEASE_MS = { sync: 300_000, outbound: 600_000 } as const;
 const QUEUES = {
-	sync: { table: 'sys_outbox', state: 'status', running: 'sending', due: 'next_attempt_at', stamp: 'claimed_at' },
-	outbound: { table: 'sys_message', state: 'status', running: 'sending', due: 'next_attempt_at', stamp: 'claimed_at' }
+	sync: {
+		table: 'sys_outbox',
+		state: 'status',
+		running: 'sending',
+		due: 'next_attempt_at',
+		stamp: 'claimed_at'
+	},
+	outbound: {
+		table: 'sys_message',
+		state: 'status',
+		running: 'sending',
+		due: 'next_attempt_at',
+		stamp: 'claimed_at'
+	}
 } as const;
 type Queue = keyof typeof QUEUES;
 
@@ -17,7 +30,7 @@ export const ClaimToken = Schema.Struct({
 export type ClaimToken = typeof ClaimToken.Type;
 
 export const leaseUntil = (now: string, millis: number): string =>
-	new Date(Date.parse(now) + millis).toISOString();
+	new Date(computeLeaseExpiryMs(Date.parse(now), millis)).toISOString();
 export const leaseInterval = (queue: Queue): string => `interval '${LEASE_MS[queue]} milliseconds'`;
 export const leaseExpiry = (queue: Queue, alias: string): string =>
 	`${alias ? `${alias}.` : ''}claimed_at + ${leaseInterval(queue)}`;
@@ -30,7 +43,12 @@ export const claim_matches = (c: Pick<Chain, 'p'>, token: ClaimToken, alias = ''
 export const claimedBy = (c: Pick<Chain, 'p'>, token: ClaimToken, alias = ''): string =>
 	`${alias === '' ? '' : `${alias}.`}status = 'sending' AND ${claim_matches(c, token, alias)}`;
 /** Renew owned claims before I/O or while a paced batch drains; a replaced claim returns no row. */
-export const renewClaims = (queue: Queue, c: Pick<Chain, 'p'>, tokens: readonly ClaimToken[], now: string): string =>
+export const renewClaims = (
+	queue: Queue,
+	c: Pick<Chain, 'p'>,
+	tokens: readonly ClaimToken[],
+	now: string
+): string =>
 	`WITH claims AS (SELECT * FROM jsonb_to_recordset(${c.p(tokens)}::jsonb)
 		AS t(id ${queue === 'sync' ? 'uuid' : 'text'}, attempts int, claimed_at timestamptz))
 	UPDATE ${QUEUES[queue].table} q SET claimed_at = ${c.p(now)}::timestamptz FROM claims t
@@ -80,8 +98,4 @@ export const retryDelay = (
 	base: number | readonly number[],
 	cap: number,
 	jitter = 1
-): number => Math.min(
-	typeof base === 'number' ? base * 2 ** (attempt - 1)
-		: base[Math.min(Math.max(0, attempt - 1), base.length - 1)] ?? cap,
-	cap
-) * jitter;
+): number => computeRetryDelay(attempt, base, cap, jitter);

@@ -90,8 +90,14 @@ export {
 export { default as RowMenu } from './table/RowMenu.svelte';
 /** A dense value on one line; wider than its cell, an expand button shows it whole (`expand="never"` in a row). */
 export { default as CellOverflow } from './cell/Overflow.svelte';
-/** The accent a row or card carries while an open approval request holds its record. */
+/** The accent tab a row or card carries for open approvals or saved local drafts. */
 export { default as ApprovalAccent } from './approval/ApprovalAccent.svelte';
+export {
+	draftMetaOf,
+	resolveRowAccentState,
+	type LocalDraftMeta,
+	type RowAccentState
+} from './form/local-drafts.kernel.js';
 /** A field's label, help, required and dirty marks and error around its control. */
 export { default as FieldControl } from './form/field-control.svelte';
 /** The latest runs of one automation matching `where`, each with its `RunStatus`. */
@@ -122,6 +128,7 @@ export {
 export type { FilterCapabilities, FilterVariables } from './filter/operators.js';
 export {
 	carried_contexts,
+	create_draft_id,
 	create_values,
 	on_created_callback,
 	on_page_contexts,
@@ -175,6 +182,7 @@ export {
 	PhoneInput,
 	format_handle,
 	Picker,
+	type PickerInlineCreate,
 	PointInput,
 	photon_geocoder,
 	Show,
@@ -235,6 +243,7 @@ export {
 	type ButtonProps,
 	Checkbox,
 	Combobox,
+	type ComboboxCreateOption,
 	type ComboboxOption,
 	Icon,
 	Image,

@@ -214,7 +214,12 @@ export function navigation_model(
 					'Settings',
 					boot.admin && s.settings
 						? [
-								leaf('organization', 'Organization', 'concept:workspace', '/workspace/organization'),
+								leaf(
+									'organization',
+									'Organization',
+									'concept:workspace',
+									'/workspace/organization'
+								),
 								leaf(
 									'integrations',
 									'Connections',
@@ -227,13 +232,27 @@ export function navigation_model(
 				),
 				...group('system', 'System', [
 					...(command_center_tabs(s, boot.admin, preview).length > 0
-						? [leaf('command-center', 'Command center', 'lucide:radar', '/workspace/command-center')]
+						? [
+								leaf(
+									'command-center',
+									'Command center',
+									'lucide:radar',
+									'/workspace/command-center'
+								)
+							]
 						: []),
 					...(s.inbox && boot.preview === null
-						? [{
-								...leaf('improvements', 'Bulletin', 'lucide:message-square-text', '/workspace/bulletin'),
-								...(bulletin?.badge === undefined ? {} : { badge: bulletin.badge })
-							}]
+						? [
+								{
+									...leaf(
+										'improvements',
+										'Bulletin',
+										'lucide:message-square-text',
+										'/workspace/bulletin'
+									),
+									...(bulletin?.badge === undefined ? {} : { badge: bulletin.badge })
+								}
+							]
 						: []),
 					...(s.studio
 						? boot.host_surfaces !== undefined && boot.host_surfaces.length > 0

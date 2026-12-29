@@ -41,35 +41,31 @@ type ImageJobOptions =
 			readonly mime: ImagePreviewMime;
 	  };
 
-const image = <A>(
-	bytes: Uint8Array,
-	options: ImageJobOptions,
-	decoder: Schema.Decoder<A>
-) =>
+const image = <A>(bytes: Uint8Array, options: ImageJobOptions, decoder: Schema.Decoder<A>) =>
 	IMAGE_WORKERS.withPermit(
 		Effect.scoped(
-		Effect.gen(function* () {
-			if (bytes.byteLength > HOST_LIMITS.storedFileBytes)
-				return yield* Effect.fail(
-					failed(new Error('the image exceeds the stored file size limit'))
+			Effect.gen(function* () {
+				if (bytes.byteLength > HOST_LIMITS.storedFileBytes)
+					return yield* Effect.fail(
+						failed(new Error('the image exceeds the stored file size limit'))
+					);
+				const answer = yield* runWorker({
+					url: new URL(
+						'./image-worker' + (import.meta.url.endsWith('.ts') ? '.ts' : '.js'),
+						import.meta.url
+					),
+					workerData: { bytes, ...options },
+					maxOldGenerationSizeMb: 256,
+					facility: 'files.image',
+					wallMs: HOST_LIMITS.callMs.image,
+					fallbackError: 'the image worker failed',
+					unexpectedErrorLabel: 'unexpected image worker error',
+					earlyExitMessage: 'the image worker ended without an answer'
+				});
+				return yield* Schema.decodeUnknownEffect(decoder)(answer).pipe(
+					Effect.mapError(() => failed(new Error('the image worker returned an invalid answer')))
 				);
-			const answer = yield* runWorker({
-				url: new URL(
-					'./image-worker' + (import.meta.url.endsWith('.ts') ? '.ts' : '.js'),
-					import.meta.url
-				),
-				workerData: { bytes, ...options },
-				maxOldGenerationSizeMb: 256,
-				facility: 'files.image',
-				wallMs: HOST_LIMITS.callMs.image,
-				fallbackError: 'the image worker failed',
-				unexpectedErrorLabel: 'unexpected image worker error',
-				earlyExitMessage: 'the image worker ended without an answer'
-			});
-			return yield* Schema.decodeUnknownEffect(decoder)(answer).pipe(
-				Effect.mapError(() => failed(new Error('the image worker returned an invalid answer')))
-			);
-		})
+			})
 		)
 	);
 

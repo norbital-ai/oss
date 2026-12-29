@@ -19,7 +19,9 @@ export const attempt = <A>(operation: string, f: () => Promise<A>) =>
  */
 export const quietly = <A, E>(effect: Effect.Effect<A, E>) =>
 	effect.pipe(
-		Effect.tapCause((cause) => Effect.logWarning('Best-effort device notification/push failed', cause)),
+		Effect.tapCause((cause) =>
+			Effect.logWarning('Best-effort device notification/push failed', cause)
+		),
 		Effect.ignore
 	);
 
@@ -73,7 +75,14 @@ const activated = (registration: ServiceWorkerRegistration) =>
 	Effect.callback<void, DeviceFailure>((resume) => {
 		const worker = registration.active ?? registration.installing ?? registration.waiting;
 		if (worker === null)
-			return resume(Effect.fail(new DeviceFailure({ operation: 'serviceWorker.activate', cause: 'No service worker installed.' })));
+			return resume(
+				Effect.fail(
+					new DeviceFailure({
+						operation: 'serviceWorker.activate',
+						cause: 'No service worker installed.'
+					})
+				)
+			);
 		const release = () => worker.removeEventListener('statechange', changed);
 		// the returned finalizer runs only on interruption: a settled wait releases its own listener
 		const changed = () => {
@@ -82,7 +91,14 @@ const activated = (registration: ServiceWorkerRegistration) =>
 				resume(Effect.void);
 			} else if (worker.state === 'redundant') {
 				release();
-				resume(Effect.fail(new DeviceFailure({ operation: 'serviceWorker.activate', cause: 'The service worker failed to activate.' })));
+				resume(
+					Effect.fail(
+						new DeviceFailure({
+							operation: 'serviceWorker.activate',
+							cause: 'The service worker failed to activate.'
+						})
+					)
+				);
 			}
 		};
 		worker.addEventListener('statechange', changed);

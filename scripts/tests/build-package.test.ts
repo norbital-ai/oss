@@ -1,7 +1,7 @@
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { expect, layer } from '@effect/vitest';
 import { Effect, Fiber, FileSystem, Schema, Stream } from 'effect';
 import { ChildProcess, type ChildProcessSpawner } from 'effect/process';
@@ -70,7 +70,7 @@ const hasBuild = (packageRoot: string) =>
 		return yield* fs.exists(path.join(packageRoot, 'build'));
 	});
 
-layer(NodeServices.layer, { excludeTestServices: true })('build-package', (it) => {
+layer(BunServices.layer, { excludeTestServices: true })('build-package', (it) => {
 	it.effect('turbo hashes the build script and every module it imports', () =>
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;

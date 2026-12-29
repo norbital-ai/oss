@@ -54,7 +54,10 @@ import type { Json, Vector } from './values.ts';
 import type { StaticWhere, Where } from './where.ts';
 
 type ComputedField = (
-	| { readonly kind: 'text' | 'int' | 'decimal' | 'money' | 'bool' | 'date' | 'instant'; readonly scale?: number }
+	| {
+			readonly kind: 'text' | 'int' | 'decimal' | 'money' | 'bool' | 'date' | 'instant';
+			readonly scale?: number;
+	  }
 	/** One of the words `values` names: the expression answers no other. */
 	| { readonly kind: 'enum'; readonly values: readonly string[] }
 ) & {
@@ -102,9 +105,34 @@ export type NullableOfExpr<X, F, C = {}, Seen = never> = Expr extends X
 
 /** Operator keys in nullable_of_expr's order; a structural tree with extra keys takes the first present. */
 type Operators = readonly [
-	'plus', 'minus', 'times', 'div', 'round', 'pad', 'concat', 'plus_days', 'start_of', 'text', 'lower', 'upper', 'trim',
-	'substring', 'regex_replace', 'json_text', 'json_length', 'eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'and', 'or', 'not',
-	'when', 'coalesce'
+	'plus',
+	'minus',
+	'times',
+	'div',
+	'round',
+	'pad',
+	'concat',
+	'plus_days',
+	'start_of',
+	'text',
+	'lower',
+	'upper',
+	'trim',
+	'substring',
+	'regex_replace',
+	'json_text',
+	'json_length',
+	'eq',
+	'ne',
+	'gt',
+	'gte',
+	'lt',
+	'lte',
+	'and',
+	'or',
+	'not',
+	'when',
+	'coalesce'
 ];
 type FirstOperator<X, Ks> = Ks extends readonly [infer H, ...infer T]
 	? H extends keyof X
@@ -112,7 +140,13 @@ type FirstOperator<X, Ks> = Ks extends readonly [infer H, ...infer T]
 		: FirstOperator<X, T>
 	: never;
 
-type NullableOperation<X, F, C, Seen> = NullableOperator<FirstOperator<X, Operators>, X, F, C, Seen>;
+type NullableOperation<X, F, C, Seen> = NullableOperator<
+	FirstOperator<X, Operators>,
+	X,
+	F,
+	C,
+	Seen
+>;
 type NullableOperator<K, X, F, C, Seen> = [K] extends [never]
 	? true
 	: K extends keyof X
@@ -208,9 +242,16 @@ export function nullable_of_expr(
 	return visit(expr, new Set());
 }
 /** What a computed field reads as: its own kind, `optional` where its expression can answer SQL NULL. */
-export function computed_kind({ expr, ...own }: NonNullable<ModelSpec['computed']>[string], model: ModelSpec): Kind {
+export function computed_kind(
+	{ expr, ...own }: NonNullable<ModelSpec['computed']>[string],
+	model: ModelSpec
+): Kind {
 	const kind =
-		own.kind === 'enum' ? own : own.kind === 'decimal' ? { kind: own.kind, scale: own.scale ?? 0 } : PLAIN[own.kind];
+		own.kind === 'enum'
+			? own
+			: own.kind === 'decimal'
+				? { kind: own.kind, scale: own.scale ?? 0 }
+				: PLAIN[own.kind];
 	return nullable_of_expr(expr, model) ? { ...kind, optional: true } : kind;
 }
 const PLAIN = {
@@ -435,9 +476,7 @@ type UpdateFor<S, F> = ColumnTreeFor<
 	effect?: unknown;
 };
 type QueryFields<Field extends string = string, Root extends boolean = false> =
-	| 'all'
-	| readonly Field[]
-	| (Root extends true ? FieldExclusion<Field> : never);
+	'all' | readonly Field[] | (Root extends true ? FieldExclusion<Field> : never);
 /** A query names its fields (or `'all'`), then one nested level per relation it joins. */
 type QueryTree =
 	| 'all'
@@ -449,10 +488,14 @@ type QueryFor<L, Field extends string, Root extends boolean = false> = L extends
 	? 'all'
 	: { readonly fields: QueryFields<Field, Root> } & {
 			readonly [R in Exclude<keyof L, 'fields'>]: QueryFor<L[R], string>;
-	  };
+		};
 /** (a row's own columns, `created_at` and the rest, are shown by `'all'`, or where a query lists them) */
 type QueriesFor<O, F, C> = {
-	readonly [N in keyof O]: QueryFor<O[N], ((keyof F | keyof C) & string) | (typeof SYSTEM_COLUMNS)[number], true>;
+	readonly [N in keyof O]: QueryFor<
+		O[N],
+		((keyof F | keyof C) & string) | (typeof SYSTEM_COLUMNS)[number],
+		true
+	>;
 };
 type Part<S, K extends string> = S extends { [P in K]: infer V } ? V : {};
 
@@ -501,10 +544,7 @@ type CustomIndex = {
 	candidates?: Candidates;
 };
 type IndexLiteral<Embedding = EmbeddingModelName> =
-	| NativeIndex
-	| { text: readonly string[] }
-	| { semantic: SemanticIndex<Embedding> }
-	| CustomIndex;
+	NativeIndex | { text: readonly string[] } | { semantic: SemanticIndex<Embedding> } | CustomIndex;
 type IndexedColumns<F, On> = {
 	[I in keyof On]: On[I] extends { lower: unknown }
 		? { lower: OfKind<F, { kind: 'text' }> }
@@ -543,7 +583,10 @@ interface CustomIndexFor<F, X> {
 	candidates?: Candidates;
 }
 
-type ModelMetadata = Omit<Pick<ModelSpec, 'description' | 'was' | 'icon' | 'record_label'>, 'description'> & {
+type ModelMetadata = Omit<
+	Pick<ModelSpec, 'description' | 'was' | 'icon' | 'record_label'>,
+	'description'
+> & {
 	description: StaticMsg;
 };
 /** `Embedding`: the embedding classes a semantic index may name, a workspace's those its `ai.embeddings` declares. */
@@ -563,7 +606,11 @@ interface ModelFor<
 			: F[P] extends { kind: 'ref' }
 				? RefFor<F[P]>
 				: ValidField<F[P], Own>;
-	} & { [P in keyof C]: P extends ReservedKeys ? `error: '${P & string}' is a system column` : ComputedField };
+	} & {
+		[P in keyof C]: P extends ReservedKeys
+			? `error: '${P & string}' is a system column`
+			: ComputedField;
+	};
 	constraints?: {
 		[R in keyof Part<S, 'constraints'>]: ConstraintFor<Part<S, 'constraints'>[R], F & CK, All>;
 	};
@@ -611,7 +658,10 @@ interface BodiesFor<K> {
 		 * approval and are discarded on rejection. Writes it makes may queue further effects; one past
 		 * `LIMITS.writeDepth` (8) is refused.
 		 */
-		effect?: (changes: readonly Change<null, Partial<Row<K>>, Row<K>>[], ctx: EffectCtx<K>) => BodyReturn<void>;
+		effect?: (
+			changes: readonly Change<null, Partial<Row<K>>, Row<K>>[],
+			ctx: EffectCtx<K>
+		) => BodyReturn<void>;
 	};
 	update?: {
 		/**
@@ -627,7 +677,10 @@ interface BodiesFor<K> {
 			ctx: WriteCtx<K>
 		) => BodyReturn<TransformAnswer<UpdateSet<K>>>;
 		/** As `create.effect`, run as `<model>.effect.update`. */
-		effect?: (changes: readonly Change<Row<K>, Partial<Row<K>>, Row<K>>[], ctx: EffectCtx<K>) => BodyReturn<void>;
+		effect?: (
+			changes: readonly Change<Row<K>, Partial<Row<K>>, Row<K>>[],
+			ctx: EffectCtx<K>
+		) => BodyReturn<void>;
 	};
 	delete?: {
 		/**
@@ -644,7 +697,10 @@ interface BodiesFor<K> {
 			ctx: WriteCtx<K>
 		) => BodyReturn<DeleteAnswer>;
 		/** As `create.effect`, run as `<model>.effect.delete`. */
-		effect?: (changes: readonly Change<Row<K>, Readonly<Record<string, never>>, null>[], ctx: EffectCtx<K>) => BodyReturn<void>;
+		effect?: (
+			changes: readonly Change<Row<K>, Readonly<Record<string, never>>, null>[],
+			ctx: EffectCtx<K>
+		) => BodyReturn<void>;
 	};
 	indexes?: { [I in IndexName<K>]?: IndexBodies<K, InputOf<IndexInput<K, I>>> };
 }
@@ -730,7 +786,8 @@ export function column_layers(
 		layers.set(path, list);
 		for (const [relation, child] of Object.entries(node)) {
 			if (relation === 'fields' || (depth === 1 && reserved.includes(relation))) continue;
-			if (relation.includes('.')) throw new Error(`${label} '${path}.${relation}': use a nested column tree`);
+			if (relation.includes('.'))
+				throw new Error(`${label} '${path}.${relation}': use a nested column tree`);
 			visit(`${path}.${relation}`, child, depth + 1);
 		}
 	};
@@ -801,14 +858,16 @@ export type ModelLiteral = ModelMetadata & {
  * the guest's `vector` on every committed write, or read from the `vector` field `field`; `input` is the probe's form,
  * `candidates` the page multiple `rerank` (when `rerank`) re-scores.
  */
-export type SearchIndexSpec = NonNullable<NonNullable<typeof ModelData.Type.search>['indexes']>[string];
+export type SearchIndexSpec = NonNullable<
+	NonNullable<typeof ModelData.Type.search>['indexes']
+>[string];
 /** A model's storage as the engine's `models` part holds it: no refs (they are `relationships`), no bodies. */
 export type ModelSpec = typeof ModelData.Type;
 export type SyncEntry = typeof SyncData.Type;
 /**
  * A model's exposure as the engine's `exposures` part holds it: its queries (each root key is the model), the
  * `create`/`update` column layers, `delete`, an opted-in `erase` and syncs; `true` marks a body the model declares (`transform`,
-	 * an `effect` verb), which runs in the guest. Each path's model is `layer_models`'.
+ * an `effect` verb), which runs in the guest. Each path's model is `layer_models`'.
  */
 export type ExposureSpec = CatalogExposure & {
 	create?: {
@@ -952,13 +1011,27 @@ type SystemModelLiteral = Omit<ModelLiteral, 'indexes'> & {
 };
 /** A built-in model's semantic index embeds with the class every host maps, `default`; it adds no need of the workspace. */
 interface SystemModelDeclaration<K extends string> {
-	<const S extends SystemModelLiteral>(spec: S &
-		NoInfer<Checked<SystemModelLiteral, S, Exact<S, ModelFor<S, 'default'> & {
-			table: {
-				primary: Exclude<SystemTable['primary'], { field: string }> | { field: keyof OwnFields<FieldsIn<S>> & string };
-				identity?: OfKind<OwnFields<FieldsIn<S>>, { kind: 'int' }>;
-			};
-		}>>> & NoInfer<BodiesFor<K>>): Model<K, S>;
+	<const S extends SystemModelLiteral>(
+		spec: S &
+			NoInfer<
+				Checked<
+					SystemModelLiteral,
+					S,
+					Exact<
+						S,
+						ModelFor<S, 'default'> & {
+							table: {
+								primary:
+									| Exclude<SystemTable['primary'], { field: string }>
+									| { field: keyof OwnFields<FieldsIn<S>> & string };
+								identity?: OfKind<OwnFields<FieldsIn<S>>, { kind: 'int' }>;
+							};
+						}
+					>
+				>
+			> &
+			NoInfer<BodiesFor<K>>
+	): Model<K, S>;
 }
 /** Built-in physical tables only; deliberately absent from the public declaration entry. */
 /* @__NO_SIDE_EFFECTS__ */

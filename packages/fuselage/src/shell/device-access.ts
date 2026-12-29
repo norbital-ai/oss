@@ -27,7 +27,9 @@ const invoke = <A>(operation: string, promise: () => Promise<A>) =>
 				operation,
 				message: cause instanceof Error ? cause.message : String(cause)
 			})
-	}).pipe(Effect.tapError((error) => Effect.logWarning(`Device access ${operation} failed`, error)));
+	}).pipe(
+		Effect.tapError((error) => Effect.logWarning(`Device access ${operation} failed`, error))
+	);
 const probe = <A>(operation: string, promise: () => Promise<A>, fallback: A) =>
 	invoke(operation, promise).pipe(
 		Effect.catchTag('DeviceAccessFailure', () => Effect.succeed(fallback))
@@ -128,7 +130,9 @@ export function deviceAccess(device: DeviceApi): DeviceAccess {
 			proven.add('camera');
 			for (const track of stream.getTracks()) track.stop();
 		});
-	const open_settings = (requirement: DeviceRequirement): Effect.Effect<void, DeviceAccessFailure> => {
+	const open_settings = (
+		requirement: DeviceRequirement
+	): Effect.Effect<void, DeviceAccessFailure> => {
 		const permission = native(requirement);
 		if (permission !== undefined)
 			return invoke('native.open_settings', () => permission.open_settings()).pipe(Effect.asVoid);

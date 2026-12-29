@@ -124,8 +124,12 @@ describe('Discord', () => {
 			const g = gateway(),
 				f = api(),
 				h = yield* host(discord({ socket: g.socket }), f);
-			expect((yield* Effect.flip(required(h.link.pair)({}))).message).toMatch(/bot token is required/);
-			expect((yield* Effect.flip(required(h.link.pair)({ botToken: 'bad' }))).message).toMatch(/401/);
+			expect((yield* Effect.flip(required(h.link.pair)({}))).message).toMatch(
+				/bot token is required/
+			);
+			expect((yield* Effect.flip(required(h.link.pair)({ botToken: 'bad' }))).message).toMatch(
+				/401/
+			);
 			expect(g.sockets).toHaveLength(0);
 			yield* required(h.link.pair)({ botToken: 'good' });
 			expect(Object.fromEntries(h.values)).toEqual({
@@ -487,7 +491,9 @@ describe('Discord', () => {
 				complete: false
 			});
 			const down = fakeFetch([() => json({ message: 'slow down' }, 429)]);
-			expect(yield* Effect.flip(required((yield* open(down)).link.reconcile)('66', since))).toMatchObject({
+			expect(
+				yield* Effect.flip(required((yield* open(down)).link.reconcile)('66', since))
+			).toMatchObject({
 				_tag: 'ProviderUnavailable'
 			});
 		})
@@ -641,13 +647,23 @@ describe('Discord', () => {
 			const g = gateway(),
 				f = api(),
 				h = yield* host(discord({ socket: g.socket }), f, CREDENTIAL);
-			expect(yield* required(h.link.send)({ to: '@123456789012345678', text: 'Your report' }, undefined)).toEqual({
+			expect(
+				yield* required(h.link.send)({ to: '@123456789012345678', text: 'Your report' }, undefined)
+			).toEqual({
 				provider_id: 'm-out'
 			});
 			yield* required(h.link.typing)('@123456789012345678', true); // a person has no channel to type in yet
 			expect(f.calls.map((c) => [c.method, c.url, c.body])).toEqual([
-				['POST', 'https://discord.com/api/v10/users/@me/channels', '{"recipient_id":"123456789012345678"}'],
-				['POST', 'https://discord.com/api/v10/channels/77/messages', '{"content":"Your report","flags":4}']
+				[
+					'POST',
+					'https://discord.com/api/v10/users/@me/channels',
+					'{"recipient_id":"123456789012345678"}'
+				],
+				[
+					'POST',
+					'https://discord.com/api/v10/channels/77/messages',
+					'{"content":"Your report","flags":4}'
+				]
 			]);
 			yield* h.link.close ?? Effect.void;
 		})

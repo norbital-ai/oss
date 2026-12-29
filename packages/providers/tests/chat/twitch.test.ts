@@ -126,7 +126,10 @@ describe('Twitch', () => {
 		Effect.gen(function* () {
 			yield* platformApi(answer);
 			const h = yield* connected(twitch, settings),
-				body = JSON.stringify({ challenge: 'pogchamp', subscription: { type: 'channel.chat.message' } });
+				body = JSON.stringify({
+					challenge: 'pogchamp',
+					subscription: { type: 'channel.chat.message' }
+				});
 			const answered = yield* required(h.link.webhook)(
 				webhook(body, headers(body, 'webhook_callback_verification'))
 			);
@@ -138,8 +141,12 @@ describe('Twitch', () => {
 		Effect.gen(function* () {
 			yield* platformApi(answer);
 			const h = yield* connected(twitch, settings),
-				body = JSON.stringify({ subscription: { type: 'channel.chat.message', status: 'revoked' } });
-			expect((yield* required(h.link.webhook)(webhook(body, headers(body, 'revocation')))).status).toBe(200);
+				body = JSON.stringify({
+					subscription: { type: 'channel.chat.message', status: 'revoked' }
+				});
+			expect(
+				(yield* required(h.link.webhook)(webhook(body, headers(body, 'revocation')))).status
+			).toBe(200);
 			expect(h.events).toEqual([]);
 		})
 	);
@@ -157,7 +164,8 @@ describe('Twitch', () => {
 			expect(forged.status).toBe(401);
 			const stale = new Date(Date.now() - 11 * 60 * 1000).toISOString();
 			expect(
-				(yield* required(h.link.webhook)(webhook(body, headers(body, 'notification', stale)))).status
+				(yield* required(h.link.webhook)(webhook(body, headers(body, 'notification', stale))))
+					.status
 			).toBe(401);
 			expect(h.events).toEqual([]);
 		})
@@ -177,7 +185,10 @@ describe('Twitch', () => {
 			const api = yield* platformApi(answer);
 			const h = yield* connected(twitch, settings);
 			expect(
-				yield* required(h.link.send)({ to: '42', text: `line one\nline two ${'x'.repeat(600)}` }, [])
+				yield* required(h.link.send)(
+					{ to: '42', text: `line one\nline two ${'x'.repeat(600)}` },
+					[]
+				)
 			).toMatchObject({ provider_id: 'out1' });
 			const call = api.calls.at(-1),
 				sent = JSON.parse(call?.body ?? '');
@@ -194,9 +205,7 @@ describe('Twitch', () => {
 			yield* platformApi((call) =>
 				call.url.includes('/helix/chat/messages')
 					? json({
-							data: [
-								{ message_id: '', is_sent: false, drop_reason: { message: 'followers only' } }
-							]
+							data: [{ message_id: '', is_sent: false, drop_reason: { message: 'followers only' } }]
 						})
 					: answer(call)
 			);
@@ -209,7 +218,9 @@ describe('Twitch', () => {
 		Effect.gen(function* () {
 			const api = yield* platformApi(answer);
 			const h = yield* connected(twitch, settings);
-			expect(yield* required(h.link.send)({ id: 'k1', to: 'whisper:7', text: 'hi' }, [])).toMatchObject({
+			expect(
+				yield* required(h.link.send)({ id: 'k1', to: 'whisper:7', text: 'hi' }, [])
+			).toMatchObject({
 				provider_id: 'k1'
 			});
 			const call = api.calls.at(-1);
@@ -223,7 +234,9 @@ describe('Twitch', () => {
 			yield* platformApi(answer);
 			const { userAccessToken: _dropped, ...rest } = settings;
 			const h = yield* connected(twitch, rest);
-			const failure = yield* Effect.flip(required(h.link.send)({ to: 'whisper:7', text: 'hi' }, []));
+			const failure = yield* Effect.flip(
+				required(h.link.send)({ to: 'whisper:7', text: 'hi' }, [])
+			);
 			expect(failure.message).toContain('user token');
 		})
 	);

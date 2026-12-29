@@ -56,7 +56,10 @@ export const CLIENT_CALLS: { readonly [member: string]: Entry } = {
 		entry: 'record_history',
 		input: ([model = null, id = null, options]) => ({ model, id, ...named(options) })
 	},
-	write: { entry: 'act', input: ([calls = null, options]) => ({ acts: together(writeCalls(calls)), ...named(options) }) },
+	write: {
+		entry: 'act',
+		input: ([calls = null, options]) => ({ acts: together(writeCalls(calls)), ...named(options) })
+	},
 	run: { entry: 'run', input: ([automation = null, input = {}]) => ({ automation, input }) },
 	sync_control: {
 		entry: 'sync',
@@ -76,14 +79,20 @@ export const CLIENT_CALLS: { readonly [member: string]: Entry } = {
 	...Object.fromEntries(
 		SETTINGS_OPS.map((op) => [
 			`settings.${op}`,
-			{ entry: 'settings', input: ([input]: readonly Json[]) => ({ op, ...(input === undefined ? {} : { input }) }) }
+			{
+				entry: 'settings',
+				input: ([input]: readonly Json[]) => ({ op, ...(input === undefined ? {} : { input }) })
+			}
 		])
 	),
 	request: { entry: 'request', input: ([to = null, op = null]) => ({ to, op }) },
 	...Object.fromEntries(
 		[...FACILITIES, ...SIGNED_IN].map((member) => [
 			member,
-			{ entry: member.slice(0, member.indexOf('.')), input: (args: readonly Json[]) => ({ member, args }) }
+			{
+				entry: member.slice(0, member.indexOf('.')),
+				input: (args: readonly Json[]) => ({ member, args })
+			}
 		])
 	)
 };
@@ -92,8 +101,10 @@ const MEMBERS = new Map(Object.entries(CLIENT_CALLS).map(([member, { entry }]) =
 /** How a script calls the table's `name`, a read and a write by the model its input names; undefined where `ctx` has no such call. */
 export const scriptCall = (name: string, input?: Json): string | undefined => {
 	const given = isObj(input) ? input : {};
-	if (name === 'settings') return `ctx.settings.${typeof given['op'] === 'string' ? given['op'] : 'get'}`;
-	if (typeof given['member'] === 'string' && Object.hasOwn(CLIENT_CALLS, given['member'])) return `ctx.${given['member']}`;
+	if (name === 'settings')
+		return `ctx.settings.${typeof given['op'] === 'string' ? given['op'] : 'get'}`;
+	if (typeof given['member'] === 'string' && Object.hasOwn(CLIENT_CALLS, given['member']))
+		return `ctx.${given['member']}`;
 	const member = MEMBERS.get(name);
 	if (member === 'write') {
 		const [callable, ...more] = isObj(given['acts']) ? Object.keys(given['acts']) : [];
@@ -101,7 +112,8 @@ export const scriptCall = (name: string, input?: Json): string | undefined => {
 		const [model, verb] = callable?.split('.') ?? ['<model>', 'create'];
 		return `ctx.${verb}.${model}`;
 	}
-	const model = member === 'query' && typeof given['model'] === 'string' ? `.${given['model']}` : '';
+	const model =
+		member === 'query' && typeof given['model'] === 'string' ? `.${given['model']}` : '';
 	return member === undefined ? undefined : `ctx.${member}${model}`;
 };
 
@@ -136,7 +148,8 @@ export const clientHead = ({ clock, actor, policies }: ClientFacts): string => {
 		plain: string[] = [];
 	for (const member of Object.keys(CLIENT_CALLS)) {
 		const [group = member, name] = member.split('.');
-		if (name !== undefined) groups.set(group, [...(groups.get(group) ?? []), `${name}: ${call(member)}`]);
+		if (name !== undefined)
+			groups.set(group, [...(groups.get(group) ?? []), `${name}: ${call(member)}`]);
 		else if (member !== 'query' && member !== 'write') plain.push(member);
 	}
 	const members = [

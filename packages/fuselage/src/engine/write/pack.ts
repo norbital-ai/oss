@@ -12,7 +12,13 @@ import { reconcileTimers } from '../runs/timers.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import { Chain } from './sql.ts';
 import type { Json } from '../../decl/values.ts';
-import { DbError, type PackCapture, type PackCursor, type PackStep, type Sql } from '@norbital-ai/host-api';
+import {
+	DbError,
+	type PackCapture,
+	type PackCursor,
+	type PackStep,
+	type Sql
+} from '@norbital-ai/host-api';
 import type { RowData } from '../contracts.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
@@ -48,7 +54,20 @@ const SEEDABLE_CONFIG_KEYS = new Set<string>([THEME_KEY]);
 const decodeSeedTheme = Schema.decodeUnknownSync(Schema.fromJsonString(WorkspaceThemeData));
 const IDENTITY_COLUMNS = {
 	sys_team: ['id', 'name', 'parent', 'policies'],
-	sys_user: ['id', 'name', 'email', 'kind', 'active', 'admin', 'team', 'phone', 'telegram', 'slack', 'discord', 'time_zone'],
+	sys_user: [
+		'id',
+		'name',
+		'email',
+		'kind',
+		'active',
+		'admin',
+		'team',
+		'phone',
+		'telegram',
+		'slack',
+		'discord',
+		'time_zone'
+	],
 	sys_integration: ['id', 'integration', 'name', 'owner', 'active', 'configuration']
 } satisfies Record<(typeof IDENTITY)[number], readonly string[]>;
 /**
@@ -64,7 +83,7 @@ export function decode_identity(
 ): Pack['rows'] {
 	const unknown = Object.keys(rows).find(
 		(c) =>
-			m.models[c] === undefined &&
+			!Object.hasOwn(m.models, c) &&
 			!IDENTITY.some((i) => i === c) &&
 			!CONFIG_SEED.some((i) => i === c) &&
 			!SYNC_SEED.some((s) => s === c)
@@ -72,24 +91,31 @@ export function decode_identity(
 	if (unknown !== undefined)
 		throw FuselageError.make('seed_decode', 'decode', `seed: unknown model '${unknown}'`);
 	// every team row carries the same columns, so one statement inserts a parent with its children
-	const teams = (rows['sys_team'] ?? []).map((row): RowData => ({ parent: null, policies: [], ...row }));
+	const teams = (rows['sys_team'] ?? []).map((row): RowData => ({
+		parent: null,
+		policies: [],
+		...row
+	}));
 	const parents = new Map(
-		teams.map((row) => [String(row['id']), typeof row['parent'] === 'string' ? row['parent'] : null])
+		teams.map((row) => [
+			String(row['id']),
+			typeof row['parent'] === 'string' ? row['parent'] : null
+		])
 	);
 	for (const [i, row] of teams.entries()) {
 		const fail = (message: string): never => {
 			throw FuselageError.make('seed_decode', 'decode', `seed sys_team[${i}]: ${message}`);
 		};
 		const { id, parent, policies } = row;
-		if (typeof id !== 'string' || typeof row['name'] !== 'string') fail('a team carries its id and name');
+		if (typeof id !== 'string' || typeof row['name'] !== 'string')
+			fail('a team carries its id and name');
 		const unknown = (jsonArray(policies) ? policies : [policies]).find(
 			(policy) => typeof policy !== 'string' || !Object.hasOwn(m.policies, policy)
 		);
 		if (unknown !== undefined) fail(`'${String(unknown)}' is not a policy declared in source`);
 		if (parent !== null && (typeof parent !== 'string' || !parents.has(parent)))
 			fail('parent must be a team of the same pack');
-		if (cyclic((team) => parents.get(team), String(id)))
-			fail('a team cannot sit under itself');
+		if (cyclic((team) => parents.get(team), String(id))) fail('a team cannot sit under itself');
 	}
 	for (const [i, row] of (rows['sys_user'] ?? []).entries()) {
 		const team = row['team'];
@@ -125,31 +151,41 @@ export function decode_identity(
 			? fail(configuration.problem)
 			: { ...row, configuration: configuration.value };
 	});
-	const configs = (rows['sys_config'] ?? []).map((row, i): { readonly key: string; readonly value: string } => {
-		const extra = Object.keys(row).find((k) => k !== 'key' && k !== 'value');
-		if (extra !== undefined)
-			throw FuselageError.make('seed_decode', 'decode', `seed sys_config[${i}]: '${extra}' is not a sys_config column`);
-		const key = row['key'],
-			value = row['value'];
-		if (typeof key !== 'string' || !SEEDABLE_CONFIG_KEYS.has(key))
-			throw FuselageError.make(
-				'seed_decode',
-				'decode',
-				`seed sys_config[${i}]: only ${[...SEEDABLE_CONFIG_KEYS].join(', ')} may be seeded in sys_config`
-			);
-		if (typeof value !== 'string')
-			throw FuselageError.make('seed_decode', 'decode', `seed sys_config[${i}]: '${key}' value must be a JSON string`);
-		try {
-			decodeSeedTheme(value);
-		} catch (error) {
-			throw FuselageError.make(
-				'seed_decode',
-				'decode',
-				`seed sys_config[${i}]: invalid '${key}' theme JSON: ${error instanceof Error ? error.message : String(error)}`
-			);
+	const configs = (rows['sys_config'] ?? []).map(
+		(row, i): { readonly key: string; readonly value: string } => {
+			const extra = Object.keys(row).find((k) => k !== 'key' && k !== 'value');
+			if (extra !== undefined)
+				throw FuselageError.make(
+					'seed_decode',
+					'decode',
+					`seed sys_config[${i}]: '${extra}' is not a sys_config column`
+				);
+			const key = row['key'],
+				value = row['value'];
+			if (typeof key !== 'string' || !SEEDABLE_CONFIG_KEYS.has(key))
+				throw FuselageError.make(
+					'seed_decode',
+					'decode',
+					`seed sys_config[${i}]: only ${[...SEEDABLE_CONFIG_KEYS].join(', ')} may be seeded in sys_config`
+				);
+			if (typeof value !== 'string')
+				throw FuselageError.make(
+					'seed_decode',
+					'decode',
+					`seed sys_config[${i}]: '${key}' value must be a JSON string`
+				);
+			try {
+				decodeSeedTheme(value);
+			} catch (error) {
+				throw FuselageError.make(
+					'seed_decode',
+					'decode',
+					`seed sys_config[${i}]: invalid '${key}' theme JSON: ${error instanceof Error ? error.message : String(error)}`
+				);
+			}
+			return { key, value };
 		}
-		return { key, value };
-	});
+	);
 	return {
 		...rows,
 		...(rows['sys_team'] === undefined ? {} : { sys_team: teams }),
@@ -157,6 +193,16 @@ export function decode_identity(
 		...(rows['sys_config'] === undefined ? {} : { sys_config: configs })
 	};
 }
+const MODEL_NAME = /^[a-z][a-z0-9_]*$/;
+const LINE_CHECKPOINT_STRIDE = 64;
+const isSafeAssetPath = (path: string): boolean => {
+	if (path.length === 0 || path.startsWith('/') || path.includes('\\') || path.includes('\0'))
+		return false;
+	return path
+		.split('/')
+		.every((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
+};
+const SafeAssetPath = Schema.String.check(Schema.makeFilter(isSafeAssetPath));
 const PackSchema = Schema.Struct({
 	format: Schema.Literal(1),
 	name: Schema.String,
@@ -165,7 +211,7 @@ const PackSchema = Schema.Struct({
 	rows: Schema.Record(Schema.String, Schema.Int),
 	assets: Schema.Array(
 		Schema.Struct({
-			path: Schema.String,
+			path: SafeAssetPath,
 			sha256: Schema.String,
 			bytes: Schema.Int,
 			content_type: Schema.String
@@ -178,16 +224,40 @@ const decodeJson = <A, I>(schema: Schema.Codec<A, I>, text: string) =>
 		Effect.mapError((cause) => FuselageError.make('seed_decode', 'decode', cause.message, cause))
 	);
 /** A rows file's lines from row `from` on, cut from its bytes: one row each, decoded as it is read. */
-function* linesOf(bytes: Uint8Array, from = 0) {
-	let start = 0,
-		line = 0;
-	for (let at = bytes.indexOf(10); at !== -1; start = at + 1, at = bytes.indexOf(10, start))
+function* linesOf(bytes: Uint8Array, from = 0, checkpoints: number[] = [0]) {
+	const targetBucket = Math.floor(Math.max(0, from) / LINE_CHECKPOINT_STRIDE);
+	const bucket = Math.min(targetBucket, checkpoints.length - 1);
+	let start = checkpoints[bucket] ?? 0,
+		line = bucket * LINE_CHECKPOINT_STRIDE;
+	for (let at = bytes.indexOf(10, start); at !== -1; start = at + 1, at = bytes.indexOf(10, start))
 		if (at > start) {
-			if (line >= from) yield bytes.subarray(start, at);
+			if (line % LINE_CHECKPOINT_STRIDE === 0) {
+				const idx = line / LINE_CHECKPOINT_STRIDE;
+				if (idx === checkpoints.length) checkpoints.push(start);
+			}
+			if (line >= from) yield { slice: bytes.subarray(start, at), line };
 			line++;
 		}
-	if (start < bytes.length && line >= from) yield bytes.subarray(start);
+	if (start < bytes.length) {
+		if (line % LINE_CHECKPOINT_STRIDE === 0) {
+			const idx = line / LINE_CHECKPOINT_STRIDE;
+			if (idx === checkpoints.length) checkpoints.push(start);
+		}
+		if (line >= from) yield { slice: bytes.subarray(start), line };
+	}
 }
+const isPlainRow = (value: unknown): value is RowData =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+const parseSeedLine = (raw: string): Effect.Effect<RowData, FuselageError> =>
+	Effect.try({
+		try: () => {
+			// JSON.parse can only produce valid JSON values (`Schema.Json`), so verifying a plain object avoids recursive Schema.Json traversal on every row.
+			const parsed: unknown = JSON.parse(raw);
+			if (!isPlainRow(parsed)) throw new Error('Expected a JSON object row');
+			return parsed;
+		},
+		catch: (cause) => FuselageError.make('seed_decode', 'decode', String(cause), cause)
+	});
 /** A pack as a loader takes it: its `pack.json` and each model's rows from row `from`, streamed when restored. */
 export type PackSource = {
 	readonly meta: PackJson;
@@ -197,9 +267,13 @@ export type PackSource = {
 };
 /** A pack directory's `assets/<path>`. */
 const assetAt = (dir: string) => (path: string) =>
-	Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFile(`${dir}/assets/${path}`)).pipe(
-		Effect.mapError((cause) => FuselageError.make('seed_decode', 'decode', cause.message, cause))
-	);
+	!isSafeAssetPath(path)
+		? Effect.fail(FuselageError.make('seed_decode', 'decode', `seed: invalid asset path '${path}'`))
+		: Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFile(`${dir}/assets/${path}`)).pipe(
+				Effect.mapError((cause) =>
+					FuselageError.make('seed_decode', 'decode', cause.message, cause)
+				)
+			);
 export const source_of = (pack: Pack): PackSource => ({
 	meta: pack.meta,
 	rows: (model, from) => Stream.fromIterable((pack.rows[model] ?? []).slice(from)),
@@ -242,36 +316,47 @@ export const read_pack_source = Effect.fn('Fuselage.read_pack_source')(function*
 	const fs = yield* FileSystem.FileSystem;
 	// posix, relative to a release's files port or absolute on this disk
 	const meta = yield* decodeJson(PackSchema, yield* fs.readFileString(`${dir}/pack.json`));
-	// the model being restored, read once for all of its steps; the rows a step skips are cut, never decoded
-	let held: { model: string; bytes: Uint8Array } | undefined;
-	const bytesOf = (model: string) =>
-		held?.model === model
-			? Effect.succeed(held.bytes)
-			: Effect.suspend(() => {
-					held = undefined;
-					return fs.readFile(`${dir}/rows/${model}.jsonl`);
-				}).pipe(
-					Effect.mapError((cause) => FuselageError.make('seed_decode', 'decode', cause.message, cause)),
-					Effect.tap((bytes) =>
-						Effect.sync(() => {
-							held = { model, bytes };
+	// the model being restored, read once for all of its steps; sparse checkpoints every 64 lines keep chunked resumes O(1)
+	let held:
+		| { readonly model: string; readonly bytes: Uint8Array; readonly checkpoints: number[] }
+		| undefined;
+	const stateOf = (model: string) =>
+		!MODEL_NAME.test(model)
+			? Effect.fail(
+					FuselageError.make('seed_decode', 'decode', `seed: invalid model name '${model}'`)
+				)
+			: held?.model === model
+				? Effect.succeed(held)
+				: Effect.suspend(() => {
+						held = undefined;
+						return fs.readFile(`${dir}/rows/${model}.jsonl`);
+					}).pipe(
+						Effect.mapError((cause) =>
+							FuselageError.make('seed_decode', 'decode', cause.message, cause)
+						),
+						Effect.map((bytes) => {
+							held = { model, bytes, checkpoints: [0] };
+							return held;
 						})
-					)
-				);
+					);
 	const text = new TextDecoder();
 	return {
 		meta,
 		asset: assetAt(dir),
 		rows: (model: string, from: number) =>
-			Object.hasOwn(meta.rows, model)
-				? Stream.unwrap(
-						Effect.map(bytesOf(model), (bytes) =>
-							Stream.fromIterable(linesOf(bytes, from), { chunkSize: 64 }).pipe(
-								Stream.mapEffect((line) => decodeJson(RowSchema, text.decode(line)))
+			!MODEL_NAME.test(model)
+				? Stream.fail(
+						FuselageError.make('seed_decode', 'decode', `seed: invalid model name '${model}'`)
+					)
+				: Object.hasOwn(meta.rows, model)
+					? Stream.unwrap(
+							Effect.map(stateOf(model), (entry) =>
+								Stream.fromIterable(linesOf(entry.bytes, from, entry.checkpoints), {
+									chunkSize: 64
+								}).pipe(Stream.mapEffect(({ slice }) => parseSeedLine(text.decode(slice))))
 							)
 						)
-					)
-				: Stream.empty
+					: Stream.empty
 	} satisfies PackSource;
 });
 /** Every model's rows in memory, for in-process hosts and test kits. */
@@ -325,21 +410,16 @@ export const packLoader = Effect.fn('Fuselage.packLoader')(function* (
 		];
 		const [probe] = yield* db.read([
 			{
-				text:
-					tables
-						.map((t) => `SELECT 1 FROM "${t}"`)
-						.join(' UNION ALL ') + ' LIMIT 1',
+				text: tables.map((t) => `SELECT 1 FROM "${t}"`).join(' UNION ALL ') + ' LIMIT 1',
 				params: []
 			}
 		]);
-		if (probe === undefined) return yield* Effect.fail(DbError.make('XX000', 'The database did not answer the seed emptiness read.'));
+		if (probe === undefined)
+			return yield* Effect.fail(
+				DbError.make('XX000', 'The database did not answer the seed emptiness read.')
+			);
 		if (probe.rows.length > 0) return false;
-		const probeSql = tables
-			.map(
-				(table) =>
-					`select 1 from ${q(table)}`
-			)
-			.join(' union all ');
+		const probeSql = tables.map((table) => `select 1 from ${q(table)}`).join(' union all ');
 		const body = `begin if exists (${probeSql}) then raise exception using errcode = 'BP001', message = 'the seed database is no longer empty'; end if; end`;
 		const statements: Sql[] = [{ text: `do ${literal(body)}`, params: [] }];
 		// Model and decoding finished before the batch: no stream, file or guest work holds its locks.
@@ -446,7 +526,13 @@ const CAPTURE_PAGE = 500;
 const CapturedRows = Schema.fromJsonString(Schema.Array(RowSchema));
 const CapturedFiles = Schema.fromJsonString(
 	Schema.Array(
-		Schema.Struct({ id: Schema.String, name: Schema.String, mime: Schema.String, size: Schema.Int, sha256: Schema.String })
+		Schema.Struct({
+			id: Schema.String,
+			name: Schema.String,
+			mime: Schema.String,
+			size: Schema.Int,
+			sha256: Schema.String
+		})
 	)
 );
 /**
@@ -464,7 +550,11 @@ export const capture_pack = Effect.fn('Fuselage.capture_pack')(function* (
 	const model = cursor?.model ?? models[0];
 	const info = model === undefined ? undefined : cat.models.get(model);
 	if (model === undefined || info === undefined || !models.includes(model))
-		return yield* FuselageError.make('seed_decode', 'decode', `capture: unknown model '${String(model)}'`);
+		return yield* FuselageError.make(
+			'seed_decode',
+			'decode',
+			`capture: unknown model '${String(model)}'`
+		);
 	const identity = IDENTITY.find((i) => i === model);
 	const declared = m.models[model]?.fields ?? {};
 	const fields = [...info.fields.values()].filter((field) =>
@@ -492,7 +582,9 @@ export const capture_pack = Effect.fn('Fuselage.capture_pack')(function* (
 			: typeof value === 'object' && value !== null && typeof value['id'] === 'string'
 				? [value['id']]
 				: [];
-	const ids = [...new Set(stored.flatMap((row) => fileFields.flatMap((field) => fileIds(row[field.column]))))];
+	const ids = [
+		...new Set(stored.flatMap((row) => fileFields.flatMap((field) => fileIds(row[field.column]))))
+	];
 	const files = new Map(
 		ids.length === 0
 			? []
@@ -509,7 +601,13 @@ export const capture_pack = Effect.fn('Fuselage.capture_pack')(function* (
 		if (id === undefined) return Effect.succeed(value);
 		const file = files.get(id);
 		if (file === undefined)
-			return Effect.fail(FuselageError.make('seed_decode', 'decode', `capture ${model}: the file '${id}' has no sys_file row`));
+			return Effect.fail(
+				FuselageError.make(
+					'seed_decode',
+					'decode',
+					`capture ${model}: the file '${id}' has no sys_file row`
+				)
+			);
 		const path = `assets/${file.sha256}/${file.name.replaceAll('/', '_')}`;
 		assets.set(path, { path, sha256: file.sha256, bytes: file.size, content_type: file.mime });
 		return Effect.succeed({ asset: path });
@@ -520,7 +618,8 @@ export const capture_pack = Effect.fn('Fuselage.capture_pack')(function* (
 			for (const field of fields) {
 				const value = storedField(field, row);
 				if (value === undefined || field.name === 'id') continue;
-				out[field.name] = value !== null && fileFields.includes(field) ? yield* asset(value) : value;
+				out[field.name] =
+					value !== null && fileFields.includes(field) ? yield* asset(value) : value;
 			}
 			return out;
 		})

@@ -4,7 +4,11 @@
 	import { cn } from '../utils.js';
 	import { TAB_ICON } from './style.js';
 
-	let { active, label, class: className }: {
+	let {
+		active,
+		label,
+		class: className
+	}: {
 		active: boolean;
 		label: string;
 		class: string;

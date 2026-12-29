@@ -124,7 +124,10 @@ const opening = (name: string, admin: boolean) =>
 		yield* agent.drain(c);
 		expect(script.requests).toHaveLength(1);
 		expect((yield* agent.transcript(c)).filter((row) => row.role === 'assistant')).toEqual([
-			expect.objectContaining({ state: null, text: 'This workspace is empty. Tell me what to set up first.' })
+			expect.objectContaining({
+				state: null,
+				text: 'This workspace is empty. Tell me what to set up first.'
+			})
 		]);
 		const [request] = script.requests;
 		return {
@@ -188,48 +191,53 @@ layer(TestWorkspace.layer({ manifest, ports }))('agent streaming', (it) => {
 	// Staff share one tool list (`Audience`): what an administrator alone may do is the `connect` tool's workspace forms
 	// and the catalogue's workspace operations and writes, so those are what each first request is checked for.
 	describe('a first conversation on an empty workspace', () => {
-		it.effect('an administrator is offered the workspace to administer; a first team waits for approval and is stored once', () =>
-			Effect.gen(function* () {
-				const { t, agent, c, member, connect, catalogue } = yield* opening('Ada', true);
-				expect(connect).toBe(connectTool.description);
-				expect(catalogue).toContain('Workspace settings: ctx.settings');
-				expect(catalogue).toMatch(/^- sys_team default = \{ .*created_at: Instant.*\} · writes create\b/m);
-				const teams = t.db.rows(Schema.Struct({ name: Schema.String }), {
-					text: 'SELECT name FROM sys_team WHERE name = $1',
-					params: ['Support']
-				});
-				script.answers = [
-					{
-						content: '',
-						tool_calls: [
-							{
-								id: randomUUID(),
-								name: 'run_js',
-								input: { code: `return await ctx.create.sys_team([{ name: 'Support' }]);` }
-							}
-						],
-						finish: 'tool',
-						usage
-					},
-					says('The Support team is ready.')
-				];
-				yield* agent.post({ conversation: c, as: { member }, text: 'Create a Support team' });
-				yield* agent.drain(c);
-				const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
-				if (held === undefined) throw new Error('Expected the team to wait on a confirmation card');
-				expect(held.meta).toMatchObject({ tag: 'confirm', scope: 'act:sys_team.create' });
-				expect(yield* teams).toEqual([]);
-				expect(script.requests).toHaveLength(2);
-				const by = yield* new Authorities(manifest, 'test').member(t.db, 'bootstrap', member);
-				if (by === null) throw new Error('The administrator is not a member');
-				yield* agent.confirm(held.id, true, by);
-				yield* agent.drain(c);
-				expect(yield* teams).toEqual([{ name: 'Support' }]);
-				expect((yield* agent.transcript(c)).findLast((row) => row.role === 'assistant')?.text).toBe(
-					'The Support team is ready.'
-				);
-				expect(script.requests).toHaveLength(3);
-			})
+		it.effect(
+			'an administrator is offered the workspace to administer; a first team waits for approval and is stored once',
+			() =>
+				Effect.gen(function* () {
+					const { t, agent, c, member, connect, catalogue } = yield* opening('Ada', true);
+					expect(connect).toBe(connectTool.description);
+					expect(catalogue).toContain('Workspace settings: ctx.settings');
+					expect(catalogue).toMatch(
+						/^- sys_team default = \{ .*created_at: Instant.*\} · writes create\b/m
+					);
+					const teams = t.db.rows(Schema.Struct({ name: Schema.String }), {
+						text: 'SELECT name FROM sys_team WHERE name = $1',
+						params: ['Support']
+					});
+					script.answers = [
+						{
+							content: '',
+							tool_calls: [
+								{
+									id: randomUUID(),
+									name: 'run_js',
+									input: { code: `return await ctx.create.sys_team([{ name: 'Support' }]);` }
+								}
+							],
+							finish: 'tool',
+							usage
+						},
+						says('The Support team is ready.')
+					];
+					yield* agent.post({ conversation: c, as: { member }, text: 'Create a Support team' });
+					yield* agent.drain(c);
+					const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
+					if (held === undefined)
+						throw new Error('Expected the team to wait on a confirmation card');
+					expect(held.meta).toMatchObject({ tag: 'confirm', scope: 'act:sys_team.create' });
+					expect(yield* teams).toEqual([]);
+					expect(script.requests).toHaveLength(2);
+					const by = yield* new Authorities(manifest, 'test').member(t.db, 'bootstrap', member);
+					if (by === null) throw new Error('The administrator is not a member');
+					yield* agent.confirm(held.id, true, by);
+					yield* agent.drain(c);
+					expect(yield* teams).toEqual([{ name: 'Support' }]);
+					expect(
+						(yield* agent.transcript(c)).findLast((row) => row.role === 'assistant')?.text
+					).toBe('The Support team is ready.');
+					expect(script.requests).toHaveLength(3);
+				})
 		);
 
 		it.effect('a member with no policy is offered none of it and leaves with one stored file', () =>
@@ -238,7 +246,9 @@ layer(TestWorkspace.layer({ manifest, ports }))('agent streaming', (it) => {
 				expect(connect).toBe(pairTool.description);
 				expect(catalogue).not.toContain('Workspace settings');
 				expect(catalogue).not.toContain('sys_workspace.update');
-				expect(catalogue).toMatch(/^- sys_team default = \{ .*created_at: Instant.*\} · read-only$/m);
+				expect(catalogue).toMatch(
+					/^- sys_team default = \{ .*created_at: Instant.*\} · read-only$/m
+				);
 				script.answers = [
 					{
 						content: '',
@@ -246,7 +256,9 @@ layer(TestWorkspace.layer({ manifest, ports }))('agent streaming', (it) => {
 							{
 								id: randomUUID(),
 								name: 'run_js',
-								input: { code: `return { files: [{ name: 'first-week.txt', text: 'Pair your email, then ask for a team.' }] };` }
+								input: {
+									code: `return { files: [{ name: 'first-week.txt', text: 'Pair your email, then ask for a team.' }] };`
+								}
 							}
 						],
 						finish: 'tool',
@@ -254,18 +266,27 @@ layer(TestWorkspace.layer({ manifest, ports }))('agent streaming', (it) => {
 					},
 					says('Your checklist is attached.')
 				];
-				yield* agent.post({ conversation: c, as: { member }, text: 'Write me a first-week checklist' });
+				yield* agent.post({
+					conversation: c,
+					as: { member },
+					text: 'Write me a first-week checklist'
+				});
 				yield* agent.drain(c);
 				expect(
-					yield* t.db.rows(Schema.Struct({ name: Schema.String, created_by: Schema.NullOr(Schema.String) }), {
-						text: `SELECT f.name, f.created_by FROM sys_conversation c, jsonb_array_elements(c.outputs) o
+					yield* t.db.rows(
+						Schema.Struct({ name: Schema.String, created_by: Schema.NullOr(Schema.String) }),
+						{
+							text: `SELECT f.name, f.created_by FROM sys_conversation c, jsonb_array_elements(c.outputs) o
 							JOIN sys_file f ON f.id = o->>'id' WHERE c.id = $1`,
-						params: [c]
-					})
+							params: [c]
+						}
+					)
 				).toEqual([{ name: 'first-week.txt', created_by: member }]);
 				const rows = yield* agent.transcript(c);
 				expect(rows.some((row) => row.state === 'confirm')).toBe(false);
-				expect(rows.findLast((row) => row.role === 'assistant')?.text).toBe('Your checklist is attached.');
+				expect(rows.findLast((row) => row.role === 'assistant')?.text).toBe(
+					'Your checklist is attached.'
+				);
 				expect(script.requests).toHaveLength(3);
 			})
 		);

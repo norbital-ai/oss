@@ -44,8 +44,7 @@ export const rich_markdown = (
 		autofocus: options.autofocus && options.editable ? 'end' : false,
 		editorProps: {
 			attributes: {
-				class:
-					'rich-markdown prose prose-sm max-w-none min-h-full flex-1 focus:outline-none',
+				class: 'rich-markdown prose prose-sm max-w-none min-h-full flex-1 focus:outline-none',
 				role: 'textbox',
 				'aria-multiline': 'true',
 				...(options.label === undefined ? {} : { 'aria-label': options.label }),

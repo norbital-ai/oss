@@ -30,7 +30,10 @@ const readGraph = (db: TenantDb) =>
 	Effect.suspend(() => {
 		const stamp = db.teamWrites();
 		return Effect.map(
-			db.rows(TeamRow, sql('SELECT id, name, parent, policies, revision FROM sys_team ORDER BY id')),
+			db.rows(
+				TeamRow,
+				sql('SELECT id, name, parent, policies, revision FROM sys_team ORDER BY id')
+			),
 			(rows): Held => ({
 				graph: {
 					teams: Object.fromEntries(
@@ -44,7 +47,10 @@ const readGraph = (db: TenantDb) =>
 	});
 
 /** The graph, from memory while no statement writing `sys_team` has finished since it was read. */
-export const teamGraph = Effect.fn('Fuselage.teamGraph')(function* (db: TenantDb, fresh: boolean = false) {
+export const teamGraph = Effect.fn('Fuselage.teamGraph')(function* (
+	db: TenantDb,
+	fresh: boolean = false
+) {
 	if (fresh) return (yield* readGraph(db)).graph;
 	const memo =
 		remembered.get(db) ??
@@ -87,7 +93,7 @@ export function closure(graph: TeamGraph, root: string): string[] {
 export function ancestors(graph: TeamGraph, root: string): string[] {
 	const out: string[] = [];
 	const seen = new Set<string>();
-	for (let id: string | null = root; id !== null && !seen.has(id); ) {
+	for (let id: string | null = root; id !== null && !seen.has(id);) {
 		seen.add(id);
 		const team: Team | undefined = graph.teams[id];
 		if (team === undefined) break;
@@ -100,7 +106,7 @@ export function ancestors(graph: TeamGraph, root: string): string[] {
 export function path(graph: TeamGraph, root: string): string[] {
 	const out: string[] = [],
 		seen = new Set<string>();
-	for (let id: string | null = root; id !== null && !seen.has(id); ) {
+	for (let id: string | null = root; id !== null && !seen.has(id);) {
 		seen.add(id);
 		const team: Team | undefined = graph.teams[id];
 		if (team === undefined) break;

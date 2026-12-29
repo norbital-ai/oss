@@ -65,7 +65,9 @@ const visible = authority({
 		update: [write_arm({ orders: ['preferences', 'metadata'] })]
 	}),
 	tags: grants('tags', {
-		read: { default: { tags: [arm(Effect.runSync(toPred(m, 'tags', { name: { eq: 'visible' } })))] } }
+		read: {
+			default: { tags: [arm(Effect.runSync(toPred(m, 'tags', { name: { eq: 'visible' } })))] }
+		}
 	})
 });
 const run = (input: Json, verb: 'create' | 'update' = 'create', caller = visible) =>

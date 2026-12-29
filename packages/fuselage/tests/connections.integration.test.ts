@@ -15,7 +15,11 @@ const manifest = {
 	needs: [],
 	workspace: { tz: 'UTC', locale: 'en' },
 	models: {
-		orders: { description: 'An order', record_label: 'record.name', fields: { name: { kind: 'text' } } }
+		orders: {
+			description: 'An order',
+			record_label: 'record.name',
+			fields: { name: { kind: 'text' } }
+		}
 	},
 	relationships: {},
 	exposures: {
@@ -47,14 +51,24 @@ const manifest = {
 			capabilities: { syncs: ['orders.erp'] },
 			grants: {
 				orders: { queries: { default: {} }, create: {}, update: {} },
-				sys_integration: { queries: { default: {} }, update: { where: { integration: { eq: 'erp' } } } }
+				sys_integration: {
+					queries: { default: {} },
+					update: { where: { integration: { eq: 'erp' } } }
+				}
 			}
 		},
 		reader: {
 			description: 'Reads how the connections stand',
-			grants: { orders: { queries: { default: {} } }, sys_integration: { queries: { default: {} } } }
+			grants: {
+				orders: { queries: { default: {} } },
+				sys_integration: { queries: { default: {} } }
+			}
 		},
-		starter: { description: 'Starts them', capabilities: { automations: ['keep', 'look'] }, grants: {} }
+		starter: {
+			description: 'Starts them',
+			capabilities: { automations: ['keep', 'look'] },
+			grants: {}
+		}
 	},
 	automations: {
 		keep: { description: 'keep', policies: ['keeper'], output: { kind: 'json' } },
@@ -62,7 +76,13 @@ const manifest = {
 		down: {
 			description: 'Listens for a connection that goes down',
 			policies: ['reader'],
-			on: [{ model: 'sys_integration', where: { integration: { eq: 'erp' }, state: { eq: 'error' } }, enters: true }]
+			on: [
+				{
+					model: 'sys_integration',
+					where: { integration: { eq: 'erp' }, state: { eq: 'error' } },
+					enters: true
+				}
+			]
 		}
 	},
 	apps: {},
@@ -100,7 +120,13 @@ export default {
 	} } } } } }
 };`);
 const MEMBER = '0199a000-0000-7000-8000-0000000000a1';
-const row = (id: string, name: string, more: object = {}) => ({ id, name, integration: 'erp', configuration: {}, ...more });
+const row = (id: string, name: string, more: object = {}) => ({
+	id,
+	name,
+	integration: 'erp',
+	configuration: {},
+	...more
+});
 const Fixture = Layer.unwrap(
 	Effect.map(guest, (guest) =>
 		TestWorkspace.layer({
@@ -114,7 +140,13 @@ const Fixture = Layer.unwrap(
 					row('broken', 'Broken'),
 					row('fresh', 'Fresh'),
 					row('off', 'Off', { active: false }),
-					{ id: 'someone', name: 'Someone', integration: 'diary', owner: MEMBER, configuration: {} },
+					{
+						id: 'someone',
+						name: 'Someone',
+						integration: 'diary',
+						owner: MEMBER,
+						configuration: {}
+					},
 					{
 						id: 'notes',
 						name: 'Notes',
@@ -140,7 +172,8 @@ layer(Fixture, { excludeTestServices: true })('a connection from workspace code'
 		const t = yield* TestWorkspace,
 			calls = yield* Callables,
 			{ authority } = yield* t.as(t.member(['starter']));
-		for (const id of ['erp1', 'off', 'someone', 'notes']) yield* writeStatus(id, { state: 'connected' });
+		for (const id of ['erp1', 'off', 'someone', 'notes'])
+			yield* writeStatus(id, { state: 'connected' });
 		yield* writeStatus('broken', { state: 'error', error: 'refused' });
 		const asked: unknown[] = [];
 		t.fakes.links.answer = (instance, op) => {
@@ -157,7 +190,10 @@ layer(Fixture, { excludeTestServices: true })('a connection from workspace code'
 								result:
 									called === 'broken'
 										? { isError: true, content: [{ type: 'text', text: 'The index is closed.' }] }
-										: { content: [{ type: 'text', text: 'Minutes of 3 May' }], structuredContent: { hits: 1 } }
+										: {
+												content: [{ type: 'text', text: 'Minutes of 3 May' }],
+												structuredContent: { hits: 1 }
+											}
 							}
 						: { rows: [] }
 			);
@@ -176,33 +212,47 @@ layer(Fixture, { excludeTestServices: true })('a connection from workspace code'
 		return { output, asked, t };
 	});
 
-	it.effect('says how each stands, reads its log, syncs it now and calls an MCP server’s tools', () =>
-		Effect.gen(function* () {
-			const { output, asked, t } = yield* run('keep');
-			expect(output).toMatchObject({
-				states: { ERP: 'connected', Broken: 'error', Fresh: 'unpaired', Off: 'paused', Notes: 'connected' },
-				sync: ['committed', 'orders.sync.erp'],
-				// a member's own account stays theirs, whatever the policies say; and one they may read but not update keeps its log
-				mine: { failed: 'ReadFailed' },
-				other: { failed: 'ReadFailed' },
-				found: { content: [{ type: 'text', text: 'Minutes of 3 May' }], structuredContent: { hits: 1 } },
-				asks: { failed: 'Unavailable' },
-				fails: { failed: 'FacilityFailure', message: 'The index is closed.' },
-				none: {
-					failed: 'Unavailable',
-					message: expect.stringContaining('the tool one of: search, erase, broken')
-				}
-			});
-			expect(output).toHaveProperty('log', ['connection.state']);
-			expect(asked.filter((one) => one !== 'tools')).toEqual(['search', 'broken']);
-			// the refresh is a link of the run's own chain, started by the automation
-			expect(
-				yield* t.db.rows(Schema.Struct({ depth: Schema.Number, by: Schema.Json, state: Schema.String }), {
-					text: `SELECT depth, trigger->'by'->'automation' AS by, state FROM sys_run WHERE automation = 'orders.sync.erp' AND cause = 'start'`,
-					params: []
-				})
-			).toEqual([{ depth: 1, by: 'keep', state: 'succeeded' }]);
-		})
+	it.effect(
+		'says how each stands, reads its log, syncs it now and calls an MCP server’s tools',
+		() =>
+			Effect.gen(function* () {
+				const { output, asked, t } = yield* run('keep');
+				expect(output).toMatchObject({
+					states: {
+						ERP: 'connected',
+						Broken: 'error',
+						Fresh: 'unpaired',
+						Off: 'paused',
+						Notes: 'connected'
+					},
+					sync: ['committed', 'orders.sync.erp'],
+					// a member's own account stays theirs, whatever the policies say; and one they may read but not update keeps its log
+					mine: { failed: 'ReadFailed' },
+					other: { failed: 'ReadFailed' },
+					found: {
+						content: [{ type: 'text', text: 'Minutes of 3 May' }],
+						structuredContent: { hits: 1 }
+					},
+					asks: { failed: 'Unavailable' },
+					fails: { failed: 'FacilityFailure', message: 'The index is closed.' },
+					none: {
+						failed: 'Unavailable',
+						message: expect.stringContaining('the tool one of: search, erase, broken')
+					}
+				});
+				expect(output).toHaveProperty('log', ['connection.state']);
+				expect(asked.filter((one) => one !== 'tools')).toEqual(['search', 'broken']);
+				// the refresh is a link of the run's own chain, started by the automation
+				expect(
+					yield* t.db.rows(
+						Schema.Struct({ depth: Schema.Number, by: Schema.Json, state: Schema.String }),
+						{
+							text: `SELECT depth, trigger->'by'->'automation' AS by, state FROM sys_run WHERE automation = 'orders.sync.erp' AND cause = 'start'`,
+							params: []
+						}
+					)
+				).toEqual([{ depth: 1, by: 'keep', state: 'succeeded' }]);
+			})
 	);
 	it.effect('leaves a run that may only read the row with how it stands, and nothing more', () =>
 		Effect.gen(function* () {

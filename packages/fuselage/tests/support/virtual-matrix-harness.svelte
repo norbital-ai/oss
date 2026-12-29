@@ -128,7 +128,10 @@
 							data-cell-date={date}
 							style="padding: 2px; border-bottom: 1px solid #e4e4e7;"
 						>
-							<button type="button" style="display: block; height: 56px; width: 100%; text-align: center;">
+							<button
+								type="button"
+								style="display: block; height: 56px; width: 100%; text-align: center;"
+							>
 								{date.slice(8, 10)}
 							</button>
 						</td>

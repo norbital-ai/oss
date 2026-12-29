@@ -138,7 +138,10 @@ export const own_pred_sql: (
 		}
 		case 'bound': {
 			const x = period_end(p.end, col(p.field), p.of);
-			if (p.test.op === 'null') return ddl ? `${x} is ${p.test.is ? '' : 'not '}null` : `(${x} IS ${p.test.is ? '' : 'NOT '}NULL)`;
+			if (p.test.op === 'null')
+				return ddl
+					? `${x} is ${p.test.is ? '' : 'not '}null`
+					: `(${x} IS ${p.test.is ? '' : 'NOT '}NULL)`;
 			const sql = `${x} ${OPS[p.test.op]} ${literal(database_value(p.test.arg), p.of === 'date' ? 'date' : 'timestamptz')}`;
 			return ddl && p.test.op === 'ne' ? sql : leaf(sql);
 		}

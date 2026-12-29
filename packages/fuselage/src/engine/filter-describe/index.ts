@@ -85,15 +85,19 @@ const AGGS = [
 ] as const;
 
 /** The same catalogue and nesting paths the builder receives, without a browser runtime dependency. */
-type CatalogueOffer = Effect.Success<ReturnType<NonNullable<ViewFuselage['options']>>>['fields'][number];
+type CatalogueOffer = Effect.Success<
+	ReturnType<NonNullable<ViewFuselage['options']>>
+>['fields'][number];
 type FilterStep = CatalogueOffer['path'][number];
 type ActorVar = 'actor.id' | 'actor.email' | 'actor.party' | 'actor.teams';
-type FilterArg = { lit: Json } | { list: readonly Json[] } | { range: readonly [Json, Json] } | { var: ActorVar };
+type FilterArg =
+	{ lit: Json } | { list: readonly Json[] } | { range: readonly [Json, Json] } | { var: ActorVar };
 type FilterValue = { label: string; arg: FilterArg };
 type FilterOffer = Omit<CatalogueOffer, 'values'> & { values?: readonly FilterValue[] };
 type FilterCatalogue = readonly FilterOffer[];
 type Failed = { ok: false; code: string; message: string; steps?: readonly DescribeStep[] };
-type Described = { ok: true; where?: Json; order_by?: Json; steps?: readonly DescribeStep[] } | Failed;
+type Described =
+	{ ok: true; where?: Json; order_by?: Json; steps?: readonly DescribeStep[] } | Failed;
 type FilterOptions = Failed | { ok: true; fields: FilterCatalogue };
 type Op = { op: CatalogueOffer['op']; label: string };
 type Field = {
@@ -223,13 +227,17 @@ const levelOf = (cat: Catalog, x: ExposureInfo, rel: string, target: string) => 
 function shapeSummary(k: Kind | undefined, depth = 0): Json | undefined {
 	if (k === undefined || depth > 3) return undefined;
 	if (k.kind === 'json') return k.shape === undefined ? 'json' : shapeSummary(k.shape, depth);
-	if (k.kind === 'enum') return { kind: 'enum', values: [...k.values], ...(k.many ? { many: true } : {}) };
+	if (k.kind === 'enum')
+		return { kind: 'enum', values: [...k.values], ...(k.many ? { many: true } : {}) };
 	if (k.kind === 'object')
 		return {
 			kind: 'object',
 			...(k.many ? { many: true } : {}),
 			fields: Object.fromEntries(
-				Object.entries(k.fields).map(([name, child]) => [name, shapeSummary(child, depth + 1) ?? child.kind])
+				Object.entries(k.fields).map(([name, child]) => [
+					name,
+					shapeSummary(child, depth + 1) ?? child.kind
+				])
 			)
 		};
 	if (k.kind === 'union' && 'arms' in k)
@@ -241,13 +249,20 @@ function shapeSummary(k: Kind | undefined, depth = 0): Json | undefined {
 				Object.entries(k.arms).map(([arm, fields]) => [
 					arm,
 					Object.fromEntries(
-						Object.entries(fields).map(([name, child]) => [name, shapeSummary(child, depth + 1) ?? child.kind])
+						Object.entries(fields).map(([name, child]) => [
+							name,
+							shapeSummary(child, depth + 1) ?? child.kind
+						])
 					)
 				])
 			)
 		};
 	if (k.kind === 'record')
-		return { kind: 'record', of: shapeSummary(k.of, depth + 1) ?? k.of.kind, ...(k.many ? { many: true } : {}) };
+		return {
+			kind: 'record',
+			of: shapeSummary(k.of, depth + 1) ?? k.of.kind,
+			...(k.many ? { many: true } : {})
+		};
 	return k.many ? `${k.kind}[]` : k.kind;
 }
 
@@ -269,7 +284,9 @@ const FILTER_OUTPUT_SCHEMA: Json = {
 const LookupInput = Schema.Struct({
 	model: Schema.NonEmptyString,
 	query: Schema.optionalKey(Schema.String),
-	limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: LOOKUP_MAX_ROWS })))
+	limit: Schema.optionalKey(
+		Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: LOOKUP_MAX_ROWS }))
+	)
 });
 
 const FILTER_SYSTEM_PROMPT = `You translate a user's natural-language view description into a Fuselage filter (\`where\`) and/or sort (\`order_by\`) for the exposed model schema below.
@@ -360,7 +377,8 @@ function validateLocal(
 ): string | undefined {
 	const byName = new Map(fields.map((f) => [f.name, f]));
 	const checkWhere = (w: Json, path: string): string | undefined => {
-		if (!isJsonObject(w) || Object.keys(w).length === 0) return `${path}: expected non-empty predicate object`;
+		if (!isJsonObject(w) || Object.keys(w).length === 0)
+			return `${path}: expected non-empty predicate object`;
 		for (const [k, v] of Object.entries(w)) {
 			if (k === 'and' || k === 'or') {
 				if (!isJsonArray(v) || v.length === 0) return `${path}.${k}: expected non-empty array`;
@@ -377,7 +395,8 @@ function validateLocal(
 			}
 			const f = byName.get(k);
 			if (f === undefined) return `${path}: unknown local field '${k}'`;
-			if (!isJsonObject(v) || Object.keys(v).length === 0) return `${path}.${k}: expected operator object`;
+			if (!isJsonObject(v) || Object.keys(v).length === 0)
+				return `${path}.${k}: expected operator object`;
 			for (const [op, arg] of Object.entries(v)) {
 				if (op === 'is_null') {
 					if (f.optional !== true) return `${path}.${k}: field is not optional`;
@@ -391,7 +410,11 @@ function validateLocal(
 					} else if (op === 'eq' || op === 'ne') {
 						if (typeof arg !== 'string') return `${path}.${k}.${op}: expected string`;
 					} else if (op === 'in') {
-						if (!EffectArray.isArray(arg) || arg.length === 0 || !arg.every((x) => typeof x === 'string'))
+						if (
+							!EffectArray.isArray(arg) ||
+							arg.length === 0 ||
+							!arg.every((x) => typeof x === 'string')
+						)
 							return `${path}.${k}.in: expected non-empty array of strings`;
 					} else return `${path}.${k}: unsupported operator '${op}' for text`;
 				} else if (f.kind === 'number') {
@@ -430,7 +453,8 @@ function validateLocal(
 			if (entry === undefined) return 'order_by: empty sort entry';
 			const [field, dir] = entry;
 			if (!byName.has(field)) return `order_by: unknown local field '${field}'`;
-			if (dir !== 'asc' && dir !== 'desc') return `order_by.${field}: direction must be 'asc' or 'desc'`;
+			if (dir !== 'asc' && dir !== 'desc')
+				return `order_by.${field}: direction must be 'asc' or 'desc'`;
 			if (seen.has(field)) return `order_by: duplicate sort field '${field}'`;
 			seen.add(field);
 		}
@@ -506,7 +530,12 @@ function checkInlineUi(
 		}
 		if (k.kind === 'union' && k.by !== undefined && k.arms !== undefined) {
 			if (op === k.by && isJsonObject(val)) {
-				const err = checkInlineUi({ kind: 'enum', values: Object.keys(k.arms) }, val, insideArm, `${at}.${op}`);
+				const err = checkInlineUi(
+					{ kind: 'enum', values: Object.keys(k.arms) },
+					val,
+					insideArm,
+					`${at}.${op}`
+				);
 				if (err !== undefined) return err;
 				continue;
 			}
@@ -552,12 +581,14 @@ function checkUiCompatible(
 				continue;
 			}
 			if (k === '$search' || k === '$similar') {
-				if (typeof v !== 'string' || v.trim() === '') return `${at}.${k}: expected non-empty string`;
+				if (typeof v !== 'string' || v.trim() === '')
+					return `${at}.${k}: expected non-empty string`;
 				continue;
 			}
 			const many = x.model.many.get(k);
 			if (many !== undefined) {
-				if (oneHops > 1) return `${at}.${k}: many-relations are only supported at root or one one-relation hop`;
+				if (oneHops > 1)
+					return `${at}.${k}: many-relations are only supported at root or one one-relation hop`;
 				const child = levelOf(cat, x, k, many.child);
 				if (child === undefined || !isJsonObject(v)) return `${at}.${k}: unexposed relation`;
 				for (const [qName, body] of Object.entries(v)) {
@@ -726,11 +757,7 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 							child: Kind
 						): Pick<FieldInfo, 'kind' | 'many' | 'period_of' | 'email'> => {
 							const kind =
-								child.kind === 'seq'
-									? child.pattern === undefined
-										? 'int'
-										: 'text'
-									: child.kind;
+								child.kind === 'seq' ? (child.pattern === undefined ? 'int' : 'text') : child.kind;
 							return child.many === true ? { kind, many: true } : { kind };
 						};
 						const pushInline = (
@@ -739,11 +766,17 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 							shape: Kind,
 							depth: number
 						) => {
-							const inner = shape.kind === 'json' && shape.many !== true && shape.shape !== undefined ? shape.shape : shape;
+							const inner =
+								shape.kind === 'json' && shape.many !== true && shape.shape !== undefined
+									? shape.shape
+									: shape;
 							if (inner.many === true || depth > 2) return;
 							if (inner.kind === 'object') {
 								for (const [kName, child] of Object.entries(inner.fields)) {
-									const nextPath: readonly FilterStep[] = [...basePath, { k: 'field', name: kName }];
+									const nextPath: readonly FilterStep[] = [
+										...basePath,
+										{ k: 'field', name: kName }
+									];
 									const nextLabel = `${baseLabel} › ${human(kName)}`;
 									const childInfo = fieldOptions(
 										childField(child),
@@ -775,7 +808,10 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 									];
 									const armLabel = `${baseLabel} (${human(armName)})`;
 									for (const [kName, child] of Object.entries(armFields)) {
-										const nextPath: readonly FilterStep[] = [...armPath, { k: 'field', name: kName }];
+										const nextPath: readonly FilterStep[] = [
+											...armPath,
+											{ k: 'field', name: kName }
+										];
 										const nextLabel = `${armLabel} › ${human(kName)}`;
 										const childInfo = fieldOptions(
 											childField(child),
@@ -785,7 +821,12 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 											b.today
 										);
 										if (childInfo !== undefined)
-											out.push({ label: nextLabel, path: nextPath, kind: child.kind, ...childInfo });
+											out.push({
+												label: nextLabel,
+												path: nextPath,
+												kind: child.kind,
+												...childInfo
+											});
 										pushInline(nextPath, nextLabel, child, depth + 1);
 									}
 								}
@@ -871,7 +912,7 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 									kind: f.kind,
 									ops: DAY_KINDS.has(f.kind) ? [...DATE_OPS] : CMP_OPS,
 									values: DAY_KINDS.has(f.kind)
-										? fieldOptions(f, s, false, b.tz, b.today)?.values ?? []
+										? (fieldOptions(f, s, false, b.tz, b.today)?.values ?? [])
 										: []
 								});
 					}
@@ -903,7 +944,8 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 	const schemaOf = Effect.fnUntraced(function* (model: string, a: Authority) {
 		const view = (yield* viewOf(a, model)).cat;
 		const root = view.exposures.get(model);
-		if (root === undefined) return yield* Effect.fail(refuse(`'${model}' is not read by this caller`));
+		if (root === undefined)
+			return yield* Effect.fail(refuse(`'${model}' is not read by this caller`));
 		const sortableKeys: string[] = [];
 		const nearestSortFields: string[] = [];
 		const lookupTargets = new Set<string>([model]);
@@ -986,7 +1028,12 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 						if (a.actor.kind === 'member' && a.actor.party?.model === t)
 							relInfo['actor_var'] = 'actor.party';
 						const layer = levelOf(view, tc, f.name, t);
-						if (layer !== undefined && depth < SCHEMA_MAX_DEPTH && oneHops < 2 && !seen.has(layer.path)) {
+						if (
+							layer !== undefined &&
+							depth < SCHEMA_MAX_DEPTH &&
+							oneHops < 2 &&
+							!seen.has(layer.path)
+						) {
 							const nextSeen = new Set(seen);
 							nextSeen.add(layer.path);
 							relInfo['layer'] = describeLayer(
@@ -1004,7 +1051,12 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 					for (const arm of rel.targets) {
 						if (reads(a, arm)) lookupTargets.add(arm);
 						const layer = levelOf(view, tc, f.name, arm);
-						if (layer !== undefined && depth < SCHEMA_MAX_DEPTH && oneHops < 2 && !seen.has(layer.path)) {
+						if (
+							layer !== undefined &&
+							depth < SCHEMA_MAX_DEPTH &&
+							oneHops < 2 &&
+							!seen.has(layer.path)
+						) {
 							const nextSeen = new Set(seen);
 							nextSeen.add(layer.path);
 							arms[arm] = describeLayer(
@@ -1100,7 +1152,11 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 			if (x === undefined) continue;
 			const decodedLabel = label_paths(m.models[target]?.record_label);
 			if (Result.isFailure(decodedLabel))
-				return yield* FuselageError.make('corrupt', 'decode', `Invalid record_label for '${target}': ${decodedLabel.failure}`);
+				return yield* FuselageError.make(
+					'corrupt',
+					'decode',
+					`Invalid record_label for '${target}': ${decodedLabel.failure}`
+				);
 			const labelField = decodedLabel.success[0] ?? 'name';
 			const textFields = [
 				...new Set([
@@ -1189,7 +1245,10 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 				const extraFields = [...targetView.model.fields.values()]
 					.filter(
 						(f) =>
-							(f.kind === 'date' || f.kind === 'point' || f.kind === 'enum' || f.kind === 'state') &&
+							(f.kind === 'date' ||
+								f.kind === 'point' ||
+								f.kind === 'enum' ||
+								f.kind === 'state') &&
 							!f.many &&
 							!spec(parsed.model, f.name)?.hidden &&
 							exposed_field(targetView, f.name)
@@ -1306,7 +1365,10 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 					!['text', 'number', 'bool'].includes(f.kind)
 			)
 		)
-			return { ok: false, fail: { ok: false, code: 'invalid', message: 'Invalid local filter fields.' } };
+			return {
+				ok: false,
+				fail: { ok: false, code: 'invalid', message: 'Invalid local filter fields.' }
+			};
 		return { ok: true, kind: 'local', fields: localFields(fields, today), local: fields };
 	};
 
@@ -1359,8 +1421,17 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 		const validate = (raw: Json): Effect.Effect<CrossAnswer> =>
 			Effect.gen(function* () {
 				if (!isJsonObject(raw))
-					return { ok: false, error: { kind: 'invalid', message: 'Answer must be an object with where and/or order_by.' } };
-				const hasWhere = raw['where'] !== undefined && isJsonObject(raw['where']) && Object.keys(raw['where']).length > 0;
+					return {
+						ok: false,
+						error: {
+							kind: 'invalid',
+							message: 'Answer must be an object with where and/or order_by.'
+						}
+					};
+				const hasWhere =
+					raw['where'] !== undefined &&
+					isJsonObject(raw['where']) &&
+					Object.keys(raw['where']).length > 0;
 				const hasOrder =
 					raw['order_by'] !== undefined &&
 					((isJsonObject(raw['order_by']) && Object.keys(raw['order_by']).length > 0) ||
@@ -1370,7 +1441,8 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 						ok: false,
 						error: {
 							kind: 'invalid',
-							message: 'Provide at least one of where or order_by, or call refuse if the description cannot be expressed.'
+							message:
+								'Provide at least one of where or order_by, or call refuse if the description cannot be expressed.'
 						}
 					};
 				const candidate: { where?: Json; order_by?: Json } = {
@@ -1389,8 +1461,7 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 				if (Result.isFailure(decoded))
 					return { ok: false, error: { kind: 'invalid', message: decoded.failure.message } };
 				const uiErr = checkUiCompatible(context.view, o.model, candidate);
-				if (uiErr !== undefined)
-					return { ok: false, error: { kind: 'invalid', message: uiErr } };
+				if (uiErr !== undefined) return { ok: false, error: { kind: 'invalid', message: uiErr } };
 				return { ok: true, value: candidate };
 			});
 
@@ -1402,7 +1473,8 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 			locale: m.workspace.locale,
 			weekStartsOn: 'Monday'
 		});
-		const tools: InferTool[] = context.kind === 'local' ? [] : [makeLookupTool(o.authority, o.bindings)];
+		const tools: InferTool[] =
+			context.kind === 'local' ? [] : [makeLookupTool(o.authority, o.bindings)];
 		const activeLookups = new Map<string, { model: string; query?: string }>();
 		let currentThinkId: string | undefined;
 		let needsAdjust = false;
@@ -1437,7 +1509,9 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 				}
 				if (event.kind === 'tool_start') {
 					if (event.name === 'lookup') {
-						const parsed = Option.getOrUndefined(Schema.decodeUnknownOption(LookupInput)(event.input));
+						const parsed = Option.getOrUndefined(
+							Schema.decodeUnknownOption(LookupInput)(event.input)
+						);
 						const target = parsed?.model ?? 'records';
 						const query = parsed?.query?.trim();
 						activeLookups.set(event.id, { model: target, ...(query ? { query } : {}) });
@@ -1466,7 +1540,12 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 							? event.result['error']
 							: undefined;
 					if (errText !== undefined) {
-						emit({ id: event.id, label: `Lookup failed for ${title}`, detail: errText, status: 'error' });
+						emit({
+							id: event.id,
+							label: `Lookup failed for ${title}`,
+							detail: errText,
+							status: 'error'
+						});
 					} else {
 						const count = rows?.length ?? 0;
 						const qSuffix = info?.query ? ` for “${info.query}”` : '';
@@ -1535,12 +1614,11 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 			Effect.catch((error): Effect.Effect<CrossAnswer> =>
 				Effect.succeed({
 					ok: false,
-					error:
-						{
-							kind: error.kind,
-							message: error.message,
-							...(error.status === undefined ? {} : { status: error.status })
-						}
+					error: {
+						kind: error.kind,
+						message: error.message,
+						...(error.status === undefined ? {} : { status: error.status })
+					}
 				})
 			)
 		);
@@ -1690,8 +1768,7 @@ const decodeDescribed = Effect.fnUntraced(function* (
 			for (const k of keys) {
 				const steps = k.field.split('.');
 				let x = root;
-				for (const s of steps.slice(0, -1))
-					x = rel(x, s, x.model.one.get(s)?.targets[0] ?? '');
+				for (const s of steps.slice(0, -1)) x = rel(x, s, x.model.one.get(s)?.targets[0] ?? '');
 				field(x, steps.at(-1) ?? k.field);
 			}
 		},

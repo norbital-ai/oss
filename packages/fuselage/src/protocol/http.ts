@@ -24,7 +24,13 @@ import { Captured, capturedFields } from '../engine/db/captured.ts';
 import { relations, type EngineManifest } from '../engine/manifest.ts';
 import { catalog_of } from '../engine/access/pred.ts';
 import { bindingsAt } from '../engine/query/reader.ts';
-import { type DbError, Fenced, model_schema, OAUTH_CALLBACK, uuidv7_within } from '@norbital-ai/host-api';
+import {
+	type DbError,
+	Fenced,
+	model_schema,
+	OAUTH_CALLBACK,
+	uuidv7_within
+} from '@norbital-ai/host-api';
 import { Conflict, IdentityRefusal, Interrupted, type EngineError } from '../engine/errors.ts';
 import { FuselageError, CODE } from './errors.ts';
 import {
@@ -410,7 +416,12 @@ export const requestReadRate = Effect.fn('protocol.requestReadRate')(function* (
 /** Visitor wire reads are the same granted model pages and records as their server-loader IR: a visitor only creates, so no read of theirs judges permissions. */
 export const wireReadAdmitted = (authority: Authority, read: WireRead | undefined): boolean => {
 	if (authority.actor.kind !== 'visitor') return true;
-	if (read === undefined || (read.m !== 'query' && read.m !== 'view') || read.permissions !== undefined) return false;
+	if (
+		read === undefined ||
+		(read.m !== 'query' && read.m !== 'view') ||
+		read.permissions !== undefined
+	)
+		return false;
 	const admits = (model: string | undefined, args: Json | undefined): boolean =>
 		model !== undefined &&
 		!(
@@ -560,7 +571,11 @@ export const dispatch_act = Effect.fn('protocol.dispatchAct')(function* (
 			});
 			outcome =
 				decision.kind === 'decided'
-					? committed({ request_id: decision.request_id, status: decision.status, skipped: decision.skipped })
+					? committed({
+							request_id: decision.request_id,
+							status: decision.status,
+							skipped: decision.skipped
+						})
 					: decision;
 		} else if (decoded.callable === 'sys_notification.mark_read') {
 			if (authority.actor.kind !== 'member' || authority.actor.external)
@@ -681,7 +696,11 @@ const row_judge = Effect.fnUntraced(function* (scope: PermissionScope) {
 				read: (statements) => Effect.andThen(give_way, e.db.read(statements)),
 				rows: (schema, statement) => Effect.andThen(give_way, e.db.rows(schema, statement))
 			};
-			const judging = { ...e, db, bridge: (invocation: Invocation, over = db) => e.bridge(invocation, over) };
+			const judging = {
+				...e,
+				db,
+				bridge: (invocation: Invocation, over = db) => e.bridge(invocation, over)
+			};
 			const read = viewRows(reads.run, e.manifest, authority, b);
 			const viewed = (refs: Parameters<typeof read>[0]) => Effect.andThen(give_way, read(refs));
 			return Object.fromEntries(
@@ -738,7 +757,9 @@ const lower = Effect.fn('protocol.lower_read')(function* (
 		if (read.m === 'conversations') {
 			const workspace = Schema.is(JsonObject)(options) && options['scope'] === 'workspace';
 			const envoy =
-				Schema.is(JsonObject)(options) && typeof options['envoy'] === 'string' && options['envoy'] !== ''
+				Schema.is(JsonObject)(options) &&
+				typeof options['envoy'] === 'string' &&
+				options['envoy'] !== ''
 					? options['envoy']
 					: undefined;
 			if ((workspace || envoy !== undefined) && !authority.admin)
@@ -868,7 +889,11 @@ export const FuselageRoutes = {
 			if (body.reads.some((read) => !wireReadAdmitted(authority, read)))
 				return yield* Effect.fail(forbidden('Visitors may not do this.'));
 			const batch = yield* Effect.forEach(body.reads, (read) => lower(authority, read));
-			const values = yield* (yield* Reads).run(batch, { as: 'caller', authority, i18n: true }, yield* bindings);
+			const values = yield* (yield* Reads).run(
+				batch,
+				{ as: 'caller', authority, i18n: true },
+				yield* bindings
+			);
 			if (values.length !== batch.length)
 				return yield* Effect.fail(
 					FuselageError.make(
@@ -883,7 +908,9 @@ export const FuselageRoutes = {
 				read.permissions === undefined
 					? Effect.succeed(null)
 					: row_judge(read.permissions).pipe(
-							Effect.flatMap(({ judge }) => judge(ids_by_root(answered_rows(values[index], named_model(read))), authority))
+							Effect.flatMap(({ judge }) =>
+								judge(ids_by_root(answered_rows(values[index], named_model(read))), authority)
+							)
 						)
 			);
 			return HttpServerResponse.jsonUnsafe({ answers: values, permissions });
@@ -933,7 +960,11 @@ export const FuselageRoutes = {
 			}
 			if ('callable' in body) {
 				const generated = parse_callable(body.callable, yield* Manifest);
-				if ((yield* AgentCallTable)[body.callable] === undefined && Result.isSuccess(generated) && generated.success._tag === 'Verb')
+				if (
+					(yield* AgentCallTable)[body.callable] === undefined &&
+					Result.isSuccess(generated) &&
+					generated.success._tag === 'Verb'
+				)
 					return yield* Effect.fail(invalid('Generated writes take a map of callable to inputs.'));
 			}
 			const retry = header(request, HEADERS.retry) === '1';
@@ -1138,7 +1169,9 @@ export const FuselageRoutes = {
 										translatedModels(m).size === 0 ? null : yield* translationSpent(db),
 									// the policies a member can hold: those a team names (automation and kiosk policies hold no member)
 									policies: [
-										...new Set(Object.values((yield* teamGraph(db)).teams).flatMap((team) => team.policies))
+										...new Set(
+											Object.values((yield* teamGraph(db)).teams).flatMap((team) => team.policies)
+										)
 									].sort()
 								}
 							}
@@ -1320,7 +1353,8 @@ export const needs_guest = Effect.fn('protocol.needsGuest')(
 			if (read.m !== 'query' && read.m !== 'view') return false;
 			const [request, named] = read.a;
 			// a read is JSON read by the store; only a search body (an index's or semantic search) runs guest code
-			if (read.m === 'query') return !Schema.is(JsonObject)(named) || Schema.is(JsonObject)(named['search']);
+			if (read.m === 'query')
+				return !Schema.is(JsonObject)(named) || Schema.is(JsonObject)(named['search']);
 			return (
 				!Schema.is(JsonObject)(request) ||
 				Object.values(request).some(
@@ -1507,7 +1541,9 @@ function openapi(m: EngineManifest, authority: Authority, version: string): Json
 		additionalProperties: false,
 		properties: {
 			...READ_OPTIONS,
-			name: { enum: queriesOf(m, root).filter((name) => grantedArms(authority, root, name) !== undefined) }
+			name: {
+				enum: queriesOf(m, root).filter((name) => grantedArms(authority, root, name) !== undefined)
+			}
 		}
 	});
 	const readable = exposed.filter((model) => may(model, 'read'));

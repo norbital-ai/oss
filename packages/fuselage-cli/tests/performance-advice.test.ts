@@ -246,7 +246,7 @@ describe('performance advice', () => {
 					].join('\n'),
 					// the helper it takes from that module asks nothing
 					'src/automation/+labels.automation.ts': automation(
-						["\tyield* ctx.create.tags([{ name: label(input.name) }]);"],
+						['\tyield* ctx.create.tags([{ name: label(input.name) }]);'],
 						"import { label } from '../lib/reading.ts';"
 					),
 					'src/automation/+wide.automation.ts': automation(asks),

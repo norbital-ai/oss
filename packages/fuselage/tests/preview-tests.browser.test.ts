@@ -15,7 +15,7 @@ const failed: StudioTestRun = {
 	summary: { files: 1, total: 1, passed: 0, failed: 1, skipped: 0, duration_ms: 12 },
 	files: [
 		{
-			path: 'tests/orders.test.ts',
+			path: 'src/verify/orders.tla.ts',
 			state: 'failed',
 			tests: [
 				{
@@ -77,15 +77,15 @@ it('shows a preview this page may frame but not read, as one on an address of it
 		target.remove();
 	}
 });
-it('the preview Tests tab shows parsed failures and preserves the preview iframe', async () => {
+it('the preview Verify tab shows parsed failures and preserves the preview iframe', async () => {
 	const target = document.body.appendChild(document.createElement('div'));
 	target.style.height = '700px';
 	const view = mount(PreviewFrame, { target, props: { src: 'about:blank', tests: failed } });
 	try {
 		await tick();
 		const frame = target.querySelector('iframe');
-		await page.getByRole('tab', { name: 'Tests · Failed', exact: true }).click();
-		await expect.element(page.getByText('Tests failed', { exact: true })).toBeVisible();
+		await page.getByRole('tab', { name: 'Verify · Failed', exact: true }).click();
+		await expect.element(page.getByText('Verification failed', { exact: true })).toBeVisible();
 		await expect
 			.element(page.getByText('Expected closed, received <open>', { exact: true }))
 			.toBeVisible();
@@ -99,18 +99,23 @@ it('the preview Tests tab shows parsed failures and preserves the preview iframe
 	}
 });
 it('running, passed and empty results use distinct text and status colors', async () => {
-	const base = { id: 'run', commit: 'abcdef1234567890', started_at: '2026-10-30T12:00:00Z', files: [] };
+	const base = {
+		id: 'run',
+		commit: 'abcdef1234567890',
+		started_at: '2026-10-30T12:00:00Z',
+		files: []
+	};
 	const emptySummary = { files: 0, total: 0, passed: 0, failed: 0, skipped: 0, duration_ms: 0 };
 	const runs: readonly (readonly [StudioTestRun, string, string])[] = [
-		[{ ...base, state: 'running' }, 'Running tests', 'text-info'],
+		[{ ...base, state: 'running' }, 'Verifying…', 'text-info'],
 		[
 			{ ...base, state: 'passed', finished_at: '2026-10-30T12:00:01Z', summary: emptySummary },
-			'Tests passed',
+			'Verified',
 			'text-success'
 		],
 		[
 			{ ...base, state: 'empty', finished_at: '2026-10-30T12:00:01Z', summary: emptySummary },
-			'No tests ran',
+			'No verification specs ran',
 			'text-muted-foreground'
 		]
 	];
@@ -132,12 +137,12 @@ it('running, passed and empty results use distinct text and status colors', asyn
 	}
 });
 
-it('test failures remain readable before any preview has built', async () => {
+it('verification failures remain readable before any preview has built', async () => {
 	const target = document.body.appendChild(document.createElement('div'));
 	const view = mount(PreviewFrame, { target, props: { src: null, tests: failed } });
 	try {
 		await expect
-			.element(page.getByRole('status', { name: 'Tests failed', exact: true }))
+			.element(page.getByRole('status', { name: 'Verification failed', exact: true }))
 			.toBeVisible();
 		expect(target.querySelector('iframe')).toBeNull();
 	} finally {

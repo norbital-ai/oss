@@ -22,7 +22,9 @@ import {
 	type Row
 } from './draft.js';
 import { ChildOperationSchema, childOperations, type ChildOperation } from './child-operations.js';
-import { proposedValues, split, type FormPurpose } from './proposal.js';
+import { proposedValues, split, type FormPurpose, type LocalDraftTarget } from './proposal.js';
+import { draftStorageKey, type LocalDraft } from './local-drafts.kernel.js';
+import { deleteLocalDraft, readLocalDraft, saveLocalDraft } from './local-drafts.svelte.js';
 import { resubmits } from '../approval/row.js';
 
 const decodeDraftChildren = Schema.decodeUnknownOption(
@@ -157,14 +159,20 @@ export class FormState {
 	#opened = $state.raw<Row>({});
 	#opened_children = $state.raw<Readonly<Record<string, readonly ChildOperation[]>>>({});
 	readonly #child_seeds: Readonly<Record<string, readonly Row[]>>;
-	readonly #storageKey: string | undefined;
+	#storageKey: string | undefined;
+	#localDraft: LocalDraftTarget | undefined;
+	#draftPrefill: Row;
+	#explicitDraft = $state(false);
+	#savedAt = $state<string | null>(null);
 	/** Fields the row's state lock leaves read-only (advice; the host enforces). */
 	locked: (field: string) => boolean;
 	/** Other writes the view's edits leave (`{ 'model.verb': rows }`), sent in this form's act: one Save commits the view. */
 	extra = $state.raw<() => Readonly<Record<string, Value>>>(() => ({}));
 	/** `extra` without the writes that hold no row. */
 	readonly extra_acts = $derived(
-		Object.fromEntries(Object.entries(this.extra()).filter(([, rows]) => !Array.isArray(rows) || rows.length > 0))
+		Object.fromEntries(
+			Object.entries(this.extra()).filter(([, rows]) => !Array.isArray(rows) || rows.length > 0)
+		)
 	);
 	readonly dirty = $derived(
 		Object.keys(changed(this.base, this.values)).length > 0 ||
@@ -248,7 +256,22 @@ export class FormState {
 		this.#act = act;
 		this.#start = start;
 		this.#text = text;
-		this.#storageKey = purpose.kind === 'save' ? purpose.draft : undefined;
+		this.#localDraft = purpose.kind === 'save' ? purpose.local : undefined;
+		this.#draftPrefill =
+			purpose.kind === 'save' && purpose.local !== undefined
+				? { ...purpose.local.prefill }
+				: { ...prefill };
+		this.#storageKey =
+			purpose.kind === 'save'
+				? purpose.local !== undefined
+					? draftStorageKey(
+							purpose.local.actor,
+							purpose.local.model,
+							purpose.local.kind,
+							purpose.local.id
+						)
+					: purpose.draft
+				: undefined;
 		// a create form's child rows can be seeded from values (`components`), the same way its scalar fields are
 		this.#child_seeds =
 			spec.target.of === 'model' && spec.target.mode === 'create'
@@ -309,9 +332,119 @@ export class FormState {
 		}
 	}
 
+	/** The stable id of this form's structured local draft slot, when supported. */
+	get draft_id(): string | undefined {
+		return this.#localDraft?.id;
+	}
+	/** Whether this form is backed by an explicitly saved local draft (visible in tables/row accents). */
+	get has_saved_draft(): boolean {
+		return this.#explicitDraft;
+	}
+	/** ISO timestamp of the last explicit local draft save, or `null`. */
+	get saved_draft_at(): string | null {
+		return this.#savedAt;
+	}
+	/** Whether this form can save an explicit local draft right now. */
+	get can_save_draft(): boolean {
+		return (
+			this.purpose.kind === 'save' &&
+			this.#localDraft !== undefined &&
+			this.spec.readonly !== true &&
+			this.mode !== 'view'
+		);
+	}
+
+	/** Explicitly saves this draft to local browser storage so it surfaces in tables and row accents. */
+	save_draft(): LocalDraft | null {
+		if (!this.can_save_draft || this.#localDraft === undefined) return null;
+		const now = new Date().toISOString();
+		const diff = changed(this.base, this.values);
+		const values =
+			this.#localDraft.kind === 'create'
+				? {
+						...Object.fromEntries(Object.entries(this.values).filter(([, v]) => v !== null)),
+						...diff
+					}
+				: diff;
+		const children = Object.fromEntries(
+			Object.entries(this.children).filter(([, operations]) => operations.length > 0)
+		);
+		const overrides = [...this.#overridden].sort();
+		const previousId = this.#localDraft.id;
+		const targetId =
+			this.#localDraft.kind === 'create' && previousId === 'default' ? randomId() : previousId;
+		const draft: LocalDraft = {
+			id: targetId,
+			kind: this.#localDraft.kind,
+			actor: this.#localDraft.actor,
+			model: this.#localDraft.model,
+			...(this.#localDraft.kind === 'update' ? { record_id: targetId } : {}),
+			prefill: this.#draftPrefill,
+			values,
+			children,
+			...(overrides.length > 0 ? { overrides } : {}),
+			saved_at: now,
+			explicit: true
+		};
+		if (!saveLocalDraft(draft)) return null;
+		if (targetId !== previousId) {
+			deleteLocalDraft(
+				this.#localDraft.actor,
+				this.#localDraft.model,
+				this.#localDraft.kind,
+				previousId
+			);
+			this.#localDraft = { ...this.#localDraft, id: targetId };
+			this.#storageKey = draftStorageKey(
+				this.#localDraft.actor,
+				this.#localDraft.model,
+				this.#localDraft.kind,
+				targetId
+			);
+		}
+		this.#explicitDraft = true;
+		this.#savedAt = now;
+		return draft;
+	}
+
+	/** Removes any saved local draft for this form and resets its fields. */
+	discard_draft(): void {
+		this.reset();
+	}
+
 	#restore(): void {
 		if (this.#storageKey === undefined || this.spec.readonly === true || this.mode === 'view')
 			return;
+		if (this.#localDraft !== undefined) {
+			const saved = readLocalDraft(
+				this.#localDraft.actor,
+				this.#localDraft.model,
+				this.#localDraft.kind,
+				this.#localDraft.id
+			);
+			if (saved === null) return;
+			this.#draftPrefill = { ...this.#draftPrefill, ...saved.prefill };
+			this.values = {
+				...this.values,
+				...Object.fromEntries(
+					Object.entries(saved.values).filter(([name]) =>
+						this.spec.fields.some((field) => field.name === name && !field.readonly)
+					)
+				)
+			};
+			this.children = Object.fromEntries(
+				Object.entries(saved.children).filter(
+					([relation]) => this.spec.children?.[relation] !== undefined
+				)
+			);
+			if (saved.overrides !== undefined) {
+				this.#overridden = new Set(saved.overrides);
+			}
+			this.#explicitDraft = saved.explicit;
+			this.#savedAt = saved.saved_at;
+			this.restored = true;
+			return;
+		}
 		const storage = this.#storage();
 		const raw = storage?.getItem(this.#storageKey);
 		if (raw == null) return;
@@ -354,16 +487,55 @@ export class FormState {
 	#persist(): void {
 		if (this.#storageKey === undefined || this.spec.readonly === true || this.mode === 'view')
 			return;
+		const diff = changed(this.base, this.values);
+		const children = Object.fromEntries(
+			Object.entries(this.children).filter(([, operations]) => operations.length > 0)
+		);
+		const overrides = [...this.#overridden].sort();
+		if (this.#localDraft !== undefined) {
+			if (
+				!this.#explicitDraft &&
+				Object.keys(diff).length === 0 &&
+				Object.keys(children).length === 0 &&
+				overrides.length === 0 &&
+				Object.keys(this.#child_seeds).length === 0
+			) {
+				deleteLocalDraft(
+					this.#localDraft.actor,
+					this.#localDraft.model,
+					this.#localDraft.kind,
+					this.#localDraft.id
+				);
+				return;
+			}
+			const values =
+				this.#explicitDraft && this.#localDraft.kind === 'create'
+					? {
+							...Object.fromEntries(Object.entries(this.values).filter(([, v]) => v !== null)),
+							...diff
+						}
+					: diff;
+			const now = new Date().toISOString();
+			saveLocalDraft({
+				id: this.#localDraft.id,
+				kind: this.#localDraft.kind,
+				actor: this.#localDraft.actor,
+				model: this.#localDraft.model,
+				...(this.#localDraft.kind === 'update' ? { record_id: this.#localDraft.id } : {}),
+				prefill: this.#draftPrefill,
+				values,
+				children,
+				...(overrides.length > 0 ? { overrides } : {}),
+				saved_at: this.#explicitDraft ? (this.#savedAt ?? now) : now,
+				explicit: this.#explicitDraft
+			});
+			return;
+		}
 		const storage = this.#storage();
 		if (storage === null) return;
 		try {
-			const values = changed(this.base, this.values);
-			const children = Object.fromEntries(
-				Object.entries(this.children).filter(([, operations]) => operations.length > 0)
-			);
-			const overrides = [...this.#overridden].sort();
 			if (
-				Object.keys(values).length === 0 &&
+				Object.keys(diff).length === 0 &&
 				Object.keys(children).length === 0 &&
 				overrides.length === 0 &&
 				Object.keys(this.#child_seeds).length === 0
@@ -374,7 +546,7 @@ export class FormState {
 			storage.setItem(
 				this.#storageKey,
 				JSON.stringify({
-					values,
+					values: diff,
 					children,
 					...(overrides.length > 0 ? { overrides } : {})
 				})
@@ -433,6 +605,7 @@ export class FormState {
 				this.spec.fields.some((f) => f.name === field && !f.readonly)
 			) {
 				this.#around = { ...this.#around, [field]: value };
+				this.#draftPrefill = { ...this.#draftPrefill, [field]: value };
 				this.base[field] = value;
 				this.values[field] = value;
 			}
@@ -571,11 +744,7 @@ export class FormState {
 		)
 			return;
 		const changedValue = !equal_json(this.values[name] ?? null, value ?? null);
-		if (
-			changedValue &&
-			this.#derivationEnabled(name) &&
-			!this.#overridden.has(name)
-		) {
+		if (changedValue && this.#derivationEnabled(name) && !this.#overridden.has(name)) {
 			this.#settledDerives.add(name);
 			this.#overridden = new Set([...this.#overridden, name]);
 		}
@@ -839,8 +1008,12 @@ export class FormState {
 		this.errors = settled.errors;
 		this.notice = settled.notice;
 		if (settled.newKey) this.#key = randomId();
-		if (outcome.kind === 'committed' || outcome.kind === 'pending_approval') this.children = {};
-		this.#persist();
+		if (outcome.kind === 'committed' || outcome.kind === 'pending_approval') {
+			this.children = {};
+			this.#clearStorage();
+		} else {
+			this.#persist();
+		}
 		for (const receive of this.#beforeOutcomes) receive(outcome);
 		for (const receive of this.#outcomes) receive(outcome);
 	}
@@ -881,7 +1054,10 @@ export class FormState {
 			this.notice = null;
 			if (!(yield* this.#ready)) return null;
 			if (Object.keys(this.extra_acts).length > 0) {
-				this.notice = { tone: 'danger', text: (this.#text.t ?? default_ui_text)('proposalWritesElsewhere') };
+				this.notice = {
+					tone: 'danger',
+					text: (this.#text.t ?? default_ui_text)('proposalWritesElsewhere')
+				};
 				return null;
 			}
 			return this.proposed_row();
@@ -998,6 +1174,17 @@ export class FormState {
 	}
 
 	#clearStorage(): void {
+		this.#explicitDraft = false;
+		this.#savedAt = null;
+		if (this.#localDraft !== undefined) {
+			deleteLocalDraft(
+				this.#localDraft.actor,
+				this.#localDraft.model,
+				this.#localDraft.kind,
+				this.#localDraft.id
+			);
+			return;
+		}
 		if (this.#storageKey === undefined) return;
 		try {
 			const storage = this.#storage();

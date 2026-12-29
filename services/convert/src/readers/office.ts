@@ -19,7 +19,9 @@ interface Node {
 	readonly data?: string | null | undefined;
 	readonly format?: string | null | undefined;
 	readonly content?: string | readonly Node[] | undefined;
-	readonly rows?: readonly { readonly is_header?: boolean | undefined; readonly cells: readonly Cell[] }[] | undefined;
+	readonly rows?:
+		| readonly { readonly is_header?: boolean | undefined; readonly cells: readonly Cell[] }[]
+		| undefined;
 	readonly items?: readonly Item[] | undefined;
 }
 interface Cell {
@@ -31,7 +33,9 @@ interface Item {
 	readonly content: readonly Node[];
 	readonly nested?: Node | null | undefined;
 }
-const Nodes: Schema.Codec<readonly Node[], unknown> = Schema.Array(Schema.suspend(() => NodeSchema));
+const Nodes: Schema.Codec<readonly Node[], unknown> = Schema.Array(
+	Schema.suspend(() => NodeSchema)
+);
 const CellSchema: Schema.Codec<Cell, unknown> = Schema.Struct({
 	content: Nodes,
 	col_span: Schema.optional(Schema.Number),
@@ -56,7 +60,9 @@ const NodeSchema: Schema.Codec<Node, unknown> = Schema.Struct({
 	format: Schema.optional(Schema.NullOr(Schema.String)),
 	content: Schema.optional(Schema.Union([Schema.String, Nodes])),
 	rows: Schema.optional(
-		Schema.Array(Schema.Struct({ is_header: Schema.optional(Schema.Boolean), cells: Schema.Array(CellSchema) }))
+		Schema.Array(
+			Schema.Struct({ is_header: Schema.optional(Schema.Boolean), cells: Schema.Array(CellSchema) })
+		)
 	),
 	items: Schema.optional(Schema.Array(ItemSchema))
 });
@@ -138,7 +144,13 @@ const blocks = (elements: readonly Node[], images: Images): Block[] =>
 				// emf, wmf, tiff and bmp have no browser pixels
 				return mime === undefined || !n.data
 					? []
-					: [{ t: 'img', src: images.add(Buffer.from(n.data, 'base64'), mime), alt: n.alt_text ?? '' }];
+					: [
+							{
+								t: 'img',
+								src: images.add(Buffer.from(n.data, 'base64'), mime),
+								alt: n.alt_text ?? ''
+							}
+						];
 			}
 			case 'footnote':
 			case 'endnote':
@@ -154,7 +166,9 @@ const failed = (cause: unknown) => (cause instanceof Error ? cause : new Error(S
 /** A document's blocks: slides a section each, the title the model holds apart; a page's header and footer once. */
 export const officeBlocks = (json: string, slides: boolean, images: Images) =>
 	Effect.gen(function* () {
-		const { sections } = yield* Schema.decodeUnknownEffect(Document)(json).pipe(Effect.mapError(failed));
+		const { sections } = yield* Schema.decodeUnknownEffect(Document)(json).pipe(
+			Effect.mapError(failed)
+		);
 		if (slides)
 			return sections.map((s, i): Block => {
 				const body = blocks(s.elements, images),
@@ -173,14 +187,19 @@ export const officeBlocks = (json: string, slides: boolean, images: Images) =>
 			});
 		const seen = new Set<string>();
 		const once = sections.flatMap((s) =>
-			[s.first_page_header, s.header, s.even_page_header, s.first_page_footer, s.footer, s.even_page_footer].flatMap(
-				(part) => {
-					const id = JSON.stringify(part?.content ?? []);
-					if (part === undefined || part === null || seen.has(id)) return [];
-					seen.add(id);
-					return blocks(part.content, images);
-				}
-			)
+			[
+				s.first_page_header,
+				s.header,
+				s.even_page_header,
+				s.first_page_footer,
+				s.footer,
+				s.even_page_footer
+			].flatMap((part) => {
+				const id = JSON.stringify(part?.content ?? []);
+				if (part === undefined || part === null || seen.has(id)) return [];
+				seen.add(id);
+				return blocks(part.content, images);
+			})
 		);
 		return [...sections.flatMap((s) => blocks(s.elements, images)), ...once];
 	});

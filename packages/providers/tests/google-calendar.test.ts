@@ -8,7 +8,17 @@ import { TestClock } from 'effect/testing';
 import type { DriverEvent, DriverOpen, DriverPage } from '@norbital-ai/host-api';
 import type { Json } from 'effect/Schema';
 import { googleCalendar } from '../src/google-calendar/index.ts';
-import { required, fakeFetch, host, json, oauthUrl, until, type Host, type HostOptions, type Route } from './kit.ts';
+import {
+	required,
+	fakeFetch,
+	host,
+	json,
+	oauthUrl,
+	until,
+	type Host,
+	type HostOptions,
+	type Route
+} from './kit.ts';
 
 const NOW = Date.parse('2026-10-12T08:00:00Z');
 const HOOK = 'https://host.example/acme/hooks/integration/desk',
@@ -216,7 +226,9 @@ describe('the Google Calendar link', () => {
 					more: false,
 					snapshot: 'end'
 				});
-				expect(new URL(required(f.fetch.calls[1]).url).searchParams.get('pageToken')).toBe('next-page');
+				expect(new URL(required(f.fetch.calls[1]).url).searchParams.get('pageToken')).toBe(
+					'next-page'
+				);
 				expect(f.h.writes).toEqual([]);
 				yield* f.link.close ?? Effect.void;
 			})
@@ -335,7 +347,9 @@ describe('the Google Calendar link', () => {
 				[{ name: 'calendar_entries.sync.events' }]
 			);
 			yield* read(f, null, '');
-			expect(new URL(required(f.fetch.calls[0]).url).pathname).toBe('/calendar/v3/calendars/primary/events');
+			expect(new URL(required(f.fetch.calls[0]).url).pathname).toBe(
+				'/calendar/v3/calendars/primary/events'
+			);
 			yield* f.link.close ?? Effect.void;
 		})
 	);
@@ -401,7 +415,9 @@ describe('the Google Calendar link', () => {
 				if (call === undefined) throw new Error(`No watch registered for ${calendar}.`);
 				f.h.events.splice(0);
 				expect(
-					yield* required(f.link.webhook)(notification(Schema.decodeUnknownSync(WatchRequest)(call.body)))
+					yield* required(f.link.webhook)(
+						notification(Schema.decodeUnknownSync(WatchRequest)(call.body))
+					)
 				).toMatchObject({ status: 204 });
 				expect(invalidations(f.h)).toEqual([{ kind: 'invalidate', sync, partition }]);
 			}
@@ -533,7 +549,9 @@ describe('the Google Calendar link', () => {
 				],
 				Object.fromEntries(first.h.values)
 			);
-			expect(yield* required(second.link.webhook)(notification(watch, '33', 'exists'))).toMatchObject({
+			expect(
+				yield* required(second.link.webhook)(notification(watch, '33', 'exists'))
+			).toMatchObject({
 				status: 204
 			});
 			yield* required(second.link.unpair)();
@@ -542,7 +560,9 @@ describe('the Google Calendar link', () => {
 				'/revoke'
 			]);
 			expect(second.h.values.get('state')).toEqual({ watches: [] });
-			expect(yield* required(second.link.webhook)(notification(watch, '34', 'exists'))).toMatchObject({
+			expect(
+				yield* required(second.link.webhook)(notification(watch, '34', 'exists'))
+			).toMatchObject({
 				status: 403
 			});
 			yield* second.link.close ?? Effect.void;
@@ -770,7 +790,9 @@ describe('the Google Calendar sign-in', () => {
 					(yield* required(f.link.webhook)(new Request(`${REDIRECT}?state=forged&code=c1`))).status
 				).toBe(400);
 				expect(exchanged).toBeNull();
-				const res = yield* required(f.link.webhook)(new Request(`${REDIRECT}?state=${state}&code=c1`));
+				const res = yield* required(f.link.webhook)(
+					new Request(`${REDIRECT}?state=${state}&code=c1`)
+				);
 				expect(res.status).toBe(200);
 				expect(Object.fromEntries(required<URLSearchParams>(exchanged))).toMatchObject({
 					grant_type: 'authorization_code',
@@ -792,7 +814,8 @@ describe('the Google Calendar sign-in', () => {
 				]);
 				// A consumed callback still reports its completion without exchanging its code again.
 				expect(
-					(yield* required(f.link.webhook)(new Request(`${REDIRECT}?state=${state}&code=c1`))).status
+					(yield* required(f.link.webhook)(new Request(`${REDIRECT}?state=${state}&code=c1`)))
+						.status
 				).toBe(200);
 				expect(f.fetch.calls.filter((call) => call.url.endsWith('/token'))).toHaveLength(1);
 				yield* f.link.close ?? Effect.void;
@@ -895,7 +918,8 @@ describe('the Google Calendar sign-in', () => {
 				);
 				yield* required(f.link.pair)({});
 				const state = required(authorize(f.h).searchParams.get('state'));
-				const callback = () => required(f.link.webhook)(new Request(`${REDIRECT}?state=${state}&code=c1`));
+				const callback = () =>
+					required(f.link.webhook)(new Request(`${REDIRECT}?state=${state}&code=c1`));
 				const signingIn = yield* Effect.forkChild(Effect.exit(callback()));
 				yield* Effect.promise(() => entered.promise);
 				const disconnecting = yield* Effect.forkChild(required(f.link.unpair)());
@@ -903,7 +927,9 @@ describe('the Google Calendar sign-in', () => {
 				expect(Exit.isFailure(yield* Fiber.join(signingIn))).toBe(true);
 				expect(f.h.values.has('token')).toBe(false);
 				expect((yield* callback()).status).toBe(400);
-				expect(yield* Effect.flip(required(f.link.discover)())).toMatchObject({ _tag: 'OAuthRefused' });
+				expect(yield* Effect.flip(required(f.link.discover)())).toMatchObject({
+					_tag: 'OAuthRefused'
+				});
 				allow.resolve();
 				yield* Effect.promise(() => answered.promise);
 				expect(f.h.values.has('token')).toBe(false);
@@ -930,7 +956,8 @@ describe('the Google Calendar sign-in', () => {
 				);
 				yield* required(f.link.pair)({});
 				const state = required(authorize(f.h).searchParams.get('state'));
-				const callback = () => required(f.link.webhook)(new Request(`${REDIRECT}?state=${state}&code=c1`));
+				const callback = () =>
+					required(f.link.webhook)(new Request(`${REDIRECT}?state=${state}&code=c1`));
 				const signingIn = yield* Effect.forkChild(callback());
 				yield* Effect.promise(() => entered.promise);
 				let disconnected = false;
@@ -961,7 +988,9 @@ describe('the Google Calendar sign-in', () => {
 				expect((yield* callback()).status).toBe(400);
 				expect(f.h.statuses).toHaveLength(statuses);
 				expect(f.h.events).toHaveLength(events);
-				expect(yield* Effect.flip(required(f.link.discover)())).toMatchObject({ _tag: 'OAuthRefused' });
+				expect(yield* Effect.flip(required(f.link.discover)())).toMatchObject({
+					_tag: 'OAuthRefused'
+				});
 				yield* f.link.close ?? Effect.void;
 			})
 	);
@@ -983,10 +1012,14 @@ describe('the Google Calendar sign-in', () => {
 				);
 				yield* required(f.link.pair)({ returnTo });
 				const state = required(authorize(f.h).searchParams.get('state'));
-				const response = yield* required(f.link.webhook)(new Request(`${REDIRECT}?state=${state}&code=c1`));
+				const response = yield* required(f.link.webhook)(
+					new Request(`${REDIRECT}?state=${state}&code=c1`)
+				);
 				expect(response.status).toBe(status);
 				expect(response.headers.get('location')).toBe(location);
-				const again = yield* required(f.link.webhook)(new Request(`${REDIRECT}?state=${state}&code=c1`));
+				const again = yield* required(f.link.webhook)(
+					new Request(`${REDIRECT}?state=${state}&code=c1`)
+				);
 				expect(again.status).toBe(status);
 				expect(again.headers.get('location')).toBe(location);
 				expect(f.h.status?.state).toBe('connected');
@@ -1080,7 +1113,9 @@ describe('the Google Calendar call', () => {
 					body: { id: 'hq1', summary: 'Kick-off' }
 				});
 				expect(insert).toMatchObject({ status: 200, body: { id: 'hq1', etag: '"v1"' } });
-				expect(new URL(required(f.fetch.calls[0]).url).searchParams.get('sendUpdates')).toBe('none');
+				expect(new URL(required(f.fetch.calls[0]).url).searchParams.get('sendUpdates')).toBe(
+					'none'
+				);
 				expect(
 					yield* required(f.link.request)({
 						method: 'POST',

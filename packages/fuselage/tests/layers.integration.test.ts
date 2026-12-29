@@ -199,7 +199,11 @@ const CreditParty = Schema.StructWithRest(
 );
 const OrdersWithParty = orders_page(
 	Schema.StructWithRest(
-		Schema.Struct({ ...NativeReadRow.schema.fields, number: Schema.String, party: Schema.NullOr(Party) }),
+		Schema.Struct({
+			...NativeReadRow.schema.fields,
+			number: Schema.String,
+			party: Schema.NullOr(Party)
+		}),
 		NativeReadRow.records
 	)
 );
@@ -243,10 +247,14 @@ layer(workspace)('query layers: one access point, the root policy alone', (it) =
 			Effect.gen(function* () {
 				const { rep } = yield* setup;
 				const all = { orders: { order_by: 'number' } };
-				const allPage = yield* rep.wire_query(all).pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrderIds)));
+				const allPage = yield* rep
+					.wire_query(all)
+					.pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrderIds)));
 				expect(ids(allPage.orders.rows)).toEqual([N1, N2]);
 				const south = { orders: { where: { region: { eq: 'south' } } } };
-				const southPage = yield* rep.wire_query(south).pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrderIds)));
+				const southPage = yield* rep
+					.wire_query(south)
+					.pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrderIds)));
 				expect(southPage.orders.rows).toEqual([]);
 				const either = {
 					orders: {
@@ -254,7 +262,9 @@ layer(workspace)('query layers: one access point, the root policy alone', (it) =
 						order_by: 'number'
 					}
 				};
-				const eitherPage = yield* rep.wire_query(either).pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrderIds)));
+				const eitherPage = yield* rep
+					.wire_query(either)
+					.pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrderIds)));
 				expect(ids(eitherPage.orders.rows)).toEqual([N1, N2]);
 			})
 		)
@@ -267,10 +277,14 @@ layer(workspace)('query layers: one access point, the root policy alone', (it) =
 				Effect.gen(function* () {
 					const { rep } = yield* setup;
 					const tree = { orders: { where: { number: { eq: 'N1' } }, lines: {} } };
-					const treePage = yield* rep.wire_query(tree).pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrdersWithLines)));
+					const treePage = yield* rep
+						.wire_query(tree)
+						.pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrdersWithLines)));
 					const [order] = treePage.orders.rows;
 					expect(order).toMatchObject({ id: N1, lines: [{ id: L5, product: 'paid' }] });
-					expect(yield* Effect.flip(rep.query.order_lines({ name: 'default' }))).toMatchObject({ code: 'forbidden' });
+					expect(yield* Effect.flip(rep.query.order_lines({ name: 'default' }))).toMatchObject({
+						code: 'forbidden'
+					});
 				})
 			)
 	);
@@ -279,8 +293,12 @@ layer(workspace)('query layers: one access point, the root policy alone', (it) =
 		run(
 			Effect.gen(function* () {
 				const { rep } = yield* setup;
-				const layer = { orders: { where: { number: { eq: 'N1' } }, fields: ['number', 'party'], party: {} } };
-				const layerPage = yield* rep.wire_query(layer).pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrdersWithParty)));
+				const layer = {
+					orders: { where: { number: { eq: 'N1' } }, fields: ['number', 'party'], party: {} }
+				};
+				const layerPage = yield* rep
+					.wire_query(layer)
+					.pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrdersWithParty)));
 				expect(layerPage.orders.rows).toMatchObject([
 					{ id: N1, number: 'N1', party: { id: ACME, name: 'Acme', code: 'AC' } }
 				]);
@@ -299,20 +317,34 @@ layer(workspace)('query layers: one access point, the root policy alone', (it) =
 					const { rep } = yield* setup;
 					// the policy's `orders.lines` where (cost > 0) drops free lines, never the order that holds them
 					const lines = { orders: { order_by: 'number', lines: {} } };
-					const linesPage = yield* rep.wire_query(lines).pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrdersWithLines)));
+					const linesPage = yield* rep
+						.wire_query(lines)
+						.pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrdersWithLines)));
 					expect(linesPage.orders.rows.map((o) => [o.id, ids(o.lines)])).toEqual([
 						[N1, [L5]],
 						[N2, []]
 					]);
 					// a user layer where narrows the policy's further, still per layer
-					const narrower = { orders: { order_by: 'number', lines: { where: { quantity: { gt: 2 } } } } };
-					const narrowerPage = yield* rep.wire_query(narrower).pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrdersWithLines)));
+					const narrower = {
+						orders: { order_by: 'number', lines: { where: { quantity: { gt: 2 } } } }
+					};
+					const narrowerPage = yield* rep
+						.wire_query(narrower)
+						.pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrdersWithLines)));
 					expect(narrowerPage.orders.rows.map((o) => [o.id, ids(o.lines)])).toEqual([
 						[N1, []],
 						[N2, []]
 					]);
-					const ref = { orders: { order_by: 'number', fields: ['number', 'party'], party: { where: { code: { eq: 'ZZ' } } } } };
-					const refPage = yield* rep.wire_query(ref).pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrdersWithParty)));
+					const ref = {
+						orders: {
+							order_by: 'number',
+							fields: ['number', 'party'],
+							party: { where: { code: { eq: 'ZZ' } } }
+						}
+					};
+					const refPage = yield* rep
+						.wire_query(ref)
+						.pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrdersWithParty)));
 					expect(refPage.orders.rows).toMatchObject([
 						{ id: N1, party: null },
 						{ id: N2, party: null }
@@ -328,12 +360,27 @@ layer(workspace)('query layers: one access point, the root policy alone', (it) =
 				Effect.gen(function* () {
 					const { t } = yield* setup;
 					const partner = yield* t.as(t.member(['partner']));
-					const brief = { orders: { query: 'brief', where: { number: { eq: 'N1' } }, fields: ['party'], party: {} } };
-					const briefPage = yield* partner.wire_query(brief).pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrdersWithBriefParty)));
+					const brief = {
+						orders: {
+							query: 'brief',
+							where: { number: { eq: 'N1' } },
+							fields: ['party'],
+							party: {}
+						}
+					};
+					const briefPage = yield* partner
+						.wire_query(brief)
+						.pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrdersWithBriefParty)));
 					const [row] = briefPage.orders.rows;
 					expect(row?.party).toEqual(expect.objectContaining({ name: 'Acme', code: 'AC' }));
 					expect(row?.party).not.toHaveProperty('credit_limit');
-					const named = { orders: { query: 'brief', fields: ['party'], party: { fields: ['name', 'credit_limit'] } } };
+					const named = {
+						orders: {
+							query: 'brief',
+							fields: ['party'],
+							party: { fields: ['name', 'credit_limit'] }
+						}
+					};
 					expect(yield* Effect.flip(partner.wire_query(named))).toMatchObject({ code: 'invalid' });
 					// the partner holds no `default` grant: reading it is forbidden
 					expect(yield* Effect.flip(partner.query.orders({ name: 'default' }))).toMatchObject({
@@ -341,12 +388,20 @@ layer(workspace)('query layers: one access point, the root policy alone', (it) =
 					});
 					// the brief rows are the partner's grant's: the northern orders only
 					const all = { orders: { query: 'brief', order_by: 'number' } };
-					const allPage = yield* partner.wire_query(all).pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrderIds)));
+					const allPage = yield* partner
+						.wire_query(all)
+						.pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrderIds)));
 					expect(ids(allPage.orders.rows)).toEqual([N1, N2]);
 					// a caller reading `default` reads the credit limit
-					const creditPage = yield* (yield* t.as(t.member(['reviewer']))).wire_query(
-							{ orders: { where: { number: { eq: 'N1' } }, fields: ['party'], party: { fields: ['name', 'credit_limit'] } } }
-						).pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrdersWithCreditParty)));
+					const creditPage = yield* (yield* t.as(t.member(['reviewer'])))
+						.wire_query({
+							orders: {
+								where: { number: { eq: 'N1' } },
+								fields: ['party'],
+								party: { fields: ['name', 'credit_limit'] }
+							}
+						})
+						.pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrdersWithCreditParty)));
 					expect(creditPage.orders.rows[0]?.party).toHaveProperty('credit_limit');
 				})
 			)
@@ -377,8 +432,10 @@ layer(workspace)('query layers: one access point, the root policy alone', (it) =
 				const { t } = yield* setup;
 				// order_lines declares no `order` layer: an unscoped read may not hop it either
 				const where = { order: { is: { region: { eq: 'north' } } } } as const;
-				// @ts-expect-error the hop is no relation its query joins
-				expect(yield* Effect.flip(t.stored_query.order_lines({ name: 'default', where }))).toMatchObject({
+				expect(
+					// @ts-expect-error the hop is no relation its query joins
+					yield* Effect.flip(t.stored_query.order_lines({ name: 'default', where }))
+				).toMatchObject({
 					message: expect.stringContaining("joins no 'order'")
 				});
 			})
@@ -417,10 +474,15 @@ layer(workspace)('write layers: columns first, then one check over the batch', (
 					row: 1,
 					field: 'region'
 				});
-				const written = yield* t.stored_query.orders({ name: 'default', where: { number: { in: ['OK', 'BAD'] } } });
+				const written = yield* t.stored_query.orders({
+					name: 'default',
+					where: { number: { in: ['OK', 'BAD'] } }
+				});
 				expect(written.rows).toEqual([]);
 				expect(
-					yield* act(route, t, rep.authority, 'orders.delete', [{ target: { id: N1, revision: 1 } }])
+					yield* act(route, t, rep.authority, 'orders.delete', [
+						{ target: { id: N1, revision: 1 } }
+					])
 				).toMatchObject({ kind: 'refused', code: 'refused', rule: 'rep.orders.delete' });
 			})
 		)
@@ -443,4 +505,3 @@ layer(workspace)('write layers: columns first, then one check over the batch', (
 		)
 	);
 });
-

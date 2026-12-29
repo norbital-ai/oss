@@ -6,7 +6,7 @@
 // host would refuse mid-restore fails before anything is sent, so the environment stays as it was.
 import { createHash } from 'node:crypto';
 import { Clock, Effect, FileSystem, Schedule, Schema } from 'effect';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { sign_op } from '@norbital-ai/host-api/node';
 import { Files, TenantDb, type EngineManifest } from '@norbital-ai/fuselage/engine';
 import { drain, memory_source, pack_asset_loader } from '@norbital-ai/fuselage/tooling';
@@ -40,7 +40,8 @@ export const operationsEndpoint = (target: string, path?: string) =>
 			if (url.pathname === '/') throw new Error('Supply the complete host operations URL.');
 			return url.href;
 		},
-		catch: (cause) => new ToolFailure({ message: `fuselage seed: invalid --target. ${String(cause)}` })
+		catch: (cause) =>
+			new ToolFailure({ message: `fuselage seed: invalid --target. ${String(cause)}` })
 	});
 
 const Answer = Schema.Union([
@@ -110,7 +111,7 @@ const rehearse = (manifest: EngineManifest, seeding: Seeding) =>
 	}).pipe(
 		Effect.provide(TestDb.layer(manifest)),
 		Effect.ensuring(TestDb.close_idle),
-		Effect.provide(NodeServices.layer),
+		Effect.provide(BunServices.layer),
 		Effect.mapError(
 			(cause) => new ToolFailure({ message: `the seed does not restore: ${cause.message}`, cause })
 		)
@@ -123,9 +124,10 @@ const rehearse = (manifest: EngineManifest, seeding: Seeding) =>
 export const pushSeed = Effect.fn('fuselage.pushSeed')(function* (
 	manifest: EngineManifest,
 	seeding: Seeding,
-	target: SeedTarget
+	target: SeedTarget,
+	options: { readonly rehearse?: boolean } = {}
 ) {
-	yield* rehearse(manifest, seeding);
+	if (options.rehearse !== false) yield* rehearse(manifest, seeding);
 	const packs = seedPacks(seeding.rows);
 	yield* Effect.forEach(
 		[
@@ -158,7 +160,8 @@ export const seedWorkspace = Effect.fn('fuselage.seedWorkspace')(function* (
 	bank: string,
 	target: SeedTarget | undefined,
 	log: Log,
-	tree?: string
+	tree?: string,
+	options: { readonly rehearse?: boolean } = {}
 ) {
 	const fs = yield* FileSystem.FileSystem;
 	const root = yield* fs.realPath(dir);
@@ -182,8 +185,10 @@ export const seedWorkspace = Effect.fn('fuselage.seedWorkspace')(function* (
 	const summary = `${counted} rows of ${Object.keys(seeding.rows).length} models and ${seeding.assets.length} assets from '${seeding.tree}'`;
 	if (target === undefined)
 		return yield* rehearse(compiled.manifest, seeding).pipe(
-			Effect.andThen(Effect.sync(() => log(`${summary}: decoded and restored into a scratch database`)))
+			Effect.andThen(
+				Effect.sync(() => log(`${summary}: decoded and restored into a scratch database`))
+			)
 		);
-	yield* pushSeed(compiled.manifest, seeding, target);
+	yield* pushSeed(compiled.manifest, seeding, target, options);
 	log(`${summary}: loaded into ${target.tenant}`);
 });

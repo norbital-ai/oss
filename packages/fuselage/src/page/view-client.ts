@@ -13,7 +13,12 @@ import type {
 } from '@norbital-ai/ui';
 import { unref } from '@norbital-ai/ui/read';
 import { ReadFailed } from '../decl/errors.ts';
-import { read_answer, aggregate_answer, query_levels, type ReadCatalog } from '../protocol/read-answer.ts';
+import {
+	read_answer,
+	aggregate_answer,
+	query_levels,
+	type ReadCatalog
+} from '../protocol/read-answer.ts';
 import { kind_value } from '../protocol/output-contract.ts';
 import { HistoryRevisionSchema, HistorySnapshotSchema } from '../protocol/record-contracts.ts';
 import { acts_of } from '../decl/runtime/writer.ts';
@@ -38,7 +43,15 @@ type SourcePages<S> = Readonly<
 >;
 type Host = Omit<
 	ViewFuselage,
-	'query' | 'model_query' | 'source_query' | 'project_record' | 'aggregate' | 'history' | 'act' | 'acts_of' | 'runs'
+	| 'query'
+	| 'model_query'
+	| 'source_query'
+	| 'project_record'
+	| 'aggregate'
+	| 'history'
+	| 'act'
+	| 'acts_of'
+	| 'runs'
 > &
 	Pick<Fuselage, 'native_query' | 'native_act'> &
 	// (a member's client in a browser; a visitor's and a server's have neither)
@@ -75,9 +88,7 @@ export function view_client(
 	const model_wire = (model: ModelKey, mode: 'list' | 'record', name = 'default') => {
 		const level = query_levels(read_catalog, model, name)?.[model];
 		if (level === undefined)
-			return refused(
-				`The query '${name}' of '${model}' is not granted for this model view.`
-			);
+			return refused(`The query '${name}' of '${model}' is not granted for this model view.`);
 		const required = mode === 'record' ? Object.keys(level.fields) : level.list_fields;
 		const fields = Object.fromEntries(
 			required.map((field) => {
@@ -153,9 +164,7 @@ export function view_client(
 					};
 		const schema = Schema.suspend(() => {
 			if (defaults === undefined || required === undefined)
-				return refused(
-					`The query '${view}' of '${model}' is not granted for this model view.`
-				);
+				return refused(`The query '${view}' of '${model}' is not granted for this model view.`);
 			if (Object.keys(prepared).length !== 1 || !isObject(original))
 				return refused('A model view must read exactly its own model root.');
 			const name = original['query'] ?? view;
@@ -303,10 +312,7 @@ export function view_client(
 		});
 		return options.view === true
 			? native({ m: 'history', a: [model, id, options] }, projected)
-			: native(
-					{ m: 'history', a: [model, id, options] },
-					Schema.Array(HistoryRevisionSchema)
-				);
+			: native({ m: 'history', a: [model, id, options] }, Schema.Array(HistoryRevisionSchema));
 	}
 	return {
 		refresh: client.refresh,

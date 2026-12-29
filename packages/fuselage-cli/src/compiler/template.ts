@@ -42,7 +42,9 @@ export const templateMetadata = Effect.fn('fuselage.templateMetadata')(function*
 		path = yield* Path.Path;
 	const file = path.join(root, 'norbital.template.json');
 	if (!(yield* fs.exists(file))) return { handle: path.basename(root), name: path.basename(root) };
-	const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)));
+	const decode = Schema.decodeUnknownEffect(
+		Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))
+	);
 	const text = yield* fs.readFileString(file),
 		source = yield* decode(text);
 	const metadata = yield* Schema.decodeUnknownEffect(TemplateSource)(source);
@@ -57,7 +59,8 @@ export const templateMetadata = Effect.fn('fuselage.templateMetadata')(function*
 		const whole = JSON.stringify({ ...source, counts }, null, '\t'),
 			edited = text.replace(/"counts"\s*:\s*\{[^{}]*\}/, (held) =>
 				Object.entries(counts).reduce(
-					(out, [name, count]) => out.replace(new RegExp(`(?<="${name}"\\s*:\\s*)\\d+`), String(count)),
+					(out, [name, count]) =>
+						out.replace(new RegExp(`(?<="${name}"\\s*:\\s*)\\d+`), String(count)),
 					held
 				)
 			);

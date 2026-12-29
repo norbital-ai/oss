@@ -76,7 +76,7 @@ const manifest: EngineManifest = {
 				order_lines: { queries: { default: {} }, create: {}, update: {}, delete: {} }
 			}
 		}
-	},
+	}
 };
 
 const untyped = (acts: { readonly [callable: string]: Json }) => acts;
@@ -122,7 +122,14 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 								}
 							],
 							sys_integration: [
-								{ id: 'erp', integration: 'erp', name: 'ERP', owner: null, active: false, configuration: {} }
+								{
+									id: 'erp',
+									integration: 'erp',
+									name: 'ERP',
+									owner: null,
+									active: false,
+									configuration: {}
+								}
 							],
 							orders: [{ id: orderId, code: 'SO-1', total: '125.50', line_count: 1 }],
 							order_lines: [{ id: lineId, order: orderId, amount: '125.50' }],
@@ -164,7 +171,10 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 					expect(loaded).toBe(true);
 
 					const [ord] = yield* db.read([
-						{ text: 'SELECT revision, total, line_count FROM orders WHERE id = $1', params: [orderId] }
+						{
+							text: 'SELECT revision, total, line_count FROM orders WHERE id = $1',
+							params: [orderId]
+						}
 					]);
 					const [sr] = yield* db.read([
 						{ text: 'SELECT acked_revision FROM sys_sync_row WHERE id = $1', params: [syncRowId] }
@@ -197,39 +207,83 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 				})
 			)
 	);
-	it.live('unbound initialization skips mapped snapshots, seeds missing rows and still delivers later edits', () =>
-		Effect.scoped(
-			Effect.gen(function* () {
-				const orders = manifest.exposures['orders'];
-				if (!orders) throw new Error('Missing orders');
-				const context = yield* Layer.build(TestWorkspace.layer({
-					manifest: { ...manifest, exposures: { ...manifest.exposures, orders: { ...orders,
-						syncs: { erp: { with: 'erp', policies: ['erp_sync'], read: true, write: true, initialize: 'unbound' } }
-					} } },
-					guest: yield* program(guestSource),
-					seed: { sys_integration: [{ id: 'erp', integration: 'erp', name: 'ERP', active: true }] }
-				}));
-				const t = Context.get(context, TestWorkspace);
-				const admin = yield* t.as(t.admin);
-				const mapped = new_id('orders'), missing = new_id('orders');
-				yield* admin.wire_act(untyped({ 'orders.create': [{ id: mapped, code: 'SO-1' }, { id: missing, code: 'SO-2' }] }));
-				yield* t.db.write({ text: 'DELETE FROM sys_outbox', params: [] });
-				yield* t.db.write({ text: `INSERT INTO sys_sync_row (id, sync, instance, partition, remote_id, record, cycle, acked_revision)
-						SELECT uuidv7(), 'orders.sync.erp', 'erp', '', code, id::text, 1, revision FROM orders WHERE code='SO-1'`,params: [] });
-				yield* t.db.write({ text: "UPDATE orders SET code='UPGRADED' WHERE code='SO-1'", params: [] });
-				yield* Context.get(context, Runs).boot();
-				const [run] = yield* t.db.rows(Schema.Struct({ id: Schema.String, input: Schema.Json }), {
-					text: "SELECT id, input FROM sys_run WHERE automation = 'sync.backfill'", params: []
-				});
-				const handler = yield* Context.get(context, RunHandlers).handler('sync.backfill');
-				if (Option.isNone(handler) || !run) throw new Error('No backfill to run');
-				yield* handler.value(run.input, { id: run.id, starter: null });
-				const queued = () => t.db.rows(Schema.Struct({ record: Schema.String }), { text: 'SELECT record FROM sys_outbox ORDER BY seq', params: [] });
-				expect(yield* queued()).toEqual([{record:missing}]);
-				yield* admin.wire_act(untyped({ 'orders.update': [{ target: { id: mapped, revision: 2 }, set: { code: 'EDITED' } }] }));
-				expect(yield* queued()).toEqual([{record:missing},{record:mapped}]);
-			})
-		)
+	it.live(
+		'unbound initialization skips mapped snapshots, seeds missing rows and still delivers later edits',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const orders = manifest.exposures['orders'];
+					if (!orders) throw new Error('Missing orders');
+					const context = yield* Layer.build(
+						TestWorkspace.layer({
+							manifest: {
+								...manifest,
+								exposures: {
+									...manifest.exposures,
+									orders: {
+										...orders,
+										syncs: {
+											erp: {
+												with: 'erp',
+												policies: ['erp_sync'],
+												read: true,
+												write: true,
+												initialize: 'unbound'
+											}
+										}
+									}
+								}
+							},
+							guest: yield* program(guestSource),
+							seed: {
+								sys_integration: [{ id: 'erp', integration: 'erp', name: 'ERP', active: true }]
+							}
+						})
+					);
+					const t = Context.get(context, TestWorkspace);
+					const admin = yield* t.as(t.admin);
+					const mapped = new_id('orders'),
+						missing = new_id('orders');
+					yield* admin.wire_act(
+						untyped({
+							'orders.create': [
+								{ id: mapped, code: 'SO-1' },
+								{ id: missing, code: 'SO-2' }
+							]
+						})
+					);
+					yield* t.db.write({ text: 'DELETE FROM sys_outbox', params: [] });
+					yield* t.db.write({
+						text: `INSERT INTO sys_sync_row (id, sync, instance, partition, remote_id, record, cycle, acked_revision)
+						SELECT uuidv7(), 'orders.sync.erp', 'erp', '', code, id::text, 1, revision FROM orders WHERE code='SO-1'`,
+						params: []
+					});
+					yield* t.db.write({
+						text: "UPDATE orders SET code='UPGRADED' WHERE code='SO-1'",
+						params: []
+					});
+					yield* Context.get(context, Runs).boot();
+					const [run] = yield* t.db.rows(Schema.Struct({ id: Schema.String, input: Schema.Json }), {
+						text: "SELECT id, input FROM sys_run WHERE automation = 'sync.backfill'",
+						params: []
+					});
+					const handler = yield* Context.get(context, RunHandlers).handler('sync.backfill');
+					if (Option.isNone(handler) || !run) throw new Error('No backfill to run');
+					yield* handler.value(run.input, { id: run.id, starter: null });
+					const queued = () =>
+						t.db.rows(Schema.Struct({ record: Schema.String }), {
+							text: 'SELECT record FROM sys_outbox ORDER BY seq',
+							params: []
+						});
+					expect(yield* queued()).toEqual([{ record: missing }]);
+					yield* admin.wire_act(
+						untyped({
+							'orders.update': [{ target: { id: mapped, revision: 2 }, set: { code: 'EDITED' } }]
+						})
+					);
+					expect(yield* queued()).toEqual([{ record: missing }, { record: mapped }]);
+				})
+			)
 	);
 	it.live('a connection initializing sends an edit it never sent, and no rollup', () =>
 		Effect.scoped(
@@ -238,14 +292,21 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 					TestWorkspace.layer({
 						manifest,
 						guest: yield* program(guestSource),
-						seed: { sys_integration: [{ id: 'erp', integration: 'erp', name: 'ERP', active: true }] }
+						seed: {
+							sys_integration: [{ id: 'erp', integration: 'erp', name: 'ERP', active: true }]
+						}
 					})
 				);
 				const t = Context.get(context, TestWorkspace);
 				const admin = yield* t.as(t.admin);
 				const [summed, edited] = [new_id('orders'), new_id('orders')];
 				yield* admin.wire_act(
-					untyped({ 'orders.create': [{ id: summed, code: 'SO-1' }, { id: edited, code: 'SO-2' }] })
+					untyped({
+						'orders.create': [
+							{ id: summed, code: 'SO-1' },
+							{ id: edited, code: 'SO-2' }
+						]
+					})
 				);
 				// both sent as created; a line then moves one's total and someone renames the other, neither sent
 				yield* t.db.write({
@@ -253,9 +314,13 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 						SELECT uuidv7(), 'orders.sync.erp', 'erp', '', code, id::text, 1, revision FROM orders`,
 					params: []
 				});
-				yield* admin.wire_act(untyped({ 'order_lines.create': [{ order: summed, amount: '5.00' }] }));
 				yield* admin.wire_act(
-					untyped({ 'orders.update': [{ target: { id: edited, revision: 1 }, set: { code: 'SO-3' } }] })
+					untyped({ 'order_lines.create': [{ order: summed, amount: '5.00' }] })
+				);
+				yield* admin.wire_act(
+					untyped({
+						'orders.update': [{ target: { id: edited, revision: 1 }, set: { code: 'SO-3' } }]
+					})
 				);
 				yield* t.db.write({ text: 'DELETE FROM sys_outbox', params: [] });
 				yield* Context.get(context, Runs).boot();
@@ -299,7 +364,9 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 						} } } }, order_lines: { bodies: { syncs: { erp: {
 							read: function* () { return { rows: [], cursor: 1, more: false }; }
 						} } } } } };`),
-						seed: { sys_integration: [{ id: 'erp', integration: 'erp', name: 'ERP', active: true }] }
+						seed: {
+							sys_integration: [{ id: 'erp', integration: 'erp', name: 'ERP', active: true }]
+						}
 					})
 				);
 				const t = Context.get(context, TestWorkspace);
@@ -336,7 +403,8 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 								orders: { ...saved, create: { columns: { orders: ['code'] }, transform: true } }
 							}
 						},
-						guest: yield* program(`export default { model: { orders: { bodies: { create: function* (rows) {
+						guest:
+							yield* program(`export default { model: { orders: { bodies: { create: function* (rows) {
 							while (rows.some(({ set }) => set.code === 'create'));
 							return rows.map(({ set }) => set);
 						}, syncs: { erp: {
@@ -349,13 +417,16 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 							write: function* () { return []; }
 						} } } } } };`),
 						guest_cpu_ms: 300,
-						seed: { sys_integration: [{ id: 'erp', integration: 'erp', name: 'ERP', active: true }] }
+						seed: {
+							sys_integration: [{ id: 'erp', integration: 'erp', name: 'ERP', active: true }]
+						}
 					})
 				);
 				const t = Context.get(context, TestWorkspace);
 				// the second page of the first run spends what CPU the run has left
 				let asked = 0;
-				t.fakes.links.answer = () => Effect.sync(() => ({ status: 200, body: { spin: ++asked === 2 ? spins : null } }));
+				t.fakes.links.answer = () =>
+					Effect.sync(() => ({ status: 200, body: { spin: ++asked === 2 ? spins : null } }));
 				const read = yield* Context.get(context, RunHandlers).handler('orders.sync.erp');
 				if (Option.isNone(read)) throw new Error('No orders read');
 				const input = { instance: 'erp', partition: '' };

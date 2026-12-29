@@ -105,7 +105,14 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 
 	const administers = a.admin && e.identity !== undefined ? 'workspace' : 'own',
 		// (a plan changes nothing: its scripts have the client's reads alone)
-		scope = workspaceScope(e.manifest, a, agent ? acts : new Map(), agent ? automations : [], agent ? syncs : [], table.get('settings') === undefined ? 'none' : administers);
+		scope = workspaceScope(
+			e.manifest,
+			a,
+			agent ? acts : new Map(),
+			agent ? automations : [],
+			agent ? syncs : [],
+			table.get('settings') === undefined ? 'none' : administers
+		);
 	declared = {
 		signatures: automationSignatures(e.manifest, scope),
 		scopeDts: buildCodeModeScopeDts({ manifest: e.manifest, authority: a, scope }, { files: true }),

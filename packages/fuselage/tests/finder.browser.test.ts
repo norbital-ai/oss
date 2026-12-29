@@ -206,7 +206,9 @@ it('Norbius slash and @ share scopes, skip unavailable models and insert scoped 
 		await input.fill('@cust');
 		await userEvent.keyboard('{Enter}');
 		await expect.element(input).toHaveAttribute('data-value', '[@customers](/?find=customers) ');
-		expect(target.querySelector('[data-composer-chip="ref"][data-chip-label="@customers"]')).not.toBeNull();
+		expect(
+			target.querySelector('[data-composer-chip="ref"][data-chip-label="@customers"]')
+		).not.toBeNull();
 		expect(requests).toEqual([]);
 		await input.fill('@notes');
 		await userEvent.keyboard('{Enter}');
@@ -220,7 +222,9 @@ it('Norbius slash and @ share scopes, skip unavailable models and insert scoped 
 		await expect.poll(() => selected()?.textContent?.trim()).toBe('Acme');
 		await userEvent.keyboard('{Enter}');
 		await expect.element(input).toHaveAttribute('data-value', '[@Acme](customers/c1) ');
-		expect(target.querySelector('[data-composer-chip="ref"][data-chip-label="@Acme"]')).not.toBeNull();
+		expect(
+			target.querySelector('[data-composer-chip="ref"][data-chip-label="@Acme"]')
+		).not.toBeNull();
 		expect(requests).toEqual([
 			{ customers: { search: 'Acme', limit: 8, query: 'directory', fields: ['name'] } }
 		]);
@@ -364,7 +368,9 @@ it('Norbius keeps multiword name lookup global and consumes Enter while scoped r
 		await expect.element(page.getByRole('button', { name: 'Acme', exact: true })).toBeVisible();
 		await userEvent.keyboard('{Enter}');
 		await expect.element(input).toHaveAttribute('data-value', 'Discuss [@Acme](customers/c1) ');
-		expect(target.querySelector('[data-composer-chip="ref"][data-chip-label="@Acme"]')).not.toBeNull();
+		expect(
+			target.querySelector('[data-composer-chip="ref"][data-chip-label="@Acme"]')
+		).not.toBeNull();
 		expect(sends).toBe(0);
 	} finally {
 		await unmount(view);

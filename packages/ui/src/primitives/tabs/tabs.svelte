@@ -64,11 +64,7 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 	import { cn, ui_text } from '../utils.js';
 	import { inset_reader } from '../../layout/inset.svelte.js';
 	import { INSET_X_CLASS } from '../../layout/layout.shared.js';
-	import {
-		create_overflow,
-		create_roving_focus,
-		watch
-	} from '../../behaviors/index.js';
+	import { create_overflow, create_roving_focus, watch } from '../../behaviors/index.js';
 	import OverflowTrigger from './overflow-trigger.svelte';
 	import TabPanel from './tab-panel.svelte';
 
@@ -222,7 +218,11 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 				{/each}
 				{#if strip.has_overflow}
 					<Popover.Root bind:open={strip.more_open}>
-						<OverflowTrigger active={strip.active_in_hidden} label={overflowLabel} class={triggerClass} />
+						<OverflowTrigger
+							active={strip.active_in_hidden}
+							label={overflowLabel}
+							class={triggerClass}
+						/>
 						<Popover.Content align="end" class="flex w-56 flex-col gap-0.5 p-1">
 							{#each strip.hidden as tab (tab.name)}
 								<button

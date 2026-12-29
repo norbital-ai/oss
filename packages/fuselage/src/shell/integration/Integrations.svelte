@@ -42,12 +42,7 @@
 		type IntegrationUi
 	} from './setup.ts';
 	import type { Json } from '../../decl/values.ts';
-	import type {
-		ChannelPanel,
-		EnvoyPanel,
-		IntegrationPanel,
-		McpPanel
-	} from '../nav.ts';
+	import type { ChannelPanel, EnvoyPanel, IntegrationPanel, McpPanel } from '../nav.ts';
 	import type { Settings } from '../settings/data.ts';
 	import { page_context, type ShellFuselage } from '../runtime.ts';
 	import type { ShellApi } from '../api-types.ts';
@@ -84,7 +79,10 @@
 		show: ConnectionKind | 'envoys';
 		/** Deep-linked item & panel from the canonical URL. */
 		item?:
-			| { readonly id: string; readonly panel?: IntegrationPanel | ChannelPanel | McpPanel | EnvoyPanel }
+			| {
+					readonly id: string;
+					readonly panel?: IntegrationPanel | ChannelPanel | McpPanel | EnvoyPanel;
+			  }
 			| undefined;
 		base_path?: string | undefined;
 		on_navigate?: ((href: string, replace?: boolean) => void) | undefined;
@@ -113,7 +111,8 @@
 		settings.integrations
 			.filter((d) => workspaceChoice(d) && connectionKind(d) === show)
 			.toSorted(
-				(a, b) => Number(b.custom === true) - Number(a.custom === true) || a.name.localeCompare(b.name)
+				(a, b) =>
+					Number(b.custom === true) - Number(a.custom === true) || a.name.localeCompare(b.name)
 			)
 	);
 	const memberChoices = $derived(
@@ -134,21 +133,24 @@
 			hint: 'Messaging accounts and mailboxes for this workspace. Connect a channel before binding it to an envoy.',
 			add: 'Add channel',
 			none: 'No channels yet',
-			none_hint: 'Connect a messaging account or shared mailbox so incoming messages can reach this workspace.'
+			none_hint:
+				'Connect a messaging account or shared mailbox so incoming messages can reach this workspace.'
 		},
 		integration: {
 			title: 'Integrations',
 			hint: 'External systems declared in this workspace’s source for syncing and automation.',
 			add: 'Add integration',
 			none: 'No integrations yet',
-			none_hint: 'Connect an integration declared in this workspace’s source to sync records and trigger automations.'
+			none_hint:
+				'Connect an integration declared in this workspace’s source to sync records and trigger automations.'
 		},
 		mcp: {
 			title: 'MCP servers',
 			hint: 'Shared tool servers Norbius can use for permitted workspace policies.',
 			add: 'Add MCP server',
 			none: 'No MCP servers yet',
-			none_hint: 'Add a server by its address. Norbius is offered its tools once you have looked at them.'
+			none_hint:
+				'Add a server by its address. Norbius is offered its tools once you have looked at them.'
 		}
 	} as const;
 	const tab = $derived(show === 'envoys' ? null : TABS[show]);
@@ -243,7 +245,10 @@
 	};
 
 	let pickedNewDef = $state<string | undefined>(undefined);
-	type Filled = { readonly name?: string; readonly configuration?: { readonly [key: string]: Json } };
+	type Filled = {
+		readonly name?: string;
+		readonly configuration?: { readonly [key: string]: Json };
+	};
 	let filled = $state.raw<Filled>({});
 	const chosenNewDef = $derived(pickedNewDef ?? workspaceDefinitions[0]?.name);
 	const newDefRadio = create_radio_group({
@@ -281,7 +286,11 @@
 	const create_connection =
 		(integration: string) => (input: { name: string; configuration?: Json }) =>
 			Effect.suspend(() => {
-				createView = { kind: 'configure', definition: integration, request: { status: 'submitting' } };
+				createView = {
+					kind: 'configure',
+					definition: integration,
+					request: { status: 'submitting' }
+				};
 				return fuselage
 					.native_act({
 						'sys_integration.create': [
@@ -293,7 +302,9 @@
 						]
 					})
 					.pipe(
-						Effect.flatMap((outcome) => instanceMade(outcome, t('This connection could not be made.'))),
+						Effect.flatMap((outcome) =>
+							instanceMade(outcome, t('This connection could not be made.'))
+						),
 						Effect.tap((id) =>
 							Effect.sync(() => {
 								createView = null;
@@ -384,14 +395,20 @@
 				cancel_label: t('Cancel'),
 				destructive: true
 			}).pipe(
-				Effect.flatMap((confirmed) => (confirmed ? unpair().pipe(Effect.andThen(reload())) : Effect.void))
+				Effect.flatMap((confirmed) =>
+					confirmed ? unpair().pipe(Effect.andThen(reload())) : Effect.void
+				)
 			)
 		);
 	};
 
 	let configured = $state<string | null>(null);
 	watch([() => configuration, () => settings], ([intent, currentSettings]) => {
-		if (intent?.request.capability === 'integration.create' && show !== 'envoys' && configured !== intent.key) {
+		if (
+			intent?.request.capability === 'integration.create' &&
+			show !== 'envoys' &&
+			configured !== intent.key
+		) {
 			configured = intent.key;
 			const selected = intent.request.integration;
 			const { name, configuration: given } = intent.request;
@@ -500,7 +517,9 @@
 
 {#snippet statusCell({ row }: { row: ConnectionRow; value: unknown })}
 	{@const badge = stateInfo(row.state, row.active)}
-	<span class="inline-flex items-center rounded-full border px-2 py-0.5 text-tiny font-medium {badge.cls}">
+	<span
+		class="inline-flex items-center rounded-full border px-2 py-0.5 text-tiny font-medium {badge.cls}"
+	>
 		{badge.label}
 	</span>
 {/snippet}
@@ -588,17 +607,30 @@
 											data-available-connection={def.name}
 										>
 											<div class="flex min-w-0 flex-1 items-start gap-2.5">
-												<span class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-control border border-border bg-card">
-													<Icon name={offerOf(def.name)?.providers[0]?.icon ?? driverIcon(def.driver)} class="size-4" />
+												<span
+													class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-control border border-border bg-card"
+												>
+													<Icon
+														name={offerOf(def.name)?.providers[0]?.icon ?? driverIcon(def.driver)}
+														class="size-4"
+													/>
 												</span>
 												<div class="min-w-0 flex-1">
-													<p class="truncate text-xs font-medium text-foreground">{defTitle(def)}</p>
+													<p class="truncate text-xs font-medium text-foreground">
+														{defTitle(def)}
+													</p>
 													{#if def.description !== ''}
-														<p class="line-clamp-2 text-meta" title={t(def.description)}>{t(def.description)}</p>
+														<p class="line-clamp-2 text-meta" title={t(def.description)}>
+															{t(def.description)}
+														</p>
 													{/if}
 												</div>
 											</div>
-											<Button variant="outline" class="h-7 shrink-0 self-center px-2.5 text-xs" onclick={() => installDefinition(def)}>
+											<Button
+												variant="outline"
+												class="h-7 shrink-0 self-center px-2.5 text-xs"
+												onclick={() => installDefinition(def)}
+											>
 												{t('Set up')}
 											</Button>
 										</div>
@@ -629,17 +661,28 @@
 							data-available-connection={def.name}
 						>
 							<div class="flex min-w-0 flex-1 items-start gap-2.5">
-								<span class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
-									<Icon name={offerOf(def.name)?.providers[0]?.icon ?? driverIcon(def.driver)} class="size-4" />
+								<span
+									class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background"
+								>
+									<Icon
+										name={offerOf(def.name)?.providers[0]?.icon ?? driverIcon(def.driver)}
+										class="size-4"
+									/>
 								</span>
 								<div class="min-w-0 flex-1">
 									<p class="truncate text-xs font-medium text-foreground">{defTitle(def)}</p>
 									{#if def.description !== ''}
-										<p class="line-clamp-2 text-meta" title={t(def.description)}>{t(def.description)}</p>
+										<p class="line-clamp-2 text-meta" title={t(def.description)}>
+											{t(def.description)}
+										</p>
 									{/if}
 								</div>
 							</div>
-							<Button variant="outline" class="h-7 shrink-0 self-center px-2.5 text-xs" onclick={() => installDefinition(def)}>
+							<Button
+								variant="outline"
+								class="h-7 shrink-0 self-center px-2.5 text-xs"
+								onclick={() => installDefinition(def)}
+							>
 								{t('Set up')}
 							</Button>
 						</div>
@@ -663,18 +706,13 @@
 			{@const def = definition(inst.integration)}
 			{@const providers = offerOf(inst.integration)?.providers ?? []}
 			{@const envoys = boundEnvoysOf(inst.id).map((e) => e.name)}
-			<IntegrationSetup
-				client={api.integration(inst.id)}
-				on_state_change={changed}
-				{t}
-				{locale}
-			>
+			<IntegrationSetup client={api.integration(inst.id)} on_state_change={changed} {t} {locale}>
 				{#snippet children(source)}
 					<ConnectionDetails
 						{source}
-						{...(source.status?.state === 'connected'
+						{...source.status?.state === 'connected'
 							? { disconnect: () => disconnectInstance(inst, source.unpair) }
-							: {})}
+							: {}}
 						uninstall={() => deleteInstance(inst)}
 						{ctx}
 						{page}
@@ -739,7 +777,9 @@
 		}}
 		title={t(tab.add)}
 		memory="settings-new-connection"
-		class={new_definition && Object.keys(new_definition.configuration).length === 0 ? '[--sheet-h:auto]' : ''}
+		class={new_definition && Object.keys(new_definition.configuration).length === 0
+			? '[--sheet-h:auto]'
+			: ''}
 		footer={new_definition === undefined && workspaceDefinitions.length > 0
 			? newConnectionFooter
 			: undefined}
@@ -765,7 +805,9 @@
 								: 'border-border-control bg-surface-subtle hover:bg-surface-hover'}"
 							data-connection-choice={defItem.name}
 						>
-							<span class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
+							<span
+								class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background"
+							>
 								<Icon name={driverIcon(defItem.driver)} class="size-4" />
 							</span>
 							<span class="min-w-0 flex-1">
@@ -789,7 +831,9 @@
 				{#if workspaceDefinitions.length > 1}
 					<Inline gap="sm" align="center" justify="between">
 						<Inline gap="sm" align="center" class="min-w-0 flex-1">
-							<span class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
+							<span
+								class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background"
+							>
 								<Icon name={driverIcon(new_definition.driver)} class="size-4" />
 							</span>
 							<span class="truncate text-sm font-medium text-foreground">
@@ -808,7 +852,11 @@
 				{/if}
 				{#key new_definition.name}
 					{#await integration_uis?.[new_definition.name]?.setup?.()}
-						<div role="status" aria-busy="true" class="flex items-center gap-2 text-sm text-muted-foreground">
+						<div
+							role="status"
+							aria-busy="true"
+							class="flex items-center gap-2 text-sm text-muted-foreground"
+						>
 							<Spinner class="size-4" /><span>{t('Loading…')}</span>
 						</div>
 					{:then companion}
@@ -833,7 +881,9 @@
 										: show === 'mcp'
 											? {}
 											: { name: defTitle(new_definition) }),
-									...(filled.configuration === undefined ? {} : { configuration: filled.configuration })
+									...(filled.configuration === undefined
+										? {}
+										: { configuration: filled.configuration })
 								}}
 								submit={t(tab.add)}
 								on_outcome={(outcome) => {

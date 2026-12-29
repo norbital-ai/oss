@@ -2,7 +2,7 @@
 // names either or both, and a workspace that declares `signup` lets a newcomer join by proving their number — bound to
 // the record that is them (a guest customer becomes a registered member). An administrator closes sign-up at run time.
 import { describe, expect, layer } from '@effect/vitest';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import { Clock, Context, Effect, Layer, Result, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { randomUUID } from 'node:crypto';
@@ -115,7 +115,7 @@ class PhoneFixture extends Context.Service<PhoneFixture, Effect.Success<typeof f
 	'test/PhoneFixture'
 ) {}
 const PhoneFixtureLive = Layer.effect(PhoneFixture, fixture).pipe(
-	Layer.provide(Layer.mergeAll(TestDb.layer(m), NodeCrypto.layer, memory_audit_layer))
+	Layer.provide(Layer.mergeAll(TestDb.layer(m), BunCrypto.layer, memory_audit_layer))
 );
 
 layer(PhoneFixtureLive)((it) => {
@@ -256,7 +256,9 @@ layer(PhoneFixtureLive)((it) => {
 					const s = yield* verify_code(h, '+6592223333', lastCode(), ip);
 					const cid = s.user;
 					const declared = new Authorities(m, 'r2');
-					expect((yield* declared.member(db, 'bootstrap', cid))?.actor).toMatchObject({ party: null });
+					expect((yield* declared.member(db, 'bootstrap', cid))?.actor).toMatchObject({
+						party: null
+					});
 					yield* db.write({
 						text: `INSERT INTO customers VALUES ('c-cy', '+65 9222 3333')`,
 						params: []
@@ -293,7 +295,9 @@ layer(PhoneFixtureLive)((it) => {
 						text: `UPDATE customers SET phone = '+6597772222' WHERE id = 'c-dee'`,
 						params: []
 					});
-					expect((yield* remembering.member(db, 'bootstrap', old))?.actor).toMatchObject({ party: null });
+					expect((yield* remembering.member(db, 'bootstrap', old))?.actor).toMatchObject({
+						party: null
+					});
 					expect(yield* one('SELECT party FROM sys_user WHERE id = $1', old)).toEqual([
 						{ party: null }
 					]);
@@ -311,7 +315,9 @@ layer(PhoneFixtureLive)((it) => {
 					});
 					// a deleted record ends a link the same way
 					yield* db.write({ text: `DELETE FROM customers WHERE id = 'c-old'`, params: [] });
-					expect((yield* remembering.member(db, 'bootstrap', old))?.actor).toMatchObject({ party: null });
+					expect((yield* remembering.member(db, 'bootstrap', old))?.actor).toMatchObject({
+						party: null
+					});
 				})
 		);
 
@@ -328,9 +334,11 @@ layer(PhoneFixtureLive)((it) => {
 					text: `INSERT INTO customers VALUES ('c-eve2', '+65 9444 5555')`,
 					params: []
 				});
-				expect((yield* new Authorities(m, 'r4').member(db, 'bootstrap', eve))?.actor).toMatchObject({
-					party: { model: 'customers', id: 'c-eve' }
-				});
+				expect((yield* new Authorities(m, 'r4').member(db, 'bootstrap', eve))?.actor).toMatchObject(
+					{
+						party: { model: 'customers', id: 'c-eve' }
+					}
+				);
 			})
 		);
 
@@ -380,25 +388,27 @@ layer(PhoneFixtureLive)((it) => {
 			})
 		);
 
-		it.effect('where sign-up is challenged, a stranger is texted only after passing; a member never needs to', () =>
-			Effect.gen(function* () {
-				const { h, texts } = yield* PhoneFixture;
-				const capped = { ...h, windows: new RateWindows() };
-				const before = texts.length;
-				expect(
-					yield* Effect.flip(
-						send_code(capped, '+6572000001', '6.6.6.6', 'sms', Effect.succeed(false))
-					)
-				).toMatchObject({ code: 'forbidden' });
-				expect(texts.length).toBe(before);
-				expect(
-					yield* send_code(capped, '+6572000001', '6.6.6.6', 'sms', Effect.succeed(true))
-				).toBeNull();
-				// what passed is asked of strangers only: Ada signs in on any page
-				expect(
-					yield* send_code(capped, '+6581234567', '6.6.6.6', 'sms', Effect.succeed(false))
-				).toBeNull();
-			})
+		it.effect(
+			'where sign-up is challenged, a stranger is texted only after passing; a member never needs to',
+			() =>
+				Effect.gen(function* () {
+					const { h, texts } = yield* PhoneFixture;
+					const capped = { ...h, windows: new RateWindows() };
+					const before = texts.length;
+					expect(
+						yield* Effect.flip(
+							send_code(capped, '+6572000001', '6.6.6.6', 'sms', Effect.succeed(false))
+						)
+					).toMatchObject({ code: 'forbidden' });
+					expect(texts.length).toBe(before);
+					expect(
+						yield* send_code(capped, '+6572000001', '6.6.6.6', 'sms', Effect.succeed(true))
+					).toBeNull();
+					// what passed is asked of strangers only: Ada signs in on any page
+					expect(
+						yield* send_code(capped, '+6581234567', '6.6.6.6', 'sms', Effect.succeed(false))
+					).toBeNull();
+				})
 		);
 
 		it.effect(
@@ -510,7 +520,9 @@ layer(PhoneFixtureLive)((it) => {
 				});
 				yield* send_code(h, '+6595556666', ip);
 				const guest = (yield* verify_code(h, '+6595556666', lastCode(), ip)).user;
-				expect((yield* new Authorities(m, 'r6').member(db, 'bootstrap', guest))?.actor).toMatchObject({
+				expect(
+					(yield* new Authorities(m, 'r6').member(db, 'bootstrap', guest))?.actor
+				).toMatchObject({
 					party: { model: 'customers', id: 'c-twin1' }
 				});
 			})
@@ -525,7 +537,7 @@ layer(PhoneFixtureLive)((it) => {
 					const context = yield* Layer.build(Layer.mergeAll(TestDb.layer(m), memory_audit_layer));
 					const fdb = Context.get(context, TenantDb);
 					const fh = yield* make_identity_host({ ...h, db: fdb, keys: yield* load_keys(fdb) }).pipe(
-						Effect.provide(NodeCrypto.layer)
+						Effect.provide(BunCrypto.layer)
 					);
 					const f = yield* founder_bootstrap(fh, '+65 6000 0001');
 					expect(f).toMatchObject({ user: expect.any(String) });
@@ -596,7 +608,7 @@ class VerifierFixture extends Context.Service<
 	Effect.Success<typeof verifierFixture>
 >()('test/VerifierFixture') {}
 const VerifierFixtureLive = Layer.effect(VerifierFixture, verifierFixture).pipe(
-	Layer.provide(Layer.mergeAll(TestDb.layer(m), NodeCrypto.layer, memory_audit_layer))
+	Layer.provide(Layer.mergeAll(TestDb.layer(m), BunCrypto.layer, memory_audit_layer))
 );
 
 layer(VerifierFixtureLive)((it) => {

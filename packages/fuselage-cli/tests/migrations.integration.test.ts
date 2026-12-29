@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, FileSystem, Schema } from 'effect';
 import {
@@ -83,13 +83,19 @@ const receipts = (db: TenantDbShape) =>
 /** Synthetic versioned predecessor lacking only the full-image-on-version-change branch. */
 const prior_versioned_audit: Parameters<typeof generate>[3] = (schema) =>
 	Effect.map(history_schema_objects(schema.tables, schema.currency), (history) => [
-		...source_objects()
-			.map((object) => object.id !== 'engine:fus_audit' ? object : {
-				...object,
-				create: object.create.map((sql) => sql.replace(
-					/\t\tif operation='update' and \(select meta->>'schema'[\s\S]*?\t\tend if;\n/, ''
-				))
-			}),
+		...source_objects().map((object) =>
+			object.id !== 'engine:fus_audit'
+				? object
+				: {
+						...object,
+						create: object.create.map((sql) =>
+							sql.replace(
+								/\t\tif operation='update' and \(select meta->>'schema'[\s\S]*?\t\tend if;\n/,
+								''
+							)
+						)
+					}
+		),
 		...history,
 		...audit_triggers(schema.tables)
 	]);
@@ -120,71 +126,94 @@ describe('committed workspace migrations', () => {
 				expect(added.match(/create or replace function "fus_record_label_extra_/g)).toHaveLength(1);
 				expect(added).not.toContain('-- step runtime:functions');
 			})
-		).pipe(Effect.provide(NodeServices.layer))
+		).pipe(Effect.provide(BunServices.layer))
 	);
-	it.live('marking a text adds what keeps its translations to that model alone, and the database clears them with the text', () =>
-		Effect.scoped(
-			Effect.gen(function* () {
-				const directory = yield* root;
-				const plain = { description: 'A place', record_label: 'record.name', fields: { name: { kind: 'text' } } } as const;
-				const before: EngineManifest = { ...initial, models: { ...initial.models, place: plain } };
-				const marked: EngineManifest = {
-					...before,
-					workspace: { ...before.workspace, languages: ['en', 'zh'] },
-					models: { ...before.models, entry: { ...plain, fields: { name: { kind: 'text', translate: true } } } }
-				};
-				yield* prepare_migrations(directory, before, { kind: 'generate' });
-				yield* prepare_migrations(directory, marked, { kind: 'generate' });
-				yield* prepare_migrations(directory, marked, { kind: 'generate' });
-				const bundle = yield* read_migrations(join(directory, 'migrations'));
-				expect(bundle.files).toHaveLength(2);
-				expect(bundle.files[0]?.sql).not.toContain('i18n');
-				expect(bundle.files[1]?.sql).toContain('add column "fus_i18n" jsonb');
-				expect(bundle.files[1]?.sql).not.toContain('"place"');
-				const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open(marked, bundle)));
-				const kept = db.value(Schema.NullOr(Schema.String), {
-					text: 'select fus_i18n::text from entry where id=$1',
-					params: [ID]
-				});
-				yield* db.write({ text: "insert into entry(id,name) values($1,'Pump')", params: [ID] });
-				yield* db.write({
-					text: `update entry set fus_i18n='{"name":{"of":"en","zh":"水泵"}}' where id=$1`,
-					params: [ID]
-				});
-				yield* db.write({ text: "update entry set name='Pump' where id=$1", params: [ID] });
-				expect(yield* kept).toContain('水泵');
-				yield* db.write({ text: "update entry set name='Valve' where id=$1", params: [ID] });
-				expect(yield* kept).toBe('{}');
-			})
-		).pipe(Effect.provide(NodeServices.layer))
-	);
-	it.live('what keeps translations is the same in whatever order its texts are declared, so the next migration leaves it alone', () =>
-		Effect.scoped(
-			Effect.gen(function* () {
-				const directory = yield* root;
-				const marked: EngineManifest = {
-					...initial,
-					workspace: { ...initial.workspace, languages: ['en', 'zh'] },
-					models: {
-						entry: {
-							description: 'An entry',
-							record_label: 'record.title',
-							fields: { title: { kind: 'text', translate: true }, about: { kind: 'text', translate: true } }
+	it.live(
+		'marking a text adds what keeps its translations to that model alone, and the database clears them with the text',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const directory = yield* root;
+					const plain = {
+						description: 'A place',
+						record_label: 'record.name',
+						fields: { name: { kind: 'text' } }
+					} as const;
+					const before: EngineManifest = {
+						...initial,
+						models: { ...initial.models, place: plain }
+					};
+					const marked: EngineManifest = {
+						...before,
+						workspace: { ...before.workspace, languages: ['en', 'zh'] },
+						models: {
+							...before.models,
+							entry: { ...plain, fields: { name: { kind: 'text', translate: true } } }
 						}
-					}
-				};
-				yield* prepare_migrations(directory, marked, { kind: 'generate' });
-				yield* prepare_migrations(
-					directory,
-					{ ...marked, models: { ...marked.models, ...{ extra: initial.models['entry'] ?? expect.fail('the fixture has an entry') } } },
-					{ kind: 'generate' }
-				);
-				const { files } = yield* read_migrations(join(directory, 'migrations'));
-				expect(files).toHaveLength(2);
-				expect(files[0]?.sql).toContain('fus_i18n');
-				expect(files[1]?.sql).not.toContain('"entry"');
-			})
-		).pipe(Effect.provide(NodeServices.layer))
+					};
+					yield* prepare_migrations(directory, before, { kind: 'generate' });
+					yield* prepare_migrations(directory, marked, { kind: 'generate' });
+					yield* prepare_migrations(directory, marked, { kind: 'generate' });
+					const bundle = yield* read_migrations(join(directory, 'migrations'));
+					expect(bundle.files).toHaveLength(2);
+					expect(bundle.files[0]?.sql).not.toContain('i18n');
+					expect(bundle.files[1]?.sql).toContain('add column "fus_i18n" jsonb');
+					expect(bundle.files[1]?.sql).not.toContain('"place"');
+					const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open(marked, bundle)));
+					const kept = db.value(Schema.NullOr(Schema.String), {
+						text: 'select fus_i18n::text from entry where id=$1',
+						params: [ID]
+					});
+					yield* db.write({ text: "insert into entry(id,name) values($1,'Pump')", params: [ID] });
+					yield* db.write({
+						text: `update entry set fus_i18n='{"name":{"of":"en","zh":"水泵"}}' where id=$1`,
+						params: [ID]
+					});
+					yield* db.write({ text: "update entry set name='Pump' where id=$1", params: [ID] });
+					expect(yield* kept).toContain('水泵');
+					yield* db.write({ text: "update entry set name='Valve' where id=$1", params: [ID] });
+					expect(yield* kept).toBe('{}');
+				})
+			).pipe(Effect.provide(BunServices.layer))
+	);
+	it.live(
+		'what keeps translations is the same in whatever order its texts are declared, so the next migration leaves it alone',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const directory = yield* root;
+					const marked: EngineManifest = {
+						...initial,
+						workspace: { ...initial.workspace, languages: ['en', 'zh'] },
+						models: {
+							entry: {
+								description: 'An entry',
+								record_label: 'record.title',
+								fields: {
+									title: { kind: 'text', translate: true },
+									about: { kind: 'text', translate: true }
+								}
+							}
+						}
+					};
+					yield* prepare_migrations(directory, marked, { kind: 'generate' });
+					yield* prepare_migrations(
+						directory,
+						{
+							...marked,
+							models: {
+								...marked.models,
+								...{ extra: initial.models['entry'] ?? expect.fail('the fixture has an entry') }
+							}
+						},
+						{ kind: 'generate' }
+					);
+					const { files } = yield* read_migrations(join(directory, 'migrations'));
+					expect(files).toHaveLength(2);
+					expect(files[0]?.sql).toContain('fus_i18n');
+					expect(files[1]?.sql).not.toContain('"entry"');
+				})
+			).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live('test checkpoints retain committed backfills through transitions and resets', () =>
 		Effect.scoped(
@@ -246,7 +275,7 @@ describe('committed workspace migrations', () => {
 					})
 				);
 			})
-		).pipe(Effect.provide(NodeServices.layer))
+		).pipe(Effect.provide(BunServices.layer))
 	);
 
 	it.live('upgrades an earlier versioned audit body before schema backfills write history', () =>
@@ -290,7 +319,7 @@ describe('committed workspace migrations', () => {
 				).toEqual([{ version: expect.any(String), full: true }]);
 				expect(yield* fs.readFileString(join(source, previous.file.name))).toBe(previous.file.sql);
 			})
-		).pipe(Effect.provide(NodeServices.layer))
+		).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live(
 		'verify refuses a proof older than the runtime functions; build then generates them',
@@ -337,8 +366,12 @@ describe('committed workspace migrations', () => {
 							physical: { '': physical_hash(empty), [previous.file.name]: physical_hash(lines) }
 						})
 					);
-					const names = Effect.map(read_migrations(source), ({ files }) => files.map((f) => f.name));
-					const refused = yield* prepare_migrations(directory, current, { kind: 'verify' }).pipe(Effect.flip);
+					const names = Effect.map(read_migrations(source), ({ files }) =>
+						files.map((f) => f.name)
+					);
+					const refused = yield* prepare_migrations(directory, current, { kind: 'verify' }).pipe(
+						Effect.flip
+					);
 					expect(refused.message).toContain('run fuselage build');
 					yield* prepare_migrations(directory, current, { kind: 'generate' });
 					expect(yield* names).toEqual([previous.file.name, '0002_runtime_functions.sql']);
@@ -354,200 +387,288 @@ describe('committed workspace migrations', () => {
 						fields: { name: { kind: 'text' } },
 						unique: [{ fields: ['name'], where: { name: { eq: 'selected' } } }]
 					});
-					expect(yield* fs.readFileString(join(source, previous.file.name))).toBe(previous.file.sql);
+					expect(yield* fs.readFileString(join(source, previous.file.name))).toBe(
+						previous.file.sql
+					);
 					expect(yield* fs.readFileString(join(source, 'snapshot.json'))).toBe(previous.snapshot);
 					yield* prepare_migrations(directory, current, { kind: 'verify' });
 				})
-			).pipe(Effect.provide(NodeServices.layer))
+			).pipe(Effect.provide(BunServices.layer))
 	);
-	it.live('build re-creates the native triggers a Fuselage release changed and drops the index it retired, so replay verifies', () =>
-		Effect.scoped(
-			Effect.gen(function* () {
-				const fs = yield* FileSystem.FileSystem;
-				const directory = yield* root;
-				const source = join(directory, 'migrations');
-				const locked: EngineManifest = {
-					...initial,
-					models: {
-						entry: {
-							description: 'An entry',
-							record_label: 'record.name',
-							locks: { closed: { where: { status: { eq: 'closed' } } } },
-							fields: { name: { kind: 'text' }, status: { kind: 'text' } }
+	it.live(
+		'build re-creates the native triggers a Fuselage release changed and drops the index it retired, so replay verifies',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const fs = yield* FileSystem.FileSystem;
+					const directory = yield* root;
+					const source = join(directory, 'migrations');
+					const locked: EngineManifest = {
+						...initial,
+						models: {
+							entry: {
+								description: 'An entry',
+								record_label: 'record.name',
+								locks: { closed: { where: { status: { eq: 'closed' } } } },
+								fields: { name: { kind: 'text' }, status: { kind: 'text' } }
+							}
 						}
-					}
-				};
-				const fresh = yield* generate(
-					null,
-					migration_schema(locked),
-					{ number: 1, name: 'initial' },
-					migration_objects
-				);
-				// the previous release: row locks in the per-row trigger's argument, no statement triggers
-				const sql = `${fresh.file.sql}
+					};
+					const fresh = yield* generate(
+						null,
+						migration_schema(locked),
+						{ number: 1, name: 'initial' },
+						migration_objects
+					);
+					// the previous release: row locks in the per-row trigger's argument, no statement triggers
+					const sql = `${fresh.file.sql}
 create index "entry__ix__retired" on "entry" ("status");
 `
-					.replace(/^create trigger store_statement_rules_\w+ .*;\n/gm, '')
-					.replace(`on "entry" for each row execute function store_row_rules('{`, `on "entry" for each row execute function store_row_rules('{"locks":["closed"],`);
-				expect(sql).not.toBe(fresh.file.sql);
-				expect(sql).not.toContain('create trigger store_statement_rules_');
-				const previous = { ...fresh.file, sql };
-				const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open())),
-					inspect = { text: INTROSPECT, params: [] },
-					empty = migration_lines(yield* db.rows(IntrospectRow, inspect), true, true);
-				yield* db.write({ text: executable(previous), params: [] });
-				const lines = migration_lines(yield* db.rows(IntrospectRow, inspect), true, true);
-				yield* fs.makeDirectory(source, { recursive: true });
-				yield* fs.writeFileString(join(source, previous.name), previous.sql);
-				yield* fs.writeFileString(join(source, 'snapshot.json'), fresh.snapshot);
-				yield* fs.writeFileString(
-					join(source, 'physical.json'),
-					physical_definitions_of({ '': empty, [previous.name]: lines })
-				);
-				yield* fs.writeFileString(
-					join(source, 'migrations.lock.json'),
-					lock_of(fresh.snapshot, [previous], {
-						physical: { '': physical_hash(empty), [previous.name]: physical_hash(lines) }
-					})
-				);
-				const refused = yield* prepare_migrations(directory, locked, { kind: 'verify' }).pipe(Effect.flip);
-				expect(refused.message).toContain('run fuselage build');
-				yield* prepare_migrations(directory, locked, { kind: 'generate' });
-				const bundle = yield* read_migrations(source);
-				expect(bundle.files.map((file) => file.name)).toEqual([previous.name, '0002_runtime_functions.sql']);
-				const runtime = bundle.files[1]?.sql ?? '';
-				expect(runtime).toContain('drop trigger if exists "store_row_rules" on "entry"');
-				expect(runtime).toContain('create trigger store_statement_rules_update after update on "entry"');
-				expect(runtime).toContain('drop index if exists "entry__ix__retired"');
-				// held history, built again: nothing duplicated, the proof stands
-				yield* prepare_migrations(directory, locked, { kind: 'generate' });
-				expect((yield* read_migrations(source)).files).toHaveLength(2);
-				yield* prepare_migrations(directory, locked, { kind: 'verify' });
-				yield* db.write({ text: executable({ name: '0002_runtime_functions.sql', sql: runtime }), params: [] });
-				yield* db.write({ text: "insert into entry(id,name,status) values($1,'a','closed')", params: [ID] });
-				const blocked = yield* db
-					.write({ text: "update entry set name='b' where id=$1", params: [ID] })
-					.pipe(Effect.flip);
-				expect(String(blocked)).toContain('closed');
-			})
-		).pipe(Effect.provide(NodeServices.layer))
+						.replace(/^create trigger store_statement_rules_\w+ .*;\n/gm, '')
+						.replace(
+							`on "entry" for each row execute function store_row_rules('{`,
+							`on "entry" for each row execute function store_row_rules('{"locks":["closed"],`
+						);
+					expect(sql).not.toBe(fresh.file.sql);
+					expect(sql).not.toContain('create trigger store_statement_rules_');
+					const previous = { ...fresh.file, sql };
+					const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open())),
+						inspect = { text: INTROSPECT, params: [] },
+						empty = migration_lines(yield* db.rows(IntrospectRow, inspect), true, true);
+					yield* db.write({ text: executable(previous), params: [] });
+					const lines = migration_lines(yield* db.rows(IntrospectRow, inspect), true, true);
+					yield* fs.makeDirectory(source, { recursive: true });
+					yield* fs.writeFileString(join(source, previous.name), previous.sql);
+					yield* fs.writeFileString(join(source, 'snapshot.json'), fresh.snapshot);
+					yield* fs.writeFileString(
+						join(source, 'physical.json'),
+						physical_definitions_of({ '': empty, [previous.name]: lines })
+					);
+					yield* fs.writeFileString(
+						join(source, 'migrations.lock.json'),
+						lock_of(fresh.snapshot, [previous], {
+							physical: { '': physical_hash(empty), [previous.name]: physical_hash(lines) }
+						})
+					);
+					const refused = yield* prepare_migrations(directory, locked, { kind: 'verify' }).pipe(
+						Effect.flip
+					);
+					expect(refused.message).toContain('run fuselage build');
+					yield* prepare_migrations(directory, locked, { kind: 'generate' });
+					const bundle = yield* read_migrations(source);
+					expect(bundle.files.map((file) => file.name)).toEqual([
+						previous.name,
+						'0002_runtime_functions.sql'
+					]);
+					const runtime = bundle.files[1]?.sql ?? '';
+					expect(runtime).toContain('drop trigger if exists "store_row_rules" on "entry"');
+					expect(runtime).toContain(
+						'create trigger store_statement_rules_update after update on "entry"'
+					);
+					expect(runtime).toContain('drop index if exists "entry__ix__retired"');
+					// held history, built again: nothing duplicated, the proof stands
+					yield* prepare_migrations(directory, locked, { kind: 'generate' });
+					expect((yield* read_migrations(source)).files).toHaveLength(2);
+					yield* prepare_migrations(directory, locked, { kind: 'verify' });
+					yield* db.write({
+						text: executable({ name: '0002_runtime_functions.sql', sql: runtime }),
+						params: []
+					});
+					yield* db.write({
+						text: "insert into entry(id,name,status) values($1,'a','closed')",
+						params: [ID]
+					});
+					const blocked = yield* db
+						.write({ text: "update entry set name='b' where id=$1", params: [ID] })
+						.pipe(Effect.flip);
+					expect(String(blocked)).toContain('closed');
+				})
+			).pipe(Effect.provide(BunServices.layer))
 	);
-	it.live('build keeps a label across a relation that a Fuselage release now keeps for search, on rows that exist', () =>
-		Effect.scoped(
-			Effect.gen(function* () {
-				const fs = yield* FileSystem.FileSystem;
-				const directory = yield* root;
-				const source = join(directory, 'migrations');
-				const labelled: EngineManifest = {
-					...initial,
-					models: {
-						client: { description: 'A client', record_label: 'record.name', fields: { name: { kind: 'text' } } },
-						visit: {
-							description: 'A visit',
-							record_label: "record.client.name + ' · ' + record.number",
-							fields: { number: { kind: 'text' } }
-						}
-					},
-					relationships: { 'visit.client': { to: 'client' } }
-				};
-				const fresh = yield* generate(null, migration_schema(labelled), { number: 1, name: 'initial' }, migration_objects);
-				// the previous release: the label read when read, no column, no search document, nothing keeping either
-				const kept = /^(create:function:fus_record_label_visit_|create:function:visit\.|create:function:store_label_follow|create:trigger:visit\.store_search|create:trigger:client\.fus_label_|create:index:visit\.visit__gin__)/;
-				const sql = fresh.file.sql
-					.split('\n\n-- step ')
-					.filter((block) => !kept.test(block))
-					.join('\n\n-- step ')
-					.replace(/("client" uuid not null),\n\t"fus_record_label" text,\n\tfus_search tsvector [^\n]*\n/, '$1\n');
-				expect(sql).not.toContain('fus_record_label_visit_');
-				expect(sql).not.toContain('"fus_record_label" text,');
-				const previous = { ...fresh.file, sql };
-				const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open())),
-					inspect = { text: INTROSPECT, params: [] },
-					empty = migration_lines(yield* db.rows(IntrospectRow, inspect), true, true);
-				yield* db.write({ text: executable(previous), params: [] });
-				const lines = migration_lines(yield* db.rows(IntrospectRow, inspect), true, true);
-				yield* fs.makeDirectory(source, { recursive: true });
-				yield* fs.writeFileString(join(source, previous.name), previous.sql);
-				yield* fs.writeFileString(join(source, 'snapshot.json'), fresh.snapshot);
-				yield* fs.writeFileString(join(source, 'physical.json'), physical_definitions_of({ '': empty, [previous.name]: lines }));
-				yield* fs.writeFileString(
-					join(source, 'migrations.lock.json'),
-					lock_of(fresh.snapshot, [previous], { physical: { '': physical_hash(empty), [previous.name]: physical_hash(lines) } })
-				);
-				const refused = yield* prepare_migrations(directory, labelled, { kind: 'verify' }).pipe(Effect.flip);
-				expect(refused.message).toContain('run fuselage build');
-				yield* prepare_migrations(directory, labelled, { kind: 'generate' });
-				const bundle = yield* read_migrations(source);
-				expect(bundle.files.map((file) => file.name)).toEqual([previous.name, '0002_runtime_functions.sql']);
-				const runtime = bundle.files[1]?.sql ?? '';
-				// additive: the column, its rows given their label, then the search document over it in one rewrite
-				const at = (text: string) => runtime.indexOf(text);
-				expect(at('alter table "visit" add column "fus_record_label" text')).toBeGreaterThan(-1);
-				expect(at('update "visit" m set "fus_record_label"')).toBeGreaterThan(at('alter table "visit" add column "fus_record_label" text'));
-				expect(at('alter table "visit" add column fus_search')).toBeGreaterThan(at('update "visit" m set "fus_record_label"'));
-				expect(runtime).toContain('create index "visit__gin__');
-				expect(runtime).toContain('create trigger store_search before insert or update of "client", "number" on "visit"');
-				expect(runtime).not.toMatch(/drop table|drop column if exists "?(?!fus_)/);
-				// rows written by the previous release are found by the label once the migration ran, with no revision written
-				const CLIENT = '22222222-2222-2222-2222-222222222222';
-				yield* db.write({ text: "insert into client(id,name) values($1,'Acme Rope')", params: [CLIENT] });
-				yield* db.write({ text: "insert into visit(id,client,number) values($1,$2,'V1')", params: [ID, CLIENT] });
-				yield* db.write({ text: executable({ name: '0002_runtime_functions.sql', sql: runtime }), params: [] });
-				const Kept = Schema.Struct({ label: Schema.NullOr(Schema.String), found: Schema.Boolean, revision: Schema.Number });
-				const read = db.rows(Kept, {
-					text: "select fus_record_label as label, fus_search @@ fus_search_query('rope', false) as found, revision from visit",
-					params: []
-				});
-				expect(yield* read).toEqual([{ label: 'Acme Rope · V1', found: true, revision: 1 }]);
-				// …and kept as the client it follows changes
-				yield* db.write({ text: "update client set name='Basalt Twine' where id=$1", params: [CLIENT] });
-				expect(yield* read).toEqual([{ label: 'Basalt Twine · V1', found: false, revision: 1 }]);
-				yield* prepare_migrations(directory, labelled, { kind: 'verify' });
-			})
-		).pipe(Effect.provide(NodeServices.layer))
+	it.live(
+		'build keeps a label across a relation that a Fuselage release now keeps for search, on rows that exist',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const fs = yield* FileSystem.FileSystem;
+					const directory = yield* root;
+					const source = join(directory, 'migrations');
+					const labelled: EngineManifest = {
+						...initial,
+						models: {
+							client: {
+								description: 'A client',
+								record_label: 'record.name',
+								fields: { name: { kind: 'text' } }
+							},
+							visit: {
+								description: 'A visit',
+								record_label: "record.client.name + ' · ' + record.number",
+								fields: { number: { kind: 'text' } }
+							}
+						},
+						relationships: { 'visit.client': { to: 'client' } }
+					};
+					const fresh = yield* generate(
+						null,
+						migration_schema(labelled),
+						{ number: 1, name: 'initial' },
+						migration_objects
+					);
+					// the previous release: the label read when read, no column, no search document, nothing keeping either
+					const kept =
+						/^(create:function:fus_record_label_visit_|create:function:visit\.|create:function:store_label_follow|create:trigger:visit\.store_search|create:trigger:client\.fus_label_|create:index:visit\.visit__gin__)/;
+					const sql = fresh.file.sql
+						.split('\n\n-- step ')
+						.filter((block) => !kept.test(block))
+						.join('\n\n-- step ')
+						.replace(
+							/("client" uuid not null),\n\t"fus_record_label" text,\n\tfus_search tsvector [^\n]*\n/,
+							'$1\n'
+						);
+					expect(sql).not.toContain('fus_record_label_visit_');
+					expect(sql).not.toContain('"fus_record_label" text,');
+					const previous = { ...fresh.file, sql };
+					const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open())),
+						inspect = { text: INTROSPECT, params: [] },
+						empty = migration_lines(yield* db.rows(IntrospectRow, inspect), true, true);
+					yield* db.write({ text: executable(previous), params: [] });
+					const lines = migration_lines(yield* db.rows(IntrospectRow, inspect), true, true);
+					yield* fs.makeDirectory(source, { recursive: true });
+					yield* fs.writeFileString(join(source, previous.name), previous.sql);
+					yield* fs.writeFileString(join(source, 'snapshot.json'), fresh.snapshot);
+					yield* fs.writeFileString(
+						join(source, 'physical.json'),
+						physical_definitions_of({ '': empty, [previous.name]: lines })
+					);
+					yield* fs.writeFileString(
+						join(source, 'migrations.lock.json'),
+						lock_of(fresh.snapshot, [previous], {
+							physical: { '': physical_hash(empty), [previous.name]: physical_hash(lines) }
+						})
+					);
+					const refused = yield* prepare_migrations(directory, labelled, { kind: 'verify' }).pipe(
+						Effect.flip
+					);
+					expect(refused.message).toContain('run fuselage build');
+					yield* prepare_migrations(directory, labelled, { kind: 'generate' });
+					const bundle = yield* read_migrations(source);
+					expect(bundle.files.map((file) => file.name)).toEqual([
+						previous.name,
+						'0002_runtime_functions.sql'
+					]);
+					const runtime = bundle.files[1]?.sql ?? '';
+					// additive: the column, its rows given their label, then the search document over it in one rewrite
+					const at = (text: string) => runtime.indexOf(text);
+					expect(at('alter table "visit" add column "fus_record_label" text')).toBeGreaterThan(-1);
+					expect(at('update "visit" m set "fus_record_label"')).toBeGreaterThan(
+						at('alter table "visit" add column "fus_record_label" text')
+					);
+					expect(at('alter table "visit" add column fus_search')).toBeGreaterThan(
+						at('update "visit" m set "fus_record_label"')
+					);
+					expect(runtime).toContain('create index "visit__gin__');
+					expect(runtime).toContain(
+						'create trigger store_search before insert or update of "client", "number" on "visit"'
+					);
+					expect(runtime).not.toMatch(/drop table|drop column if exists "?(?!fus_)/);
+					// rows written by the previous release are found by the label once the migration ran, with no revision written
+					const CLIENT = '22222222-2222-2222-2222-222222222222';
+					yield* db.write({
+						text: "insert into client(id,name) values($1,'Acme Rope')",
+						params: [CLIENT]
+					});
+					yield* db.write({
+						text: "insert into visit(id,client,number) values($1,$2,'V1')",
+						params: [ID, CLIENT]
+					});
+					yield* db.write({
+						text: executable({ name: '0002_runtime_functions.sql', sql: runtime }),
+						params: []
+					});
+					const Kept = Schema.Struct({
+						label: Schema.NullOr(Schema.String),
+						found: Schema.Boolean,
+						revision: Schema.Number
+					});
+					const read = db.rows(Kept, {
+						text: "select fus_record_label as label, fus_search @@ fus_search_query('rope', false) as found, revision from visit",
+						params: []
+					});
+					expect(yield* read).toEqual([{ label: 'Acme Rope · V1', found: true, revision: 1 }]);
+					// …and kept as the client it follows changes
+					yield* db.write({
+						text: "update client set name='Basalt Twine' where id=$1",
+						params: [CLIENT]
+					});
+					expect(yield* read).toEqual([{ label: 'Basalt Twine · V1', found: false, revision: 1 }]);
+					yield* prepare_migrations(directory, labelled, { kind: 'verify' });
+				})
+			).pipe(Effect.provide(BunServices.layer))
 	);
-	it.live('a platform column new to a workspace is filled from the rows it holds, once, with no SQL to paste', () =>
-		Effect.scoped(
-			Effect.gen(function* () {
-				const directory = yield* root;
-				const source = join(directory, 'migrations');
-				const now = schema_slice(initial);
-				const { sys_notification } = now.tables;
-				if (sys_notification === undefined) return yield* Effect.die('the platform holds no notices');
-				const { source: added, ...fields } = sys_notification.fields;
-				expect(added).toBeDefined();
-				// the release before: notices that do not say who is speaking
-				const before = { ...now, tables: { ...now.tables, sys_notification: { ...sys_notification, fields } } };
-				yield* prepare_migrations(directory, before, { kind: 'generate' });
-				const [first] = (yield* read_migrations(source)).files;
-				if (first === undefined) return yield* Effect.die('initial migration missing');
-				const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open()));
-				yield* db.write({ text: executable(first), params: [] });
-				yield* db.write({
-					text: "insert into sys_notification(id,recipient,title,at) values ('event:1:ana','{}','Update tonight',now()), ('n1','{}','Order approved',now())",
-					params: []
-				});
-				yield* prepare_migrations(directory, initial, { kind: 'generate' });
-				const { files } = yield* read_migrations(source);
-				const next = files[1];
-				if (files.length !== 2 || next === undefined) return yield* Effect.die('one migration was due');
-				const at = (text: string) => next.sql.indexOf(text);
-				expect(at('add column "source"')).toBeGreaterThan(-1);
-				expect(at('update "sys_notification" set "source"')).toBeGreaterThan(at('add column "source"'));
-				expect(at('alter column "source" set not null')).toBeGreaterThan(at('update "sys_notification" set "source"'));
-				yield* db.write({ text: executable(next), params: [] });
-				expect(yield* db.rows(Schema.Struct({ id: Schema.String, source: Schema.String }), {
-					text: 'select id, source from sys_notification order by id',
-					params: []
-				})).toEqual([{ id: 'event:1:ana', source: 'workspace' }, { id: 'n1', source: 'app' }]);
-				// a workspace that has had the step is asked for nothing more, and a new one has no rows to fill
-				yield* prepare_migrations(directory, initial, { kind: 'generate' });
-				expect((yield* read_migrations(source)).files).toHaveLength(2);
-				yield* prepare_migrations(directory, initial, { kind: 'verify' });
-				const fresh = yield* generate(null, now, { number: 1, name: 'initial' }, migration_objects);
-				expect(fresh.file.sql).not.toContain('update "sys_notification"');
-			})
-		).pipe(Effect.provide(NodeServices.layer))
+	it.live(
+		'a platform column new to a workspace is filled from the rows it holds, once, with no SQL to paste',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const directory = yield* root;
+					const source = join(directory, 'migrations');
+					const now = schema_slice(initial);
+					const { sys_notification } = now.tables;
+					if (sys_notification === undefined)
+						return yield* Effect.die('the platform holds no notices');
+					const { source: added, ...fields } = sys_notification.fields;
+					expect(added).toBeDefined();
+					// the release before: notices that do not say who is speaking
+					const before = {
+						...now,
+						tables: { ...now.tables, sys_notification: { ...sys_notification, fields } }
+					};
+					yield* prepare_migrations(directory, before, { kind: 'generate' });
+					const [first] = (yield* read_migrations(source)).files;
+					if (first === undefined) return yield* Effect.die('initial migration missing');
+					const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open()));
+					yield* db.write({ text: executable(first), params: [] });
+					yield* db.write({
+						text: "insert into sys_notification(id,recipient,title,at) values ('event:1:ana','{}','Update tonight',now()), ('n1','{}','Order approved',now())",
+						params: []
+					});
+					yield* prepare_migrations(directory, initial, { kind: 'generate' });
+					const { files } = yield* read_migrations(source);
+					const next = files[1];
+					if (files.length !== 2 || next === undefined)
+						return yield* Effect.die('one migration was due');
+					const at = (text: string) => next.sql.indexOf(text);
+					expect(at('add column "source"')).toBeGreaterThan(-1);
+					expect(at('update "sys_notification" set "source"')).toBeGreaterThan(
+						at('add column "source"')
+					);
+					expect(at('alter column "source" set not null')).toBeGreaterThan(
+						at('update "sys_notification" set "source"')
+					);
+					yield* db.write({ text: executable(next), params: [] });
+					expect(
+						yield* db.rows(Schema.Struct({ id: Schema.String, source: Schema.String }), {
+							text: 'select id, source from sys_notification order by id',
+							params: []
+						})
+					).toEqual([
+						{ id: 'event:1:ana', source: 'workspace' },
+						{ id: 'n1', source: 'app' }
+					]);
+					// a workspace that has had the step is asked for nothing more, and a new one has no rows to fill
+					yield* prepare_migrations(directory, initial, { kind: 'generate' });
+					expect((yield* read_migrations(source)).files).toHaveLength(2);
+					yield* prepare_migrations(directory, initial, { kind: 'verify' });
+					const fresh = yield* generate(
+						null,
+						now,
+						{ number: 1, name: 'initial' },
+						migration_objects
+					);
+					expect(fresh.file.sql).not.toContain('update "sys_notification"');
+				})
+			).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live(
 		'appends schema versions in sequential SQL without changing applied migration files',
@@ -589,20 +710,26 @@ create index "entry__ix__retired" on "entry" ("status");
 						(yield* read_histories(
 							db,
 							next,
-							{ model: 'entry', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
+							{
+								model: 'entry',
+								view: true,
+								records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }]
+							},
 							{ as: 'workspace' },
 							{ now: '2026-11-03T00:00:00.000Z', today: '2026-11-03', tz: 'UTC' }
 						))[0]
 					);
 					expect(snapshot.values.name).toBe('Before migration');
 					expect(snapshot.compatible.title).toBe('Before migration');
-					expect(snapshot.schema_version).toBe(yield* db.value(Schema.String, {
-						text: "select meta->>'schema' from fus_history where collection='entry' and record=$1 and revision=1",
-						params: [ID]
-					}));
+					expect(snapshot.schema_version).toBe(
+						yield* db.value(Schema.String, {
+							text: "select meta->>'schema' from fus_history where collection='entry' and record=$1 and revision=1",
+							params: [ID]
+						})
+					);
 					yield* prepare_migrations(directory, next, { kind: 'verify' });
 				})
-			).pipe(Effect.provide(NodeServices.layer))
+			).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live('a live-data check rolls back a split and backfill; corrected data retries once', () =>
 		Effect.scoped(
@@ -711,7 +838,7 @@ select id from entry where given is null or given = '' or family is null or fami
 					})
 				).toEqual([{ given: 'Edited' }]);
 			})
-		).pipe(Effect.provide(NodeServices.layer))
+		).pipe(Effect.provide(BunServices.layer))
 	);
 
 	it.live('generate keeps an edited file; a history applies once; a refused file rolls back', () =>
@@ -761,7 +888,7 @@ select id from entry where given is null or given = '' or family is null or fami
 				]);
 				expect(yield* receipts(db)).toEqual([{ n: 1 }]);
 			})
-		).pipe(Effect.provide(NodeServices.layer))
+		).pipe(Effect.provide(BunServices.layer))
 	);
 
 	it.live('an unaccepted destructive step writes nothing; accepting it then generates', () =>
@@ -786,7 +913,7 @@ select id from entry where given is null or given = '' or family is null or fami
 				yield* prepare_migrations(directory, initial, { kind: 'generate', accept: true });
 				expect((yield* read_migrations(source)).files).toHaveLength(3);
 			})
-		).pipe(Effect.provide(NodeServices.layer))
+		).pipe(Effect.provide(BunServices.layer))
 	);
 
 	// data is the edit's to change; the schema is the model's, so a hand edit may not leave the two apart
@@ -825,7 +952,9 @@ select id from entry where given is null or given = '' or family is null or fami
 					const passed: string[] = [];
 					for (const statement of DRIFT) {
 						yield* fs.writeFileString(join(source, file.name), `${file.sql}\n${statement};\n`);
-						const proof = yield* Effect.result(prepare_migrations(directory, extended, { kind: 'generate' }));
+						const proof = yield* Effect.result(
+							prepare_migrations(directory, extended, { kind: 'generate' })
+						);
 						if (proof._tag === 'Success') passed.push(statement);
 					}
 					expect(passed).toEqual([]);
@@ -835,87 +964,89 @@ select id from entry where given is null or given = '' or family is null or fami
 					);
 					yield* prepare_migrations(directory, extended, { kind: 'generate' });
 				})
-			).pipe(Effect.provide(NodeServices.layer)),
+			).pipe(Effect.provide(BunServices.layer)),
 		60_000
 	);
 
-	it.live('generates shape data steps without deadlocking, flags them empty until filled or accepted, and ignores legacy files', () =>
-		Effect.scoped(
-			Effect.gen(function* () {
-				const fs = yield* FileSystem.FileSystem;
-				const directory = yield* root;
-				const source = join(directory, 'migrations');
-				const before: EngineManifest = {
-					...initial,
-					models: {
-						entry: {
-							description: 'An entry',
-							record_label: 'record.name',
-							fields: {
-								name: { kind: 'text' },
-								payload: {
-									kind: 'json',
-									optional: true,
-									shape: { kind: 'object', fields: { label: { kind: 'text' } } }
+	it.live(
+		'generates shape data steps without deadlocking, flags them empty until filled or accepted, and ignores legacy files',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const fs = yield* FileSystem.FileSystem;
+					const directory = yield* root;
+					const source = join(directory, 'migrations');
+					const before: EngineManifest = {
+						...initial,
+						models: {
+							entry: {
+								description: 'An entry',
+								record_label: 'record.name',
+								fields: {
+									name: { kind: 'text' },
+									payload: {
+										kind: 'json',
+										optional: true,
+										shape: { kind: 'object', fields: { label: { kind: 'text' } } }
+									}
 								}
 							}
 						}
-					}
-				};
-				const after: EngineManifest = {
-					...before,
-					models: {
-						entry: {
-							description: 'An entry',
-							record_label: 'record.name',
-							fields: {
-								name: { kind: 'text' },
-								payload: {
-									kind: 'json',
-									optional: true,
-									shape: {
-										kind: 'object',
-										fields: {
-											label: { kind: 'text' },
-											code: { kind: 'text', optional: true }
+					};
+					const after: EngineManifest = {
+						...before,
+						models: {
+							entry: {
+								description: 'An entry',
+								record_label: 'record.name',
+								fields: {
+									name: { kind: 'text' },
+									payload: {
+										kind: 'json',
+										optional: true,
+										shape: {
+											kind: 'object',
+											fields: {
+												label: { kind: 'text' },
+												code: { kind: 'text', optional: true }
+											}
 										}
 									}
 								}
 							}
 						}
-					}
-				};
-				yield* prepare_migrations(directory, before, { kind: 'generate' });
-				yield* prepare_migrations(directory, after, { kind: 'generate' });
-				const second = join(source, '0002_schema.sql');
-				expect(yield* fs.exists(second)).toBe(true);
-				const generatedSql = yield* fs.readFileString(second);
-				expect(generatedSql).toContain('-- action-required:');
-				expect(
-					migrationFileRules([{ name: '0002_schema.sql', sql: generatedSql }]).map((f) => f.code)
-				).toEqual(['check/empty-migration-data-step']);
+					};
+					yield* prepare_migrations(directory, before, { kind: 'generate' });
+					yield* prepare_migrations(directory, after, { kind: 'generate' });
+					const second = join(source, '0002_schema.sql');
+					expect(yield* fs.exists(second)).toBe(true);
+					const generatedSql = yield* fs.readFileString(second);
+					expect(generatedSql).toContain('-- action-required:');
+					expect(
+						migrationFileRules([{ name: '0002_schema.sql', sql: generatedSql }]).map((f) => f.code)
+					).toEqual(['check/empty-migration-data-step']);
 
-				const acceptedSql = generatedSql.replace(
-					'-- step data:entry.payload (data)',
-					'-- step data:entry.payload (data)\n-- accept: data:entry.payload'
-				);
-				yield* fs.writeFileString(second, acceptedSql);
-				expect(migrationFileRules([{ name: '0002_schema.sql', sql: acceptedSql }])).toEqual([]);
-				yield* prepare_migrations(directory, after, { kind: 'generate' });
-				yield* prepare_migrations(directory, after, { kind: 'verify' });
+					const acceptedSql = generatedSql.replace(
+						'-- step data:entry.payload (data)',
+						'-- step data:entry.payload (data)\n-- accept: data:entry.payload'
+					);
+					yield* fs.writeFileString(second, acceptedSql);
+					expect(migrationFileRules([{ name: '0002_schema.sql', sql: acceptedSql }])).toEqual([]);
+					yield* prepare_migrations(directory, after, { kind: 'generate' });
+					yield* prepare_migrations(directory, after, { kind: 'verify' });
 
-				const backfilledSql = generatedSql.replace(
-					'-- step data:entry.payload (data)',
-					'-- step data:entry.payload (data)\nupdate entry set payload = payload where payload is not null;'
-				);
-				yield* fs.writeFileString(second, backfilledSql);
-				expect(migrationFileRules([{ name: '0002_schema.sql', sql: backfilledSql }])).toEqual([]);
-				yield* prepare_migrations(directory, after, { kind: 'generate' });
-				yield* prepare_migrations(directory, after, { kind: 'verify' });
+					const backfilledSql = generatedSql.replace(
+						'-- step data:entry.payload (data)',
+						'-- step data:entry.payload (data)\nupdate entry set payload = payload where payload is not null;'
+					);
+					yield* fs.writeFileString(second, backfilledSql);
+					expect(migrationFileRules([{ name: '0002_schema.sql', sql: backfilledSql }])).toEqual([]);
+					yield* prepare_migrations(directory, after, { kind: 'generate' });
+					yield* prepare_migrations(directory, after, { kind: 'verify' });
 
-				const legacySql = generatedSql.replace(/^-- action-required:.*\n/m, '');
-				expect(migrationFileRules([{ name: '0002_schema.sql', sql: legacySql }])).toEqual([]);
-			})
-		).pipe(Effect.provide(NodeServices.layer))
+					const legacySql = generatedSql.replace(/^-- action-required:.*\n/m, '');
+					expect(migrationFileRules([{ name: '0002_schema.sql', sql: legacySql }])).toEqual([]);
+				})
+			).pipe(Effect.provide(BunServices.layer))
 	);
 });

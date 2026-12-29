@@ -1,19 +1,24 @@
 <!--
 @component
 The approval decision buttons (`Approve`, `Reject`, `Request changes`, `Withdraw`) and two-step reason form for one
-approval request; a request holding many rows says a decision takes them all. Shared by `ApprovalPanel` and
-`RecordShell`'s footer.
+approval request; rejecting opens a confirmation modal detailing the exact rollback impact (including any in-flight
+baseline rebase). Shared by `ApprovalPanel` and `RecordShell`'s footer.
 -->
 <script lang="ts">
 	import { Effect } from 'effect';
 	import type { ApprovalDecision, ApprovalView, Outcome, UiContext } from '../client/contract.js';
 	import { actOutcome, outcomeText } from '../actions/outcome.js';
 	import { fuselage_of } from '../client/context.js';
+	import Alert from '../primitives/alert/alert.svelte';
 	import { Button } from '../primitives/button/index.js';
+	import * as Dialog from '../primitives/dialog/index.js';
+	import Icon from '../primitives/icon/iconify.svelte';
+	import Spinner from '../primitives/spinner/spinner.svelte';
 	import Textarea from '../primitives/textarea/textarea.svelte';
 	import { fork } from '../effect/index.js';
 	import { catalogText, label, msg } from '../text/messages.js';
 	import { heldRows } from './row.js';
+	import { canSubmitRejection, describeRejectionImpact } from './rejection.kernel.js';
 
 	let {
 		ctx,
@@ -30,6 +35,12 @@ approval request; a request holding many rows says a decision takes them all. Sh
 	const fuselage = $derived(fuselage_of(ctx));
 	const ids = $props.id();
 	const held = $derived(heldRows(request).length);
+	const rejectImpact = $derived(describeRejectionImpact(request));
+	const childTotal = $derived(
+		rejectImpact.childCounts.create +
+			rejectImpact.childCounts.update +
+			rejectImpact.childCounts.delete
+	);
 	type Move = ApprovalView['moves'][number];
 
 	const DECISIONS = ['approve', 'reject', 'request_changes', 'withdraw'] as const;
@@ -46,21 +57,46 @@ approval request; a request holding many rows says a decision takes them all. Sh
 
 	type Phase =
 		| { readonly kind: 'idle' }
-		| { readonly kind: 'confirming'; readonly request: string; readonly revision: number; readonly move: Move; readonly reason: string }
-		| { readonly kind: 'submitting'; readonly request: string; readonly revision: number; readonly move: Move; readonly reason: string };
+		| {
+				readonly kind: 'confirming';
+				readonly request: string;
+				readonly revision: number;
+				readonly move: Move;
+				readonly reason: string;
+		  }
+		| {
+				readonly kind: 'submitting';
+				readonly request: string;
+				readonly revision: number;
+				readonly move: Move;
+				readonly reason: string;
+		  };
 
 	let phase = $state<Phase>({ kind: 'idle' });
-	let notice = $state<{ readonly request: string; readonly text: string; readonly tone: 'status' | 'error' } | null>(null);
+	let notice = $state<{
+		readonly request: string;
+		readonly text: string;
+		readonly tone: 'status' | 'error';
+	} | null>(null);
 
-	const active = $derived(phase.kind !== 'idle' && phase.request === request.id && phase.revision === request.revision ? phase : null);
+	const active = $derived(
+		phase.kind !== 'idle' && phase.request === request.id && phase.revision === request.revision
+			? phase
+			: null
+	);
+	const rejecting = $derived(active !== null && active.move.decision === 'reject' ? active : null);
+	const inlineActive = $derived(
+		active !== null && active.move.decision !== 'reject' ? active : null
+	);
 	const busy = $derived(phase.kind === 'submitting');
 	const currentNotice = $derived(notice !== null && notice.request === request.id ? notice : null);
 
 	function decide(v: ApprovalView) {
-		if (phase.kind !== 'confirming' || phase.request !== v.id || phase.revision !== v.revision) return;
+		if (phase.kind !== 'confirming' || phase.request !== v.id || phase.revision !== v.revision)
+			return;
 		const { move, reason } = phase;
 		const note = reason.trim();
-		if (move.reason === 'required' && note === '') return;
+		if (!canSubmitRejection(move.reason, note)) return;
 		phase = { kind: 'submitting', request: v.id, revision: v.revision, move, reason };
 		fork(
 			actOutcome(
@@ -105,7 +141,7 @@ approval request; a request holding many rows says a decision takes them all. Sh
 {#if request.moves.length > 0 || currentNotice !== null}
 	<div
 		class={inline
-			? active !== null || currentNotice !== null
+			? inlineActive !== null || currentNotice !== null
 				? 'flex w-full flex-col gap-2 border-t pt-2 text-sm'
 				: 'inline-flex flex-wrap items-center gap-2'
 			: 'flex flex-col gap-2'}
@@ -116,7 +152,7 @@ approval request; a request holding many rows says a decision takes them all. Sh
 			{#if held > 1}<p class="text-caption" data-view="approval-applies-all">
 					{msg(fuselage, 'approval.appliesAll', { n: held, rows: label(fuselage, request.model) })}
 				</p>{/if}
-			{#if active === null}
+			{#if inlineActive === null}
 				<div class="flex flex-wrap gap-2">
 					{#each decisions(request) as move (move.decision)}
 						<Button
@@ -125,7 +161,13 @@ approval request; a request holding many rows says a decision takes them all. Sh
 							disabled={busy}
 							data-decision={move.decision}
 							onclick={() => {
-								phase = { kind: 'confirming', request: request.id, revision: request.revision, move, reason: '' };
+								phase = {
+									kind: 'confirming',
+									request: request.id,
+									revision: request.revision,
+									move,
+									reason: ''
+								};
 								notice = null;
 							}}>{decisionText(move.decision)}</Button
 						>
@@ -134,24 +176,24 @@ approval request; a request holding many rows says a decision takes them all. Sh
 			{:else}
 				<form
 					class="flex flex-col gap-2"
-					data-decision={active.move.decision}
+					data-decision={inlineActive.move.decision}
 					onsubmit={(e) => {
 						e.preventDefault();
 						decide(request);
 					}}
 				>
 					<label for={`${ids}-reason`} class="text-label"
-						>{decisionText(active.move.decision)} · {active.move.reason === 'required'
+						>{decisionText(inlineActive.move.decision)} · {inlineActive.move.reason === 'required'
 							? msg(fuselage, 'approval.reasonRequired')
 							: msg(fuselage, 'approval.reasonOptional')}</label
 					>
 					<Textarea
 						id={`${ids}-reason`}
 						rows={inline ? 2 : 3}
-						required={active.move.reason === 'required'}
+						required={inlineActive.move.reason === 'required'}
 						disabled={busy}
 						bind:value={
-							() => active.reason,
+							() => inlineActive.reason,
 							(next) => {
 								if (phase.kind === 'confirming' && phase.request === request.id) {
 									phase = { ...phase, reason: String(next ?? '') };
@@ -171,20 +213,155 @@ approval request; a request holding many rows says a decision takes them all. Sh
 						>
 						<Button
 							type="submit"
-							variant={active.move.decision === 'reject' ? 'destructive' : 'default'}
-							disabled={busy || (active.move.reason === 'required' && active.reason.trim() === '')}
-							data-confirm>{decisionText(active.move.decision)}</Button
+							variant="default"
+							disabled={busy || !canSubmitRejection(inlineActive.move.reason, inlineActive.reason)}
+							data-confirm>{decisionText(inlineActive.move.decision)}</Button
 						>
 					</div>
 				</form>
 			{/if}
 		{/if}
-		{#if currentNotice}<p
+		{#if currentNotice && rejecting === null}<p
 				role={currentNotice.tone === 'error' ? 'alert' : 'status'}
-				class={currentNotice.tone === 'error' ? 'text-destructive text-xs' : 'text-muted-foreground text-xs'}
+				class={currentNotice.tone === 'error'
+					? 'text-destructive text-xs'
+					: 'text-muted-foreground text-xs'}
 				data-view="approval-notice"
 			>
 				{currentNotice.text}
 			</p>{/if}
 	</div>
 {/if}
+
+<Dialog.Root
+	open={rejecting !== null}
+	on_open_change={(open) => {
+		if (!open && !busy) phase = { kind: 'idle' };
+	}}
+>
+	{#if rejecting !== null}
+		<Dialog.Content class="max-w-md" data-view="approval-reject-dialog">
+			<Dialog.Header>
+				<Dialog.Title class="flex items-center gap-2">
+					<Icon icon="lucide:triangle-alert" class="text-destructive size-4 shrink-0" />
+					<span>{msg(fuselage, 'approval.rejectTitle')}</span>
+				</Dialog.Title>
+				<Dialog.Description>
+					{#if rejectImpact.effect === 'remove_created'}
+						{msg(fuselage, 'approval.rejectCreateImpact')}
+					{:else if rejectImpact.effect === 'revert_updated'}
+						{msg(fuselage, 'approval.rejectUpdateImpact')}
+					{:else if rejectImpact.effect === 'cancel_delete'}
+						{msg(fuselage, 'approval.rejectDeleteImpact')}
+					{:else}
+						{msg(fuselage, 'approval.rejectBulkImpact', { n: rejectImpact.rootCount })}
+					{/if}
+				</Dialog.Description>
+			</Dialog.Header>
+
+			<div class="flex flex-col gap-3">
+				{#if rejectImpact.effect === 'revert_updated' && rejectImpact.changedRootFields.length > 0}
+					<p class="text-muted-foreground text-xs" data-reject-fields>
+						{msg(fuselage, 'approval.rejectUpdateFields', {
+							fields: rejectImpact.changedRootFields
+								.map((f) => label(fuselage, request.model, f))
+								.join(', ')
+						})}
+					</p>
+				{/if}
+
+				{#if rejectImpact.effect === 'bulk'}
+					<p class="text-muted-foreground text-xs" data-reject-bulk>
+						{msg(fuselage, 'approval.rejectBulkBreakdown', {
+							created: rejectImpact.rootCounts.create,
+							updated: rejectImpact.rootCounts.update,
+							deleted: rejectImpact.rootCounts.delete
+						})}
+					</p>
+				{/if}
+
+				{#if childTotal > 0}
+					<p class="text-muted-foreground text-xs" data-reject-children>
+						{msg(fuselage, 'approval.rejectChildrenImpact', {
+							created: rejectImpact.childCounts.create,
+							updated: rejectImpact.childCounts.update,
+							deleted: rejectImpact.childCounts.delete
+						})}
+					</p>
+				{/if}
+
+				{#if rejectImpact.hasRebasedBaseline}
+					<Alert variant="warning" size="sm" data-reject-rebased>
+						<Icon icon="lucide:git-branch" class="size-4 shrink-0" />
+						<p class="text-xs">{msg(fuselage, 'approval.rejectRebasedNote')}</p>
+					</Alert>
+				{/if}
+
+				<form
+					id={`${ids}-reject-form`}
+					class="flex flex-col gap-2"
+					data-decision="reject"
+					onsubmit={(e) => {
+						e.preventDefault();
+						decide(request);
+					}}
+				>
+					<label for={`${ids}-reject-reason`} class="text-label">
+						{decisionText('reject')} · {rejecting.move.reason === 'required'
+							? msg(fuselage, 'approval.reasonRequired')
+							: msg(fuselage, 'approval.reasonOptional')}
+					</label>
+					<Textarea
+						id={`${ids}-reject-reason`}
+						rows={3}
+						required={rejecting.move.reason === 'required'}
+						disabled={busy}
+						bind:value={
+							() => rejecting.reason,
+							(next) => {
+								if (phase.kind === 'confirming' && phase.request === request.id) {
+									phase = { ...phase, reason: String(next ?? '') };
+								}
+							}
+						}
+					/>
+					{#if currentNotice}
+						<p
+							role={currentNotice.tone === 'error' ? 'alert' : 'status'}
+							class={currentNotice.tone === 'error'
+								? 'text-destructive text-xs'
+								: 'text-muted-foreground text-xs'}
+							data-view="approval-notice"
+						>
+							{currentNotice.text}
+						</p>
+					{/if}
+				</form>
+			</div>
+
+			<Dialog.Footer>
+				<Button
+					type="button"
+					variant="ghost"
+					disabled={busy}
+					data-back
+					onclick={() => {
+						phase = { kind: 'idle' };
+					}}
+				>
+					{msg(fuselage, 'record.cancel')}
+				</Button>
+				<Button
+					type="submit"
+					form={`${ids}-reject-form`}
+					variant="destructive"
+					disabled={busy || !canSubmitRejection(rejecting.move.reason, rejecting.reason)}
+					data-confirm
+				>
+					{#if busy}<Spinner class="size-3.5" />{/if}
+					{msg(fuselage, 'approval.rejectConfirm')}
+				</Button>
+			</Dialog.Footer>
+		</Dialog.Content>
+	{/if}
+</Dialog.Root>

@@ -4,7 +4,10 @@ export function reactive<T extends object>(value: T): T {
 	return s;
 }
 /** Everything `read` answers as its sources change, from now until `stop`. */
-export function watched<T>(read: () => T): { readonly seen: readonly T[]; readonly stop: () => void } {
+export function watched<T>(read: () => T): {
+	readonly seen: readonly T[];
+	readonly stop: () => void;
+} {
 	const seen: T[] = [];
 	const stop = $effect.root(() => {
 		$effect(() => {

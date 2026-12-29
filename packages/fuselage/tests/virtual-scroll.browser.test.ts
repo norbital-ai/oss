@@ -20,8 +20,7 @@ import VirtualMatrixHarness from './support/virtual-matrix-harness.svelte';
 import { required } from './support/required.ts';
 import './support/shell.css';
 
-const nextFrame = () =>
-	new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 const twoFrames = async () => {
 	await nextFrame();
@@ -41,7 +40,11 @@ function visibleItemsIn(port: Element, selector: string): Element[] {
 }
 
 /** A query's option for `model` (`limit`, `after`, …) as it was sent. */
-function queryOption(read: { readonly a: readonly unknown[] }, model: string, key: string): unknown {
+function queryOption(
+	read: { readonly a: readonly unknown[] },
+	model: string,
+	key: string
+): unknown {
 	const q = read.a[0];
 	if (typeof q !== 'object' || q === null || Array.isArray(q) || !(model in q)) return undefined;
 	const spec = Reflect.get(q, model);
@@ -49,7 +52,11 @@ function queryOption(read: { readonly a: readonly unknown[] }, model: string, ke
 	return Reflect.get(spec, key);
 }
 
-function queryLimit(read: { readonly a: readonly unknown[] }, model: string, fallback: number): number {
+function queryLimit(
+	read: { readonly a: readonly unknown[] },
+	model: string,
+	fallback: number
+): number {
 	const limit = queryOption(read, model, 'limit');
 	return typeof limit === 'number' ? limit : fallback;
 }
@@ -161,7 +168,9 @@ it('virtualizes Table smoothly across rapid scrolls and flips pages without skel
 
 		expect(scroller.getAttribute('aria-busy')).toBe('true');
 		expect(target.querySelector('[data-table-skeleton]')).toBeNull();
-		expect(scroller.querySelectorAll('tbody > tr:not([aria-hidden="true"])').length).toBeGreaterThan(0);
+		expect(
+			scroller.querySelectorAll('tbody > tr:not([aria-hidden="true"])').length
+		).toBeGreaterThan(0);
 
 		// Resolve Page 2: new page renders and scroll rewinds to top.
 		page2Gate.release?.();
@@ -342,12 +351,16 @@ it('keeps 2D sticky matrix aligned and flicker-free across rapid vertical, horiz
 
 			// Sticky corner, top headers, and left column stay pinned to viewport edges.
 			const portRect = port.getBoundingClientRect();
-			const cornerRect = required(port.querySelector('[data-matrix-corner]')).getBoundingClientRect();
+			const cornerRect = required(
+				port.querySelector('[data-matrix-corner]')
+			).getBoundingClientRect();
 			expect(Math.abs(cornerRect.top - portRect.top)).toBeLessThanOrEqual(2);
 			expect(Math.abs(cornerRect.left - portRect.left)).toBeLessThanOrEqual(2);
 
 			const sampleRow = required(visibleRows[0]);
-			const personRect = required(sampleRow.querySelector('[data-matrix-person]')).getBoundingClientRect();
+			const personRect = required(
+				sampleRow.querySelector('[data-matrix-person]')
+			).getBoundingClientRect();
 			expect(Math.abs(personRect.left - portRect.left)).toBeLessThanOrEqual(2);
 
 			// Every visible day header aligns 1:1 with its body cell and preserves its exact 72px width.
@@ -367,7 +380,9 @@ it('keeps 2D sticky matrix aligned and flicker-free across rapid vertical, horiz
 		// After the velocity settle window, directional overscan decays back to base overscan.
 		port.scrollLeft = 600;
 		port.dispatchEvent(new Event('scroll'));
-		await expect.poll(() => port.querySelectorAll('[data-matrix-col]').length).toBeLessThanOrEqual(20);
+		await expect
+			.poll(() => port.querySelectorAll('[data-matrix-col]').length)
+			.toBeLessThanOrEqual(20);
 	} finally {
 		await unmount(view);
 		target.remove();

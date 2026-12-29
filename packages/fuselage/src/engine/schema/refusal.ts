@@ -33,7 +33,9 @@ export function refusalOf(
 					message,
 					...extra,
 					// a page captions what the rule covers (`page/failure-words.ts`)
-					...(meta === undefined ? {} : { values: { model: meta.model, fields: meta.fields.join(',') } })
+					...(meta === undefined
+						? {}
+						: { values: { model: meta.model, fields: meta.fields.join(',') } })
 				};
 	switch (e.sqlstate) {
 		case '23505':
@@ -53,9 +55,11 @@ export function refusalOf(
 					)
 				: refused('missing_ref', `the referenced record does not exist (${names || e.constraint})`);
 		case '23514': {
-			if (meta?.kind === 'locked') return refused('locked', 'This record is locked and cannot be changed.');
+			if (meta?.kind === 'locked')
+				return refused('locked', 'This record is locked and cannot be changed.');
 			// the native row rules (store `rules.ts`) name no constraint: a state move, a new row's initial state, a key
-			if (meta === undefined && e.constraint === undefined) return refused('invalid_input', e.message);
+			if (meta === undefined && e.constraint === undefined)
+				return refused('invalid_input', e.message);
 			const rule = names || e.constraint;
 			return refused(
 				'check',
@@ -85,9 +89,9 @@ export function refusalOf(
 		}
 		case '22003':
 			return refused('overflow', 'a number is out of range', {});
+		// `lock_timeout` (`55P03`, wire.ts): a concurrent act held a lock this statement needs; replayed once, then `conflict`
 		case '40001':
 		case '40P01':
-		// `lock_timeout` (wire.ts): a concurrent act held a lock this statement needs; replayed once, then `conflict`
 		case '55P03':
 			return 'conflict';
 		case '57014':

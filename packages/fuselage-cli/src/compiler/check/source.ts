@@ -7,11 +7,24 @@ import { Schema } from 'effect';
 import type { AST } from 'svelte/compiler';
 import { Visitor, type ESTree } from 'vite';
 import type { EngineManifest } from '@norbital-ai/fuselage/engine';
-import { driver_of, framework_keys, SYSTEM } from '@norbital-ai/fuselage/tooling';
+import { driver_of, framework_keys, narrowerThan, SYSTEM } from '@norbital-ai/fuselage/tooling';
+import { isVerifySpecPath } from '@norbital-ai/host-api';
 import type { Discovered } from '../discover.ts';
+import { ALLOWED_PURE_PACKAGES, lintPureKernel, scanImports } from '../../verify/spec-lint.ts';
 import { FRESH, type Kept } from './kept.ts';
 import { Finding } from './rules.ts';
-import { resolveImport, syntaxOf, type Sources, type Syntax } from './syntax.ts';
+import {
+	dotted,
+	isRecord,
+	isSuppressed,
+	resolveImport,
+	syntaxOf,
+	unwrap as unwrapExpr,
+	walk as walkSyntax,
+	type Sources,
+	type Syntax
+} from './syntax.ts';
+export { isRecord, isSuppressed, unwrapExpr };
 import {
 	buildScriptEnv,
 	collapse,
@@ -39,10 +52,12 @@ const AUTOMATION_PATH = /^src\/automation\/(?:.+\/)?\+([^/]+)\.automation\.ts$/;
 const CATALOG_PATH = /\/\+([^/]+\.)?messages\.ts$/;
 
 const ITERATORS = new Set(['map', 'flatMap', 'forEach', 'filter', 'reduce', 'some', 'every']);
-const EXTERNAL_IO = /^ctx\.(?:request|send|web\.\w+|ai\.(?:sys_1|sys_2|embed)(?:\.\w+)?|browser\.\w+|geo\.\w+)$/;
+const EXTERNAL_IO =
+	/^ctx\.(?:request|send|web\.\w+|ai\.(?:sys_1|sys_2|embed)(?:\.\w+)?|browser\.\w+|geo\.\w+)$/;
 const EXTERNAL_WALL_IO = /^ctx\.(?:request|send|notify|web\.\w+|browser\.\w+)$/;
 const LOCAL_QUERY_IO = /^ctx\.query(?:\.\w+|\[.+\])$/;
-const LOCAL_DATA_IO = /^(?:ctx\.(?:query|create|update|delete|import|erase)(?:\.\w+|\[.+\])|ctx\.transaction)$/;
+const LOCAL_DATA_IO =
+	/^(?:ctx\.(?:query|create|update|delete|import|erase)(?:\.\w+|\[.+\])|ctx\.transaction)$/;
 const LAYOUT_PRIMITIVES = new Set([
 	'Stack',
 	'Inline',
@@ -71,12 +86,16 @@ const FORM_CONTROLS = new Set([
 	'Bound'
 ]);
 const FORM_FIELDS = new Set(['Field', 'FieldControl']);
-const MARGIN_OR_SPACE_BAD = /(?:^|[\s:'"`])(-?(?:mt|mb|ml|mr|my|mx|ms|me|space-x|space-y)-(?:\d+(?:\.\d+)?|px|auto|\[[^\s'"`]+\]))(?=$|[\s'"`])/;
-const VIEWPORT_UNIT_BAD = /(?:^|[\s:'"`])((?:min-|max-)?(?:h|w)-screen|(?:min-|max-)?(?:h|w)-\[[^\s'"`\]]*\d+(?:\.\d+)?v[hw][^\s'"`\]]*\])(?=$|[\s'"`])/;
+const MARGIN_OR_SPACE_BAD =
+	/(?:^|[\s:'"`])(-?(?:mt|mb|ml|mr|my|mx|ms|me|space-x|space-y)-(?:\d+(?:\.\d+)?|px|auto|\[[^\s'"`]+\]))(?=$|[\s'"`])/;
+const VIEWPORT_UNIT_BAD =
+	/(?:^|[\s:'"`])((?:min-|max-)?(?:h|w)-screen|(?:min-|max-)?(?:h|w)-\[[^\s'"`\]]*\d+(?:\.\d+)?v[hw][^\s'"`\]]*\])(?=$|[\s'"`])/;
 const DARK_PREFIX_BAD = /(?:^|[\s'"`])(dark:[^\s'"`]+)/;
 const MOTION_OR_WRAP_BAD = /(?:^|[\s:'"`])(transition-all|ease-in|scale-0|break-all)(?=$|[\s'"`])/;
-const RESPONSIVE_LAYOUT_BAD = /(?:^|[\s'"`])((?:sm|md|lg|xl|2xl):(?:flex|inline-flex|flex-(?:row|col|wrap|nowrap|1|auto|initial|none)|grid|inline-grid|grid-cols-[^\s'"`]+|col-span-[^\s'"`]+|row-span-[^\s'"`]+|gap-[^\s'"`]+|p[xytrblse]?-[^\s'"`]+|w-[^\s'"`]+|min-w-[^\s'"`]+|max-w-[^\s'"`]+|h-[^\s'"`]+|min-h-[^\s'"`]+|max-h-[^\s'"`]+))(?=$|[\s'"`])/g;
-const PRIMITIVE_LAYOUT_BAD = /(?:^|[\s:'"`])(flex|inline-flex|flex-col|flex-row|flex-1|grow|grid|inline-grid|grid-cols-[^\s'"`]+|gap-(?:[xy]-)?[^\s'"`]+|items-[^\s'"`]+|justify-[^\s'"`]+|self-[^\s'"`]+|place-[^\s'"`]+|divide-[^\s'"`]+|h-full|h-dvh|(?:h|w)-\[[^\s'"`]+\])(?=$|[\s'"`])/g;
+const RESPONSIVE_LAYOUT_BAD =
+	/(?:^|[\s'"`])((?:sm|md|lg|xl|2xl):(?:flex|inline-flex|flex-(?:row|col|wrap|nowrap|1|auto|initial|none)|grid|inline-grid|grid-cols-[^\s'"`]+|col-span-[^\s'"`]+|row-span-[^\s'"`]+|gap-[^\s'"`]+|p[xytrblse]?-[^\s'"`]+|w-[^\s'"`]+|min-w-[^\s'"`]+|max-w-[^\s'"`]+|h-[^\s'"`]+|min-h-[^\s'"`]+|max-h-[^\s'"`]+))(?=$|[\s'"`])/g;
+const PRIMITIVE_LAYOUT_BAD =
+	/(?:^|[\s:'"`])(flex|inline-flex|flex-col|flex-row|flex-1|grow|grid|inline-grid|grid-cols-[^\s'"`]+|gap-(?:[xy]-)?[^\s'"`]+|items-[^\s'"`]+|justify-[^\s'"`]+|self-[^\s'"`]+|place-[^\s'"`]+|divide-[^\s'"`]+|h-full|h-dvh|(?:h|w)-\[[^\s'"`]+\])(?=$|[\s'"`])/g;
 const CHART_TAG = /<Chart\b([^>]*?)\/?>/g;
 const CHART_MEASURE = /^(?:count|(?:sum|avg|min|max)\.\w+)$/;
 
@@ -117,12 +136,15 @@ const PROSE_COMPONENTS = new Set(['Markdown', 'Prose', 'RichText']);
 const PROSE_CLASS = /(?:^|[\s:'"`])prose(?:$|[\s-'"`])/;
 const FONT_WEIGHT_BAD = /(?:^|[\s:'"`])(font-(?:semibold|bold))(?=$|[\s'"`])/;
 const TEXT_SIZE_BAD = /(?:^|[\s:'"`])(text-(?:lg|xl|[2-9]xl))(?=$|[\s'"`])/;
-const TEXT_MARKETING_BAD = /(?:^|[\s:'"`])(text-(?:marketing-(?:display|title|section)|display|title|section))(?=$|[\s'"`])/;
+const TEXT_MARKETING_BAD =
+	/(?:^|[\s:'"`])(text-(?:marketing-(?:display|title|section)|display|title|section))(?=$|[\s'"`])/;
 const TEXT_ARBITRARY_BAD = /(?:^|[\s:'"`])(text-\[[^\s'"`]*)/;
-const TEXT_ROLE_TOKEN = /(?:^|[\s:'"`])(text-(?:meta|overline|label|caption|heading|metric|subhead|body|eyebrow|lede|marketing-(?:display|title|section)))(?=$|[\s'"`])/;
+const TEXT_ROLE_TOKEN =
+	/(?:^|[\s:'"`])(text-(?:meta|overline|label|caption|heading|metric|subhead|body|eyebrow|lede|marketing-(?:display|title|section)))(?=$|[\s'"`])/;
 const LEADING_TOKEN = /(?:^|[\s:'"`])(leading-[^\s'"`]+)/;
 const RAW_UNICODE_ICON = /[▲▼ℹ⚠]/;
-const SELF_SIZED_CLASS = /(?:^|[\s:'"`])((?:w|h)-(?:\d+(?:\.\d+)?|\[[^\s'"`]*)|min-(?:w|h)-(?:[1-9]\d*(?:\.\d+)?|\[[^\s'"`]*))(?=$|[\s'"`])/;
+const SELF_SIZED_CLASS =
+	/(?:^|[\s:'"`])((?:w|h)-(?:\d+(?:\.\d+)?|\[[^\s'"`]*)|min-(?:w|h)-(?:[1-9]\d*(?:\.\d+)?|\[[^\s'"`]*))(?=$|[\s'"`])/;
 const TRANSLATABLE_ATTRS = new Set([
 	'title',
 	'description',
@@ -167,48 +189,7 @@ const isUntranslatedRawText = (raw: string): boolean => {
 		.reduce((sum, word) => sum + word.length, 0);
 	return letterCount >= 2;
 };
-const ALLOW_COMMENT = /(?:repository-health|fuselage-check):allow\s+([^\n]*)/;
-const COMMENT_LINE = /^(?:<!--|\/\/|\/\*|\*)|(?:-->|\*\/)$/;
-
-const lineAllows = (lineText: string, rule: string): boolean => {
-	const m = ALLOW_COMMENT.exec(lineText);
-	if (m === null) return false;
-	const head = (m[1] ?? '').split(/--|-->|\*\//)[0] ?? '';
-	const tokens = head.trim().split(/[\s,]+/);
-	return tokens.includes(rule) || tokens.includes(`check/${rule}`);
-};
-
-export const isSuppressed = (
-	lines: readonly string[],
-	rule: string,
-	...atLines: readonly (number | undefined)[]
-): boolean => {
-	for (const line of atLines) {
-		if (line === undefined || line < 1 || line > lines.length) continue;
-		if (lineAllows(lines[line - 1] ?? '', rule)) return true;
-		let inHtmlComment = false;
-		for (let i = line - 2; i >= 0; i--) {
-			const trimmed = (lines[i] ?? '').trim();
-			if (inHtmlComment) {
-				if (lineAllows(trimmed, rule)) return true;
-				if (trimmed.includes('<!--')) inHtmlComment = false;
-				continue;
-			}
-			if (trimmed === '') break;
-			if (trimmed.endsWith('-->') && !trimmed.includes('<!--')) {
-				if (lineAllows(trimmed, rule)) return true;
-				inHtmlComment = true;
-				continue;
-			}
-			if (!COMMENT_LINE.test(trimmed)) break;
-			if (lineAllows(trimmed, rule)) return true;
-		}
-	}
-	return false;
-};
-
 type StrChunk = { readonly value: string; readonly start: number };
-export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
 const exprStrings = (
 	node: unknown,
@@ -304,9 +285,7 @@ const classStrings = (el: AnyElement, text: string): StrChunk[] => {
 
 const isProseContainer = (el: AnyElement, classes: readonly StrChunk[]): boolean =>
 	(el.type === 'Component' &&
-		(PROSE_COMPONENTS.has(el.name) ||
-			el.name.endsWith('Markdown') ||
-			el.name.endsWith('Prose'))) ||
+		(PROSE_COMPONENTS.has(el.name) || el.name.endsWith('Markdown') || el.name.endsWith('Prose'))) ||
 	classes.some((c) => PROSE_CLASS.test(c.value));
 
 const isSignificantBodyNode = (node: FragmentNode): boolean => {
@@ -320,7 +299,12 @@ const isEmptyOrStateOnly = (nodes: readonly FragmentNode[]): boolean => {
 	const sig = nodes.filter(isSignificantBodyNode);
 	if (sig.length === 0) return true;
 	const only = sig[0];
-	return sig.length === 1 && only !== undefined && only.type === 'Component' && only.name === 'EmptyState';
+	return (
+		sig.length === 1 &&
+		only !== undefined &&
+		only.type === 'Component' &&
+		only.name === 'EmptyState'
+	);
 };
 
 /** Returns the sole `<Table>` if `nodes` renders a single `<Table>` as its body (including behind `#key` or an `#if`/`EmptyState` gate). */
@@ -334,7 +318,10 @@ const singleTableBody = (nodes: readonly FragmentNode[]): AST.Component | undefi
 	if (only.type === 'IfBlock') {
 		const a = singleTableBody(only.consequent.nodes);
 		const b = only.alternate === null ? undefined : singleTableBody(only.alternate.nodes);
-		if (a !== undefined && (only.alternate === null || b !== undefined || isEmptyOrStateOnly(only.alternate.nodes)))
+		if (
+			a !== undefined &&
+			(only.alternate === null || b !== undefined || isEmptyOrStateOnly(only.alternate.nodes))
+		)
 			return a;
 		if (b !== undefined && isEmptyOrStateOnly(only.consequent.nodes)) return b;
 	}
@@ -487,10 +474,7 @@ type MessageRefs = {
 };
 
 const addMessagePrefix = (prefix: string, out: Set<string>): void => {
-	if (
-		prefix.length >= 2 &&
-		(prefix.includes('.') || prefix.endsWith('_') || prefix.endsWith('-'))
-	)
+	if (prefix.length >= 2 && (prefix.includes('.') || prefix.endsWith('_') || prefix.endsWith('-')))
 		out.add(prefix);
 };
 
@@ -565,7 +549,11 @@ const isConventionMessageKey = (m: EngineManifest, key: string): boolean => {
 			if (parts.length === 3) return parts[2] === 'label';
 			if (parts[2] === 'input' && (parts[3] === 'fields' || parts[3] === 'help')) {
 				const fieldName = parts[4];
-				if (fieldName === undefined || autoSpec.input === undefined || !Object.hasOwn(autoSpec.input, fieldName))
+				if (
+					fieldName === undefined ||
+					autoSpec.input === undefined ||
+					!Object.hasOwn(autoSpec.input, fieldName)
+				)
 					return false;
 				if (parts.length === 5) return true;
 				if (parts.length === 6 && parts[3] === 'fields') {
@@ -626,11 +614,7 @@ const collectMarkupMessageRefs = (node: unknown, refs: MessageRefs): void => {
 		const first = node.quasis[0];
 		const val = isRecord(first) && isRecord(first.value) ? first.value : undefined;
 		const head =
-			typeof val?.cooked === 'string'
-				? val.cooked
-				: typeof val?.raw === 'string'
-					? val.raw
-					: '';
+			typeof val?.cooked === 'string' ? val.cooked : typeof val?.raw === 'string' ? val.raw : '';
 		if (node.expressions.length === 0) {
 			if (head !== '') refs.strings.add(head);
 		} else {
@@ -649,7 +633,11 @@ const collectMarkupMessageRefs = (node: unknown, refs: MessageRefs): void => {
 		addMessagePrefix(node.left.value, refs.prefixes);
 	}
 	if (type === 'Attribute' && Array.isArray(node.value)) {
-		if (node.value.every((part) => isRecord(part) && part.type === 'Text' && typeof part.data === 'string')) {
+		if (
+			node.value.every(
+				(part) => isRecord(part) && part.type === 'Text' && typeof part.data === 'string'
+			)
+		) {
 			const joined = node.value
 				.map((part) => (isRecord(part) && typeof part.data === 'string' ? part.data : ''))
 				.join('');
@@ -700,36 +688,6 @@ type ControlledColumn = {
 	readonly start: number;
 };
 
-export const unwrapExpr = (node: unknown): unknown => {
-	let cur = node;
-	while (isRecord(cur)) {
-		if (
-			(cur.type === 'TSAsExpression' ||
-				cur.type === 'TSSatisfiesExpression' ||
-				cur.type === 'TSNonNullExpression' ||
-				cur.type === 'TSTypeAssertion' ||
-				cur.type === 'ParenthesizedExpression') &&
-			'expression' in cur
-		) {
-			cur = cur.expression;
-			continue;
-		}
-		if (
-			cur.type === 'CallExpression' &&
-			isRecord(cur.callee) &&
-			cur.callee.type === 'Identifier' &&
-			cur.callee.name === '$derived' &&
-			Array.isArray(cur.arguments) &&
-			cur.arguments.length === 1
-		) {
-			cur = cur.arguments[0];
-			continue;
-		}
-		break;
-	}
-	return cur;
-};
-
 export const propName = (key: unknown, computed: unknown): string | undefined => {
 	if (computed === true || !isRecord(key)) return undefined;
 	if (key.type === 'Identifier' && typeof key.name === 'string') return key.name;
@@ -763,8 +721,15 @@ export const collectColumnArrays = (
 	}
 };
 
-export const readControlledColumns = (arrayNode: unknown, fallbackStart: number): ControlledColumn[] => {
-	if (!isRecord(arrayNode) || arrayNode.type !== 'ArrayExpression' || !Array.isArray(arrayNode.elements))
+export const readControlledColumns = (
+	arrayNode: unknown,
+	fallbackStart: number
+): ControlledColumn[] => {
+	if (
+		!isRecord(arrayNode) ||
+		arrayNode.type !== 'ArrayExpression' ||
+		!Array.isArray(arrayNode.elements)
+	)
 		return [];
 	const cols: ControlledColumn[] = [];
 	for (const raw of arrayNode.elements) {
@@ -997,7 +962,11 @@ function checkSvelteMarkup(
 				} else {
 					seen = walkDataViews(node.fragment.nodes, seen);
 				}
-			} else if (node.type === 'RegularElement' || node.type === 'SvelteElement' || node.type === 'KeyBlock') {
+			} else if (
+				node.type === 'RegularElement' ||
+				node.type === 'SvelteElement' ||
+				node.type === 'KeyBlock'
+			) {
 				seen = walkDataViews(node.fragment.nodes, seen);
 			} else if (node.type === 'IfBlock') {
 				const a = walkDataViews(node.consequent.nodes, seen);
@@ -1064,7 +1033,11 @@ function checkSvelteMarkup(
 					emitDirtyExpr(node.expression, node.start, 'expression', undefined, curEnv);
 			} else if (node.type === 'ConstTag') {
 				checkInlineQueries(node.declaration, node.start, false);
-				if (multiLanguage && isRecord(node.declaration) && Array.isArray(node.declaration.declarations)) {
+				if (
+					multiLanguage &&
+					isRecord(node.declaration) &&
+					Array.isArray(node.declaration.declarations)
+				) {
 					const nextVars = new Map(curEnv.vars);
 					for (const d of node.declaration.declarations) {
 						if (
@@ -1103,7 +1076,10 @@ function checkSvelteMarkup(
 					typeof node.context.name === 'string'
 				) {
 					const nextVars = new Map(curEnv.vars);
-					nextVars.set(node.context.name, elemSummary(evalExpr(node.expression, curEnv, undefined, node.start)));
+					nextVars.set(
+						node.context.name,
+						elemSummary(evalExpr(node.expression, curEnv, undefined, node.start))
+					);
 					bodyEnv = { ...curEnv, vars: nextVars };
 				}
 				walk(node.body.nodes, ctx, bodyEnv);
@@ -1169,7 +1145,12 @@ function checkSvelteMarkup(
 						}
 						continue;
 					}
-					if (a.type !== 'Attribute' || a.value === true || a.name === 'class' || a.name.endsWith('_class'))
+					if (
+						a.type !== 'Attribute' ||
+						a.value === true ||
+						a.name === 'class' ||
+						a.name.endsWith('_class')
+					)
 						continue;
 					const isTranslatableAttr =
 						TRANSLATABLE_ATTRS.has(a.name) &&
@@ -1182,7 +1163,12 @@ function checkSvelteMarkup(
 						for (const part of a.value) {
 							if (part.type === 'Text') {
 								checkUnicode({ value: part.data, start: part.start });
-								if (multiLanguage && !skipUntranslated && isTranslatableAttr && isUntranslatedRawText(part.data)) {
+								if (
+									multiLanguage &&
+									!skipUntranslated &&
+									isTranslatableAttr &&
+									isUntranslatedRawText(part.data)
+								) {
 									const preview = part.data.trim().slice(0, 40);
 									emit(
 										'untranslated-text',
@@ -1195,9 +1181,16 @@ function checkSvelteMarkup(
 								const strs: StrChunk[] = [];
 								exprStrings(part.expression, strs, part.start, false);
 								for (const s of strs) checkUnicode(s);
-								if (!/^on[a-z_]/i.test(a.name)) checkInlineQueries(part.expression, part.start, false);
+								if (!/^on[a-z_]/i.test(a.name))
+									checkInlineQueries(part.expression, part.start, false);
 								if (multiLanguage && !skipUntranslated && isTranslatableAttr)
-									emitDirtyExpr(part.expression, part.start, `attribute ${a.name}`, elementLine, curEnv);
+									emitDirtyExpr(
+										part.expression,
+										part.start,
+										`attribute ${a.name}`,
+										elementLine,
+										curEnv
+									);
 							}
 						}
 					} else {
@@ -1207,7 +1200,13 @@ function checkSvelteMarkup(
 						if (!/^on[a-z_]/i.test(a.name)) checkInlineQueries(a.value.expression, a.start, false);
 						if (multiLanguage && !skipUntranslated) {
 							if (isTranslatableAttr)
-								emitDirtyExpr(a.value.expression, a.start, `attribute ${a.name}`, elementLine, curEnv);
+								emitDirtyExpr(
+									a.value.expression,
+									a.start,
+									`attribute ${a.name}`,
+									elementLine,
+									curEnv
+								);
 							else if (a.name in STRUCTURED_DISPLAY_PATHS)
 								checkStructuredProp(a.name, a.value.expression, a.start, elementLine, curEnv);
 						}
@@ -1370,14 +1369,21 @@ function checkSvelteMarkup(
 							'do not wrap <Chart> in <Bound size="viewport">; give charts a bounded panel height (~16–20rem)',
 							ctx.viewportBoundLine
 						);
-					if (ctx.directUnderScroll && (node.name === 'Tabs' || node.name === 'Form' || node.name === 'Board'))
+					if (
+						ctx.directUnderScroll &&
+						(node.name === 'Tabs' || node.name === 'Form' || node.name === 'Board')
+					)
 						emit(
 							'scroll-ownership',
 							node.start,
 							`<Scroll> must not directly wrap <${node.name}>`,
 							ctx.scrollLine
 						);
-					if (ctx.scrollLine !== undefined && node.name === 'Scroll' && staticAttr(node, 'axis') !== 'x')
+					if (
+						ctx.scrollLine !== undefined &&
+						node.name === 'Scroll' &&
+						staticAttr(node, 'axis') !== 'x'
+					)
 						emit(
 							'scroll-ownership',
 							node.start,
@@ -1517,9 +1523,7 @@ function checkSvelteMarkup(
 						node.name === 'Bound' &&
 						staticAttr(node, 'size') === 'viewport';
 					const isVerticalScroll =
-						node.type === 'Component' &&
-						node.name === 'Scroll' &&
-						staticAttr(node, 'axis') !== 'x';
+						node.type === 'Component' && node.name === 'Scroll' && staticAttr(node, 'axis') !== 'x';
 					walk(
 						node.fragment.nodes,
 						{
@@ -1550,7 +1554,8 @@ const within = (outer: Span, at: number) => outer.start <= at && at < outer.end;
 /** The innermost span holding `at`. */
 const innermost = <T extends Span>(spans: readonly T[], at: number) =>
 	spans.reduce<T | undefined>(
-		(best, s) => (within(s, at) && (best === undefined || s.end - s.start < best.end - best.start) ? s : best),
+		(best, s) =>
+			within(s, at) && (best === undefined || s.end - s.start < best.end - best.start) ? s : best,
 		undefined
 	);
 const unwrapEstree = (e: ESTree.Expression): ESTree.Expression => {
@@ -1571,7 +1576,9 @@ const unwrapEstree = (e: ESTree.Expression): ESTree.Expression => {
 const WRITE_CALLEE = /^ctx\.(?:transaction|(?:create|update|delete|import|erase)(?:\.\w+|\[.+\]))$/;
 const isWriteCall = (e: ESTree.Expression, source: (n: Span) => string): boolean => {
 	const inner = unwrapEstree(e);
-	return inner.type === 'CallExpression' && WRITE_CALLEE.test(source(inner.callee).replace(/\s+/g, ''));
+	return (
+		inner.type === 'CallExpression' && WRITE_CALLEE.test(source(inner.callee).replace(/\s+/g, ''))
+	);
 };
 /** A statement that never falls through to the next one: it returns, throws, breaks or continues last. */
 const exits = (s: ESTree.Statement): boolean =>
@@ -1583,7 +1590,9 @@ const exits = (s: ESTree.Statement): boolean =>
 /** A plain member expression's object and property name (`a.b?.c` → `a.b`, `c`). */
 const member = (e: ESTree.Expression) => {
 	const inner = e.type === 'ChainExpression' ? e.expression : e;
-	return inner.type === 'MemberExpression' && !inner.computed && inner.property.type === 'Identifier'
+	return inner.type === 'MemberExpression' &&
+		!inner.computed &&
+		inner.property.type === 'Identifier'
 		? { object: inner.object, name: inner.property.name }
 		: undefined;
 };
@@ -1599,11 +1608,17 @@ const TOAST_CALLEES = new Set([
 const NOTICE_PATHS: readonly (readonly PathStep[])[] = [
 	[{ kind: 'field', name: 'title' }],
 	[{ kind: 'field', name: 'description' }],
-	[{ kind: 'field', name: 'link' }, { kind: 'field', name: 'label' }]
+	[
+		{ kind: 'field', name: 'link' },
+		{ kind: 'field', name: 'label' }
+	]
 ];
 const TOAST_OPTION_PATHS: readonly (readonly PathStep[])[] = [
 	[{ kind: 'field', name: 'description' }],
-	[{ kind: 'field', name: 'action' }, { kind: 'field', name: 'label' }]
+	[
+		{ kind: 'field', name: 'action' },
+		{ kind: 'field', name: 'label' }
+	]
 ];
 
 /** One file's findings, and the declared message keys and key prefixes it names. */
@@ -1752,8 +1767,10 @@ export function sourceRules(
 				WhileStatement: loop,
 				DoWhileStatement: loop,
 				LogicalExpression: (n) => {
-					const left = member(n.left), right = member(n.right);
-					const set = left && member(left.object), before = right && member(right.object);
+					const left = member(n.left),
+						right = member(n.right);
+					const set = left && member(left.object),
+						before = right && member(right.object);
 					if (
 						n.operator === '??' &&
 						left?.name === right?.name &&
@@ -1772,7 +1789,8 @@ export function sourceRules(
 								: undefined;
 					if (key === 'in' || key === 'or') {
 						// Querying once per group of keys is already a batched read.
-						const projection = n.value.type === 'CallExpression' ? member(n.value.callee) : undefined;
+						const projection =
+							n.value.type === 'CallExpression' ? member(n.value.callee) : undefined;
 						const keys = projection?.name === 'map' ? projection.object : n.value;
 						if (keys.type === 'Identifier') setLookups.push({ span: n, value: keys.name });
 					}
@@ -1801,7 +1819,9 @@ export function sourceRules(
 					if (EXTERNAL_IO.test(callee)) externalIo.push(n.start);
 					if (toastEnv !== undefined && TOAST_CALLEES.has(callee) && n.arguments.length >= 1) {
 						const callLine = lineOf(offset + n.start);
-						const firstTaint = collapse(evalExpr(n.arguments[0], toastEnv, undefined, offset + n.start));
+						const firstTaint = collapse(
+							evalExpr(n.arguments[0], toastEnv, undefined, offset + n.start)
+						);
 						if (firstTaint.kind === 'dirty')
 							atFilePos(
 								'untranslated-text',
@@ -1840,7 +1860,8 @@ export function sourceRules(
 					}
 					if (callee === 'ctx.ai.sys_2.infer' && n.arguments.length >= 1) {
 						const arg = n.arguments[0];
-						const req = arg !== undefined && arg.type !== 'SpreadElement' ? unwrapEstree(arg) : undefined;
+						const req =
+							arg !== undefined && arg.type !== 'SpreadElement' ? unwrapEstree(arg) : undefined;
 						if (req?.type === 'ObjectExpression') {
 							let hasSpread = false;
 							let mode: string | undefined;
@@ -1854,7 +1875,12 @@ export function sourceRules(
 								if (key === 'mode') {
 									const val = unwrapEstree(prop.value);
 									if (val.type === 'Literal' && typeof val.value === 'string') mode = val.value;
-								} else if (key === 'tools' || key === 'initial' || key === 'files' || key === 'rules') {
+								} else if (
+									key === 'tools' ||
+									key === 'initial' ||
+									key === 'files' ||
+									key === 'rules'
+								) {
 									needsMulti = true;
 								}
 							}
@@ -1867,7 +1893,8 @@ export function sourceRules(
 						}
 					}
 					if (callee === 'ctx.transaction') transactions.push(n);
-					if (WRITE_CALLEE.test(callee)) writeCalls.push({ span: n, keyed: n.arguments.length >= 2 });
+					if (WRITE_CALLEE.test(callee))
+						writeCalls.push({ span: n, keyed: n.arguments.length >= 2 });
 					if (path.endsWith('.svelte') && callee === '$derived' && n.arguments.length === 1) {
 						const arg = n.arguments[0];
 						if (arg?.type === 'AwaitExpression') {
@@ -1885,7 +1912,9 @@ export function sourceRules(
 					// operators repeat. forEach accepts both data-first and piped forms.
 					const effectIterator = callee === 'Effect.forEach' || callee === 'Effect.reduce';
 					const body = effectIterator
-						? n.arguments.find((arg) => arg.type === 'FunctionExpression' || arg.type === 'ArrowFunctionExpression')
+						? n.arguments.find(
+								(arg) => arg.type === 'FunctionExpression' || arg.type === 'ArrowFunctionExpression'
+							)
 						: n.arguments[0];
 					if (
 						name !== undefined &&
@@ -1901,13 +1930,21 @@ export function sourceRules(
 			}).visit(program);
 			// two writes with nothing yielded between them (not the two arms of one if or ?:, nor after a branch that exits) commit apart: a transaction commits together
 			const apart = (a: number, b: number) =>
-				branches.some(([x, y]) => (within(x, a) && within(y, b)) || (within(y, a) && within(x, b))) ||
-				exited.some((x) => within(x, a) && !within(x, b));
+				branches.some(
+					([x, y]) => (within(x, a) && within(y, b)) || (within(y, a) && within(x, b))
+				) || exited.some((x) => within(x, a) && !within(x, b));
 			for (const [i, a] of writes.entries()) {
 				const b = writes[i + 1];
-				if (b === undefined || innermost(functions, a) !== innermost(functions, b) || apart(a, b)) continue;
-				if (!yields.some((y) => y > a && y < b && innermost(functions, y) === innermost(functions, a)))
-					at('write-split', { start: b, end: b + 1 }, 'these writes commit one after another, so the first can stand alone: give them to one ctx.transaction([…]) to commit together');
+				if (b === undefined || innermost(functions, a) !== innermost(functions, b) || apart(a, b))
+					continue;
+				if (
+					!yields.some((y) => y > a && y < b && innermost(functions, y) === innermost(functions, a))
+				)
+					at(
+						'write-split',
+						{ start: b, end: b + 1 },
+						'these writes commit one after another, so the first can stand alone: give them to one ctx.transaction([…]) to commit together'
+					);
 			}
 			for (const t of tries) {
 				const owner = innermost(functions, t.start);
@@ -1921,11 +1958,18 @@ export function sourceRules(
 			if (isServer) {
 				for (const r of reads) {
 					const ownerFn = innermost(functions, r.start);
-					if (loops.some((l) => {
-						if (!within(l, r.start) || innermost(functions, l.start) !== ownerFn) return false;
-						const item = iterationValues.get(l);
-						return !setLookups.some(({span, value}) => value === item && within(r, span.start) && innermost(functions, span.start) === ownerFn);
-					}))
+					if (
+						loops.some((l) => {
+							if (!within(l, r.start) || innermost(functions, l.start) !== ownerFn) return false;
+							const item = iterationValues.get(l);
+							return !setLookups.some(
+								({ span, value }) =>
+									value === item &&
+									within(r, span.start) &&
+									innermost(functions, span.start) === ownerFn
+							);
+						})
+					)
 						at(
 							'read-in-loop',
 							r,
@@ -2017,6 +2061,7 @@ export function sourceRules(
 		};
 	};
 	for (const [path, text] of sources) {
+		if (isVerifySpecPath(path)) continue;
 		const isCatalog = catalogPaths.has(path);
 		const found = kept.answer(
 			FileFindings,
@@ -2029,6 +2074,9 @@ export function sourceRules(
 	}
 	checkSyncAndCronHygiene(m, sources, kept, all);
 	checkFlatOptionalCustomFields(m, sources, files, all);
+	checkVerifiedServices(sources, files, all);
+	checkActorScopedVerdicts(m, sources, files, all);
+	checkClosedPolicyGrants(m, sources, files, all);
 	if (allRefs !== undefined && m.messages !== undefined) {
 		const catalogPath =
 			files.find((f) => f.role === 'messages')?.path ??
@@ -2037,8 +2085,7 @@ export function sourceRules(
 		const catalogSyntax = syntaxOf(sources, catalogPath),
 			catalogLines = catalogSyntax.lines;
 		const keyLines = catalogKeyLines(catalogSyntax);
-		const fileAllowed =
-			catalogLines.length > 0 && lineAllows(catalogLines[0] ?? '', 'unused-message-key');
+		const fileAllowed = isSuppressed(catalogLines, 'unused-message-key', 1);
 		const prefixes = [...allRefs.prefixes];
 		for (const key of Object.keys(m.messages)) {
 			if (isConventionMessageKey(m, key)) continue;
@@ -2156,7 +2203,8 @@ const expandCronField = (field: string, min: number, max: number): Set<number> =
 			end = max;
 		} else if (rawRange.includes('-')) {
 			const [a, b] = rawRange.split('-').map(Number);
-			if (a === undefined || b === undefined || !Number.isInteger(a) || !Number.isInteger(b)) continue;
+			if (a === undefined || b === undefined || !Number.isInteger(a) || !Number.isInteger(b))
+				continue;
 			start = a;
 			end = b;
 		} else {
@@ -2229,7 +2277,13 @@ function checkSyncAndCronHygiene(
 				spec !== undefined && spec.with !== 'file'
 					? (m.integrations[spec.with] ?? SYSTEM.integrations[spec.with])
 					: undefined;
-			if (spec !== undefined && spec.with !== 'file' && spec.read === true && def !== undefined && driver_of(def).read === 'cursor') {
+			if (
+				spec !== undefined &&
+				spec.with !== 'file' &&
+				spec.read === true &&
+				def !== undefined &&
+				driver_of(def).read === 'cursor'
+			) {
 				const mods = reached(sources, kept, path),
 					{ lines } = syntaxOf(sources, path),
 					line = mods[0].sync;
@@ -2356,3 +2410,1119 @@ function checkFlatOptionalCustomFields(
 	}
 }
 
+const SERVER_DECL_ROLES = new Set([
+	'model',
+	'automation',
+	'policy',
+	'sync',
+	'integration_definition',
+	'custom_field'
+]);
+
+const collectValueImports = (sources: Sources, path: string): readonly string[] => {
+	const out: string[] = [];
+	const { scripts } = syntaxOf(sources, path);
+	for (const script of scripts) {
+		if (!script.ok) continue;
+		for (const stmt of script.program.body) {
+			if (stmt.type === 'ImportDeclaration') {
+				if (stmt.importKind === 'type') continue;
+				if (
+					stmt.specifiers.length > 0 &&
+					stmt.specifiers.every((s) => s.type === 'ImportSpecifier' && s.importKind === 'type')
+				)
+					continue;
+				const target = resolveImport(sources, path, stmt.source.value);
+				if (target !== undefined) out.push(target);
+			} else if (
+				(stmt.type === 'ExportNamedDeclaration' || stmt.type === 'ExportAllDeclaration') &&
+				stmt.exportKind !== 'type' &&
+				stmt.source !== null &&
+				stmt.source !== undefined
+			) {
+				const target = resolveImport(sources, path, stmt.source.value);
+				if (target !== undefined) out.push(target);
+			}
+		}
+	}
+	return out;
+};
+
+const reachableValueModules = (sources: Sources, roots: readonly string[]): Set<string> => {
+	const seen = new Set<string>();
+	const queue = [...roots];
+	while (queue.length > 0) {
+		const cur = queue.shift();
+		if (cur === undefined) continue;
+		for (const next of collectValueImports(sources, cur)) {
+			if (!seen.has(next)) {
+				seen.add(next);
+				queue.push(next);
+			}
+		}
+	}
+	return seen;
+};
+
+const WINDOW_DOM_PROPS = new Set([
+	'addEventListener',
+	'removeEventListener',
+	'location',
+	'localStorage',
+	'sessionStorage',
+	'matchMedia',
+	'open',
+	'print',
+	'history',
+	'requestAnimationFrame',
+	'cancelAnimationFrame',
+	'getComputedStyle',
+	'innerWidth',
+	'innerHeight',
+	'devicePixelRatio',
+	'navigator',
+	'document',
+	'scrollTo',
+	'scrollBy',
+	'dispatchEvent',
+	'postMessage',
+	'setTimeout',
+	'clearTimeout',
+	'setInterval',
+	'clearInterval'
+]);
+
+const DOCUMENT_DOM_PROPS = new Set([
+	'createElement',
+	'createElementNS',
+	'createTextNode',
+	'querySelector',
+	'querySelectorAll',
+	'getElementById',
+	'getElementsByClassName',
+	'getElementsByTagName',
+	'body',
+	'head',
+	'documentElement',
+	'addEventListener',
+	'removeEventListener',
+	'cookie',
+	'title',
+	'activeElement',
+	'visibilityState',
+	'fonts',
+	'execCommand',
+	'styleSheets'
+]);
+
+const BROWSER_IDENTIFIERS = new Set([
+	'navigator',
+	'localStorage',
+	'sessionStorage',
+	'HTMLElement',
+	'HTMLInputElement',
+	'HTMLCanvasElement',
+	'Element',
+	'SVGElement',
+	'CanvasRenderingContext2D',
+	'WebGLRenderingContext',
+	'WebGL2RenderingContext',
+	'Worker',
+	'SharedWorker',
+	'FileReader',
+	'Blob',
+	'FormData',
+	'ResizeObserver',
+	'IntersectionObserver',
+	'MutationObserver',
+	'requestAnimationFrame',
+	'cancelAnimationFrame',
+	'matchMedia',
+	'getComputedStyle',
+	'CustomEvent',
+	'AudioContext',
+	'MediaRecorder',
+	'BroadcastChannel',
+	'indexedDB',
+	'DOMParser',
+	'Image',
+	'Intl',
+	'self'
+]);
+
+const isNonUiPackage = (specifier: string): boolean =>
+	ALLOWED_PURE_PACKAGES.has(specifier) ||
+	specifier === 'effect' ||
+	specifier.startsWith('effect/') ||
+	specifier === '@norbital-ai/fuselage' ||
+	specifier === '@norbital-ai/fuselage/errors';
+
+const inspectModule = (
+	path: string,
+	text: string
+): {
+	readonly hasRuntimeExport: boolean;
+	readonly hasFunctionExport: boolean;
+	readonly isDirectUiOrBrowser: boolean;
+	readonly usesServerIo: boolean;
+} => {
+	const scanned = scanImports(path, text);
+	const program = scanned.program;
+	if (!isRecord(program) || !Array.isArray(program['body'])) {
+		return {
+			hasRuntimeExport: false,
+			hasFunctionExport: false,
+			isDirectUiOrBrowser: false,
+			usesServerIo: false
+		};
+	}
+	let hasRuntimeExport = false;
+	let hasFunctionExport = false;
+	for (const stmt of program['body']) {
+		if (!isRecord(stmt)) continue;
+		if (stmt['type'] === 'ExportDefaultDeclaration') {
+			hasRuntimeExport = true;
+			const d = stmt['declaration'];
+			if (
+				isRecord(d) &&
+				(d['type'] === 'FunctionDeclaration' ||
+					d['type'] === 'FunctionExpression' ||
+					d['type'] === 'ArrowFunctionExpression')
+			)
+				hasFunctionExport = true;
+		} else if (stmt['type'] === 'ExportNamedDeclaration' && stmt['exportKind'] !== 'type') {
+			const d = stmt['declaration'];
+			if (isRecord(d)) {
+				if (d['type'] === 'FunctionDeclaration') {
+					hasRuntimeExport = true;
+					hasFunctionExport = true;
+				} else if (d['type'] === 'VariableDeclaration' && Array.isArray(d['declarations'])) {
+					hasRuntimeExport = true;
+					for (const item of d['declarations']) {
+						if (
+							isRecord(item) &&
+							isRecord(item['init']) &&
+							(item['init']['type'] === 'ArrowFunctionExpression' ||
+								item['init']['type'] === 'FunctionExpression' ||
+								item['init']['type'] === 'CallExpression')
+						)
+							hasFunctionExport = true;
+					}
+				} else if (d['type'] === 'ClassDeclaration') {
+					hasRuntimeExport = true;
+				}
+			} else if (
+				Array.isArray(stmt['specifiers']) &&
+				stmt['specifiers'].some((s) => isRecord(s) && s['exportKind'] !== 'type')
+			) {
+				hasRuntimeExport = true;
+			}
+		}
+	}
+	if (!hasRuntimeExport) {
+		return {
+			hasRuntimeExport: false,
+			hasFunctionExport: false,
+			isDirectUiOrBrowser: false,
+			usesServerIo: false
+		};
+	}
+
+	let isDirectUiOrBrowser =
+		path.endsWith('.worker.ts') ||
+		scanned.dynamicImports.length > 0 ||
+		scanned.packageImports.some((imp) => !isNonUiPackage(imp.specifier)) ||
+		scanned.relativeImports.some(
+			(imp) =>
+				imp.specifier.endsWith('.svelte') ||
+				imp.specifier.endsWith('.svelte.ts') ||
+				imp.specifier.endsWith('.svelte.js') ||
+				imp.specifier.endsWith('.worker.ts') ||
+				imp.specifier.endsWith('.worker.js') ||
+				/(?:^|\/)\+messages\.(?:ts|js)$/.test(imp.specifier)
+		);
+
+	// Client-only UI type/i18n imports (`PageContext`, `@norbital-ai/ui`, `svelte`, `MessageKey`) also mark UI helpers
+	if (!isDirectUiOrBrowser) {
+		for (const stmt of program['body']) {
+			if (!isRecord(stmt) || stmt['type'] !== 'ImportDeclaration') continue;
+			const src = stmt['source'];
+			if (!isRecord(src) || typeof src['value'] !== 'string') continue;
+			const spec = src['value'];
+			if (
+				spec === '@norbital-ai/ui' ||
+				spec.startsWith('@norbital-ai/ui/') ||
+				spec === '@norbital-ai/fuselage/page' ||
+				spec === 'svelte' ||
+				spec.startsWith('svelte/') ||
+				/(?:^|\/)\+messages\.(?:ts|js)$/.test(spec)
+			) {
+				isDirectUiOrBrowser = true;
+				break;
+			}
+			if (spec === '@norbital-ai/fuselage' && Array.isArray(stmt['specifiers'])) {
+				for (const item of stmt['specifiers']) {
+					if (
+						isRecord(item) &&
+						isRecord(item['imported']) &&
+						item['imported']['name'] === 'MessageKey'
+					) {
+						isDirectUiOrBrowser = true;
+						break;
+					}
+				}
+				if (isDirectUiOrBrowser) break;
+			}
+		}
+	}
+
+	let usesServerIo = scanned.packageImports.some(
+		(imp) => !ALLOWED_PURE_PACKAGES.has(imp.specifier)
+	);
+
+	walkSyntax(program, (node) => {
+		const type = node['type'];
+		if (typeof type === 'string' && (type.startsWith('TS') || type === 'TSTypeAnnotation')) {
+			return false;
+		}
+		if (type === 'MemberExpression') {
+			const chain = dotted(node);
+			if (chain !== undefined) {
+				if (chain.startsWith('ctx.') || chain.startsWith('Effect.')) {
+					usesServerIo = true;
+					if (chain.startsWith('ctx.')) isDirectUiOrBrowser = true;
+				}
+				if (chain === 'URL.createObjectURL' || chain === 'URL.revokeObjectURL') {
+					isDirectUiOrBrowser = true;
+				}
+				const dot = chain.indexOf('.');
+				if (dot > 0) {
+					const head = chain.slice(0, dot);
+					const rest = chain.slice(dot + 1);
+					const prop = rest.includes('.') ? rest.slice(0, rest.indexOf('.')) : rest;
+					if (head === 'window' && WINDOW_DOM_PROPS.has(prop)) isDirectUiOrBrowser = true;
+					else if (head === 'document' && DOCUMENT_DOM_PROPS.has(prop)) isDirectUiOrBrowser = true;
+					else if (BROWSER_IDENTIFIERS.has(head)) isDirectUiOrBrowser = true;
+				}
+			}
+		} else if (type === 'NewExpression' && isRecord(node['callee'])) {
+			const callee = node['callee'];
+			if (
+				callee['type'] === 'Identifier' &&
+				typeof callee['name'] === 'string' &&
+				BROWSER_IDENTIFIERS.has(callee['name'])
+			) {
+				isDirectUiOrBrowser = true;
+			} else if (callee['type'] === 'MemberExpression') {
+				const chain = dotted(callee);
+				if (chain !== undefined && chain.startsWith('Intl.')) isDirectUiOrBrowser = true;
+			}
+		} else if (type === 'CallExpression' && isRecord(node['callee'])) {
+			const callee = node['callee'];
+			if (
+				callee['type'] === 'Identifier' &&
+				typeof callee['name'] === 'string' &&
+				(BROWSER_IDENTIFIERS.has(callee['name']) || callee['name'] === 'fetch')
+			) {
+				isDirectUiOrBrowser = true;
+			}
+		} else if (type === 'YieldExpression') {
+			usesServerIo = true;
+		}
+	});
+
+	return { hasRuntimeExport, hasFunctionExport, isDirectUiOrBrowser, usesServerIo };
+};
+
+function checkVerifiedServices(
+	sources: Sources,
+	files: readonly Discovered[],
+	out: Finding[]
+): void {
+	// 1. Transitive zero-dep purity and determinism on every `service`-role module
+	const resolveSource = (fromRel: string, specifier: string) => {
+		const target = resolveImport(sources, fromRel, specifier);
+		if (target === undefined) return undefined;
+		const text = sources.get(target);
+		return text === undefined ? undefined : { path: target, text };
+	};
+	for (const file of files) {
+		if (file.role !== 'service') continue;
+		const text = sources.get(file.path);
+		if (text === undefined) continue;
+		const { lines } = syntaxOf(sources, file.path);
+		for (const diag of lintPureKernel(file.path, text, { resolveSource })) {
+			const rule = diag.code.replace(/^check\//, '');
+			if (isSuppressed(lines, rule, diag.line, 1)) continue;
+			out.push({
+				code: diag.code,
+				path: diag.path,
+				...(diag.line === undefined ? {} : { line: diag.line }),
+				message: diag.message
+			});
+		}
+	}
+
+	// 2. Enforce strictly UI/client-only `src/lib/`: server declarations and services cannot import `src/lib/**`
+	const serverRoots = files
+		.filter((f) => SERVER_DECL_ROLES.has(f.role) || f.role === 'service')
+		.map((f) => f.path);
+	const reachedByServer = reachableValueModules(sources, serverRoots);
+	const flaggedServerLib = new Set<string>();
+
+	for (const path of reachedByServer) {
+		if (!path.startsWith('src/lib/')) continue;
+		const { lines } = syntaxOf(sources, path);
+		if (isSuppressed(lines, 'server-imports-lib', 1)) continue;
+		flaggedServerLib.add(path);
+		out.push({
+			code: 'check/server-imports-lib',
+			path,
+			line: 1,
+			message: `${path}:1: src/lib/ is strictly UI/client-only and cannot be imported by server declarations or services; move pure domain logic to src/service/<domain>/+service.ts (+verify.tla.ts) or thin shared ctx I/O to src/service/<domain>/io.ts`
+		});
+	}
+
+	// 3. Flag non-UI domain `.ts` modules left under `src/lib/` (including client-only pure domain engines)
+	const libInfo = new Map<string, ReturnType<typeof inspectModule>>();
+	const uiLibPaths = new Set<string>();
+	for (const [path, text] of sources) {
+		if (!path.startsWith('src/lib/')) continue;
+		if (path.endsWith('.svelte') || path.endsWith('.svelte.ts') || path.endsWith('.worker.ts')) {
+			uiLibPaths.add(path);
+			continue;
+		}
+		if (!path.endsWith('.ts') || path.endsWith('.d.ts')) continue;
+		const info = inspectModule(path, text);
+		libInfo.set(path, info);
+		if (info.isDirectUiOrBrowser) uiLibPaths.add(path);
+	}
+	// Propagate UI/browser status transitively across `src/lib/` value imports
+	let propagated = true;
+	while (propagated) {
+		propagated = false;
+		for (const path of libInfo.keys()) {
+			if (uiLibPaths.has(path)) continue;
+			if (collectValueImports(sources, path).some((target) => uiLibPaths.has(target))) {
+				uiLibPaths.add(path);
+				propagated = true;
+			}
+		}
+	}
+	for (const [path, info] of libInfo) {
+		if (flaggedServerLib.has(path)) continue;
+		if (!info.hasFunctionExport || uiLibPaths.has(path)) continue;
+		const { lines } = syntaxOf(sources, path);
+		if (isSuppressed(lines, 'shared-logic-outside-service', 1)) continue;
+		out.push({
+			code: 'check/shared-logic-outside-service',
+			path,
+			line: 1,
+			message: `${path}:1: non-UI domain logic in src/lib/ must live in src/service/<domain>/+service.ts with a sibling +verify.tla.ts; src/lib/ is strictly for UI components, runes stores, and browser/Intl adapters`
+		});
+	}
+
+	// 4. Flag orphaned pure non-ctx modules parked under `src/service/` outside `+service.ts`
+	const serviceRoots = files.filter((f) => f.role === 'service').map((f) => f.path);
+	const reachedByService = reachableValueModules(sources, serviceRoots);
+	for (const [path, text] of sources) {
+		if (
+			!path.startsWith('src/service/') ||
+			!path.endsWith('.ts') ||
+			path.endsWith('.d.ts') ||
+			isVerifySpecPath(path) ||
+			path.endsWith('/+service.ts')
+		)
+			continue;
+		if (reachedByService.has(path)) continue;
+		const { lines } = syntaxOf(sources, path);
+		if (isSuppressed(lines, 'shared-logic-outside-service', 1)) continue;
+		const info = inspectModule(path, text);
+		if (info.hasFunctionExport && !info.usesServerIo) {
+			out.push({
+				code: 'check/shared-logic-outside-service',
+				path,
+				line: 1,
+				message: `${path}:1: pure non-ctx module under src/service/ is not imported by any +service.ts; move its exports into +service.ts with a sibling +verify.tla.ts`
+			});
+		}
+	}
+}
+
+const isFunctionNode = (node: unknown): node is Record<string, unknown> =>
+	isRecord(node) &&
+	(node['type'] === 'FunctionExpression' ||
+		node['type'] === 'ArrowFunctionExpression' ||
+		node['type'] === 'FunctionDeclaration');
+
+/**
+ * `access/actor-scoped-verdict`: rejects `verdict` JS callbacks referencing `ctx.actor.*` on any policy
+ * assigned to an automation, webhook, or sync (sync-only policies allow `ctx.actor.instance`).
+ */
+function checkActorScopedVerdicts(
+	m: EngineManifest,
+	sources: Sources,
+	files: readonly Discovered[],
+	out: Finding[]
+): void {
+	const systemPolicies = new Map<
+		string,
+		{ readonly allowInstance: boolean; readonly owners: string[] }
+	>();
+	const record = (policy: string, owner: string, allowInstance: boolean) => {
+		const prev = systemPolicies.get(policy);
+		if (prev === undefined) {
+			systemPolicies.set(policy, { allowInstance, owners: [owner] });
+		} else {
+			systemPolicies.set(policy, {
+				allowInstance: prev.allowInstance && allowInstance,
+				owners: [...prev.owners, owner]
+			});
+		}
+	};
+	for (const [name, auto] of Object.entries(m.automations)) {
+		for (const p of auto.policies) record(p, `automation '${name}'`, false);
+	}
+	for (const [name, intSpec] of Object.entries(m.integrations)) {
+		if (intSpec.webhook?.handle !== true) continue;
+		for (const p of intSpec.webhook.policies ?? []) record(p, `webhook '${name}'`, false);
+	}
+	for (const [model, exp] of Object.entries(m.exposures)) {
+		for (const [syncName, sync] of Object.entries(exp.syncs ?? {})) {
+			if (sync.with === 'file') continue;
+			for (const p of sync.policies ?? []) record(p, `sync '${model}.${syncName}'`, true);
+		}
+	}
+
+	for (const [policy, meta] of systemPolicies) {
+		const path =
+			files.find((f) => f.role === 'policy' && f.name === policy)?.path ??
+			`src/access_control/policy/+${policy}.policy.ts`;
+		if (!sources.has(path)) continue;
+		const syntax = syntaxOf(sources, path);
+		const [script] = syntax.scripts;
+		if (script?.ok !== true) continue;
+		walkSyntax(script.program, (node) => {
+			if (node['type'] !== 'Property') return;
+			if (propName(node['key'], node['computed']) !== 'verdict') return;
+			const fn = unwrapExpr(node['value']);
+			if (!isFunctionNode(fn)) return;
+			walkSyntax(fn['body'], (inner) => {
+				if (inner['type'] !== 'MemberExpression') return;
+				const chain = dotted(inner);
+				if (chain === undefined) return;
+				if (!chain.startsWith('ctx.actor.') && chain !== 'ctx.actor') return;
+				if (meta.allowInstance && chain === 'ctx.actor.instance') return false;
+				const start = typeof inner['start'] === 'number' ? inner['start'] : 0;
+				const line = syntax.lineOf(start);
+				if (isSuppressed(syntax.lines, 'actor-scoped-verdict', line, 1)) return false;
+				out.push({
+					code: 'access/actor-scoped-verdict',
+					path,
+					line,
+					message: `${path}:${line}: verdict references '${chain}', but policy '${policy}' is assigned to ${meta.owners[0] ?? 'a system runner'} where ctx.actor has no person identity`
+				});
+				return false;
+			});
+			return false;
+		});
+	}
+}
+
+type StaticCtxCall =
+	| {
+			readonly kind: 'query';
+			readonly model: string;
+			readonly queryName: string;
+			readonly line: number;
+			readonly path: string;
+			readonly actorGuarded: boolean;
+	  }
+	| {
+			readonly kind: 'create' | 'update' | 'delete' | 'import' | 'erase';
+			readonly model: string;
+			readonly line: number;
+			readonly path: string;
+			readonly actorGuarded: boolean;
+	  }
+	| {
+			readonly kind: 'run';
+			readonly automation: string;
+			readonly line: number;
+			readonly path: string;
+			readonly actorGuarded: boolean;
+	  };
+
+const extractQueryNameArg = (arg: unknown): string | undefined => {
+	if (arg === undefined) return 'default';
+	const inner = unwrapExpr(arg);
+	if (
+		!isRecord(inner) ||
+		inner['type'] !== 'ObjectExpression' ||
+		!Array.isArray(inner['properties'])
+	)
+		return undefined;
+	let hasSpread = false;
+	let nameVal: string | undefined;
+	for (const prop of inner['properties']) {
+		if (!isRecord(prop)) continue;
+		if (prop['type'] === 'SpreadElement') {
+			hasSpread = true;
+			continue;
+		}
+		if (prop['type'] !== 'Property') continue;
+		if (propName(prop['key'], prop['computed']) === 'name') {
+			const val = unwrapExpr(prop['value']);
+			if (isRecord(val) && val['type'] === 'Literal' && typeof val['value'] === 'string') {
+				nameVal = val['value'];
+			} else {
+				return undefined; // dynamic query name
+			}
+		}
+	}
+	if (nameVal !== undefined) return nameVal;
+	return hasSpread ? undefined : 'default';
+};
+
+const exprMentionsActor = (root: unknown, actorVars: ReadonlySet<string>): boolean => {
+	let found = false;
+	walkSyntax(root, (node) => {
+		if (found) return false;
+		if (node['type'] === 'MemberExpression') {
+			const chain = dotted(node);
+			if (
+				chain === 'ctx.actor' ||
+				chain?.startsWith('ctx.actor.') === true ||
+				chain === 'ctx.policies' ||
+				chain?.startsWith('ctx.policies.') === true
+			) {
+				found = true;
+				return false;
+			}
+		}
+		if (
+			node['type'] === 'Identifier' &&
+			typeof node['name'] === 'string' &&
+			actorVars.has(node['name'])
+		) {
+			found = true;
+			return false;
+		}
+	});
+	return found;
+};
+
+const statementAlwaysExits = (stmt: unknown): boolean => {
+	if (!isRecord(stmt)) return false;
+	if (stmt['type'] === 'ReturnStatement' || stmt['type'] === 'ThrowStatement') return true;
+	if (stmt['type'] === 'BlockStatement' && Array.isArray(stmt['body'])) {
+		return stmt['body'].some((s) => statementAlwaysExits(s));
+	}
+	return false;
+};
+
+const collectActorVars = (root: unknown): ReadonlySet<string> => {
+	const vars = new Set<string>();
+	let changed = true;
+	while (changed) {
+		changed = false;
+		walkSyntax(root, (node) => {
+			if (
+				node['type'] === 'VariableDeclarator' &&
+				isRecord(node['id']) &&
+				node['id']['type'] === 'Identifier' &&
+				typeof node['id']['name'] === 'string' &&
+				!vars.has(node['id']['name']) &&
+				exprMentionsActor(node['init'], vars)
+			) {
+				vars.add(node['id']['name']);
+				changed = true;
+			}
+		});
+	}
+	return vars;
+};
+
+const CTX_WALK_SKIP = new Set(['type', 'start', 'end', 'loc', 'range', 'parent', 'metadata']);
+
+const collectCtxCallsInRoot = (
+	root: unknown,
+	offset: number,
+	path: string,
+	syntax: Syntax,
+	actorVars: ReadonlySet<string>,
+	out: StaticCtxCall[]
+): void => {
+	const visit = (node: unknown, guarded: boolean): void => {
+		if (Array.isArray(node)) {
+			let blockGuarded = guarded;
+			for (const item of node) {
+				visit(item, blockGuarded);
+				if (
+					!blockGuarded &&
+					isRecord(item) &&
+					item['type'] === 'IfStatement' &&
+					statementAlwaysExits(item['consequent']) &&
+					exprMentionsActor(item['test'], actorVars)
+				) {
+					blockGuarded = true;
+				}
+			}
+			return;
+		}
+		if (!isRecord(node)) return;
+		const type = node['type'];
+		if (type === 'IfStatement') {
+			visit(node['test'], guarded);
+			const branchGuarded = guarded || exprMentionsActor(node['test'], actorVars);
+			visit(node['consequent'], branchGuarded);
+			visit(node['alternate'], branchGuarded);
+			return;
+		}
+		if (type === 'ConditionalExpression') {
+			visit(node['test'], guarded);
+			const branchGuarded = guarded || exprMentionsActor(node['test'], actorVars);
+			visit(node['consequent'], branchGuarded);
+			visit(node['alternate'], branchGuarded);
+			return;
+		}
+		if (type === 'LogicalExpression') {
+			visit(node['left'], guarded);
+			const rhsGuarded = guarded || exprMentionsActor(node['left'], actorVars);
+			visit(node['right'], rhsGuarded);
+			return;
+		}
+		if (type === 'CallExpression') {
+			const chain = dotted(node['callee']);
+			if (chain !== undefined && chain.startsWith('ctx.')) {
+				const parts = chain.split('.');
+				const verb = parts[1];
+				const target = parts[2];
+				if (verb !== undefined && target !== undefined && parts.length === 3) {
+					const start = typeof node['start'] === 'number' ? node['start'] : 0;
+					const line = syntax.lineOf(offset + start);
+					if (verb === 'query') {
+						const args = Array.isArray(node['arguments']) ? node['arguments'] : [];
+						const queryName = extractQueryNameArg(args[0]);
+						if (queryName !== undefined)
+							out.push({
+								kind: 'query',
+								model: target,
+								queryName,
+								line,
+								path,
+								actorGuarded: guarded
+							});
+					} else if (
+						verb === 'create' ||
+						verb === 'update' ||
+						verb === 'delete' ||
+						verb === 'import' ||
+						verb === 'erase'
+					) {
+						out.push({ kind: verb, model: target, line, path, actorGuarded: guarded });
+					} else if (verb === 'run') {
+						out.push({ kind: 'run', automation: target, line, path, actorGuarded: guarded });
+					}
+				}
+			}
+		}
+		for (const [k, v] of Object.entries(node)) {
+			if (!CTX_WALK_SKIP.has(k)) visit(v, guarded);
+		}
+	};
+	visit(root, false);
+};
+
+type ModuleSymbols = {
+	readonly syntax: Syntax;
+	readonly offset: number;
+	readonly actorVars: ReadonlySet<string>;
+	readonly bindings: ReadonlyMap<string, unknown>;
+	readonly exports: ReadonlyMap<string, string>;
+	readonly imports: ReadonlyMap<string, { readonly from: string; readonly imported: string }>;
+};
+
+const indexModuleSymbols = (sources: Sources, path: string): ModuleSymbols | undefined => {
+	if (!sources.has(path)) return undefined;
+	const syntax = syntaxOf(sources, path);
+	const bindings = new Map<string, unknown>();
+	const exportsMap = new Map<string, string>();
+	const imports = new Map<string, { readonly from: string; readonly imported: string }>();
+	const actorVars = new Set<string>();
+	let primaryOffset = 0;
+	for (const script of syntax.scripts) {
+		if (!script.ok) continue;
+		primaryOffset = script.offset;
+		for (const v of collectActorVars(script.program)) actorVars.add(v);
+		for (const stmt of script.program.body) {
+			if (stmt.type === 'ImportDeclaration' && stmt.importKind !== 'type') {
+				const target = resolveImport(sources, path, stmt.source.value);
+				if (target === undefined) continue;
+				for (const spec of stmt.specifiers) {
+					if (spec.type === 'ImportSpecifier' && spec.importKind !== 'type') {
+						const imp =
+							spec.imported.type === 'Identifier'
+								? spec.imported.name
+								: String(spec.imported.value);
+						imports.set(spec.local.name, { from: target, imported: imp });
+					} else if (spec.type === 'ImportDefaultSpecifier') {
+						imports.set(spec.local.name, { from: target, imported: 'default' });
+					}
+				}
+			} else if (stmt.type === 'VariableDeclaration') {
+				for (const decl of stmt.declarations) {
+					if (decl.id.type === 'Identifier' && decl.init !== null)
+						bindings.set(decl.id.name, decl.init);
+				}
+			} else if (stmt.type === 'FunctionDeclaration' && stmt.id !== null) {
+				bindings.set(stmt.id.name, stmt);
+			} else if (stmt.type === 'ExportNamedDeclaration') {
+				if (stmt.declaration?.type === 'VariableDeclaration') {
+					for (const decl of stmt.declaration.declarations) {
+						if (decl.id.type === 'Identifier' && decl.init !== null) {
+							bindings.set(decl.id.name, decl.init);
+							exportsMap.set(decl.id.name, decl.id.name);
+						}
+					}
+				} else if (
+					stmt.declaration?.type === 'FunctionDeclaration' &&
+					stmt.declaration.id !== null
+				) {
+					bindings.set(stmt.declaration.id.name, stmt.declaration);
+					exportsMap.set(stmt.declaration.id.name, stmt.declaration.id.name);
+				}
+				for (const spec of stmt.specifiers) {
+					if (spec.exportKind === 'type') continue;
+					const exp =
+						spec.exported.type === 'Identifier' ? spec.exported.name : String(spec.exported.value);
+					const loc = spec.local.type === 'Identifier' ? spec.local.name : String(spec.local.value);
+					exportsMap.set(exp, loc);
+				}
+			} else if (stmt.type === 'ExportDefaultDeclaration') {
+				bindings.set('default', stmt.declaration);
+				exportsMap.set('default', 'default');
+			}
+		}
+	}
+	return { syntax, offset: primaryOffset, actorVars, bindings, exports: exportsMap, imports };
+};
+
+const referencedIdentifiers = (root: unknown): ReadonlySet<string> => {
+	const names = new Set<string>();
+	walkSyntax(root, (node) => {
+		if (node['type'] === 'Identifier' && typeof node['name'] === 'string') names.add(node['name']);
+	});
+	return names;
+};
+
+/**
+ * Collects static `ctx.*` calls directly in `entryPath` plus ONLY the specific imported symbols (and their
+ * transitive local/imported callees) actually referenced from `entryPath`. Unrelated exports in shared
+ * `src/lib/` utility modules are never blamed on a caller that does not invoke them.
+ */
+const collectTransitiveCtxCalls = (
+	sources: Sources,
+	entryPath: string
+): readonly StaticCtxCall[] => {
+	const calls: StaticCtxCall[] = [];
+	const cache = new Map<string, ModuleSymbols | undefined>();
+	const symOf = (p: string) => {
+		if (!cache.has(p)) cache.set(p, indexModuleSymbols(sources, p));
+		return cache.get(p);
+	};
+	const entry = symOf(entryPath);
+	if (entry === undefined) return calls;
+
+	const visited = new Set<string>();
+	const queue: { readonly path: string; readonly localName: string }[] = [];
+	const enqueueRefs = (modPath: string, mod: ModuleSymbols, root: unknown) => {
+		for (const id of referencedIdentifiers(root)) {
+			const imp = mod.imports.get(id);
+			if (imp !== undefined) {
+				const target = symOf(imp.from);
+				const local = target?.exports.get(imp.imported);
+				if (local !== undefined) queue.push({ path: imp.from, localName: local });
+			} else if (mod.bindings.has(id)) {
+				queue.push({ path: modPath, localName: id });
+			}
+		}
+	};
+
+	for (const script of entry.syntax.scripts) {
+		if (!script.ok) continue;
+		collectCtxCallsInRoot(
+			script.program,
+			script.offset,
+			entryPath,
+			entry.syntax,
+			entry.actorVars,
+			calls
+		);
+		// Enqueue only external imports referenced in the entry scripts
+		for (const id of referencedIdentifiers(script.program)) {
+			const imp = entry.imports.get(id);
+			if (imp === undefined) continue;
+			const target = symOf(imp.from);
+			const local = target?.exports.get(imp.imported);
+			if (local !== undefined) queue.push({ path: imp.from, localName: local });
+		}
+	}
+
+	while (queue.length > 0) {
+		const item = queue.shift();
+		if (item === undefined) continue;
+		const key = `${item.path}\0${item.localName}`;
+		if (visited.has(key)) continue;
+		visited.add(key);
+		const mod = symOf(item.path);
+		if (mod === undefined) continue;
+		const node = mod.bindings.get(item.localName);
+		if (node === undefined) continue;
+		collectCtxCallsInRoot(node, mod.offset, item.path, mod.syntax, mod.actorVars, calls);
+		enqueueRefs(item.path, mod, node);
+	}
+	return calls;
+};
+
+const policySetAllowsCall = (
+	m: EngineManifest,
+	policies: readonly string[],
+	call: StaticCtxCall
+): boolean => {
+	if (call.kind === 'run') {
+		return policies.some((p) =>
+			(m.policies[p]?.capabilities?.automations ?? []).includes(call.automation)
+		);
+	}
+	if (call.kind === 'query') {
+		const lentBy = narrowerThan(m, call.model);
+		return policies.some((p) => {
+			const queries = m.policies[p]?.grants[call.model]?.queries;
+			if (queries === undefined) return false;
+			if (Object.hasOwn(queries, call.queryName)) return true;
+			return Object.keys(queries).some((held) => (lentBy.get(held) ?? []).includes(call.queryName));
+		});
+	}
+	if (call.kind === 'import') {
+		return policies.some((p) => {
+			const g = m.policies[p]?.grants[call.model];
+			return g?.create !== undefined || g?.update !== undefined;
+		});
+	}
+	const verb = call.kind;
+	return policies.some((p) => m.policies[p]?.grants[call.model]?.[verb] !== undefined);
+};
+
+/**
+ * `access/automation-missing-grant` & `access/public-missing-grant`: cross-checks static `ctx.query`,
+ * `ctx.create|update|delete|import|erase`, and `ctx.run` calls against statically closed policy sets
+ * (`automation.policies`, `app.audience.public`, and `kiosk.policies`).
+ */
+function checkClosedPolicyGrants(
+	m: EngineManifest,
+	sources: Sources,
+	files: readonly Discovered[],
+	out: Finding[]
+): void {
+	const checkCalls = (
+		code: 'access/automation-missing-grant' | 'access/public-missing-grant',
+		ownerLabel: string,
+		policies: readonly string[],
+		entryPath: string,
+		skipSystemModels: boolean,
+		skipActorGuarded: boolean
+	) => {
+		if (!sources.has(entryPath) || policies.length === 0) return;
+		if (policies.some((p) => m.policies[p] === undefined)) return; // unknown policy already reported
+		const ruleToken = code.replace(/^access\//, '');
+		const seenFinding = new Set<string>();
+		for (const call of collectTransitiveCtxCalls(sources, entryPath)) {
+			if (skipActorGuarded && call.actorGuarded) continue;
+			if (call.kind === 'run') {
+				if (m.automations[call.automation] === undefined) continue;
+			} else {
+				const isWorkspaceModel = m.exposures[call.model] !== undefined;
+				const isSystemModel = SYSTEM.exposures[call.model] !== undefined;
+				if (!isWorkspaceModel && (!isSystemModel || skipSystemModels)) continue;
+				if (call.kind === 'query') {
+					const exp = m.exposures[call.model] ?? SYSTEM.exposures[call.model];
+					if (exp?.queries[call.queryName] === undefined) continue;
+				}
+			}
+			if (policySetAllowsCall(m, policies, call)) continue;
+			const { lines } = syntaxOf(sources, call.path);
+			if (isSuppressed(lines, ruleToken, call.line, 1)) continue;
+			const dedupKey = `${call.path}:${call.line}:${call.kind}:${call.kind === 'run' ? call.automation : call.model}`;
+			if (seenFinding.has(dedupKey)) continue;
+			seenFinding.add(dedupKey);
+			const targetDesc =
+				call.kind === 'run'
+					? `ctx.run.${call.automation}`
+					: call.kind === 'query'
+						? `ctx.query.${call.model}({ name: '${call.queryName}' })`
+						: `ctx.${call.kind}.${call.model}`;
+			out.push({
+				code,
+				path: call.path,
+				line: call.line,
+				message: `${call.path}:${call.line}: ${targetDesc} is not granted by any policy in ${ownerLabel} (${policies.join(', ')})`
+			});
+		}
+	};
+
+	// 1. Automations: statically closed by `automation.policies`
+	for (const [name, auto] of Object.entries(m.automations)) {
+		const path =
+			files.find((f) => f.role === 'automation' && f.name === name)?.path ??
+			`src/automation/+${name}.automation.ts`;
+		checkCalls(
+			'access/automation-missing-grant',
+			`automation '${name}'`,
+			auto.policies,
+			path,
+			false,
+			false
+		);
+	}
+
+	// 2. Public apps (`audience.public`) and kiosks (`shell: 'kiosk'`): statically closed policy sets
+	for (const [appName, appSpec] of Object.entries(m.apps)) {
+		const isPublic = typeof appSpec.audience === 'object' && Array.isArray(appSpec.audience.public);
+		const isKiosk = appSpec.shell === 'kiosk';
+		if (!isPublic && !isKiosk) continue;
+		const policies = isPublic
+			? typeof appSpec.audience === 'object'
+				? appSpec.audience.public
+				: []
+			: (appSpec.policies ?? []);
+		const ownerLabel = isKiosk ? `kiosk '${appName}'` : `public app '${appName}'`;
+		// Member/external kiosks receive kernel self-reads for sys_*; visitors do not
+		const skipSystem = isKiosk && !isPublic;
+		// Public apps serve both unauthenticated visitors and signed-in actors, so actor-guarded calls run only when signed in
+		const skipActorGuarded = isPublic;
+		for (const page of files) {
+			if (page.role !== 'page') continue;
+			const slash = page.name.lastIndexOf('/');
+			if (slash < 1 || page.name.slice(0, slash) !== appName) continue;
+			checkCalls(
+				'access/public-missing-grant',
+				ownerLabel,
+				policies,
+				page.path,
+				skipSystem,
+				skipActorGuarded
+			);
+		}
+	}
+}
+
+const SHELL_COMPLEXITY_THRESHOLD = 14;
+const ARITH_OPS = new Set(['+', '-', '*', '/', '%']);
+const LOGIC_OPS = new Set(['&&', '||']);
+
+const ShellAdvice = Schema.Array(Finding);
+
+const isStringLiteralLike = (node: unknown): boolean =>
+	isRecord(node) &&
+	((node['type'] === 'Literal' && typeof node['value'] === 'string') ||
+		node['type'] === 'TemplateLiteral');
+
+const scoreFunctionBody = (body: unknown): number => {
+	let score = 0;
+	walkSyntax(body, (inner) => {
+		const t = inner['type'];
+		if (t === 'IfStatement' || t === 'ConditionalExpression' || t === 'SwitchCase') {
+			score += 2;
+		} else if (
+			t === 'LogicalExpression' &&
+			typeof inner['operator'] === 'string' &&
+			LOGIC_OPS.has(inner['operator'])
+		) {
+			score += 1;
+		} else if (
+			t === 'BinaryExpression' &&
+			typeof inner['operator'] === 'string' &&
+			ARITH_OPS.has(inner['operator'])
+		) {
+			if (
+				inner['operator'] === '+' &&
+				(isStringLiteralLike(inner['left']) || isStringLiteralLike(inner['right']))
+			)
+				return;
+			score += 1;
+		}
+	});
+	return score;
+};
+
+/**
+ * Advisory source checks (`out.advice`; never fails `fuselage check`): flags heavy inline branching/arithmetic
+ * inside `+model.ts` callbacks, `+*.automation.ts` bodies, and `src/service/` `io.ts` adapters (`check/shell-complexity`).
+ */
+export function sourceAdvice(
+	sources: Sources,
+	files: readonly Discovered[],
+	kept: Kept = FRESH
+): Finding[] {
+	const out: Finding[] = [];
+	const inspectFile = (path: string, roleLabel: string, generatorsOnly: boolean) => {
+		const syntax = syntaxOf(sources, path);
+		const found = kept.answer(
+			ShellAdvice,
+			['source-advice', path, roleLabel, generatorsOnly ? 'gen' : 'all', syntax.digest],
+			() => {
+				const advice: Finding[] = [];
+				const [script] = syntax.scripts;
+				if (script?.ok !== true) return advice;
+				walkSyntax(script.program, (node) => {
+					const type = node['type'];
+					if (
+						type !== 'FunctionExpression' &&
+						type !== 'ArrowFunctionExpression' &&
+						type !== 'FunctionDeclaration'
+					)
+						return;
+					if (generatorsOnly && node['generator'] !== true) return;
+					const score = scoreFunctionBody(node['body']);
+					if (score >= SHELL_COMPLEXITY_THRESHOLD) {
+						const start = typeof node['start'] === 'number' ? node['start'] : 0;
+						const line = syntax.lineOf(start);
+						if (!isSuppressed(syntax.lines, 'shell-complexity', line)) {
+							advice.push({
+								code: 'check/shell-complexity',
+								path,
+								line,
+								message: `${path}:${line}: heavy inline branching/arithmetic (score ${score}) inside ${roleLabel}; consider extracting pure rules to src/service/<domain>/+service.ts`
+							});
+						}
+					}
+					return false;
+				});
+				return advice;
+			}
+		);
+		out.push(...found);
+	};
+
+	for (const file of files) {
+		if (file.role !== 'model' && file.role !== 'automation') continue;
+		inspectFile(file.path, `${file.role} callback`, true);
+	}
+
+	const serviceRoots = files.filter((f) => f.role === 'service').map((f) => f.path);
+	const reachedByService = reachableValueModules(sources, serviceRoots);
+	for (const path of sources.keys()) {
+		if (
+			!path.startsWith('src/service/') ||
+			!path.endsWith('.ts') ||
+			path.endsWith('.d.ts') ||
+			path.endsWith('/+service.ts') ||
+			isVerifySpecPath(path) ||
+			reachedByService.has(path)
+		)
+			continue;
+		inspectFile(path, 'service I/O adapter', false);
+	}
+	return out;
+}

@@ -164,18 +164,30 @@ it.live('honors the native primary HEIC rotation without applying it twice', () 
 	})
 );
 
-it.live('preview and crop both refuse an invalid EXIF orientation without changing the source', () =>
-	Effect.gen(function* () {
-		const source = orientedJpeg(9), before = source.slice();
-		expect(yield* Effect.flip(imagePreview(source, 'image/jpeg', 64))).toMatchObject({
-			message: expect.stringContaining('the EXIF orientation is invalid')
-		});
-		expect(yield* Effect.flip(Effect.tryPromise({
-			try: () => images_port.crop(source, { left: 0, top: 0, right: 1, bottom: 1 }, new AbortController().signal),
-			catch: (error) => error
-		}))).toMatchObject({ message: expect.stringContaining('the EXIF orientation is invalid') });
-		expect(source).toEqual(before);
-	})
+it.live(
+	'preview and crop both refuse an invalid EXIF orientation without changing the source',
+	() =>
+		Effect.gen(function* () {
+			const source = orientedJpeg(9),
+				before = source.slice();
+			expect(yield* Effect.flip(imagePreview(source, 'image/jpeg', 64))).toMatchObject({
+				message: expect.stringContaining('the EXIF orientation is invalid')
+			});
+			expect(
+				yield* Effect.flip(
+					Effect.tryPromise({
+						try: () =>
+							images_port.crop(
+								source,
+								{ left: 0, top: 0, right: 1, bottom: 1 },
+								new AbortController().signal
+							),
+						catch: (error) => error
+					})
+				)
+			).toMatchObject({ message: expect.stringContaining('the EXIF orientation is invalid') });
+			expect(source).toEqual(before);
+		})
 );
 
 it.live(

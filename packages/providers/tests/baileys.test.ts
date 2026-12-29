@@ -152,7 +152,9 @@ describe('WhatsApp (Baileys) messages', () => {
 		const mentioned = (jid: string) => {
 			const msg = required(
 				whatsappMessage(
-					wa(g, { extendedTextMessage: { text: '@bot done', contextInfo: { mentionedJid: [jid] } } }),
+					wa(g, {
+						extendedTextMessage: { text: '@bot done', contextInfo: { mentionedJid: [jid] } }
+					}),
 					self,
 					{ lid: MY_LID }
 				)
@@ -294,28 +296,33 @@ describe('the WhatsApp Web link', () => {
 			yield* h.link.close ?? Effect.void;
 		})
 	);
-	it.live('polymorphic baileys (QR, no fields) vs baileys-code (pairing code, required phone)', () =>
-		Effect.gen(function* () {
-			const f = fake();
-			expect(f.provider.id).toBe('baileys');
-			expect(f.provider.setup).toEqual({ kind: 'qr', steps: [] });
-			expect(f.codeProvider.id).toBe('baileys-code');
-			expect(f.codeProvider.setup.kind).toBe('code');
-			expect(f.codeProvider.setup.steps).toEqual([]);
-			expect(f.codeProvider.setup.fields?.map((field) => ({ name: field.name, optional: field.optional }))).toEqual([
-				{ name: 'phone', optional: undefined }
-			]);
-			const h = yield* host(f.codeProvider, fakeFetch([]), {});
-			expect(yield* Effect.flip(required(h.link.pair)({}))).toMatchObject({
-				message: expect.stringMatching(/digits, country code first/)
-			});
-			yield* required(h.link.pair)({ phone: '+65 8000 0000' });
-			yield* f.socket(0);
-			required(f.opened[0]).ev.emit('connection.update', { qr: 'QR-FOR-CODE' });
-			yield* until(() => h.pairing?.kind === 'code');
-			expect(h.pairing).toEqual({ kind: 'code', value: 'ABCD-1234' });
-			yield* h.link.close ?? Effect.void;
-		})
+	it.live(
+		'polymorphic baileys (QR, no fields) vs baileys-code (pairing code, required phone)',
+		() =>
+			Effect.gen(function* () {
+				const f = fake();
+				expect(f.provider.id).toBe('baileys');
+				expect(f.provider.setup).toEqual({ kind: 'qr', steps: [] });
+				expect(f.codeProvider.id).toBe('baileys-code');
+				expect(f.codeProvider.setup.kind).toBe('code');
+				expect(f.codeProvider.setup.steps).toEqual([]);
+				expect(
+					f.codeProvider.setup.fields?.map((field) => ({
+						name: field.name,
+						optional: field.optional
+					}))
+				).toEqual([{ name: 'phone', optional: undefined }]);
+				const h = yield* host(f.codeProvider, fakeFetch([]), {});
+				expect(yield* Effect.flip(required(h.link.pair)({}))).toMatchObject({
+					message: expect.stringMatching(/digits, country code first/)
+				});
+				yield* required(h.link.pair)({ phone: '+65 8000 0000' });
+				yield* f.socket(0);
+				required(f.opened[0]).ev.emit('connection.update', { qr: 'QR-FOR-CODE' });
+				yield* until(() => h.pairing?.kind === 'code');
+				expect(h.pairing).toEqual({ kind: 'code', value: 'ABCD-1234' });
+				yield* h.link.close ?? Effect.void;
+			})
 	);
 	it.live(
 		'persists nothing before pairing names the account; then the creds and every key in one write, each keys.set one statement after',
@@ -490,7 +497,10 @@ describe('the WhatsApp Web link', () => {
 			expect(f.opened).toHaveLength(1);
 			yield* TestClock.adjust('1 millis');
 			yield* TestClock.withLive(
-				until(() => h.status?.state === 'reconnecting' && h.status.detail?.includes('no network') === true)
+				until(
+					() =>
+						h.status?.state === 'reconnecting' && h.status.detail?.includes('no network') === true
+				)
 			);
 			yield* TestClock.adjust('1999 millis');
 			expect(f.opened).toHaveLength(1);
@@ -521,7 +531,10 @@ describe('the WhatsApp Web link', () => {
 				yield* Effect.promise(() => started.promise);
 				yield* TestClock.adjust('30 millis');
 				yield* TestClock.withLive(
-					until(() => h.status?.state === 'reconnecting' && h.status.detail?.includes('deadline') === true)
+					until(
+						() =>
+							h.status?.state === 'reconnecting' && h.status.detail?.includes('deadline') === true
+					)
 				);
 				lateOpen.resolve();
 				yield* TestClock.withLive(until(() => f.opened.some((socket) => socket.ended)));
@@ -1358,7 +1371,9 @@ describe('sending', () => {
 				// the sent messages outlive a reconnect
 				s.drop(428);
 				yield* f.socket(1);
-				expect(yield* sdk(() => required(f.opened[1]).config.getMessage({ id: provider_id }))).toEqual({
+				expect(
+					yield* sdk(() => required(f.opened[1]).config.getMessage({ id: provider_id }))
+				).toEqual({
 					conversation: 'sent 2'
 				});
 				yield* h.link.close ?? Effect.void;

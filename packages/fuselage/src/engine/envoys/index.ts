@@ -130,7 +130,8 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 		]);
 		const active = new Set<string>();
 		for (const member of new Set(named.values()))
-			if ((yield* authorities.member(db, cfg.engine.live.publish, member)) !== null) active.add(member);
+			if ((yield* authorities.member(db, cfg.engine.live.publish, member)) !== null)
+				active.add(member);
 		return (row: EnvoyBatchRow): As | null => {
 			const found = row.proven ? named.get(row.sender) : undefined;
 			const member = found !== undefined && active.has(found) ? found : null;
@@ -267,7 +268,11 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 			)
 		]);
 		if (res === undefined)
-			return yield* FuselageError.make('corrupt', 'decode', 'The envoy shipping query returned no result.');
+			return yield* FuselageError.make(
+				'corrupt',
+				'decode',
+				'The envoy shipping query returned no result.'
+			);
 		const raw = res.rows[0];
 		if (raw === undefined) return 0;
 		const conv = yield* Schema.decodeUnknownEffect(ShippingRow)(raw).pipe(
@@ -278,7 +283,11 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 		const email = conversationOf(def)?.kind === 'email',
 			last = conv.last;
 		if (email && conv.thread === null)
-			return yield* FuselageError.make('corrupt', 'deliver', 'The email conversation has no provider thread.');
+			return yield* FuselageError.make(
+				'corrupt',
+				'deliver',
+				'The email conversation has no provider thread.'
+			);
 		const message = email
 			? `jsonb_build_object('to', jsonb_build_array($4::text), 'subject', $5::text, 'text', m.text, 'thread', $6::text)`
 			: `jsonb_build_object('to', $1::text, 'text', m.text)`;
@@ -305,7 +314,11 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 			db.write,
 			cfg.engine.live.publish,
 			chain,
-			Schema.Struct({ ...CapturedResult.fields, n: Schema.Number, due: Schema.NullOr(Schema.String) }),
+			Schema.Struct({
+				...CapturedResult.fields,
+				n: Schema.Number,
+				due: Schema.NullOr(Schema.String)
+			}),
 			`(SELECT count(*) FROM ${source})::int AS n, ${next_due(chain)}::text AS due`
 		);
 		const n = result.n;
@@ -356,6 +369,7 @@ export const EnvoysLive = Layer.effect(
 	})
 );
 
-export const EnvoyConfig = Context.Reference<
-	Pick<EnvoysConfig, 'clock' | 'authorities'>
->('fuselage/EnvoyConfig', { defaultValue: () => ({}) });
+export const EnvoyConfig = Context.Reference<Pick<EnvoysConfig, 'clock' | 'authorities'>>(
+	'fuselage/EnvoyConfig',
+	{ defaultValue: () => ({}) }
+);

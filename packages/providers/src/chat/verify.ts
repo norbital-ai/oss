@@ -16,11 +16,8 @@ export const signed = (given: string | null, want: string) => {
 };
 
 /** Whether a signed Unix timestamp is within the platform's delivery window. */
-export const fresh = (
-	timestamp: string | null,
-	toleranceS = 300,
-	now = Date.now()
-): boolean => Math.abs(now / 1000 - Number(timestamp)) <= toleranceS;
+export const fresh = (timestamp: string | null, toleranceS = 300, now = Date.now()): boolean =>
+	Math.abs(now / 1000 - Number(timestamp)) <= toleranceS;
 
 /** Standard Webhooks sign the delivery id, timestamp and raw body. */
 export const standardWebhook = (
@@ -41,5 +38,6 @@ export const standardWebhook = (
 				? same(one.slice(one.indexOf(',') + 1), want)
 				: same(one, `${version},${want}`)
 		);
-	if (id === null || !fresh(at, 300, now) || matches !== true) throw new Unverified('bad signature');
+	if (id === null || !fresh(at, 300, now) || matches !== true)
+		throw new Unverified('bad signature');
 };

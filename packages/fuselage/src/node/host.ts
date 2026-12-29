@@ -76,9 +76,7 @@ export const serve_release = Effect.fn('fuselage.serve_release')(function* (opti
 					admit: (work) =>
 						run(
 							Deferred.await(generation).pipe(
-								Effect.flatMap((workspace) =>
-									options.admit(Effect.promise(() => work(workspace)))
-								)
+								Effect.flatMap((workspace) => options.admit(Effect.promise(() => work(workspace))))
 							)
 						),
 					fetch: globalThis.fetch,
@@ -99,17 +97,20 @@ export const serve_release = Effect.fn('fuselage.serve_release')(function* (opti
 				{ signal }
 			)
 		),
-		(links) => Effect.tryPromise(() => links.close()).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
+		(links) =>
+			Effect.tryPromise(() => links.close()).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
 	);
 	const deadlines = yield* scope_deadlines({
-		wake: () => Effect.gen(function* () {
-			const current = yield* Deferred.await(generation);
-			yield* options.admit(call((signal) => current.wake({ signal })));
-		}),
+		wake: () =>
+			Effect.gen(function* () {
+				const current = yield* Deferred.await(generation);
+				yield* options.admit(call((signal) => current.wake({ signal })));
+			}),
 		// The active wake owns compute admission; a pulse only transfers a due notification to it.
-		pulse: () => Deferred.await(generation).pipe(
-			Effect.flatMap((current) => call((signal) => current.pulse({ signal })))
-		)
+		pulse: () =>
+			Deferred.await(generation).pipe(
+				Effect.flatMap((current) => call((signal) => current.pulse({ signal })))
+			)
 	});
 	const bundler = yield* local_bundler();
 	const workspace = yield* Effect.acquireRelease(
@@ -143,7 +144,11 @@ export const serve_release = Effect.fn('fuselage.serve_release')(function* (opti
 				{ signal }
 			)
 		),
-		(workspace) => Effect.tryPromise(() => workspace.close()).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
+		(workspace) =>
+			Effect.tryPromise(() => workspace.close()).pipe(
+				Effect.tapCause(Effect.logWarning),
+				Effect.ignore
+			)
 	);
 	yield* Deferred.succeed(generation, workspace);
 	yield* call((signal) => links.resume({ signal }));

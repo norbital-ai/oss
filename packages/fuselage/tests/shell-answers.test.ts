@@ -26,7 +26,13 @@ const boot = {
 	client: 'c1',
 	studio_bundle: '/__studio/main.js',
 	host_surfaces: [
-		{ key: 'improvements', label: 'Improvements', icon: 'concept:agents', segment: 'improvements', badge: 2 }
+		{
+			key: 'improvements',
+			label: 'Improvements',
+			icon: 'concept:agents',
+			segment: 'improvements',
+			badge: 2
+		}
 	],
 	personal_connections: ['personal_email'],
 	browser_sign_ins: '/__colony/browser',
@@ -147,7 +153,10 @@ const boot = {
 			}
 		}
 	},
-	read_catalog: { models: { customer: { fields: { name: { kind: 'text' } }, always: [], heavy: [] } }, queries: { customer: { brief: { customer: { model: 'customer', fields: 'all' } } } } },
+	read_catalog: {
+		models: { customer: { fields: { name: { kind: 'text' } }, always: [], heavy: [] } },
+		queries: { customer: { brief: { customer: { model: 'customer', fields: 'all' } } } }
+	},
 	automations: { sync: { input: { since: { kind: 'date' } }, description: 'Sync' } },
 	operation_outputs: { automations: { sync: { mode: 'job', output: { kind: 'void' } } } },
 	ai_unconfigured: true,

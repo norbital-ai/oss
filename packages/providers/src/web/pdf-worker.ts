@@ -1,6 +1,6 @@
 // PDF text extraction (`web_read`) stays in an isolated native worker. Its process scope owns the parser.
 import { Effect, Schema } from 'effect';
-import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
+import * as BunRuntime from '@effect/platform-bun/BunRuntime';
 import { parentPort, workerData } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -77,7 +77,7 @@ const parse = Effect.scoped(
 		port.ref();
 	})
 );
-NodeRuntime.runMain(
+BunRuntime.runMain(
 	parse.pipe(
 		Effect.catchTag('PdfFailure', (error) =>
 			Effect.sync(() => {

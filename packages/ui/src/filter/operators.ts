@@ -9,7 +9,15 @@ import {
 	item_kind
 } from '@norbital-ai/store/kind';
 import type { Kind } from '../kinds/kind.js';
-import { type Resolved, type Offer, type FilterStep, INDEX, offersFor, type Catalog, resolve } from './catalog.js';
+import {
+	type Resolved,
+	type Offer,
+	type FilterStep,
+	INDEX,
+	offersFor,
+	type Catalog,
+	resolve
+} from './catalog.js';
 import { type Op, OpSchema, type Arg } from './node.js';
 import { Schema } from 'effect';
 import { type VarResult, compile_var, member_admits } from '@norbital-ai/store/vars';
@@ -168,9 +176,7 @@ export function varError(
 	if ('error' in c) return c.error;
 	const f = varField(r);
 	const refused = c.actor.find((m) => !member_admits(f, m));
-	return refused === undefined
-		? undefined
-		: `actor.${refused} does not compare with this field`;
+	return refused === undefined ? undefined : `actor.${refused} does not compare with this field`;
 }
 
 /** The `@` presets a value position offers: requestor members and clock expressions its kind admits. */
@@ -198,8 +204,7 @@ export const variablesFor = (
 	(variables?.presets ?? PRESETS)
 		.filter(
 			(text) =>
-				varError(r, op, text, variables) === undefined &&
-				(text !== 'actor.id' || r.leaf === 'rel')
+				varError(r, op, text, variables) === undefined && (text !== 'actor.id' || r.leaf === 'rel')
 		)
 		.map((text) => ({
 			name: variableName(text),

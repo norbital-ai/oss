@@ -43,10 +43,7 @@ type WriteGrantData = typeof WriteGrantData.Type;
 const UpdateGrantData = Schema.Struct({
 	...writeGrantFields,
 	moves: Schema.optionalKey(
-		Schema.Union([
-			Schema.Literal('all'),
-			Schema.Record(Schema.String, Schema.Array(Schema.String))
-		])
+		Schema.Union([Schema.Literal('all'), Schema.Record(Schema.String, Schema.Array(Schema.String))])
 	)
 });
 const DeleteGrantData = Schema.Struct(grantGuard);
@@ -69,7 +66,10 @@ const LimitData = Schema.Union([
 ]);
 export type LimitData = typeof LimitData.Type;
 /** A policy's rate limits (`workspace({ limits })`), by limit key. */
-const PolicyLimits = Schema.Record(Schema.String, Schema.Union([LimitData, Schema.Array(LimitData)]));
+const PolicyLimits = Schema.Record(
+	Schema.String,
+	Schema.Union([LimitData, Schema.Array(LimitData)])
+);
 /** A `+*.policy.ts` literal; its grants decode here once, and the access compiler reads them (`access/authority.ts`). */
 const PolicyData = Schema.Struct({
 	description: Schema.String,
@@ -87,8 +87,11 @@ const PolicyData = Schema.Struct({
 const Marker = Schema.optionalKey(Schema.Literal(true));
 const IntegrationData = Schema.Struct({ ...IntegrationSpec.fields, test: Marker, check: Marker });
 const CustomFieldData = Schema.Struct({
-	description: Schema.String, shape: FieldData,
-	label: Schema.optionalKey(Schema.String), search: Marker, check: Marker
+	description: Schema.String,
+	shape: FieldData,
+	label: Schema.optionalKey(Schema.String),
+	search: Marker,
+	check: Marker
 });
 const QueryLayers = Schema.Record(
 	Schema.String,
@@ -107,7 +110,9 @@ const ExposureData = Schema.Struct({
 			effect: Marker
 		})
 	),
-	update: Schema.optionalKey(Schema.Struct({ columns: Columns, transform: Marker, effect: Marker })),
+	update: Schema.optionalKey(
+		Schema.Struct({ columns: Columns, transform: Marker, effect: Marker })
+	),
 	delete: Schema.optionalKey(Schema.Struct({ transform: Marker, effect: Marker })),
 	erase: Schema.optionalKey(Schema.Struct({ fields: Schema.Array(Schema.String) })),
 	syncs: Schema.optionalKey(Schema.Record(Schema.String, SyncData))
@@ -142,12 +147,18 @@ const Workspace = Schema.Struct({
 	languages: Schema.optionalKey(Schema.Array(Schema.String)),
 	currency: Schema.optionalKey(Schema.String),
 	apps: Schema.optionalKey(Schema.Array(Schema.String)),
-	landing: Schema.optionalKey(Schema.Struct({ app: Schema.String, single_app: Schema.optionalKey(Schema.Literal(true)) })),
-	navigation_visibility: Schema.optionalKey(Schema.Struct({
-		model: Schema.String, query: Schema.String, field: Schema.String,
-		apps: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
-		pages: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String)))
-	})),
+	landing: Schema.optionalKey(
+		Schema.Struct({ app: Schema.String, single_app: Schema.optionalKey(Schema.Literal(true)) })
+	),
+	navigation_visibility: Schema.optionalKey(
+		Schema.Struct({
+			model: Schema.String,
+			query: Schema.String,
+			field: Schema.String,
+			apps: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+			pages: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String)))
+		})
+	),
 	secrets: Schema.optionalKey(Schema.Record(Schema.String, SecretDecl)),
 	ai: Schema.optionalKey(Ai),
 	convert: Schema.optionalKey(
@@ -160,10 +171,14 @@ const Workspace = Schema.Struct({
 	),
 	agent: Schema.optionalKey(Schema.Struct({ triage: Schema.optionalKey(Schema.Literal(false)) })),
 	signup: Schema.optionalKey(Signup),
-	memberships: Schema.optionalKey(Schema.Struct({
-		model: Schema.String,
-		bundles: Schema.optionalKey(Schema.Struct({ assignments: Schema.String, levels: Schema.String }))
-	})),
+	memberships: Schema.optionalKey(
+		Schema.Struct({
+			model: Schema.String,
+			bundles: Schema.optionalKey(
+				Schema.Struct({ assignments: Schema.String, levels: Schema.String })
+			)
+		})
+	),
 	/** Built-in workspace integrations declared for Settings → Connections → Channels with explicit title and description. */
 	connections: Schema.optionalKey(
 		Schema.Array(
@@ -209,10 +224,9 @@ const AutomationData = Schema.Union([
 		concurrency: Schema.optionalKey(
 			Schema.Struct({
 				max: Schema.Literals([
-					1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
-					17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
-					33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
-					49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64
+					1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+					26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
+					48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64
 				])
 			})
 		)
@@ -303,7 +317,10 @@ const layersOf = (relationships: Relationships, model: string): ReadonlyMap<stri
 	for (const [key, r] of Object.entries(relationships)) {
 		const from = key.slice(0, key.indexOf('.'));
 		if (from === model && typeof r.to === 'string') layers.set(key.slice(from.length + 1), r.to);
-		if (r.inverse !== undefined && (typeof r.to === 'string' ? r.to === model : r.to.includes(model)))
+		if (
+			r.inverse !== undefined &&
+			(typeof r.to === 'string' ? r.to === model : r.to.includes(model))
+		)
 			layers.set(r.inverse, from);
 	}
 	return layers;
@@ -325,7 +342,9 @@ function queryGrant(model: string, query: unknown, relationships: Relationships)
 					`'${path}.${relation}': a query grant's keys are 'where'${path === model ? ", 'history'" : ''} and the relations of ${at} (${[...layers.keys()].map((r) => `'${r}'`).join(', ') || 'none'}); row filters go under 'where', e.g. { where: { created_by: { eq: { var: 'actor.id' } } } }`
 				);
 			if (!Predicate.isObject(child))
-				throw new Error(`'${path}.${relation}': expected a nested query grant ({ where?, <relation>? })`);
+				throw new Error(
+					`'${path}.${relation}': expected a nested query grant ({ where?, <relation>? })`
+				);
 			visit(`${path}.${relation}`, target, child);
 		}
 	};
@@ -336,18 +355,29 @@ function queryGrant(model: string, query: unknown, relationships: Relationships)
 	});
 }
 /** `declared`: the root fields the model's verb declares, which a grant's `fields: { exclude }` is resolved against. */
-const writeGrant = (model: string, op: string, arm: unknown, declared?: readonly string[]): unknown => {
+const writeGrant = (
+	model: string,
+	op: string,
+	arm: unknown,
+	declared?: readonly string[]
+): unknown => {
 	if (!Predicate.isObject(arm)) return arm;
 	const { verdict, moves, where, refuse, ...tree } = arm;
 	const out: Record<string, unknown> = {};
-	if (Object.keys(tree).length > 0) out['columns'] = column_layers(model, tree, [], `${op} grant`, declared);
+	if (Object.keys(tree).length > 0)
+		out['columns'] = column_layers(model, tree, [], `${op} grant`, declared);
 	if (where !== undefined) out['where'] = where;
 	if (refuse !== undefined) out['refuse'] = refuse;
 	if (moves !== undefined) out['moves'] = moves;
 	if (typeof verdict === 'function' || verdict === true) out['verdict'] = true;
 	return out;
 };
-const lowerGrant = (model: string, grant: unknown, rels: Relationships, declared?: ExposureSpec): unknown => {
+const lowerGrant = (
+	model: string,
+	grant: unknown,
+	rels: Relationships,
+	declared?: ExposureSpec
+): unknown => {
 	if (!Predicate.isObject(grant)) return grant;
 	const { read, crud, queries, create, update, delete: del, ...rest } = grant;
 	const okCrud = crud === true,
@@ -368,13 +398,19 @@ const lowerGrant = (model: string, grant: unknown, rels: Relationships, declared
 		out['queries'] = Predicate.isObject(rawOut)
 			? Object.fromEntries(Object.entries(rawOut).map(([n, o]) => [n, queryGrant(model, o, rels)]))
 			: rawOut;
-	if (create !== undefined || okCrud) out['create'] = writeGrant(model, 'create', create ?? {}, declared?.create?.columns[model]);
-	if (update !== undefined || okCrud) out['update'] = writeGrant(model, 'update', update ?? {}, declared?.update?.columns[model]);
+	if (create !== undefined || okCrud)
+		out['create'] = writeGrant(model, 'create', create ?? {}, declared?.create?.columns[model]);
+	if (update !== undefined || okCrud)
+		out['update'] = writeGrant(model, 'update', update ?? {}, declared?.update?.columns[model]);
 	if (del !== undefined || okCrud) out['delete'] = writeGrant(model, 'delete', del ?? {});
 	return out;
 };
 /** Lower the read scopes and mark each write grant's guest verdict callback as present. */
-const policyData = (p: unknown, relationships: Relationships, exposures: { readonly [model: string]: ExposureSpec }): unknown =>
+const policyData = (
+	p: unknown,
+	relationships: Relationships,
+	exposures: { readonly [model: string]: ExposureSpec }
+): unknown =>
 	Predicate.isObject(p) && 'grants' in p && Predicate.isObject(p.grants)
 		? {
 				...p,
@@ -416,8 +452,8 @@ function resolvedMessages(m: LoadedManifest, workspace: Readonly<Record<string, 
 	const hasBase = Object.hasOwn(m.messages, '');
 	if (!hasBase && Object.keys(m.locale).length === 0) return undefined;
 	const locales = new Map(
-		Object.entries(m.locale).map(([name, value]) =>
-			[name.toLowerCase(), catalogue(value, `locale ${name}`)] as const
+		Object.entries(m.locale).map(
+			([name, value]) => [name.toLowerCase(), catalogue(value, `locale ${name}`)] as const
 		)
 	);
 	const locale = typeof workspace['locale'] === 'string' ? workspace['locale'].toLowerCase() : '';
@@ -452,10 +488,15 @@ export function project_manifest(m: LoadedManifest): unknown {
 		...(locales === undefined ? {} : { locales }),
 		...models,
 		integrations: Object.fromEntries(
-			Object.entries(marked(marked(m.integration_definition, 'test', 'test'), 'check', 'check')).map(([name, d]) => [name, handled(d)])
+			Object.entries(
+				marked(marked(m.integration_definition, 'test', 'test'), 'check', 'check')
+			).map(([name, d]) => [name, handled(d)])
 		),
 		policies: Object.fromEntries(
-			Object.entries(m.policy).map(([name, v]) => [name, policyData(literal(v), relationships, exposures)])
+			Object.entries(m.policy).map(([name, v]) => [
+				name,
+				policyData(literal(v), relationships, exposures)
+			])
 		),
 		automations: marked(m.automation, 'run'),
 		apps: m.app,

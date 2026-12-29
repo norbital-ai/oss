@@ -56,10 +56,12 @@ describe('needs_guest', () => {
 				)
 			).toBe(false);
 			expect(yield* needs_guest(post('/__fuselage/live', { conn: 'c', drop: ['v'] }))).toBe(false);
-			expect(yield* needs_guest(request(new Request('https://w.test/__fuselage/live')))).toBe(false);
-			expect(yield* needs_guest(request(new Request('https://w.test/__fuselage/agent/models')))).toBe(
+			expect(yield* needs_guest(request(new Request('https://w.test/__fuselage/live')))).toBe(
 				false
 			);
+			expect(
+				yield* needs_guest(request(new Request('https://w.test/__fuselage/agent/models')))
+			).toBe(false);
 			expect(
 				yield* needs_guest(
 					post('/__fuselage/live', {
@@ -77,7 +79,9 @@ describe('needs_guest', () => {
 	it.effect('admits acts, index searches, similarity and anything unreadable', () =>
 		Effect.gen(function* () {
 			expect(
-				yield* needs_guest(post('/__fuselage/act', { callable: 't.create', input: [{}], issued_at: '' }))
+				yield* needs_guest(
+					post('/__fuselage/act', { callable: 't.create', input: [{}], issued_at: '' })
+				)
 			).toBe(true);
 			expect(
 				yield* needs_guest(
@@ -102,7 +106,9 @@ describe('needs_guest', () => {
 					request(new Request('https://w.test/__fuselage/q', { method: 'POST', body: 'not json' }))
 				)
 			).toBe(true);
-			expect(yield* needs_guest(request(new Request('https://w.test/__fuselage/shell')))).toBe(true);
+			expect(yield* needs_guest(request(new Request('https://w.test/__fuselage/shell')))).toBe(
+				true
+			);
 		})
 	);
 });

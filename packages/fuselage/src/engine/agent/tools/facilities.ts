@@ -21,7 +21,16 @@ import { browserProfile, signsIn } from '../browser.ts';
 import { isObj } from '../json.ts';
 import { toolAsked } from '../mcp.ts';
 import { type Consent, memberId } from './consent.ts';
-import { browserTool, convertTool, filesTool, geoTool, requestTool, signedInTool, viewPageTool, webTool } from './definitions.ts';
+import {
+	browserTool,
+	convertTool,
+	filesTool,
+	geoTool,
+	requestTool,
+	signedInTool,
+	viewPageTool,
+	webTool
+} from './definitions.ts';
 import { canRead, recordFile, storeFile } from './files.ts';
 import { attach, err, type Handling, ok, reachesWeb, told } from './helpers.ts';
 import { withFiles } from './host.ts';
@@ -38,7 +47,11 @@ const answerOf = Effect.fnUntraced(function* (answer: CrossAnswer): Handling {
 		return ok(answer.value);
 	}
 	const { error } = answer;
-	return err(error.kind === 'unavailable' ? `${error.facility} is unavailable: ${error.reason}` : error.message);
+	return err(
+		error.kind === 'unavailable'
+			? `${error.facility} is unavailable: ${error.reason}`
+			: error.message
+	);
 });
 
 /** A file kept, or why not as a facility says it. */
@@ -49,10 +62,19 @@ const filed = Effect.mapError((error: EngineError | PortFailure) =>
 );
 
 /** The options of a call that keeps a file, whose owner an automation names: a person's joins their conversation's files. */
-const owned = (options: Json = {}): Json => ({ ...(isObj(options) ? options : {}), for: 'sys_conversation.outputs' });
+const owned = (options: Json = {}): Json => ({
+	...(isObj(options) ? options : {}),
+	for: 'sys_conversation.outputs'
+});
 
 /** The profile of the browser the actor drives here; none where the host has none or no policy of theirs gives one. */
-const profileOf = ({ audience, authority: a, conv, engine, mode }: ToolContext): string | undefined =>
+const profileOf = ({
+	audience,
+	authority: a,
+	conv,
+	engine,
+	mode
+}: ToolContext): string | undefined =>
 	mode === 'agent' &&
 	engine.browser?.off !== true &&
 	a.preview === undefined &&
@@ -69,7 +91,11 @@ const notAllowed = (site: string, sites: readonly string[]) =>
 	`${site} is no site the person allowed: ${sites.join(', ') || 'none is'}. They sign in and allow one in My connections.`;
 
 /** `browses`: the person's scripts have the whole of `ctx.browser`, not its `download` alone. */
-export function bindFacilities(x: ToolContext, add: AddTool, consent: Consent): { readonly browses: boolean } {
+export function bindFacilities(
+	x: ToolContext,
+	add: AddTool,
+	consent: Consent
+): { readonly browses: boolean } {
 	const { convert, facilities, files, geo, web } = x.engine;
 	if (facilities === undefined || files === undefined) return { browses: false };
 	const theirs: FacilityFiles = {
@@ -79,7 +105,8 @@ export function bindFacilities(x: ToolContext, add: AddTool, consent: Consent): 
 	const cross = function* (call: FacilityCall): Handling {
 		const { reads, stores } = factsOf(call);
 		if (stores && x.mode !== 'agent') return err(PLANNING);
-		for (const id of reads) if (!(yield* canRead(x, id))) return err(`No file you can read has the id ${id}.`);
+		for (const id of reads)
+			if (!(yield* canRead(x, id))) return err(`No file you can read has the id ${id}.`);
 		return yield* answerOf(yield* facilities.dispatch(call, theirs));
 	};
 
@@ -92,7 +119,10 @@ export function bindFacilities(x: ToolContext, add: AddTool, consent: Consent): 
 			const [first = null] = args,
 				download = member === 'browser.download';
 			if (profile !== undefined)
-				return yield* cross({ _tag: member, args: download ? [profile, first, owned()] : [profile, ...args] });
+				return yield* cross({
+					_tag: member,
+					args: download ? [profile, first, owned()] : [profile, ...args]
+				});
 			if (!download) return err('Your policies give you no browser: read pages with ctx.web.read.');
 			if (typeof first !== 'string') return err('browser.download takes a URL');
 			const held = consent.hold(browserTool.name, { member, args }, 'download from the web');
@@ -109,15 +139,26 @@ export function bindFacilities(x: ToolContext, add: AddTool, consent: Consent): 
 	if (convert !== undefined && (convert.targets.length > 0 || convert.ingest !== undefined))
 		add(convertTool, ({ member, args }) => {
 			const [first = null, options] = args;
-			return cross({ _tag: member, args: member === 'convert.document' ? [first, owned(options)] : args });
+			return cross({
+				_tag: member,
+				args: member === 'convert.document' ? [first, owned(options)] : args
+			});
 		});
 	if (geo?.off !== true) add(geoTool, ({ member, args }) => cross({ _tag: member, args }));
 	const person = memberId(x.authority),
 		signIns = x.engine.browser?.signIns,
 		// a person in the app, as themselves: a card can reach them, and nobody else holds their sign-ins
 		signedIn =
-			signIns !== undefined && person !== null && x.mode === 'agent' && x.audience === 'staff' && consent.attendance === 'person' && signsIn(x.authority)
-				? { profile: signed_in_browser_profile(person, x.conv.id), sites: signIns(person).pipe(Port.call('browser', BROWSER_WALL)) }
+			signIns !== undefined &&
+			person !== null &&
+			x.mode === 'agent' &&
+			x.audience === 'staff' &&
+			consent.attendance === 'person' &&
+			signsIn(x.authority)
+				? {
+						profile: signed_in_browser_profile(person, x.conv.id),
+						sites: signIns(person).pipe(Port.call('browser', BROWSER_WALL))
+					}
 				: undefined;
 	if (signedIn !== undefined)
 		add(signedInTool, function* ({ member, args }) {
@@ -130,7 +171,10 @@ export function bindFacilities(x: ToolContext, add: AddTool, consent: Consent): 
 				case 'signed_in.snapshot':
 					return yield* cross({ _tag: 'browser.snapshot', args: [signedIn.profile, ...args] });
 				case 'signed_in.download':
-					return yield* cross({ _tag: 'browser.download', args: [signedIn.profile, first, owned()] });
+					return yield* cross({
+						_tag: 'browser.download',
+						args: [signedIn.profile, first, owned()]
+					});
 				case 'signed_in.close':
 					return yield* cross({ _tag: 'browser.close', args: [signedIn.profile] });
 				case 'signed_in.act': {
@@ -138,12 +182,17 @@ export function bindFacilities(x: ToolContext, add: AddTool, consent: Consent): 
 					if (steps === undefined) return err('signed_in.act takes steps');
 					if (!steps.some(changes_page))
 						return yield* cross({ _tag: 'browser.act', args: [signedIn.profile, first] });
-					if (x.child) return err('Subagents change nothing on a site: return what you found to the main agent.');
+					if (x.child)
+						return err(
+							'Subagents change nothing on a site: return what you found to the main agent.'
+						);
 					if (steps.some((step) => 'press' in step && typeof step.press === 'string'))
 						return err('A press here names its control: { press: { ref, key } }.');
 					const change = Option.getOrUndefined(changeOf(options));
 					if (change === undefined)
-						return err('Steps that change a site take { site, what }: the site they are for, and what they do there, in words the person reads on the card.');
+						return err(
+							'Steps that change a site take { site, what }: the site they are for, and what they do there, in words the person reads on the card.'
+						);
 					const { site } = change,
 						sites = yield* signedIn.sites;
 					if (!sites.includes(site)) return err(notAllowed(site, sites));
@@ -159,7 +208,12 @@ export function bindFacilities(x: ToolContext, add: AddTool, consent: Consent): 
 }
 
 /** The page the person's browser shows, brought into view: a picture cannot reach a script's caller by its value. */
-function bindViewPage(x: ToolContext, add: AddTool, own: string, signedIn: string | undefined): void {
+function bindViewPage(
+	x: ToolContext,
+	add: AddTool,
+	own: string,
+	signedIn: string | undefined
+): void {
 	const { browser } = x.engine,
 		{ authority: a, conv } = x;
 	if (browser === undefined) return;
@@ -169,8 +223,10 @@ function bindViewPage(x: ToolContext, add: AddTool, own: string, signedIn: strin
 		function* ({ workspace, signed_in = false }) {
 			const profile = signed_in ? signedIn : own;
 			if (profile === undefined) return err('There is no ctx.signed_in here.');
-			if (signed_in && workspace !== undefined) return err('ctx.signed_in opens no page of the workspace: leave signed_in out.');
-			if (workspace !== undefined && openWorkspace === undefined) return err('This host cannot open workspace pages.');
+			if (signed_in && workspace !== undefined)
+				return err('ctx.signed_in opens no page of the workspace: leave signed_in out.');
+			if (workspace !== undefined && openWorkspace === undefined)
+				return err('This host cannot open workspace pages.');
 			if (a.actor.kind === 'envoy') return err('An envoy opens no page.');
 			const page =
 				workspace === undefined || openWorkspace === undefined
@@ -180,9 +236,18 @@ function bindViewPage(x: ToolContext, add: AddTool, own: string, signedIn: strin
 							conversation: conv.id,
 							...(a.agent === undefined ? {} : { agent: a.agent })
 						}).pipe(Port.call('browser', BROWSER_WALL));
-			const picture = { mime: 'image/png', bytes: yield* browser.screenshot(profile).pipe(Port.call('browser', BROWSER_WALL)) },
+			const picture = {
+					mime: 'image/png',
+					bytes: yield* browser.screenshot(profile).pipe(Port.call('browser', BROWSER_WALL))
+				},
 				attached = told(picture.bytes, attach(x.files, picture));
-			return ok(yield* withFiles(x, { shown: [{ name: 'page.png', ...picture }], kept: [] }, { ...page, attached }));
+			return ok(
+				yield* withFiles(
+					x,
+					{ shown: [{ name: 'page.png', ...picture }], kept: [] },
+					{ ...page, attached }
+				)
+			);
 		},
 		{ studio: 'view' }
 	);
@@ -207,7 +272,10 @@ export function bindRequest(x: ToolContext, add: AddTool, consent: Consent): voi
 		{ authority: a } = x;
 	if (drivers?.available !== true || !reachesWeb(x)) return;
 	const tools = x.mode === 'agent' && !x.child ? x.mcpTools : [];
-	if (tools.length === 0 && !Object.values(layered(manifest).integrations).some((one) => requestKind(one) !== undefined))
+	if (
+		tools.length === 0 &&
+		!Object.values(layered(manifest).integrations).some((one) => requestKind(one) !== undefined)
+	)
 		return;
 	add(requestTool, function* ({ to, op }) {
 		const offered = tools.filter((tool) => tool.instance === to);
@@ -220,7 +288,10 @@ export function bindRequest(x: ToolContext, add: AddTool, consent: Consent): voi
 					);
 		}
 		const [one] = yield* instancesOf(manifest, db, { ids: [to] }),
-			may = one?.owner === null ? a.admin || one.definition.http?.lend === true : one?.owner === memberId(a),
+			may =
+				one?.owner === null
+					? a.admin || one.definition.http?.lend === true
+					: one?.owner === memberId(a),
 			theirs = may ? one : undefined;
 		const reads = isObj(op) && READS.has(op['method'] ?? op['op']);
 		if (!reads) {
@@ -233,8 +304,15 @@ export function bindRequest(x: ToolContext, add: AddTool, consent: Consent): voi
 					: consent.hold(requestTool.name, { to, op }, 'send a request through a connection');
 			if (held !== undefined) return held;
 		}
-		const answer = yield* instanceRequest({ manifest, db, links: drivers }, to, op, Effect.succeed(theirs));
-		return !reads && !answer.ok && (answer.error.kind === 'upstream' || answer.error.kind === 'timeout')
+		const answer = yield* instanceRequest(
+			{ manifest, db, links: drivers },
+			to,
+			op,
+			Effect.succeed(theirs)
+		);
+		return !reads &&
+			!answer.ok &&
+			(answer.error.kind === 'upstream' || answer.error.kind === 'timeout')
 			? err(`${UNKNOWN} ${answer.error.message}`)
 			: yield* answerOf(answer);
 	});

@@ -43,8 +43,12 @@ describe('PlainDate.addDays and PlainDate.diffDays', () => {
 		expect(PlainDate.diffDays(PlainDate.make('2026-06-15'), PlainDate.make('2026-06-15'))).toBe(0);
 		expect(PlainDate.diffDays(PlainDate.make('2026-06-20'), PlainDate.make('2026-06-15'))).toBe(5);
 		expect(PlainDate.diffDays(PlainDate.make('2026-06-15'), PlainDate.make('2026-06-20'))).toBe(-5);
-		expect(PlainDate.diffDays(PlainDate.make('2025-01-01'), PlainDate.make('2024-01-01'))).toBe(366);
-		expect(PlainDate.diffDays(PlainDate.make('2026-01-01'), PlainDate.make('2025-01-01'))).toBe(365);
+		expect(PlainDate.diffDays(PlainDate.make('2025-01-01'), PlainDate.make('2024-01-01'))).toBe(
+			366
+		);
+		expect(PlainDate.diffDays(PlainDate.make('2026-01-01'), PlainDate.make('2025-01-01'))).toBe(
+			365
+		);
 		expect(PlainDate.diffDays(PlainDate.make('2024-03-01'), PlainDate.make('2024-02-28'))).toBe(2);
 		expect(PlainDate.diffDays(PlainDate.make('2023-03-01'), PlainDate.make('2023-02-28'))).toBe(1);
 		const start = PlainDate.make('2024-02-29');

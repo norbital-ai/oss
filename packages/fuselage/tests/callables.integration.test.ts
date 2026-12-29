@@ -28,7 +28,11 @@ const present = <A>(value: A | null | undefined): A => {
 const ACME = '0199a000-0000-4000-8000-0000000000c1';
 const manifest = Result.getOrThrow(
 	decode_projected_manifest({
-		workspace: { tz: 'UTC', locale: 'en', limits: { applicant: { act: { rate: '3/h', per: 'ip' } } } },
+		workspace: {
+			tz: 'UTC',
+			locale: 'en',
+			limits: { applicant: { act: { rate: '3/h', per: 'ip' } } }
+		},
 		models: {
 			customers: {
 				description: 'A customer',
@@ -205,9 +209,7 @@ export default {
   followup: { body: function* (input) { return input.order; } }
  }
 };`);
-const fixture = (
-	options: Omit<Extract<TestOptions, { manifest: object }>, 'manifest'> = {}
-) =>
+const fixture = (options: Omit<Extract<TestOptions, { manifest: object }>, 'manifest'> = {}) =>
 	Effect.gen(function* () {
 		const context = yield* Layer.build(
 			TestWorkspace.layer({
@@ -252,7 +254,7 @@ const act = (
 			? { acts: { [callable]: input }, issued_at: f.t.clock.now() }
 			: { callable, input, issued_at: f.t.clock.now() },
 		{
-			...(options.key === undefined ? {} : { 'Idempotency-Key': options.key }),
+			...(options.key === undefined ? {} : { 'Idempotency-Key': options.key })
 		},
 		options.address === undefined ? {} : { address: options.address }
 	).pipe(
@@ -351,9 +353,7 @@ const interceptedDb = Layer.effect(
 					// the act's own batches (its orders and its recorded outcome); the member's bootstrap and audit pass through
 					if (
 						serialization.armed &&
-						batch.statements.some(
-							(s) => s.text.includes('"orders"') || s.text.includes('fus_idem')
-						)
+						batch.statements.some((s) => s.text.includes('"orders"') || s.text.includes('fus_idem'))
 					) {
 						serialization.attempts.push(batch);
 						if (serialization.failures++ < 2)
@@ -567,11 +567,13 @@ layer(Layer.effect(Fx, fixture({ db: interceptedDb })), { excludeTestServices: t
 					const f = yield* Fx,
 						t = f.t;
 					const rep = yield* t.as(t.member(['rep']));
-					const order = present(ok(
-						yield* act(f, rep.authority, 'orders.create', [
-							{ title: 'x', region: 'north', customer: ACME }
-						])
-					).records[0]).id;
+					const order = present(
+						ok(
+							yield* act(f, rep.authority, 'orders.create', [
+								{ title: 'x', region: 'north', customer: ACME }
+							])
+						).records[0]
+					).id;
 					const order2 = ok(
 						yield* act(f, rep.authority, 'orders.create', [
 							{ title: 'y', region: 'north', customer: ACME }
@@ -591,7 +593,10 @@ layer(Layer.effect(Fx, fixture({ db: interceptedDb })), { excludeTestServices: t
 					).toMatchObject({ _tag: 'ActRefused', code: 'key_reuse' });
 					expect(yield* count(f, 'sys_run WHERE id = $1', [id])).toBe(1);
 					// a bulk start queues one run per record in one request, and a retry of it is the same start
-					const ids = [uuidv7(Date.parse(t.clock.now())), uuidv7(Date.parse(t.clock.now()))] as const;
+					const ids = [
+						uuidv7(Date.parse(t.clock.now())),
+						uuidv7(Date.parse(t.clock.now()))
+					] as const;
 					const bulk = {
 						automation: 'followup',
 						runs: [
@@ -649,7 +654,9 @@ layer(Layer.effect(Fx, fixture({ db: interceptedDb })), { excludeTestServices: t
 					});
 					expect(
 						yield* Effect.flip(
-							act(f, me.authority, 'applications.update', [{ target: { id: OPEN, revision: 1 }, set: {} }])
+							act(f, me.authority, 'applications.update', [
+								{ target: { id: OPEN, revision: 1 }, set: {} }
+							])
 						)
 					).toMatchObject({ _tag: 'ActRefused', code: 'forbidden' });
 				})
@@ -661,9 +668,13 @@ layer(Layer.effect(Fx, fixture({ db: interceptedDb })), { excludeTestServices: t
 				Effect.gen(function* () {
 					const f = yield* Fx;
 					const attempt = (ip: string, input: Json) =>
-						f.t.visitor('careers', { ip }).pipe(
-							Effect.flatMap((me) => act(f, me.authority, 'applications.create', [input], { address: ip }))
-						);
+						f.t
+							.visitor('careers', { ip })
+							.pipe(
+								Effect.flatMap((me) =>
+									act(f, me.authority, 'applications.create', [input], { address: ip })
+								)
+							);
 					for (let i = 0; i < 3; i++) {
 						const input =
 							i % 3 === 0
@@ -685,36 +696,40 @@ layer(Layer.effect(Fx, fixture({ db: interceptedDb })), { excludeTestServices: t
 				})
 		);
 
-		it.effect('uploads answer a stored file identity; request retries and repeated content add no rows', () =>
-			Effect.gen(function* () {
-				const f = yield* Fx,
-					me = yield* f.t.visitor('careers');
-				const file = {
-					name: 'cv.pdf',
-					mime: 'application/pdf',
-					bytes: new Uint8Array([1, 2, 3]),
-					id: '0199a000-0000-7000-8000-0000000000f1'
-				};
-				const first = yield* me.upload('applications.cv', file);
-				if (first.kind !== 'committed') throw new Error(JSON.stringify(first));
-				expect(first.output).toMatchObject({
-					id: expect.any(String),
-					name: 'cv.pdf',
-					mime: 'application/pdf',
-					bytes: 3
-				});
-				expect(yield* me.upload('applications.cv', file)).toEqual(first);
-				expect(yield* me.upload('applications.cv', { ...file, id: crypto.randomUUID() })).toEqual(first);
-				expect(yield* count(f, 'sys_file')).toBe(1);
-				const { id: _id, ...otherFile } = file;
-				expect(
-					yield* Effect.flip(me.upload('applications.cv', { ...otherFile, mime: 'image/png' }))
-				).toMatchObject({ _tag: 'ActRefused', code: 'invalid_input' });
-				expect(yield* Effect.flip(me.upload('applications.name', file))).toMatchObject({
-					_tag: 'ActRefused',
-					code: 'forbidden'
-				});
-			})
+		it.effect(
+			'uploads answer a stored file identity; request retries and repeated content add no rows',
+			() =>
+				Effect.gen(function* () {
+					const f = yield* Fx,
+						me = yield* f.t.visitor('careers');
+					const file = {
+						name: 'cv.pdf',
+						mime: 'application/pdf',
+						bytes: new Uint8Array([1, 2, 3]),
+						id: '0199a000-0000-7000-8000-0000000000f1'
+					};
+					const first = yield* me.upload('applications.cv', file);
+					if (first.kind !== 'committed') throw new Error(JSON.stringify(first));
+					expect(first.output).toMatchObject({
+						id: expect.any(String),
+						name: 'cv.pdf',
+						mime: 'application/pdf',
+						bytes: 3
+					});
+					expect(yield* me.upload('applications.cv', file)).toEqual(first);
+					expect(yield* me.upload('applications.cv', { ...file, id: crypto.randomUUID() })).toEqual(
+						first
+					);
+					expect(yield* count(f, 'sys_file')).toBe(1);
+					const { id: _id, ...otherFile } = file;
+					expect(
+						yield* Effect.flip(me.upload('applications.cv', { ...otherFile, mime: 'image/png' }))
+					).toMatchObject({ _tag: 'ActRefused', code: 'invalid_input' });
+					expect(yield* Effect.flip(me.upload('applications.name', file))).toMatchObject({
+						_tag: 'ActRefused',
+						code: 'forbidden'
+					});
+				})
 		);
 	}
 );

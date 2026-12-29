@@ -116,7 +116,13 @@ day) to move the end across days.
 		type DateValue
 	} from '@internationalized/date';
 	import { create_calendar, create_date_field, type CalendarRange } from '../behaviors/index.js';
-	import { claimFieldControl, cn, narrowViewport, ui_text, use_controls } from '../primitives/utils.js';
+	import {
+		claimFieldControl,
+		cn,
+		narrowViewport,
+		ui_text,
+		use_controls
+	} from '../primitives/utils.js';
 	import CalendarGrid from './calendar-grid.svelte';
 	import { CONTROL, SEGMENT, SEGMENTS } from './classes.js';
 	import { zoneOf } from './context.js';
@@ -193,7 +199,8 @@ day) to move the end across days.
 		const p = days;
 		if (p === null) return;
 		const lo = from === null ? null : fromDay(of, unitStart(from, p), zone);
-		const hi = to === null ? null : of === 'date' ? unitEnd(to, p) : fromDay(of, unitNext(to, p), zone);
+		const hi =
+			to === null ? null : of === 'date' ? unitEnd(to, p) : fromDay(of, unitNext(to, p), zone);
 		on_change(lo === null && hi === null ? null : { [a]: lo, [b]: hi });
 	}
 	const startValue = $derived(
@@ -214,7 +221,9 @@ day) to move the end across days.
 	);
 	const picker = $derived(variant === 'picker' || (variant === undefined && days !== null));
 	const summary = $derived(
-		str(v[a]) === null && str(v[b]) === null ? (unpicked ?? t('select')) : format(displayKind, value, { locale, zone })
+		str(v[a]) === null && str(v[b]) === null
+			? (unpicked ?? t('select'))
+			: format(displayKind, value, { locale, zone })
 	);
 	type UnitRangePick =
 		| { readonly _tag: 'start'; readonly from: string | null }
@@ -233,10 +242,7 @@ day) to move the end across days.
 	function change(next: { start: DateValue | undefined; end: DateValue | undefined }) {
 		if (picker && next.start !== undefined && next.end === undefined) return;
 		if (days !== null) {
-			emit(
-				next.start?.toString().slice(0, 10) ?? null,
-				next.end?.toString().slice(0, 10) ?? null
-			);
+			emit(next.start?.toString().slice(0, 10) ?? null, next.end?.toString().slice(0, 10) ?? null);
 			return;
 		}
 		emitTimes(next);
@@ -340,11 +346,7 @@ day) to move the end across days.
 		<Popover.Content align="start" class="w-auto max-w-[calc(100vw-1rem)] p-3">
 			{@const startLabel =
 				unitPick.from !== null
-					? format(
-							{ kind: 'date', precision: unit },
-							unitStart(unitPick.from, unit),
-							{ locale }
-						)
+					? format({ kind: 'date', precision: unit }, unitStart(unitPick.from, unit), { locale })
 					: '—'}
 			{@const endLabel =
 				unitPick._tag === 'start' && endDay !== null
@@ -482,7 +484,9 @@ day) to move the end across days.
 						{@const rest = resting(ends, which, openedAt)}
 						{@const back = withDays(ends, which, -1, openedAt)[which]}
 						<div class="grid justify-items-center gap-2" data-period-end={which}>
-							<span class="text-xs text-muted-foreground">{t(which === 'start' ? 'from' : 'to')}</span>
+							<span class="text-xs text-muted-foreground"
+								>{t(which === 'start' ? 'from' : 'to')}</span
+							>
 							<div class="flex items-center gap-0.5">
 								<button
 									type="button"

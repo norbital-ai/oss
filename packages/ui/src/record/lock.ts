@@ -28,9 +28,7 @@ const compare = (left: Value, op: string, right: Json): boolean => {
 		case 'lte':
 			return Number(left) <= Number(right);
 		case 'in':
-			return (
-				Array.isArray(right) && right.some((one) => equal_json(one, left))
-			);
+			return Array.isArray(right) && right.some((one) => equal_json(one, left));
 		case 'is_null':
 			return right === true ? left === null : right === false && left !== null;
 		default:

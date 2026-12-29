@@ -101,9 +101,17 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 	const customList = $derived(skills.current?.custom ?? []);
 
 	let localTier = $state<SkillTier>('system');
-	let localItem = $state<{ readonly tier: SkillTier; readonly name: string; readonly panel: SkillPanel } | null>(null);
+	let localItem = $state<{
+		readonly tier: SkillTier;
+		readonly name: string;
+		readonly panel: SkillPanel;
+	} | null>(null);
 	const activeTier = $derived<SkillTier>(at?.tier ?? localTier);
-	const openedItem = $derived<{ readonly tier: SkillTier; readonly name: string; readonly panel: SkillPanel } | null>(
+	const openedItem = $derived<{
+		readonly tier: SkillTier;
+		readonly name: string;
+		readonly panel: SkillPanel;
+	} | null>(
 		on_navigate !== undefined
 			? at?.item !== undefined
 				? { tier: at.tier, name: at.item.name, panel: at.item.panel ?? 'overview' }
@@ -192,8 +200,9 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 	const removeExternal = Effect.fnUntraced(function* ({ name, plugin }: InstalledSkill) {
 		const together = externalList.filter((skill) => plugin !== null && skill.plugin === plugin);
 		const sure = yield* confirm_action({
-			title: (
-				plugin === null ? t('Remove the skill {name}?') : t('Remove the plugin {name}?')
+			title: (plugin === null
+				? t('Remove the skill {name}?')
+				: t('Remove the plugin {name}?')
 			).replace('{name}', plugin ?? name),
 			body:
 				plugin === null
@@ -261,9 +270,7 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 
 	// ── Opened skill lookup & file reads ──
 	const openedSystem = $derived<SystemSkill | undefined>(
-		openedItem?.tier === 'system'
-			? systemList.find((s) => s.name === openedItem.name)
-			: undefined
+		openedItem?.tier === 'system' ? systemList.find((s) => s.name === openedItem.name) : undefined
 	);
 	const openedExternal = $derived<InstalledSkill | undefined>(
 		openedItem?.tier === 'external'
@@ -271,9 +278,7 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 			: undefined
 	);
 	const openedCustom = $derived<CustomSkillEntry | undefined>(
-		openedItem?.tier === 'custom'
-			? customList.find((s) => s.name === openedItem.name)
-			: undefined
+		openedItem?.tier === 'custom' ? customList.find((s) => s.name === openedItem.name) : undefined
 	);
 	const hasOpened = $derived(
 		openedSystem !== undefined || openedExternal !== undefined || openedCustom !== undefined
@@ -352,9 +357,7 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 	};
 
 	const linkedServers = $derived(
-		openedExternal?.plugin != null
-			? servers.filter((s) => s.plugin === openedExternal.plugin)
-			: []
+		openedExternal?.plugin != null ? servers.filter((s) => s.plugin === openedExternal.plugin) : []
 	);
 	const failure = $derived(
 		work.status === 'failed' ? work.message : (skills.error?.message ?? null)
@@ -424,24 +427,35 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 	<code class="font-mono text-xs">{String(value ?? '')}</code>
 {/snippet}
 {#snippet externalActiveCell({ row }: { row: (typeof externalRows)[number]; value: unknown })}
-	<div onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
+	<div
+		onclick={(e) => e.stopPropagation()}
+		onkeydown={(e) => e.stopPropagation()}
+		role="presentation"
+	>
 		<Checkbox
 			aria-label={t('Norbius uses {name}').replace('{name}', row.name)}
 			checked={row.active}
 			disabled={work.status === 'busy'}
-			on_checked_change={(next) =>
-				attempt(row.name, api.set_skill_active(row.name, next, scope))}
+			on_checked_change={(next) => attempt(row.name, api.set_skill_active(row.name, next, scope))}
 		/>
 	</div>
 {/snippet}
 {#snippet externalActsCell({ row }: { row: (typeof externalRows)[number]; value: unknown })}
-	<div onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
+	<div
+		onclick={(e) => e.stopPropagation()}
+		onkeydown={(e) => e.stopPropagation()}
+		role="presentation"
+	>
 		<Acts acts={externalActs(row.raw)} more={t('More actions')} />
 	</div>
 {/snippet}
 {#snippet customActiveCell({ row }: { row: (typeof customRows)[number]; value: unknown })}
 	{#if row.raw.kind === 'personal'}
-		<div onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
+		<div
+			onclick={(e) => e.stopPropagation()}
+			onkeydown={(e) => e.stopPropagation()}
+			role="presentation"
+		>
 			<Checkbox
 				aria-label={t('Norbius uses {name}').replace('{name}', row.name)}
 				checked={row.active}
@@ -491,7 +505,9 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 			description:
 				scope === 'workspace'
 					? t('Installed from Git repositories or zip archives for everyone in this workspace.')
-					: t('Installed from Git repositories or zip archives for your personal Norbius sessions.'),
+					: t(
+							'Installed from Git repositories or zip archives for your personal Norbius sessions.'
+						),
 			new: () => (installStep = { step: 'source' })
 		}}
 		columns={[
@@ -621,7 +637,11 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 			{@const filePath = viewingFile}
 			<div class="flex h-full min-h-0 flex-1 flex-col gap-3" data-skill-file-viewer={filePath}>
 				<div class="flex items-center justify-between gap-2 border-b border-border pb-2">
-					<Button variant="ghost" class="-ml-2 h-8 px-2 text-xs" onclick={() => (viewingFile = null)}>
+					<Button
+						variant="ghost"
+						class="-ml-2 h-8 px-2 text-xs"
+						onclick={() => (viewingFile = null)}
+					>
 						<Icon name="lucide:arrow-left" class="size-3.5" />
 						{t('Back')}: {activeSkill.name}
 					</Button>
@@ -642,7 +662,10 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 					</div>
 				{:else}
 					<Scroll name="skill-file-content" size="fill">
-						<pre class="overflow-x-auto rounded-md border border-border bg-muted/30 p-3 font-mono text-xs leading-relaxed text-foreground"><code>{inspectedFile.current.content}</code></pre>
+						<pre
+							class="overflow-x-auto rounded-md border border-border bg-muted/30 p-3 font-mono text-xs leading-relaxed text-foreground"><code
+								>{inspectedFile.current.content}</code
+							></pre>
 					</Scroll>
 				{/if}
 			</div>
@@ -651,14 +674,18 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 				<Scroll name="skill-overview" size="fill" layout="stack" gap="md">
 					<Stack gap="sm">
 						{#if openedExternal !== undefined}
-							<dl class="grid grid-cols-2 gap-2 rounded-md border border-border bg-muted/20 p-3 text-xs">
+							<dl
+								class="grid grid-cols-2 gap-2 rounded-md border border-border bg-muted/20 p-3 text-xs"
+							>
 								<div>
 									<dt class="text-meta">{t('Origin')}</dt>
 									<dd class="font-mono wrap-anywhere">{originText(openedExternal.origin)}</dd>
 								</div>
 								<div>
 									<dt class="text-meta">{t('Installed')}</dt>
-									<dd class="tabular-nums">{format({ kind: 'instant' }, openedExternal.installed_at, { locale })}</dd>
+									<dd class="tabular-nums">
+										{format({ kind: 'instant' }, openedExternal.installed_at, { locale })}
+									</dd>
 								</div>
 								{#if openedExternal.plugin !== null}
 									<div>
@@ -731,7 +758,8 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 									aria-label="SKILL.md"
 								/>
 								<Inline gap="xs" justify="end">
-									<Button variant="ghost" onclick={() => (editingBody = null)}>{t('Cancel')}</Button>
+									<Button variant="ghost" onclick={() => (editingBody = null)}>{t('Cancel')}</Button
+									>
 									<Button
 										disabled={work.status === 'busy' || editingBody.trim() === ''}
 										onclick={() => saveEditedPersonalSkill(activeSkill.name, editingBody ?? '')}
@@ -742,7 +770,10 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 							</Stack>
 						{:else if overviewFile.error !== undefined}
 							<p class="text-sm text-muted-foreground">
-								{openedSystem?.description ?? openedExternal?.description ?? openedCustom?.description ?? ''}
+								{openedSystem?.description ??
+									openedExternal?.description ??
+									openedCustom?.description ??
+									''}
 							</p>
 						{:else if overviewFile.current === undefined}
 							<div class="flex items-center gap-2 py-4 text-xs text-muted-foreground" role="status">
@@ -780,7 +811,8 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 				class="min-h-0 flex-1"
 				value={activeSkill.panel}
 				on_value_change={(next) => {
-					if (next === 'overview' || next === 'files') goSkill(activeSkill.tier, activeSkill.name, next);
+					if (next === 'overview' || next === 'files')
+						goSkill(activeSkill.tier, activeSkill.name, next);
 				}}
 				tabs={[
 					{ name: 'overview', title: t('Overview'), icon: 'lucide:file-text', body: overviewTab },
@@ -831,11 +863,7 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 		>
 			<label class="flex flex-col gap-1 text-xs">
 				<span class="text-label">{t('Name')}</span>
-				<Input
-					required
-					placeholder="weekly-digest"
-					bind:value={newSkill.name}
-				/>
+				<Input required placeholder="weekly-digest" bind:value={newSkill.name} />
 			</label>
 			<label class="flex flex-col gap-1 text-xs">
 				<span class="text-label">{t('Description')}</span>
@@ -860,7 +888,9 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 				</Button>
 				<Button
 					type="submit"
-					disabled={work.status === 'busy' || newSkill.name.trim() === '' || newSkill.body.trim() === ''}
+					disabled={work.status === 'busy' ||
+						newSkill.name.trim() === '' ||
+						newSkill.body.trim() === ''}
 				>
 					{t('Create skill')}
 				</Button>

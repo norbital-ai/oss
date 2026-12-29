@@ -68,7 +68,11 @@ type SystemModels = Omit<SystemNames['models'], 'sys_integration'> & {
 type ConnectionModel<M extends { fields: object }> = Omit<M, 'fields'> & {
 	readonly fields: Omit<M['fields'], 'integration' | 'status'> & {
 		readonly integration: { readonly kind: 'enum'; readonly values: readonly IntegrationName[] };
-		readonly status: { readonly kind: 'json'; readonly optional: true; readonly holds: ConnectionStatus };
+		readonly status: {
+			readonly kind: 'json';
+			readonly optional: true;
+			readonly holds: ConnectionStatus;
+		};
 	};
 };
 /**
@@ -279,9 +283,8 @@ type InstanceRef<R> = R extends { where: { integration: { eq: infer D extends st
 	? InstanceId<D>
 	: Id<'sys_integration'>;
 /** The id of the row `M`'s link `R` joins: a connection's is of the integration the link is held to. */
-export type LinkedId<M, R extends keyof OneRels<M>> = OneTarget<M, R> extends 'sys_integration'
-	? InstanceRef<OneRels<M>[R]>
-	: Id<OneTarget<M, R>>;
+export type LinkedId<M, R extends keyof OneRels<M>> =
+	OneTarget<M, R> extends 'sys_integration' ? InstanceRef<OneRels<M>[R]> : Id<OneTarget<M, R>>;
 export type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never;
 
 // ── columns ──
@@ -538,9 +541,7 @@ export type OmittableOnInsert<M, P> =
 				: false
 			: P extends keyof Columns<M>
 				? Columns<M>[P] extends
-						| { optional: true }
-						| { default: unknown }
-						| { kind: 'seq' | 'sum' | 'count' | 'state' }
+						{ optional: true } | { default: unknown } | { kind: 'seq' | 'sum' | 'count' | 'state' }
 					? true
 					: false
 				: false;

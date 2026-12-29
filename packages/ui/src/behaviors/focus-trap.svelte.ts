@@ -17,7 +17,11 @@ const TABBABLE_SELECTOR = [
 /** Returns all visible, enabled tabbable descendants inside `root`. */
 export function tabbable_elements(root: HTMLElement): HTMLElement[] {
 	return [...root.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR)].filter(
-		(el) => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true' && !el.hidden && !el.inert
+		(el) =>
+			!el.hasAttribute('disabled') &&
+			el.getAttribute('aria-hidden') !== 'true' &&
+			!el.hidden &&
+			!el.inert
 	);
 }
 

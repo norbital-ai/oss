@@ -112,7 +112,8 @@
 				order[i] = i;
 			}
 			order.sort((a, b) => {
-				const za = zs[a], zb = zs[b];
+				const za = zs[a],
+					zb = zs[b];
 				if (za === undefined || zb === undefined)
 					throw new RangeError('The band order names a missing dot.');
 				return za - zb;
@@ -122,14 +123,25 @@
 			// a backdrop, not the mark: the whole field sits at a share of full ink
 			const share = dark ? 0.55 : 0.5;
 			for (const i of order) {
-				const x = xs[i], y = ys[i], z = zs[i], light = lit[i], h = heat[i];
-				if (x === undefined || y === undefined || z === undefined || light === undefined || h === undefined)
+				const x = xs[i],
+					y = ys[i],
+					z = zs[i],
+					light = lit[i],
+					h = heat[i];
+				if (
+					x === undefined ||
+					y === undefined ||
+					z === undefined ||
+					light === undefined ||
+					h === undefined
+				)
 					throw new RangeError('The band order names a missing dot.');
 				const depth = Math.min(1, Math.max(0, (z + 1) / 2));
 				const strength =
 					share *
 					Math.min(1, (INK_FLOOR + (1 - INK_FLOOR) * depth) * (0.6 + 0.4 * light) + h * 0.4);
-				const channel = (j: 0 | 1 | 2) => Math.round(ground[j] + (ink[j] + (brand[j] - ink[j]) * h - ground[j]) * strength);
+				const channel = (j: 0 | 1 | 2) =>
+					Math.round(ground[j] + (ink[j] + (brand[j] - ink[j]) * h - ground[j]) * strength);
 				ctx.fillStyle = `rgb(${channel(0)} ${channel(1)} ${channel(2)})`;
 				ctx.beginPath();
 				ctx.arc(x, y, FAR + (NEAR - FAR) * depth, 0, TAU);
@@ -158,14 +170,21 @@
 			draw();
 		};
 
+		const onTheme = () => {
+			themeKey = '';
+			draw();
+		};
+
 		resize();
 		draw();
 		start();
 		window.addEventListener('resize', onResize);
+		window.addEventListener('fuselage:theme', onTheme);
 		document.addEventListener('visibilitychange', visibility);
 		return () => {
 			stop();
 			window.removeEventListener('resize', onResize);
+			window.removeEventListener('fuselage:theme', onTheme);
 			document.removeEventListener('visibilitychange', visibility);
 		};
 	}

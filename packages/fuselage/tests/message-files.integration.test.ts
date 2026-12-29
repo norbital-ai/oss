@@ -12,9 +12,7 @@ import { MSG } from '../src/engine/conversations/store.ts';
 import { decode_projected_manifest } from '../src/engine/manifest.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 
-const runtime_accounts = [
-	{ id: 'desk_wa', integration: 'whatsapp' },
-] as const;
+const runtime_accounts = [{ id: 'desk_wa', integration: 'whatsapp' }] as const;
 
 const manifest = Result.getOrThrow(
 	decode_projected_manifest({
@@ -24,7 +22,7 @@ const manifest = Result.getOrThrow(
 		exposures: {},
 		integrations: {},
 		policies: {},
-		
+
 		automations: {},
 		apps: {},
 		custom_fields: {},
@@ -36,7 +34,9 @@ it.live(
 	'a wire-shaped inbound attachment is stored as a FileRef, and the transcript and model context see its name, mime and bytes',
 	() =>
 		Effect.gen(function* () {
-			const context = yield* Layer.build(with_accounts(TestWorkspace.layer({ manifest }), runtime_accounts));
+			const context = yield* Layer.build(
+				with_accounts(TestWorkspace.layer({ manifest }), runtime_accounts)
+			);
 			const t = Context.get(context, TestWorkspace);
 			const pdf = new TextEncoder().encode('%PDF-1.7');
 			yield* t.receive(

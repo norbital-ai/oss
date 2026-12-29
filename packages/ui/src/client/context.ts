@@ -53,6 +53,7 @@ export const words_of = (ctx: UiContext): Pick<ViewFuselage, 't' | 'locale'> =>
 /** `ctx`'s view client for native reads, actions and translated text. */
 export function fuselage_of(ctx: UiContext): ViewFuselage {
 	const fuselage = optional_fuselage_of(ctx);
-	if (fuselage === undefined) throw new Error('A view needs the shell: pass the page ctx with its ui.fuselage.');
+	if (fuselage === undefined)
+		throw new Error('A view needs the shell: pass the page ctx with its ui.fuselage.');
 	return fuselage;
 }

@@ -44,7 +44,8 @@ function resolveTarget(explicit: PortalTarget, inherited: PortalTarget): HTMLEle
 	if (chosen === null) return null;
 	if (typeof document === 'undefined') return null;
 	if (chosen === undefined) return document.body;
-	if (typeof chosen === 'string') return document.querySelector<HTMLElement>(chosen) ?? document.body;
+	if (typeof chosen === 'string')
+		return document.querySelector<HTMLElement>(chosen) ?? document.body;
 	return chosen;
 }
 

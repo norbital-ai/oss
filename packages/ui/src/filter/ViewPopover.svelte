@@ -119,7 +119,12 @@ arrives the popover shows its frame; a failed load is an error inside it, retrie
 	trigger_attach={trigger}
 >
 	{#await panel()}
-		<div class="h-8 w-full pointer-coarse:min-h-9" aria-busy="true" data-panel-loading {@attach arrival}></div>
+		<div
+			class="h-8 w-full pointer-coarse:min-h-9"
+			aria-busy="true"
+			data-panel-loading
+			{@attach arrival}
+		></div>
 	{:then Panel}
 		<Panel
 			{ctx}

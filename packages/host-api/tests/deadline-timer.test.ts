@@ -1,7 +1,11 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Clock, Deferred, Duration, Effect, Exit, Scope } from 'effect';
 import { TestClock } from 'effect/testing';
-import { DeadlineTimer, type DeadlineCompletion, type DeadlineEntry } from '../src/deadline-timer.ts';
+import {
+	DeadlineTimer,
+	type DeadlineCompletion,
+	type DeadlineEntry
+} from '../src/deadline-timer.ts';
 
 const idle: DeadlineCompletion = { callbackAtEpochMs: null, mergeAnnouncements: true };
 
@@ -24,7 +28,11 @@ describe('shared deadline state', () => {
 			};
 			let due = 0;
 			const timer = yield* DeadlineTimer.make<string>({
-				wake: () => Effect.sync(() => { due++; return idle; }),
+				wake: () =>
+					Effect.sync(() => {
+						due++;
+						return idle;
+					}),
 				pulse: () => Effect.succeed(false)
 			}).pipe(Effect.provideService(Clock.Clock, owned));
 			yield* timer.announce('a', 'a', 10);
@@ -99,7 +107,11 @@ describe('shared deadline state', () => {
 		Effect.gen(function* () {
 			const wakes: string[] = [];
 			const timer = yield* DeadlineTimer.make<string>({
-				wake: (entry) => Effect.sync(() => { wakes.push(entry.key); return idle; }),
+				wake: (entry) =>
+					Effect.sync(() => {
+						wakes.push(entry.key);
+						return idle;
+					}),
 				pulse: () => Effect.succeed(false)
 			});
 			expect(yield* timer.announce('a', 'a', 10)).toBe(true);
@@ -114,35 +126,42 @@ describe('shared deadline state', () => {
 			expect(yield* timer.armedFor).toBeUndefined();
 		})
 	);
-	it.effect('pulses an active wake without admitting another, then uses its returned deadline', () =>
-		Effect.gen(function* () {
-			const finish = yield* Deferred.make<DeadlineCompletion>();
-			const wakes: DeadlineEntry<string>[] = [];
-			const pulses: DeadlineEntry<string>[] = [];
-			const timer = yield* DeadlineTimer.make<string>({
-				wake: (entry) => Effect.gen(function* () {
-					wakes.push(entry);
-					return wakes.length === 1 ? yield* Deferred.await(finish) : idle;
-				}),
-				pulse: (entry) => Effect.sync(() => { pulses.push(entry); return true; })
-			});
-			yield* timer.announce('a', 'owner', 10);
-			yield* TestClock.adjust(10);
-			yield* timer.announce('a', 'later', 20);
-			yield* TestClock.adjust(10);
-			expect(wakes).toEqual([{ key: 'a', subject: 'owner', at: 10 }]);
-			expect(pulses).toEqual([{ key: 'a', subject: 'owner', at: 20 }]);
-			yield* Deferred.succeed(finish, { callbackAtEpochMs: 100, mergeAnnouncements: true });
-			yield* TestClock.adjust(79);
-			expect(wakes).toHaveLength(1);
-			yield* TestClock.adjust(1);
-			expect(wakes).toEqual([
-				{ key: 'a', subject: 'owner', at: 10 },
-				{ key: 'a', subject: 'owner', at: 100 }
-			]);
-			expect(pulses).toHaveLength(1);
-			expect(yield* timer.armedFor).toBeUndefined();
-		})
+	it.effect(
+		'pulses an active wake without admitting another, then uses its returned deadline',
+		() =>
+			Effect.gen(function* () {
+				const finish = yield* Deferred.make<DeadlineCompletion>();
+				const wakes: DeadlineEntry<string>[] = [];
+				const pulses: DeadlineEntry<string>[] = [];
+				const timer = yield* DeadlineTimer.make<string>({
+					wake: (entry) =>
+						Effect.gen(function* () {
+							wakes.push(entry);
+							return wakes.length === 1 ? yield* Deferred.await(finish) : idle;
+						}),
+					pulse: (entry) =>
+						Effect.sync(() => {
+							pulses.push(entry);
+							return true;
+						})
+				});
+				yield* timer.announce('a', 'owner', 10);
+				yield* TestClock.adjust(10);
+				yield* timer.announce('a', 'later', 20);
+				yield* TestClock.adjust(10);
+				expect(wakes).toEqual([{ key: 'a', subject: 'owner', at: 10 }]);
+				expect(pulses).toEqual([{ key: 'a', subject: 'owner', at: 20 }]);
+				yield* Deferred.succeed(finish, { callbackAtEpochMs: 100, mergeAnnouncements: true });
+				yield* TestClock.adjust(79);
+				expect(wakes).toHaveLength(1);
+				yield* TestClock.adjust(1);
+				expect(wakes).toEqual([
+					{ key: 'a', subject: 'owner', at: 10 },
+					{ key: 'a', subject: 'owner', at: 100 }
+				]);
+				expect(pulses).toHaveLength(1);
+				expect(yield* timer.armedFor).toBeUndefined();
+			})
 	);
 	it.effect('a refused pulse defers without spinning until its wake closes', () =>
 		Effect.gen(function* () {
@@ -150,11 +169,16 @@ describe('shared deadline state', () => {
 			const wakes: DeadlineEntry<string>[] = [];
 			let pulses = 0;
 			const timer = yield* DeadlineTimer.make<string>({
-				wake: (entry) => Effect.gen(function* () {
-					wakes.push(entry);
-					return wakes.length === 1 ? yield* Deferred.await(finish) : idle;
-				}),
-				pulse: () => Effect.sync(() => { pulses++; return false; })
+				wake: (entry) =>
+					Effect.gen(function* () {
+						wakes.push(entry);
+						return wakes.length === 1 ? yield* Deferred.await(finish) : idle;
+					}),
+				pulse: () =>
+					Effect.sync(() => {
+						pulses++;
+						return false;
+					})
 			});
 			yield* timer.announce('a', 'a', 10);
 			yield* TestClock.adjust(10);
@@ -181,10 +205,11 @@ describe('shared deadline state', () => {
 			const accept = yield* Deferred.make<boolean>();
 			const wakes: number[] = [];
 			const timer = yield* DeadlineTimer.make<string>({
-				wake: (entry) => Effect.gen(function* () {
-					wakes.push(entry.at);
-					return wakes.length === 1 ? yield* Deferred.await(finish) : idle;
-				}),
+				wake: (entry) =>
+					Effect.gen(function* () {
+						wakes.push(entry.at);
+						return wakes.length === 1 ? yield* Deferred.await(finish) : idle;
+					}),
 				pulse: () => Deferred.await(accept)
 			});
 			yield* timer.announce('a', 'a', 10);
@@ -200,34 +225,41 @@ describe('shared deadline state', () => {
 			expect(yield* timer.armedFor).toBeUndefined();
 		})
 	);
-	it.effect('a failed callback backs off instead of spinning on an announcement made during the wake', () =>
-		Effect.gen(function* () {
-			const finish = yield* Deferred.make<void>();
-			const wakes: number[] = [];
-			let pulses = 0;
-			const timer = yield* DeadlineTimer.make<string>({
-				wake: () => Effect.gen(function* () {
-					wakes.push(yield* Clock.currentTimeMillis);
-					if (wakes.length === 1) {
-						yield* Deferred.await(finish);
-						return yield* Effect.die(new Error('deadline callback failed'));
-					}
-					return idle;
-				}),
-				pulse: () => Effect.sync(() => { pulses++; return true; })
-			});
-			yield* timer.announce('a', 'a', 10);
-			yield* TestClock.adjust(10);
-			yield* timer.announce('a', 'a', 20);
-			yield* Deferred.succeed(finish, undefined);
-			yield* TestClock.adjust(10);
-			expect(wakes).toEqual([10]);
-			expect(pulses).toBe(0);
-			expect(yield* timer.armedFor).toBe(60_010);
-			yield* TestClock.adjust(59_990);
-			expect(wakes).toEqual([10, 60_010]);
-			expect(yield* timer.armedFor).toBeUndefined();
-		})
+	it.effect(
+		'a failed callback backs off instead of spinning on an announcement made during the wake',
+		() =>
+			Effect.gen(function* () {
+				const finish = yield* Deferred.make<void>();
+				const wakes: number[] = [];
+				let pulses = 0;
+				const timer = yield* DeadlineTimer.make<string>({
+					wake: () =>
+						Effect.gen(function* () {
+							wakes.push(yield* Clock.currentTimeMillis);
+							if (wakes.length === 1) {
+								yield* Deferred.await(finish);
+								return yield* Effect.die(new Error('deadline callback failed'));
+							}
+							return idle;
+						}),
+					pulse: () =>
+						Effect.sync(() => {
+							pulses++;
+							return true;
+						})
+				});
+				yield* timer.announce('a', 'a', 10);
+				yield* TestClock.adjust(10);
+				yield* timer.announce('a', 'a', 20);
+				yield* Deferred.succeed(finish, undefined);
+				yield* TestClock.adjust(10);
+				expect(wakes).toEqual([10]);
+				expect(pulses).toBe(0);
+				expect(yield* timer.armedFor).toBe(60_010);
+				yield* TestClock.adjust(59_990);
+				expect(wakes).toEqual([10, 60_010]);
+				expect(yield* timer.armedFor).toBeUndefined();
+			})
 	);
 	it.effect('clamps long timers and stops without a recurring wake', () =>
 		Effect.gen(function* () {
@@ -237,7 +269,11 @@ describe('shared deadline state', () => {
 			);
 			let due = 0;
 			const timer = yield* DeadlineTimer.make<string>({
-				wake: () => Effect.sync(() => { due++; return idle; }),
+				wake: () =>
+					Effect.sync(() => {
+						due++;
+						return idle;
+					}),
 				pulse: () => Effect.succeed(false)
 			}).pipe(Effect.provideService(Scope.Scope, scope));
 			yield* timer.announce('a', 'a', 2_147_483_647 + 10);

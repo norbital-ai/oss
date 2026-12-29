@@ -93,7 +93,7 @@ export type DocHit = { namespace: string; name: string; kind: DocKind; summary: 
 
 /** The file a namespace is written to: `fuselage/page` → `fuselage.page.json`. */
 const docFile = (namespace: string) => `${namespace.replaceAll('/', '.')}.json`;
-/** The file a skill is written to: `authoring-test-suites` → `skill.authoring-test-suites.json`. */
+/** The file a skill is written to: `formal-verification` → `skill.formal-verification.json`. */
 export const skill_file = (name: string) => `skill.${name}.json`;
 
 const refused = (message: string) => new FacilityFailure({ kind: 'invalid', message });
@@ -118,7 +118,9 @@ export const corpus = <E>(read: (file: string) => Effect.Effect<unknown, E>) =>
 			const file = docFile(namespace);
 			const document = yield* Effect.flatMap(read(file), decoded(DocNamespaceSchema, file));
 			if (document.namespace !== namespace)
-				return yield* Effect.fail(refused(`docs namespace ${namespace} answered ${document.namespace}`));
+				return yield* Effect.fail(
+					refused(`docs namespace ${namespace} answered ${document.namespace}`)
+				);
 			namespaces.set(namespace, document);
 		}
 		const skills = new Map<string, DocSkill>();

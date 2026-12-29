@@ -71,7 +71,10 @@ const rightOf = (by: Authority, as: As): 'person' | 'administrator' | undefined 
 	return administers && 'run' in as && as.admin === true ? 'administrator' : undefined;
 };
 /** A held call with its write map back in the order it was written. */
-const asWritten = <C extends { readonly input: Json }>(call: C, order: readonly string[] = []): C => {
+const asWritten = <C extends { readonly input: Json }>(
+	call: C,
+	order: readonly string[] = []
+): C => {
 	const { input } = call,
 		acts = isObj(input) ? input['acts'] : undefined;
 	if (!isObj(input) || !isObj(acts)) return call;
@@ -160,7 +163,10 @@ const editedReceipt = ({ card, target }: Answering) => {
 	const { call, inner } = card,
 		{ name, input } = target;
 	return inner === undefined
-		? { meta: { call: { ...call, input } }, content: { display: { name, args: clip(input, 8000) } } }
+		? {
+				meta: { call: { ...call, input } },
+				content: { display: { name, args: clip(input, 8000) } }
+			}
 		: { meta: { inner: { name, input } }, content: {} };
 };
 
@@ -196,7 +202,8 @@ const consentAfter = (
 	result: Json
 ): string | undefined => {
 	const { meta, right } = card;
-	const asked = session && right === 'person' && meta.scope !== undefined && sessionScoped(meta.scope);
+	const asked =
+		session && right === 'person' && meta.scope !== undefined && sessionScoped(meta.scope);
 	if (!asked || failedResult(result)) return undefined;
 	const wrote = target.name !== 'act' || state.receipts.length > 0;
 	return wrote ? sha256_hex(authority.key) : undefined;
@@ -224,8 +231,7 @@ const runSaved = Effect.fnUntraced(function* (
 		{ agent, id: conversation, turn: row.turn ?? row.id, state, mcp, work: { ...work, add } },
 		{ conv, sender: as, authority, rows, ...(yield* servedBy(db, conv, authority)) }
 	);
-	if (answering.edits !== undefined)
-		answering.target = editedCall(card.target, answering.edits);
+	if (answering.edits !== undefined) answering.target = editedCall(card.target, answering.edits);
 	const { target } = answering;
 	// Match only the exact saved request, or the one the person edited. Repeat detection normalizes text and cannot authorize a write.
 	const granted = new Set([canonical([target.name, target.input])]);
@@ -248,7 +254,8 @@ const runSaved = Effect.fnUntraced(function* (
 		acts = changedActs(card.target, target),
 		edited = acts === undefined ? {} : { edited: { note: EDITED, acts } };
 	if (inner === undefined) {
-		const whole = acts === undefined ? result : { ...edited, ...(isObj(result) ? result : { result }) };
+		const whole =
+			acts === undefined ? result : { ...edited, ...(isObj(result) ? result : { result }) };
 		return given({ whole, trace, made, sessionAuthority });
 	}
 	const failed = errorIn(result),
@@ -256,7 +263,11 @@ const runSaved = Effect.fnUntraced(function* (
 		summary = summarizeCrossing(target.name, target.input, result);
 	return given({
 		whole: { ...edited, ...said, rest: REST_NOT_RUN },
-		trace: yield* traceTo(answering, from, { ok: failed === undefined, summary, runs: runsIn(result, more) }),
+		trace: yield* traceTo(answering, from, {
+			ok: failed === undefined,
+			summary,
+			runs: runsIn(result, more)
+		}),
 		made,
 		sessionAuthority
 	});

@@ -38,10 +38,7 @@ export const makeConversationCommands = (deps: ConversationCommandsDeps) => {
 	const notify = Effect.fn('Agents.notify')(function* (o: Parameters<AgentsShape['notify']>[0]) {
 		yield* store.conversation(o.conversation);
 		// a host's notice (a finished job's whole result among them) enters the transcript bounded, the whole kept
-		const text = bound(
-			o.text,
-			restOf(o.id)
-		);
+		const text = bound(o.text, restOf(o.id));
 		const chain = new Chain();
 		const [row] = yield* store.messageStatement(
 			chain,

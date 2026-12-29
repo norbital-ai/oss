@@ -11,7 +11,9 @@ import {
 export { label_expression, label_text_sql } from './label-expression.ts';
 
 /** The fields a record-label expression reads, or its compilation error. */
-export function label_paths(expression: string | undefined): Result.Result<readonly string[], string> {
+export function label_paths(
+	expression: string | undefined
+): Result.Result<readonly string[], string> {
 	if (expression === undefined) return Result.succeed([]);
 	const compiled = label_expression(expression);
 	return 'error' in compiled ? Result.fail(compiled.error) : Result.succeed(compiled.paths);
@@ -40,9 +42,7 @@ const isJsonContainer = (s: string) => {
 const isList = (v: Value): v is readonly Value[] => Array.isArray(v);
 /** A structured value's members: a relation read `with` its target; a scalar, decimal or list has none. */
 const members = (v: Value | undefined) =>
-	v === null || v === undefined || typeof v !== 'object' || isList(v)
-		? undefined
-		: v;
+	v === null || v === undefined || typeof v !== 'object' || isList(v) ? undefined : v;
 
 /** A dotted path's value: `customer.name` reads a relation read `with` its target. */
 const at = (row: Value, path: string): Value | undefined =>

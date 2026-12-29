@@ -2,7 +2,15 @@
 import { Effect, Option, Schema } from 'effect';
 import { FacilityFailure } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
-import { dataSummary, grep, imagesIn, isUtf8Text, StoredFile, TEXT_MIME, WINDOW_IMAGES } from '../ingest.ts';
+import {
+	dataSummary,
+	grep,
+	imagesIn,
+	isUtf8Text,
+	StoredFile,
+	TEXT_MIME,
+	WINDOW_IMAGES
+} from '../ingest.ts';
 import type { readFileTool } from './definitions.ts';
 import { sourceFile } from './files.ts';
 import { err, ok } from './helpers.ts';
@@ -172,9 +180,7 @@ export const readIngest = Effect.fn('AgentTool.readIngest')(function* (
 
 	const text = new TextDecoder().decode(yield* files.get(main.key, main.size)),
 		printable =
-			x.mode === 'agent' &&
-			x.engine.convert?.transform !== undefined &&
-			ingest.entry === undefined;
+			x.mode === 'agent' && x.engine.convert?.transform !== undefined && ingest.entry === undefined;
 	if (main.mime === 'application/json')
 		return i.find
 			? err(`${o} is data, not lines: find it with run_js { files: [{ id: '${main.id}' }] }.`)

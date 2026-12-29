@@ -1,6 +1,6 @@
 # Contributing
 
-Install Node.js 26.13.1 or newer and Bun 1.4.1, then:
+Install Bun 1.5.0 or newer, then:
 
 ```sh
 bun install

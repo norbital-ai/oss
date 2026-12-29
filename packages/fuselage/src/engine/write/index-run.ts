@@ -82,7 +82,14 @@ export const indexRun = Effect.gen(function* () {
 					const now = yield* Clock.currentTimeMillis;
 					const g = yield* pureVectors(
 						guest,
-						[{ model, name, dim, rows: pending.map((row) => ({ ...rows.get(k(model, row.id)), id: row.id })) }],
+						[
+							{
+								model,
+								name,
+								dim,
+								rows: pending.map((row) => ({ ...rows.get(k(model, row.id)), id: row.id }))
+							}
+						],
 						{
 							actor: { kind: 'system', run: id, by: { platform: INDEX } },
 							...bindingsAt(now, manifest.workspace.tz),

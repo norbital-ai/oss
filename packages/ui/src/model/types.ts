@@ -44,8 +44,11 @@ export type ModelKey = keyof Models & string;
 /** A model, or caller-owned rows. */
 export type ViewSource<R extends Values = Values> = ModelKey | readonly R[];
 /** The row proved by the actual source supplied to a view. */
-export type SourceRow<S> = S extends string ? RowOf<S> & Values
-	: S extends readonly (infer R extends Values)[] ? R : Values;
+export type SourceRow<S> = S extends string
+	? RowOf<S> & Values
+	: S extends readonly (infer R extends Values)[]
+		? R
+		: Values;
 /** A model's declared cells, including many layers; other sources retain their own row fields. */
 export type SourceColumns<S> = S extends string
 	? RecordOf<S> & { readonly [M in ManyOf<S>]: readonly Row[] }

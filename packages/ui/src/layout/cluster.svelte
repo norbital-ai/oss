@@ -44,7 +44,6 @@ A wrapping row of items with a gap: tags, buttons, metadata. Children wrap to th
 		children,
 		...restProps
 	}: ClusterProps = $props();
-
 </script>
 
 <svelte:element

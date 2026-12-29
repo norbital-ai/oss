@@ -143,7 +143,8 @@ the limits are the trigger's hint); files dropped anywhere on the field upload t
 		disabled: () => !can || room <= 0,
 		on_files: ({ accepted }) => start(accepted)
 	});
-	const remove = (ref: FileRef) => on_change(kind.many ? refs.filter((r) => r.id !== ref.id) : null);
+	const remove = (ref: FileRef) =>
+		on_change(kind.many ? refs.filter((r) => r.id !== ref.id) : null);
 	const size = $derived(kind.max.replace('iB', 'B'));
 	const typeNames: Record<string, string> = {
 		'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'XLSX',
@@ -189,7 +190,8 @@ the limits are the trigger's hint); files dropped anywhere on the field upload t
 		data-over={dropzone.dragging || undefined}
 		role="group"
 	>
-		<FileList {ctx}
+		<FileList
+			{ctx}
 			{refs}
 			{pending}
 			on_remove={can ? remove : undefined}

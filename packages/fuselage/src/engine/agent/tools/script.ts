@@ -84,10 +84,7 @@ const checkModule = Effect.fnUntraced(function* (
 	const decoder = new TextDecoder(),
 		moduleFiles = sources.map(({ name, bytes }) => [name, decoder.decode(bytes)] as const);
 	const checked = yield* Port.attempt('typing', (signal) =>
-		typeService.check_script(
-			{ code: '', scopeDts: MODULE_GLOBALS, moduleFiles },
-			signal
-		)
+		typeService.check_script({ code: '', scopeDts: MODULE_GLOBALS, moduleFiles }, signal)
 	);
 	if (!checked.ok)
 		yield* FacilityFailure.invalid(
@@ -136,7 +133,9 @@ export function bindScript(
 		if (typeof program === 'string') return err(program);
 		if (i.http) {
 			if (program._tag === 'Inline')
-				return err('http is for a file that calls fetch: code reads pages with ctx.web.read and sends through a connection with ctx.request.');
+				return err(
+					'http is for a file that calls fetch: code reads pages with ctx.web.read and sends through a connection with ctx.request.'
+				);
 			if (program._tag === 'Module') return err('Private scripts run without HTTP.');
 			if (http === undefined)
 				return err('Your policies do not grant scripts HTTP: run it without http.');

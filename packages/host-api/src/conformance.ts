@@ -21,7 +21,8 @@ const expect = (ok: boolean, message: string) => {
 	if (!ok) throw new Error(message);
 };
 const signal = () => ({ signal: AbortSignal.timeout(30_000) });
-const shown = (value: unknown) => (value instanceof Error ? value.message : String(JSON.stringify(value)));
+const shown = (value: unknown) =>
+	value instanceof Error ? value.message : String(JSON.stringify(value));
 /** `promise` must reject with an encoded `HostFailure`, of `code` when one is named. */
 const refused = async (what: string, promise: Promise<unknown>, code?: string) => {
 	const failure = await promise.then(
@@ -65,7 +66,11 @@ export const conformance = (input: {
 }): readonly Check[] => {
 	const { api, release, tampered, branches } = input;
 	let prepared:
-		| Promise<{ readonly port: HostTenantDb; readonly raw: RawDb; readonly branch: WorkspaceBranch }>
+		| Promise<{
+				readonly port: HostTenantDb;
+				readonly raw: RawDb;
+				readonly branch: WorkspaceBranch;
+		  }>
 		| undefined;
 	/** The kit's own seed pack, the instance alone, served as a host serves rows it holds only in memory. */
 	const pack: { readonly [path: string]: Json } = {
@@ -181,7 +186,11 @@ export const conformance = (input: {
 			name: 'answers an unknown integration instance not_found',
 			run: async () => {
 				const { branch } = await branched();
-				await refused('the status of an unknown instance', branch.integrations.status('unknown', signal()), 'not_found');
+				await refused(
+					'the status of an unknown instance',
+					branch.integrations.status('unknown', signal()),
+					'not_found'
+				);
 			}
 		},
 		{
@@ -203,13 +212,23 @@ export const conformance = (input: {
 						signal()
 					)
 				);
-				expect(!paused.active && paused.revision > before.revision, `configure answered ${shown(paused)}`);
+				expect(
+					!paused.active && paused.revision > before.revision,
+					`configure answered ${shown(paused)}`
+				);
 				await refused(
 					'a configure under a stale revision',
-					branch.integrations.configure(INSTANCE, { active: true, revision: before.revision }, signal()),
+					branch.integrations.configure(
+						INSTANCE,
+						{ active: true, revision: before.revision },
+						signal()
+					),
 					'conflict'
 				);
-				expect((await status(branch)).revision === paused.revision, 'a refused configure changed the instance');
+				expect(
+					(await status(branch)).revision === paused.revision,
+					'a refused configure changed the instance'
+				);
 			}
 		},
 		{
@@ -219,10 +238,17 @@ export const conformance = (input: {
 				const { revision } = await status(branch);
 				await refused(
 					'a fractional revision',
-					branch.integrations.configure(INSTANCE, { active: true, revision: revision + 0.5 }, signal()),
+					branch.integrations.configure(
+						INSTANCE,
+						{ active: true, revision: revision + 0.5 },
+						signal()
+					),
 					'invalid_input'
 				);
-				expect((await status(branch)).revision === revision, 'a refused configure changed the instance');
+				expect(
+					(await status(branch)).revision === revision,
+					'a refused configure changed the instance'
+				);
 			}
 		},
 		{
@@ -232,7 +258,11 @@ export const conformance = (input: {
 				const keyless = await api.branch({ release, database: port, scope: SCOPE }, signal());
 				await refused(
 					'a restore without keys',
-					keyless.integrations.restore(INSTANCE, { secret: 'conformance' }, { ...signal(), active: true }),
+					keyless.integrations.restore(
+						INSTANCE,
+						{ secret: 'conformance' },
+						{ ...signal(), active: true }
+					),
 					'unavailable'
 				);
 			}
@@ -243,7 +273,10 @@ export const conformance = (input: {
 				const { port, branch } = await branched();
 				const { revision } = await status(branch);
 				await branch.integrations.configure(INSTANCE, { active: true, revision }, signal());
-				const failing = await api.branch({ release, database: port, scope: SCOPE, keys: refusing }, signal());
+				const failing = await api.branch(
+					{ release, database: port, scope: SCOPE, keys: refusing },
+					signal()
+				);
 				const failed = await failing.integrations
 					.restore(INSTANCE, { secret: 'conformance' }, { ...signal(), active: true })
 					.then(
@@ -259,7 +292,11 @@ export const conformance = (input: {
 			name: 'restores credentials: the instance takes `active` and reads unpaired until its link opens',
 			run: async () => {
 				const { branch } = await branched();
-				await branch.integrations.restore(INSTANCE, { secret: 'conformance' }, { ...signal(), active: true });
+				await branch.integrations.restore(
+					INSTANCE,
+					{ secret: 'conformance' },
+					{ ...signal(), active: true }
+				);
 				const after = await status(branch);
 				expect(
 					after.active && after.stored && after.state === 'unpaired',
@@ -272,7 +309,9 @@ export const conformance = (input: {
 			run: async () => {
 				const { raw } = await branched();
 				const storage = branch_storage(raw);
-				const [members, paired] = await Effect.runPromise(Effect.all([storage.members, storage.paired]));
+				const [members, paired] = await Effect.runPromise(
+					Effect.all([storage.members, storage.paired])
+				);
 				expect(
 					members.length === 0 && paired,
 					`branch_storage read ${members.length} members and paired ${String(paired)}: no member, the restored instance paired`

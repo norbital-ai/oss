@@ -36,18 +36,20 @@ export const seq_counter_objects = (tables: SchemaSpec['tables']): readonly Sche
 		Object.entries(table.fields).flatMap(([field, k]) => {
 			const per = k.kind === 'seq' && k.start !== undefined ? k.per?.[0] : undefined;
 			if (per === undefined) return [];
-			return [{
-				id: `backfill:${model}.${field}`,
-				rank: 'backfill' as const,
-				table: model,
-				deps: [field, per],
-				derived: true as const,
-				drop: null,
-				create: [
-					FUSELAGE_SEQ,
-					`insert into fus_seq (model, field, scope, value) select ${literal(model)}, ${literal(field)}, '["","",' || to_jsonb(${q(per)})::text || ']', max(${q(field)}) from ${q(model)} where ${q(field)} is not null and ${q(per)} is not null group by ${q(per)} on conflict (model, field, scope) do update set value = greatest(fus_seq.value, excluded.value)`
-				]
-			}];
+			return [
+				{
+					id: `backfill:${model}.${field}`,
+					rank: 'backfill' as const,
+					table: model,
+					deps: [field, per],
+					derived: true as const,
+					drop: null,
+					create: [
+						FUSELAGE_SEQ,
+						`insert into fus_seq (model, field, scope, value) select ${literal(model)}, ${literal(field)}, '["","",' || to_jsonb(${q(per)})::text || ']', max(${q(field)}) from ${q(model)} where ${q(field)} is not null and ${q(per)} is not null group by ${q(per)} on conflict (model, field, scope) do update set value = greatest(fus_seq.value, excluded.value)`
+					]
+				}
+			];
 		})
 	);
 
@@ -58,7 +60,11 @@ export const seq_counter_objects = (tables: SchemaSpec['tables']): readonly Sche
  * that are never dropped, because a migration drops before it fills. New values for a column that stays have nothing
  * to hang on: put them in a new column.
  */
-const PLATFORM_DATA: readonly { readonly table: string; readonly column: string; readonly sql: string }[] = [
+const PLATFORM_DATA: readonly {
+	readonly table: string;
+	readonly column: string;
+	readonly sql: string;
+}[] = [
 	{
 		table: 'sys_notification',
 		column: 'source',
@@ -69,15 +75,17 @@ export const platform_data_objects = (tables: SchemaSpec['tables']): readonly Sc
 	PLATFORM_DATA.flatMap(({ table, column, sql }) =>
 		tables[table]?.fields[column] === undefined
 			? []
-			: [{
-					id: `backfill:${table}.${column}`,
-					rank: 'backfill' as const,
-					table,
-					deps: [column],
-					derived: true as const,
-					drop: null,
-					create: [sql]
-				}]
+			: [
+					{
+						id: `backfill:${table}.${column}`,
+						rank: 'backfill' as const,
+						table,
+						deps: [column],
+						derived: true as const,
+						drop: null,
+						create: [sql]
+					}
+				]
 	);
 
 const REGISTRY = (): readonly Private[] => [
@@ -97,10 +105,7 @@ const REGISTRY = (): readonly Private[] => [
 		name: 'fus_audit',
 		source: true,
 		rank: 'function',
-		functions: [
-			'store_anonymise_fields(table_name text, record_id text)',
-			'fus_audit()'
-		],
+		functions: ['store_anonymise_fields(table_name text, record_id text)', 'fus_audit()'],
 		why: 'raw SQL row history and held-record guards; an engine statement writes its own history',
 		sql: AUDIT_FUNCTIONS
 	},
@@ -199,7 +204,7 @@ const REGISTRY = (): readonly Private[] => [
 	{
 		name: 'fus_bulletin',
 		rank: 'table',
-		why: "Workspace Bulletin tickets with sequential numbers, participant visibility, subscriptions, and bidirectional ticket links.",
+		why: 'Workspace Bulletin tickets with sequential numbers, participant visibility, subscriptions, and bidirectional ticket links.',
 		sql: [
 			`create table if not exists fus_bulletin (
 				id text primary key, number int not null default 0, member text not null, reporter text not null,
@@ -251,7 +256,7 @@ const REGISTRY = (): readonly Private[] => [
 	{
 		name: 'fus_seen_thread',
 		rank: 'table',
-		why: "lightweight group and DM thread metadata observed on a conversation instance, kept even when filtered by `listen` so scope pickers list real names without storing message content",
+		why: 'lightweight group and DM thread metadata observed on a conversation instance, kept even when filtered by `listen` so scope pickers list real names without storing message content',
 		sql: [
 			`create table if not exists fus_seen_thread (instance text not null references sys_integration (id) on delete cascade, thread text not null, kind text not null check (kind in ('dm', 'group')), title text, sender text, sender_name text, last_at timestamptz not null, primary key (instance, thread))`,
 			'create index if not exists fus_seen_thread__recent on fus_seen_thread (instance, kind, last_at desc)'

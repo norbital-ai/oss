@@ -79,7 +79,9 @@ approval control and repeat no declared default.
 			? keyof AutomationInputOf<A> & string
 			: RecordFieldOf<S>)[];
 		/** The fields in collapsible `Section`s, in order; the others lead in one untitled group. */
-		sections?: readonly RecordSection<S extends { automation: infer A } ? AutomationInputOf<A> : RecordOf<S>>[];
+		sections?: readonly RecordSection<
+			S extends { automation: infer A } ? AutomationInputOf<A> : RecordOf<S>
+		>[];
 		/** The submit button's label; default the create/save word. */
 		submit?: string;
 		/**
@@ -170,7 +172,9 @@ approval control and repeat no declared default.
 	);
 	// its fields' labels and enum words read this model's catalog keys
 	provide_model(() => model);
-	provide_field_text(() => typeof of === 'string' ? `models.${of}` : `automations.${of.automation}.input`);
+	provide_field_text(() =>
+		typeof of === 'string' ? `models.${of}` : `automations.${of.automation}.input`
+	);
 	const resolved = $derived(
 		mode === 'create'
 			? 'create'
@@ -191,10 +195,8 @@ approval control and repeat no declared default.
 		);
 	});
 	const updating = $derived(typeof of === 'string' && resolved === 'update');
-	const act = (
-		batch: Readonly<Record<string, Value>>,
-		options?: { key?: string }
-	) => fuselage.act(batch, options);
+	const act = (batch: Readonly<Record<string, Value>>, options?: { key?: string }) =>
+		fuselage.act(batch, options);
 
 	// an update needs its row: the page's, else the record shell's shown one (the scrubbed revision while one is picked),
 	// else one read; a stale link shows "Not found or no access"
@@ -265,7 +267,8 @@ approval control and repeat no declared default.
 {#snippet bodyWith(stored: Row | null, inherited: Row)}
 	{#if spec !== null}
 		{#key `${spec.callable}:${id ?? ''}`}
-			<FormBody {ctx}
+			<FormBody
+				{ctx}
 				{spec}
 				record={stored}
 				values={{ ...inherited, ...seeded }}

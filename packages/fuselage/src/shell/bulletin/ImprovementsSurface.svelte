@@ -153,13 +153,17 @@ The Bulletin of an administrator: every card on the board, and the open one in i
 		>
 			<Segments
 				label={t('Filter by source')}
-				options={([['all', 'All'], ['ticket', 'Tickets'], ['system', 'System']] as const).map(
-					([from, label]) => ({
-						label: t(label),
-						chosen: origin === from,
-						choose: () => (origin = from)
-					})
-				)}
+				options={(
+					[
+						['all', 'All'],
+						['ticket', 'Tickets'],
+						['system', 'System']
+					] as const
+				).map(([from, label]) => ({
+					label: t(label),
+					chosen: origin === from,
+					choose: () => (origin = from)
+				}))}
 			/>
 			<AutoFix {board} config={board.config} busy={write.busy} {save} {t} />
 		</div>

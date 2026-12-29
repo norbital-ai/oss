@@ -86,7 +86,9 @@ const setup = () =>
 		});
 		const context = yield* Layer.build(
 			with_envoys(
-				with_accounts(TestWorkspace.layer({ manifest, ports }), [{ id: 'field', integration: 'whatsapp' }]),
+				with_accounts(TestWorkspace.layer({ manifest, ports }), [
+					{ id: 'field', integration: 'whatsapp' }
+				]),
 				runtimeEnvoys
 			)
 		);
@@ -114,12 +116,16 @@ const setup = () =>
 		) =>
 			Effect.gen(function* () {
 				const own = yield* authorities.member(t.db, 'bootstrap', as, preview === true);
-				const real = typeof preview === 'object' ? yield* authorities.member(t.db, 'bootstrap', preview.by) : null;
-				const authority = typeof preview === 'object' && real !== null
-					? (yield* preview_as(real, authorities, t.db, 'bootstrap', { member: as })).authority
-					: typeof preview !== 'string' || own === null || own.actor.kind !== 'member'
-						? own
-						: yield* authorities.team(t.db, own.actor, preview);
+				const real =
+					typeof preview === 'object'
+						? yield* authorities.member(t.db, 'bootstrap', preview.by)
+						: null;
+				const authority =
+					typeof preview === 'object' && real !== null
+						? (yield* preview_as(real, authorities, t.db, 'bootstrap', { member: as })).authority
+						: typeof preview !== 'string' || own === null || own.actor.kind !== 'member'
+							? own
+							: yield* authorities.team(t.db, own.actor, preview);
 				return yield* route.handle(
 					authority,
 					new Request(`http://cell${path}`, {
@@ -169,30 +175,35 @@ const started = (outcome: Outcome) =>
 			})();
 
 describe('the agent UI actions', () => {
-	it.live(
-		'uses durable allowed models; a failed turn logs and shows staff the real reason',
-		() =>
-			Effect.scoped(
-				Effect.gen(function* () {
-					const { t, route, agent, act, transcript } = yield* setup();
-					yield* saveAgentSettings(t.db, { monthly: null, member: null, translation: null, policies: {}, models: ['fast'], system1: null, system2: null, system: SYSTEM_AGENTS });
-					const start = yield* act('ann', 'sys_conversation.start', {});
-					const c = started(start);
-					expect((yield* agent.conversation(c)).model).toBe('default');
-					yield* act('ann', 'sys_message.post', { conversation: c, text: 'hi', now: true });
-					yield* route.settled;
-					const event = t.fakes.logs.find(
-						(r) => r.event === 'agent.failed' && r.conversation === c
-					);
-					expect(event?.attributes).toMatchObject({
-						code: 'unavailable',
-						message: "no model is mapped to the class 'fast'"
-					});
-					expect((yield* transcript('ann', c)).find((r) => r.tag === 'failed')?.detail).toBe(
-						"no model is mapped to the class 'fast'"
-					);
-				})
-			)
+	it.live('uses durable allowed models; a failed turn logs and shows staff the real reason', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { t, route, agent, act, transcript } = yield* setup();
+				yield* saveAgentSettings(t.db, {
+					monthly: null,
+					member: null,
+					translation: null,
+					policies: {},
+					models: ['fast'],
+					system1: null,
+					system2: null,
+					system: SYSTEM_AGENTS
+				});
+				const start = yield* act('ann', 'sys_conversation.start', {});
+				const c = started(start);
+				expect((yield* agent.conversation(c)).model).toBe('default');
+				yield* act('ann', 'sys_message.post', { conversation: c, text: 'hi', now: true });
+				yield* route.settled;
+				const event = t.fakes.logs.find((r) => r.event === 'agent.failed' && r.conversation === c);
+				expect(event?.attributes).toMatchObject({
+					code: 'unavailable',
+					message: "no model is mapped to the class 'fast'"
+				});
+				expect((yield* transcript('ann', c)).find((r) => r.tag === 'failed')?.detail).toBe(
+					"no model is mapped to the class 'fast'"
+				);
+			})
+		)
 	);
 
 	it.live(
@@ -214,10 +225,12 @@ describe('the agent UI actions', () => {
 							't-ops'
 						)
 					).toMatchObject({ kind: 'committed' });
-					expect(yield* t.db.value(Schema.Json, {
-						text: `SELECT "as" FROM sys_message WHERE conversation = $1 AND role = 'user'`,
-						params: [c]
-					})).toEqual({ member: 'ann', team: 't-ops', preview: { by: 'ann', team: 't-ops' } });
+					expect(
+						yield* t.db.value(Schema.Json, {
+							text: `SELECT "as" FROM sys_message WHERE conversation = $1 AND role = 'user'`,
+							params: [c]
+						})
+					).toEqual({ member: 'ann', team: 't-ops', preview: { by: 'ann', team: 't-ops' } });
 					const ann = yield* authorities.member(t.db, 'bootstrap', 'ann');
 					if (ann === null) throw new Error('ann is not a member');
 					expect(ann.admin).toBe(true);
@@ -229,25 +242,53 @@ describe('the agent UI actions', () => {
 			)
 	);
 
-	it.live('impersonated chat retains both identities and refuses a turn after admin revocation', () =>
-		Effect.scoped(Effect.gen(function* () {
-			const { t, act, authorities, agent, transcript } = yield* setup();
-			yield* t.db.write({ text: "UPDATE sys_user SET admin=true WHERE id='ann'", params: [] });
-			const original = yield* authorities.member(t.db, 'bootstrap', 'ann');
-			if (original === null) throw new Error('Missing admin');
-			const authority = (yield* preview_as(original, authorities, t.db, 'bootstrap', { member: 'bob' })).authority;
-			const c = started(yield* act('bob', 'sys_conversation.start', {}, { by: 'ann', impersonate: true }));
-			yield* act('bob', 'sys_message.post', {
-				conversation: c, text: 'Later message', schedule: '2099-01-01T00:00:00.000Z'
-			}, { by: 'ann', impersonate: true });
-			expect(yield* t.db.value(Schema.Json, {
-				text: `SELECT "as" FROM sys_message WHERE conversation=$1 AND role='user'`, params: [c]
-			})).toEqual({ member: 'bob', preview: { by: 'ann', team: null, impersonate: true } });
-			yield* t.db.write({ text: "UPDATE sys_user SET admin=false WHERE id='ann'", params: [] });
-			yield* agent.post({ conversation: c, as: memberAs('bob', authority), text: 'Act now', author: 'ann acting as bob' });
-			yield* agent.drain(c);
-			expect(yield* transcript('bob', c)).toContainEqual(expect.objectContaining({ tag: 'failed', text: 'I could not act for this message: its sender no longer has access.' }));
-		}))
+	it.live(
+		'impersonated chat retains both identities and refuses a turn after admin revocation',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { t, act, authorities, agent, transcript } = yield* setup();
+					yield* t.db.write({ text: "UPDATE sys_user SET admin=true WHERE id='ann'", params: [] });
+					const original = yield* authorities.member(t.db, 'bootstrap', 'ann');
+					if (original === null) throw new Error('Missing admin');
+					const authority = (yield* preview_as(original, authorities, t.db, 'bootstrap', {
+						member: 'bob'
+					})).authority;
+					const c = started(
+						yield* act('bob', 'sys_conversation.start', {}, { by: 'ann', impersonate: true })
+					);
+					yield* act(
+						'bob',
+						'sys_message.post',
+						{
+							conversation: c,
+							text: 'Later message',
+							schedule: '2099-01-01T00:00:00.000Z'
+						},
+						{ by: 'ann', impersonate: true }
+					);
+					expect(
+						yield* t.db.value(Schema.Json, {
+							text: `SELECT "as" FROM sys_message WHERE conversation=$1 AND role='user'`,
+							params: [c]
+						})
+					).toEqual({ member: 'bob', preview: { by: 'ann', team: null, impersonate: true } });
+					yield* t.db.write({ text: "UPDATE sys_user SET admin=false WHERE id='ann'", params: [] });
+					yield* agent.post({
+						conversation: c,
+						as: memberAs('bob', authority),
+						text: 'Act now',
+						author: 'ann acting as bob'
+					});
+					yield* agent.drain(c);
+					expect(yield* transcript('bob', c)).toContainEqual(
+						expect.objectContaining({
+							tag: 'failed',
+							text: 'I could not act for this message: its sender no longer has access.'
+						})
+					);
+				})
+			)
 	);
 
 	it.live("an administrator reads an instance's raw messages", () =>
@@ -255,9 +296,12 @@ describe('the agent UI actions', () => {
 			Effect.gen(function* () {
 				const { t, conversations, authorities } = yield* setup();
 				// Ingestion and inspection work before pairing; its admission run stays queued here.
-				expect(yield* t.db.value(Schema.Null, {
-					text: 'SELECT status FROM sys_integration WHERE id = $1', params: ['field']
-				})).toBeNull();
+				expect(
+					yield* t.db.value(Schema.Null, {
+						text: 'SELECT status FROM sys_integration WHERE id = $1',
+						params: ['field']
+					})
+				).toBeNull();
 				// The raw traffic is the inbound row alone.
 				yield* conversations.receive('field', {
 					kind: 'messages',
@@ -286,7 +330,9 @@ describe('the agent UI actions', () => {
 				]);
 				const customer = yield* authorities.member(t.db, 'bootstrap', 'cus');
 				if (customer === null) throw new Error('customer is unavailable');
-				expect(yield* Effect.flip(instance_messages(t.db, customer, 'field'))).toMatchObject({ code: 'forbidden' });
+				expect(yield* Effect.flip(instance_messages(t.db, customer, 'field'))).toMatchObject({
+					code: 'forbidden'
+				});
 				expect(yield* Effect.flip(instance_messages(t.db, admin, 'nope'))).toMatchObject({
 					code: 'not_found'
 				});
@@ -394,10 +440,19 @@ describe('read_file on an xlsx', () => {
 				'xl/worksheets/sheet1.xml': `<worksheet><sheetData>${rows}</sheetData></worksheet>`
 			});
 		expect(() => xlsxCells(sheet('<row r="50000000"/>'))).toThrow('rows long');
-		expect(() => xlsxCells(sheet('<row r="1"><c r="ZZZZZZ1"><v>1</v></c></row>'))).toThrow('columns wide');
-		const wide = Array.from({ length: 200 }, (_, y) => `<row r="${y + 1}"><c r="XFD${y + 1}"><v>1</v></c></row>`);
+		expect(() => xlsxCells(sheet('<row r="1"><c r="ZZZZZZ1"><v>1</v></c></row>'))).toThrow(
+			'columns wide'
+		);
+		const wide = Array.from(
+			{ length: 200 },
+			(_, y) => `<row r="${y + 1}"><c r="XFD${y + 1}"><v>1</v></c></row>`
+		);
 		expect(() => xlsxCells(sheet(wide.join('')))).toThrow('cells');
-		const sparse = xlsxCells(sheet('<row r="1"><c r="A1"><v>1</v></c></row><row r="1000000"><c r="A1000000"><v>2</v></c></row>'));
+		const sparse = xlsxCells(
+			sheet(
+				'<row r="1"><c r="A1"><v>1</v></c></row><row r="1000000"><c r="A1000000"><v>2</v></c></row>'
+			)
+		);
 		expect(sparse.length).toBe(1_000_000);
 		expect(new Set(sparse.slice(1, -1)).size).toBe(1);
 	});

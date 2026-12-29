@@ -34,25 +34,33 @@ const asked = Effect.gen(function* () {
 				catalog: Port.unavailable('ai.catalog'),
 				embed: () => Port.unavailable('ai.embed'),
 				infer: () =>
-					Stream.sync((): AiEvent => ({ _tag: 'Response', response: queue.shift() ?? reply('done') }))
+					Stream.sync((): AiEvent => ({
+						_tag: 'Response',
+						response: queue.shift() ?? reply('done')
+					}))
 			})
 		})
 	);
 	const t = Context.get(context, TestWorkspace),
 		agent = Context.get(context, Agents);
 	const script = Effect.fnUntraced(function* (member: string, code: string) {
-		queue.push(
-			reply('', [{ id: randomUUID(), name: 'run_js', input: { code } }]),
-			reply('done')
-		);
+		queue.push(reply('', [{ id: randomUUID(), name: 'run_js', input: { code } }]), reply('done'));
 		const conversation = yield* agent.start({ owner: member });
 		yield* agent.post({ conversation, as: { member }, text: 'read' });
 		yield* agent.drain(conversation);
 		// (a script that writes several records waits for its person, who agrees)
 		const held = (yield* agent.transcript(conversation)).find(({ state }) => state === 'confirm');
-		if (held !== undefined) yield* agent.confirm(held.id, true, required(yield* new Authorities(shop, 'test').member(t.db, 'bootstrap', member)));
+		if (held !== undefined)
+			yield* agent.confirm(
+				held.id,
+				true,
+				required(yield* new Authorities(shop, 'test').member(t.db, 'bootstrap', member))
+			);
 		const rows = yield* agent.transcript(conversation);
-		return JSON.stringify(required(rows.find(({ role }) => role === 'tool')).content).replaceAll('\\', '');
+		return JSON.stringify(required(rows.find(({ role }) => role === 'tool')).content).replaceAll(
+			'\\',
+			''
+		);
 	});
 	return { t, script };
 });
@@ -75,9 +83,25 @@ const stocked = Effect.gen(function* () {
 	for (const [text, ...params] of [
 		["INSERT INTO makers (id, name, country) VALUES ($1,'Kiln','SG')", maker],
 		["INSERT INTO depots (id, name) VALUES ($1,'North')", depot],
-		["INSERT INTO products (id, code, name, spec, maker) VALUES ($1,'P-1','Bowl','20 cm',$3), ($2,'P-2','Cup','8 cm',$3)", bowl, cup, maker],
-		["INSERT INTO orders (id, title, net, depot) VALUES ($1,'First',5,$3), ($2,'Second',7,NULL)", first, second, depot],
-		['INSERT INTO lines (id, "order", product, quantity) VALUES (gen_random_uuid(),$1,$3,1), (gen_random_uuid(),$1,$3,2), (gen_random_uuid(),$2,$4,3)', first, second, bowl, cup]
+		[
+			"INSERT INTO products (id, code, name, spec, maker) VALUES ($1,'P-1','Bowl','20 cm',$3), ($2,'P-2','Cup','8 cm',$3)",
+			bowl,
+			cup,
+			maker
+		],
+		[
+			"INSERT INTO orders (id, title, net, depot) VALUES ($1,'First',5,$3), ($2,'Second',7,NULL)",
+			first,
+			second,
+			depot
+		],
+		[
+			'INSERT INTO lines (id, "order", product, quantity) VALUES (gen_random_uuid(),$1,$3,1), (gen_random_uuid(),$1,$3,2), (gen_random_uuid(),$2,$4,3)',
+			first,
+			second,
+			bowl,
+			cup
+		]
 	] as const)
 		yield* t.db.write({ text, params: params.map((id) => required(id)) });
 	return { t, script, admin, clerk };
@@ -89,13 +113,24 @@ it.live('a script reads what a page of the same person reads', () =>
 			const { script, admin, clerk } = yield* stocked;
 			const titles = `const orders = await ctx.query.orders({ name: 'default', order_by: { title: 'asc' }, }); return orders;`;
 			const whole = yield* script(admin, titles);
-			for (const part of ['"title":"First"', '"code":"P-2"', '"total":2']) expect(whole).toContain(part);
-			expect(yield* script(clerk, `return (await ctx.query.products({ name: 'default' })).rows.map((row) => row.name);`)).toMatch(/"result":"\["Bowl"\]"/);
+			for (const part of ['"title":"First"', '"code":"P-2"', '"total":2'])
+				expect(whole).toContain(part);
+			expect(
+				yield* script(
+					clerk,
+					`return (await ctx.query.products({ name: 'default' })).rows.map((row) => row.name);`
+				)
+			).toMatch(/"result":"\["Bowl"\]"/);
 			// a page at a time, by the client's own cursor
 			expect(
-				yield* script(admin, `const page = (after: Cursor | null) => ctx.query.orders({ name: 'default', limit: 1, ...(after === null ? {} : { after }) }); let after: Cursor | null = null, seen = 0; do { const { rows, next } = await page(after); seen += rows.length; after = next; } while (after !== null); return seen;`)
+				yield* script(
+					admin,
+					`const page = (after: Cursor | null) => ctx.query.orders({ name: 'default', limit: 1, ...(after === null ? {} : { after }) }); let after: Cursor | null = null, seen = 0; do { const { rows, next } = await page(after); seen += rows.length; after = next; } while (after !== null); return seen;`
+				)
 			).toContain('"result":"2"');
-			expect(yield* script(admin, `return { day: ctx.clock().today, who: ctx.actor?.id };`)).toContain(admin);
+			expect(
+				yield* script(admin, `return { day: ctx.clock().today, who: ctx.actor?.id };`)
+			).toContain(admin);
 			// (the source's own day and instant, worked out)
 			expect(
 				yield* script(
@@ -116,50 +151,114 @@ return { seen };`
 				)
 			).toContain('"result":"{"seen":2}"');
 			// the runs a page lists, by the same filter
-			expect(yield* script(admin, `return (await ctx.runs.list({ where: { id: { eq: 'none_such' } } })).rows.length;`)).toContain('"result":"0"');
-			expect(yield* script(admin, `const orders = await ctx.query.orders({ name: 'default' }); const [first] = orders.rows; return first === undefined ? 0 : (await ctx.history('orders', first.id)).length;`)).toContain('"result":"1"');
+			expect(
+				yield* script(
+					admin,
+					`return (await ctx.runs.list({ where: { id: { eq: 'none_such' } } })).rows.length;`
+				)
+			).toContain('"result":"0"');
+			expect(
+				yield* script(
+					admin,
+					`const orders = await ctx.query.orders({ name: 'default' }); const [first] = orders.rows; return first === undefined ? 0 : (await ctx.history('orders', first.id)).length;`
+				)
+			).toContain('"result":"1"');
 		})
 	)
 );
 
-it.live('what the SDK does not take is refused before the script runs, and says what it takes', () =>
-	Effect.scoped(
-		Effect.gen(function* () {
-			const { t, script, admin, clerk } = yield* stocked;
-			for (const [code, said] of [
-				[`return await ctx.query.orders({ name: 'default', omit: ['nett'] });`, `Did you mean '"net"'?`],
-				[`return await ctx.query.orders({ name: 'dflt' });`, `Type '"dflt"' is not assignable to type '"brief" | "default"'`],
-				[`return await ctx.query.orders({ where: { net: { gt: 5 } } });`, "Property 'name' is missing"],
-				[`return (await ctx.query.orders({ name: 'default', aggregate: { count: true } })).rows;`, "Property 'rows' does not exist"],
-				[`return await ctx.act({ 'orders.create': [{ title: 'Third', net: 9 }] });`, "Property 'act' does not exist"],
-				[`return await ctx.erase.orders([]);`, "Property 'orders' does not exist"],
-				[`return await ctx.create.orders([{ title: 'Third', nett: 9 }]);`, "'nett' does not exist"],
-				[`return await ctx.transaction([await ctx.create.orders([{ title: 'Third', net: 9 }])]);`, "is not assignable to type 'Write<"],
-				[`return await ctx.create.orders([{ title: 'Third', net: 'five' }]);`, `Type 'string' is not assignable to type 'number'`],
-				[`const r = await ctx.query.orders({ name: 'default', omit: ['net'] }); return r.rows.map((o) => o.net);`, "Property 'net' does not exist"]
-			] as const) {
-				const answer = yield* script(admin, code);
-				expect(answer).toContain('TypeScript found 1 error; the script did not run.');
-				expect(answer).toContain(said);
-			}
-			// past the types the host says the same
-			expect(yield* script(admin, `const any: any = ctx; return await any.approve.orders([{ title: 'Third', net: 9 }]);`)).toContain("Cannot read properties of undefined");
-			expect(yield* script(admin, `const any: any = ctx; return await any.erase.orders([{ title: 'Third', net: 9 }]);`)).toContain("ctx.erase.orders: You may not write 'orders.erase'.");
-			// a model the person may not read is none their scripts may name
-			expect(yield* script(clerk, `return await ctx.query.depots({ name: 'default' });`)).toContain("Property 'depots' does not exist");
-			expect(yield* t.db.rows(Schema.Struct({ title: Schema.String }), { text: "SELECT title FROM orders WHERE title = 'Third'", params: [] })).toEqual([]);
-		})
-	)
+it.live(
+	'what the SDK does not take is refused before the script runs, and says what it takes',
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { t, script, admin, clerk } = yield* stocked;
+				for (const [code, said] of [
+					[
+						`return await ctx.query.orders({ name: 'default', omit: ['nett'] });`,
+						`Did you mean '"net"'?`
+					],
+					[
+						`return await ctx.query.orders({ name: 'dflt' });`,
+						`Type '"dflt"' is not assignable to type '"brief" | "default"'`
+					],
+					[
+						`return await ctx.query.orders({ where: { net: { gt: 5 } } });`,
+						"Property 'name' is missing"
+					],
+					[
+						`return (await ctx.query.orders({ name: 'default', aggregate: { count: true } })).rows;`,
+						"Property 'rows' does not exist"
+					],
+					[
+						`return await ctx.act({ 'orders.create': [{ title: 'Third', net: 9 }] });`,
+						"Property 'act' does not exist"
+					],
+					[`return await ctx.erase.orders([]);`, "Property 'orders' does not exist"],
+					[
+						`return await ctx.create.orders([{ title: 'Third', nett: 9 }]);`,
+						"'nett' does not exist"
+					],
+					[
+						`return await ctx.transaction([await ctx.create.orders([{ title: 'Third', net: 9 }])]);`,
+						"is not assignable to type 'Write<"
+					],
+					[
+						`return await ctx.create.orders([{ title: 'Third', net: 'five' }]);`,
+						`Type 'string' is not assignable to type 'number'`
+					],
+					[
+						`const r = await ctx.query.orders({ name: 'default', omit: ['net'] }); return r.rows.map((o) => o.net);`,
+						"Property 'net' does not exist"
+					]
+				] as const) {
+					const answer = yield* script(admin, code);
+					expect(answer).toContain('TypeScript found 1 error; the script did not run.');
+					expect(answer).toContain(said);
+				}
+				// past the types the host says the same
+				expect(
+					yield* script(
+						admin,
+						`const any: any = ctx; return await any.approve.orders([{ title: 'Third', net: 9 }]);`
+					)
+				).toMatch(/Cannot read properties of undefined|undefined is not an object/);
+				expect(
+					yield* script(
+						admin,
+						`const any: any = ctx; return await any.erase.orders([{ title: 'Third', net: 9 }]);`
+					)
+				).toContain("ctx.erase.orders: You may not write 'orders.erase'.");
+				// a model the person may not read is none their scripts may name
+				expect(
+					yield* script(clerk, `return await ctx.query.depots({ name: 'default' });`)
+				).toContain("Property 'depots' does not exist");
+				expect(
+					yield* t.db.rows(Schema.Struct({ title: Schema.String }), {
+						text: "SELECT title FROM orders WHERE title = 'Third'",
+						params: []
+					})
+				).toEqual([]);
+			})
+		)
 );
 
-it.live("a write answers its receipt and the stored rows, once its person agrees", () =>
+it.live('a write answers its receipt and the stored rows, once its person agrees', () =>
 	Effect.scoped(
 		Effect.gen(function* () {
 			const { t, script, admin } = yield* stocked;
-			const wrote = yield* script(admin, `return await ctx.create.orders([{ title: 'Third', net: 9 }]);`);
+			const wrote = yield* script(
+				admin,
+				`return await ctx.create.orders([{ title: 'Third', net: 9 }]);`
+			);
 			expect(wrote).toContain('"kind":"committed"');
 			expect(wrote).toMatch(/"stored":\{"orders":.*"title":"Third"/);
-			expect(yield* t.db.rows(Schema.Struct({ net: Schema.Number }), { text: "SELECT net::float8 AS net FROM orders WHERE title = 'Third'", params: [] })).toEqual([{ net: 9 }]);
+			expect(
+				yield* t.db.rows(Schema.Struct({ net: Schema.Number }), {
+					text: "SELECT net::float8 AS net FROM orders WHERE title = 'Third'",
+					params: []
+				})
+			).toEqual([{ net: 9 }]);
 		})
 	)
 );
@@ -168,10 +267,23 @@ it.live('a call the script did not await, and a read of nothing, are no answer',
 	Effect.scoped(
 		Effect.gen(function* () {
 			const { script, admin } = yield* stocked;
-			expect(yield* script(admin, `ctx.query.orders({ name: 'default' }); return 1;`)).toContain('The script ended before a call it did not await');
-			expect(yield* script(admin, `ctx.create.orders([{ title: 'Third', net: 9 }]); return 1;`)).toContain('ctx.create.orders was never sent: await it, or give it to ctx.transaction([…]).');
-			expect(yield* script(admin, `return await ctx.transaction([]);`)).toContain('A transaction holds at least one write.');
-			expect(yield* script(admin, `const gone = undefined; return await ctx.query.orders({ name: 'default', where: { title: { eq: gone } } });`)).toContain('A read takes plain JSON values');
+			expect(yield* script(admin, `ctx.query.orders({ name: 'default' }); return 1;`)).toContain(
+				'The script ended before a call it did not await'
+			);
+			expect(
+				yield* script(admin, `ctx.create.orders([{ title: 'Third', net: 9 }]); return 1;`)
+			).toContain(
+				'ctx.create.orders was never sent: await it, or give it to ctx.transaction([…]).'
+			);
+			expect(yield* script(admin, `return await ctx.transaction([]);`)).toContain(
+				'A transaction holds at least one write.'
+			);
+			expect(
+				yield* script(
+					admin,
+					`const gone = undefined; return await ctx.query.orders({ name: 'default', where: { title: { eq: gone } } });`
+				)
+			).toContain('A read takes plain JSON values');
 		})
 	)
 );

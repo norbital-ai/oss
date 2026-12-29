@@ -49,7 +49,9 @@ describe('Notion', () => {
 			yield* platformApi(answer());
 			const h = yield* connected(notion, settings);
 			expect(h.status).toMatchObject({ state: 'connected', account: 'Acme' });
-			expect((yield* required(h.link.webhook)(delivery(event('comment.created')))).status).toBe(200);
+			expect((yield* required(h.link.webhook)(delivery(event('comment.created')))).status).toBe(
+				200
+			);
 			expect(h.events[0]).toMatchObject({
 				kind: 'messages',
 				messages: [
@@ -83,7 +85,9 @@ describe('Notion', () => {
 			const h = yield* connected(notion, settings, {
 				emit: () => Promise.reject(new Error('the store refused'))
 			});
-			expect((yield* required(h.link.webhook)(delivery(event('comment.created')))).status).toBe(500);
+			expect((yield* required(h.link.webhook)(delivery(event('comment.created')))).status).toBe(
+				500
+			);
 		})
 	);
 	it.live('answers the unsigned handshake with a token set or not, storing nothing', () =>
@@ -145,7 +149,9 @@ describe('Notion', () => {
 			const h = yield* connected(notion, settings);
 			yield* required(h.link.webhook)(delivery(event('comment.created')));
 			found = null;
-			expect((yield* required(h.link.webhook)(delivery(event('comment.created')))).status).toBe(200);
+			expect((yield* required(h.link.webhook)(delivery(event('comment.created')))).status).toBe(
+				200
+			);
 			yield* required(h.link.webhook)(delivery(event('page.created')));
 			expect(h.events).toEqual([]);
 		})

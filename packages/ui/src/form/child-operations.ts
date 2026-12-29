@@ -14,8 +14,19 @@ const proposal = Schema.optionalKey(Schema.Literal(true));
 /** A stored draft's child operation, decoded before it re-enters a form. */
 export const ChildOperationSchema: Schema.Decoder<ChildOperation> = Schema.Union([
 	Schema.Struct({ action: Schema.Literal('create'), values: ValuesSchema, proposal }),
-	Schema.Struct({ action: Schema.Literal('update'), id: Schema.String, revision: Schema.Number, set: ValuesSchema, proposal }),
-	Schema.Struct({ action: Schema.Literals(['delete', 'link', 'unlink']), id: Schema.String, revision: Schema.Number, proposal })
+	Schema.Struct({
+		action: Schema.Literal('update'),
+		id: Schema.String,
+		revision: Schema.Number,
+		set: ValuesSchema,
+		proposal
+	}),
+	Schema.Struct({
+		action: Schema.Literals(['delete', 'link', 'unlink']),
+		id: Schema.String,
+		revision: Schema.Number,
+		proposal
+	})
 ]);
 
 export function childOperations(
@@ -41,10 +52,16 @@ export function childOperations(
 			}
 		}
 		if (mode === 'create') {
-			if (operations.some((operation) => operation.action !== 'create' && operation.action !== 'link'))
+			if (
+				operations.some((operation) => operation.action !== 'create' && operation.action !== 'link')
+			)
 				throw new Error('A new parent creates or links its children.');
-			if (operations.length > 0) set[relation] = operations.map((operation) => operation.action === 'create'
-				? operation.values : { id: operation.id, revision: operation.revision });
+			if (operations.length > 0)
+				set[relation] = operations.map((operation) =>
+					operation.action === 'create'
+						? operation.values
+						: { id: operation.id, revision: operation.revision }
+				);
 		} else if (Object.keys(actions).length > 0) set[relation] = actions;
 	}
 	return { set };

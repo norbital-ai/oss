@@ -7,7 +7,8 @@ import { once } from 'node:events';
 
 describe('a web search query', () => {
 	it('keeps the sites and dates, and leaves off whole words that do not fit', () => {
-		const words = 'employment act minimum annual leave entitlement first year of service part time workers',
+		const words =
+				'employment act minimum annual leave entitlement first year of service part time workers',
 			bounds = { sites: ['mom.gov.sg', 'sso.agc.gov.sg'], after: '2025-01-01' };
 		expect(format_search_query({ query: 'annual leave', ...bounds })).toEqual({
 			words: 'annual leave',
@@ -20,9 +21,15 @@ describe('a web search query', () => {
 	});
 	it('leaves off a quoted phrase whole, and cuts a query of one long word', () => {
 		const phrase = 'late payment interest rate of commercial contracts between two undertakings';
-		expect(format_search_query({ query: `directive "${phrase}" ${'x'.repeat(60)}` }).words).toBe(`directive "${phrase}"`);
-		expect(format_search_query({ query: `${'directive '.repeat(6)}"${phrase}"` }).words).toBe('directive '.repeat(6).trim());
-		expect(format_search_query({ query: 'q'.repeat(200) }).query).toBe('q'.repeat(SEARCH_QUERY_CHARS));
+		expect(format_search_query({ query: `directive "${phrase}" ${'x'.repeat(60)}` }).words).toBe(
+			`directive "${phrase}"`
+		);
+		expect(format_search_query({ query: `${'directive '.repeat(6)}"${phrase}"` }).words).toBe(
+			'directive '.repeat(6).trim()
+		);
+		expect(format_search_query({ query: 'q'.repeat(200) }).query).toBe(
+			'q'.repeat(SEARCH_QUERY_CHARS)
+		);
 	});
 	it.live('says which words it searched, and refuses sites that leave room for none', () =>
 		Effect.gen(function* () {
@@ -42,7 +49,10 @@ describe('a web search query', () => {
 			);
 			const address = server.address();
 			if (address === null || typeof address === 'string') throw new Error('no port');
-			const search = deepseek_search({ credential: 'k', endpoint: `http://127.0.0.1:${address.port}/` });
+			const search = deepseek_search({
+				credential: 'k',
+				endpoint: `http://127.0.0.1:${address.port}/`
+			});
 			expect(yield* search({ query: 'short' })).toEqual({ results: [] });
 			const long = 'word '.repeat(40).trim();
 			const { searched } = yield* search({ query: long, sites: ['gov.sg'] });

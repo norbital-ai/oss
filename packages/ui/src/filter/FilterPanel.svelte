@@ -86,7 +86,10 @@
 	} = $props();
 	const fuselage = $derived(words_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
-	const named = record_labels(() => fuselage_of(ctx), () => kinds.catalog ?? catalog);
+	const named = record_labels(
+		() => fuselage_of(ctx),
+		() => kinds.catalog ?? catalog
+	);
 	let text = $state('');
 	let describeState = $state<'idle' | 'applying' | 'applied' | 'failed'>('idle');
 	const timeline = create_disclosure();
@@ -120,16 +123,7 @@
 			? [{ role: 'value', text: JSON.stringify(author) }]
 			: rows.flatMap((n, i) => [
 					...(i === 0 ? [] : [{ role: 'join' as const, text: filterCopy.and ?? 'and' }]),
-					...nodeParts(
-						catalog,
-						model,
-						n,
-						fieldWords,
-						named,
-						opWords,
-						fuselage.locale,
-						filterCopy
-					)
+					...nodeParts(catalog, model, n, fieldWords, named, opWords, fuselage.locale, filterCopy)
 				]);
 	});
 	const setRow = (i: number, n: FilterRow) =>
@@ -138,7 +132,8 @@
 		view.setOrder(view.order.map((x, j) => (j === i ? k : x)));
 	const move = (i: number, d: -1 | 1) => {
 		const o = [...view.order];
-		const selected = o[i], neighbor = o[i + d];
+		const selected = o[i],
+			neighbor = o[i + d];
 		if (selected === undefined || neighbor === undefined) return;
 		[o[i], o[i + d]] = [neighbor, selected];
 		view.setOrder(o);
@@ -233,7 +228,10 @@
 					<span>{currentStep?.label ?? msg(fuselage, 'view.applying')}</span>
 					<Icon
 						icon="lucide:chevron-right"
-						class={cn('size-3 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none', timeline.open && 'rotate-90')}
+						class={cn(
+							'size-3 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none',
+							timeline.open && 'rotate-90'
+						)}
 					/>
 				</button>
 			{:else}
@@ -255,7 +253,10 @@
 					<span>{msg(fuselage, 'view.applied')}</span>
 					<Icon
 						icon="lucide:chevron-right"
-						class={cn('size-3 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none', timeline.open && 'rotate-90')}
+						class={cn(
+							'size-3 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none',
+							timeline.open && 'rotate-90'
+						)}
 					/>
 				</button>
 			</div>
@@ -282,7 +283,10 @@
 					<span>{msg(fuselage, 'view.steps')} ({steps.length})</span>
 					<Icon
 						icon="lucide:chevron-right"
-						class={cn('size-3 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none', timeline.open && 'rotate-90')}
+						class={cn(
+							'size-3 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none',
+							timeline.open && 'rotate-90'
+						)}
 					/>
 				</button>
 			{/if}
@@ -328,7 +332,10 @@
 					>{msg(fuselage, 'view.prefilter')}</span
 				></span
 			>
-			<FilterSummary parts={authorParts} class="whitespace-normal break-words overflow-visible [&_[data-part=field]]:font-normal" />
+			<FilterSummary
+				parts={authorParts}
+				class="whitespace-normal break-words overflow-visible [&_[data-part=field]]:font-normal"
+			/>
 		</p>
 	{/if}
 
@@ -361,7 +368,8 @@
 							class="whitespace-normal break-words overflow-visible text-xs text-muted-foreground [&_[data-part=field]]:font-normal [&_[data-part=value]]:text-muted-foreground"
 						/>
 					{:else}
-						<FilterNode {ctx}
+						<FilterNode
+							{ctx}
 							node={n}
 							{catalog}
 							{model}
@@ -375,7 +383,8 @@
 					{/if}
 				{/each}
 				{#if !readonly}
-					<AddFilter {ctx}
+					<AddFilter
+						{ctx}
 						groups={capabilities?.groups !== false}
 						on_condition={() => view.setRows([...view.rows, blank])}
 						on_group={() => view.setRows([...view.rows, { t: 'group', join: 'or', of: [blank] }])}
@@ -463,7 +472,8 @@
 			{/if}
 			{#if !readonly && groupable !== undefined && groupable.length > 0}
 				<div class="flex items-center gap-2 border-t pt-2" data-group-by>
-					<span class="text-muted-foreground shrink-0 text-xs">{msg(fuselage, 'view.groupBy')}</span>
+					<span class="text-muted-foreground shrink-0 text-xs">{msg(fuselage, 'view.groupBy')}</span
+					>
 					<Combobox
 						class="w-auto"
 						aria-label={msg(fuselage, 'view.groupBy')}

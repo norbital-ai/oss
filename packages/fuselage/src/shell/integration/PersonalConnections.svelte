@@ -32,23 +32,13 @@ the signed-in staff member's personal connections strictly split into 3 tabs:
 	import IntegrationSetup from '../../page/IntegrationSetup.svelte';
 	import type { ShellApi } from '../api-types.ts';
 	import { chosenLocale } from '../i18n.ts';
-	import type {
-		ChannelPanel,
-		McpPanel,
-		PersonalConnectionRoute,
-		ShellBoot
-	} from '../nav.ts';
+	import type { ChannelPanel, McpPanel, PersonalConnectionRoute, ShellBoot } from '../nav.ts';
 	import type { ShellFuselage, ShellPageContext } from '../runtime.ts';
 	import SystemPage from '../SystemPage.svelte';
 	import Skills from '../settings/Skills.svelte';
 	import ConnectionDetails from './ConnectionDetails.svelte';
 	import McpSettings from './McpSettings.svelte';
-	import {
-		connectionLabel,
-		driverIcon,
-		driverLabel,
-		instanceMade
-	} from './setup.ts';
+	import { connectionLabel, driverIcon, driverLabel, instanceMade } from './setup.ts';
 	import type { IntegrationUi } from './setup.ts';
 	import integrationsBanner from '../assets/banners/integrations.jpg';
 
@@ -82,13 +72,7 @@ the signed-in staff member's personal connections strictly split into 3 tabs:
 	const hasSkillsTab = $derived(workspace.skills === true);
 
 	const activeTab = $derived<'channels' | 'mcp' | 'skills'>(
-		sub.kind === 'root'
-			? hasChannelsTab
-				? 'channels'
-				: hasMcpTab
-					? 'mcp'
-					: 'skills'
-			: sub.kind
+		sub.kind === 'root' ? (hasChannelsTab ? 'channels' : hasMcpTab ? 'mcp' : 'skills') : sub.kind
 	);
 
 	const offers = observe_once(() => ctx.integration_offers());
@@ -200,7 +184,9 @@ the signed-in staff member's personal connections strictly split into 3 tabs:
 					'sys_integration.create': [{ integration: name, name: defTitle(name), owner: me }]
 				})
 				.pipe(
-					Effect.flatMap((outcome) => instanceMade(outcome, t('This connection could not be made.'))),
+					Effect.flatMap((outcome) =>
+						instanceMade(outcome, t('This connection could not be made.'))
+					),
 					Effect.tap((id) =>
 						Effect.sync(() =>
 							on_navigate(`/personal/connection/channels/${encodeURIComponent(id)}/account`)
@@ -295,7 +281,9 @@ the signed-in staff member's personal connections strictly split into 3 tabs:
 
 {#snippet statusCell({ row }: { row: { state: ConnectionState; active: boolean }; value: unknown })}
 	{@const badge = stateInfo(row.state, row.active)}
-	<span class="inline-flex items-center rounded-full border px-2 py-0.5 text-tiny font-medium {badge.cls}">
+	<span
+		class="inline-flex items-center rounded-full border px-2 py-0.5 text-tiny font-medium {badge.cls}"
+	>
 		{badge.label}
 	</span>
 {/snippet}
@@ -313,7 +301,9 @@ the signed-in staff member's personal connections strictly split into 3 tabs:
 			on_open={(row) => on_navigate(`/personal/connection/channels/${encodeURIComponent(row.id)}`)}
 			toolbar={{
 				title: t('My channels & accounts'),
-				description: t('Your personal accounts synced for you alone. They never send messages on your behalf.')
+				description: t(
+					'Your personal accounts synced for you alone. They never send messages on your behalf.'
+				)
 			}}
 			columns={[
 				{ field: 'name', label: t('Name') },
@@ -343,17 +333,30 @@ the signed-in staff member's personal connections strictly split into 3 tabs:
 											data-available-connection={name}
 										>
 											<div class="flex min-w-0 flex-1 items-start gap-2.5">
-												<span class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-control border border-border bg-card">
-													<Icon name={offer?.providers[0]?.icon ?? driverIcon(offer?.driver ?? name)} class="size-4" />
+												<span
+													class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-control border border-border bg-card"
+												>
+													<Icon
+														name={offer?.providers[0]?.icon ?? driverIcon(offer?.driver ?? name)}
+														class="size-4"
+													/>
 												</span>
 												<div class="min-w-0 flex-1">
-													<p class="truncate text-xs font-medium text-foreground">{defTitle(name)}</p>
+													<p class="truncate text-xs font-medium text-foreground">
+														{defTitle(name)}
+													</p>
 													{#if offer?.description}
-														<p class="line-clamp-2 text-meta" title={t(offer.description)}>{t(offer.description)}</p>
+														<p class="line-clamp-2 text-meta" title={t(offer.description)}>
+															{t(offer.description)}
+														</p>
 													{/if}
 												</div>
 											</div>
-											<Button variant="outline" class="h-7 shrink-0 self-center px-2.5 text-xs" onclick={() => installPersonalChannel(name)}>
+											<Button
+												variant="outline"
+												class="h-7 shrink-0 self-center px-2.5 text-xs"
+												onclick={() => installPersonalChannel(name)}
+											>
 												{t('Connect')}
 											</Button>
 										</div>
@@ -386,17 +389,28 @@ the signed-in staff member's personal connections strictly split into 3 tabs:
 							data-available-connection={name}
 						>
 							<div class="flex min-w-0 flex-1 items-start gap-2.5">
-								<span class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
-									<Icon name={offer?.providers[0]?.icon ?? driverIcon(offer?.driver ?? name)} class="size-4" />
+								<span
+									class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background"
+								>
+									<Icon
+										name={offer?.providers[0]?.icon ?? driverIcon(offer?.driver ?? name)}
+										class="size-4"
+									/>
 								</span>
 								<div class="min-w-0 flex-1">
 									<p class="truncate text-xs font-medium text-foreground">{defTitle(name)}</p>
 									{#if offer?.description}
-										<p class="line-clamp-2 text-meta" title={t(offer.description)}>{t(offer.description)}</p>
+										<p class="line-clamp-2 text-meta" title={t(offer.description)}>
+											{t(offer.description)}
+										</p>
 									{/if}
 								</div>
 							</div>
-							<Button variant="outline" class="h-7 shrink-0 self-center px-2.5 text-xs" onclick={() => installPersonalChannel(name)}>
+							<Button
+								variant="outline"
+								class="h-7 shrink-0 self-center px-2.5 text-xs"
+								onclick={() => installPersonalChannel(name)}
+							>
 								{t('Connect')}
 							</Button>
 						</div>
@@ -417,7 +431,9 @@ the signed-in staff member's personal connections strictly split into 3 tabs:
 			on_open={(row) => on_navigate(`/personal/connection/mcp/${encodeURIComponent(row.id)}`)}
 			toolbar={{
 				title: t('My MCP servers'),
-				description: t('Personal tool servers used exclusively in your own interactive Norbius sessions.'),
+				description: t(
+					'Personal tool servers used exclusively in your own interactive Norbius sessions.'
+				),
 				...(canPersonalMcp && me !== null ? { new: () => (creatingMcp = true) } : {})
 			}}
 			columns={[
@@ -481,7 +497,14 @@ the signed-in staff member's personal connections strictly split into 3 tabs:
 			)}
 		tabs={[
 			...(hasChannelsTab || channelRows.length > 0
-				? [{ name: 'channels', title: t('Channels'), icon: 'lucide:messages-square', body: channelsTab }]
+				? [
+						{
+							name: 'channels',
+							title: t('Channels'),
+							icon: 'lucide:messages-square',
+							body: channelsTab
+						}
+					]
 				: []),
 			...(hasMcpTab || mcpRows.length > 0
 				? [{ name: 'mcp', title: t('MCP'), icon: 'lucide:plug-zap', body: mcpTab }]
@@ -514,9 +537,9 @@ the signed-in staff member's personal connections strictly split into 3 tabs:
 			{#snippet children(source)}
 				<ConnectionDetails
 					{source}
-					{...(source.status?.state === 'connected'
+					{...source.status?.state === 'connected'
 						? { disconnect: () => disconnectPersonalInstance(row, source.unpair) }
-						: {})}
+						: {}}
 					uninstall={() => deletePersonalInstance(row, '/personal/connection/channels')}
 					{ctx}
 					page={ctx}
@@ -529,7 +552,10 @@ the signed-in staff member's personal connections strictly split into 3 tabs:
 					conversation={offer?.conversation === true}
 					providers={offer?.providers ?? []}
 					client={ctx.integration(row.id)}
-					activity={{ log: ctx.logs.list, sync: { health: (id) => ctx.integration_sync_health(id) } }}
+					activity={{
+						log: ctx.logs.list,
+						sync: { health: (id) => ctx.integration_sync_health(id) }
+					}}
 					ui={integration_uis?.[row.integration] ?? ctx.integration_ui(row.integration)}
 					can_edit
 					teams={[]}
@@ -567,9 +593,9 @@ the signed-in staff member's personal connections strictly split into 3 tabs:
 			{#snippet children(source)}
 				<ConnectionDetails
 					{source}
-					{...(source.status?.state === 'connected'
+					{...source.status?.state === 'connected'
 						? { disconnect: () => disconnectPersonalInstance(row, source.unpair) }
-						: {})}
+						: {}}
 					uninstall={() => deletePersonalInstance(row, '/personal/connection/mcp')}
 					{ctx}
 					page={ctx}

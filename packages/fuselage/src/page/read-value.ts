@@ -18,7 +18,11 @@ type ReadSource = <A>(
 /** Browser reads and server-rendered reads share the same input-linked result types and actual decoders. */
 export const page_reads = (catalog: ReadCatalog | undefined, source: ReadSource) => {
 	const metadata = () => {
-		if (catalog === undefined) throw new ReadFailed({ code: 'protocol', message: 'This client has no read answer catalog.' });
+		if (catalog === undefined)
+			throw new ReadFailed({
+				code: 'protocol',
+				message: 'This client has no read answer catalog.'
+			});
 		return catalog;
 	};
 	const memo = <A>(build: () => Schema.Decoder<A>): (() => Schema.Decoder<A>) => {
@@ -27,15 +31,25 @@ export const page_reads = (catalog: ReadCatalog | undefined, source: ReadSource)
 	};
 	return {
 		query: by_model<PageFuselage['query']>(
-			(model) => (read: unknown, options: { readonly permissions?: PermissionScope } = {}) =>
-				source('query', [model, read_wire(read)], memo(() => query_answer(metadata(), model, read)), options.permissions)
+			(model) =>
+				(read: unknown, options: { readonly permissions?: PermissionScope } = {}) =>
+					source(
+						'query',
+						[model, read_wire(read)],
+						memo(() => query_answer(metadata(), model, read)),
+						options.permissions
+					)
 		),
 		history: (
 			model: string,
 			id: string,
 			options: { at?: Json; name?: string } = {}
 		): Query<readonly (typeof HistoryRevisionSchema.Type)[]> =>
-			source('history', [model, id, options], memo(() => Schema.Array(HistoryRevisionSchema)))
+			source(
+				'history',
+				[model, id, options],
+				memo(() => Schema.Array(HistoryRevisionSchema))
+			)
 	};
 };
 
@@ -46,19 +60,32 @@ export const row_text =
 		translation(row.$i18n, field, locale) ?? row[field];
 
 /** Reads cross only through their request-linked or native answer decoder, including initial and patched images. */
-export function readValue<A>(schema: () => Schema.Decoder<A>, value: unknown): Result.Result<A, ReadFailed> {
+export function readValue<A>(
+	schema: () => Schema.Decoder<A>,
+	value: unknown
+): Result.Result<A, ReadFailed> {
 	try {
 		return Result.mapError(
 			Schema.decodeUnknownResult(schema(), { onExcessProperty: 'error' })(value),
-			(error) => new ReadFailed({ code: 'protocol', message: `The host returned an invalid read answer: ${error.message}` })
+			(error) =>
+				new ReadFailed({
+					code: 'protocol',
+					message: `The host returned an invalid read answer: ${error.message}`
+				})
 		);
 	} catch (error) {
-		return Result.fail(error instanceof ReadFailed ? error : new ReadFailed({ code: 'protocol', message: 'The read answer schema is invalid.' }));
+		return Result.fail(
+			error instanceof ReadFailed
+				? error
+				: new ReadFailed({ code: 'protocol', message: 'The read answer schema is invalid.' })
+		);
 	}
 }
 
 /** Per-decoder WeakMap cache so multiple subscribers or validation + observation decode an immutable view image once. */
-export function memoReadValue<A>(schema: () => Schema.Decoder<A>): (value: unknown) => Result.Result<A, ReadFailed> {
+export function memoReadValue<A>(
+	schema: () => Schema.Decoder<A>
+): (value: unknown) => Result.Result<A, ReadFailed> {
 	const cache = new WeakMap<object, Result.Result<A, ReadFailed>>();
 	return (value) => {
 		if (typeof value !== 'object' || value === null) return readValue(schema, value);

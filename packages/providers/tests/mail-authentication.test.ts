@@ -20,10 +20,14 @@ describe('a mail sender', () => {
 	it('is believed on a known server’s verdict for its own domain', () => {
 		expect(believed([GOOGLE], 'mx.google.com')).toBe(true);
 		expect(believed([MICROSOFT], null)).toBe(true);
-		expect(believed(['mx.acme.example 1; dmarc=pass header.from=acme.example'], 'mx.acme.example')).toBe(true);
+		expect(
+			believed(['mx.acme.example 1; dmarc=pass header.from=acme.example'], 'mx.acme.example')
+		).toBe(true);
 	});
 	it('is believed on an aligned DKIM signature, for a domain with no DMARC record', () => {
-		expect(believed(['mx.test; dkim=pass header.d=acme.example; dmarc=none'], 'mx.test')).toBe(true);
+		expect(believed(['mx.test; dkim=pass header.d=acme.example; dmarc=none'], 'mx.test')).toBe(
+			true
+		);
 		expect(believed(['mx.test; dkim=pass header.d=mail.acme.example'], 'mx.test')).toBe(true);
 		expect(believed(['mx.test; dkim=pass header.i=@acme.example'], 'mx.test')).toBe(true);
 	});
@@ -34,21 +38,38 @@ describe('a mail sender', () => {
 	});
 	it('is not believed on a header the sender wrote', () => {
 		const forged = 'mx.google.com; dmarc=pass header.from=acme.example';
-		expect(believed(['mx.google.com; dmarc=fail header.from=acme.example', forged], 'mx.google.com')).toBe(false);
+		expect(
+			believed(['mx.google.com; dmarc=fail header.from=acme.example', forged], 'mx.google.com')
+		).toBe(false);
 		// the top header is the receiver's: a mailbox that wrote none cannot be spoken for by a stranger's
-		expect(believed(['mx.evil.example; dmarc=pass header.from=acme.example'], 'mx.google.com')).toBe(false);
+		expect(
+			believed(['mx.evil.example; dmarc=pass header.from=acme.example'], 'mx.google.com')
+		).toBe(false);
 		expect(believed(['dmarc=pass header.from=acme.example'], 'mx.google.com')).toBe(false);
 	});
 	it('is not believed when the proof is someone else’s', () => {
-		expect(believed(['mx.test; dkim=pass header.d=evil.example; dmarc=fail header.from=acme.example'], 'mx.test')).toBe(false);
+		expect(
+			believed(
+				['mx.test; dkim=pass header.d=evil.example; dmarc=fail header.from=acme.example'],
+				'mx.test'
+			)
+		).toBe(false);
 		expect(believed(['mx.test; dmarc=pass header.from=evil.example'], 'mx.test')).toBe(false);
-		expect(believed(['mx.test; dkim=pass header.d=acme.example.evil.example'], 'mx.test')).toBe(false);
+		expect(believed(['mx.test; dkim=pass header.d=acme.example.evil.example'], 'mx.test')).toBe(
+			false
+		);
 		// a parent's signature does not prove a subdomain the parent may not run
-		expect(believed(['mx.test; dkim=pass header.d=acme.example'], 'mx.test', 'dana@mail.acme.example')).toBe(false);
+		expect(
+			believed(['mx.test; dkim=pass header.d=acme.example'], 'mx.test', 'dana@mail.acme.example')
+		).toBe(false);
 	});
 	it('is not believed on SPF, which proves the envelope and never From', () => {
-		expect(believed(['mx.test; spf=pass smtp.mailfrom=acme.example; dmarc=none'], 'mx.test')).toBe(false);
-		expect(believed(['mx.test; dmarc=bestguesspass header.from=acme.example'], 'mx.test')).toBe(false);
+		expect(believed(['mx.test; spf=pass smtp.mailfrom=acme.example; dmarc=none'], 'mx.test')).toBe(
+			false
+		);
+		expect(believed(['mx.test; dmarc=bestguesspass header.from=acme.example'], 'mx.test')).toBe(
+			false
+		);
 	});
 	it('is not believed on text the sender smuggled into a comment or a quoted value', () => {
 		const smuggled = [
@@ -63,7 +84,11 @@ describe('a mail sender', () => {
 	});
 	it('is not believed with two From headers, one for the verdict and one for us', () => {
 		expect(
-			authenticated([...headers(GOOGLE), { key: 'from', value: 'x@evil.example' }], FROM, 'mx.google.com')
+			authenticated(
+				[...headers(GOOGLE), { key: 'from', value: 'x@evil.example' }],
+				FROM,
+				'mx.google.com'
+			)
 		).toBe(false);
 	});
 	it.effect('reaches the engine only when proved, read from a raw message', () =>
@@ -72,7 +97,9 @@ describe('a mail sender', () => {
 				`Authentication-Results: ${results}\r\nFrom: Dana <${FROM}>\r\nTo: desk@ws.example\r\nSubject: Hi\r\nMessage-ID: <m1@acme.example>\r\n\r\nHello`;
 			const read = (results: string, receiver?: string | null) =>
 				readMail(raw(results), 'ws.example', 'x', true, undefined, undefined, receiver);
-			expect(yield* read(GOOGLE, 'mx.google.com')).toMatchObject({ message: { authenticated: true } });
+			expect(yield* read(GOOGLE, 'mx.google.com')).toMatchObject({
+				message: { authenticated: true }
+			});
 			expect(yield* read(GOOGLE)).not.toMatchObject({ message: { authenticated: true } });
 		})
 	);

@@ -29,7 +29,11 @@ const MiB = 1024 * 1024;
  */
 export const MODEL_FILES = { count: 16, bytes: 20 * MiB, fileBytes: 8 * MiB } as const;
 /** A stored file, or one part of it, as a model reads it: an image or text. */
-export type ModelFile = { readonly name: string; readonly mime: string; readonly bytes: Uint8Array };
+export type ModelFile = {
+	readonly name: string;
+	readonly mime: string;
+	readonly bytes: Uint8Array;
+};
 /** `MODEL_FILES` in a refusal's words. */
 export const MODEL_FILES_TEXT = `${MODEL_FILES.count} files and ${MODEL_FILES.bytes / MiB} MiB`;
 /** The model went silent past its wall with no answer text; `cutTool`: while it was writing a tool call. */
@@ -42,7 +46,8 @@ export class ModelIdle extends FacilityFailure {
 }
 /** A provider that went silent or dropped its stream (no HTTP status): asking again may answer. */
 export const stalled = (e: FacilityFailure | Unavailable): boolean =>
-	e instanceof FacilityFailure && (e.kind === 'timeout' || (e.kind === 'upstream' && e.status === undefined));
+	e instanceof FacilityFailure &&
+	(e.kind === 'timeout' || (e.kind === 'upstream' && e.status === undefined));
 /** A provider's refusal of the prompt's size triggers compaction. */
 export const overflow = (e: FacilityFailure | Unavailable): boolean =>
 	e instanceof FacilityFailure &&
@@ -88,7 +93,11 @@ export const servesModel = (
  * at `Waiting`.
  */
 type Attempt =
-	| { readonly _tag: 'Waiting' | 'Working' | 'Answering'; readonly text: string; readonly reasoning: string }
+	| {
+			readonly _tag: 'Waiting' | 'Working' | 'Answering';
+			readonly text: string;
+			readonly reasoning: string;
+	  }
 	| { readonly _tag: 'Answered'; readonly response: AiResponse };
 const WAITING: Attempt = { _tag: 'Waiting', text: '', reasoning: '' };
 const received = (attempt: Attempt, event: AiEvent): Attempt => {
@@ -116,11 +125,18 @@ export const modelAnswer = Effect.fn('Ai.modelCall')(function* (
 	request: AiRequest,
 	options: ModelCallOptions = {}
 ) {
-	if (ai === undefined) return yield* new Unavailable({ facility: 'ai', reason: 'the host provides no ai' });
+	if (ai === undefined)
+		return yield* new Unavailable({ facility: 'ai', reason: 'the host provides no ai' });
 	if (!(yield* servesModel(ai, request.model)))
-		return yield* new Unavailable({ facility: 'ai', reason: `no model is mapped to the class '${request.model}'` });
+		return yield* new Unavailable({
+			facility: 'ai',
+			reason: `no model is mapped to the class '${request.model}'`
+		});
 	const files = request.files ?? [];
-	if (files.length > MODEL_FILES.count || files.reduce((n, f) => n + f.bytes.length, 0) > MODEL_FILES.bytes)
+	if (
+		files.length > MODEL_FILES.count ||
+		files.reduce((n, f) => n + f.bytes.length, 0) > MODEL_FILES.bytes
+	)
 		return yield* FacilityFailure.invalid(`a model call takes at most ${MODEL_FILES_TEXT}`);
 	const wallMs = options.wallMs ?? LIMITS.callMs.ai,
 		firstMs = options.wallMs ?? FIRST_EVENT_MS;
@@ -132,9 +148,13 @@ export const modelAnswer = Effect.fn('Ai.modelCall')(function* (
 			const { attempt } = call;
 			switch (attempt._tag) {
 				case 'Waiting':
-					return Effect.fail(cause ?? new ModelIdle(`the model yielded nothing within ${firstMs} ms`));
+					return Effect.fail(
+						cause ?? new ModelIdle(`the model yielded nothing within ${firstMs} ms`)
+					);
 				case 'Working':
-					return Effect.fail(new ModelIdle(`the model was still writing a tool call at ${wallMs} ms`, true));
+					return Effect.fail(
+						new ModelIdle(`the model was still writing a tool call at ${wallMs} ms`, true)
+					);
 				case 'Answering':
 					call.attempt = {
 						_tag: 'Answered',
@@ -177,7 +197,8 @@ export const modelAnswer = Effect.fn('Ai.modelCall')(function* (
 				for (const event of events) {
 					call.attempt = received(call.attempt, event);
 					if (event._tag === 'Delta') options.onDelta?.(event.text);
-					else if (event._tag === 'Progress' && event.reasoning !== undefined) options.onReasoning?.(event.reasoning);
+					else if (event._tag === 'Progress' && event.reasoning !== undefined)
+						options.onReasoning?.(event.reasoning);
 				}
 			})
 		),
@@ -201,7 +222,10 @@ export const modelAnswer = Effect.fn('Ai.modelCall')(function* (
 	const { attempt } = call;
 	return attempt._tag === 'Answered'
 		? attempt.response
-		: yield* new FacilityFailure({ kind: 'upstream', message: 'the model stream ended without a response' });
+		: yield* new FacilityFailure({
+				kind: 'upstream',
+				message: 'the model stream ended without a response'
+			});
 });
 /** `modelAnswer` to a request fingerprinted once: `onRequest` hears its evidence, `usage.prompt` counts what it sent. */
 export const modelCall = Effect.fnUntraced(function* (

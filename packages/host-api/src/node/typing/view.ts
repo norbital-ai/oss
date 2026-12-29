@@ -49,7 +49,9 @@ const EXPANDED = TypeFormatFlags.NoTruncation | TypeFormatFlags.InTypeAlias;
 
 /** The words a name is made of, in lower case. */
 const wordsOf = (name: string): ReadonlySet<string> =>
-	new Set((name.match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+/g) ?? []).map((word) => word.toLowerCase()));
+	new Set(
+		(name.match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+/g) ?? []).map((word) => word.toLowerCase())
+	);
 
 const nameOf = (node: Node): Node =>
 	node.forEachChild((c) => (isIdentifier(c) || isStringLiteralLikeNode(c) ? c : undefined)) ?? node;
@@ -274,10 +276,14 @@ export function language(project: Project) {
 			else node.forEachChild(find);
 		};
 		(await source(file))?.forEachChild(find);
-		const module = imported === undefined ? undefined : await c.getSymbolAtPosition(file, imported.getEnd() - 1);
+		const module =
+			imported === undefined ? undefined : await c.getSymbolAtPosition(file, imported.getEnd() - 1);
 		if (module === undefined) return [];
 		const near = (await c.getExportsOfModule(module))
-			.map((symbol) => ({ symbol, shared: [...wordsOf(symbol.name)].filter((word) => words.has(word)).length }))
+			.map((symbol) => ({
+				symbol,
+				shared: [...wordsOf(symbol.name)].filter((word) => words.has(word)).length
+			}))
 			.filter(({ shared }) => shared > 0)
 			.sort((a, b) => b.shared - a.shared || a.symbol.name.length - b.symbol.name.length)
 			.slice(0, LIMIT.near);
@@ -332,7 +338,10 @@ export function language(project: Project) {
 			const node = decl === undefined ? undefined : await decl.resolve(project);
 			if (node === undefined) return [];
 			const name = nameOf(node);
-			const entries = await project.languageService.getReferencedSymbolsForNode(name, name.getStart());
+			const entries = await project.languageService.getReferencedSymbolsForNode(
+				name,
+				name.getStart()
+			);
 			const out = new Map<string, LangPosition>();
 			for (const ref of entries.flatMap((e) => e.references).slice(0, LIMIT.references)) {
 				const resolved = await ref.resolve(project);
@@ -343,14 +352,16 @@ export function language(project: Project) {
 			return [...out.values()];
 		},
 		completions: async (file: string, offset: number): Promise<readonly LangCompletion[]> => {
-			const info = await project.languageService.getCompletionsAtPosition(file, offset).catch((error: unknown) => {
-				if (!String(error).includes('needs auto imports')) throw error;
-				throw new TypingError({
-					reason: 'refused',
-					message:
-						"No completions at a bare position: they answer after a dot, inside an import's braces, or in a typed object or string. Use op type for a package's contracts."
+			const info = await project.languageService
+				.getCompletionsAtPosition(file, offset)
+				.catch((error: unknown) => {
+					if (!String(error).includes('needs auto imports')) throw error;
+					throw new TypingError({
+						reason: 'refused',
+						message:
+							"No completions at a bare position: they answer after a dot, inside an import's braces, or in a typed object or string. Use op type for a package's contracts."
+					});
 				});
-			});
 			return (info?.entries ?? []).map((e) => ({
 				name: e.name,
 				...(e.kind === undefined ? {} : { kind: CompletionItemKind[e.kind] }),

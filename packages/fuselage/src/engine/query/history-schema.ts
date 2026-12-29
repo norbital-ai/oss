@@ -1,5 +1,13 @@
 import { BigDecimal, Predicate, Result, Schema } from 'effect';
-import { canonical, field_info, FieldSpec, HistoryTableMetadata, index_column, SYSTEM_COLUMN_SET, type Json } from '@norbital-ai/store';
+import {
+	canonical,
+	field_info,
+	FieldSpec,
+	HistoryTableMetadata,
+	index_column,
+	SYSTEM_COLUMN_SET,
+	type Json
+} from '@norbital-ai/store';
 
 import { input_schema } from '@norbital-ai/store/kind';
 import { decodeInput } from '../callables/decode.ts';
@@ -32,13 +40,20 @@ function historical_descriptor(value: Json): Json {
 	const descriptor: Record<string, Json> = { ...value };
 	if (value['kind'] === 'ref' && Result.isSuccess(decode_kind(value)))
 		for (const key of ['on_delete', 'owned', 'inverse', 'where']) delete descriptor[key];
-	const fields = (members: Json): Json => !json_object(members) ? members
-		: Object.fromEntries(Object.entries(members).map(([name, kind]) => [name, historical_descriptor(kind)]));
+	const fields = (members: Json): Json =>
+		!json_object(members)
+			? members
+			: Object.fromEntries(
+					Object.entries(members).map(([name, kind]) => [name, historical_descriptor(kind)])
+				);
 	if (value['kind'] === 'object') {
 		if (value['fields'] !== undefined) descriptor['fields'] = fields(value['fields']);
 		if (value['rest'] !== undefined) descriptor['rest'] = historical_descriptor(value['rest']);
 	} else if (value['kind'] === 'union') {
-		if (json_object(value['arms'])) descriptor['arms'] = Object.fromEntries(Object.entries(value['arms']).map(([tag, members]) => [tag, fields(members)]));
+		if (json_object(value['arms']))
+			descriptor['arms'] = Object.fromEntries(
+				Object.entries(value['arms']).map(([tag, members]) => [tag, fields(members)])
+			);
 		if (json_list(value['of'])) descriptor['of'] = value['of'].map(historical_descriptor);
 	} else if (value['kind'] === 'record' && value['of'] !== undefined)
 		descriptor['of'] = historical_descriptor(value['of']);
@@ -95,7 +110,7 @@ export function historyKinds(version: HistorySchema): Readonly<Record<string, Fi
 }
 
 function historicalValue(kind: FieldSpec | undefined, value: Json): Json {
-	return kind === undefined ? value : storedWireValue(field_info('', kind), value) ?? value;
+	return kind === undefined ? value : (storedWireValue(field_info('', kind), value) ?? value);
 }
 
 /** Decode physical reference arms once, and fold changes by stable identity instead of mutable field names. */
@@ -128,7 +143,11 @@ export function historyChanges(
 		) {
 			const [target] = kind.to;
 			if (target === undefined)
-				return FuselageError.make('schema', 'decode', `History schema ${version.id} has an invalid reference descriptor.`);
+				return FuselageError.make(
+					'schema',
+					'decode',
+					`History schema ${version.id} has an invalid reference descriptor.`
+				);
 			value = { model: target, id: value };
 		}
 		if (value === undefined) continue;
@@ -142,7 +161,11 @@ export function historyChanges(
 	for (const [field, value] of changed) {
 		const identity = SYSTEM_COLUMN_SET.has(field) ? `system:${field}` : version.fields[field];
 		if (identity === undefined)
-			return FuselageError.make('schema', 'decode', `History schema ${version.id} has no identity for ${field}.`);
+			return FuselageError.make(
+				'schema',
+				'decode',
+				`History schema ${version.id} has no identity for ${field}.`
+			);
 		values.set(identity, { version, field, value });
 	}
 	return values;
@@ -200,8 +223,10 @@ export function compatibleHistoryValue(
 					: after.kind === 'money'
 						? (after.scale ??
 							(after.currency !== undefined && /^[A-Z]{3}$/.test(after.currency)
-								? new Intl.NumberFormat('en', { style: 'currency', currency: after.currency }).resolvedOptions()
-										.maximumFractionDigits
+								? new Intl.NumberFormat('en', {
+										style: 'currency',
+										currency: after.currency
+									}).resolvedOptions().maximumFractionDigits
 								: undefined))
 						: undefined;
 			if (
@@ -242,11 +267,7 @@ export function compatibleHistoryValue(
 			if (after.kind !== 'number' && !/^-?\d+(\.0+)?$/.test(String(scalar))) return undefined;
 			converted = n;
 		}
-	} else if (
-		after.kind === 'text' &&
-		after.many !== true &&
-		numeric.has(before.kind)
-	) {
+	} else if (after.kind === 'text' && after.many !== true && numeric.has(before.kind)) {
 		converted = value === null ? null : String(value);
 	}
 	const decoded = decodeInput({ value: after }, { value: converted }, custom_fields);
@@ -254,4 +275,3 @@ export function compatibleHistoryValue(
 	const encoded = decoded.value;
 	return Predicate.isObject(encoded) ? encoded['value'] : undefined;
 }
-

@@ -11,9 +11,7 @@ const ending = (rows: readonly AgentRow[]) =>
 			row.state !== 'streaming'
 	);
 // a held approval waits for the person's decision
-const held = (row: AgentRow) =>
-	row.state === 'confirm' ||
-	row.tool?.approval !== undefined;
+const held = (row: AgentRow) => row.state === 'confirm' || row.tool?.approval !== undefined;
 
 /**
  * The sound a turn's end makes, when it ended after `after` (an instant): a failure is an error; a held approval or a
@@ -25,7 +23,8 @@ export function endingSound(rows: readonly AgentRow[], after?: string): SoundKin
 	if (after !== undefined && (end.at === undefined || Date.parse(end.at) <= Date.parse(after)))
 		return null;
 	if (end.tag === 'failed') return 'error';
-	return (end.asked === true && end.answered !== true) || rows.some((row) => row.turn === end.turn && held(row))
+	return (end.asked === true && end.answered !== true) ||
+		rows.some((row) => row.turn === end.turn && held(row))
 		? 'input'
 		: 'complete';
 }

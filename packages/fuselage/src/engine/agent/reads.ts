@@ -110,7 +110,23 @@ const conversations = Effect.fn('Agents.readConversations')(function* (
 					JOIN sys_user u ON u.id = COALESCE(p."as"->'envoy'->>'member', p."as"->>'member', p.author) WHERE p.conversation = c.id
 					ORDER BY p.seq LIMIT 1) ${workspace ? 'ELSE (SELECT u.name FROM sys_user u WHERE u.id = c.owner)' : ''} END,
 				'task_run', CASE WHEN c.kind = 'task' THEN (SELECT split_part(m."as"->>'run', ':', 1) FROM sys_message m
-					WHERE m.conversation = c.id AND m."as"->>'run' IS NOT NULL ORDER BY m.seq LIMIT 1) END
+					WHERE m.conversation = c.id AND m."as"->>'run' IS NOT NULL ORDER BY m.seq LIMIT 1) END,
+				'indicator', CASE
+					WHEN c.status = 'running' THEN NULL
+					WHEN EXISTS (SELECT 1 FROM sys_message m WHERE m.conversation = c.id AND m.copied_from IS NULL AND m.state = 'confirm') THEN 'approval'
+					ELSE (
+						SELECT CASE
+							WHEN m.meta->>'tag' = 'failed' THEN 'error'
+							WHEN (m.meta->>'asked')::boolean IS TRUE AND COALESCE((m.meta->>'answered')::boolean, false) IS NOT TRUE THEN 'question'
+							WHEN m.meta->>'tag' = 'reply' THEN 'done'
+							ELSE NULL
+						END
+						FROM sys_message m
+						WHERE m.conversation = c.id AND m.copied_from IS NULL AND m.role = 'assistant'
+							AND m.state IS DISTINCT FROM 'streaming' AND m.meta->>'tag' IN ('reply', 'failed')
+						ORDER BY m.seq DESC LIMIT 1
+					)
+				END
 			) AS r FROM sys_conversation c WHERE ${where.join(' AND ')}
 			ORDER BY c.updated_at DESC, c.id COLLATE "C" DESC LIMIT ${CONVERSATIONS}`,
 			...params
@@ -172,9 +188,7 @@ const inbox = Effect.fn('Agents.readInbox')(function* (
 	return {
 		rows: rows.map(({ r }) => project(r)),
 		unread: state.unread,
-		...(read.requests
-			? { requests: yield* visibleRequests(db, authority, open?.rows ?? []) }
-			: {})
+		...(read.requests ? { requests: yield* visibleRequests(db, authority, open?.rows ?? []) } : {})
 	};
 });
 

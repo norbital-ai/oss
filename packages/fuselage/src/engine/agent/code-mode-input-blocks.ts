@@ -50,9 +50,7 @@ export function parseInputBlocks(source: string): ParsedInputBlocks {
 		const match = OPENER.exec(stripCR(raw));
 		const tag = match?.[3];
 		const close =
-			tag !== undefined
-				? lines.findIndex((line, at) => at > index && stripCR(line) === tag)
-				: -1;
+			tag !== undefined ? lines.findIndex((line, at) => at > index && stripCR(line) === tag) : -1;
 		if (match === null || (close === -1 && started)) {
 			if (raw.trim() !== '') started = true;
 			program.push(raw);

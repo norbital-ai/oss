@@ -9,6 +9,12 @@ import type { LinkDef, ProviderDef, ProviderText } from '../abi.ts';
 import { answerFailure, notConnected, PairingInvalid, ProviderUnavailable } from '../errors.ts';
 import { inbound, type ChatMessage } from '../inbound.ts';
 import { hostCall, storedCredential } from '../util.ts';
+import {
+	decideWebhookStep,
+	dedupeDeliveryMessages,
+	planLruEviction,
+	stepCursorAdvance
+} from './delivery.kernel.ts';
 
 const MEDIA_MAX = 20 * 1024 * 1024;
 
@@ -17,7 +23,9 @@ export type IncomingFile = {
 	readonly name: string;
 	readonly mime: string;
 	readonly bytes?: number;
-	readonly fetch?: () => Promise<Uint8Array | { readonly bytes: Uint8Array; readonly mime?: string }>;
+	readonly fetch?: () => Promise<
+		Uint8Array | { readonly bytes: Uint8Array; readonly mime?: string }
+	>;
 };
 /** A deleted message carrying only its platform id, where the platform sends no other fields. */
 export type Tombstone = { readonly id: string; readonly deleted: true };
@@ -26,7 +34,14 @@ export type Incoming = Pick<ChatMessage, 'id' | 'thread' | 'sent_at' | 'from' | 
 	Partial<
 		Pick<
 			ChatMessage,
-			'group' | 'mentioned' | 'replied_to' | 'reply_to' | 'title' | 'version' | 'deleted' | 'direction'
+			| 'group'
+			| 'mentioned'
+			| 'replied_to'
+			| 'reply_to'
+			| 'title'
+			| 'version'
+			| 'deleted'
+			| 'direction'
 		>
 	> & { readonly files?: readonly IncomingFile[] };
 /**
@@ -54,10 +69,14 @@ export const recent = <V>(limit = 1000) => {
 	return {
 		get: (key: string) => held.get(key),
 		set(key: string, value: V) {
+			const plan = planLruEviction(held.size, held.has(key), limit);
+			if (!plan.admit) return;
 			held.delete(key);
 			held.set(key, value);
-			const oldest = held.keys().next().value;
-			if (held.size > limit && oldest !== undefined) held.delete(oldest);
+			if (plan.evictOldest) {
+				const oldest = held.keys().next().value;
+				if (oldest !== undefined) held.delete(oldest);
+			}
 		}
 	};
 };
@@ -197,7 +216,7 @@ export type ChatPlatform<C extends Consistency = Consistency> = C extends 'chang
 				host: ChatHost,
 				stored?: Readonly<Record<string, string>>
 			): Promise<ChangesConnection>;
-	  }
+		}
 	: C extends 'history'
 		? ChatPlatformBase & {
 				readonly consistency: 'history';
@@ -207,7 +226,7 @@ export type ChatPlatform<C extends Consistency = Consistency> = C extends 'chang
 					host: ChatHost,
 					stored?: Readonly<Record<string, string>>
 				): Promise<HistoryConnection>;
-		  }
+			}
 		: C extends 'webhook'
 			? ChatPlatformBase & {
 					readonly consistency: 'webhook';
@@ -217,7 +236,7 @@ export type ChatPlatform<C extends Consistency = Consistency> = C extends 'chang
 						host: ChatHost,
 						stored?: Readonly<Record<string, string>>
 					): Promise<WebhookConnection>;
-			  }
+				}
 			: never;
 /** What a connection gets from its host. `receive` is for a platform that pushes over a socket or a long poll: it stores
  * before it resolves, and a rejection means the platform's message must not be acknowledged. */
@@ -285,7 +304,7 @@ const stored = async (message: Incoming | Tombstone, fetched = true) => {
 				})
 			: undefined;
 		const bytes = got instanceof Uint8Array ? got : got?.bytes;
-		const mime = got instanceof Uint8Array ? file.mime : (got?.mime || file.mime);
+		const mime = got instanceof Uint8Array ? file.mime : got?.mime || file.mime;
 		const kept = bytes !== undefined && bytes.byteLength <= MEDIA_MAX;
 		if (kept) bins.push(bytes);
 		attachments.push({
@@ -357,7 +376,7 @@ export const chatProvider = (platform: ChatPlatform): ProviderDef => ({
 				about: aboutOf(entry)
 			});
 		const store = async (messages: readonly (Incoming | Tombstone)[]) => {
-			for (const message of messages) {
+			for (const message of dedupeDeliveryMessages(messages)) {
 				const { wire, bins } = await stored(message);
 				await ctx.emit({
 					kind: 'messages',
@@ -426,14 +445,23 @@ export const chatProvider = (platform: ChatPlatform): ProviderDef => ({
 				const entry = live;
 				if (entry === null || entry.consistency !== 'changes') return;
 				const answer = yield* call('changes', () => entry.connection.changes(cursor));
-				yield* hostCall(`store ${name} changes`, () => store(answer.messages));
-				if (answer.cursor !== cursor) {
+				const storedResult = yield* hostCall(`store ${name} changes`, () =>
+					store(answer.messages)
+				).pipe(Effect.result);
+				const advanced = stepCursorAdvance(
+					cursor,
+					answer.cursor,
+					storedResult._tag === 'Success',
+					answer.gap === true
+				);
+				if (storedResult._tag === 'Failure') return yield* Effect.fail(storedResult.failure);
+				if (advanced.persist && advanced.nextCursor !== null) {
 					yield* hostCall(`keep ${name} cursor`, () =>
-						ctx.credentials.write(new Map([['cursor', answer.cursor]]))
+						ctx.credentials.write(new Map([['cursor', advanced.nextCursor]]))
 					);
-					cursor = answer.cursor;
 				}
-				if (answer.gap === true)
+				cursor = advanced.nextCursor;
+				if (advanced.reportGap)
 					yield* report({
 						state: 'connected',
 						account: entry.connection.account ?? name,
@@ -506,8 +534,12 @@ export const chatProvider = (platform: ChatPlatform): ProviderDef => ({
 			// stored before acknowledged, whatever the platform expects: a refused store answers 500 and it redelivers
 			webhook: (request) =>
 				Effect.gen(function* () {
-					if (live === null && platform.unpaired_status !== undefined)
-						return new Response(null, { status: platform.unpaired_status });
+					const ingress = decideWebhookStep({
+						stage: 'ingress',
+						connected: live !== null,
+						unpairedStatus: platform.unpaired_status
+					});
+					if (ingress.kind === 'respond') return new Response(null, { status: ingress.status });
 					const entry = yield* need;
 					const body = yield* call('webhook', () => request.text());
 					const delivery = yield* Effect.tryPromise({
@@ -515,9 +547,19 @@ export const chatProvider = (platform: ChatPlatform): ProviderDef => ({
 						catch: (error) => error
 					}).pipe(Effect.result);
 					if (delivery._tag === 'Failure') {
-						if (delivery.failure instanceof Unverified)
-							return new Response(null, { status: delivery.failure.status });
-						if (delivery.failure instanceof BadRequest) return new Response(null, { status: 400 });
+						const errDecision = decideWebhookStep(
+							delivery.failure instanceof Unverified
+								? {
+										stage: 'parse_error',
+										errorKind: 'unverified',
+										unverifiedStatus: delivery.failure.status
+									}
+								: delivery.failure instanceof BadRequest
+									? { stage: 'parse_error', errorKind: 'bad_request' }
+									: { stage: 'parse_error', errorKind: 'other' }
+						);
+						if (errDecision.kind === 'respond')
+							return new Response(null, { status: errDecision.status });
 						return yield* Effect.fail(failure(`${name} webhook`, delivery.failure));
 					}
 					const saved = yield* hostCall(`store ${name} message`, async () => {
@@ -529,17 +571,27 @@ export const chatProvider = (platform: ChatPlatform): ProviderDef => ({
 						extraAbout = { ...extraAbout, ...delivery.success.about };
 						yield* connected(entry);
 					}
-					if (saved._tag === 'Failure')
-						return platform.unpaired_status === undefined
-							? new Response(null, { status: 500 })
+					const afterStore = decideWebhookStep({
+						stage: 'after_store',
+						storeOk: saved._tag === 'Success',
+						unpairedStatus: platform.unpaired_status,
+						messageCount: delivery.success.messages.length,
+						reportCount: delivery.success.reports?.length ?? 0
+					});
+					if (saved._tag === 'Failure') {
+						return afterStore.kind === 'respond'
+							? new Response(null, { status: afterStore.status })
 							: yield* Effect.fail(saved.failure);
+					}
 					// a push that only says something changed: the change log is the message
-					if (
-						delivery.success.messages.length === 0 &&
-						(delivery.success.reports?.length ?? 0) === 0
-					) {
+					if (afterStore.kind === 'catch_up') {
 						const caught = yield* catchUp.pipe(Effect.result);
-						if (caught._tag === 'Failure') return new Response(null, { status: 500 });
+						const afterCatchUp = decideWebhookStep({
+							stage: 'after_catchup',
+							catchUpOk: caught._tag === 'Success'
+						});
+						if (afterCatchUp.kind === 'respond' && afterCatchUp.status !== 200)
+							return new Response(null, { status: afterCatchUp.status });
 					}
 					return delivery.success.response ?? new Response(null, { status: 200 });
 				}),
@@ -585,9 +637,7 @@ export const chatProvider = (platform: ChatPlatform): ProviderDef => ({
 				}),
 			typing: (to, on) =>
 				need.pipe(
-					Effect.flatMap((entry) =>
-						call('typing', async () => entry.connection.typing?.(to, on))
-					),
+					Effect.flatMap((entry) => call('typing', async () => entry.connection.typing?.(to, on))),
 					Effect.asVoid
 				),
 			test: (input) =>

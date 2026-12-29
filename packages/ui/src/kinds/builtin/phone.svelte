@@ -21,7 +21,8 @@ The built-in `phone` custom field's renderer: calling code and number when edite
 {/snippet}
 
 {#if view.mode === 'edit'}
-	<PhoneInput {ctx}
+	<PhoneInput
+		{ctx}
 		value={view.value}
 		on_change={view.on_change}
 		id={view.id}

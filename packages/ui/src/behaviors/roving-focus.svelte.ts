@@ -125,7 +125,11 @@ export function create_roving_focus(options: RovingFocusOptions) {
 			if (last !== undefined) move(last);
 			return;
 		}
-		if ((event.key === 'Enter' || event.key === ' ') && active !== undefined && options.on_activate) {
+		if (
+			(event.key === 'Enter' || event.key === ' ') &&
+			active !== undefined &&
+			options.on_activate
+		) {
 			event.preventDefault();
 			options.on_activate(active);
 		}

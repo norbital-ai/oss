@@ -230,28 +230,44 @@ const fixture = Effect.gen(function* () {
 	const financeB = yield* as(financeBId, 'finance_b', ['finance_approver']);
 	const legal = yield* as(legalId, 'legal_team', ['legal_approver']);
 	const bystander = yield* as(bystanderId, 'bystanders', ['bystander']);
-	const escalated = yield* as(escalatedId, 'escalated_requesters', ['requester', 'escalated_requester']);
+	const escalated = yield* as(escalatedId, 'escalated_requesters', [
+		'requester',
+		'escalated_requester'
+	]);
 	const runAct = (verb: 'create' | 'update', input: Json, authority = requester) => {
 		const key = randomUUID();
 		const now = t.clock.now();
-		return writes.acts(
-			one_act({
-				model: 'claims',
-				verb,
-				input,
-				key,
-				invocationId: key,
-				issuedAt: now,
-				authority,
-				bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
-			})
-		).pipe(Effect.map((answer) => answer.outcome));
+		return writes
+			.acts(
+				one_act({
+					model: 'claims',
+					verb,
+					input,
+					key,
+					invocationId: key,
+					issuedAt: now,
+					authority,
+					bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+				})
+			)
+			.pipe(Effect.map((answer) => answer.outcome));
 	};
 	const create = (title: string, route: string, amount = '100.00', authority = requester) =>
 		runAct('create', [{ title, route, amount }], authority);
 	const update = (id: string, revision: number, set: Record<string, Json>) =>
 		runAct('update', [{ target: { id, revision }, set }]);
-	return { t, approvals, requester, financeA, financeB, legal, bystander, escalated, create, update };
+	return {
+		t,
+		approvals,
+		requester,
+		financeA,
+		financeB,
+		legal,
+		bystander,
+		escalated,
+		create,
+		update
+	};
 });
 
 layer(workspace)('approval { policy } gates and teams_holding', (it) => {
@@ -265,12 +281,17 @@ layer(workspace)('approval { policy } gates and teams_holding', (it) => {
 				if (res.kind !== 'pending_approval') return;
 				// the approvers' alert names the record by its label
 				const [alerts] = yield* t.db.read([
-					{ text: `SELECT DISTINCT title FROM sys_notification WHERE title LIKE 'Approval needed%'`, params: [] }
+					{
+						text: `SELECT DISTINCT title FROM sys_notification WHERE title LIKE 'Approval needed%'`,
+						params: []
+					}
 				]);
 				expect(alerts?.rows).toEqual([{ title: 'Approval needed · Travel claim' }]);
 
 				const readable: Readable = (refs) => Effect.succeed(refs.map(() => true));
-				const view = Option.getOrUndefined(yield* approvals.view(res.request_id, financeA, readable));
+				const view = Option.getOrUndefined(
+					yield* approvals.view(res.request_id, financeA, readable)
+				);
 				expect(view).toBeDefined();
 				expect(view?.steps).toEqual([
 					{ name: 'Finance review', teams: ['finance_a', 'finance_b'], users: [], required: 1 }
@@ -301,262 +322,316 @@ layer(workspace)('approval { policy } gates and teams_holding', (it) => {
 			})
 	);
 
-	it.effect('what an automation asked for can be approved in a later release, while what it read still reads the same', () =>
-		Effect.gen(function* () {
-			const { t, approvals, requester, financeA, create } = yield* fixture;
-			const calls = yield* Automations;
-			const prepared = (title: string) =>
-				Effect.gen(function* () {
-					const now = t.clock.now();
-					expect(
-						yield* calls.call({
-							automation: 'file',
-							input: { title },
-							authority: { ...requester, automations: ['file'] },
-							bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
-						})
-					).toMatchObject({ kind: 'committed', output: 'pending_approval' });
-					const [asked] = yield* t.db.read([
-						{
-							text: `SELECT a.id::text FROM fus_approvals a JOIN claims c ON c.id::text = a.record WHERE c.title = $1 AND a.route ? '__fuselageReadGuards'`,
-							params: [title]
-						}
-					]);
-					const id = String(asked?.rows[0]?.['id']);
-					// it was asked for in the release before this one
-					yield* t.db.write({
-						text: `UPDATE fus_approvals SET route = jsonb_set(route, '{__fuselageReadGuards,sourceEpoch}', '"earlier"') WHERE id = $1::uuid`,
+	it.effect(
+		'what an automation asked for can be approved in a later release, while what it read still reads the same',
+		() =>
+			Effect.gen(function* () {
+				const { t, approvals, requester, financeA, create } = yield* fixture;
+				const calls = yield* Automations;
+				const prepared = (title: string) =>
+					Effect.gen(function* () {
+						const now = t.clock.now();
+						expect(
+							yield* calls.call({
+								automation: 'file',
+								input: { title },
+								authority: { ...requester, automations: ['file'] },
+								bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+							})
+						).toMatchObject({ kind: 'committed', output: 'pending_approval' });
+						const [asked] = yield* t.db.read([
+							{
+								text: `SELECT a.id::text FROM fus_approvals a JOIN claims c ON c.id::text = a.record WHERE c.title = $1 AND a.route ? '__fuselageReadGuards'`,
+								params: [title]
+							}
+						]);
+						const id = String(asked?.rows[0]?.['id']);
+						// it was asked for in the release before this one
+						yield* t.db.write({
+							text: `UPDATE fus_approvals SET route = jsonb_set(route, '{__fuselageReadGuards,sourceEpoch}', '"earlier"') WHERE id = $1::uuid`,
+							params: [id]
+						});
+						return id;
+					});
+				const approve = (request_id: string) =>
+					approvals.decide({
+						request_id,
+						decision: 'approve',
+						authority: financeA,
+						now: t.clock.now()
+					});
+
+				expect(yield* approve(yield* prepared('Taxi'))).toMatchObject({
+					kind: 'decided',
+					status: 'Approved'
+				});
+
+				// the release dropped what it read
+				const dropped = yield* prepared('Train');
+				yield* t.db.write({
+					text: `UPDATE fus_approvals SET route = jsonb_set(route, '{__fuselageReadGuards,fingerprints,0,sql,text}', '"SELECT gone FROM claims"') WHERE id = $1::uuid`,
+					params: [dropped]
+				});
+				expect(yield* approve(dropped)).toMatchObject({ kind: 'refused', code: 'source_changed' });
+
+				// someone filed the same claim meanwhile
+				const overtaken = yield* prepared('Ferry');
+				expect((yield* create('Ferry', 'direct')).kind).toBe('committed');
+				expect((yield* approve(overtaken)).kind).not.toBe('decided');
+			})
+	);
+
+	it.effect(
+		'{ policy } refuses cleanly with no_approver message key or clean default when no team holds it',
+		() =>
+			Effect.gen(function* () {
+				const { create } = yield* fixture;
+				const custom = yield* create('No auditor custom', 'missing_custom');
+				expect(custom).toMatchObject({
+					kind: 'refused',
+					code: 'refused',
+					key: 'errors.no_auditor_team',
+					message: 'Assign a team with the auditor policy before submitting.'
+				});
+
+				const fallback = yield* create('No auditor default', 'missing_default');
+				expect(fallback).toMatchObject({
+					kind: 'refused',
+					code: 'refused'
+				});
+				if (fallback.kind === 'refused') {
+					expect(fallback.message).toContain('auditor');
+				}
+			})
+	);
+
+	it.effect(
+		'of two admitting flows, the cheaper one whose { policy } no team holds gives way to one a team can approve',
+		() =>
+			Effect.gen(function* () {
+				const { approvals, financeA, escalated, create } = yield* fixture;
+				const res = yield* create('Escalated claim', 'two_flows', '100.00', escalated);
+				expect(res.kind).toBe('pending_approval');
+				if (res.kind !== 'pending_approval') return;
+				const view = Option.getOrUndefined(
+					yield* approvals.view(res.request_id, financeA, (refs) =>
+						Effect.succeed(refs.map(() => true))
+					)
+				);
+				expect(view?.steps).toEqual([
+					{ name: 'Finance review', teams: ['finance_a'], users: [], required: 1 },
+					{ name: 'Legal review', teams: ['legal_team'], users: [], required: 1 }
+				]);
+			})
+	);
+
+	it.effect(
+		'resubmit re-resolves { policy } gates and refuses cleanly when policy has no holding team',
+		() =>
+			Effect.gen(function* () {
+				const { t, approvals, financeA, create, update } = yield* fixture;
+				const res = yield* create('Resubmit claim', 'policy');
+				if (res.kind !== 'pending_approval') throw new Error(res.kind);
+				const claim = res.records[0];
+				if (claim === undefined) throw new Error('expected claim');
+
+				// Request changes so requester can edit and resubmit.
+				const asked = yield* approvals.decide({
+					request_id: res.request_id,
+					decision: 'request_changes',
+					reason: 'Clarify route',
+					authority: financeA,
+					now: t.clock.now()
+				});
+				expect(asked).toMatchObject({ kind: 'decided', status: 'ChangesRequested' });
+
+				// Resubmitting to a route whose policy has no teams refuses with no_approver.
+				const refused = yield* update(claim.id, claim.revision, { route: 'missing_custom' });
+				expect(refused).toMatchObject({
+					kind: 'refused',
+					code: 'refused',
+					key: 'errors.no_auditor_team',
+					message: 'Assign a team with the auditor policy before submitting.'
+				});
+
+				// Resubmitting with the valid policy route succeeds and moves back to Pending.
+				const resubmitted = yield* update(claim.id, claim.revision, { amount: '120.00' });
+				expect(resubmitted.kind).toBe('pending_approval');
+				const view = Option.getOrUndefined(
+					yield* approvals.view(res.request_id, financeA, (refs) =>
+						Effect.succeed(refs.map(() => true))
+					)
+				);
+				expect(view?.status).toBe('Pending');
+				expect(view?.steps).toEqual([
+					{ name: 'Finance review', teams: ['finance_a', 'finance_b'], users: [], required: 1 }
+				]);
+			})
+	);
+
+	it.effect(
+		'explicit teams subsets and parallel all gates mixing { policy } and explicit teams work together',
+		() =>
+			Effect.gen(function* () {
+				const { t, approvals, financeA, financeB, legal, create, update } = yield* fixture;
+
+				// 1. Explicit team subset excludes finance_b.
+				const subset = yield* create('Subset claim', 'explicit_subset');
+				if (subset.kind !== 'pending_approval') throw new Error(subset.kind);
+				const bDenied = yield* approvals.decide({
+					request_id: subset.request_id,
+					decision: 'approve',
+					authority: financeB,
+					now: t.clock.now()
+				});
+				expect(bDenied.kind).toBe('refused');
+				const aOk = yield* approvals.decide({
+					request_id: subset.request_id,
+					decision: 'approve',
+					authority: financeA,
+					now: t.clock.now()
+				});
+				expect(aOk).toMatchObject({ kind: 'decided', status: 'Approved' });
+
+				// 2. Parallel `all` mixing `{ policy: 'finance_approver' }` and explicit `teams: ['legal_team']`.
+				const parallel = yield* create('Parallel mixed claim', 'parallel_mixed');
+				if (parallel.kind !== 'pending_approval') throw new Error(parallel.kind);
+				const view = Option.getOrUndefined(
+					yield* approvals.view(parallel.request_id, financeA, (refs) =>
+						Effect.succeed(refs.map(() => true))
+					)
+				);
+				expect(view?.steps).toEqual([
+					{
+						name: 'Joint sign-off',
+						all: [
+							{ name: 'Finance policy', teams: ['finance_a', 'finance_b'], users: [], required: 1 },
+							{ name: 'Legal explicit', teams: ['legal_team'], users: [], required: 1 }
+						]
+					}
+				]);
+
+				// every gate's people hold the record: the lock names them, and the request lets each read it
+				const [record] = parallel.records;
+				if (record === undefined) throw new Error('Missing claim');
+				expect(
+					yield* update(record.id, record.revision, { title: 'Edited while held' })
+				).toMatchObject({
+					kind: 'refused',
+					message: 'Under approval: finance_a or finance_b or legal_team may change it.',
+					values: { who: 'finance_a\nfinance_b\nlegal_team' }
+				});
+				const authorities = new Authorities(manifest, 'test');
+				for (const id of [financeBId, legalId]) {
+					const reader = yield* authorities.member(t.db, 'bootstrap', id);
+					const arms = reader?.models['claims']?.read['default']?.['claims'] ?? [];
+					expect(arms.map((arm) => arm.policy)).toContain(APPROVAL);
+				}
+
+				const firstGate = yield* approvals.decide({
+					request_id: parallel.request_id,
+					decision: 'approve',
+					authority: financeB,
+					now: t.clock.now()
+				});
+				expect(firstGate).toMatchObject({ kind: 'decided', status: 'Pending' });
+
+				const secondGate = yield* approvals.decide({
+					request_id: parallel.request_id,
+					decision: 'approve',
+					authority: legal,
+					now: t.clock.now()
+				});
+				expect(secondGate).toMatchObject({ kind: 'decided', status: 'Approved' });
+			})
+	);
+
+	it.effect(
+		'a rejection names every held record it cannot put back: one whose model is gone in its answer, any other in its refusal',
+		() =>
+			Effect.gen(function* () {
+				const { t, approvals, legal, create } = yield* fixture;
+				const hold = (id: string, records: string) =>
+					t.db.write({
+						text: `UPDATE fus_approvals SET records = ${records} WHERE id = $1::uuid`,
 						params: [id]
 					});
-					return id;
+				const reject = (request_id: string) =>
+					approvals.decide({
+						request_id,
+						decision: 'reject',
+						reason: 'No',
+						authority: legal,
+						now: t.clock.now()
+					});
+				const retired = '0199b000-0000-7000-8000-0000000000aa';
+				const gone = yield* create('Held beside a retired model', 'parallel_mixed');
+				if (gone.kind !== 'pending_approval') throw new Error(gone.kind);
+				yield* hold(
+					gone.request_id,
+					`records || '[{"collection":"retired","id":"${retired}","op":"update","before":1}]'::jsonb`
+				);
+				const skipped = [{ model: 'retired', id: retired, field: '*', reason: 'modelRemoved' }];
+				expect(yield* reject(gone.request_id)).toEqual({
+					kind: 'decided',
+					request_id: gone.request_id,
+					status: 'Rejected',
+					skipped
 				});
-			const approve = (request_id: string) =>
-				approvals.decide({ request_id, decision: 'approve', authority: financeA, now: t.clock.now() });
+				const view = Option.getOrThrow(
+					yield* approvals.view(gone.request_id, legal, (refs) =>
+						Effect.succeed(refs.map(() => true))
+					)
+				);
+				expect(view.log.at(-1)).toMatchObject({ move: 'reject', skipped });
 
-			expect(yield* approve(yield* prepared('Taxi'))).toMatchObject({ kind: 'decided', status: 'Approved' });
-
-			// the release dropped what it read
-			const dropped = yield* prepared('Train');
-			yield* t.db.write({
-				text: `UPDATE fus_approvals SET route = jsonb_set(route, '{__fuselageReadGuards,fingerprints,0,sql,text}', '"SELECT gone FROM claims"') WHERE id = $1::uuid`,
-				params: [dropped]
-			});
-			expect(yield* approve(dropped)).toMatchObject({ kind: 'refused', code: 'source_changed' });
-
-			// someone filed the same claim meanwhile
-			const overtaken = yield* prepared('Ferry');
-			expect((yield* create('Ferry', 'direct')).kind).toBe('committed');
-			expect((yield* approve(overtaken)).kind).not.toBe('decided');
-		})
+				const lost = yield* create('Held at a revision it never had', 'parallel_mixed');
+				if (lost.kind !== 'pending_approval') throw new Error(lost.kind);
+				const [claim] = lost.records;
+				if (claim === undefined) throw new Error('Missing claim');
+				yield* hold(
+					lost.request_id,
+					`'[{"collection":"claims","id":"${claim.id}","op":"update","before":99}]'::jsonb`
+				);
+				expect(yield* reject(lost.request_id)).toMatchObject({
+					kind: 'refused',
+					message: `An approval checkpoint cannot be restored (claims ${claim.id}: Revision 99 is not a past revision of this record.). The request and its records remain held.`
+				});
+			})
 	);
 
-	it.effect('{ policy } refuses cleanly with no_approver message key or clean default when no team holds it', () =>
-		Effect.gen(function* () {
-			const { create } = yield* fixture;
-			const custom = yield* create('No auditor custom', 'missing_custom');
-			expect(custom).toMatchObject({
-				kind: 'refused',
-				code: 'refused',
-				key: 'errors.no_auditor_team',
-				message: 'Assign a team with the auditor policy before submitting.'
-			});
+	it.effect(
+		'teams_holding helper queries policy-holding teams and lets verdicts filter to a subset',
+		() =>
+			Effect.gen(function* () {
+				const { t, approvals, financeA, financeB, create } = yield* fixture;
+				const res = yield* create('Filtered policy holders', 'teams_holding_subset');
+				if (res.kind !== 'pending_approval') throw new Error(res.kind);
 
-			const fallback = yield* create('No auditor default', 'missing_default');
-			expect(fallback).toMatchObject({
-				kind: 'refused',
-				code: 'refused'
-			});
-			if (fallback.kind === 'refused') {
-				expect(fallback.message).toContain('auditor');
-			}
-		})
-	);
+				const view = Option.getOrUndefined(
+					yield* approvals.view(res.request_id, financeB, (refs) =>
+						Effect.succeed(refs.map(() => true))
+					)
+				);
+				expect(view?.steps).toEqual([
+					{ name: 'Finance B subset', teams: ['finance_b'], users: [], required: 1 }
+				]);
 
-	it.effect('of two admitting flows, the cheaper one whose { policy } no team holds gives way to one a team can approve', () =>
-		Effect.gen(function* () {
-			const { approvals, financeA, escalated, create } = yield* fixture;
-			const res = yield* create('Escalated claim', 'two_flows', '100.00', escalated);
-			expect(res.kind).toBe('pending_approval');
-			if (res.kind !== 'pending_approval') return;
-			const view = Option.getOrUndefined(
-				yield* approvals.view(res.request_id, financeA, (refs) => Effect.succeed(refs.map(() => true)))
-			);
-			expect(view?.steps).toEqual([
-				{ name: 'Finance review', teams: ['finance_a'], users: [], required: 1 },
-				{ name: 'Legal review', teams: ['legal_team'], users: [], required: 1 }
-			]);
-		})
-	);
+				const aDenied = yield* approvals.decide({
+					request_id: res.request_id,
+					decision: 'approve',
+					authority: financeA,
+					now: t.clock.now()
+				});
+				expect(aDenied.kind).toBe('refused');
 
-	it.effect('resubmit re-resolves { policy } gates and refuses cleanly when policy has no holding team', () =>
-		Effect.gen(function* () {
-			const { t, approvals, financeA, create, update } = yield* fixture;
-			const res = yield* create('Resubmit claim', 'policy');
-			if (res.kind !== 'pending_approval') throw new Error(res.kind);
-			const claim = res.records[0];
-			if (claim === undefined) throw new Error('expected claim');
-
-			// Request changes so requester can edit and resubmit.
-			const asked = yield* approvals.decide({
-				request_id: res.request_id,
-				decision: 'request_changes',
-				reason: 'Clarify route',
-				authority: financeA,
-				now: t.clock.now()
-			});
-			expect(asked).toMatchObject({ kind: 'decided', status: 'ChangesRequested' });
-
-			// Resubmitting to a route whose policy has no teams refuses with no_approver.
-			const refused = yield* update(claim.id, claim.revision, { route: 'missing_custom' });
-			expect(refused).toMatchObject({
-				kind: 'refused',
-				code: 'refused',
-				key: 'errors.no_auditor_team',
-				message: 'Assign a team with the auditor policy before submitting.'
-			});
-
-			// Resubmitting with the valid policy route succeeds and moves back to Pending.
-			const resubmitted = yield* update(claim.id, claim.revision, { amount: '120.00' });
-			expect(resubmitted.kind).toBe('pending_approval');
-			const view = Option.getOrUndefined(
-				yield* approvals.view(res.request_id, financeA, (refs) => Effect.succeed(refs.map(() => true)))
-			);
-			expect(view?.status).toBe('Pending');
-			expect(view?.steps).toEqual([
-				{ name: 'Finance review', teams: ['finance_a', 'finance_b'], users: [], required: 1 }
-			]);
-		})
-	);
-
-	it.effect('explicit teams subsets and parallel all gates mixing { policy } and explicit teams work together', () =>
-		Effect.gen(function* () {
-			const { t, approvals, financeA, financeB, legal, create, update } = yield* fixture;
-
-			// 1. Explicit team subset excludes finance_b.
-			const subset = yield* create('Subset claim', 'explicit_subset');
-			if (subset.kind !== 'pending_approval') throw new Error(subset.kind);
-			const bDenied = yield* approvals.decide({
-				request_id: subset.request_id,
-				decision: 'approve',
-				authority: financeB,
-				now: t.clock.now()
-			});
-			expect(bDenied.kind).toBe('refused');
-			const aOk = yield* approvals.decide({
-				request_id: subset.request_id,
-				decision: 'approve',
-				authority: financeA,
-				now: t.clock.now()
-			});
-			expect(aOk).toMatchObject({ kind: 'decided', status: 'Approved' });
-
-			// 2. Parallel `all` mixing `{ policy: 'finance_approver' }` and explicit `teams: ['legal_team']`.
-			const parallel = yield* create('Parallel mixed claim', 'parallel_mixed');
-			if (parallel.kind !== 'pending_approval') throw new Error(parallel.kind);
-			const view = Option.getOrUndefined(
-				yield* approvals.view(parallel.request_id, financeA, (refs) => Effect.succeed(refs.map(() => true)))
-			);
-			expect(view?.steps).toEqual([
-				{
-					name: 'Joint sign-off',
-					all: [
-						{ name: 'Finance policy', teams: ['finance_a', 'finance_b'], users: [], required: 1 },
-						{ name: 'Legal explicit', teams: ['legal_team'], users: [], required: 1 }
-					]
-				}
-			]);
-
-			// every gate's people hold the record: the lock names them, and the request lets each read it
-			const [record] = parallel.records;
-			if (record === undefined) throw new Error('Missing claim');
-			expect(yield* update(record.id, record.revision, { title: 'Edited while held' })).toMatchObject({
-				kind: 'refused',
-				message: 'Under approval: finance_a or finance_b or legal_team may change it.',
-				values: { who: 'finance_a\nfinance_b\nlegal_team' }
-			});
-			const authorities = new Authorities(manifest, 'test');
-			for (const id of [financeBId, legalId]) {
-				const reader = yield* authorities.member(t.db, 'bootstrap', id);
-				const arms = reader?.models['claims']?.read['default']?.['claims'] ?? [];
-				expect(arms.map((arm) => arm.policy)).toContain(APPROVAL);
-			}
-
-			const firstGate = yield* approvals.decide({
-				request_id: parallel.request_id,
-				decision: 'approve',
-				authority: financeB,
-				now: t.clock.now()
-			});
-			expect(firstGate).toMatchObject({ kind: 'decided', status: 'Pending' });
-
-			const secondGate = yield* approvals.decide({
-				request_id: parallel.request_id,
-				decision: 'approve',
-				authority: legal,
-				now: t.clock.now()
-			});
-			expect(secondGate).toMatchObject({ kind: 'decided', status: 'Approved' });
-		})
-	);
-
-	it.effect('a rejection names every held record it cannot put back: one whose model is gone in its answer, any other in its refusal', () =>
-		Effect.gen(function* () {
-			const { t, approvals, legal, create } = yield* fixture;
-			const hold = (id: string, records: string) =>
-				t.db.write({ text: `UPDATE fus_approvals SET records = ${records} WHERE id = $1::uuid`, params: [id] });
-			const reject = (request_id: string) =>
-				approvals.decide({ request_id, decision: 'reject', reason: 'No', authority: legal, now: t.clock.now() });
-			const retired = '0199b000-0000-7000-8000-0000000000aa';
-			const gone = yield* create('Held beside a retired model', 'parallel_mixed');
-			if (gone.kind !== 'pending_approval') throw new Error(gone.kind);
-			yield* hold(gone.request_id, `records || '[{"collection":"retired","id":"${retired}","op":"update","before":1}]'::jsonb`);
-			const skipped = [{ model: 'retired', id: retired, field: '*', reason: 'modelRemoved' }];
-			expect(yield* reject(gone.request_id)).toEqual({
-				kind: 'decided', request_id: gone.request_id, status: 'Rejected', skipped
-			});
-			const view = Option.getOrThrow(
-				yield* approvals.view(gone.request_id, legal, (refs) => Effect.succeed(refs.map(() => true)))
-			);
-			expect(view.log.at(-1)).toMatchObject({ move: 'reject', skipped });
-
-			const lost = yield* create('Held at a revision it never had', 'parallel_mixed');
-			if (lost.kind !== 'pending_approval') throw new Error(lost.kind);
-			const [claim] = lost.records;
-			if (claim === undefined) throw new Error('Missing claim');
-			yield* hold(lost.request_id, `'[{"collection":"claims","id":"${claim.id}","op":"update","before":99}]'::jsonb`);
-			expect(yield* reject(lost.request_id)).toMatchObject({
-				kind: 'refused',
-				message: `An approval checkpoint cannot be restored (claims ${claim.id}: Revision 99 is not a past revision of this record.). The request and its records remain held.`
-			});
-		})
-	);
-
-	it.effect('teams_holding helper queries policy-holding teams and lets verdicts filter to a subset', () =>
-		Effect.gen(function* () {
-			const { t, approvals, financeA, financeB, create } = yield* fixture;
-			const res = yield* create('Filtered policy holders', 'teams_holding_subset');
-			if (res.kind !== 'pending_approval') throw new Error(res.kind);
-
-			const view = Option.getOrUndefined(
-				yield* approvals.view(res.request_id, financeB, (refs) => Effect.succeed(refs.map(() => true)))
-			);
-			expect(view?.steps).toEqual([{ name: 'Finance B subset', teams: ['finance_b'], users: [], required: 1 }]);
-
-			const aDenied = yield* approvals.decide({
-				request_id: res.request_id,
-				decision: 'approve',
-				authority: financeA,
-				now: t.clock.now()
-			});
-			expect(aDenied.kind).toBe('refused');
-
-			const bOk = yield* approvals.decide({
-				request_id: res.request_id,
-				decision: 'approve',
-				authority: financeB,
-				now: t.clock.now()
-			});
-			expect(bOk).toMatchObject({ kind: 'decided', status: 'Approved' });
-		})
+				const bOk = yield* approvals.decide({
+					request_id: res.request_id,
+					decision: 'approve',
+					authority: financeB,
+					now: t.clock.now()
+				});
+				expect(bOk).toMatchObject({ kind: 'decided', status: 'Approved' });
+			})
 	);
 });

@@ -49,7 +49,13 @@
 
 		<Section name="conversions" title="Conversions" icon="lucide:arrow-left-right">
 			<div data-conversions>
-				<StructuredData {ctx} name="conversions" mode="view" kind={{ kind: 'json' }} value={conversions} />
+				<StructuredData
+					{ctx}
+					name="conversions"
+					mode="view"
+					kind={{ kind: 'json' }}
+					value={conversions}
+				/>
 			</div>
 		</Section>
 

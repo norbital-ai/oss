@@ -8,7 +8,16 @@
 	import { everySecond } from '../seconds.ts';
 	import { Effect } from 'effect';
 	import { fork } from '@norbital-ai/ui/effect';
-	import { Badge, Button, Combobox, confirm_action, Icon, Input, Qr, Spinner } from '@norbital-ai/ui';
+	import {
+		Badge,
+		Button,
+		Combobox,
+		confirm_action,
+		Icon,
+		Input,
+		Qr,
+		Spinner
+	} from '@norbital-ai/ui';
 	import { Cluster, Stack } from '@norbital-ai/ui/layout';
 	import type { Json } from '../../decl/values.ts';
 	import type { ProviderChoice, SetupField } from '@norbital-ai/host-api';
@@ -183,14 +192,11 @@
 				(providers.length > 1 && c?.stored !== true && !waiting) ||
 				cancel !== undefined)
 	);
-	watch(
-		[() => on_footer, () => hasFooter],
-		([report, active]) => {
-			if (report === undefined) return;
-			report(active ? sheetFooter : null);
-			return () => report(null);
-		}
-	);
+	watch([() => on_footer, () => hasFooter], ([report, active]) => {
+		if (report === undefined) return;
+		report(active ? sheetFooter : null);
+		return () => report(null);
+	});
 </script>
 
 {#snippet sheetFooter()}
@@ -227,29 +233,15 @@
 					{t(oauth?.label ?? 'Sign in')}
 				</Button>
 			{:else if choice.setup.kind === 'oauth' && !waiting}
-				<Button
-					disabled={busy}
-					onclick={start}
-					data-sign-in
-					data-connect={retry ? '' : undefined}
-				>
+				<Button disabled={busy} onclick={start} data-sign-in data-connect={retry ? '' : undefined}>
 					{retry ? t('Try again') : say(choice.label)}
 				</Button>
 			{:else if choice.setup.kind === 'qr' && fields.length === 0 && !waiting}
-				<Button
-					disabled={busy}
-					onclick={start}
-					data-connect={retry ? '' : undefined}
-				>
+				<Button disabled={busy} onclick={start} data-connect={retry ? '' : undefined}>
 					{busy ? t('Connecting…') : retry ? t('Try again') : t('Connect')}
 				</Button>
 			{:else if !waiting && choice.setup.kind !== 'none'}
-				<Button
-					type="submit"
-					form={formId}
-					disabled={busy}
-					data-connect={retry ? '' : undefined}
-				>
+				<Button type="submit" form={formId} disabled={busy} data-connect={retry ? '' : undefined}>
 					{busy ? t('Connecting…') : retry ? t('Try again') : t('Connect')}
 				</Button>
 			{/if}
@@ -269,7 +261,8 @@
 				{@const fieldId = `${pairUid}-${f.name}`}
 				<div class="flex flex-col gap-1 text-sm">
 					<label for={fieldId} class="text-label"
-						>{say(f.label)}{#if f.optional === true}{' '}<span class="text-meta">({t('optional')})</span
+						>{say(f.label)}{#if f.optional === true}{' '}<span class="text-meta"
+								>({t('optional')})</span
 							>{/if}</label
 					>
 					<SecretInput
@@ -286,7 +279,8 @@
 			{:else}
 				<label class="flex flex-col gap-1 text-sm">
 					<span class="text-label"
-						>{say(f.label)}{#if f.optional === true}{' '}<span class="text-meta">({t('optional')})</span
+						>{say(f.label)}{#if f.optional === true}{' '}<span class="text-meta"
+								>({t('optional')})</span
 							>{/if}</span
 					>
 					{#if f.options !== undefined}
@@ -328,7 +322,9 @@
 <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-4" data-setup-view="pair">
 	{#if c !== null && providers.length === 0}
 		<div class="flex flex-1 flex-col items-center justify-center py-8 text-center">
-			<p class="max-w-sm text-meta">{t('This host offers no provider for this integration’s driver.')}</p>
+			<p class="max-w-sm text-meta">
+				{t('This host offers no provider for this integration’s driver.')}
+			</p>
 		</div>
 	{:else if c !== null && choice === undefined && c.state !== 'connecting'}
 		<Stack gap="md" data-provider-choice>
@@ -352,12 +348,16 @@
 						title={p.available === false ? t('Not available on this host') : undefined}
 						onclick={() => pickProvider(p)}
 					>
-						<span class="grid size-10 shrink-0 place-items-center rounded-control border border-border bg-background">
+						<span
+							class="grid size-10 shrink-0 place-items-center rounded-control border border-border bg-background"
+						>
 							<Icon name={p.icon ?? driverIcon(c.driver)} class="size-5" />
 						</span>
 						<span class="min-w-0 flex-1">
 							<span class="flex flex-wrap items-center gap-2">
-								<span class="truncate text-sm font-medium text-foreground">{say(p.name ?? p.label)}</span>
+								<span class="truncate text-sm font-medium text-foreground"
+									>{say(p.name ?? p.label)}</span
+								>
 								{#if p.name !== undefined}
 									<Badge variant="outline" data-provider-maintainer>{say(p.label)}</Badge>
 								{/if}
@@ -378,9 +378,16 @@
 		</Stack>
 	{:else if choice !== undefined && c?.state !== 'connecting'}
 		{#if providers.length > 1 || consoleLink !== null}
-			<Cluster gap="sm" justify="between" align="center" class="rounded-control border border-border bg-surface-subtle px-3.5 py-2.5">
+			<Cluster
+				gap="sm"
+				justify="between"
+				align="center"
+				class="rounded-control border border-border bg-surface-subtle px-3.5 py-2.5"
+			>
 				<span class="flex min-w-0 items-center gap-2.5">
-					<span class="grid size-7 shrink-0 place-items-center rounded-control border border-border bg-background">
+					<span
+						class="grid size-7 shrink-0 place-items-center rounded-control border border-border bg-background"
+					>
 						<Icon name={choice.icon ?? driverIcon(c?.driver ?? '')} class="size-4" />
 					</span>
 					<span class="min-w-0 truncate text-sm font-medium text-foreground">
@@ -392,18 +399,17 @@
 				</span>
 				<Cluster gap="xs" align="center">
 					{#if consoleLink !== null}
-						<Button
-							variant="ghost"
-							href={consoleLink}
-							target="_blank"
-							rel="noopener noreferrer"
-						>
+						<Button variant="ghost" href={consoleLink} target="_blank" rel="noopener noreferrer">
 							{t('Provider console')}
 							<Icon name="lucide:external-link" class="size-3.5" />
 						</Button>
 					{/if}
 					{#if providers.length > 1 && on_footer === undefined}
-						<Button variant="ghost" disabled={busy || c?.stored === true} onclick={() => (picked = { kind: 'choose' })}>
+						<Button
+							variant="ghost"
+							disabled={busy || c?.stored === true}
+							onclick={() => (picked = { kind: 'choose' })}
+						>
 							{t('Choose another method')}
 						</Button>
 					{/if}
@@ -438,7 +444,8 @@
 						{t('On your phone, open Linked devices → Link a device and scan this QR code.')}
 					</p>
 				{:else}
-					<code class="rounded-md border border-border bg-muted px-4 py-2.5 font-mono text-xl tracking-widest"
+					<code
+						class="rounded-md border border-border bg-muted px-4 py-2.5 font-mono text-xl tracking-widest"
 						>{shown.value}</code
 					>
 					<p class="max-w-sm text-center text-meta">
@@ -458,7 +465,10 @@
 				{/if}
 			</div>
 		{:else if signIn !== null}
-			<div class="flex flex-1 flex-col items-center justify-center gap-3 py-8 text-center" data-pairing="oauth">
+			<div
+				class="flex flex-1 flex-col items-center justify-center gap-3 py-8 text-center"
+				data-pairing="oauth"
+			>
 				{#if on_footer === undefined}
 					<Button
 						href={signIn}
@@ -476,22 +486,21 @@
 				</p>
 			</div>
 		{:else if waiting && (choice.setup.kind === 'qr' || choice.setup.kind === 'code' || choice.setup.kind === 'oauth')}
-			<div class="flex flex-1 flex-col items-center justify-center gap-3 py-10 text-center" role="status" aria-live="polite">
+			<div
+				class="flex flex-1 flex-col items-center justify-center gap-3 py-10 text-center"
+				role="status"
+				aria-live="polite"
+			>
 				<Spinner class="size-5 text-muted-foreground" />
 				<p class="max-w-sm text-meta">
-					{choice.setup.kind === 'oauth'
-						? t('Opening sign-in…')
-						: t('Generating pairing code…')}
+					{choice.setup.kind === 'oauth' ? t('Opening sign-in…') : t('Generating pairing code…')}
 				</p>
 			</div>
 		{:else if choice.setup.kind === 'oauth'}
 			{#if on_footer === undefined}
 				<Cluster gap="sm">
-					<Button
-						disabled={busy}
-						onclick={start}
-						data-sign-in
-						data-connect={retry ? '' : undefined}>{retry ? t('Try again') : say(choice.label)}</Button
+					<Button disabled={busy} onclick={start} data-sign-in data-connect={retry ? '' : undefined}
+						>{retry ? t('Try again') : say(choice.label)}</Button
 					>
 					{#if cancel !== undefined}<Button variant="ghost" disabled={busy} onclick={cancel}
 							>{t('Cancel')}</Button
@@ -516,9 +525,16 @@
 				</Cluster>
 			{:else}
 				<div class="flex flex-1 flex-col items-center justify-center gap-2 py-8 text-center">
-					<Icon name={choice.icon ?? driverIcon(c?.driver ?? '')} class="size-7 text-muted-foreground" />
+					<Icon
+						name={choice.icon ?? driverIcon(c?.driver ?? '')}
+						class="size-7 text-muted-foreground"
+					/>
 					<p class="max-w-sm text-meta">
-						{busy ? t('Connecting…') : choice.setup.steps[0]?.text ? say(choice.setup.steps[0].text) : t('Click Connect below to generate a QR code to scan with your phone.')}
+						{busy
+							? t('Connecting…')
+							: choice.setup.steps[0]?.text
+								? say(choice.setup.steps[0].text)
+								: t('Click Connect below to generate a QR code to scan with your phone.')}
 					</p>
 				</div>
 			{/if}

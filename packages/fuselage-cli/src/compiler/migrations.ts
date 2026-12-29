@@ -104,7 +104,12 @@ export function migrationFileRules(files: readonly MigrationFile[]): Finding[] {
 			  }
 			| undefined;
 		const flush = () => {
-			if (current === undefined || current.klass !== 'data' || !current.actionRequired || current.accepted)
+			if (
+				current === undefined ||
+				current.klass !== 'data' ||
+				!current.actionRequired ||
+				current.accepted
+			)
 				return;
 			if (stripSqlComments(current.body.join('\n')).trim() === '')
 				out.push({
@@ -151,10 +156,19 @@ import {
 	from_store
 } from '@norbital-ai/fuselage/tooling';
 import { PgliteDb, Pristine } from '@norbital-ai/host-api/node';
-import { migration_objects, migration_schema, FuselageError, TenantDb } from '@norbital-ai/fuselage/engine';
+import {
+	migration_objects,
+	migration_schema,
+	FuselageError,
+	TenantDb
+} from '@norbital-ai/fuselage/engine';
+import { proveCompiledQueries } from './proofs.ts';
 
 /** `<kind> <name> <definition>` lines by name (a trigger's is `table.trigger`): what a comparison reads off an introspection. */
-const kindLines = (kind: 'function' | 'trigger' | 'column' | 'index', lines: readonly string[]): ReadonlyMap<string, string> =>
+const kindLines = (
+	kind: 'function' | 'trigger' | 'column' | 'index',
+	lines: readonly string[]
+): ReadonlyMap<string, string> =>
 	new Map(
 		[
 			...Map.groupBy(
@@ -205,7 +219,9 @@ const runtimeTriggers = (
 	declared: readonly string[],
 	statements: readonly string[]
 ): readonly string[] => {
-	const tables = new Set(replayed.filter((line) => line.startsWith('table ')).map((line) => line.split(' ', 3)[1]));
+	const tables = new Set(
+		replayed.filter((line) => line.startsWith('table ')).map((line) => line.split(' ', 3)[1])
+	);
 	const wanted = kindLines('trigger', declared);
 	const before = kindLines('trigger', held);
 	const drop = (key: string) => {
@@ -221,7 +237,10 @@ const runtimeTriggers = (
 			.flatMap((key) => {
 				const [table = '', trigger = ''] = key.split('.');
 				const create = statements.find((text) =>
-					new RegExp(`^\\s*create\\s+trigger\\s+"?${trigger}"?\\s[\\s\\S]*?\\son\\s+(public\\.)?"?${table}"?\\s`, 'i').test(text)
+					new RegExp(
+						`^\\s*create\\s+trigger\\s+"?${trigger}"?\\s[\\s\\S]*?\\son\\s+(public\\.)?"?${table}"?\\s`,
+						'i'
+					).test(text)
 				);
 				return create === undefined ? [] : [drop(key), create];
 			})
@@ -251,18 +270,24 @@ const derivedColumns = (
 	);
 	const now = kindLines('column', replayed);
 	const columns = new Set(
-		changedNames('column', held, replayed, declared).filter((key) => tables.has(key.split('.')[0] ?? ''))
+		changedNames('column', held, replayed, declared).filter((key) =>
+			tables.has(key.split('.')[0] ?? '')
+		)
 	);
 	const indexes = new Set(changedNames('index', held, replayed, declared));
-	const drifted = (o: SchemaObject, column = o.deps[0] ?? '') => columns.has(`${o.table}.${column}`);
+	const drifted = (o: SchemaObject, column = o.deps[0] ?? '') =>
+		columns.has(`${o.table}.${column}`);
 	const rebuilt = objects.filter(
 		(o) =>
 			tables.has(o.table) &&
 			(((o.rank === 'column' || o.rank === 'backfill') && drifted(o)) ||
 				(o.id.startsWith('index:') &&
-					(o.deps.some((c) => drifted(o, c)) || indexes.has(o.id.slice(`index:${o.table}.`.length)))))
+					(o.deps.some((c) => drifted(o, c)) ||
+						indexes.has(o.id.slice(`index:${o.table}.`.length)))))
 	);
-	const filled = new Set(rebuilt.filter((o) => o.rank === 'backfill').map((o) => `${o.table}.${o.deps[0] ?? ''}`));
+	const filled = new Set(
+		rebuilt.filter((o) => o.rank === 'backfill').map((o) => `${o.table}.${o.deps[0] ?? ''}`)
+	);
 	const at = (o: SchemaObject) =>
 		o.rank === 'column' && o.deps.slice(1).some((c) => filled.has(`${o.table}.${c}`))
 			? RANK.backfill + 0.5
@@ -274,7 +299,9 @@ const derivedColumns = (
 			.filter((name) => before.has(name) && !wanted.has(name))
 			.map((name) => `drop index if exists ${q(name)}`),
 		...rebuilt.flatMap((o) =>
-			o.rank === 'column' && o.drop !== null && now.has(`${o.table}.${o.deps[0] ?? ''}`) ? [o.drop] : []
+			o.rank === 'column' && o.drop !== null && now.has(`${o.table}.${o.deps[0] ?? ''}`)
+				? [o.drop]
+				: []
 		),
 		...rebuilt.toSorted((a, b) => at(a) - at(b)).flatMap((o) => o.create)
 	];
@@ -361,8 +388,16 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 	let snapshotText = (yield* fs.exists(snapshotFile))
 		? yield* fs.readFileString(snapshotFile)
 		: undefined;
-	if (snapshotText !== undefined && oldLock !== undefined && oldLock.snapshot !== sha256_hex(snapshotText))
-		return yield* FuselageError.make('migration_changed', 'admission', 'The original snapshot changed since verification; restore it before planning its successor.');
+	if (
+		snapshotText !== undefined &&
+		oldLock !== undefined &&
+		oldLock.snapshot !== sha256_hex(snapshotText)
+	)
+		return yield* FuselageError.make(
+			'migration_changed',
+			'admission',
+			'The original snapshot changed since verification; restore it before planning its successor.'
+		);
 	const previous =
 		snapshotText === undefined
 			? null
@@ -376,7 +411,10 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 			: yield* read_physical_definitions(physicalText).pipe(Effect.mapError(from_store));
 	// a rebased history's own files have no proof yet: its last proved prefix is what it holds
 	const heldLines = held?.[files.findLast((file) => held[file.name] !== undefined)?.name ?? ''];
-	if (mode.kind === 'generate' && (previous === null || canonical(previous.original) !== canonical(next))) {
+	if (
+		mode.kind === 'generate' &&
+		(previous === null || canonical(previous.original) !== canonical(next))
+	) {
 		if (previous === null && files.length > 0)
 			return yield* FuselageError.make(
 				'migration_invalid',
@@ -412,9 +450,13 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 		const upgraded = {
 			...generated.file,
 			sql: [
-				prologue.length === 0 ? '' : `-- step runtime:functions (backfill)\n${prologue.map((sql) => `${sql};`).join('\n')}`,
+				prologue.length === 0
+					? ''
+					: `-- step runtime:functions (backfill)\n${prologue.map((sql) => `${sql};`).join('\n')}`,
 				generated.file.sql
-			].filter((block) => block.length > 0).join('\n\n')
+			]
+				.filter((block) => block.length > 0)
+				.join('\n\n')
 		};
 		// a Studio build runs on a copy of live's data, and its merge approval accepts these steps: a generated file a failed
 		// build would discard could never carry its accept lines otherwise
@@ -452,9 +494,11 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 		heldPhysical = yield* read_physical_definitions(physicalText).pipe(Effect.mapError(from_store));
 	}
 	const squash = mode.kind === 'generate' ? mode.squash : undefined;
+	const isFullManifest = (m: EngineManifest | SchemaSlice): m is EngineManifest =>
+		'exposures' in m && 'policies' in m;
 	const key = sha256_hex(
 		canonical({
-			proofVersion: 8,
+			proofVersion: 9,
 			snapshot,
 			files,
 			squashes,
@@ -462,7 +506,10 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 			declared,
 			native,
 			lock: oldLock,
-			physicalText
+			physicalText,
+			...(isFullManifest(manifest)
+				? { exposures: manifest.exposures, policies: manifest.policies }
+				: {})
 		})
 	);
 	const cache = path.join(root, '.norbital', 'cache', 'migrations.sha256');
@@ -548,14 +595,24 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 			let actual = prefixes.get(files.length) ?? [];
 			const statements = [...declared, ...native.flatMap((object) => object.create)];
 			const bodies =
-				heldLines === undefined ? [] : [...runtimeFunctions(heldLines, actual, expected, statements)];
+				heldLines === undefined
+					? []
+					: [...runtimeFunctions(heldLines, actual, expected, statements)];
 			if (bodies.length > 0)
 				bodies.push(
-					...(yield* history_schema_objects(next.tables, next.currency)).flatMap((object) => object.create)
+					...(yield* history_schema_objects(next.tables, next.currency)).flatMap(
+						(object) => object.create
+					)
 				);
 			if (heldLines !== undefined)
 				bodies.push(
-					...derivedColumns(heldLines, actual, expected, next, yield* schema_objects(next).pipe(Effect.mapError(from_store))),
+					...derivedColumns(
+						heldLines,
+						actual,
+						expected,
+						next,
+						yield* schema_objects(next).pipe(Effect.mapError(from_store))
+					),
 					...runtimeTriggers(heldLines, actual, expected, statements)
 				);
 			// a check passing here would cache this proof, and the next build would skip generating what the runtime needs
@@ -659,9 +716,12 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 					: proposed;
 				if (!(yield* fs.exists(destination))) yield* fs.writeFileString(destination, file.sql);
 				const lines = yield* definitionsOf(file.sql);
-				archived = yield* verify_squash(prefix, file, prefixes.get(prefix.length) ?? [], lines).pipe(
-					Effect.mapError(from_store)
-				);
+				archived = yield* verify_squash(
+					prefix,
+					file,
+					prefixes.get(prefix.length) ?? [],
+					lines
+				).pipe(Effect.mapError(from_store));
 				definitions[file.name] = lines;
 				const existing = receipts.find((receipt) => receipt.file === archived?.file);
 				if (existing !== undefined && canonical(existing) !== canonical(archived))
@@ -677,6 +737,15 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 				physical,
 				...(receipts.length === 0 ? {} : { squashes: receipts })
 			}).pipe(Effect.mapError(from_store));
+			if (isFullManifest(manifest)) {
+				const proofErrors = yield* proveCompiledQueries((yield* replay).db, manifest);
+				if (proofErrors.length > 0)
+					return yield* FuselageError.make(
+						'schema',
+						'admission',
+						proofErrors.map((e) => `${e.code} ${e.message}`).join('\n')
+					);
+			}
 			return { lock, archived, definitions };
 		}).pipe(Effect.provide(Pristine.layer))
 	);

@@ -339,7 +339,10 @@ export const lang_tool = (
 	types: Types,
 	source: Effect.Effect<Source, TypingError>,
 	authority: Authority,
-	run: <A>(effect: Effect.Effect<A>, options: { readonly signal: AbortSignal }) => Promise<A> = Effect.runPromise
+	run: <A>(
+		effect: Effect.Effect<A>,
+		options: { readonly signal: AbortSignal }
+	) => Promise<A> = Effect.runPromise
 ): HostTool => ({
 	name: 'workspace_lang',
 	behavior: { pure: true, data: true },

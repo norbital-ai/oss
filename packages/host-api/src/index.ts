@@ -14,8 +14,8 @@
 // The package has its own version, as Fuselage has; a host checks the one a release declares with the
 // `supports(version)` type predicate.
 //
-// Node-only parts (signed host operations and the Node port implementations) are
-// `@norbital-ai/host-api/node`; nothing here needs Node.
+// Shared Node and Bun 1.5 host ports (including `BunSqlDb`, `PgliteDb`, and the `node:vm` guest runner) and signed
+// host operations live in `@norbital-ai/host-api/node`; nothing here requires Node or Bun host APIs.
 export {
 	HOST_API_VERSION,
 	SUPPORTED_HOST_API_VERSIONS,
@@ -59,6 +59,7 @@ export * from './tools.ts';
 export * from './skills.ts';
 export * from './typing.ts';
 export * from './diagnostic.ts';
+export * from './verify.ts';
 export * from './studio.ts';
 export * from './test-results.ts';
 export * from './host.ts';

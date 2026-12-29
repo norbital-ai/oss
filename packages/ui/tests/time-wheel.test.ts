@@ -17,9 +17,8 @@ import { element } from './elements.ts';
 import { bare_ctx } from './bare-ctx.ts';
 const { mount, unmount, flushSync, tick } = await import('svelte');
 const { default: TimeRangeInput } = await import('../src/kinds/time-range-input.svelte');
-const { follow, resting, withDay, withDays, withTime } = await import(
-	'../src/kinds/period-input.svelte'
-);
+const { follow, resting, withDay, withDays, withTime } =
+	await import('../src/kinds/period-input.svelte');
 const { wheelStep } = await import('../src/kinds/time-wheel.svelte');
 const { reactive } = await import('./kinds-state.svelte.ts');
 
@@ -40,16 +39,24 @@ test('an end at or before the start runs into the next day; a later end stays', 
 test('a time picked keeps the end unless it no longer follows the start', () => {
 	const ends = { start: at('2026-12-01T09:00'), end: at('2026-12-01T17:00') };
 	const overnight = withTime(ends, 'end', new Time(6, 30), NOW);
-	assert.deepEqual([text(overnight.start), text(overnight.end)], [
-		'2026-12-01T09:00',
-		'2026-12-02T06:30'
-	]);
+	assert.deepEqual(
+		[text(overnight.start), text(overnight.end)],
+		['2026-12-01T09:00', '2026-12-02T06:30']
+	);
 	const earlier = withTime(ends, 'start', new Time(8, 15), NOW);
-	assert.deepEqual([text(earlier.start), text(earlier.end)], ['2026-12-01T08:15', '2026-12-01T17:00']);
+	assert.deepEqual(
+		[text(earlier.start), text(earlier.end)],
+		['2026-12-01T08:15', '2026-12-01T17:00']
+	);
 	const past = withTime(ends, 'start', new Time(18, 0), NOW);
 	assert.deepEqual([text(past.start), text(past.end)], ['2026-12-01T18:00', '2026-12-02T17:00']);
 	// a multi-day end keeps its day when the time moves past the start's
-	const long = withTime({ start: ends.start, end: at('2026-12-03T10:00') }, 'end', new Time(20, 0), NOW);
+	const long = withTime(
+		{ start: ends.start, end: at('2026-12-03T10:00') },
+		'end',
+		new Time(20, 0),
+		NOW
+	);
 	assert.equal(text(long.end), '2026-12-03T20:00');
 });
 
@@ -57,7 +64,10 @@ test('empty ends rest on this hour of today and an hour after the start', () => 
 	const none = { start: undefined, end: undefined };
 	assert.equal(text(resting(none, 'start', NOW)), '2026-12-01T14:00');
 	assert.equal(text(resting(none, 'end', NOW)), '2026-12-01T15:00');
-	assert.equal(text(resting({ start: at('2026-12-05T23:30'), end: undefined }, 'end', NOW)), '2026-12-06T00:30');
+	assert.equal(
+		text(resting({ start: at('2026-12-05T23:30'), end: undefined }, 'end', NOW)),
+		'2026-12-06T00:30'
+	);
 	const first = withTime(none, 'end', new Time(7, 0), NOW);
 	assert.deepEqual([first.start, text(first.end)], [undefined, '2026-12-01T07:00']);
 	const started = withTime(none, 'start', new Time(22, 0), NOW);
@@ -69,14 +79,26 @@ test('the start carries the end across days; the end moves alone and never befor
 	const later = withDays(ends, 'start', 1, NOW);
 	assert.deepEqual([text(later.start), text(later.end)], ['2026-12-02T22:00', '2026-12-03T06:00']);
 	const earlier = withDays(ends, 'start', -1, NOW);
-	assert.deepEqual([text(earlier.start), text(earlier.end)], ['2026-11-30T22:00', '2026-12-01T06:00']);
+	assert.deepEqual(
+		[text(earlier.start), text(earlier.end)],
+		['2026-11-30T22:00', '2026-12-01T06:00']
+	);
 	assert.equal(text(withDays(ends, 'end', 1, NOW).end), '2026-12-03T06:00');
 	// stepping the end back to the start's day would end before it began: it stays
 	assert.equal(text(withDays(ends, 'end', -1, NOW).end), '2026-12-02T06:00');
 	const picked = withDay(ends, 'start', new CalendarDate(2026, 12, 24), NOW);
-	assert.deepEqual([text(picked.start), text(picked.end)], ['2026-12-24T22:00', '2026-12-25T06:00']);
-	assert.equal(text(withDay(ends, 'end', new CalendarDate(2027, 1, 2), NOW).end), '2027-01-02T06:00');
-	assert.equal(text(withDay(ends, 'end', new CalendarDate(2026, 12, 1), NOW).end), '2026-12-02T06:00');
+	assert.deepEqual(
+		[text(picked.start), text(picked.end)],
+		['2026-12-24T22:00', '2026-12-25T06:00']
+	);
+	assert.equal(
+		text(withDay(ends, 'end', new CalendarDate(2027, 1, 2), NOW).end),
+		'2027-01-02T06:00'
+	);
+	assert.equal(
+		text(withDay(ends, 'end', new CalendarDate(2026, 12, 1), NOW).end),
+		'2026-12-02T06:00'
+	);
 });
 
 test('a day stepped over a clock change keeps the wall time', () => {
@@ -118,7 +140,10 @@ afterEach(async () => {
 	document.body.replaceChildren();
 	resetLocalTimeZone();
 });
-async function show<Props extends Record<string, unknown>>(component: Component<Props>, props: Props) {
+async function show<Props extends Record<string, unknown>>(
+	component: Component<Props>,
+	props: Props
+) {
 	const target = document.body.appendChild(document.createElement('div'));
 	const app = mount(component, { target, props });
 	mounted.push(async () => {
@@ -230,7 +255,9 @@ test('a clock range marks an overnight end and picks on its wheels', async () =>
 	assert.ok(target.querySelector('[data-overnight]'));
 	element(target, '[aria-label="Pick times"]').click();
 	await settle();
-	const [from, to] = document.querySelectorAll<HTMLElement>('[data-time-range-wheels] [data-time-wheel]');
+	const [from, to] = document.querySelectorAll<HTMLElement>(
+		'[data-time-range-wheels] [data-time-wheel]'
+	);
 	assert.ok(from && to);
 	await press(element(from, '[data-wheel="minute"]'), 'PageUp');
 	assert.deepEqual(changes.at(-1), { start: '22:15', end: '06:00' });

@@ -492,7 +492,8 @@ type HttpSpec = NonNullable<IntegrationDefinition['http']>;
 export function http_target(base: string, path: string): URL {
 	const root = new URL(base.endsWith('/') ? base : `${base}/`);
 	const rel = path.startsWith('/') ? path.slice(1) : path;
-	const refuse = () => FacilityFailure.invalid(`the path '${path}' leaves the integration's base URL`);
+	const refuse = () =>
+		FacilityFailure.invalid(`the path '${path}' leaves the integration's base URL`);
 	if (rel.startsWith('/') || /[\\?#\s\x00-\x1f]/.test(rel)) throw refuse();
 	for (const part of rel === '' ? [] : rel.split('/')) {
 		const decoded = Result.try({ try: () => decodeURIComponent(part), catch: refuse });
@@ -508,7 +509,12 @@ export function http_target(base: string, path: string): URL {
  * Whether a definition's `allow` admits `method` on `url` under `base`: a listed method and a path pattern matching it
  * segment by segment (`{name}` one non-empty segment, a final `**` any rest). No `allow` admits everything.
  */
-export function http_allows(allow: HttpSpec['allow'], base: string, method: string, url: URL): boolean {
+export function http_allows(
+	allow: HttpSpec['allow'],
+	base: string,
+	method: string,
+	url: URL
+): boolean {
 	if (allow === undefined) return true;
 	const root = new URL(base.endsWith('/') ? base : `${base}/`).pathname,
 		got = `/${url.pathname.slice(root.length)}`.split('/');
@@ -527,7 +533,10 @@ export function http_allows(allow: HttpSpec['allow'], base: string, method: stri
  * The headers a definition's credential `auth` (bearer, basic or a named header) adds from an instance's sealed
  * `credential` fields; `undefined` when one it names is missing. No `auth` adds none.
  */
-export function http_auth(auth: HttpSpec['auth'], credential: unknown): Record<string, string> | undefined {
+export function http_auth(
+	auth: HttpSpec['auth'],
+	credential: unknown
+): Record<string, string> | undefined {
 	const field = (name: string) => {
 		const value = Predicate.isObject(credential) ? credential[name] : undefined;
 		return typeof value === 'string' && value !== '' ? value : undefined;

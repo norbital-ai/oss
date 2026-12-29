@@ -94,8 +94,8 @@ const submit = Effect.fn('Test.submitAtomicBatch')(function* () {
 	return result;
 });
 const notices = Effect.fn('Test.deliverBatchNotices')(function* () {
-    yield* Context.get(e, Runs).tick;
-    return yield* rows("SELECT title FROM sys_notification WHERE title='Bundle committed'");
+	yield* Context.get(e, Runs).tick;
+	return yield* rows("SELECT title FROM sys_notification WHERE title='Bundle committed'");
 });
 const approve = (request_id: string) =>
 	Context.get(e, Approvals).decide({
@@ -139,12 +139,16 @@ it.effect(
 			expect(
 				yield* rows("SELECT actor FROM sys_run WHERE automation='orders.effect.update'")
 			).toEqual([]);
-			expect(yield* rows("SELECT actor FROM fus_approval_effect WHERE automation='orders.effect.update'")).toEqual([{ actor: actor_ref(sales.actor) }]);
-			expect(yield* notices()).toEqual([]);
 			expect(
-				yield* rows('SELECT jsonb_array_length(records) n, state FROM fus_approvals')
-			).toEqual([{ n: 2, state: 'Pending' }]);
-			expect((yield* view(id, finance, (refs) => Effect.succeed(refs.map(() => true))))?.records).toHaveLength(2);
+				yield* rows("SELECT actor FROM fus_approval_effect WHERE automation='orders.effect.update'")
+			).toEqual([{ actor: actor_ref(sales.actor) }]);
+			expect(yield* notices()).toEqual([]);
+			expect(yield* rows('SELECT jsonb_array_length(records) n, state FROM fus_approvals')).toEqual(
+				[{ n: 2, state: 'Pending' }]
+			);
+			expect(
+				(yield* view(id, finance, (refs) => Effect.succeed(refs.map(() => true))))?.records
+			).toHaveLength(2);
 			// the requester cannot change the records its pending batch holds
 			const again = yield* Context.get(e, Callables).acts({
 				name: 'orders.batch',

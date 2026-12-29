@@ -10,15 +10,20 @@ const outputs = (manifest: EngineManifest, names: readonly string[]): OperationO
 	const automations: Record<string, OperationOutputs['automations'][string]> = {};
 	for (const name of names) {
 		const spec = Object.hasOwn(manifest.automations, name) ? manifest.automations[name] : undefined;
-		if (spec !== undefined) automations[name] = {
-			mode: spec.mode ?? 'job', output: output_contract(manifest, spec.output)
-		};
+		if (spec !== undefined)
+			automations[name] = {
+				mode: spec.mode ?? 'job',
+				output: output_contract(manifest, spec.output)
+			};
 	}
 	return { automations };
 };
 
 /** Only manually granted automations expose their declared result shape; a visitor page, the calls it may make. */
-export const operation_output_catalog = (manifest: EngineManifest, authority: Authority): OperationOutputs =>
+export const operation_output_catalog = (
+	manifest: EngineManifest,
+	authority: Authority
+): OperationOutputs =>
 	outputs(manifest, authority.admin ? Object.keys(manifest.automations) : authority.automations);
 
 const contracts = new WeakMap<EngineManifest, string>();
@@ -29,10 +34,12 @@ const contracts = new WeakMap<EngineManifest, string>();
 export const client_contract = (manifest: EngineManifest): string => {
 	let held = contracts.get(manifest);
 	if (held === undefined) {
-		held = sha256_hex(canonical({
-			schema: schema_slice(manifest),
-			operation_outputs: outputs(manifest, Object.keys(manifest.automations))
-		}));
+		held = sha256_hex(
+			canonical({
+				schema: schema_slice(manifest),
+				operation_outputs: outputs(manifest, Object.keys(manifest.automations))
+			})
+		);
 		contracts.set(manifest, held);
 	}
 	return held;

@@ -47,7 +47,7 @@ export const kioskAuthority = Effect.fn('shell.kioskAuthority')(function* (
 			},
 			policies,
 			admin: false,
-			...(member?.teamTree === undefined ? {} : { teamTree: member.teamTree }),
+			...(member?.teamTree === undefined ? {} : { teamTree: member.teamTree })
 		},
 		`kiosk:${name}:${member?.key ?? `visitor:${visitor.id}:${visitor.anonymous}`}`
 	);

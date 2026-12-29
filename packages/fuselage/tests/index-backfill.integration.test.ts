@@ -75,25 +75,31 @@ layer(workspace, { excludeTestServices: true })('fuselage.index', (it) => {
 			yield* t.run_due();
 			const found = (r: number) =>
 				t.as(t.admin).pipe(
-						Effect.flatMap((admin) =>
-							admin.wire_query({ swatches: { search: { hue: { r } }, limit: 1, fields: ['title'] } })
-						),
-						Effect.flatMap(
-							Schema.decodeUnknownEffect(
-								Schema.Struct({
-									swatches: Schema.Struct({
-										rows: Schema.Array(Schema.Struct({ title: Schema.String }))
-									})
+					Effect.flatMap((admin) =>
+						admin.wire_query({ swatches: { search: { hue: { r } }, limit: 1, fields: ['title'] } })
+					),
+					Effect.flatMap(
+						Schema.decodeUnknownEffect(
+							Schema.Struct({
+								swatches: Schema.Struct({
+									rows: Schema.Array(Schema.Struct({ title: Schema.String }))
 								})
-							)
-						),
-						Effect.map(({ swatches }) => swatches.rows.map((row) => row.title))
-					);
+							})
+						)
+					),
+					Effect.map(({ swatches }) => swatches.rows.map((row) => row.title))
+				);
 			expect(yield* found(200)).toEqual(['red']);
 			expect(yield* found(21)).toEqual(['dark']);
 			// the vector an index keeps is no value of the record: its history reads without it
-			yield* t.db.write({ text: "UPDATE swatches SET title = 'dim', r = 30 WHERE title = 'dark'", params: [] });
-			const [stored] = yield* t.db.rows(Schema.Struct({ id: Schema.String, revision: Schema.Number }), { text: "SELECT id, revision FROM swatches WHERE title = 'dim'", params: [] });
+			yield* t.db.write({
+				text: "UPDATE swatches SET title = 'dim', r = 30 WHERE title = 'dark'",
+				params: []
+			});
+			const [stored] = yield* t.db.rows(
+				Schema.Struct({ id: Schema.String, revision: Schema.Number }),
+				{ text: "SELECT id, revision FROM swatches WHERE title = 'dim'", params: [] }
+			);
 			const { id, revision } = required(stored);
 			const [read] = yield* read_histories(
 				t.db,

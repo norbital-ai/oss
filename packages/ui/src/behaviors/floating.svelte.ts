@@ -138,9 +138,7 @@ export function create_floating(options: FloatingOptions) {
 	const preferredAlign = () =>
 		typeof options.align === 'function' ? options.align() : (options.align ?? 'center');
 	const sideOffsetOf = () =>
-		typeof options.side_offset === 'function'
-			? options.side_offset()
-			: (options.side_offset ?? 4);
+		typeof options.side_offset === 'function' ? options.side_offset() : (options.side_offset ?? 4);
 	const alignOffsetOf = () =>
 		typeof options.align_offset === 'function'
 			? options.align_offset()

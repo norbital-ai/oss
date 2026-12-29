@@ -28,7 +28,10 @@ export type GridFocusOptions = {
 	/** Controlled active cell; omit for internal state. */
 	readonly active?: () => GridCell | null;
 	/** Called whenever the active cell moves. */
-	readonly on_move?: (cell: GridCell, details: { readonly from: GridCell | null; readonly shift: boolean }) => void;
+	readonly on_move?: (
+		cell: GridCell,
+		details: { readonly from: GridCell | null; readonly shift: boolean }
+	) => void;
 	/** Rows skipped by PageUp / PageDown (default `10`). */
 	readonly page_size?: number | (() => number);
 	/** Skip cells matching this predicate. */
@@ -42,7 +45,12 @@ export type GridFocus = ReturnType<typeof create_grid_focus>;
 
 const cellKey = (cell: GridCell) => `${cell.row}:${cell.col}`;
 const sameCell = (a: GridCell | null | undefined, b: GridCell | null | undefined) =>
-	a !== null && a !== undefined && b !== null && b !== undefined && a.row === b.row && a.col === b.col;
+	a !== null &&
+	a !== undefined &&
+	b !== null &&
+	b !== undefined &&
+	a.row === b.row &&
+	a.col === b.col;
 
 /**
  * Headless WAI-ARIA 2D grid roving focus manager supporting Arrow keys (RTL-aware), Home/End,
@@ -58,7 +66,8 @@ export function create_grid_focus(options: GridFocusOptions) {
 		const rows = options.rows();
 		const cols = options.cols();
 		if (rows <= 0 || cols <= 0) return null;
-		if (raw !== null && raw.row >= 0 && raw.row < rows && raw.col >= 0 && raw.col < cols) return raw;
+		if (raw !== null && raw.row >= 0 && raw.row < rows && raw.col >= 0 && raw.col < cols)
+			return raw;
 		return { row: 0, col: 0 };
 	});
 
@@ -231,7 +240,9 @@ export function cells_to_text(bounds: CellBounds, read: (cell: GridCell) => stri
 export function text_to_cells(text: string): string[][] {
 	const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 	if (normalized === '') return [];
-	const rows = normalized.endsWith('\n') ? normalized.slice(0, -1).split('\n') : normalized.split('\n');
+	const rows = normalized.endsWith('\n')
+		? normalized.slice(0, -1).split('\n')
+		: normalized.split('\n');
 	return rows.map((line) => line.split('\t'));
 }
 
@@ -413,12 +424,18 @@ export function create_inline_edit(options: InlineEditOptions) {
 			const before = el.ownerDocument.activeElement;
 			queueMicrotask(() => {
 				const current = el.ownerDocument.activeElement;
-				if (current === before || current === el.ownerDocument.body) el.focus({ preventScroll: true });
+				if (current === before || current === el.ownerDocument.body)
+					el.focus({ preventScroll: true });
 			});
 		}
 	}
 
-	function begin(id: string, _reason: InlineEditReason, initial?: string, origin?: HTMLElement | null): void {
+	function begin(
+		id: string,
+		_reason: InlineEditReason,
+		initial?: string,
+		origin?: HTMLElement | null
+	): void {
 		if (options.disabled?.(id)) return;
 		const originEl =
 			origin ??
@@ -487,7 +504,13 @@ export function create_inline_edit(options: InlineEditOptions) {
 						begin(id, 'edit-key', undefined, target);
 						return;
 					}
-					if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1 && event.key !== ' ') {
+					if (
+						!event.ctrlKey &&
+						!event.metaKey &&
+						!event.altKey &&
+						event.key.length === 1 &&
+						event.key !== ' '
+					) {
 						event.preventDefault();
 						begin(id, 'type', event.key, target);
 					}
@@ -508,7 +531,10 @@ export function create_inline_edit(options: InlineEditOptions) {
 				},
 				onkeydown: (event: KeyboardEvent) => {
 					if (event.isComposing) return;
-					if (event.key === 'Enter' && !(event.currentTarget instanceof HTMLTextAreaElement && event.shiftKey)) {
+					if (
+						event.key === 'Enter' &&
+						!(event.currentTarget instanceof HTMLTextAreaElement && event.shiftKey)
+					) {
 						event.preventDefault();
 						event.stopPropagation();
 						end('enter-key', true);

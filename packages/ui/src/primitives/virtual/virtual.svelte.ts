@@ -377,8 +377,10 @@ export function virtual_list(o: VirtualOptions) {
 						if (k === undefined) continue;
 						const box = e.borderBoxSize?.[0];
 						const rawExtent = horizontal
-							? (box?.inlineSize ?? (e.target instanceof HTMLElement ? e.target.offsetWidth : undefined))
-							: (box?.blockSize ?? (e.target instanceof HTMLElement ? e.target.offsetHeight : undefined));
+							? (box?.inlineSize ??
+								(e.target instanceof HTMLElement ? e.target.offsetWidth : undefined))
+							: (box?.blockSize ??
+								(e.target instanceof HTMLElement ? e.target.offsetHeight : undefined));
 						if (rawExtent === undefined) continue;
 
 						let margin = fixedGap;
@@ -452,17 +454,12 @@ export function virtual_list(o: VirtualOptions) {
 			const anchoredPorts: { el: HTMLElement; prev: string }[] = [];
 			for (let p = el.parentElement; p !== null; p = p.parentElement) {
 				const cs = getComputedStyle(p);
-				const overflow = horizontal
-					? cs.overflowX || cs.overflow
-					: cs.overflowY || cs.overflow;
+				const overflow = horizontal ? cs.overflowX || cs.overflow : cs.overflowY || cs.overflow;
 				if (CLIPS.test(overflow)) clips.push(p);
 				if (SCROLLS.test(overflow)) {
 					scrollClips.push(p);
 					const dir = cs.flexDirection;
-					reversedPorts.set(
-						p,
-						horizontal ? dir === 'row-reverse' : dir === 'column-reverse'
-					);
+					reversedPorts.set(p, horizontal ? dir === 'row-reverse' : dir === 'column-reverse');
 					recordPortScroll(p);
 					if (p instanceof HTMLElement) {
 						anchoredPorts.push({ el: p, prev: p.style.overflowAnchor });

@@ -66,7 +66,10 @@ A selectable value. Touch users can tap plain text to copy. Links and other cont
 		>
 			{@render value()}
 			{#if clipboard.copied}
-				<span aria-hidden="true" class="absolute end-0 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-full bg-success text-success-foreground">
+				<span
+					aria-hidden="true"
+					class="absolute end-0 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-full bg-success text-success-foreground"
+				>
 					<Icon icon="lucide:check" class="size-3.5" />
 				</span>
 			{/if}

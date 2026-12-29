@@ -38,7 +38,11 @@ const count = (root: ParentNode, selector: string) => root.querySelectorAll(sele
 const toolbar = { title: false, search: false, filter: false, export: false, new: false } as const;
 
 /** Mounts one view of the row for a reader of English, and waits until it shows `text`. */
-const shown = async (view: ViewPart, text: string, check: (target: HTMLElement) => Promise<void>) => {
+const shown = async (
+	view: ViewPart,
+	text: string,
+	check: (target: HTMLElement) => Promise<void>
+) => {
 	const { fuselage } = await viewFixture({
 		catalog,
 		read: () => ({ rows: [row], next: null }),
@@ -70,8 +74,16 @@ it('a translation is read by the language of a locale, and never replaces a text
 });
 
 const lists: readonly ViewPart[] = [
-	{ part: 'table', view: Table, props: { of: 'jobs', columns: ['title', 'note'], inline_edit: true, toolbar } },
-	{ part: 'board', view: Board, props: { of: 'jobs', by: 'status', card: ['title', 'note'], toolbar } }
+	{
+		part: 'table',
+		view: Table,
+		props: { of: 'jobs', columns: ['title', 'note'], inline_edit: true, toolbar }
+	},
+	{
+		part: 'board',
+		view: Board,
+		props: { of: 'jobs', by: 'status', card: ['title', 'note'], toolbar }
+	}
 ];
 for (const list of lists)
 	it.live(`a ${list.part} draws the reader's language and shows the original when asked`, () =>

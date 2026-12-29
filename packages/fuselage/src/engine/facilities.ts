@@ -16,7 +16,13 @@ import {
 	uuidv7
 } from '@norbital-ai/host-api';
 import type { Json } from '../decl/values.ts';
-import { LIMITS, cross_failure, facility_wall_ms, port_failure, type CrossAnswer } from './contracts.ts';
+import {
+	LIMITS,
+	cross_failure,
+	facility_wall_ms,
+	port_failure,
+	type CrossAnswer
+} from './contracts.ts';
 import type { EngineManifest } from './manifest.ts';
 import { TenantDb, type TenantDbShape } from './db/tenant-db.ts';
 import { Ai, Browser, Convert, Files, Geo, Images, WebRead } from './ports.ts';
@@ -60,10 +66,15 @@ export const EmbedInputs = Schema.Array(
 );
 const answered = (value: Json): CrossAnswer => ({ ok: true, value });
 /** `ctx.ai.sys_2.task` outside a queued run. */
-export const TASK_NEEDS_RUN = cross_failure('invalid_input', 'ctx.ai.sys_2.task starts in a queued run only.');
+export const TASK_NEEDS_RUN = cross_failure(
+	'invalid_input',
+	'ctx.ai.sys_2.task starts in a queued run only.'
+);
 const wireError = (error: PortFailure): CrossAnswer => ({ ok: false, error: port_failure(error) });
 const decode = <A>(schema: Schema.Decoder<A>, value: unknown, message: string) =>
-	Schema.decodeUnknownEffect(schema)(value).pipe(Effect.mapError(() => FacilityFailure.invalid(message)));
+	Schema.decodeUnknownEffect(schema)(value).pipe(
+		Effect.mapError(() => FacilityFailure.invalid(message))
+	);
 const databaseFailure = (error: unknown) =>
 	new FacilityFailure({
 		kind: 'upstream',
@@ -77,13 +88,19 @@ const refOf = (row: FileRow): Json => ({
 	sha256: row.sha256
 });
 const stored_file = (db: TenantDbShape, id: string) =>
-	db.one(FileRow, {
-		text: `SELECT id, name, mime, size, key, sha256, coalesce(field, '') AS field FROM sys_file WHERE id = $1`,
-		params: [id]
-	}).pipe(
-		Effect.mapError(databaseFailure),
-		Effect.flatMap((row) => Option.isNone(row) ? Effect.fail(FacilityFailure.invalid(`no file '${id}'`)) : Effect.succeed(row.value))
-	);
+	db
+		.one(FileRow, {
+			text: `SELECT id, name, mime, size, key, sha256, coalesce(field, '') AS field FROM sys_file WHERE id = $1`,
+			params: [id]
+		})
+		.pipe(
+			Effect.mapError(databaseFailure),
+			Effect.flatMap((row) =>
+				Option.isNone(row)
+					? Effect.fail(FacilityFailure.invalid(`no file '${id}'`))
+					: Effect.succeed(row.value)
+			)
+		);
 
 const stored_bytes = ({ files }: Pick<FacilityPorts, 'files'>, row: FileRow) =>
 	files.get(row.key, LIMITS.storedFileBytes).pipe(Port.call('files', LIMITS.callMs.other));
@@ -119,9 +136,14 @@ const model_files = (ports: Pick<FacilityPorts, 'db' | 'files' | 'convert'>) =>
 			{ name } = row,
 			mime = attachmentMime(row.mime, name),
 			how = route(mime, name);
-		if (how === 'image' || how === 'text') return [{ name, mime, bytes: yield* stored_bytes(ports, row) }];
+		if (how === 'image' || how === 'text')
+			return [{ name, mime, bytes: yield* stored_bytes(ports, row) }];
 		const encoder = new TextEncoder(),
-			part = (type: string, text: string): ModelFile => ({ name, mime: type, bytes: encoder.encode(text) });
+			part = (type: string, text: string): ModelFile => ({
+				name,
+				mime: type,
+				bytes: encoder.encode(text)
+			});
 		return yield* ingested(ports, row, {}).pipe(
 			Effect.map((got) => {
 				if (got.kind === 'data') return [part('application/json', JSON.stringify(got.json))];
@@ -134,9 +156,11 @@ const model_files = (ports: Pick<FacilityPorts, 'db' | 'files' | 'convert'>) =>
 				];
 			}),
 			Effect.catchTag('FacilityFailure', (error) =>
-				Effect.logWarning('A file could not be read for a model.', { file: row.id, mime, error }).pipe(
-					Effect.as([part('text/plain', `This file could not be read: ${error.message}`)])
-				)
+				Effect.logWarning('A file could not be read for a model.', {
+					file: row.id,
+					mime,
+					error
+				}).pipe(Effect.as([part('text/plain', `This file could not be read: ${error.message}`)]))
 			)
 		);
 	});
@@ -253,9 +277,13 @@ export const madeDocument = (ports: Pick<FacilityPorts, 'db' | 'files' | 'conver
 			return yield* refuse(`${request.to} takes no reference document`);
 		if ('file' in source) {
 			if (request.to !== 'pdf')
-				return yield* refuse('A stored file converts to pdf. For another format read it, and give its content as markdown.');
+				return yield* refuse(
+					'A stored file converts to pdf. For another format read it, and give its content as markdown.'
+				);
 			if (request.page !== undefined || request.landscape !== undefined)
-				return yield* refuse('A stored file prints on its own paper: leave out page and landscape.');
+				return yield* refuse(
+					'A stored file prints on its own paper: leave out page and landscape.'
+				);
 			if (convert.transform === undefined)
 				return yield* Port.unavailable('convert', 'the host converts no stored files');
 			const { name, mime, sha256, key } = yield* stored_file(ports.db, source.file.id),
@@ -315,7 +343,9 @@ export const previewPdf = Effect.fn('previewPdf')(function* (
 	options: PreviewPdfOptions
 ) {
 	if (!(yield* Manifest).workspace.convert?.to.includes('pdf'))
-		return yield* Effect.fail(FacilityFailure.invalid("'pdf' is not declared in workspace.convert.to"));
+		return yield* Effect.fail(
+			FacilityFailure.invalid("'pdf' is not declared in workspace.convert.to")
+		);
 	const convert = yield* Convert;
 	if (!convert.targets.includes('pdf') || convert.previewPdf === undefined)
 		return yield* Port.unavailable('convert', 'the host provides no transient PDF renderer');
@@ -360,17 +390,26 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 		decode(Reference, ref, 'a FileRef names its id').pipe(
 			Effect.flatMap((reference) => stored_file(ports.db, reference.id))
 		);
-	const store = (theirs: FacilityFiles | undefined, bytes: Uint8Array, name: string, mime: string, owner: string, via: string) =>
-		(theirs === undefined ? storeFile(ports)(bytes, { name, mime, for: owner }, via) : theirs.store(bytes, { name, mime }, via)).pipe(
-			Effect.map(answered)
-		);
+	const store = (
+		theirs: FacilityFiles | undefined,
+		bytes: Uint8Array,
+		name: string,
+		mime: string,
+		owner: string,
+		via: string
+	) =>
+		(theirs === undefined
+			? storeFile(ports)(bytes, { name, mime, for: owner }, via)
+			: theirs.store(bytes, { name, mime }, via)
+		).pipe(Effect.map(answered));
 	const file = (call: FacilityCall, theirs: FacilityFiles | undefined) =>
 		Effect.gen(function* () {
 			const first = call.args[0],
 				options = call.args[1];
 			if (call._tag === 'files.put') {
 				const bytes = call.bins?.[0];
-				if (bytes === undefined) return yield* Effect.fail(FacilityFailure.invalid('files.put takes bytes'));
+				if (bytes === undefined)
+					return yield* Effect.fail(FacilityFailure.invalid('files.put takes bytes'));
 				const meta = yield* decode(PutOptions, options, 'files.put takes { name, mime, for }');
 				return yield* store(theirs, bytes, meta.name, meta.mime, meta.for, 'files.put');
 			}
@@ -541,7 +580,9 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 						if (answer.type === 'score' && question?.type === 'score') {
 							const level = question.criteria[answer.level];
 							if (level === undefined)
-								return yield* Effect.fail(FacilityFailure.invalid('sys_1 answered outside the offered criteria'));
+								return yield* Effect.fail(
+									FacilityFailure.invalid('sys_1 answered outside the offered criteria')
+								);
 							answers[id] = { ...answer, level };
 						} else answers[id] = answer;
 					}
@@ -590,7 +631,14 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 					);
 					// (a person's own document takes any target the host serves; a workspace's code, those it declares)
 					if (theirs !== undefined)
-						return yield* store(theirs, yield* madeDocument(ports)(source, request), request.name, CONVERT_MIME[request.to], request.for, 'convert.document');
+						return yield* store(
+							theirs,
+							yield* madeDocument(ports)(source, request),
+							request.name,
+							CONVERT_MIME[request.to],
+							request.for,
+							'convert.document'
+						);
 					return answered(yield* convertWith(ports)(source, request));
 				}
 				// it reads as the caller's identity: an automation's or effect's run answers it (`render.ts`)
@@ -600,7 +648,17 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 					);
 				case 'convert.ingest': {
 					const row = yield* rowOf(first);
-					const { for: owner, password, entry, pictures, page, diarize, language, speakers, prompt } = yield* decode(
+					const {
+						for: owner,
+						password,
+						entry,
+						pictures,
+						page,
+						diarize,
+						language,
+						speakers,
+						prompt
+					} = yield* decode(
 						Schema.Struct({
 							for: Schema.optionalKey(Schema.String),
 							pictures: Schema.optionalKey(Schema.Boolean),
@@ -616,11 +674,17 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 						'convert.ingest takes { for?, pictures?, page?, password?, entry?, diarize?, language?, speakers?, prompt? }'
 					);
 					const hasAudio =
-						diarize !== undefined || language !== undefined || speakers !== undefined || prompt !== undefined;
-					const modes = (pictures !== undefined ? 1 : 0) + (page !== undefined ? 1 : 0) + (hasAudio ? 1 : 0);
+						diarize !== undefined ||
+						language !== undefined ||
+						speakers !== undefined ||
+						prompt !== undefined;
+					const modes =
+						(pictures !== undefined ? 1 : 0) + (page !== undefined ? 1 : 0) + (hasAudio ? 1 : 0);
 					if (modes > 1)
 						return yield* Effect.fail(
-							FacilityFailure.invalid('convert.ingest cannot combine pictures, page, and audio options')
+							FacilityFailure.invalid(
+								'convert.ingest cannot combine pictures, page, and audio options'
+							)
 						);
 					const common = {
 						...(password === undefined ? {} : { password }),

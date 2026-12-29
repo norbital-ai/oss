@@ -37,7 +37,9 @@ export function formatCodeModeFailure(
 ): string {
 	const completed = (input.trace ?? []).filter(({ ok }) => ok).length;
 	const which =
-		completed === 0 ? [] : ['', `Other calls completed: ${completed}. A failed script doesn't undo them.`];
+		completed === 0
+			? []
+			: ['', `Other calls completed: ${completed}. A failed script doesn't undo them.`];
 	const message = [input.error, ...which].join('\n').trim();
 	const logs = logsOf(input);
 	return [message, logs].filter((part) => part !== undefined && part !== '').join('\n\n');

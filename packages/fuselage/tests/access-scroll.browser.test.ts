@@ -123,7 +123,12 @@ it('enforces cross-OS scrollbar, icon, and backdrop parity in Chromium', async (
 		const dpr = canvas.width / Math.max(1, window.innerWidth);
 		const panelLeft = Math.floor(panel.getBoundingClientRect().left * dpr);
 		const stripLeft = Math.max(0, panelLeft - Math.round(80 * dpr));
-		const strip = ctx.getImageData(stripLeft, 0, Math.max(1, panelLeft - stripLeft), canvas.height).data;
+		const strip = ctx.getImageData(
+			stripLeft,
+			0,
+			Math.max(1, panelLeft - stripLeft),
+			canvas.height
+		).data;
 		let painted = 0;
 		for (let i = 3; i < strip.length; i += 4) {
 			if ((strip[i] ?? 0) > 0) painted += 1;

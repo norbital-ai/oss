@@ -2,7 +2,10 @@
 import { Effect } from 'effect';
 import { typing_port } from '@norbital-ai/host-api/node';
 import { compile_authority } from '../../src/engine/access/authority.ts';
-import { buildCodeModeScopeDts, type WorkspaceScope } from '../../src/engine/agent/code-mode-scope.ts';
+import {
+	buildCodeModeScopeDts,
+	type WorkspaceScope
+} from '../../src/engine/agent/code-mode-scope.ts';
 import type { EngineActor } from '../../src/engine/contracts.ts';
 import { layered, type EngineManifest } from '../../src/engine/manifest.ts';
 import { scriptChecker, scriptWorkspace } from './script-checker.ts';
@@ -11,7 +14,8 @@ export const checker = scriptChecker();
 
 /** A manifest with every query, write, automation and file sync in reach, its system models' included. */
 export const everything = (manifest: EngineManifest): WorkspaceScope => ({
-	writable: (model, verb, path) => new Set(layered(manifest).exposures[model]?.[verb]?.columns[path] ?? []),
+	writable: (model, verb, path) =>
+		new Set(layered(manifest).exposures[model]?.[verb]?.columns[path] ?? []),
 	acts: new Set(
 		Object.entries(layered(manifest).exposures).flatMap(([model, exposure]) => [
 			...(exposure.create === undefined ? [] : [`${model}.create`, `${model}.import`]),
@@ -19,10 +23,16 @@ export const everything = (manifest: EngineManifest): WorkspaceScope => ({
 			...(exposure.delete === undefined ? [] : [`${model}.delete`])
 		])
 	),
-	automations: new Set(Object.keys(manifest.automations).filter((name) => manifest.automations[name]?.agent !== 'never')),
+	automations: new Set(
+		Object.keys(manifest.automations).filter(
+			(name) => manifest.automations[name]?.agent !== 'never'
+		)
+	),
 	syncs: new Set(
 		Object.entries(manifest.exposures).flatMap(([model, exposure]) =>
-			Object.entries(exposure.syncs ?? {}).flatMap(([sync, entry]) => (entry.with === 'file' ? [`${model}.${sync}`] : []))
+			Object.entries(exposure.syncs ?? {}).flatMap(([sync, entry]) =>
+				entry.with === 'file' ? [`${model}.${sync}`] : []
+			)
 		)
 	),
 	settings: 'workspace'
@@ -31,7 +41,17 @@ export const everything = (manifest: EngineManifest): WorkspaceScope => ({
 type ScopeSpec = { readonly scopeDts: string; readonly tenant: string };
 
 const ADMIN = '00000000-0000-4000-8000-000000000001',
-	actor: EngineActor = { kind: 'member', id: ADMIN, email: null, phone: null, external: false, teams: [], team_path: [], admin: true, party: null };
+	actor: EngineActor = {
+		kind: 'member',
+		id: ADMIN,
+		email: null,
+		phone: null,
+		external: false,
+		teams: [],
+		team_path: [],
+		admin: true,
+		party: null
+	};
 /** The scope an administrator's scripts are checked in; without a manifest, one that knows no model. */
 export const scopeFor = async (
 	m?: EngineManifest,
@@ -44,7 +64,9 @@ export const scopeFor = async (
 			: {
 					manifest: m,
 					scope: everything(m),
-					authority: await Effect.runPromise(compile_authority(m, { actor, policies: [], admin: true }, ADMIN))
+					authority: await Effect.runPromise(
+						compile_authority(m, { actor, policies: [], admin: true }, ADMIN)
+					)
 				};
 	return {
 		scopeDts: buildCodeModeScopeDts(workspace, options),

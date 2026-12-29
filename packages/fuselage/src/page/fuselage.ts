@@ -185,7 +185,12 @@ type View = {
 const viewServer = (view: View): Json | undefined =>
 	view.phase._tag === 'synced' ? view.phase.server : view.phase.cached;
 /** `known` with `latest` over it, of the rows `value` answers alone: a row that left takes its permissions along. */
-const judgedRows = (view: Pick<WireRead, 'm' | 'a'>, value: Json | undefined, known: RecordPermissions, latest: RecordPermissions): RecordPermissions =>
+const judgedRows = (
+	view: Pick<WireRead, 'm' | 'a'>,
+	value: Json | undefined,
+	known: RecordPermissions,
+	latest: RecordPermissions
+): RecordPermissions =>
 	Object.fromEntries(
 		Object.entries(ids_by_root(answered_rows(value, named_model(view)))).map(([root, ids]) => [
 			root,
@@ -218,7 +223,10 @@ const SETTLED_BATCHES = 2;
 const TRANSIENT: ReadonlySet<string> = new Set(['transport', 'internal', 'busy']);
 const transient = (error: ReadFailed | TransportFailed) =>
 	error._tag === 'TransportFailed' || TRANSIENT.has(error.code);
-const REREGISTER = Schedule.min([Schedule.exponential('500 millis'), Schedule.spaced('30 seconds')]);
+const REREGISTER = Schedule.min([
+	Schedule.exponential('500 millis'),
+	Schedule.spaced('30 seconds')
+]);
 export const page_live_mode = (): NonNullable<PageSnapshotHost['fuselage_live_mode']> =>
 	typeof window !== 'undefined' &&
 	Object.getOwnPropertyDescriptor(window, 'fuselage_live_mode')?.value === 'snapshot'
@@ -277,7 +285,10 @@ const decode = <A>(schema: Schema.Codec<A, unknown>, body: unknown) =>
 		Effect.mapError(() => new ProtocolFailed({ message: FAULT }))
 	);
 // Keep the wire fallback for unknown keys. The page has the viewer's catalogue, including workspace overrides.
-function pageRefusal(outcome: Extract<ActOutcome, { kind: 'refused' }>, messages: FuselageConfig['messages']) {
+function pageRefusal(
+	outcome: Extract<ActOutcome, { kind: 'refused' }>,
+	messages: FuselageConfig['messages']
+) {
 	const key = outcome.key;
 	if (key === undefined || typeof messages?.[key] !== 'string') return new ActRefused(outcome);
 	return new ActRefused({ ...outcome, message: message_text(messages, key, outcome.values) });
@@ -306,8 +317,13 @@ function settled(
 }
 /** A committed operation already happened: an answer that breaks its declared result is a protocol failure, never a refusal. */
 const declared = <A>(schema: () => Schema.Decoder<A>, output: Json, config: FuselageConfig) =>
-	Effect.try({ try: () => Schema.decodeUnknownSync(schema())(output), catch: (error) => error }).pipe(
-		Effect.tapError((error) => Effect.logWarning('An answer does not match its declared result', error)),
+	Effect.try({
+		try: () => Schema.decodeUnknownSync(schema())(output),
+		catch: (error) => error
+	}).pipe(
+		Effect.tapError((error) =>
+			Effect.logWarning('An answer does not match its declared result', error)
+		),
 		Effect.mapError(() => in_words(new ProtocolFailed({ message: SAVED_UNREAD }), config))
 	);
 const committedAs =
@@ -504,11 +520,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 		const syncStatus = () =>
 			SubscriptionRef.set(
 				status,
-				connState._tag === 'closed'
-					? 'closed'
-					: views.size === 0
-						? 'idle'
-						: connState._tag
+				connState._tag === 'closed' ? 'closed' : views.size === 0 ? 'idle' : connState._tag
 			);
 		let noticeVersion = -1;
 		const noticeIds = new Set<string>();
@@ -627,7 +639,10 @@ export const create_fuselage = (config: FuselageConfig) =>
 				if (view === undefined) return;
 				view.phase = { _tag: 'unregistered', cached: undefined };
 				yield* retained.drop(view.key);
-				yield* notify(view, in_words(new ReadFailed({ code: frame.code, message: frame.message }), config));
+				yield* notify(
+					view,
+					in_words(new ReadFailed({ code: frame.code, message: frame.message }), config)
+				);
 				if (TRANSIENT.has(frame.code))
 					yield* FiberMap.run(
 						retries,
@@ -803,10 +818,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 			Effect.gen(function* () {
 				views.delete(view.id);
 				yield* FiberMap.remove(retries, view.id);
-				yield* retained.save(
-					view.key,
-					connState._tag === 'closed' ? undefined : viewServer(view)
-				);
+				yield* retained.save(view.key, connState._tag === 'closed' ? undefined : viewServer(view));
 				if (view.phase._tag !== 'unregistered') yield* enqueueDrop(view.id);
 				if (views.size === 0 && connState._tag !== 'closed') yield* syncStatus();
 			});
@@ -986,8 +998,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 					case 'delta': {
 						// its base is the image the view's previous frame left, whatever its `v`; a view with no image, or one
 						// waiting for the whole answer of its registration, ignores it
-						if (view === undefined || view.phase._tag !== 'synced')
-							return yield* advance(frame.v);
+						if (view === undefined || view.phase._tag !== 'synced') return yield* advance(frame.v);
 						const next = patched(view.phase.server, frame.ops, 'page');
 						if (next === undefined) {
 							view.phase = { _tag: 'unregistered', cached: undefined };
@@ -1179,7 +1190,10 @@ export const create_fuselage = (config: FuselageConfig) =>
 					yield* visible(initiating_fiber);
 					for (const result of results)
 						if (Result.isFailure(result)) return yield* Effect.fail(result.failure);
-					return yield* Effect.forEach(active, judge_view, { concurrency: 'unbounded', discard: true });
+					return yield* Effect.forEach(active, judge_view, {
+						concurrency: 'unbounded',
+						discard: true
+					});
 				}
 				if (active.length === 0) return;
 				if (connState._tag === 'closed')
@@ -1221,7 +1235,10 @@ export const create_fuselage = (config: FuselageConfig) =>
 		if (live_mode === 'snapshot' && typeof window !== 'undefined') {
 			const owned_refresh = () => Effect.fiberId.pipe(Effect.flatMap(refresh));
 			snapshot_refreshers.add(owned_refresh);
-			Object.defineProperty(window, 'fuselage_refresh', { configurable: true, value: refresh_page });
+			Object.defineProperty(window, 'fuselage_refresh', {
+				configurable: true,
+				value: refresh_page
+			});
 			yield* Effect.addFinalizer(() =>
 				Effect.sync(() => {
 					snapshot_refreshers.delete(owned_refresh);
@@ -1420,7 +1437,9 @@ export const create_fuselage = (config: FuselageConfig) =>
 					return yield* Effect.fail(
 						code === null
 							? in_words(new ActUnknown({ invocation: key }), config, { words: UNFINISHED })
-							: in_words(new ActRefused({ code, message }), config, { words: failure_words(wire, message) })
+							: in_words(new ActRefused({ code, message }), config, {
+									words: failure_words(wire, message)
+								})
 					);
 				}
 				const reply = yield* decode(ActReply, response.body).pipe(
@@ -1487,11 +1506,16 @@ export const create_fuselage = (config: FuselageConfig) =>
 					yield* repaintAll;
 					const outcome = yield* send({ acts }, key, undefined, initiatingFiber).pipe(
 						Effect.flatMap(
-							settleAction(Object.keys(acts).map((name) => `models.${name.slice(0, name.lastIndexOf('.'))}`))
+							settleAction(
+								Object.keys(acts).map((name) => `models.${name.slice(0, name.lastIndexOf('.'))}`)
+							)
 						)
 					);
 					return outcome.kind === 'committed'
-						? { ...outcome, output: yield* declared(() => act_output(acts), outcome.output, config) }
+						? {
+								...outcome,
+								output: yield* declared(() => act_output(acts), outcome.output, config)
+							}
 						: outcome;
 				}).pipe(
 					Effect.ensuring(
@@ -1502,11 +1526,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 					)
 				);
 			});
-		const getValue = <A>(
-			path: string,
-			schema: Schema.Codec<A, unknown>,
-			absent?: A
-		) =>
+		const getValue = <A>(path: string, schema: Schema.Codec<A, unknown>, absent?: A) =>
 			Effect.gen(function* () {
 				const response = yield* transport.request('GET', path);
 				if (response.status === 404 && absent !== undefined) return absent;
@@ -1515,7 +1535,8 @@ export const create_fuselage = (config: FuselageConfig) =>
 					const { code, message } = refusal.value.error;
 					return yield* Effect.fail(new ProtocolFailed({ message: failure_words(code, message) }));
 				}
-				if (response.status >= 400) return yield* Effect.fail(new ProtocolFailed({ message: FAULT }));
+				if (response.status >= 400)
+					return yield* Effect.fail(new ProtocolFailed({ message: FAULT }));
 				return yield* decode(schema, response.body);
 			}).pipe(Effect.mapError((error) => in_words(error, config)));
 		const session = (path: string, body: Json) =>
@@ -1657,7 +1678,11 @@ export const create_fuselage = (config: FuselageConfig) =>
 					: undefined;
 				if (declared_call?.mode === 'call')
 					return Object.assign(
-						command('run', { automation, input }, { about: [`automations.${automation}.input`] }).pipe(
+						command(
+							'run',
+							{ automation, input },
+							{ about: [`automations.${automation}.input`] }
+						).pipe(
 							Effect.flatMap((answer) =>
 								answer.kind === 'committed'
 									? declared(
@@ -1787,7 +1812,10 @@ export const create_fuselage = (config: FuselageConfig) =>
 					Effect.gen(function* () {
 						const outcome = yield* command('approvals.decide', { request_id, ...decision });
 						return outcome.kind === 'committed'
-							? { ...outcome, output: yield* declared(() => ApprovalDecided, outcome.output, config) }
+							? {
+									...outcome,
+									output: yield* declared(() => ApprovalDecided, outcome.output, config)
+								}
 							: outcome;
 					}),
 				get: (request_id: string) =>

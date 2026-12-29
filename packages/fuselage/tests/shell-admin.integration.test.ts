@@ -247,7 +247,7 @@ layer(workspace)('shell administration', (it) => {
 				if (typeof id !== 'string') throw new Error('representative member missing');
 				repId = id;
 				expect((yield* updateUser(repSession, id, { phone: '+6581234567' }))._tag).toBe('Failure');
-				expect((yield* updateUser(bossSession, id, { phone: '81234567' }))).toMatchObject({
+				expect(yield* updateUser(bossSession, id, { phone: '81234567' })).toMatchObject({
 					_tag: 'Failure',
 					failure: { code: 'check' }
 				});
@@ -270,9 +270,9 @@ layer(workspace)('shell administration', (it) => {
 				);
 				const boss = s.members.find((u) => u['email'] === 'boss@acme.example')?.['id'];
 				if (typeof boss !== 'string') throw new Error('founder member missing');
-				expect(
-					(yield* updateUser(bossSession, boss, { phone: '+6581234567' }))._tag
-				).toBe('Failure'); // another member's number
+				expect((yield* updateUser(bossSession, boss, { phone: '+6581234567' }))._tag).toBe(
+					'Failure'
+				); // another member's number
 				expect((yield* updateUser(bossSession, id, { telegram: null }))._tag).toBe('Success'); // a key left out keeps its value
 				expect((yield* settings(admin)).members.find((u) => u['id'] === id)).toMatchObject({
 					phone: '+6581234567',
@@ -288,12 +288,10 @@ layer(workspace)('shell administration', (it) => {
 					failure: { code: 'check' }
 				});
 				expect(
-					(
-						yield* updateUser(bossSession, id, {
-							slack: '@u07abc123',
-							discord: '123456789012345678'
-						})
-					)._tag
+					(yield* updateUser(bossSession, id, {
+						slack: '@u07abc123',
+						discord: '123456789012345678'
+					}))._tag
 				).toBe('Success');
 				expect((yield* settings(admin)).members.find((u) => u['id'] === id)).toMatchObject({
 					telegram: null,
@@ -369,7 +367,9 @@ layer(workspace)('shell administration', (it) => {
 						const member = (yield* settings(admin)).members.find((u) => u.id === repId);
 						if (!member) throw new Error('rep missing');
 						const act: Readonly<Record<string, Json>> = {
-							'sys_user.update': [{ target: { id: repId, revision: member.revision }, set: { team } }]
+							'sys_user.update': [
+								{ target: { id: repId, revision: member.revision }, set: { team } }
+							]
 						};
 						return yield* Effect.result(actor.wire_act(act));
 					});
@@ -414,7 +414,9 @@ layer(workspace)('shell administration', (it) => {
 					policies: ['rep']
 				});
 				const member = yield* t.as(yield* t.sign_in('rep@acme.example'));
-				const refused = yield* Effect.exit(member.wire_act({ 'sys_team.create': [{ name: 'Mine' }] }));
+				const refused = yield* Effect.exit(
+					member.wire_act({ 'sys_team.create': [{ name: 'Mine' }] })
+				);
 				expect(refused._tag).toBe('Failure');
 				expect((yield* teams).map((team) => team.name)).not.toContain('Mine');
 			})
@@ -480,7 +482,9 @@ layer(workspace)('shell administration', (it) => {
 				expect((yield* updateUser(rep.id, { kind: 'external' }))._tag).toBe('Success');
 				const asExternal = (yield* settings(admin)).members.find((m) => m.id === rep.id);
 				expect(asExternal).toMatchObject({ kind: 'external', admin: false });
-				expect((yield* updateUser(rep.id, { kind: 'staff', name: 'Rep Renamed' }))._tag).toBe('Success');
+				expect((yield* updateUser(rep.id, { kind: 'staff', name: 'Rep Renamed' }))._tag).toBe(
+					'Success'
+				);
 				expect((yield* settings(admin)).members.find((m) => m.id === rep.id)).toMatchObject({
 					kind: 'staff',
 					admin: false,
@@ -531,7 +535,9 @@ layer(workspace)('shell administration', (it) => {
 				expect(replay.status).toBe(404);
 
 				// Canceling a pending email change via `email: null` clears it
-				expect((yield* updateUser(rep.id, { email: 'rep-cancel@acme.example' }))._tag).toBe('Success');
+				expect((yield* updateUser(rep.id, { email: 'rep-cancel@acme.example' }))._tag).toBe(
+					'Success'
+				);
 				expect(
 					(yield* settings(admin)).members.find((m) => m.id === rep.id)?.pending_email?.email
 				).toBe('rep-cancel@acme.example');
@@ -549,7 +555,10 @@ layer(workspace)('shell administration', (it) => {
 				const t = yield* TestWorkspace;
 				const boss = yield* t.as(yield* t.sign_in('boss@acme.example'));
 				yield* t.sign_in('rep-new@acme.example');
-				yield* t.db.write({ text: 'UPDATE sys_user SET admin = true WHERE id = $1', params: [repId] });
+				yield* t.db.write({
+					text: 'UPDATE sys_user SET admin = true WHERE id = $1',
+					params: [repId]
+				});
 				yield* t.db.write({
 					text: `INSERT INTO fus_push_subscriptions (id, "user", endpoint, keys) SELECT id, id, 'https://push/' || id, '{}' FROM sys_user WHERE admin AND active`,
 					params: []

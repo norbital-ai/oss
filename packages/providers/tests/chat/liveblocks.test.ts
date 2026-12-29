@@ -77,13 +77,15 @@ const headers = (body: string, signing: Buffer = key) => {
 const delivery = (body: string) => webhook(body, headers(body));
 const history = (name: string, since: string) =>
 	Effect.promise(async () =>
-		required((
-			await liveblocks.connect(settings, {
-				fetch,
-				webhook_url: 'https://hook.test/',
-				receive: async () => {}
-			} satisfies ChatHost)
-		).history)(name, since)
+		required(
+			(
+				await liveblocks.connect(settings, {
+					fetch,
+					webhook_url: 'https://hook.test/',
+					receive: async () => {}
+				} satisfies ChatHost)
+			).history
+		)(name, since)
 	);
 
 describe('Liveblocks', () => {
@@ -211,7 +213,9 @@ describe('Liveblocks', () => {
 					: json({ message: 'Forbidden' }, 403)
 			);
 			const h = yield* connected(liveblocks, settings);
-			const lost = yield* Effect.flip(required(h.link.send)({ to: 'team:room:th_1', text: 'x' }, []));
+			const lost = yield* Effect.flip(
+				required(h.link.send)({ to: 'team:room:th_1', text: 'x' }, [])
+			);
 			expect(lost).toMatchObject({ _tag: 'ProviderRefused', permanent: true });
 		})
 	);

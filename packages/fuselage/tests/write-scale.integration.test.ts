@@ -4,7 +4,7 @@
 // history, the audit trail, the outbox, notices and timers ride in the act's own statements: a bulk create of 50 costs what
 // a create of one does. So does what a write sets off: a run start, a timer firing, a parent's zone moving its children's.
 import { randomUUID } from 'node:crypto';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import { expect, it } from '@effect/vitest';
 import { Context, Effect, Layer } from 'effect';
 import { PgliteDb } from '@norbital-ai/host-api/node';
@@ -214,7 +214,7 @@ const measure = (rows: number) =>
 					transforms: ['items.create'],
 					db: Layer.succeed(TenantDb, db),
 					now: NOW,
-					ports: audit_from_abi(port).pipe(Layer.provide(NodeCrypto.layer))
+					ports: audit_from_abi(port).pipe(Layer.provide(BunCrypto.layer))
 				})
 			);
 			const t = Context.get(context, TestWorkspace),

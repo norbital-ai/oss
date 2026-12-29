@@ -80,7 +80,9 @@ Attributes and attachments (a walkthrough landmark's anchor) go to the strip.
 {#if narrowViewport.current && !icon_only && options.length > 2}
 	<div {...rest} {id} class={cn('min-w-0 max-w-full flex-auto', className)} data-segmented-control>
 		<Combobox
-			aria-label={[label, options.find((option) => option.value === value)?.label].filter(Boolean).join(', ')}
+			aria-label={[label, options.find((option) => option.value === value)?.label]
+				.filter(Boolean)
+				.join(', ')}
 			class="text-sm"
 			placeholder={label}
 			{disabled}

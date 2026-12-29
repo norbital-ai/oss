@@ -77,16 +77,20 @@ export function bind_viewport(on_change?: (state: ViewportState) => void): Attac
  * Shifts a fixed bottom bar, composer or sheet above the mobile software keyboard using
  * `visualViewport` keyboard-height measurements (`padding-bottom` or `transform`).
  */
-export function bind_avoid_keyboard(options: { readonly mode?: 'padding' | 'translate' } = {}): Attachment<HTMLElement> {
+export function bind_avoid_keyboard(
+	options: { readonly mode?: 'padding' | 'translate' } = {}
+): Attachment<HTMLElement> {
 	const mode = options.mode ?? 'translate';
 	return (el) => {
 		const prevTransform = el.style.transform;
 		const prevPadding = el.style.paddingBottom;
 		const stop = bind_viewport((state) => {
 			if (mode === 'padding') {
-				el.style.paddingBottom = state.keyboard_height > 0 ? `${state.keyboard_height}px` : prevPadding;
+				el.style.paddingBottom =
+					state.keyboard_height > 0 ? `${state.keyboard_height}px` : prevPadding;
 			} else {
-				el.style.transform = state.keyboard_height > 0 ? `translateY(-${state.keyboard_height}px)` : prevTransform;
+				el.style.transform =
+					state.keyboard_height > 0 ? `translateY(-${state.keyboard_height}px)` : prevTransform;
 			}
 		})(el);
 		return () => {
@@ -120,7 +124,10 @@ export function pointer_kind_of(): PointerKindState {
  * Whether a keyboard or input event belongs to an active IME composition (including Safari's
  * `keyCode === 229` quirk where `isComposing` turns false on the confirming Enter).
  */
-export function is_composing(event: { readonly isComposing?: boolean; readonly keyCode?: number }): boolean {
+export function is_composing(event: {
+	readonly isComposing?: boolean;
+	readonly keyCode?: number;
+}): boolean {
 	return event.isComposing === true || event.keyCode === 229;
 }
 
@@ -137,8 +144,7 @@ export function is_rtl(el: Element | null | undefined): boolean {
 /** Whether the browser supports the native top-layer Popover API (`popover` attribute / `showPopover`). */
 export function supports_top_layer(): boolean {
 	return (
-		typeof HTMLElement !== 'undefined' &&
-		typeof HTMLElement.prototype.showPopover === 'function'
+		typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover === 'function'
 	);
 }
 
@@ -389,7 +395,9 @@ export type PreviewState<T> = ReturnType<typeof create_preview<T>>;
  * clean `commit()` and `cancel()` transitions.
  */
 export function create_preview<T>(options: PreviewOptions<T>) {
-	let preview = $state.raw<{ readonly active: false } | { readonly active: true; readonly draft: T }>({
+	let preview = $state.raw<
+		{ readonly active: false } | { readonly active: true; readonly draft: T }
+	>({
 		active: false
 	});
 	const current = $derived(preview.active ? preview.draft : options.value());
@@ -530,7 +538,10 @@ export function create_overlay_stack<Payload, Result = unknown>() {
 		}
 	}
 
-	function open(payload: Payload): { readonly id: string; readonly promise: Promise<Result | undefined> } {
+	function open(payload: Payload): {
+		readonly id: string;
+		readonly promise: Promise<Result | undefined>;
+	} {
 		const id = `overlay-${++seq}`;
 		let resolveEntry: (value: Result | undefined) => void = () => {};
 		const promise = new Promise<Result | undefined>((resolve) => {

@@ -24,12 +24,19 @@
 		readonly?: boolean;
 	} = $props();
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
-	const ctx: UiContext = { ui: { get fuselage() { return fuselage; }, kinds: {
-		get catalog() {
-			return catalog;
-		},
-		zone: 'Asia/Singapore'
-	} } };
+	const ctx: UiContext = {
+		ui: {
+			get fuselage() {
+				return fuselage;
+			},
+			kinds: {
+				get catalog() {
+					return catalog;
+				},
+				zone: 'Asia/Singapore'
+			}
+		}
+	};
 	let value = $state<FilterValue>(untrack(() => initial ?? { where: { name: { eq: 'Before' } } }));
 	let submitted = $state(0);
 </script>

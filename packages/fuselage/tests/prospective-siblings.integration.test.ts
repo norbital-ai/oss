@@ -37,8 +37,14 @@ const manifest: EngineManifest = {
 					'orders.tags': { fields: 'all' }
 				}
 			},
-			create: { columns: { orders: ['title', 'note', 'status'], 'orders.lines': lineCols }, transform: true },
-			update: { columns: { orders: ['title', 'note', 'status'], 'orders.lines': lineCols }, transform: true },
+			create: {
+				columns: { orders: ['title', 'note', 'status'], 'orders.lines': lineCols },
+				transform: true
+			},
+			update: {
+				columns: { orders: ['title', 'note', 'status'], 'orders.lines': lineCols },
+				transform: true
+			},
 			delete: {}
 		},
 		lines: {
@@ -57,10 +63,17 @@ const manifest: EngineManifest = {
 const cat = catalog(manifest);
 const Changes = Schema.Array(Schema.Struct({ set: Schema.Record(Schema.String, Schema.Json) }));
 const Seen = Schema.Struct({
-	orders: Schema.Struct({ rows: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })) }),
+	orders: Schema.Struct({
+		rows: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String }))
+	}),
 	lines: Schema.Struct({
 		rows: Schema.Array(
-			Schema.Struct({ id: Schema.String, label: Schema.String, amount: Schema.String, order: Schema.String })
+			Schema.Struct({
+				id: Schema.String,
+				label: Schema.String,
+				amount: Schema.String,
+				order: Schema.String
+			})
 		)
 	})
 });
@@ -82,33 +95,43 @@ const fixture = Effect.gen(function* () {
 							? {
 									...set,
 									title: set['title'].toUpperCase(),
-									...(inv.kind === 'create' ? { note: set['note'] ?? `filled:${set['title']}` } : {})
+									...(inv.kind === 'create'
+										? { note: set['note'] ?? `filled:${set['title']}` }
+										: {})
 								}
 							: set
 					)
 				};
 			if (inv.target === 'lines') {
-				const orders = yield* read(cat, 'orders', { all: true, select: { title: true, note: true } }).pipe(
-					Effect.mapError(from_store),
-					Effect.orDie
-				);
+				const orders = yield* read(cat, 'orders', {
+					all: true,
+					select: { title: true, note: true }
+				}).pipe(Effect.mapError(from_store), Effect.orDie);
 				const [answer] = yield* bridge.cross([
-					{ _tag: 'read', read: { kind: 'request', roots: [{ root: 'orders', read: orders, prospective: true }] } }
+					{
+						_tag: 'read',
+						read: { kind: 'request', roots: [{ root: 'orders', read: orders, prospective: true }] }
+					}
 				]);
 				if (answer?.ok !== true || !Predicate.isObject(answer.value))
 					return { kind: 'refused' as const, message: JSON.stringify(answer) };
 				const ParentOrders = Schema.Struct({
 					orders: Schema.Struct({
-						rows: Schema.Array(Schema.Struct({ id: Schema.String, note: Schema.NullOr(Schema.String) }))
+						rows: Schema.Array(
+							Schema.Struct({ id: Schema.String, note: Schema.NullOr(Schema.String) })
+						)
 					})
 				});
-				const { orders: parentOrders } = yield* Schema.decodeUnknownEffect(ParentOrders)(answer.value).pipe(
-					Effect.orDie
-				);
+				const { orders: parentOrders } = yield* Schema.decodeUnknownEffect(ParentOrders)(
+					answer.value
+				).pipe(Effect.orDie);
 				for (const set of sets) {
 					const parent = parentOrders.rows.find((r) => r.id === set['order']);
 					if (set['label'] === 'needs-filled' && parent?.note !== 'filled:FilledParent')
-						return { kind: 'refused' as const, message: `missing filled note: ${String(parent?.note)}` };
+						return {
+							kind: 'refused' as const,
+							message: `missing filled note: ${String(parent?.note)}`
+						};
 				}
 				return { kind: 'ok' as const, output: sets };
 			}
@@ -167,13 +190,17 @@ const fixture = Effect.gen(function* () {
 	return { db, seen, acts, created };
 });
 const label = (rows: Seen['lines']['rows']) =>
-	rows.map((row) => ({ label: row.label, amount: Number(row.amount) })).sort((a, b) => a.label.localeCompare(b.label));
+	rows
+		.map((row) => ({ label: row.label, amount: Number(row.amount) }))
+		.sort((a, b) => a.label.localeCompare(b.label));
 
 describe('an as_of act read across the keys of one act', () => {
 	it.effect("sees every other key's create, update and delete, each as it was written", () =>
 		Effect.gen(function* () {
 			const { db, seen, acts, created } = yield* fixture;
-			const order = yield* created([{ model: 'orders', verb: 'create', input: [{ title: 'Old' }] }]);
+			const order = yield* created([
+				{ model: 'orders', verb: 'create', input: [{ title: 'Old' }] }
+			]);
 			const gone = yield* created([
 				{ model: 'lines', verb: 'create', input: [{ order, label: 'gone', amount: '1' }] }
 			]);
@@ -202,57 +229,77 @@ describe('an as_of act read across the keys of one act', () => {
 		})
 	);
 
-	it.effect('sees the later keys of an act planned in order, which name the rows it creates under minted ids', () =>
-		Effect.gen(function* () {
-			const { seen, acts } = yield* fixture;
-			const minted = '0199a000-0000-7000-8000-0000000000f1';
-			// a writer-minted id plans the batch in order: the reader, first, still reads both keys after it
-			const { outcome } = yield* acts([
-				{ model: 'tags', verb: 'create', input: [{ name: 'reader' }] },
-				{ model: 'orders', verb: 'create', input: [{ id: minted, title: 'Minted' }] },
-				{ model: 'lines', verb: 'create', input: [{ order: minted, label: 'child', amount: '4' }] }
-			]);
-			expect(outcome.kind).toBe('committed');
-			expect(seen).toHaveLength(1);
-			const [act] = seen;
-			expect(act?.orders.rows).toEqual([{ id: minted, title: 'Minted' }]);
-			expect(act?.lines.rows.map((row) => ({ label: row.label, order: row.order }))).toEqual([
-				{ label: 'child', order: minted }
-			]);
-		})
+	it.effect(
+		'sees the later keys of an act planned in order, which name the rows it creates under minted ids',
+		() =>
+			Effect.gen(function* () {
+				const { seen, acts } = yield* fixture;
+				const minted = '0199a000-0000-7000-8000-0000000000f1';
+				// a writer-minted id plans the batch in order: the reader, first, still reads both keys after it
+				const { outcome } = yield* acts([
+					{ model: 'tags', verb: 'create', input: [{ name: 'reader' }] },
+					{ model: 'orders', verb: 'create', input: [{ id: minted, title: 'Minted' }] },
+					{
+						model: 'lines',
+						verb: 'create',
+						input: [{ order: minted, label: 'child', amount: '4' }]
+					}
+				]);
+				expect(outcome.kind).toBe('committed');
+				expect(seen).toHaveLength(1);
+				const [act] = seen;
+				expect(act?.orders.rows).toEqual([{ id: minted, title: 'Minted' }]);
+				expect(act?.lines.rows.map((row) => ({ label: row.label, order: row.order }))).toEqual([
+					{ label: 'child', order: minted }
+				]);
+			})
 	);
 
-	it.effect('sees an earlier key’s post-transform values when planned in order after a writer-minted create', () =>
-		Effect.gen(function* () {
-			const { seen, acts } = yield* fixture;
-			const minted = '0199a000-0000-7000-8000-0000000000f2';
-			// `orders.create` runs first and upper-cases `title`; the later sibling `tags.create` reads that post-transform value
-			const { outcome } = yield* acts([
-				{ model: 'orders', verb: 'create', input: [{ id: minted, title: 'Minted' }] },
-				{ model: 'lines', verb: 'create', input: [{ order: minted, label: 'child', amount: '4' }] },
-				{ model: 'tags', verb: 'create', input: [{ name: 'reader-after' }] }
-			]);
-			expect(outcome.kind).toBe('committed');
-			expect(seen).toHaveLength(1);
-			const [act] = seen;
-			expect(act?.orders.rows).toEqual([{ id: minted, title: 'MINTED' }]);
-			expect(act?.lines.rows.map((row) => ({ label: row.label, order: row.order }))).toEqual([
-				{ label: 'child', order: minted }
-			]);
-		})
+	it.effect(
+		'sees an earlier key’s post-transform values when planned in order after a writer-minted create',
+		() =>
+			Effect.gen(function* () {
+				const { seen, acts } = yield* fixture;
+				const minted = '0199a000-0000-7000-8000-0000000000f2';
+				// `orders.create` runs first and upper-cases `title`; the later sibling `tags.create` reads that post-transform value
+				const { outcome } = yield* acts([
+					{ model: 'orders', verb: 'create', input: [{ id: minted, title: 'Minted' }] },
+					{
+						model: 'lines',
+						verb: 'create',
+						input: [{ order: minted, label: 'child', amount: '4' }]
+					},
+					{ model: 'tags', verb: 'create', input: [{ name: 'reader-after' }] }
+				]);
+				expect(outcome.kind).toBe('committed');
+				expect(seen).toHaveLength(1);
+				const [act] = seen;
+				expect(act?.orders.rows).toEqual([{ id: minted, title: 'MINTED' }]);
+				expect(act?.lines.rows.map((row) => ({ label: row.label, order: row.order }))).toEqual([
+					{ label: 'child', order: minted }
+				]);
+			})
 	);
 
-	it.effect('in an ordered batch, a later key sees columns filled by an earlier key transform', () =>
-		Effect.gen(function* () {
-			const { db, acts } = yield* fixture;
-			const minted = '0199a000-0000-7000-8000-0000000000f2';
-			const { outcome } = yield* acts([
-				{ model: 'orders', verb: 'create', input: [{ id: minted, title: 'FilledParent' }] },
-				{ model: 'lines', verb: 'create', input: [{ order: minted, label: 'needs-filled', amount: '9' }] }
-			]);
-			expect(outcome.kind).toBe('committed');
-			const [orders] = yield* db.read([{ text: 'SELECT note FROM orders WHERE id = $1', params: [minted] }]);
-			expect(orders?.rows).toEqual([{ note: 'filled:FilledParent' }]);
-		})
+	it.effect(
+		'in an ordered batch, a later key sees columns filled by an earlier key transform',
+		() =>
+			Effect.gen(function* () {
+				const { db, acts } = yield* fixture;
+				const minted = '0199a000-0000-7000-8000-0000000000f2';
+				const { outcome } = yield* acts([
+					{ model: 'orders', verb: 'create', input: [{ id: minted, title: 'FilledParent' }] },
+					{
+						model: 'lines',
+						verb: 'create',
+						input: [{ order: minted, label: 'needs-filled', amount: '9' }]
+					}
+				]);
+				expect(outcome.kind).toBe('committed');
+				const [orders] = yield* db.read([
+					{ text: 'SELECT note FROM orders WHERE id = $1', params: [minted] }
+				]);
+				expect(orders?.rows).toEqual([{ note: 'filled:FilledParent' }]);
+			})
 	);
 });

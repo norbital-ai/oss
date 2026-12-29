@@ -34,7 +34,11 @@ export type StudioMount = {
 	unmount(): Promise<void>;
 };
 /** Adapt an untrusted bundle at its owning boundary; a function alone does not prove the mounted contract. */
-export function mount_studio(module: unknown, target: HTMLElement, props: StudioProps): StudioMount {
+export function mount_studio(
+	module: unknown,
+	target: HTMLElement,
+	props: StudioProps
+): StudioMount {
 	if (!Predicate.isObject(module) || typeof module['mount_studio'] !== 'function')
 		throw new Error('The Studio bundle exports no mount_studio.');
 	const mounted: unknown = module['mount_studio'].call(module, target, props);

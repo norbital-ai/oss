@@ -58,7 +58,8 @@ const reply = (response: HttpServerResponse.HttpServerResponse) =>
 describe('a named read', () => {
 	it('of rows still being written leaves out what the database works out for them', () => {
 		const cat = catalog_of(manifest);
-		const fields = (read: Json) => Result.getOrThrow(declared_layers(cat, 'accounts', read))['accounts']?.fields;
+		const fields = (read: Json) =>
+			Result.getOrThrow(declared_layers(cat, 'accounts', read))['accounts']?.fields;
 		expect(fields({ name: 'default' })).toEqual(expect.arrayContaining(['id', 'name', 'shout']));
 		const written = fields({ name: 'default', as_of: 'write' });
 		expect(written).toEqual(expect.arrayContaining(['id', 'name']));
@@ -238,6 +239,8 @@ describe('decode_read_request and plan_read_request', () => {
 		const outside = Result.flatMap(decode_read_request({ notes: { about: {} } }), (json) =>
 			plan_read_request(json, manifest.exposures)
 		);
-		expect(outside).toEqual(Result.fail("'notes.about' is no relation notes's query 'default' joins"));
+		expect(outside).toEqual(
+			Result.fail("'notes.about' is no relation notes's query 'default' joins")
+		);
 	});
 });

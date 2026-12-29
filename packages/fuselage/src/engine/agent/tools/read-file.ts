@@ -5,7 +5,15 @@ import type { Json } from '../../../decl/values.ts';
 import { FuselageError } from '../../../protocol/errors.ts';
 import { row as systemRow } from '../../system/rows.ts';
 import { outputText } from '../context.ts';
-import { grep, isArchive, isUtf8Text, route, TEXT_MIME, TEXT_SNIFF_BYTES, unparsed } from '../ingest.ts';
+import {
+	grep,
+	isArchive,
+	isUtf8Text,
+	route,
+	TEXT_MIME,
+	TEXT_SNIFF_BYTES,
+	unparsed
+} from '../ingest.ts';
 import { isObj } from '../json.ts';
 import { internal, memberId } from './consent.ts';
 import { readFileTool, readOutputTool } from './definitions.ts';
@@ -20,6 +28,7 @@ import { readReference } from './references.ts';
 import { type AddTool, type AttachmentPort, LINE_CHARS, type ToolContext } from './types.ts';
 
 const Version = systemRow('sys_file', ['id', 'size', 'sha256', 'created_at']);
+const LINE_WRAP = new RegExp(`.{${LINE_CHARS}}(?=.)`, 'gu');
 
 /** The person's newest files of that exact name, in their own chat alone. */
 const versionsOf = Effect.fnUntraced(function* (x: ToolContext, name: string) {
@@ -190,9 +199,11 @@ export function bindReadFile(x: ToolContext, add: AddTool): void {
 		const whole = yield* x.output(call);
 		if (whole === undefined) return err(`No call '${call}' has a result in this conversation.`);
 		// (a line past what a page shows of one is carried on to the next, so nothing is out of reach)
-		const text = outputText(whole).replace(new RegExp(`.{${LINE_CHARS}}(?=.)`, 'gu'), '$&\n');
+		const text = outputText(whole).replace(LINE_WRAP, '$&\n');
 		if (find === undefined) return ok(filePage(call, text, offset, limit));
 		const { total, hits } = grep(text, find, limit ?? 100, 'text');
-		return ok([`${total} lines hold '${find}'`, ...hits.map((hit) => `${hit.from}: ${hit.text}`)].join('\n'));
+		return ok(
+			[`${total} lines hold '${find}'`, ...hits.map((hit) => `${hit.from}: ${hit.text}`)].join('\n')
+		);
 	});
 }

@@ -60,12 +60,10 @@ export function create_stick_to_bottom(options: StickToBottomOptions = {}) {
 		};
 		el.addEventListener('scroll', onScroll, { passive: true });
 
-		const mo =
-			typeof MutationObserver === 'undefined' ? null : new MutationObserver(schedule);
+		const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(schedule);
 		mo?.observe(el, { childList: true, subtree: true, characterData: true });
 
-		const ro =
-			typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+		const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
 		ro?.observe(el);
 
 		return () => {

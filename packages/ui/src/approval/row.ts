@@ -28,7 +28,9 @@ const decodeApproval = Schema.decodeUnknownSync(RowApprovalSchema);
 
 /** The row's open approval, or null; one the host did not shape throws rather than show the row as free. */
 export const approvalOf = (row: unknown): RowApproval | null =>
-	Predicate.hasProperty(row, '$approval') && row.$approval != null ? decodeApproval(row.$approval) : null;
+	Predicate.hasProperty(row, '$approval') && row.$approval != null
+		? decodeApproval(row.$approval)
+		: null;
 
 /** Who the request waits on: the current step's translated name, or the requester while changes are requested. */
 const waiting = (fuselage: Pick<ViewFuselage, 't'>, a: RowApproval): string => {
@@ -77,7 +79,10 @@ const APPROVAL_STATUS_WORDS: Readonly<Record<ApprovalView['status'], string>> = 
 };
 
 /** One status label for a request (the scope selector, the panel's head). */
-export function approvalStatus(fuselage: Pick<ViewFuselage, 't'>, status: ApprovalView['status']): string {
+export function approvalStatus(
+	fuselage: Pick<ViewFuselage, 't'>,
+	status: ApprovalView['status']
+): string {
 	return catalogText(fuselage, `approval.status.${status}`, APPROVAL_STATUS_WORDS[status]);
 }
 
@@ -89,7 +94,8 @@ const VERB_WORDS: Readonly<Record<string, string>> = {
 	import: 'Import'
 };
 /** The rows of its model a request holds: more than one names the request by its verb and their count. */
-export const heldRows = (v: Pick<ApprovalView, 'model' | 'records'>) => v.records.filter((r) => r.model === v.model);
+export const heldRows = (v: Pick<ApprovalView, 'model' | 'records'>) =>
+	v.records.filter((r) => r.model === v.model);
 /**
  * A request holding more than one row of its model, by its act's verb, their count and the model's label ("Import · 60
  * Person-days"); null for one row, which its record names.
@@ -101,7 +107,11 @@ export function requestTitle(
 	rows: number
 ): string | null {
 	if (rows <= 1) return null;
-	const verb = catalogText(fuselage, `approval.verb.${action}`, VERB_WORDS[action] ?? humanize(action));
+	const verb = catalogText(
+		fuselage,
+		`approval.verb.${action}`,
+		VERB_WORDS[action] ?? humanize(action)
+	);
 	return msg(fuselage, 'approval.bulk', { verb, n: rows, rows: label(fuselage, model) });
 }
 /** What is about to happen to a row a list draws: it is put in, or taken out. */
@@ -111,7 +121,10 @@ export const changeText = (fuselage: Pick<ViewFuselage, 't'>, change: RowChange)
 	msg(fuselage, change === 'added' ? 'row.added' : 'row.removed');
 
 /** Where a request stands in a record's history: "Waiting for approval" while pending, else its status in words. */
-export const historyStatus = (fuselage: Pick<ViewFuselage, 't'>, status: ApprovalView['status']): string =>
+export const historyStatus = (
+	fuselage: Pick<ViewFuselage, 't'>,
+	status: ApprovalView['status']
+): string =>
 	status === 'Pending' ? msg(fuselage, 'approval.waiting') : approvalStatus(fuselage, status);
 
 const MOVE_TEXT: Readonly<Record<ApprovalView['log'][number]['move'], string>> = {
@@ -124,5 +137,7 @@ const MOVE_TEXT: Readonly<Record<ApprovalView['log'][number]['move'], string>> =
 	withdraw: 'Withdrew'
 };
 /** One log entry's move in words ("Requested changes"). */
-export const moveText = (fuselage: Pick<ViewFuselage, 't'>, move: ApprovalView['log'][number]['move']): string =>
-	catalogText(fuselage, `approval.move.${move}`, MOVE_TEXT[move]);
+export const moveText = (
+	fuselage: Pick<ViewFuselage, 't'>,
+	move: ApprovalView['log'][number]['move']
+): string => catalogText(fuselage, `approval.move.${move}`, MOVE_TEXT[move]);

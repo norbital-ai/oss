@@ -14,12 +14,7 @@ import {
 	writePredicates,
 	type Holder
 } from '../src/engine/access/authority.ts';
-import {
-	addressBucket,
-	charges_for,
-	parse_rate,
-	RateWindows
-} from '../src/engine/access/rate.ts';
+import { addressBucket, charges_for, parse_rate, RateWindows } from '../src/engine/access/rate.ts';
 import { or } from '../src/engine/access/pred.ts';
 import type { EngineActor } from '../src/engine/contracts.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
@@ -309,7 +304,13 @@ describe('engine/access: Authority', () => {
 				check: false
 			}
 		]);
-		expect(required(admin.models.sys_user).update).toEqual([{ policy: '$personal', columns: { sys_user: ['name', 'preferences', 'time_zone'] }, check: false }]); // protected identity fields keep their native admin verbs
+		expect(required(admin.models.sys_user).update).toEqual([
+			{
+				policy: '$personal',
+				columns: { sys_user: ['name', 'preferences', 'time_zone'] },
+				check: false
+			}
+		]); // protected identity fields keep their native admin verbs
 	});
 
 	it("update reaches its own policy's default scope, else that policy's named queries; never another policy's", () => {
@@ -409,11 +410,11 @@ describe('engine/access: Authority', () => {
 			Effect.gen(function* () {
 				expect(required(auth([]).models.sys_user).read.directory).toEqual({
 					sys_user: [
-							{
-								policy: '$directory',
-								where: { t: 'cmp', field: 'kind', op: 'eq', arg: { _tag: 'Lit', value: 'staff' } }
-							}
-						]
+						{
+							policy: '$directory',
+							where: { t: 'cmp', field: 'kind', op: 'eq', arg: { _tag: 'Lit', value: 'staff' } }
+						}
+					]
 				});
 				expect(exposed(m, 'sys_user', 'sys_user', 'sys_user', 'directory')).toEqual(['name']); // id is a system column
 				const ext = yield* compile_authority(
@@ -483,17 +484,19 @@ describe('engine/access: Authority', () => {
 		})
 	);
 
-	it.effect('past its bound the authority used longest ago is compiled again, never one in use', () =>
-		Effect.gen(function* () {
-			const as = new Authorities(m, 'r1', { max: 2 });
-			const h: Holder = { actor: member(), admin: false, policies: ['rep'] };
-			const x = yield* as.compile(h, 'x'),
-				y = yield* as.compile(h, 'y');
-			expect(yield* as.compile(h, 'x')).toBe(x);
-			yield* as.compile(h, 'z');
-			expect(yield* as.compile(h, 'x')).toBe(x);
-			expect(yield* as.compile(h, 'y')).not.toBe(y);
-		})
+	it.effect(
+		'past its bound the authority used longest ago is compiled again, never one in use',
+		() =>
+			Effect.gen(function* () {
+				const as = new Authorities(m, 'r1', { max: 2 });
+				const h: Holder = { actor: member(), admin: false, policies: ['rep'] };
+				const x = yield* as.compile(h, 'x'),
+					y = yield* as.compile(h, 'y');
+				expect(yield* as.compile(h, 'x')).toBe(x);
+				yield* as.compile(h, 'z');
+				expect(yield* as.compile(h, 'x')).toBe(x);
+				expect(yield* as.compile(h, 'y')).not.toBe(y);
+			})
 	);
 
 	it.effect(
@@ -528,7 +531,12 @@ describe('engine/access: Authority', () => {
 							t: 'and',
 							of: [
 								{ t: 'cmp', field: 'owner', op: 'eq', arg: { _tag: 'Var', text: 'actor.id' } },
-								{ t: 'in', field: 'integration', negated: false, args: ['personal_whatsapp', 'gcal'] }
+								{
+									t: 'in',
+									field: 'integration',
+									negated: false,
+									args: ['personal_whatsapp', 'gcal']
+								}
 							]
 						}
 					}
@@ -537,7 +545,14 @@ describe('engine/access: Authority', () => {
 					{
 						policy: '$personal_connections',
 						columns: {
-							sys_integration: ['integration', 'name', 'owner', 'configuration', 'listen', 'classifier']
+							sys_integration: [
+								'integration',
+								'name',
+								'owner',
+								'configuration',
+								'listen',
+								'classifier'
+							]
 						},
 						check: false
 					}
@@ -546,7 +561,14 @@ describe('engine/access: Authority', () => {
 					{
 						policy: '$personal_connections',
 						columns: {
-							sys_integration: ['name', 'active', 'configuration', 'import_start', 'listen', 'classifier']
+							sys_integration: [
+								'name',
+								'active',
+								'configuration',
+								'import_start',
+								'listen',
+								'classifier'
+							]
 						},
 						check: false
 					}
@@ -563,7 +585,11 @@ describe('engine/access: Authority', () => {
 
 				const visitor = yield* compile_authority(
 					withPersonal,
-					{ actor: { kind: 'visitor', app: 'careers', visitor: 'v' }, admin: false, policies: ['connector'] },
+					{
+						actor: { kind: 'visitor', app: 'careers', visitor: 'v' },
+						admin: false,
+						policies: ['connector']
+					},
 					'visitor'
 				);
 				expect(visitor.capabilities.personal_connections).toEqual([]);
@@ -587,8 +613,18 @@ describe('engine/identity: remembered member rows', () => {
 						)
 							return [{ rows: [], affected: 0 }];
 						reads++;
-						const user = { id: 'u1', email: null, phone: null, kind: 'staff', active: true, admin: false,
-							team: null, party: null, signup: false, revision: 1 };
+						const user = {
+							id: 'u1',
+							email: null,
+							phone: null,
+							kind: 'staff',
+							active: true,
+							admin: false,
+							team: null,
+							party: null,
+							signup: false,
+							revision: 1
+						};
 						return [{ rows: [user], affected: 0 }];
 					}),
 				write: () => Effect.succeed({ rows: [], affected: 0 }),
@@ -602,7 +638,10 @@ describe('engine/identity: remembered member rows', () => {
 			yield* as.member(db, 'bootstrap', 'u1');
 			expect(reads).toBe(2);
 			// a statement writing people reads it again at once
-			yield* db.write({ text: 'UPDATE "sys_user" t SET admin = false WHERE t.id = $1', params: ['u1'] });
+			yield* db.write({
+				text: 'UPDATE "sys_user" t SET admin = false WHERE t.id = $1',
+				params: ['u1']
+			});
 			yield* as.member(db, 'bootstrap', 'u1');
 			expect(reads).toBe(3);
 		})
@@ -623,7 +662,10 @@ describe('engine/identity: remembered member rows', () => {
 			yield* teamGraph(db);
 			expect(reads).toBe(1);
 			// a statement that only reads teams writes none
-			yield* db.write({ text: 'INSERT INTO fus_approvals (route) SELECT policies FROM sys_team', params: [] });
+			yield* db.write({
+				text: 'INSERT INTO fus_approvals (route) SELECT policies FROM sys_team',
+				params: []
+			});
 			yield* teamGraph(db);
 			expect(reads).toBe(1);
 			yield* db.write({ text: 'UPDATE sys_team SET name = $1', params: ['Ops'] });

@@ -30,7 +30,10 @@ export const storedRows = Effect.fn('Fuselage.storedRows')(function* (
 		);
 	const schema = Schema.Struct({ j: StoredRow }).annotate({ identifier: table });
 	const decoded = yield* decodeRows(schema, result);
-	return decoded.map(({ j }): RowData & { readonly id: string } => ({ ...storedRow(cat, table, j), id: j.id }));
+	return decoded.map(({ j }): RowData & { readonly id: string } => ({
+		...storedRow(cat, table, j),
+		id: j.id
+	}));
 });
 
 /** Every row of `r`, decoded. */
@@ -56,7 +59,10 @@ export const decodeOne = <A>(
 		? Effect.fail(malformed(schema, `${r.rows.length} rows where at most one was expected`))
 		: Effect.map(decodeRows(schema, r), (rows) => Option.fromNullishOr(rows[0]));
 /** The one column of the one row a statement answers (`select count(*) …`). */
-export function decodeValue<A>(schema: Schema.Decoder<A>, r: Rows): Effect.Effect<A, FuselageError> {
+export function decodeValue<A>(
+	schema: Schema.Decoder<A>,
+	r: Rows
+): Effect.Effect<A, FuselageError> {
 	const cells = r.rows.length === 1 ? Object.values(r.rows[0] ?? {}) : [];
 	if (cells.length !== 1)
 		return Effect.fail(malformed(schema, 'one row of one column was expected'));

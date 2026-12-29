@@ -275,7 +275,7 @@ export const traceMapOf = (program: GuestProgram, sourceMap: string): TraceMap =
 };
 const stackLocation = (program: GuestProgram) => {
 	return (frame: string): string => {
-		const match = /([^\s()]+):(\d+):(\d+)\)?$/.exec(frame);
+		const match = /([^\s()@]+):(\d+):(\d+)\)?$/.exec(frame);
 		if (match === null) return frame;
 		const [, file = '', line = '0', column = '1'] = match;
 		if (program.source_map !== undefined && file === 'guest.mjs') {
@@ -498,7 +498,10 @@ const run = (
 						const others = calls.filter(([member]) => !SERVER_READS.has(member));
 						const made = others.length + (others.length < calls.length ? 1 : 0);
 						if (crossings + made > invocation.budget.crossings) {
-							const over = others[Math.max(0, invocation.budget.crossings - crossings)] ?? calls.at(-1) ?? first;
+							const over =
+								others[Math.max(0, invocation.budget.crossings - crossings)] ??
+								calls.at(-1) ??
+								first;
 							return failed(
 								'crossing_budget',
 								`the invocation made more than ${invocation.budget.crossings} crossings; the next was at ${where(over[2])}`
@@ -672,7 +675,11 @@ const run = (
 							read = big !== undefined && isCall(big) && big._tag === 'read',
 							// a layer map answers per root: name the largest
 							member =
-								read && isCall(big) && big._tag === 'read' && big.read.kind === 'request' && big.read.one !== true
+								read &&
+								isCall(big) &&
+								big._tag === 'read' &&
+								big.read.kind === 'request' &&
+								big.read.one !== true
 									? Object.entries(object(large?.ok ? large.value : null))
 											.map(
 												([key, value]) => [key, byteLength(JSON.stringify(value) ?? '')] as const
@@ -800,6 +807,7 @@ export const GuestLive = Layer.effect(
 								);
 						const runtimeProgram: GuestProgram = {
 							source: program.source,
+							...(program.script === undefined ? {} : { script: program.script }),
 							...(program.assets === undefined ? {} : { assets: program.assets })
 						};
 						return yield* run(

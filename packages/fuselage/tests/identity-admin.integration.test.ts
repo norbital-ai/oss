@@ -1,7 +1,7 @@
 // Member administration beyond the basics: team selection and hierarchy, invitation resend and a previewed team's
 // Authority.
 import { describe, expect, layer } from '@effect/vitest';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import { Clock, Context, Effect, Layer, Logger, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { randomUUID } from 'node:crypto';
@@ -11,11 +11,7 @@ import type { TransportPort } from '@norbital-ai/host-api';
 import { TestDb } from '../../fuselage-cli/src/test/database.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { Authorities, preview_as } from '../src/engine/identity/actor.ts';
-import {
-	invite,
-	inviteMany,
-	resendInvitation
-} from '../src/engine/identity/members.ts';
+import { invite, inviteMany, resendInvitation } from '../src/engine/identity/members.ts';
 import {
 	authenticate,
 	founder_bootstrap,
@@ -25,8 +21,16 @@ import {
 	send_code,
 	verify_code
 } from '../src/engine/identity/session.ts';
-import { ACCESS_DEFAULTS, accessSettings, saveAccessSettings } from '../src/engine/identity/settings.ts';
-import { applyWorkspaceSettings, settings, WorkspaceSettingsOp } from '../src/shell/settings/data.ts';
+import {
+	ACCESS_DEFAULTS,
+	accessSettings,
+	saveAccessSettings
+} from '../src/engine/identity/settings.ts';
+import {
+	applyWorkspaceSettings,
+	settings,
+	WorkspaceSettingsOp
+} from '../src/shell/settings/data.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { memory_audit_layer } from './support/audit.ts';
 import { teams_sql } from './support/teams.ts';
@@ -117,26 +121,27 @@ class AdministrationFixture extends Context.Service<
 	Effect.Success<typeof fixture>
 >()('test/AdministrationFixture') {}
 const AdministrationFixtureLive = Layer.effect(AdministrationFixture, fixture).pipe(
-	Layer.provide(Layer.mergeAll(TestDb.layer(m), NodeCrypto.layer, memory_audit_layer))
+	Layer.provide(Layer.mergeAll(TestDb.layer(m), BunCrypto.layer, memory_audit_layer))
 );
 
 layer(AdministrationFixtureLive)('identity administration', (it) => {
 	describe('team choices', () => {
-		it.effect(
-			'resolves the team and its hierarchy without inherited parent grants',
-			() =>
-				Effect.gen(function* () {
-					const { db, founder, as } = yield* AdministrationFixture;
-					const assign = (team: string | null) =>
-						db.write({ text: 'UPDATE sys_user SET team = $2 WHERE id = $1', params: [founder, team] });
-					yield* assign('Region');
-					const member = yield* as(founder);
-					if (member.actor.kind !== 'member') throw new Error('Expected native member');
-					expect(member.actor.team_path).toEqual(['Region', 'Ops']);
-					expect(member.policies).toEqual(['sales']);
-					expect(member.teamTree).toEqual(expect.arrayContaining(['Region', 'Depot']));
-					yield* assign(null);
-				})
+		it.effect('resolves the team and its hierarchy without inherited parent grants', () =>
+			Effect.gen(function* () {
+				const { db, founder, as } = yield* AdministrationFixture;
+				const assign = (team: string | null) =>
+					db.write({
+						text: 'UPDATE sys_user SET team = $2 WHERE id = $1',
+						params: [founder, team]
+					});
+				yield* assign('Region');
+				const member = yield* as(founder);
+				if (member.actor.kind !== 'member') throw new Error('Expected native member');
+				expect(member.actor.team_path).toEqual(['Region', 'Ops']);
+				expect(member.policies).toEqual(['sales']);
+				expect(member.teamTree).toEqual(expect.arrayContaining(['Region', 'Depot']));
+				yield* assign(null);
+			})
 		);
 	});
 
@@ -203,57 +208,57 @@ layer(AdministrationFixtureLive)('identity administration', (it) => {
 						yield* Effect.flip(preview_as(boss, authorities, db, 'bootstrap', { team: 'nope' }))
 					).toMatchObject({ code: 'not_found' });
 					expect(
-						yield* Effect.flip(preview_as(yield* as(external), authorities, db, 'bootstrap', { team }))
+						yield* Effect.flip(
+							preview_as(yield* as(external), authorities, db, 'bootstrap', { team })
+						)
 					).toMatchObject({ code: 'forbidden' });
 				})
 		);
 	});
 
 	describe('identity sign-in and bulk invitations', () => {
-		it.effect(
-			'new invitation sign-in records birth and acceptance in one statement',
-			() =>
-				Effect.gen(function* () {
-					const { db, h: host, founder, as, one, lastCode } = yield* AdministrationFixture;
-					const email = 'birth.acceptance@acme.example';
-					const invitation = yield* invite(host, yield* as(founder), {
-						email,
-						team: 'Field'
-					});
-					yield* send_code(host, email, '7.7.7.7');
-					const code = lastCode();
-					const session = yield* verify_code(host, email, code, '7.7.7.7');
-					expect(
-						yield* one('SELECT email, name, kind, team FROM sys_user WHERE id = $1', session.user)
-					).toEqual([{ email, name: 'Birth Acceptance', kind: 'staff', team: 'Field' }]);
-					expect((yield* as(session.user)).policies).toEqual(['field']);
-					expect(
-						yield* one(
-							'SELECT accepted_at IS NOT NULL AS accepted, revision FROM sys_invitation WHERE id = $1',
-							invitation.id
-						)
-					).toEqual([{ accepted: true, revision: 2 }]);
-					expect(
-						yield* one(
-							'SELECT collection, op, revision FROM fus_history WHERE record::text IN ($1, $2) ORDER BY collection, revision',
-							session.user,
-							invitation.id
-						)
-					).toEqual([
-						{ collection: 'sys_invitation', op: 'create', revision: 1 },
-						{ collection: 'sys_invitation', op: 'update', revision: 2 },
-						{ collection: 'sys_user', op: 'create', revision: 1 }
-					]);
-					expect(
-						yield* db.value(Schema.Number, {
-							text: 'SELECT count(*)::int FROM sys_session WHERE "user" = $1',
-							params: [session.user]
-						})
-					).toBe(1);
-					expect(yield* Effect.flip(verify_code(host, email, code, '7.7.7.7'))).toMatchObject({
-						code: 'invalid_code'
-					});
-				})
+		it.effect('new invitation sign-in records birth and acceptance in one statement', () =>
+			Effect.gen(function* () {
+				const { db, h: host, founder, as, one, lastCode } = yield* AdministrationFixture;
+				const email = 'birth.acceptance@acme.example';
+				const invitation = yield* invite(host, yield* as(founder), {
+					email,
+					team: 'Field'
+				});
+				yield* send_code(host, email, '7.7.7.7');
+				const code = lastCode();
+				const session = yield* verify_code(host, email, code, '7.7.7.7');
+				expect(
+					yield* one('SELECT email, name, kind, team FROM sys_user WHERE id = $1', session.user)
+				).toEqual([{ email, name: 'Birth Acceptance', kind: 'staff', team: 'Field' }]);
+				expect((yield* as(session.user)).policies).toEqual(['field']);
+				expect(
+					yield* one(
+						'SELECT accepted_at IS NOT NULL AS accepted, revision FROM sys_invitation WHERE id = $1',
+						invitation.id
+					)
+				).toEqual([{ accepted: true, revision: 2 }]);
+				expect(
+					yield* one(
+						'SELECT collection, op, revision FROM fus_history WHERE record::text IN ($1, $2) ORDER BY collection, revision',
+						session.user,
+						invitation.id
+					)
+				).toEqual([
+					{ collection: 'sys_invitation', op: 'create', revision: 1 },
+					{ collection: 'sys_invitation', op: 'update', revision: 2 },
+					{ collection: 'sys_user', op: 'create', revision: 1 }
+				]);
+				expect(
+					yield* db.value(Schema.Number, {
+						text: 'SELECT count(*)::int FROM sys_session WHERE "user" = $1',
+						params: [session.user]
+					})
+				).toBe(1);
+				expect(yield* Effect.flip(verify_code(host, email, code, '7.7.7.7'))).toMatchObject({
+					code: 'invalid_code'
+				});
+			})
 		);
 
 		it.effect(
@@ -291,26 +296,20 @@ layer(AdministrationFixtureLive)('identity administration', (it) => {
 					if (typeof before?.['n'] !== 'number') throw new Error('Missing invitation count');
 					expect(
 						yield* Effect.flip(
-							inviteMany(host, auth, [
-								{ email: 'valid@example.com' },
-								{ email: 'invalid' }
-							])
+							inviteMany(host, auth, [{ email: 'valid@example.com' }, { email: 'invalid' }])
 						)
 					).toMatchObject({ _tag: 'IdentityRefusal' });
 					expect(
 						yield* Effect.flip(
-							inviteMany(host, auth, [
-								{ email: 'same@example.com' },
-								{ email: 'SAME@example.com' }
-							])
+							inviteMany(host, auth, [{ email: 'same@example.com' }, { email: 'SAME@example.com' }])
 						)
 					).toMatchObject({ _tag: 'IdentityRefusal' });
 					expect((yield* one('SELECT count(*)::int AS n FROM sys_invitation'))[0]?.['n']).toBe(
 						before['n']
 					);
-					expect(
-						yield* Effect.flip(inviteMany(host, yield* as(founder), []))
-					).toMatchObject({ _tag: 'IdentityRefusal' });
+					expect(yield* Effect.flip(inviteMany(host, yield* as(founder), []))).toMatchObject({
+						_tag: 'IdentityRefusal'
+					});
 				})
 		);
 
@@ -322,7 +321,9 @@ layer(AdministrationFixtureLive)('identity administration', (it) => {
 					const auth = yield* as(founder);
 					const delivered: string[] = [];
 					const diagnostics: string[] = [];
-					const logger = Logger.layer([Logger.make(({ message }) => diagnostics.push(JSON.stringify(message)))]);
+					const logger = Logger.layer([
+						Logger.make(({ message }) => diagnostics.push(JSON.stringify(message)))
+					]);
 					const mail: TransportPort = {
 						async send(_kind, message) {
 							const { to } = Schema.decodeUnknownSync(Mail)(message);
@@ -363,87 +364,113 @@ layer(AdministrationFixtureLive)('identity administration', (it) => {
 		const DAY = 24 * 3600000;
 		const HOUR = 3600000;
 
-		it.effect('configures invitation expiry and session duration via org settings and enforces bounds', () =>
-			Effect.scoped(
-				Effect.gen(function* () {
-					const { db, h, founder, as, one, lastCode } = yield* AdministrationFixture;
-					const auth = yield* as(founder);
-					yield* Effect.addFinalizer(() => saveAccessSettings(db, ACCESS_DEFAULTS).pipe(Effect.orDie));
+		it.effect(
+			'configures invitation expiry and session duration via org settings and enforces bounds',
+			() =>
+				Effect.scoped(
+					Effect.gen(function* () {
+						const { db, h, founder, as, one, lastCode } = yield* AdministrationFixture;
+						const auth = yield* as(founder);
+						yield* Effect.addFinalizer(() =>
+							saveAccessSettings(db, ACCESS_DEFAULTS).pipe(Effect.orDie)
+						);
 
-					// defaults are 7 days each
-					expect(yield* accessSettings(db)).toEqual({ invitation_days: 7, session_days: 7 });
-					expect((yield* settings(h, m, auth)).access).toEqual({ invitation_days: 7, session_days: 7 });
+						// defaults are 7 days each
+						expect(yield* accessSettings(db)).toEqual({ invitation_days: 7, session_days: 7 });
+						expect((yield* settings(h, m, auth)).access).toEqual({
+							invitation_days: 7,
+							session_days: 7
+						});
 
-					// out-of-range and non-integer inputs fail schema decode (invitation_days capped at 90)
-					for (const bad of [
-						{ invitation_days: 0, session_days: 7 },
-						{ invitation_days: 91, session_days: 7 },
-						{ invitation_days: 366, session_days: 7 },
-						{ invitation_days: 7, session_days: 0 },
-						{ invitation_days: 7, session_days: 366 },
-						{ invitation_days: 1.5, session_days: 7 }
-					]) {
+						// out-of-range and non-integer inputs fail schema decode (invitation_days capped at 90)
+						for (const bad of [
+							{ invitation_days: 0, session_days: 7 },
+							{ invitation_days: 91, session_days: 7 },
+							{ invitation_days: 366, session_days: 7 },
+							{ invitation_days: 7, session_days: 0 },
+							{ invitation_days: 7, session_days: 366 },
+							{ invitation_days: 1.5, session_days: 7 }
+						]) {
+							expect(
+								yield* Effect.isFailure(
+									Schema.decodeUnknownEffect(WorkspaceSettingsOp)({ op: 'set_access', input: bad })
+								)
+							).toBe(true);
+						}
+
+						// non-administrators cannot save access settings
 						expect(
-							yield* Effect.isFailure(
-								Schema.decodeUnknownEffect(WorkspaceSettingsOp)({ op: 'set_access', input: bad })
+							yield* Effect.flip(
+								applyWorkspaceSettings(
+									h,
+									m,
+									{ ...auth, admin: false },
+									{
+										op: 'set_access',
+										input: { invitation_days: 30, session_days: 14 }
+									}
+								)
 							)
-						).toBe(true);
-					}
+						).toMatchObject({ _tag: 'IdentityRefusal', code: 'forbidden' });
 
-					// non-administrators cannot save access settings
-					expect(
-						yield* Effect.flip(
-							applyWorkspaceSettings(h, m, { ...auth, admin: false }, {
-								op: 'set_access',
-								input: { invitation_days: 30, session_days: 14 }
-							})
-						)
-					).toMatchObject({ _tag: 'IdentityRefusal', code: 'forbidden' });
+						// administrator updates to 30-day invitations and 14-day sessions
+						yield* applyWorkspaceSettings(h, m, auth, {
+							op: 'set_access',
+							input: { invitation_days: 30, session_days: 14 }
+						});
+						expect((yield* settings(h, m, auth)).access).toEqual({
+							invitation_days: 30,
+							session_days: 14
+						});
 
-					// administrator updates to 30-day invitations and 14-day sessions
-					yield* applyWorkspaceSettings(h, m, auth, {
-						op: 'set_access',
-						input: { invitation_days: 30, session_days: 14 }
-					});
-					expect((yield* settings(h, m, auth)).access).toEqual({
-						invitation_days: 30,
-						session_days: 14
-					});
+						const t0 = yield* Clock.currentTimeMillis;
+						const { id: invId } = yield* invite(h, auth, {
+							email: 'access-test@acme.example',
+							team: 'Sales'
+						});
+						const invited = (yield* one(
+							'SELECT expires_at FROM sys_invitation WHERE id = $1',
+							invId
+						))[0];
+						expect(Date.parse(String(invited?.['expires_at']))).toBe(t0 + 30 * DAY);
 
-					const t0 = yield* Clock.currentTimeMillis;
-					const { id: invId } = yield* invite(h, auth, { email: 'access-test@acme.example', team: 'Sales' });
-					const invited = (yield* one('SELECT expires_at FROM sys_invitation WHERE id = $1', invId))[0];
-					expect(Date.parse(String(invited?.['expires_at']))).toBe(t0 + 30 * DAY);
+						// resend also applies configured invitation_days
+						yield* TestClock.adjust('2 days');
+						const t1 = yield* Clock.currentTimeMillis;
+						yield* resendInvitation(h, auth, invId);
+						const resent = (yield* one(
+							'SELECT expires_at FROM sys_invitation WHERE id = $1',
+							invId
+						))[0];
+						expect(Date.parse(String(resent?.['expires_at']))).toBe(t1 + 30 * DAY);
 
-					// resend also applies configured invitation_days
-					yield* TestClock.adjust('2 days');
-					const t1 = yield* Clock.currentTimeMillis;
-					yield* resendInvitation(h, auth, invId);
-					const resent = (yield* one('SELECT expires_at FROM sys_invitation WHERE id = $1', invId))[0];
-					expect(Date.parse(String(resent?.['expires_at']))).toBe(t1 + 30 * DAY);
+						// verify_code creates a 14-day session
+						yield* send_code(h, 'access-test@acme.example', '10.0.0.1');
+						const verified = yield* verify_code(
+							h,
+							'access-test@acme.example',
+							lastCode(),
+							'10.0.0.1'
+						);
+						expect(Date.parse(verified.expiresAt)).toBe(t1 + 14 * DAY);
 
-					// verify_code creates a 14-day session
-					yield* send_code(h, 'access-test@acme.example', '10.0.0.1');
-					const verified = yield* verify_code(h, 'access-test@acme.example', lastCode(), '10.0.0.1');
-					expect(Date.parse(verified.expiresAt)).toBe(t1 + 14 * DAY);
+						// mint also honors session_days
+						const minted = yield* mint(h, verified.user);
+						expect(Date.parse(minted.expiresAt)).toBe(t1 + 14 * DAY);
 
-					// mint also honors session_days
-					const minted = yield* mint(h, verified.user);
-					expect(Date.parse(minted.expiresAt)).toBe(t1 + 14 * DAY);
-
-					// 1-day sessions slide after 12 hours so daily users are not logged out at hour 24
-					yield* applyWorkspaceSettings(h, m, auth, {
-						op: 'set_access',
-						input: { invitation_days: 1, session_days: 1 }
-					});
-					const shortSession = yield* mint(h, verified.user);
-					expect(Date.parse(shortSession.expiresAt)).toBe(t1 + DAY);
-					yield* TestClock.adjust('12 hours');
-					const t2 = yield* Clock.currentTimeMillis;
-					const authed = yield* authenticate(h, shortSession.token);
-					expect(authed.expiresAt).toBe(t2 + DAY);
-				})
-			)
+						// 1-day sessions slide after 12 hours so daily users are not logged out at hour 24
+						yield* applyWorkspaceSettings(h, m, auth, {
+							op: 'set_access',
+							input: { invitation_days: 1, session_days: 1 }
+						});
+						const shortSession = yield* mint(h, verified.user);
+						expect(Date.parse(shortSession.expiresAt)).toBe(t1 + DAY);
+						yield* TestClock.adjust('12 hours');
+						const t2 = yield* Clock.currentTimeMillis;
+						const authed = yield* authenticate(h, shortSession.token);
+						expect(authed.expiresAt).toBe(t2 + DAY);
+					})
+				)
 		);
 	});
 });

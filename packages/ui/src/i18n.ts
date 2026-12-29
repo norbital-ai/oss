@@ -8,6 +8,8 @@ export const UI_TEXT = {
 	resize: 'Resize',
 	save: 'Save',
 	saving: 'Saving…',
+	saveAsDraft: 'Save as draft',
+	discardLocalDraft: 'Discard draft',
 	requestApproval: 'Request approval',
 	proposalBeyond: 'Also written, though not in this form',
 	proposalWritesElsewhere:

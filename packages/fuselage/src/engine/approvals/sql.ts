@@ -1,5 +1,5 @@
 import { literal } from '@norbital-ai/store';
-import { OPEN } from './machine.ts';
+import { OPEN } from './machine.kernel.ts';
 
 /** Native state spelling comes from the machine; compact preserves history SQL's existing bytes. */
 export const open_sql = (column: 'state' | 'a.state' | 'ap.state', compact = false): string =>
@@ -14,4 +14,5 @@ export const record_op_sql = (a: 'fus_approvals' | 'a'): string =>
 /** The step request `a` waits on. */
 export const step_sql = (a: string): string => `(${a}.route -> 'steps' -> ${a}.step)`;
 /** A stored step's gates as a jsonb array: `all` of them, or the one gate it is (snapshot.ts `stepGates`). */
-export const gates_sql = (step: string): string => `coalesce(${step} -> 'all', jsonb_build_array(${step}))`;
+export const gates_sql = (step: string): string =>
+	`coalesce(${step} -> 'all', jsonb_build_array(${step}))`;

@@ -107,7 +107,9 @@ read; the browser skips the cards out of sight.
 			>
 				<span class="flex items-start justify-between gap-2">
 					<span class="flex min-w-0 flex-wrap items-center gap-1">
-						<span class="font-mono text-micro text-muted-foreground tabular-nums">#{card.number}</span>
+						<span class="font-mono text-micro text-muted-foreground tabular-nums"
+							>#{card.number}</span
+						>
 						<Badge variant="outline">{card.kindLabel}</Badge>
 						{#if lane === 'closed'}
 							<Badge variant={status.variant}>{card.statusLabel}</Badge>
@@ -135,7 +137,9 @@ read; the browser skips the cards out of sight.
 						<span>{age(card.updated_at, t)}</span>
 					</span>
 				</span>
-				<span class="line-clamp-2 text-[13px] leading-snug font-medium text-foreground">{card.title}</span>
+				<span class="line-clamp-2 text-[13px] leading-snug font-medium text-foreground"
+					>{card.title}</span
+				>
 				{#if card.route !== null}
 					<code class="truncate font-mono text-micro text-muted-foreground">{card.route}</code>
 				{/if}

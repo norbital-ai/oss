@@ -131,12 +131,15 @@ export async function load_active_locale(
 	workspaceLocale: string,
 	loaders: LocaleLoaders
 ): Promise<LocaleTexts> {
-	const printing = typeof location !== 'undefined' && new URL(location.href).searchParams.has('print');
-	const tag = (printing ? workspaceLocale : chosenLocale(workspaceLocale)).toLowerCase();
+	const printing =
+		typeof location !== 'undefined' && new URL(location.href).searchParams.has('print');
+	const available = [workspaceLocale, ...Object.keys(loaders)];
+	const tag = (printing ? workspaceLocale : chosenLocale(workspaceLocale, available)).toLowerCase();
 	const primary = tag.split('-')[0] ?? tag;
 	// the framework's own Chinese copy is a chunk of its own, fetched before a Chinese page first renders
 	if (primary === 'zh') await load_framework_zh();
-	const chosenKey = loaders[tag] !== undefined ? tag : loaders[primary] !== undefined ? primary : undefined;
+	const chosenKey =
+		loaders[tag] !== undefined ? tag : loaders[primary] !== undefined ? primary : undefined;
 	const loader = chosenKey === undefined ? undefined : loaders[chosenKey];
 	if (chosenKey === undefined || loader === undefined) return {};
 	const mod = await loader();
@@ -156,8 +159,7 @@ export function mount_shell(target: HTMLElement, config: ShellMountConfig): () =
 		const closing = close;
 		void closing().finally(() => {
 			// a second choice may have waited for the same end: one shell is drawn
-			if (close === closing && !ended)
-				close = show(target, { ...config, locales }, redraw);
+			if (close === closing && !ended) close = show(target, { ...config, locales }, redraw);
 		});
 	}).pipe(
 		Effect.catch((error) =>

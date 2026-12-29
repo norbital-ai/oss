@@ -5,7 +5,13 @@ import { Schema } from 'effect';
 import { NODE_SHIM } from '../src/engine/agent/run-js-node.ts';
 
 const evaluate = (source: string, native = false) => {
-	const context = vm.createContext({ TextEncoder, TextDecoder, atob, btoa, ...(native ? { Buffer: NativeBuffer } : {}) });
+	const context = vm.createContext({
+		TextEncoder,
+		TextDecoder,
+		atob,
+		btoa,
+		...(native ? { Buffer: NativeBuffer } : {})
+	});
 	if (!native) vm.runInContext(NODE_SHIM, context);
 	const result: unknown = vm.runInContext(source, context);
 	return Schema.decodeUnknownSync(Schema.Json)(structuredClone(result));
@@ -43,7 +49,8 @@ describe('file-run Buffer accessors', () => {
 	});
 
 	it('retains the existing accessor surface, default offset, class descriptors and Uint aliases', () => {
-		expect(evaluate(`(() => {
+		expect(
+			evaluate(`(() => {
 			const b = Buffer.alloc(8), names = Object.getOwnPropertyNames(Buffer.prototype);
 			const readers = names.filter((name) => /^read[A-Z]/.test(name) && !name.includes('Uint'));
 			const writers = names.filter((name) => /^write[A-Z]/.test(name) && !name.includes('Uint'));
@@ -59,15 +66,39 @@ describe('file-run Buffer accessors', () => {
 				defaults: [b.writeUInt16LE(4660), b.readUInt16LE(), b.readUint16LE(), b.readUInt8()],
 				unsupported: [typeof b.writeFloatBE, typeof b.writeDoubleBE, typeof b.writeBigUInt64LE, typeof b.readBigInt64LE]
 			};
-		})()`)).toEqual({
+		})()`)
+		).toEqual({
 			readers: [
-				'readUInt8', 'readInt8', 'readUInt16LE', 'readUInt16BE', 'readInt16LE', 'readInt16BE',
-				'readUInt32LE', 'readUInt32BE', 'readInt32LE', 'readInt32BE', 'readFloatLE', 'readFloatBE',
-				'readDoubleLE', 'readDoubleBE', 'readBigUInt64LE', 'readBigUInt64BE'
+				'readUInt8',
+				'readInt8',
+				'readUInt16LE',
+				'readUInt16BE',
+				'readInt16LE',
+				'readInt16BE',
+				'readUInt32LE',
+				'readUInt32BE',
+				'readInt32LE',
+				'readInt32BE',
+				'readFloatLE',
+				'readFloatBE',
+				'readDoubleLE',
+				'readDoubleBE',
+				'readBigUInt64LE',
+				'readBigUInt64BE'
 			],
 			writers: [
-				'writeUInt8', 'writeInt8', 'writeUInt16LE', 'writeUInt16BE', 'writeInt16LE', 'writeInt16BE',
-				'writeUInt32LE', 'writeUInt32BE', 'writeInt32LE', 'writeInt32BE', 'writeFloatLE', 'writeDoubleLE'
+				'writeUInt8',
+				'writeInt8',
+				'writeUInt16LE',
+				'writeUInt16BE',
+				'writeInt16LE',
+				'writeInt16BE',
+				'writeUInt32LE',
+				'writeUInt32BE',
+				'writeInt32LE',
+				'writeInt32BE',
+				'writeFloatLE',
+				'writeDoubleLE'
 			],
 			descriptors: true,
 			aliases: true,
@@ -77,7 +108,8 @@ describe('file-run Buffer accessors', () => {
 	});
 
 	it('retains DataView bounds and receiver failures without exposing bytes beyond a subarray', () => {
-		expect(evaluate(`(() => {
+		expect(
+			evaluate(`(() => {
 			const b = Buffer.alloc(16).subarray(4, 7);
 			const failure = (operation) => { try { operation(); return null; } catch (error) { return error.name; } };
 			return [
@@ -86,6 +118,15 @@ describe('file-run Buffer accessors', () => {
 				failure(() => b.readUInt8(-1)), failure(() => b.writeUInt8(1, -1)),
 				failure(() => Buffer.prototype.readUInt8.call({}))
 			];
-		})()`)).toEqual(['RangeError', 'RangeError', 'RangeError', 'RangeError', 'RangeError', 'RangeError', 'TypeError']);
+		})()`)
+		).toEqual([
+			'RangeError',
+			'RangeError',
+			'RangeError',
+			'RangeError',
+			'RangeError',
+			'RangeError',
+			'TypeError'
+		]);
 	});
 });

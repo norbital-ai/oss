@@ -86,7 +86,9 @@ function forms(
 				const asked = Object.entries(definition.configuration ?? {}).filter(
 					([, kind]) => kind.optional !== true && kind.default === undefined
 				);
-				const configuration = Object.fromEntries(asked.map(([name, kind]) => [name, `<${kind.kind}>`]));
+				const configuration = Object.fromEntries(
+					asked.map(([name, kind]) => [name, `<${kind.kind}>`])
+				);
 				return (
 					JSON.stringify({
 						request: {
@@ -159,9 +161,7 @@ const modelItem = ({ m, a, t, acts, roots, totals, named }: MapView, name: strin
 		total = totals.get(name);
 	return [
 		`${name} "${before(t(spec.description), '\n').trim()}"${total === undefined ? '' : ` · ${total} ${total === 1 ? 'row' : 'rows'}`}`,
-		...(queries.length === 0
-			? ['  write-only']
-			: line('queries', queries)),
+		...(queries.length === 0 ? ['  write-only'] : line('queries', queries)),
 		...(writes.length === 0 ? ['  read-only'] : line('writes', writes)),
 		...(named ? [] : line('search', Object.keys(spec.search?.indexes ?? {}))),
 		...line('effects and notices on', effects),
@@ -229,7 +229,9 @@ const mapSections = ({ m, a, acts, roots }: MapView): readonly MapSection[] => [
 /** One asked name in full: its item of the map, then its card. */
 const namedItem = (view: MapView, sections: readonly MapSection[], name: string): string => {
 	const item = sections.find((one) => one.names.includes(name))?.render(view, name);
-	const parts = [item, modelCard(view.m, view.a, name, view.shapes)].filter((part) => part !== undefined);
+	const parts = [item, modelCard(view.m, view.a, name, view.shapes)].filter(
+		(part) => part !== undefined
+	);
 	return parts.length === 0 ? `Nothing named ${name} that you can reach.` : parts.join('\n');
 };
 
@@ -339,7 +341,11 @@ const inputsOf = Effect.fnUntraced(function* (
 	if (known.length === 0) return paths.map((path) => noCall(path, part));
 	if (typing === undefined)
 		return ['This host runs no type checker: write calls from the Code Mode API.'];
-	const types = yield* typeTexts(typing, declared, known.map(({ path, type }) => [path, type] as const)),
+	const types = yield* typeTexts(
+			typing,
+			declared,
+			known.map(({ path, type }) => [path, type] as const)
+		),
 		calls = new Map(
 			known.map(({ path, call }) => {
 				const type = types.get(path);
@@ -389,7 +395,9 @@ export const settingsLines = (
 			`retention cleanup now, workspace time: ${JSON.stringify(retention)}; ${settingCall('set_retention')}`,
 			`theme now: ${JSON.stringify(theme)}; ${settingCall('set_theme')}`,
 			`disabled automations now: ${JSON.stringify(disabled_automations)}; ${settingCall('set_automation_enabled')}`,
-			...(signup === null ? [] : [`sign-up now: ${JSON.stringify(signup)}; ${settingCall('setSignup')}`]),
+			...(signup === null
+				? []
+				: [`sign-up now: ${JSON.stringify(signup)}; ${settingCall('setSignup')}`]),
 			...['notifications', 'inviteMany', 'revokeInvitation', 'resendInvitation'].map(settingCall)
 		]
 	);
@@ -442,7 +450,10 @@ const systemReport = Effect.fnUntraced(function* (
 			name: String(row['name'] ?? ''),
 			integration: String(row['integration'] ?? 'mcp'),
 			owner: typeof row['owner'] === 'string' ? row['owner'] : null,
-			configuration: Option.getOrElse(Schema.decodeUnknownOption(Schema.Json)(row['configuration']), () => ({}))
+			configuration: Option.getOrElse(
+				Schema.decodeUnknownOption(Schema.Json)(row['configuration']),
+				() => ({})
+			)
 		}))
 	}).map((policy) => ({
 		policy: policy.name,
@@ -502,7 +513,9 @@ export function bindDescribeWorkspaceTool(
 			);
 		const setup = [
 			...servers.map((name) => mcpReport(offers(mcpTool.name) ? x.mcpTools : [], name)),
-			...(names.some((name) => SYSTEM_NAMES.has(name)) ? [yield* systemReport(x, names, offers)] : [])
+			...(names.some((name) => SYSTEM_NAMES.has(name))
+				? [yield* systemReport(x, names, offers)]
+				: [])
 		];
 		const inputs = yield* inputsOf(x.typeService, declared, calls, part);
 		if (names.length > 0 && other.length === 0) return ok([...inputs, ...setup].join('\n\n'));
@@ -533,12 +546,14 @@ export function bindSkillTool(skillsMap: ToolContext['skills'], add: AddTool): v
 		if (skill === undefined) return err(`No skill '${name}'. Skills: ${names.join(', ')}`);
 		if (file === undefined) return ok(skillText(skill));
 		const files = filesOf(skill),
-			text = (path: string) => Effect.map(skill.read(path), (bytes) => new TextDecoder().decode(bytes));
+			text = (path: string) =>
+				Effect.map(skill.read(path), (bytes) => new TextDecoder().decode(bytes));
 		if (files.includes(file)) return ok(yield* text(file));
 		// (named without its folder or its ending)
 		const plain = (path: string) => path.slice(path.lastIndexOf('/') + 1).replace(/\.\w+$/, ''),
 			[near, second] = files.filter((one) => plain(one) === plain(file));
-		if (near !== undefined && second === undefined) return ok(`${file} is ${near}:\n\n${yield* text(near)}`);
+		if (near !== undefined && second === undefined)
+			return ok(`${file} is ${near}:\n\n${yield* text(near)}`);
 		return ok(`${name} has no file '${file}': this is the skill itself.\n\n${skillText(skill)}`);
 	});
 }

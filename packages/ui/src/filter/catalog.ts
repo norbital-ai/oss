@@ -298,8 +298,7 @@ function resolveInline(
 			nullable ||= k.of.optional === true;
 			k = unwrapShape(k.of);
 		} else if (k.kind === 'union' && 'arms' in k) {
-			if (arm === undefined && name === k.by)
-				k = { kind: 'enum', values: Object.keys(k.arms) };
+			if (arm === undefined && name === k.by) k = { kind: 'enum', values: Object.keys(k.arms) };
 			else return null;
 		} else return null;
 		if (arm !== undefined) {

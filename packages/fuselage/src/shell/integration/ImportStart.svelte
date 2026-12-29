@@ -79,7 +79,8 @@
 									required
 									value={value.date}
 									oninput={(event) =>
-										value.kind === 'since' && on_change({ ...value, date: event.currentTarget.value })}
+										value.kind === 'since' &&
+										on_change({ ...value, date: event.currentTarget.value })}
 								/>
 							</label>
 						{/if}

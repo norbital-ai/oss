@@ -20,7 +20,12 @@ const unavailable = (): never => {
 type PublicRead = WireRead & { readonly m: 'query' | 'view' | 'aggregate' | 'history' };
 type Lookup = (read: PublicRead) => Json | undefined;
 
-const pageRead = <A>(lookup: Lookup, method: PublicRead['m'], args: readonly Json[], schema: () => Schema.Decoder<A>): PermittedQuery<A> => {
+const pageRead = <A>(
+	lookup: Lookup,
+	method: PublicRead['m'],
+	args: readonly Json[],
+	schema: () => Schema.Decoder<A>
+): PermittedQuery<A> => {
 	const read = { m: method, a: args.map(read_wire) };
 	let prepared: Schema.Decoder<A> | undefined;
 	const decoder = () => prepared ?? (prepared = schema());
@@ -43,7 +48,9 @@ const pageRead = <A>(lookup: Lookup, method: PublicRead['m'], args: readonly Jso
 		},
 		get error() {
 			const value = lookup(read);
-			return value === undefined ? undefined : Option.getOrUndefined(Result.getFailure(readValue(decoder, value)));
+			return value === undefined
+				? undefined
+				: Option.getOrUndefined(Result.getFailure(readValue(decoder, value)));
 		}
 	};
 	const effect = Object.assign(
@@ -63,7 +70,9 @@ const pageRead = <A>(lookup: Lookup, method: PublicRead['m'], args: readonly Jso
 const publicServerContext = (boot: PublicBoot, now: string, lookup: Lookup) => {
 	const page: Omit<PublicClient, 'ui'> = {
 		...public_context(boot),
-		...page_reads(boot.read_catalog, (method, args, schema) => pageRead(lookup, method, args, schema)),
+		...page_reads(boot.read_catalog, (method, args, schema) =>
+			pageRead(lookup, method, args, schema)
+		),
 		refresh: unavailable,
 		clock: () => ({
 			now,
@@ -87,11 +96,27 @@ const publicServerContext = (boot: PublicBoot, now: string, lookup: Lookup) => {
 		t: (key, vars) => message_text(boot.messages, key, vars),
 		text: row_text(boot.workspace.locale)
 	};
-	const views = view_client({ ...page, native_act: unavailable, native_query: <A>(read: WireRead, schema: Schema.Decoder<A>) => {
-		if (read.m !== 'query' && read.m !== 'view' && read.m !== 'aggregate' && read.m !== 'history')
-			throw new ReadFailed({ code: 'protocol', message: 'This read is unavailable on a public page.' });
-		return pageRead(lookup, read.m, read.a, () => schema);
-	} }, boot.read_catalog, boot.catalog);
+	const views = view_client(
+		{
+			...page,
+			native_act: unavailable,
+			native_query: <A>(read: WireRead, schema: Schema.Decoder<A>) => {
+				if (
+					read.m !== 'query' &&
+					read.m !== 'view' &&
+					read.m !== 'aggregate' &&
+					read.m !== 'history'
+				)
+					throw new ReadFailed({
+						code: 'protocol',
+						message: 'This read is unavailable on a public page.'
+					});
+				return pageRead(lookup, read.m, read.a, () => schema);
+			}
+		},
+		boot.read_catalog,
+		boot.catalog
+	);
 	const ctx: PublicClient = { ...page, ui: public_ui(boot, page, views) };
 	return ctx;
 };
@@ -118,10 +143,18 @@ export const renderPublicPage = Effect.fnUntraced(function* <E>(
 			pending,
 			([key, request]) =>
 				read(request).pipe(
-					Effect.flatMap((value) => Effect.try({
-						try: () => read_wire(value),
-						catch: (error) => error instanceof ReadFailed ? error : new ReadFailed({ code: 'protocol', message: 'The public page returned an invalid read value.' })
-					})),
+					Effect.flatMap((value) =>
+						Effect.try({
+							try: () => read_wire(value),
+							catch: (error) =>
+								error instanceof ReadFailed
+									? error
+									: new ReadFailed({
+											code: 'protocol',
+											message: 'The public page returned an invalid read value.'
+										})
+						})
+					),
 					Effect.map((encoded) => reads.set(key, encoded))
 				),
 			{ concurrency: 'unbounded', discard: true }

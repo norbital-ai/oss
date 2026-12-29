@@ -89,7 +89,8 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 		| {
 				readonly kind: 'bubble';
 				readonly anchor: DOMRect;
-				readonly link: { readonly editing: false } | { readonly editing: true; readonly draft: string };
+				readonly link:
+					{ readonly editing: false } | { readonly editing: true; readonly draft: string };
 		  };
 	let slashDismissedAt = $state<number | null>(null);
 	let overlay = $state.raw<Overlay>({ kind: 'none' });
@@ -258,7 +259,12 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 
 		// 1. Floating `/` slash command menu when collapsed in a normal textblock (not codeBlock)
 		if (empty && !live.isActive('codeBlock')) {
-			const before = resolvedFrom.parent.textBetween(0, resolvedFrom.parentOffset, undefined, '\ufffc');
+			const before = resolvedFrom.parent.textBetween(
+				0,
+				resolvedFrom.parentOffset,
+				undefined,
+				'\ufffc'
+			);
 			const match = /(?:^|\s)(\/[^\s/]*)$/.exec(before);
 			if (match !== null) {
 				const token = match[1] ?? '/';
@@ -476,7 +482,9 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 	const bubbleActive = $derived.by(() => {
 		void revision;
 		const live = editor;
-		return live === null ? bubbleTools.map(() => false) : bubbleTools.map((tool) => tool.active(live));
+		return live === null
+			? bubbleTools.map(() => false)
+			: bubbleTools.map((tool) => tool.active(live));
 	});
 	const linkActive = $derived.by(() => {
 		void revision;

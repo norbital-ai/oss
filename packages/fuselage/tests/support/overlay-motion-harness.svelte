@@ -17,7 +17,12 @@
 	<div style="position:fixed;top:320px;right:24px">
 		<Tooltip text={longText} delay_duration={0}>
 			{#snippet trigger({ props })}
-				<button type="button" data-testid="edge-tooltip-trigger" style="width:24px;height:24px" {...props}>
+				<button
+					type="button"
+					data-testid="edge-tooltip-trigger"
+					style="width:24px;height:24px"
+					{...props}
+				>
 					i
 				</button>
 			{/snippet}
@@ -27,7 +32,12 @@
 	<div style="position:fixed;top:12px;right:24px">
 		<Tooltip text={longText} delay_duration={0}>
 			{#snippet trigger({ props })}
-				<button type="button" data-testid="flip-tooltip-trigger" style="width:24px;height:24px" {...props}>
+				<button
+					type="button"
+					data-testid="flip-tooltip-trigger"
+					style="width:24px;height:24px"
+					{...props}
+				>
 					f
 				</button>
 			{/snippet}
@@ -36,7 +46,9 @@
 
 	<div style="position:fixed;top:320px;left:96px">
 		<Popover.Root bind:open={popoverOpen}>
-			<Popover.Trigger data-testid="popover-trigger" style="height:32px;width:48px">Menu</Popover.Trigger>
+			<Popover.Trigger data-testid="popover-trigger" style="height:32px;width:48px"
+				>Menu</Popover.Trigger
+			>
 			<Popover.Content align="start" side="bottom" style="width:256px">
 				<div data-testid="popover-body">Popover content</div>
 			</Popover.Content>

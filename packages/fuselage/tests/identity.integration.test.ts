@@ -1,5 +1,5 @@
 import { describe, expect, it, layer } from '@effect/vitest';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import { Clock, Context, Effect, Layer, Result, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { randomUUID } from 'node:crypto';
@@ -33,7 +33,11 @@ import type { EngineManifest } from '../src/engine/manifest.ts';
 import { memory_audit_layer } from './support/audit.ts';
 import { teams_sql } from './support/teams.ts';
 
-const TEAMS = { Sales: { policies: ['sales'] }, Company: { policies: ['finance'] }, Finance: { policies: ['finance'] } };
+const TEAMS = {
+	Sales: { policies: ['sales'] },
+	Company: { policies: ['finance'] },
+	Finance: { policies: ['finance'] }
+};
 
 const m: EngineManifest = {
 	needs: [],
@@ -96,7 +100,7 @@ class IdentityFixture extends Context.Service<IdentityFixture, Effect.Success<ty
 	'test/IdentityFixture'
 ) {}
 const IdentityFixtureLive = Layer.effect(IdentityFixture, fixture).pipe(
-	Layer.provide(Layer.mergeAll(TestDb.layer(m), NodeCrypto.layer, memory_audit_layer))
+	Layer.provide(Layer.mergeAll(TestDb.layer(m), BunCrypto.layer, memory_audit_layer))
 );
 
 it.live(
@@ -162,7 +166,7 @@ it.effect(
 				_tag: 'IdentityRefusal',
 				code: 'forbidden'
 			});
-		}).pipe(Effect.provide(Layer.mergeAll(TestDb.layer(m), NodeCrypto.layer, memory_audit_layer)))
+		}).pipe(Effect.provide(Layer.mergeAll(TestDb.layer(m), BunCrypto.layer, memory_audit_layer)))
 );
 
 it.effect('founder bootstrap does not promote an inactive or external seeded identity', () =>
@@ -178,7 +182,7 @@ it.effect('founder bootstrap does not promote an inactive or external seeded ide
 				code: 'forbidden'
 			});
 		expect(yield* one('SELECT count(*)::int AS n FROM sys_user WHERE admin')).toEqual([{ n: 0 }]);
-	}).pipe(Effect.provide(Layer.mergeAll(TestDb.layer(m), NodeCrypto.layer, memory_audit_layer)))
+	}).pipe(Effect.provide(Layer.mergeAll(TestDb.layer(m), BunCrypto.layer, memory_audit_layer)))
 );
 
 for (const valid of [true, false])
@@ -222,7 +226,7 @@ for (const valid of [true, false])
 				expect(yield* one('SELECT attempts FROM sys_challenge')).toEqual([{ attempts: 0 }]);
 				const winner = yield* verify_code(host, address, '123456', ip);
 				expect(yield* authenticate(host, winner.token)).toMatchObject({ user: winner.user });
-			}).pipe(Effect.provide(Layer.mergeAll(TestDb.layer(m), NodeCrypto.layer, memory_audit_layer)))
+			}).pipe(Effect.provide(Layer.mergeAll(TestDb.layer(m), BunCrypto.layer, memory_audit_layer)))
 	);
 
 it.effect('parallel wrong sign-in codes each spend an attempt', () =>
@@ -239,7 +243,7 @@ it.effect('parallel wrong sign-in codes each spend an attempt', () =>
 		expect(yield* Effect.flip(verify_code(h, 'race@acme.example', code, '3.3.3.3'))).toMatchObject({
 			code: 'invalid_code'
 		});
-	}).pipe(Effect.provide(Layer.mergeAll(TestDb.layer(m), NodeCrypto.layer, memory_audit_layer)))
+	}).pipe(Effect.provide(Layer.mergeAll(TestDb.layer(m), BunCrypto.layer, memory_audit_layer)))
 );
 
 it.effect(
@@ -283,7 +287,7 @@ it.effect(
 			});
 			expect(outbox).toHaveLength(2);
 			expect(yield* one('SELECT count(*)::int AS n FROM sys_challenge')).toEqual([{ n: 0 }]);
-		}).pipe(Effect.provide(Layer.mergeAll(TestDb.layer(m), NodeCrypto.layer, memory_audit_layer)))
+		}).pipe(Effect.provide(Layer.mergeAll(TestDb.layer(m), BunCrypto.layer, memory_audit_layer)))
 );
 
 layer(IdentityFixtureLive)((it) => {
@@ -415,7 +419,9 @@ layer(IdentityFixtureLive)((it) => {
 						Date.now()
 					);
 					expect(
-						yield* Effect.flip(send_code({ ...h, windows: fresh }, 'flood@acme.example', '3.3.3.10'))
+						yield* Effect.flip(
+							send_code({ ...h, windows: fresh }, 'flood@acme.example', '3.3.3.10')
+						)
 					).toMatchObject({ code: 'rate_limited' });
 					const stored = JSON.stringify(yield* one('SELECT * FROM fus_rate'));
 					expect(stored).not.toContain('flood');
@@ -577,28 +583,25 @@ layer(IdentityFixtureLive)((it) => {
 			})
 		);
 
-		it.effect(
-			'member and invitation writes retain history',
-			() =>
-				Effect.gen(function* () {
-					const { one } = yield* IdentityFixture;
-					const history = yield* one(
-						'SELECT collection, op, actor, changes FROM fus_history WHERE record::text = $1 ORDER BY at, revision',
-						invited
-					);
-					expect(history[0]).toMatchObject({
-						collection: 'sys_user',
-						op: 'create',
-						actor: `member:${invited}`,
-						changes: expect.objectContaining({ email: 'rep@acme.example' })
-					});
-					expect(
-						yield* one(
-							`SELECT op FROM fus_history WHERE collection = 'sys_invitation' AND changes->>'email' = 'rep@acme.example'`
-						)
-					).toEqual([{ op: 'create' }]);
-				})
+		it.effect('member and invitation writes retain history', () =>
+			Effect.gen(function* () {
+				const { one } = yield* IdentityFixture;
+				const history = yield* one(
+					'SELECT collection, op, actor, changes FROM fus_history WHERE record::text = $1 ORDER BY at, revision',
+					invited
+				);
+				expect(history[0]).toMatchObject({
+					collection: 'sys_user',
+					op: 'create',
+					actor: `member:${invited}`,
+					changes: expect.objectContaining({ email: 'rep@acme.example' })
+				});
+				expect(
+					yield* one(
+						`SELECT op FROM fus_history WHERE collection = 'sys_invitation' AND changes->>'email' = 'rep@acme.example'`
+					)
+				).toEqual([{ op: 'create' }]);
+			})
 		);
-
 	});
 });

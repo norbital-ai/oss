@@ -64,7 +64,9 @@ The live status of one automation run: queued, running with its progress, or its
 			{#snippet children(page)}
 				{@const r = page.rows[0]}
 				{#if r === undefined}
-					<p role="status" class="text-muted-foreground">{msg(fuselage, 'run.not_found', { id })}</p>
+					<p role="status" class="text-muted-foreground">
+						{msg(fuselage, 'run.not_found', { id })}
+					</p>
 				{:else}
 					{@const p = progressOf(r)}
 					{@const stage = progressText(r)}

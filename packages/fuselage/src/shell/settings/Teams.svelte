@@ -157,8 +157,7 @@
 					? NODE_W
 					: Math.max(
 							NODE_W,
-							kids.reduce((sum, kid) => sum + measure(kid.id, stack), 0) +
-								(kids.length - 1) * GAP_X
+							kids.reduce((sum, kid) => sum + measure(kid.id, stack), 0) + (kids.length - 1) * GAP_X
 						);
 			stack.delete(id);
 			widths.set(id, total);
@@ -258,16 +257,18 @@
 		if (current === undefined || current.parent === source) return;
 		error = null;
 		fork(
-			fuselage.native_act({ 'sys_team.update': [{ target: { id: target }, set: { parent: source } }] }).pipe(
-				Effect.tap((outcome) =>
-					Effect.sync(() => {
-						if (outcome.kind !== 'committed') {
-							error = t('Could not update the parent team.');
-						}
-					})
+			fuselage
+				.native_act({ 'sys_team.update': [{ target: { id: target }, set: { parent: source } }] })
+				.pipe(
+					Effect.tap((outcome) =>
+						Effect.sync(() => {
+							if (outcome.kind !== 'committed') {
+								error = t('Could not update the parent team.');
+							}
+						})
+					),
+					Effect.andThen(reload())
 				),
-				Effect.andThen(reload())
-			),
 			(cause) => {
 				error = cause.message;
 			}
@@ -434,7 +435,9 @@
 			</SvelteFlow>
 		</div>
 		<p class="text-meta shrink-0">
-			{t('Click a team to edit its policies, or drag from a team’s bottom handle to connect a sub-team.')}
+			{t(
+				'Click a team to edit its policies, or drag from a team’s bottom handle to connect a sub-team.'
+			)}
 		</p>
 	{/if}
 </div>

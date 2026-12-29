@@ -23,14 +23,22 @@ const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.i
 /** A row's resolved label and its kept translations: the engine answers them on every read level, related rows included. */
 export const RowLevelFields = {
 	$label: Schema.optionalKey(Schema.NullOr(Schema.String)),
-	$i18n: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)))
+	$i18n: Schema.optionalKey(
+		Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String))
+	)
 };
 /** Native root-row state shared by query answers and declared row outputs. */
 export const RowStateFields = {
 	...RowLevelFields,
-	$sync: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({
-		status: Schema.Literals(['pending', 'ok', 'failed']), message: Schema.optionalKey(Schema.String)
-	}))),
+	$sync: Schema.optionalKey(
+		Schema.Record(
+			Schema.String,
+			Schema.Struct({
+				status: Schema.Literals(['pending', 'ok', 'failed']),
+				message: Schema.optionalKey(Schema.String)
+			})
+		)
+	),
 	$approval: Schema.optionalKey(RowApprovalSchema),
 	$records: Schema.optionalKey(Schema.Array(Schema.String))
 };
@@ -80,27 +88,39 @@ export const PermissionScopeSchema: Schema.Codec<PermissionScope> = Schema.Union
 ]);
 /** The rows judged in one pass: one read and one guest run judge them all. */
 export const JUDGED_ROWS = 10;
-type AnsweredRow = { readonly key: string; readonly root: string; readonly id: string; readonly row: Json };
+type AnsweredRow = {
+	readonly key: string;
+	readonly root: string;
+	readonly id: string;
+	readonly row: Json;
+};
 /**
  * A read's records, root by root (`key` names one across roots); an aggregate answers none. A named read answers its
  * `model`'s page alone; without one, `answer` holds a page per root.
  */
 export function answered_rows(answer: Json | undefined, model?: string): readonly AnsweredRow[] {
 	if (!Predicate.isObject(answer)) return [];
-	return Object.entries<Json>(model === undefined ? answer : { [model]: answer }).flatMap(([root, page]) => {
-		const rows = Predicate.isObject(page) && 'rows' in page ? page['rows'] : undefined;
-		return !jsonArray(rows)
-			? []
-			: rows.flatMap((row): AnsweredRow[] => {
-					const id = Predicate.isObject(row) && 'id' in row ? row['id'] : undefined;
-					return typeof id === 'string' ? [{ key: `${root}\u0000${id}`, root, id, row }] : [];
-				});
-	});
+	return Object.entries<Json>(model === undefined ? answer : { [model]: answer }).flatMap(
+		([root, page]) => {
+			const rows = Predicate.isObject(page) && 'rows' in page ? page['rows'] : undefined;
+			return !jsonArray(rows)
+				? []
+				: rows.flatMap((row): AnsweredRow[] => {
+						const id = Predicate.isObject(row) && 'id' in row ? row['id'] : undefined;
+						return typeof id === 'string' ? [{ key: `${root}\u0000${id}`, root, id, row }] : [];
+					});
+		}
+	);
 }
 /** Their ids by root. */
-export const ids_by_root = (rows: readonly AnsweredRow[]): { readonly [root: string]: readonly string[] } =>
+export const ids_by_root = (
+	rows: readonly AnsweredRow[]
+): { readonly [root: string]: readonly string[] } =>
 	Object.fromEntries(
-		[...Map.groupBy(rows, ({ root }) => root)].map(([root, group]) => [root, group.map(({ id }) => id)])
+		[...Map.groupBy(rows, ({ root }) => root)].map(([root, group]) => [
+			root,
+			group.map(({ id }) => id)
+		])
 	);
 const Change = { field: Schema.String, current: Schema.Json, restored: Schema.Json };
 /** Historical changes retain their own schema version and wire values, including removed names and changed kinds. */
@@ -110,7 +130,9 @@ export const HistoryRevisionSchema = Schema.Struct({
 	actor: Schema.NullOr(Schema.Struct({ kind: Schema.String, id: Schema.String })),
 	cause: Schema.Literals(['direct', 'cascade', 'derived', 'seed', 'erased', 'restored']),
 	restored_from: Schema.NullOr(Schema.Int),
-	approval: Schema.NullOr(Schema.Struct({ request: Schema.String, status: Schema.NullOr(ApprovalStatus) })),
+	approval: Schema.NullOr(
+		Schema.Struct({ request: Schema.String, status: Schema.NullOr(ApprovalStatus) })
+	),
 	changed: Schema.Record(Schema.String, Schema.Json),
 	schema_version: Schema.String,
 	incompatible: Schema.Array(Schema.String),

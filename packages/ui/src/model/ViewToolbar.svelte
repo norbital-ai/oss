@@ -147,7 +147,7 @@
 
 <script lang="ts" generics="R extends object = Row">
 	import { FiberSet, Option, Predicate, Schema } from 'effect';
-	
+
 	import { fork, attach } from '../effect/index.js';
 	import { Button } from '../primitives/button/index.js';
 	import * as Popover from '../primitives/popover/index.js';
@@ -313,8 +313,7 @@
 	const picking = $derived(index === null && SLASH.test(text));
 	const menuOf = $derived(picking ? indexes.filter((i) => i.name.startsWith(text.slice(1))) : []);
 	const searchListbox = create_listbox({
-		items: () =>
-			menuOf.map((i) => ({ value: i.name, label: i.name, disabled: i.why !== null })),
+		items: () => menuOf.map((i) => ({ value: i.name, label: i.name, disabled: i.why !== null })),
 		focus: 'virtual',
 		filter: false,
 		on_activate: (item) => {
@@ -441,7 +440,9 @@
 	);
 	// two syncs of one kind are told apart by name: the catalogue's `models.<model>.syncs.<sync>.label`, else the humanized name
 	const told = (text: string, name: string, of: readonly unknown[]) =>
-		of.length > 1 ? `${text} · ${label(words, `${model}.syncs.${name}`, undefined, humanize(name))}` : text;
+		of.length > 1
+			? `${text} · ${label(words, `${model}.syncs.${name}`, undefined, humanize(name))}`
+			: text;
 	const importKey = (sync: string) => `import:${sync}`;
 	type Group = 'actions' | 'import' | 'general';
 	// Every menu row carries its words and handler; bulk edit/delete live in the selection footer/dock.
@@ -518,7 +519,8 @@
 										hint: msg(words, 'view.templateHint'),
 										why: null,
 										button: msg(words, 'view.download'),
-										act: () => fuselage.sync_control(modelName, f.name, { mode: 'template', ...scoped() })
+										act: () =>
+											fuselage.sync_control(modelName, f.name, { mode: 'template', ...scoped() })
 									} satisfies Entry
 								]
 							: []),
@@ -729,7 +731,9 @@
 	type Finding = { at: number; field: string | null; message: string; severity: 'warn' | 'refuse' };
 	const Said = Schema.Struct({
 		key: Schema.String,
-		values: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number])))
+		values: Schema.optionalKey(
+			Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]))
+		)
 	});
 	let imported = $state<{ sync: string; id: string } | null>(null);
 	const importRun = live(() =>
@@ -750,21 +754,23 @@
 			: null
 	);
 	const findings = $derived(
-		(Array.isArray(importOut?.['findings']) ? importOut['findings'] : []).flatMap((f): Finding[] => {
-			if (!Predicate.isObject(f)) return [];
-			// a message key is read in this reader's language; a key their catalogue lacks leaves the stored text
-			const stored = String(f['message'] ?? ''),
-				i18n = Option.getOrUndefined(Schema.decodeUnknownOption(Said)(f['i18n'])),
-				said = i18n === undefined ? stored : words.t(i18n.key, i18n.values);
-			return [
-				{
-					at: typeof f['at'] === 'number' ? f['at'] : 0,
-					field: typeof f['field'] === 'string' ? f['field'] : null,
-					message: said === i18n?.key ? stored : said,
-					severity: f['severity'] === 'warn' ? 'warn' : 'refuse'
-				}
-			];
-		})
+		(Array.isArray(importOut?.['findings']) ? importOut['findings'] : []).flatMap(
+			(f): Finding[] => {
+				if (!Predicate.isObject(f)) return [];
+				// a message key is read in this reader's language; a key their catalogue lacks leaves the stored text
+				const stored = String(f['message'] ?? ''),
+					i18n = Option.getOrUndefined(Schema.decodeUnknownOption(Said)(f['i18n'])),
+					said = i18n === undefined ? stored : words.t(i18n.key, i18n.values);
+				return [
+					{
+						at: typeof f['at'] === 'number' ? f['at'] : 0,
+						field: typeof f['field'] === 'string' ? f['field'] : null,
+						message: said === i18n?.key ? stored : said,
+						severity: f['severity'] === 'warn' ? 'warn' : 'refuse'
+					}
+				];
+			}
+		)
 	);
 	const importStatus = $derived.by((): Status | undefined => {
 		if (imported === null) return undefined;
@@ -774,13 +780,15 @@
 		if (r.status !== 'succeeded')
 			return {
 				state: 'failed',
-				message: r.error?.message ?? r.error?.code ?? catalogText(words, `run.status.${r.status}`, r.status)
+				message:
+					r.error?.message ??
+					r.error?.code ??
+					catalogText(words, `run.status.${r.status}`, r.status)
 			};
 		if (importOut?.['applied'] === false)
 			return {
 				state: 'failed',
-				message: msg(words, 'view.importRefused'
-				)
+				message: msg(words, 'view.importRefused')
 			};
 		return { state: 'done' };
 	});
@@ -874,9 +882,16 @@
 			download_text_file({ name: `${model ?? 'rows'}.csv`, content: text });
 		});
 	}
-	const named = record_labels(() => fuselage, () => kinds.catalog ?? catalog);
+	const named = record_labels(
+		() => fuselage,
+		() => kinds.catalog ?? catalog
+	);
 	/** The catalogue's words for an operator on a path, localized when the viewer's locale overrides English. */
-	const opWords = (op: string, path: string, r?: import('../filter/catalog.js').Resolved | null) => {
+	const opWords = (
+		op: string,
+		path: string,
+		r?: import('../filter/catalog.js').Resolved | null
+	) => {
 		const offered = view?.offers.find((o) => o.op === op && pathOf(o.path).endsWith(path))?.opLabel;
 		const translated = localizedOp(words, op, r ?? null);
 		return words.locale.toLowerCase().startsWith('en') ? (offered ?? translated) : translated;
@@ -906,7 +921,9 @@
 				)
 	);
 	// Keep the primary action with its title on phones. Roving focus follows the visual order.
-	const headingAction = $derived(narrowViewport.current && Boolean(title) && (canNew || showDeniedNew));
+	const headingAction = $derived(
+		narrowViewport.current && Boolean(title) && (canNew || showDeniedNew)
+	);
 	const toolbarItems = $derived.by((): readonly string[] => {
 		const keys: string[] = [];
 		if (about) keys.push('about');
@@ -922,9 +939,7 @@
 		orientation: 'horizontal'
 	});
 	const toolbarRoot = $derived(toolbar.root_attrs());
-	const toolbarLabel = $derived(
-		title || (model === undefined ? undefined : label(words, model))
-	);
+	const toolbarLabel = $derived(title || (model === undefined ? undefined : label(words, model)));
 	const toolbarItemAttrs = (key: string) => ({
 		...toolbar.item_attrs(key),
 		'data-toolbar-item': ''
@@ -979,10 +994,7 @@
 			title={e.why ?? undefined}
 			onclick={() => perform(e.key, e.act)}
 		>
-			{#if st?.state === 'pending'}<Spinner
-					class="size-3.5"
-					label={msg(words, 'view.running')}
-				/>
+			{#if st?.state === 'pending'}<Spinner class="size-3.5" label={msg(words, 'view.running')} />
 			{:else if st?.state === 'done'}<Glyph name="check" class="size-3.5" />{/if}
 			{st?.state === 'done' ? msg(words, 'view.done') : e.button}
 		</Button>
@@ -1044,7 +1056,8 @@
 							data-grant="conditional"
 							onclick={create}
 						>
-							<Glyph name="plus" class="size-4 shrink-0" /><span class={headingAction ? 'truncate' : 'hidden @xl:inline'}
+							<Glyph name="plus" class="size-4 shrink-0" /><span
+								class={headingAction ? 'truncate' : 'hidden @xl:inline'}
 								>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
 							>
 						</Button>
@@ -1062,7 +1075,8 @@
 					data-grant="allow"
 					onclick={create}
 				>
-					<Glyph name="plus" class="size-4 shrink-0" /><span class={headingAction ? 'truncate' : 'hidden @xl:inline'}
+					<Glyph name="plus" class="size-4 shrink-0" /><span
+						class={headingAction ? 'truncate' : 'hidden @xl:inline'}
 						>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
 					>
 				</Button>
@@ -1070,7 +1084,10 @@
 		{:else if showDeniedNew}
 			<Tooltip text={msg(words, 'view.grantDeniedCreate')}>
 				{#snippet trigger({ props })}
-					<span {...props} class={cfg.trailing && !headingAction ? 'inline-flex' : 'ml-auto inline-flex'}>
+					<span
+						{...props}
+						class={cfg.trailing && !headingAction ? 'inline-flex' : 'ml-auto inline-flex'}
+					>
 						<Button
 							size="default"
 							variant="outline"
@@ -1080,7 +1097,8 @@
 							data-view-new
 							data-grant="denied"
 						>
-							<Glyph name="plus" class="size-4 shrink-0" /><span class={headingAction ? 'truncate' : 'hidden @xl:inline'}
+							<Glyph name="plus" class="size-4 shrink-0" /><span
+								class={headingAction ? 'truncate' : 'hidden @xl:inline'}
 								>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
 							>
 						</Button>
@@ -1090,7 +1108,9 @@
 		{/if}
 	{/snippet}
 	<div
-		class={integrated ? '@container flex min-w-0 flex-col' : '@container flex min-w-0 flex-col gap-1.5'}
+		class={integrated
+			? '@container flex min-w-0 flex-col'
+			: '@container flex min-w-0 flex-col gap-1.5'}
 		data-view-toolbar
 		data-toolbar-integrated={integrated || undefined}
 	>
@@ -1295,7 +1315,8 @@
 						<Popover.Content
 							align="end"
 							class="flex max-h-[min(70dvh,36rem)] w-[min(26rem,calc(100vw-1rem))] flex-col overflow-y-auto p-1.5"
-							interact_outside_behavior={landmark && ctx.ui.landmarks?.activeToolbar?.key === landmark
+							interact_outside_behavior={landmark &&
+							ctx.ui.landmarks?.activeToolbar?.key === landmark
 								? 'ignore'
 								: 'close'}
 							data-view-menu
@@ -1329,7 +1350,9 @@
 						data-grant={createGrant === 'conditional' ? 'conditional' : 'allow'}
 						onclick={create}
 					>
-						<Glyph name="plus" class="size-3.5 shrink-0" /><span>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span>
+						<Glyph name="plus" class="size-3.5 shrink-0" /><span
+							>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
+						>
 					</Button>
 				{/if}
 			</div>
@@ -1348,8 +1371,8 @@
 								type="button"
 								class="text-muted-foreground transition-colors hover:text-foreground"
 								aria-label={msg(words, 'view.removeFilter')}
-								onclick={() => view?.setRows(view.rows.filter((_, j) => j !== c.i))}
-							>×</button>
+								onclick={() => view?.setRows(view.rows.filter((_, j) => j !== c.i))}>×</button
+							>
 						</span>
 					{/each}
 					{#each view?.order ?? [] as k, i (k.field)}
@@ -1366,8 +1389,8 @@
 								type="button"
 								class="text-muted-foreground transition-colors hover:text-foreground"
 								aria-label={msg(words, 'view.removeSort')}
-								onclick={() => view?.setOrder(view.order.filter((_, j) => j !== i))}
-							>×</button>
+								onclick={() => view?.setOrder(view.order.filter((_, j) => j !== i))}>×</button
+							>
 						</span>
 					{/each}
 					<button
@@ -1379,389 +1402,423 @@
 					</button>
 				</div>
 			{/if}
-			{#if view?.notice}<p role="status" class="shrink-0 border-b border-border px-2.5 py-1 text-xs text-muted-foreground" data-view-notice>
+			{#if view?.notice}<p
+					role="status"
+					class="shrink-0 border-b border-border px-2.5 py-1 text-xs text-muted-foreground"
+					data-view-notice
+				>
 					{view.notice}
 				</p>{/if}
-			{#each runs as r (r.id)}<RunStatus {ctx} automation={r.automation} run={r.id} download />{/each}
+			{#each runs as r (r.id)}<RunStatus
+					{ctx}
+					automation={r.automation}
+					run={r.id}
+					download
+				/>{/each}
 		{:else}
-		<div
-			role={toolbarRoot.role}
-			aria-label={toolbarLabel || undefined}
-			aria-orientation={toolbarRoot['aria-orientation']}
-			onkeydown={(event) => {
-				if (
-					!event.defaultPrevented &&
-					event.target instanceof Element &&
-					event.target.closest('[data-toolbar-item]') !== null
-				) {
-					toolbarRoot.onkeydown(event);
-				}
-			}}
-			class="flex min-w-0 flex-wrap items-center gap-1 max-md:gap-y-0 @max-4xl:gap-x-0"
-		>
-			<div class={headingAction || (narrowViewport.current && title && cfg.controls) ? 'flex min-w-0 basis-full items-center' : 'contents'}>
-				{#if title}<h2
-						class={['min-w-0 truncate text-sm font-semibold max-md:text-base', cfg.error && 'text-destructive']}
-						data-view-title
-					>
-						{title}
-					</h2>{/if}
-				{#if locked}
-					<span
-						data-view-locked
-						title={locked}
-						class="border-border bg-muted/50 text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium"
-					>
-						<Glyph name="lock" class="size-2.5 shrink-0" />
-						<span>{locked}</span>
-					</span>
-				{/if}
-				{#if about}
-					{@const aboutBlocks = (() => {
-						type Block =
-							| { readonly kind: 'text'; readonly text: string }
-							| { readonly kind: 'list'; readonly items: readonly string[] };
-						const blocks: Block[] = [];
-						for (const section of about.split(/\n{2,}/)) {
-							const lines = section
-								.split('\n')
-								.map((line) => line.trim())
-								.filter(Boolean);
-							let list: string[] = [];
-							const flush = () => {
-								if (list.length > 0) {
-									blocks.push({ kind: 'list', items: list });
-									list = [];
-								}
-							};
-							for (const line of lines) {
-								if (line.startsWith('• ')) list.push(line.slice(2).trim());
-								else {
-									flush();
-									blocks.push({ kind: 'text', text: line });
-								}
-							}
-							flush();
-						}
-						return blocks;
-					})()}
-					<!-- a popover, not a hover tooltip: a tap on a phone opens it too -->
-					<Popover.Root>
-						<Popover.Trigger
-							{...toolbarItemAttrs('about')}
-							{@attach toolbar.item('about')}
+			<div
+				role={toolbarRoot.role}
+				aria-label={toolbarLabel || undefined}
+				aria-orientation={toolbarRoot['aria-orientation']}
+				onkeydown={(event) => {
+					if (
+						!event.defaultPrevented &&
+						event.target instanceof Element &&
+						event.target.closest('[data-toolbar-item]') !== null
+					) {
+						toolbarRoot.onkeydown(event);
+					}
+				}}
+				class="flex min-w-0 flex-wrap items-center gap-1 max-md:gap-y-0 @max-4xl:gap-x-0"
+			>
+				<div
+					class={headingAction || (narrowViewport.current && title && cfg.controls)
+						? 'flex min-w-0 basis-full items-center'
+						: 'contents'}
+				>
+					{#if title}<h2
 							class={[
-								'hover:bg-accent hover:text-foreground grid size-8 shrink-0 place-items-center rounded-sm',
-								cfg.error ? 'text-destructive' : 'text-muted-foreground'
+								'min-w-0 truncate text-sm font-semibold max-md:text-base',
+								cfg.error && 'text-destructive'
 							]}
-							aria-label={msg(words, 'view.about', {
-								what: title || (model === undefined ? '' : label(words, model))
-							})}
-							title={about}
-							data-view-about><Glyph name="info" class="size-4" /></Popover.Trigger
+							data-view-title
 						>
+							{title}
+						</h2>{/if}
+					{#if locked}
+						<span
+							data-view-locked
+							title={locked}
+							class="border-border bg-muted/50 text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium"
+						>
+							<Glyph name="lock" class="size-2.5 shrink-0" />
+							<span>{locked}</span>
+						</span>
+					{/if}
+					{#if about}
+						{@const aboutBlocks = (() => {
+							type Block =
+								| { readonly kind: 'text'; readonly text: string }
+								| { readonly kind: 'list'; readonly items: readonly string[] };
+							const blocks: Block[] = [];
+							for (const section of about.split(/\n{2,}/)) {
+								const lines = section
+									.split('\n')
+									.map((line) => line.trim())
+									.filter(Boolean);
+								let list: string[] = [];
+								const flush = () => {
+									if (list.length > 0) {
+										blocks.push({ kind: 'list', items: list });
+										list = [];
+									}
+								};
+								for (const line of lines) {
+									if (line.startsWith('• ')) list.push(line.slice(2).trim());
+									else {
+										flush();
+										blocks.push({ kind: 'text', text: line });
+									}
+								}
+								flush();
+							}
+							return blocks;
+						})()}
+						<!-- a popover, not a hover tooltip: a tap on a phone opens it too -->
+						<Popover.Root>
+							<Popover.Trigger
+								{...toolbarItemAttrs('about')}
+								{@attach toolbar.item('about')}
+								class={[
+									'hover:bg-accent hover:text-foreground grid size-8 shrink-0 place-items-center rounded-sm',
+									cfg.error ? 'text-destructive' : 'text-muted-foreground'
+								]}
+								aria-label={msg(words, 'view.about', {
+									what: title || (model === undefined ? '' : label(words, model))
+								})}
+								title={about}
+								data-view-about><Glyph name="info" class="size-4" /></Popover.Trigger
+							>
+							<Popover.Content
+								align="start"
+								class="w-[min(24rem,calc(100vw-1rem))] space-y-2 p-3 text-sm leading-relaxed"
+								data-view-description
+							>
+								{#each aboutBlocks as block, i (i)}
+									{#if block.kind === 'list'}
+										<ul class="space-y-1">
+											{#each block.items as item, j (j)}
+												<li class="flex gap-2">
+													<span
+														class="text-muted-foreground shrink-0 select-none"
+														aria-hidden="true">•</span
+													>
+													<span class="min-w-0">{item}</span>
+												</li>
+											{/each}
+										</ul>
+									{:else}
+										<p>{block.text}</p>
+									{/if}
+								{/each}
+							</Popover.Content>
+						</Popover.Root>
+					{/if}
+					{#if headingAction}{@render createAction()}{/if}
+				</div>
+				<!-- view controls stay left; compact task controls and New share the right edge -->
+				{#if cfg.controls}<div
+						class="flex min-w-0 max-w-full flex-wrap items-center gap-1 max-md:flex-1 max-md:basis-28 max-md:pr-1"
+						data-view-controls
+					>
+						{@render cfg.controls()}
+					</div>{/if}
+				{#if canSearch}
+					<!-- the search is an icon: its popover opens with the box focused, and says what it searches and which
+				     `/` commands the model offers -->
+					<ToolbarSearch
+						bind:open={searchOpen}
+						active={searching}
+						label={searchHint}
+						trigger_attrs={toolbarItemAttrs('search')}
+						trigger_attach={toolbar.item('search')}
+						panel_class={chosen?.input === undefined
+							? 'w-[min(26rem,calc(100vw-1rem))]'
+							: 'w-[min(36rem,calc(100vw-1rem))]'}
+						on_open_auto_focus={(e) => {
+							e.preventDefault();
+							box?.focus();
+						}}
+					>
+						<div class="flex min-h-9 flex-wrap items-center gap-1.5 px-2.5">
+							<Glyph name="search" class="text-muted-foreground size-3.5 shrink-0" />
+							{#if index !== null}
+								<span
+									class="bg-accent inline-flex h-6 shrink-0 items-center gap-1 rounded-full pr-1 pl-2 text-xs"
+									title={chosen?.hint}
+									data-search-index={index}
+								>
+									/{index}<button
+										type="button"
+										class="hover:bg-background grid size-4 place-items-center rounded-full"
+										aria-label={t('searchClear')}
+										onclick={clear}><Glyph name="x" class="size-3" /></button
+									>
+								</span>
+							{/if}
+							{#if chosen?.input === undefined}
+								<input
+									bind:this={box}
+									class="placeholder:text-muted-foreground h-9 min-w-0 flex-1 bg-transparent text-xs outline-none"
+									type="search"
+									role="combobox"
+									aria-autocomplete="list"
+									aria-controls={searchListbox.id}
+									aria-expanded={picking}
+									aria-activedescendant={picking ? searchListbox.active_id : undefined}
+									placeholder={index === 'semantic'
+										? t('searchMeaning')
+										: lexical
+											? `${searchHint}${indexes.length > 0 ? ` · ${t('searchCommands')}` : ''}`
+											: t('searchPick')}
+									aria-label={searchHint}
+									value={text}
+									oninput={(e) => typing(e.currentTarget.value)}
+									onkeydown={(e) => {
+										if (e.key === 'Enter' && index === 'semantic') meaning();
+										if (e.key === 'Enter' && !picking) searchOpen = false;
+										else key(e);
+									}}
+									data-search
+								/>
+							{/if}
+						</div>
+						{#if chosen?.input !== undefined}
+							<!-- a search index: its input fields' own editors under the chip, two to a row (a custom datatype's editor
+							     takes the row), run on submit as the view's `{ search: { <index>: input } }` read -->
+							<form
+								class="border-border grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] items-start gap-2 border-t px-2.5 py-2.5"
+								data-similar-input={index}
+								onsubmit={(e) => {
+									e.preventDefault();
+									if (ready) on_probe?.({ index: chosen.name, input: values });
+								}}
+							>
+								{#each Object.entries(chosen.input) as [f, k] (f)}
+									<div
+										class="grid min-w-0 gap-1 text-xs {k.kind === 'custom' ? 'col-span-full' : ''}"
+										data-similar-field={f}
+									>
+										<span class="text-muted-foreground">{k.label ?? humanize(f)}</span>
+										<Editor
+											{ctx}
+											kind={k}
+											value={values[f] ?? null}
+											on_change={(v) => (values = { ...values, [f]: v })}
+											name={f}
+										/>
+									</div>
+								{/each}
+								<Button
+									type="submit"
+									class="col-span-full justify-self-end"
+									disabled={!ready}
+									data-similar-run><Glyph name="search" />{t('searchRun')}</Button
+								>
+							</form>
+						{:else if picking}
+							<div
+								id={searchListbox.id}
+								class="border-border grid min-w-0 gap-0.5 border-t p-1.5"
+								role="listbox"
+								data-search-indexes
+							>
+								{#if menuOf.length === 0}<p
+										class="text-muted-foreground px-2 py-1.5 text-sm"
+										data-search-none
+									>
+										{indexes.length === 0 ? t('searchNone') : t('noResults')}
+									</p>{/if}
+								{#each menuOf as i, at (i.name)}
+									{@const opt = searchListbox.option_attrs(i.name)}
+									<button
+										id={opt.id}
+										type="button"
+										role="option"
+										aria-selected={at === searchActive}
+										data-highlighted={opt['data-highlighted']}
+										class={cn(
+											'hover:bg-accent min-w-0 rounded-sm px-2 py-1.5 text-left text-sm disabled:cursor-not-allowed disabled:opacity-60',
+											at === searchActive && 'bg-accent'
+										)}
+										disabled={i.why !== null}
+										title={i.why ?? i.hint}
+										onmousemove={() => {
+											if (i.why === null) searchListbox.highlight(i.name);
+										}}
+										onclick={() => pick(i)}
+										data-active={at === searchActive ? 'true' : undefined}
+										data-search-option={i.name}
+									>
+										<span class="block font-medium">/{i.name}</span><span
+											class="text-muted-foreground block truncate text-xs">{i.why ?? i.hint}</span
+										>
+									</button>
+								{/each}
+							</div>
+						{:else if index === null && text === '' && ((lexical && fieldsSearched.length > 3) || indexes.length > 0)}
+							<!-- extra searchable fields beyond the 3 shown in the placeholder, and the commands `/` offers -->
+							<div
+								class="border-border text-muted-foreground grid min-w-0 gap-1.5 border-t px-2.5 py-2 text-xs"
+								data-search-help
+							>
+								{#if lexical && fieldsSearched.length > 3}
+									<p data-search-fields>
+										{t('searchFields').replace('{fields}', fieldsSearched.join(', '))}
+									</p>
+								{/if}
+								{#if indexes.length > 0}
+									<p class="font-medium">{t('searchCommands')}</p>
+									{#each indexes as i (i.name)}
+										<button
+											type="button"
+											class="hover:bg-accent hover:text-foreground -mx-1 flex min-w-0 items-baseline gap-2 rounded-sm px-1 py-0.5 text-left disabled:cursor-not-allowed disabled:opacity-60"
+											disabled={i.why !== null}
+											title={i.why ?? i.hint}
+											onclick={() => pick(i)}
+											data-search-command={i.name}
+										>
+											<span class="text-foreground shrink-0 font-mono">/{i.name}</span><span
+												class="min-w-0 flex-1 truncate">{i.why ?? i.hint}</span
+											>
+										</button>
+									{/each}
+								{/if}
+							</div>
+						{/if}
+					</ToolbarSearch>
+				{/if}
+				{#if canFilter && view !== undefined}<ViewPopover
+						{ctx}
+						{view}
+						{catalog}
+						model={source}
+						{author}
+						{sortable}
+						{groupable}
+						{groupBy}
+						{onGroupBy}
+						trigger_attrs={toolbarItemAttrs('filter')}
+						trigger_attach={toolbar.item('filter')}
+					/>{/if}
+				{#if menu}
+					<Popover.Root bind:open={menuOpen}>
+						<Popover.Trigger>
+							{#snippet child({ props })}
+								<Button
+									{...props}
+									{...toolbarItemAttrs('actions')}
+									size="icon"
+									variant="ghost"
+									hint={msg(words, 'view.actions')}
+									aria-label={msg(words, 'view.actions')}
+									aria-busy={pending}
+									{@attach anchor('actions')}
+									{@attach menuOpen ? undefined : foldedItems}
+									{@attach toolbar.item('actions')}
+									data-view-actions
+								>
+									{#if pending}<Spinner label={msg(words, 'view.running')} />{:else}<Glyph
+											name={narrowViewport.current ? 'more' : 'zap'}
+											class="size-3.5 pointer-coarse:size-[18px]"
+										/>{/if}
+								</Button>
+							{/snippet}
+						</Popover.Trigger>
 						<Popover.Content
 							align="start"
-							class="w-[min(24rem,calc(100vw-1rem))] space-y-2 p-3 text-sm leading-relaxed"
-							data-view-description
+							class="flex max-h-[min(70dvh,36rem)] w-[min(26rem,calc(100vw-1rem))] flex-col overflow-y-auto p-1.5"
+							interact_outside_behavior={landmark &&
+							ctx.ui.landmarks?.activeToolbar?.key === landmark
+								? 'ignore'
+								: 'close'}
+							data-view-menu
 						>
-							{#each aboutBlocks as block, i (i)}
-								{#if block.kind === 'list'}
-									<ul class="space-y-1">
-										{#each block.items as item, j (j)}
-											<li class="flex gap-2">
-												<span class="text-muted-foreground shrink-0 select-none" aria-hidden="true"
-													>•</span
-												>
-												<span class="min-w-0">{item}</span>
-											</li>
-										{/each}
-									</ul>
-								{:else}
-									<p>{block.text}</p>
-								{/if}
+							{#each groups as grp, gi (grp.g)}
+								<p
+									class={[
+										'text-overline text-muted-foreground px-2 pb-1',
+										gi === 0 ? 'pt-1' : 'mt-1 border-t pt-2'
+									]}
+									data-menu-group={grp.g}
+								>
+									{grp.title}
+								</p>
+								{#each grp.of as e (e.key)}
+									{@render menuRow(e)}
+								{/each}
 							{/each}
 						</Popover.Content>
 					</Popover.Root>
 				{/if}
-				{#if headingAction}{@render createAction()}{/if}
+				{#if cfg.trailing}<div
+						class="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-1 max-sm:grow max-sm:justify-end"
+						data-view-trailing
+					>
+						{@render cfg.trailing()}
+					</div>{/if}
+				{#if !headingAction}{@render createAction()}{/if}
 			</div>
-			<!-- view controls stay left; compact task controls and New share the right edge -->
-			{#if cfg.controls}<div class="flex min-w-0 max-w-full flex-wrap items-center gap-1 max-md:flex-1 max-md:basis-28 max-md:pr-1" data-view-controls>
-					{@render cfg.controls()}
-				</div>{/if}
-			{#if canSearch}
-				<!-- the search is an icon: its popover opens with the box focused, and says what it searches and which
-				     `/` commands the model offers -->
-				<ToolbarSearch
-					bind:open={searchOpen}
-					active={searching}
-					label={searchHint}
-					trigger_attrs={toolbarItemAttrs('search')}
-					trigger_attach={toolbar.item('search')}
-					panel_class={chosen?.input === undefined
-						? 'w-[min(26rem,calc(100vw-1rem))]'
-						: 'w-[min(36rem,calc(100vw-1rem))]'}
-					on_open_auto_focus={(e) => {
-						e.preventDefault();
-						box?.focus();
-					}}
+			{#if chips.length > 0 || (view?.order.length ?? 0) > 0}
+				<div
+					class="flex flex-wrap items-center gap-1 text-xs max-md:flex-nowrap max-md:overflow-x-auto max-md:snap-x max-md:snap-proximity max-md:[&>*]:shrink-0 max-md:[&>*]:snap-start"
+					data-view-chips
 				>
-					<div class="flex min-h-9 flex-wrap items-center gap-1.5 px-2.5">
-						<Glyph name="search" class="text-muted-foreground size-3.5 shrink-0" />
-						{#if index !== null}
-							<span
-								class="bg-accent inline-flex h-6 shrink-0 items-center gap-1 rounded-full pr-1 pl-2 text-xs"
-								title={chosen?.hint}
-								data-search-index={index}
+					{#each chips as c (c.i)}
+						<span
+							class="bg-muted/60 inline-flex h-6 max-w-full items-center gap-1 rounded-full border pr-1 pl-2 pointer-coarse:h-9 pointer-coarse:rounded-overlay pointer-coarse:pr-0 pointer-coarse:pl-3"
+							data-filter-chip
+						>
+							<FilterSummary parts={c.parts} />
+							<button
+								type="button"
+								class="text-muted-foreground hover:bg-accent active:bg-accent grid size-4 shrink-0 place-items-center rounded-full pointer-coarse:rounded-overlay"
+								aria-label={msg(words, 'view.removeFilter')}
+								onclick={() => view?.setRows(view.rows.filter((_, j) => j !== c.i))}
+								><Glyph name="x" class="size-3" /></button
 							>
-								/{index}<button
-									type="button"
-									class="hover:bg-background grid size-4 place-items-center rounded-full"
-									aria-label={t('searchClear')}
-									onclick={clear}><Glyph name="x" class="size-3" /></button
-								>
-							</span>
-						{/if}
-						{#if chosen?.input === undefined}
-							<input
-								bind:this={box}
-								class="placeholder:text-muted-foreground h-9 min-w-0 flex-1 bg-transparent text-xs outline-none"
-								type="search"
-								role="combobox"
-								aria-autocomplete="list"
-								aria-controls={searchListbox.id}
-								aria-expanded={picking}
-								aria-activedescendant={picking ? searchListbox.active_id : undefined}
-								placeholder={index === 'semantic'
-									? t('searchMeaning')
-									: lexical
-										? `${searchHint}${indexes.length > 0 ? ` · ${t('searchCommands')}` : ''}`
-										: t('searchPick')}
-								aria-label={searchHint}
-								value={text}
-								oninput={(e) => typing(e.currentTarget.value)}
-								onkeydown={(e) => {
-									if (e.key === 'Enter' && index === 'semantic') meaning();
-									if (e.key === 'Enter' && !picking) searchOpen = false;
-									else key(e);
-								}}
-								data-search
-							/>
-						{/if}
-					</div>
-					{#if chosen?.input !== undefined}
-						<!-- a search index: its input fields' own editors under the chip, two to a row (a custom datatype's editor
-							     takes the row), run on submit as the view's `{ search: { <index>: input } }` read -->
-						<form
-							class="border-border grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] items-start gap-2 border-t px-2.5 py-2.5"
-							data-similar-input={index}
-							onsubmit={(e) => {
-								e.preventDefault();
-								if (ready) on_probe?.({ index: chosen.name, input: values });
-							}}
+						</span>
+					{/each}
+					{#each view?.order ?? [] as k, i (k.field)}
+						<span
+							class="bg-muted/60 inline-flex h-6 max-w-full items-center gap-1 rounded-full border pr-1 pl-2 pointer-coarse:h-9 pointer-coarse:rounded-overlay pointer-coarse:pr-0 pointer-coarse:pl-3"
+							data-sort-chip
 						>
-							{#each Object.entries(chosen.input) as [f, k] (f)}
-								<div
-									class="grid min-w-0 gap-1 text-xs {k.kind === 'custom' ? 'col-span-full' : ''}"
-									data-similar-field={f}
-								>
-									<span class="text-muted-foreground">{k.label ?? humanize(f)}</span>
-									<Editor {ctx}
-										kind={k}
-										value={values[f] ?? null}
-										on_change={(v) => (values = { ...values, [f]: v })}
-										name={f}
-									/>
-								</div>
-							{/each}
-							<Button
-								type="submit"
-								class="col-span-full justify-self-end"
-								disabled={!ready}
-								data-similar-run><Glyph name="search" />{t('searchRun')}</Button
+							<span class="min-w-0 truncate"
+								>{k.near === undefined
+									? `${pathLabel(catalog, source, k.field, fieldWords)} ${k.dir === 'asc' ? '↑' : '↓'}`
+									: sortText(catalog, source, k, fieldWords)}</span
 							>
-						</form>
-					{:else if picking}
-						<div
-							id={searchListbox.id}
-							class="border-border grid min-w-0 gap-0.5 border-t p-1.5"
-							role="listbox"
-							data-search-indexes
-						>
-							{#if menuOf.length === 0}<p
-									class="text-muted-foreground px-2 py-1.5 text-sm"
-									data-search-none
-								>
-									{indexes.length === 0 ? t('searchNone') : t('noResults')}
-								</p>{/if}
-							{#each menuOf as i, at (i.name)}
-								{@const opt = searchListbox.option_attrs(i.name)}
-								<button
-									id={opt.id}
-									type="button"
-									role="option"
-									aria-selected={at === searchActive}
-									data-highlighted={opt['data-highlighted']}
-									class={cn(
-										'hover:bg-accent min-w-0 rounded-sm px-2 py-1.5 text-left text-sm disabled:cursor-not-allowed disabled:opacity-60',
-										at === searchActive && 'bg-accent'
-									)}
-									disabled={i.why !== null}
-									title={i.why ?? i.hint}
-									onmousemove={() => {
-										if (i.why === null) searchListbox.highlight(i.name);
-									}}
-									onclick={() => pick(i)}
-									data-active={at === searchActive ? 'true' : undefined}
-									data-search-option={i.name}
-								>
-									<span class="block font-medium">/{i.name}</span><span
-										class="text-muted-foreground block truncate text-xs">{i.why ?? i.hint}</span
-									>
-								</button>
-							{/each}
-						</div>
-					{:else if index === null && text === '' && ((lexical && fieldsSearched.length > 3) || indexes.length > 0)}
-						<!-- extra searchable fields beyond the 3 shown in the placeholder, and the commands `/` offers -->
-						<div
-							class="border-border text-muted-foreground grid min-w-0 gap-1.5 border-t px-2.5 py-2 text-xs"
-							data-search-help
-						>
-							{#if lexical && fieldsSearched.length > 3}
-								<p data-search-fields>
-									{t('searchFields').replace('{fields}', fieldsSearched.join(', '))}
-								</p>
-							{/if}
-							{#if indexes.length > 0}
-								<p class="font-medium">{t('searchCommands')}</p>
-								{#each indexes as i (i.name)}
-									<button
-										type="button"
-										class="hover:bg-accent hover:text-foreground -mx-1 flex min-w-0 items-baseline gap-2 rounded-sm px-1 py-0.5 text-left disabled:cursor-not-allowed disabled:opacity-60"
-										disabled={i.why !== null}
-										title={i.why ?? i.hint}
-										onclick={() => pick(i)}
-										data-search-command={i.name}
-									>
-										<span class="text-foreground shrink-0 font-mono">/{i.name}</span><span
-											class="min-w-0 flex-1 truncate">{i.why ?? i.hint}</span
-										>
-									</button>
-								{/each}
-							{/if}
-						</div>
-					{/if}
-				</ToolbarSearch>
+							<button
+								type="button"
+								class="text-muted-foreground hover:bg-accent active:bg-accent grid size-4 shrink-0 place-items-center rounded-full pointer-coarse:rounded-overlay"
+								aria-label={msg(words, 'view.removeSort')}
+								onclick={() => view?.setOrder(view.order.filter((_, j) => j !== i))}
+								><Glyph name="x" class="size-3" /></button
+							>
+						</span>
+					{/each}
+				</div>
 			{/if}
-			{#if canFilter && view !== undefined}<ViewPopover {ctx}
-					{view}
-					{catalog}
-					model={source}
-					{author}
-					{sortable}
-					{groupable}
-					{groupBy}
-					{onGroupBy}
-					trigger_attrs={toolbarItemAttrs('filter')}
-					trigger_attach={toolbar.item('filter')}
-				/>{/if}
-			{#if menu}
-				<Popover.Root bind:open={menuOpen}>
-					<Popover.Trigger>
-						{#snippet child({ props })}
-							<Button
-								{...props}
-								{...toolbarItemAttrs('actions')}
-								size="icon"
-								variant="ghost"
-								hint={msg(words, 'view.actions')}
-								aria-label={msg(words, 'view.actions')}
-								aria-busy={pending}
-								{@attach anchor('actions')}
-								{@attach menuOpen ? undefined : foldedItems}
-								{@attach toolbar.item('actions')}
-								data-view-actions
-							>
-								{#if pending}<Spinner label={msg(words, 'view.running')} />{:else}<Glyph
-										name={narrowViewport.current ? 'more' : 'zap'}
-										class="size-3.5 pointer-coarse:size-[18px]"
-									/>{/if}
-							</Button>
-						{/snippet}
-					</Popover.Trigger>
-					<Popover.Content
-						align="start"
-						class="flex max-h-[min(70dvh,36rem)] w-[min(26rem,calc(100vw-1rem))] flex-col overflow-y-auto p-1.5"
-						interact_outside_behavior={landmark && ctx.ui.landmarks?.activeToolbar?.key === landmark
-							? 'ignore'
-							: 'close'}
-						data-view-menu
-					>
-						{#each groups as grp, gi (grp.g)}
-							<p
-								class={[
-									'text-overline text-muted-foreground px-2 pb-1',
-									gi === 0 ? 'pt-1' : 'mt-1 border-t pt-2'
-								]}
-								data-menu-group={grp.g}
-							>
-								{grp.title}
-							</p>
-							{#each grp.of as e (e.key)}
-								{@render menuRow(e)}
-							{/each}
-						{/each}
-					</Popover.Content>
-				</Popover.Root>
-			{/if}
-			{#if cfg.trailing}<div class="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-1 max-sm:grow max-sm:justify-end" data-view-trailing>
-					{@render cfg.trailing()}
-				</div>{/if}
-			{#if !headingAction}{@render createAction()}{/if}
-		</div>
-		{#if chips.length > 0 || (view?.order.length ?? 0) > 0}
-			<div class="flex flex-wrap items-center gap-1 text-xs max-md:flex-nowrap max-md:overflow-x-auto max-md:snap-x max-md:snap-proximity max-md:[&>*]:shrink-0 max-md:[&>*]:snap-start" data-view-chips>
-				{#each chips as c (c.i)}
-					<span
-						class="bg-muted/60 inline-flex h-6 max-w-full items-center gap-1 rounded-full border pr-1 pl-2 pointer-coarse:h-9 pointer-coarse:rounded-overlay pointer-coarse:pr-0 pointer-coarse:pl-3"
-						data-filter-chip
-					>
-						<FilterSummary parts={c.parts} />
-						<button
-							type="button"
-							class="text-muted-foreground hover:bg-accent active:bg-accent grid size-4 shrink-0 place-items-center rounded-full pointer-coarse:rounded-overlay"
-							aria-label={msg(words, 'view.removeFilter')}
-							onclick={() => view?.setRows(view.rows.filter((_, j) => j !== c.i))}
-							><Glyph name="x" class="size-3" /></button
-						>
-					</span>
-				{/each}
-				{#each view?.order ?? [] as k, i (k.field)}
-					<span
-						class="bg-muted/60 inline-flex h-6 max-w-full items-center gap-1 rounded-full border pr-1 pl-2 pointer-coarse:h-9 pointer-coarse:rounded-overlay pointer-coarse:pr-0 pointer-coarse:pl-3"
-						data-sort-chip
-					>
-						<span class="min-w-0 truncate"
-							>{k.near === undefined
-								? `${pathLabel(catalog, source, k.field, fieldWords)} ${k.dir === 'asc' ? '↑' : '↓'}`
-								: sortText(catalog, source, k, fieldWords)}</span
-						>
-						<button
-							type="button"
-							class="text-muted-foreground hover:bg-accent active:bg-accent grid size-4 shrink-0 place-items-center rounded-full pointer-coarse:rounded-overlay"
-							aria-label={msg(words, 'view.removeSort')}
-							onclick={() => view?.setOrder(view.order.filter((_, j) => j !== i))}
-							><Glyph name="x" class="size-3" /></button
-						>
-					</span>
-				{/each}
-			</div>
-		{/if}
-		{#if view?.notice}<p role="status" class="text-muted-foreground text-xs" data-view-notice>
-				{view.notice}
-			</p>{/if}
-		{#each runs as r (r.id)}<RunStatus {ctx} automation={r.automation} run={r.id} download />{/each}
+			{#if view?.notice}<p role="status" class="text-muted-foreground text-xs" data-view-notice>
+					{view.notice}
+				</p>{/if}
+			{#each runs as r (r.id)}<RunStatus
+					{ctx}
+					automation={r.automation}
+					run={r.id}
+					download
+				/>{/each}
 		{/if}
 	</div>
 {/if}

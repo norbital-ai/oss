@@ -5,7 +5,8 @@ row"; with nothing selected, the range.
 -->
 <script lang="ts" module>
 	/** The tick box of a selection, of a card and of the page alike. */
-	export const SELECT_BOX = 'accent-brand border-border-control bg-card m-0 size-4.5 shrink-0 cursor-pointer rounded-[3.5px]';
+	export const SELECT_BOX =
+		'accent-brand border-border-control bg-card m-0 size-4.5 shrink-0 cursor-pointer rounded-[3.5px]';
 </script>
 
 <script lang="ts">
@@ -58,7 +59,10 @@ row"; with nothing selected, the range.
 
 <!-- one row of one height whatever is selected, so choosing a record never moves the records: actions that do not fit
      scroll beside the count -->
-<div class={['flex h-8 min-w-48 flex-1 basis-0 items-center gap-x-1.5', !on_page && 'pl-1']} data-selection>
+<div
+	class={['flex h-8 min-w-48 flex-1 basis-0 items-center gap-x-1.5', !on_page && 'pl-1']}
+	data-selection
+>
 	{#if on_page}
 		<label class="flex h-8 w-10 shrink-0 cursor-pointer items-center justify-center">
 			<input
@@ -73,8 +77,9 @@ row"; with nothing selected, the range.
 		</label>
 	{/if}
 	{#if count > 0}
-		<span class="text-foreground shrink-0 font-medium whitespace-nowrap tabular-nums" data-selected-count
-			>{msg(text, 'table.selected', { n: count })}</span
+		<span
+			class="text-foreground shrink-0 font-medium whitespace-nowrap tabular-nums"
+			data-selected-count>{msg(text, 'table.selected', { n: count })}</span
 		>
 		<Button
 			size="icon"

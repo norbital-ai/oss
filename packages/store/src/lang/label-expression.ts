@@ -108,7 +108,8 @@ export function label_expression(expression: string): LabelProgram | { readonly 
 		for (const root of new Set([...paths].map((p) => p.split('.')[0] ?? '')))
 			if (root !== 'record') env.registerVariable(root, 'dyn');
 		const checked = program.check();
-		if (!checked.valid) throw checked.error;
+		if (!checked.valid)
+			throw checked.error instanceof Error ? checked.error : new Error(String(checked.error));
 		if (checked.type !== 'dyn' && checked.type !== 'string')
 			throw new Error(
 				`A label must return text, got ${checked.type}. Use string(value) for numbers.`

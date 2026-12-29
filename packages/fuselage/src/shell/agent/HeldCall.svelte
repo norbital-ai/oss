@@ -81,7 +81,9 @@
 	{@const op = object_of(request['op'])}
 	<div class="space-y-1.5 px-3 py-2 text-xs" data-confirm-request>
 		{#if labels !== null}
-			<p class="font-medium text-foreground wrap-anywhere">{labels('sys_integration', text_of(request['to']))}</p>
+			<p class="font-medium text-foreground wrap-anywhere">
+				{labels('sys_integration', text_of(request['to']))}
+			</p>
 		{/if}
 		<div class="flex min-w-0 items-center gap-2 font-mono">
 			<Badge variant="outline" class={tool === '' ? 'shrink-0' : 'min-w-0'}>{tool || method}</Badge>

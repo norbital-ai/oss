@@ -18,7 +18,10 @@ it('draws a guide line on its own day, and the run from edge to edge of its plot
 		target,
 		props: {
 			ctx,
-			of: ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24'].map((day) => ({ day, stock: 30 })),
+			of: ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24'].map((day) => ({
+				day,
+				stock: 30
+			})),
 			x: 'day',
 			y: ['stock'],
 			kind: 'line',

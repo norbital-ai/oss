@@ -41,7 +41,11 @@ describe('@norbital-ai/ui/logs utilities', () => {
 	it('serializes JSONL and RFC-4180 escaped CSV', () => {
 		const jsonl = entriesToJsonl(sample).split('\n');
 		expect(jsonl).toHaveLength(3);
-		expect(JSON.parse(jsonl[0] ?? '{}')).toMatchObject({ id: '1', level: 'info', event: 'run.started' });
+		expect(JSON.parse(jsonl[0] ?? '{}')).toMatchObject({
+			id: '1',
+			level: 'info',
+			event: 'run.started'
+		});
 
 		const csv = entriesToCsv(sample, [
 			{ key: 'source', label: 'Source' },
@@ -78,7 +82,13 @@ describe('localFilterFields and matches enum/instant support', () => {
 			}
 		});
 		expect(fields).toEqual([
-			{ name: 'level', label: 'Level', kind: 'enum', values: ['info', 'warn', 'error'], optional: false },
+			{
+				name: 'level',
+				label: 'Level',
+				kind: 'enum',
+				values: ['info', 'warn', 'error'],
+				optional: false
+			},
 			{ name: 'at', label: 'When', kind: 'instant', optional: false }
 		]);
 
@@ -104,7 +114,12 @@ describe('localFilterFields and matches enum/instant support', () => {
 			})
 		).toEqual(['warn', 'error']);
 		expect(
-			filter({ t: 'cond', path: 'at', op: 'lt', arg: { _tag: 'lit', lit: '2026-11-28T10:30:00.000Z' } })
+			filter({
+				t: 'cond',
+				path: 'at',
+				op: 'lt',
+				arg: { _tag: 'lit', lit: '2026-11-28T10:30:00.000Z' }
+			})
 		).toEqual(['info']);
 	});
 });

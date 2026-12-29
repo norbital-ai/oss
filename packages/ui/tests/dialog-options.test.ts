@@ -13,15 +13,17 @@ const settle = async () => {
 	}
 };
 const outsideClick = (outside: HTMLElement) => {
-	outside.dispatchEvent(new PointerEvent('pointerdown', {
-		bubbles: true,
-		cancelable: true,
-		button: 0,
-		// beyond the dialog's bounds: the DOM lays nothing out, so the origin is inside its empty rect
-		clientX: 1,
-		clientY: 1,
-		pointerType: 'touch'
-	}));
+	outside.dispatchEvent(
+		new PointerEvent('pointerdown', {
+			bubbles: true,
+			cancelable: true,
+			button: 0,
+			// beyond the dialog's bounds: the DOM lays nothing out, so the origin is inside its empty rect
+			clientX: 1,
+			clientY: 1,
+			pointerType: 'touch'
+		})
+	);
 	outside.click();
 };
 
@@ -81,24 +83,39 @@ it('dialog options retain native focus, outside-interaction and Escape behavior 
 		outsideClick(outside);
 		await settle();
 		assert.equal(outsideEvents.length, 1);
-		assert.equal(element(target, 'output').textContent, 'open', 'the native event may prevent dismissal');
-		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+		assert.equal(
+			element(target, 'output').textContent,
+			'open',
+			'the native event may prevent dismissal'
+		);
+		document.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+		);
 		await settle();
 		assert.equal(escaped.length, 1);
 		assert.equal(element(target, 'output').textContent, 'open');
 		state.options.on_escape_keydown = undefined;
 		await settle();
-		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+		document.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+		);
 		await settle();
 		assert.equal(element(target, 'output').textContent, 'closed');
 		assert.equal(closed.length, 1);
 		state.options = {};
 		element<HTMLButtonElement>(target, '[data-open]').click();
 		await settle();
-		assert.ok(document.activeElement === element(target, '[data-inside]'), 'omitted focus options retain native autofocus');
+		assert.ok(
+			document.activeElement === element(target, '[data-inside]'),
+			'omitted focus options retain native autofocus'
+		);
 		outsideClick(outside);
 		await settle();
-		assert.equal(element(target, 'output').textContent, 'closed', 'omitted options use native dismissal defaults');
+		assert.equal(
+			element(target, 'output').textContent,
+			'closed',
+			'omitted options use native dismissal defaults'
+		);
 		assert.equal(outsideEvents.length, 1);
 	} finally {
 		await unmount(view);

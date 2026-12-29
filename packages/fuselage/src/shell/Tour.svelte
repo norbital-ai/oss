@@ -3,7 +3,13 @@
 	import { tick, onDestroy, onMount } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
 	import { fork } from '@norbital-ai/ui/effect';
-	import { create_disclosure, create_dismiss, create_focus_trap, disclosure_slide, watch } from '@norbital-ai/ui/behaviors';
+	import {
+		create_disclosure,
+		create_dismiss,
+		create_focus_trap,
+		disclosure_slide,
+		watch
+	} from '@norbital-ai/ui/behaviors';
 	import { Button, Icon, Timeline, type TimelineEntry } from '@norbital-ai/ui';
 	import type { SyncStatus } from '../page/fuselage.ts';
 	import type { ShellApi } from './api-types.ts';
@@ -139,8 +145,18 @@
 		launcher: HTMLElement | null = null,
 		endButton = $state.raw<HTMLButtonElement | undefined>(undefined);
 	function overlapArea(
-		a: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number },
-		b: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
+		a: {
+			readonly left: number;
+			readonly top: number;
+			readonly right: number;
+			readonly bottom: number;
+		},
+		b: {
+			readonly left: number;
+			readonly top: number;
+			readonly right: number;
+			readonly bottom: number;
+		}
 	): number {
 		const x = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
 		const y = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
@@ -149,7 +165,8 @@
 	function choosePanelCorner(r: DOMRect): PanelCorner {
 		const measured = panelEl?.getBoundingClientRect();
 		const panelW = measured && measured.width > 0 ? measured.width : Math.min(368, innerWidth - 24);
-		const panelH = measured && measured.height > 0 ? measured.height : Math.min(296, innerHeight * 0.48);
+		const panelH =
+			measured && measured.height > 0 ? measured.height : Math.min(296, innerHeight * 0.48);
 		const padded = {
 			left: r.left - COLLISION_PAD,
 			top: r.top - COLLISION_PAD,
@@ -237,13 +254,21 @@
 		let savedExpiry = expires > Date.now() ? expires : fallbackExpiry;
 		switch (phase.kind) {
 			case 'prompting':
-				savedPhase = { kind: 'prompting', surface: phase.surface, expectedPath: phase.expectedPath };
+				savedPhase = {
+					kind: 'prompting',
+					surface: phase.surface,
+					expectedPath: phase.expectedPath
+				};
 				savedRevision = 0;
 				savedExpiry = fallbackExpiry;
 				break;
 			case 'planning':
 				// An interrupted SSE plan restores to the prompt with the member's goal intact.
-				savedPhase = { kind: 'prompting', surface: phase.surface, expectedPath: phase.expectedPath };
+				savedPhase = {
+					kind: 'prompting',
+					surface: phase.surface,
+					expectedPath: phase.expectedPath
+				};
 				savedGoal = asked || goal;
 				savedRevision = 0;
 				savedExpiry = fallbackExpiry;
@@ -589,7 +614,8 @@
 				) {
 					phase = { ...phase, rect: r };
 					const parsed = parseFloat(getComputedStyle(element).borderRadius);
-					spotRadius = Number.isFinite(parsed) && parsed > 0 ? `${Math.round(parsed + 2)}px` : '0.5rem';
+					spotRadius =
+						Number.isFinite(parsed) && parsed > 0 ? `${Math.round(parsed + 2)}px` : '0.5rem';
 				}
 				if (placePanel) {
 					placePanel = false;
@@ -1155,12 +1181,18 @@
 								/>
 							</button>
 							{#if planStepsDisclosure.open}
-								<div in:disclosure_slide id={planStepsDisclosure.content_attrs().id} class="mt-2 min-h-0 flex-1 overflow-y-auto pr-1">
+								<div
+									in:disclosure_slide
+									id={planStepsDisclosure.content_attrs().id}
+									class="mt-2 min-h-0 flex-1 overflow-y-auto pr-1"
+								>
 									{@render planTimeline()}
 								</div>
 							{/if}
 						{:else}
-							<p class="inline-flex h-5 shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+							<p
+								class="inline-flex h-5 shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
+							>
 								<Icon name="lucide:loader-circle" class="size-3.5 shrink-0 animate-spin" />
 								<span class="truncate">{cn ? '正在规划路线…' : 'Planning a route…'}</span>
 							</p>
@@ -1245,7 +1277,9 @@
 									? '此工作区尚不支持这个操作。'
 									: 'This workspace can’t do that yet.'}
 						</p>
-						{#if rejected.message}<p class="mt-1 text-muted-foreground wrap-anywhere">{rejected.message}</p>{/if}
+						{#if rejected.message}<p class="mt-1 text-muted-foreground wrap-anywhere">
+								{rejected.message}
+							</p>{/if}
 						{#if build}
 							<p class="mt-2 text-muted-foreground">
 								{cn
@@ -1291,7 +1325,9 @@
 				{:else if phase.kind === 'route-outline' || phase.kind === 'stepping'}
 					{@const routePlan = phase.plan}
 					{@const stepIndex = phase.kind === 'stepping' ? phase.index : -1}
-					<p class="mb-2 h-4 shrink-0 truncate text-xs leading-4 text-muted-foreground tabular-nums">
+					<p
+						class="mb-2 h-4 shrink-0 truncate text-xs leading-4 text-muted-foreground tabular-nums"
+					>
 						{#if stepIndex < 0}
 							{cn
 								? `共 ${routePlan.steps.length} 步，每一步都会在到达时重新检查。`

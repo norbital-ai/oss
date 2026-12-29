@@ -183,21 +183,23 @@ it.live("a read's ctx.refuse(key, { row, field }) refuses the file at that recor
 	)
 );
 
-it.live("a finding names its column, not its caption in one language: each reader's page captions it", () =>
-	Effect.scoped(
-		Effect.gen(function* () {
-			const { imported } = yield* workspace;
-			// the sheet is read by its caption; what the file lacks and what a cell fails are found at the column's name
-			expect(yield* imported('clocked', 'note\nfirst\n')).toMatchObject({
-				applied: false,
-				findings: [{ at: 1, field: 'clock_in' }]
-			});
-			expect(yield* imported('clocked', 'Clock in\nlater\n')).toMatchObject({
-				applied: false,
-				findings: [{ at: 2, field: 'clock_in' }]
-			});
-		})
-	)
+it.live(
+	"a finding names its column, not its caption in one language: each reader's page captions it",
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { imported } = yield* workspace;
+				// the sheet is read by its caption; what the file lacks and what a cell fails are found at the column's name
+				expect(yield* imported('clocked', 'note\nfirst\n')).toMatchObject({
+					applied: false,
+					findings: [{ at: 1, field: 'clock_in' }]
+				});
+				expect(yield* imported('clocked', 'Clock in\nlater\n')).toMatchObject({
+					applied: false,
+					findings: [{ at: 2, field: 'clock_in' }]
+				});
+			})
+		)
 );
 
 it.live('an export whose write streams with emit and returns nothing writes the emitted rows', () =>

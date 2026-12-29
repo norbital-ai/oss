@@ -34,7 +34,12 @@ describe('bug 20: like and ne mean the same on the write side as on the read sid
 		Effect.scoped(
 			Effect.gen(function* () {
 				expect(
-					yield* admitted({ t: 'cmp', field: 'title', op: 'ne', arg: { _tag: 'Lit', value: 'beta' } })
+					yield* admitted({
+						t: 'cmp',
+						field: 'title',
+						op: 'ne',
+						arg: { _tag: 'Lit', value: 'beta' }
+					})
 				).toEqual(['Alpha', null]);
 			})
 		)
@@ -66,7 +71,9 @@ describe('bug 21: a filter aggregate over a number field is accepted', () => {
 		Effect.gen(function* () {
 			for (const q of ['sum', 'avg', 'min', 'max'] as const)
 				expect(
-					Result.isSuccess(yield* Effect.result(where(cat, 'order', { lines: { [q]: { of: 'weight', gt: 1 } } })))
+					Result.isSuccess(
+						yield* Effect.result(where(cat, 'order', { lines: { [q]: { of: 'weight', gt: 1 } } }))
+					)
 				).toBe(true);
 		})
 	);

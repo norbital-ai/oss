@@ -2,7 +2,7 @@
 <script lang="ts">
 	import { format } from '@norbital-ai/ui';
 	import { Stack } from '@norbital-ai/ui/layout';
-	import type { HealthFact, HealthGroup, HealthValue } from './connection-fsm.ts';
+	import type { HealthFact, HealthGroup, HealthValue } from './connection-fsm.kernel.ts';
 
 	let {
 		facts,
@@ -37,7 +37,9 @@
 			<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
 				{#each of_group as fact (fact.label)}
 					<dt class="text-muted-foreground">{t(fact.label)}</dt>
-					<dd class="line-clamp-3 text-right break-words text-foreground tabular-nums">{valueOf(fact.value)}</dd>
+					<dd class="line-clamp-3 text-right break-words text-foreground tabular-nums">
+						{valueOf(fact.value)}
+					</dd>
 				{/each}
 			</dl>
 		</Stack>

@@ -61,8 +61,7 @@
 						type="button"
 						tabindex="-1"
 						aria-label={`${t('remove')} ${item}`}
-						onclick={() => tokens.remove_at(i)}
-						><Icon icon="lucide:x" class="size-3" /></button
+						onclick={() => tokens.remove_at(i)}><Icon icon="lucide:x" class="size-3" /></button
 					>
 				{/if}
 			</span>

@@ -41,17 +41,12 @@ export function unref(
 	return unrefWith(cat, of, refs, rows, recordText, all);
 }
 
-/** The one-relations in `refs` its root reads as no layer (a `sys_user` owner the query does not nest) whose single
- * target the caller can label. */
-const unlayered = (cat: Catalog, of: string, refs: readonly string[]) =>
+/** Single-target relations in `refs` whose target the caller can label (covers unlayered relations and raw FK strings on local draft rows). */
+const labelableRefs = (cat: Catalog, of: string, refs: readonly string[]) =>
 	refs.flatMap((rel) => {
 		const targets = cat?.[of]?.relations?.[rel]?.targets ?? [];
 		const target = targets.length === 1 ? targets[0] : undefined;
-		return target !== undefined &&
-			!(cat?.[of]?.layers ?? []).includes(rel) &&
-			(cat?.[target]?.label.length ?? 0) > 0
-			? [{ rel, target }]
-			: [];
+		return target !== undefined && (cat?.[target]?.label.length ?? 0) > 0 ? [{ rel, target }] : [];
 	});
 
 /** Those relations' labels for `rows`, every target's ids in one read after the rows' (null: nothing to label). */
@@ -62,11 +57,11 @@ export function label_wave(
 	rows: readonly Values[]
 ) {
 	const ids = new Map<string, Set<string>>();
-	for (const { rel, target } of unlayered(cat, of, refs)) {
+	for (const { rel, target } of labelableRefs(cat, of, refs)) {
 		const held = ids.get(target) ?? new Set<string>();
 		for (const row of rows) {
 			const id = row[rel];
-			if (typeof id === 'string') held.add(id);
+			if (typeof id === 'string' && id !== '') held.add(id);
 		}
 		if (held.size > 0) ids.set(target, held);
 	}
@@ -80,7 +75,7 @@ export function label_wave(
 	);
 }
 
-/** `rows` (as `unref` gives them) with `label_wave`'s answer beside each unlayered relation in `$refs`. */
+/** `rows` (as `unref` gives them) with `label_wave`'s answer beside each unlabelled relation in `$refs`. */
 export function labelled(
 	cat: Catalog,
 	of: string,
@@ -88,11 +83,13 @@ export function labelled(
 	rows: readonly Values[],
 	answer: QueryAnswer | undefined
 ): readonly Values[] {
-	const rels = answer === undefined ? [] : unlayered(cat, of, refs);
+	const rels = answer === undefined ? [] : labelableRefs(cat, of, refs);
 	if (rels.length === 0) return rows;
 	return rows.map((row) => {
+		const existingRefs = Predicate.isObject(row['$refs']) ? row['$refs'] : null;
 		const known: { [rel: string]: Ref } = {};
 		for (const { rel, target } of rels) {
+			if (existingRefs !== null && rel in existingRefs) continue;
 			const id = row[rel],
 				hit = answer?.[target]?.rows.find((t) => t.id === id);
 			if (typeof id === 'string' && hit !== undefined)
@@ -100,6 +97,6 @@ export function labelled(
 		}
 		return Object.keys(known).length === 0
 			? row
-			: { ...row, $refs: { ...(Predicate.isObject(row['$refs']) ? row['$refs'] : {}), ...known } };
+			: { ...row, $refs: { ...(existingRefs ?? {}), ...known } };
 	});
 }

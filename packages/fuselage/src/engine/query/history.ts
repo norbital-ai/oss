@@ -13,7 +13,16 @@ import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import { catalog_of } from '../access/pred.ts';
 import { historyArms, viewQuery } from '../access/authority.ts';
 import { or } from '../access/pred.ts';
-import { catalog_for, exposure_of, exposed_field, I18N_COLUMN, q, DEFAULT_QUERY, SYSTEM_COLUMNS, SYSTEM_COLUMN_SET } from '@norbital-ai/store';
+import {
+	catalog_for,
+	exposure_of,
+	exposed_field,
+	I18N_COLUMN,
+	q,
+	DEFAULT_QUERY,
+	SYSTEM_COLUMNS,
+	SYSTEM_COLUMN_SET
+} from '@norbital-ai/store';
 import { grant_sql, canonical } from '@norbital-ai/store';
 import { resolverOf } from './reader.ts';
 import { open_sql } from '../approvals/sql.ts';
@@ -102,29 +111,43 @@ type Versions = {
 	readonly currentFields: ReadonlyMap<string, string>;
 };
 const versionsOf = Effect.fnUntraced(function* (model: string, rows: readonly unknown[]) {
-	const versions = yield* Schema.decodeUnknownEffect(Schema.Array(HistorySchema), { onExcessProperty: 'error' })(
-		rows
-	).pipe(Effect.mapError((error) => FuselageError.make('schema', 'decode', error.message)));
+	const versions = yield* Schema.decodeUnknownEffect(Schema.Array(HistorySchema), {
+		onExcessProperty: 'error'
+	})(rows).pipe(Effect.mapError((error) => FuselageError.make('schema', 'decode', error.message)));
 	const byId = new Map(versions.map((version) => [version.id, version]));
 	const current = versions.find((version) => version.current === true);
 	if (current === undefined || current.model !== model)
-		return yield* FuselageError.make('schema', 'decode', `History requires a registered current schema for ${model}.`);
+		return yield* FuselageError.make(
+			'schema',
+			'decode',
+			`History requires a registered current schema for ${model}.`
+		);
 	for (const version of versions) {
 		const identities = new Set<string>();
 		const declared = Object.keys({ ...version.definition.fields, ...version.definition.computed });
 		if (Object.keys(version.fields).length !== declared.length)
-			return yield* FuselageError.make('schema', 'decode', `History schema ${version.id} has incomplete field metadata.`);
+			return yield* FuselageError.make(
+				'schema',
+				'decode',
+				`History schema ${version.id} has incomplete field metadata.`
+			);
 		for (const field of declared) {
 			const identity = version.fields[field];
 			if (identity === undefined || !UUID_PATTERN.test(identity) || identities.has(identity))
-				return yield* FuselageError.make('schema', 'decode', `History schema ${version.id} has invalid field identities.`);
+				return yield* FuselageError.make(
+					'schema',
+					'decode',
+					`History schema ${version.id} has invalid field identities.`
+				);
 			identities.add(identity);
 		}
 	}
 	const versioned: Versions = {
 		byId,
 		currentKinds: historyKinds(current),
-		currentFields: new Map(Object.entries(current.fields).map(([field, identity]) => [identity, field]))
+		currentFields: new Map(
+			Object.entries(current.fields).map(([field, identity]) => [identity, field])
+		)
 	};
 	return versioned;
 });
@@ -146,78 +169,81 @@ const fold = Effect.fnUntraced(function* (
 		(reader.authority.admin && query === 'default' && c.fields === 'all');
 	const visibleField = (identity: string, stored: HistoricalValue) => {
 		if (reader.as === 'workspace' || SYSTEM_COLUMN_SET.has(stored.field)) return true;
-		const archived = stored.version.definition.fields[stored.field] ?? stored.version.definition.computed?.[stored.field];
+		const archived =
+			stored.version.definition.fields[stored.field] ??
+			stored.version.definition.computed?.[stored.field];
 		if (archived === undefined) return false;
 		const field = currentFields.get(identity);
 		if (field !== undefined) return exposed_field(c, field);
 		return canSeeRemoved && !(Predicate.isReadonlyObject(archived) && archived['hidden'] === true);
 	};
 	const state = new Map<string, HistoricalValue>();
-	const rows = yield* Schema.decodeUnknownEffect(HistoryRows, { onExcessProperty: 'error' })(historyRows).pipe(
-		Effect.mapError((error) => FuselageError.make('schema', 'decode', error.message))
+	const rows = yield* Schema.decodeUnknownEffect(HistoryRows, { onExcessProperty: 'error' })(
+		historyRows
+	).pipe(Effect.mapError((error) => FuselageError.make('schema', 'decode', error.message)));
+	const revisions = yield* Effect.forEach(rows, (row) =>
+		Effect.gen(function* () {
+			const meta = row.meta;
+			const version = byId.get(meta.schema);
+			if (version === undefined || version.model !== row.collection)
+				return yield* FuselageError.make(
+					'schema',
+					'decode',
+					`History revision ${row.revision} has no matching registered schema.`
+				);
+			const changes = historyChanges(version, row.changes);
+			if (changes instanceof FuselageError) return yield* changes;
+			const previous = new Map(state);
+			if (row.op === 'create' || row.cause === 'erased' || meta.full === true) state.clear();
+			for (const [identity, value] of changes) state.set(identity, value);
+			for (const field of SYSTEM_COLUMNS) {
+				const value = meta[field];
+				if (value !== undefined) state.set(`system:${field}`, { version, field, value });
+			}
+			if (row.op === 'delete') state.clear();
+			const actor = row.actor;
+			const colon = actor?.indexOf(':') ?? -1;
+			const changed = Object.fromEntries(
+				[...changes]
+					.filter(
+						([identity, value]) =>
+							visibleField(identity, value) &&
+							(meta.full !== true ||
+								canonical(previous.get(identity)?.value) !== canonical(value.value))
+					)
+					.map(([, value]) => [value.field, value.value])
+			);
+			const incompatible = [...state].flatMap(([identity, value]) => {
+				if (!visibleField(identity, value) || SYSTEM_COLUMN_SET.has(value.field)) return [];
+				const field = currentFields.get(identity);
+				const kind = field === undefined ? undefined : currentKinds[field];
+				const before = historyKinds(value.version)[value.field];
+				return kind === undefined ||
+					before === undefined ||
+					convert(value.value, before, kind) === undefined
+					? [value.field]
+					: [];
+			});
+			return {
+				revision: row.revision,
+				at: row.at,
+				cause: row.cause,
+				restored_from: row.restored_from,
+				/** The approval request this revision belongs to: its provisional change, a reviewer's edit, or its rollback. */
+				approval:
+					row.request !== null ? { request: row.request, status: row.request_status } : null,
+				changed,
+				schema_version: version.id,
+				incompatible,
+				/** Whether the whole revision still projects into today's representation. */
+				valid: incompatible.length === 0,
+				actor:
+					actor === null || colon < 0
+						? null
+						: { kind: actor.slice(0, colon), id: actor.slice(colon + 1) }
+			};
+		})
 	);
-	const revisions = yield* Effect.forEach(rows, (row) => Effect.gen(function* () {
-		const meta = row.meta;
-		const version = byId.get(meta.schema);
-		if (version === undefined || version.model !== row.collection)
-			return yield* FuselageError.make('schema', 'decode', `History revision ${row.revision} has no matching registered schema.`);
-		const changes = historyChanges(version, row.changes);
-		if (changes instanceof FuselageError) return yield* changes;
-		const previous = new Map(state);
-		if (row.op === 'create' || row.cause === 'erased' || meta.full === true) state.clear();
-		for (const [identity, value] of changes) state.set(identity, value);
-		for (const field of SYSTEM_COLUMNS) {
-			const value = meta[field];
-			if (value !== undefined) state.set(`system:${field}`, { version, field, value });
-		}
-		if (row.op === 'delete') state.clear();
-		const actor = row.actor;
-		const colon = actor?.indexOf(':') ?? -1;
-		const changed = Object.fromEntries(
-			[...changes]
-				.filter(
-					([identity, value]) =>
-						visibleField(identity, value) &&
-						(meta.full !== true ||
-							canonical(previous.get(identity)?.value) !== canonical(value.value))
-				)
-				.map(([, value]) => [value.field, value.value])
-		);
-		const incompatible = [...state].flatMap(([identity, value]) => {
-			if (!visibleField(identity, value) || SYSTEM_COLUMN_SET.has(value.field)) return [];
-			const field = currentFields.get(identity);
-			const kind = field === undefined ? undefined : currentKinds[field];
-			const before = historyKinds(value.version)[value.field];
-			return kind === undefined || before === undefined ||
-				convert(
-					value.value,
-					before,
-					kind
-				) === undefined
-				? [value.field]
-				: [];
-		});
-		return {
-			revision: row.revision,
-			at: row.at,
-			cause: row.cause,
-			restored_from: row.restored_from,
-			/** The approval request this revision belongs to: its provisional change, a reviewer's edit, or its rollback. */
-			approval:
-				row.request !== null
-					? { request: row.request, status: row.request_status }
-					: null,
-			changed,
-			schema_version: version.id,
-			incompatible,
-			/** Whether the whole revision still projects into today's representation. */
-			valid: incompatible.length === 0,
-			actor:
-				actor === null || colon < 0
-					? null
-					: { kind: actor.slice(0, colon), id: actor.slice(colon + 1) }
-		};
-	}));
 	if (read.full !== true && read.view !== true) return revisions;
 	const last = revisions.at(-1);
 	if (last === undefined || state.size === 0) return null;
@@ -232,13 +258,12 @@ const fold = Effect.fnUntraced(function* (
 	const incompatible: string[] = [];
 	for (const [identity, value] of state) {
 		if (!visibleField(identity, value)) continue;
-		const original = SYSTEM_COLUMN_SET.has(value.field) ? value.field
+		const original = SYSTEM_COLUMN_SET.has(value.field)
+			? value.field
 			: Object.entries(definition.fields).find(([, id]) => id === identity)?.[0];
 		if (original === undefined) continue;
 		values[original] = value.value;
-		const oldKind =
-			kinds[original] ??
-			historyKinds(value.version)[value.field];
+		const oldKind = kinds[original] ?? historyKinds(value.version)[value.field];
 		if (oldKind !== undefined) fields[original] = oldKind;
 		if (SYSTEM_COLUMN_SET.has(original)) {
 			compatible[original] = value.value;
@@ -246,8 +271,8 @@ const fold = Effect.fnUntraced(function* (
 		}
 		const field = currentFields.get(identity);
 		const kind = field === undefined ? undefined : currentKinds[field];
-		const converted = kind === undefined || oldKind === undefined
-			? undefined : convert(value.value, oldKind, kind);
+		const converted =
+			kind === undefined || oldKind === undefined ? undefined : convert(value.value, oldKind, kind);
 		if (field === undefined || converted === undefined) incompatible.push(original);
 		else compatible[field] = converted;
 	}
@@ -258,8 +283,12 @@ const fold = Effect.fnUntraced(function* (
 			revision: last.revision,
 			at: last.at,
 			schema_version: last.schema_version,
-			fields: yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))(canonical(fields)).pipe(
-				Effect.mapError(() => FuselageError.make('corrupt', 'decode', 'A history field definition is not JSON.'))
+			fields: yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))(
+				canonical(fields)
+			).pipe(
+				Effect.mapError(() =>
+					FuselageError.make('corrupt', 'decode', 'A history field definition is not JSON.')
+				)
 			),
 			values,
 			compatible,
@@ -284,7 +313,8 @@ export const read_histories = Effect.fn('Fuselage.read_histories')(function* (
 	const cat = catalog_of(m),
 		model = read.model,
 		auth = reader.as === 'caller' && !reader.authority.admin ? reader.authority : null,
-		query = read.query ?? (auth === null ? DEFAULT_QUERY : (viewQuery(m, auth, model) ?? DEFAULT_QUERY)),
+		query =
+			read.query ?? (auth === null ? DEFAULT_QUERY : (viewQuery(m, auth, model) ?? DEFAULT_QUERY)),
 		c = yield* catalog_for(cat, model, query).pipe(
 			Effect.flatMap((view) => exposure_of(view, model)),
 			Effect.mapError(from_store)
@@ -292,7 +322,9 @@ export const read_histories = Effect.fn('Fuselage.read_histories')(function* (
 	const answers: Effect.Success<ReturnType<typeof fold>>[] = read.records.map(() =>
 		read.full === true || read.view === true ? null : []
 	);
-	const keyed = read.records.flatMap((record, n) => (UUID_PATTERN.test(record.id) ? [{ n, record }] : []));
+	const keyed = read.records.flatMap((record, n) =>
+		UUID_PATTERN.test(record.id) ? [{ n, record }] : []
+	);
 	const granted = auth === null ? [] : historyArms(auth, model, query);
 	if (keyed.length === 0 || (auth !== null && granted.length === 0)) return answers;
 	const ids = [...new Set(keyed.map(({ record }) => record.id.toLowerCase()))];
@@ -328,13 +360,27 @@ export const read_histories = Effect.fn('Fuselage.read_histories')(function* (
 			yield* grant_sql(
 				cat,
 				model,
-				{ t: 'and', of: [or(granted.map((arm) => arm.where)), { t: 'in', field: 'id', negated: false, args: ids }] },
+				{
+					t: 'and',
+					of: [
+						or(granted.map((arm) => arm.where)),
+						{ t: 'in', field: 'id', negated: false, args: ids }
+					]
+				},
 				{ resolve: resolverOf(bindings, auth), tz: bindings.tz }
 			).pipe(Effect.mapError(from_store))
 		);
 	const [history, versionRows, existence, scope] = yield* db.read(statements);
-	if (history === undefined || versionRows === undefined || (auth !== null && (existence === undefined || scope === undefined)))
-		return yield* FuselageError.make('corrupt', 'decode', 'The history read returned an incomplete answer.');
+	if (
+		history === undefined ||
+		versionRows === undefined ||
+		(auth !== null && (existence === undefined || scope === undefined))
+	)
+		return yield* FuselageError.make(
+			'corrupt',
+			'decode',
+			'The history read returned an incomplete answer.'
+		);
 	const live = new Set(existence?.rows.map((row) => String(row['id'])));
 	const scoped = new Set(scope?.rows.map((row) => String(row['id'])));
 	const unconditional = granted.some((arm) => isTrue(arm.where));
@@ -344,7 +390,16 @@ export const read_histories = Effect.fn('Fuselage.read_histories')(function* (
 	const rows = Map.groupBy(history.rows, (row) => Number(row['n']));
 	for (const { n, record } of keyed)
 		if (visible(record.id.toLowerCase()))
-			answers[n] = yield* fold(m, read, record, reader, query, c, versions, (rows.get(n) ?? []).map(({ n: _, ...row }) => row));
+			answers[n] = yield* fold(
+				m,
+				read,
+				record,
+				reader,
+				query,
+				c,
+				versions,
+				(rows.get(n) ?? []).map(({ n: _, ...row }) => row)
+			);
 	return answers;
 });
 /** The history rows one retention pass judges at most: whole records, the first always, until their rows reach it. */

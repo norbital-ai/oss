@@ -116,7 +116,9 @@ export const ModelExposureSchema = Schema.Struct({
 		)
 	),
 	layers: Schema.optionalKey(strings),
-	locks: Schema.optionalKey(Schema.Array(Schema.Struct({ where: predicate, except: Schema.optionalKey(strings) })))
+	locks: Schema.optionalKey(
+		Schema.Array(Schema.Struct({ where: predicate, except: Schema.optionalKey(strings) }))
+	)
 });
 /** A declared automation the caller may start (ui's `AutomationExposure`). */
 export const AutomationExposureSchema = Schema.Struct({

@@ -130,9 +130,11 @@ const workspace = (convert?: Convert['Service'], reference?: Uint8Array) =>
 					issued_at: t.clock.now()
 				});
 				yield* t.run_due();
-				const [run] = required((yield* t.db.read([
-					{ text: `SELECT state, output, error FROM sys_run WHERE id = $1`, params: [id] }
-				]))[0]).rows;
+				const [run] = required(
+					(yield* t.db.read([
+						{ text: `SELECT state, output, error FROM sys_run WHERE id = $1`, params: [id] }
+					]))[0]
+				).rows;
 				if (run === undefined) throw new Error('make did not produce a run');
 				return { run, output: yield* Schema.decodeUnknownEffect(Output)(run['output']) };
 			});
@@ -162,9 +164,14 @@ describe('ctx.convert.document', () => {
 						name: 'out',
 						mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 					});
-					const [row] = required((yield* t.db.read([
-						{ text: `SELECT key, field FROM sys_file WHERE id = $1`, params: [required(output.id)] }
-					]))[0]).rows;
+					const [row] = required(
+						(yield* t.db.read([
+							{
+								text: `SELECT key, field FROM sys_file WHERE id = $1`,
+								params: [required(output.id)]
+							}
+						]))[0]
+					).rows;
 					expect(required(row)['field']).toBe('make');
 					const stored = yield* files.get(String(required(row)['key']), 1024);
 					expect(new TextDecoder().decode(stored)).toBe('converted to docx');

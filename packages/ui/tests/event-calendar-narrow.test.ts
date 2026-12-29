@@ -40,7 +40,10 @@ it('a narrow month lists the chosen day in full under its dots', () => {
 it('a narrow week is a strip of days over one day', () => {
 	narrow();
 	const target = document.body.appendChild(document.createElement('div'));
-	const view = mount(EventCalendar, { target, props: { ctx: bare_ctx(), events, view: 'week', date: at } });
+	const view = mount(EventCalendar, {
+		target,
+		props: { ctx: bare_ctx(), events, view: 'week', date: at }
+	});
 	flushSync();
 	const days = target.querySelectorAll<HTMLButtonElement>('[data-calendar-strip] button');
 	expect(days).toHaveLength(7);

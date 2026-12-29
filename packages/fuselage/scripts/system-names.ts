@@ -3,8 +3,8 @@
 // from the same declarations the runtime compiles, before any type checking/package emit.
 import { fileURLToPath } from 'node:url';
 import { Effect, FileSystem, Schema } from 'effect';
-import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunRuntime from '@effect/platform-bun/BunRuntime';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { literal } from '../src/tooling/literal.ts';
 
 class SystemNamesFailed extends Schema.TaggedError<SystemNamesFailed>()('SystemNamesFailed', {
@@ -13,9 +13,13 @@ class SystemNamesFailed extends Schema.TaggedError<SystemNamesFailed>()('SystemN
 }) {}
 
 const HEADER = '// Generated from src/system by scripts/system-names.ts. Do not edit.\n';
-const path = (relative: string) => fileURLToPath(new URL(`../src/system/${relative}`, import.meta.url));
+const path = (relative: string) =>
+	fileURLToPath(new URL(`../src/system/${relative}`, import.meta.url));
 
-const index_text = (models: readonly string[], integrations: readonly string[]) => `${HEADER}// Built-in declarations share the normal model compiler. The build emits their exact names types separately.
+const index_text = (
+	models: readonly string[],
+	integrations: readonly string[]
+) => `${HEADER}// Built-in declarations share the normal model compiler. The build emits their exact names types separately.
 import type { ExposureSpec, ModelParts, ModelSpec } from '../decl/model.ts';
 import { split_system_model } from '../decl/model-data.ts';
 import type { RelationshipSpec } from '../decl/names.ts';
@@ -46,27 +50,37 @@ ${integrations.map((i) => `\t\t${i}: i_${i}.spec`).join(',\n')}
 };
 `;
 
-NodeRuntime.runMain(Effect.gen(function* () {
-	const fs = yield* FileSystem.FileSystem;
-	const write = Effect.fnUntraced(function* (target: string, text: string) {
-		if ((yield* fs.exists(target)) && (yield* fs.readFileString(target)) === text) return;
-		yield* fs.writeFileString(target, text);
-	});
-	const folders = (relative: string) =>
-		fs.readDirectory(path(relative)).pipe(Effect.map((names) => names.filter((name) => !name.startsWith('.')).sort()));
-	yield* write(path('index.ts'), index_text(yield* folders('data/model'), yield* folders('integration')));
-	const { SYSTEM } = yield* Effect.tryPromise(() => import('../src/system/index.ts'));
-	yield* write(
-		path('names.ts'),
-		`${HEADER}export type SystemNames = {
+BunRuntime.runMain(
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const write = Effect.fnUntraced(function* (target: string, text: string) {
+			if ((yield* fs.exists(target)) && (yield* fs.readFileString(target)) === text) return;
+			yield* fs.writeFileString(target, text);
+		});
+		const folders = (relative: string) =>
+			fs
+				.readDirectory(path(relative))
+				.pipe(Effect.map((names) => names.filter((name) => !name.startsWith('.')).sort()));
+		yield* write(
+			path('index.ts'),
+			index_text(yield* folders('data/model'), yield* folders('integration'))
+		);
+		const { SYSTEM } = yield* Effect.tryPromise(() => import('../src/system/index.ts'));
+		yield* write(
+			path('names.ts'),
+			`${HEADER}export type SystemNames = {
 	models: ${literal(SYSTEM.models, '\t')};
 	relationships: ${literal(SYSTEM.relationships, '\t')};
 	exposures: ${literal(SYSTEM.exposures, '\t')};
 	integrations: ${literal(Object.fromEntries(Object.entries(SYSTEM.integrations).map(([name, spec]) => [name, { spec }])), '\t')};
 };
 `
-	);
-}).pipe(
-	Effect.mapError((cause) => new SystemNamesFailed({ message: 'The system names could not be generated.', cause })),
-	Effect.provide(NodeServices.layer)
-));
+		);
+	}).pipe(
+		Effect.mapError(
+			(cause) =>
+				new SystemNamesFailed({ message: 'The system names could not be generated.', cause })
+		),
+		Effect.provide(BunServices.layer)
+	)
+);

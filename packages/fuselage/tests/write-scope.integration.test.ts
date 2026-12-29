@@ -79,22 +79,33 @@ describe('a write grant’s scope', () => {
 				yield* bob.wire_act({ [create]: [{ name: 'Bob', phone: '2' }] });
 				const id = (name: string) =>
 					t.db.value(Schema.Struct({ id: Schema.String, revision: Schema.Number }), {
-						text: 'SELECT json_build_object(\'id\', id::text, \'revision\', revision) FROM people WHERE name = $1',
+						text: "SELECT json_build_object('id', id::text, 'revision', revision) FROM people WHERE name = $1",
 						params: [name]
 					});
 				const anns = yield* id('Ann'),
 					bobs = yield* id('Bob');
 				// Bob reads Ann's card, yet his phone grant reaches only his own record
-				expect(yield* Effect.flip(bob.wire_act({ [update]: [{ target: anns, set: { phone: '666' } }] }))).toMatchObject({
+				expect(
+					yield* Effect.flip(bob.wire_act({ [update]: [{ target: anns, set: { phone: '666' } }] }))
+				).toMatchObject({
 					code: 'forbidden'
 				});
-				expect(yield* Effect.flip(bob.wire_act({ [remove]: [{ target: anns }] }))).toMatchObject({ code: 'forbidden' });
+				expect(yield* Effect.flip(bob.wire_act({ [remove]: [{ target: anns }] }))).toMatchObject({
+					code: 'forbidden'
+				});
 				expect(
-					yield* t.db.value(Schema.String, { text: 'SELECT phone FROM people WHERE id = $1', params: [anns.id] })
+					yield* t.db.value(Schema.String, {
+						text: 'SELECT phone FROM people WHERE id = $1',
+						params: [anns.id]
+					})
 				).toBe('1');
-				expect((yield* bob.wire_act({ [update]: [{ target: bobs, set: { phone: '3' } }] })).kind).toBe('committed');
+				expect(
+					(yield* bob.wire_act({ [update]: [{ target: bobs, set: { phone: '3' } }] })).kind
+				).toBe('committed');
 				// an automation aimed at a record: a starter holding `default` aims only within it, never at one only a card shows
-				expect(yield* Effect.flip(bob.run(call, { person: anns.id }, JobResult))).toMatchObject({ code: 'not_found' });
+				expect(yield* Effect.flip(bob.run(call, { person: anns.id }, JobResult))).toMatchObject({
+					code: 'not_found'
+				});
 				// a starter with no `default` aims within its own named query, as its policy declares
 				expect((yield* carol.run(call, { person: anns.id }, JobResult)).kind).toBe('committed');
 				expect((yield* bob.run(call, { person: bobs.id }, JobResult)).kind).toBe('committed');

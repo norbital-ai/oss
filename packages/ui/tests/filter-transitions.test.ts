@@ -1,5 +1,10 @@
 import { describe, expect, it } from '@effect/vitest';
-import { selectField, selectOperator, selectQuantifier, aggregateValue } from '../src/filter/edit.ts';
+import {
+	selectField,
+	selectOperator,
+	selectQuantifier,
+	aggregateValue
+} from '../src/filter/edit.ts';
 import { operatorsFor } from '../src/filter/operators.ts';
 import { resolve, type Offer } from '../src/filter/catalog.ts';
 import { taggedArg, type Node, type Op, type RawArg } from '../src/filter/node.ts';
@@ -170,7 +175,13 @@ describe('filter state transitions', () => {
 			}
 		];
 		expect(ops('hired', stale)).not.toContain('like');
-		expect(ops('window')).toEqual(['contains', 'overlaps', 'contained_by', 'starts_within', 'ends_within']);
+		expect(ops('window')).toEqual([
+			'contains',
+			'overlaps',
+			'contained_by',
+			'starts_within',
+			'ends_within'
+		]);
 		expect(ops('enabled')).toEqual(['eq']);
 		expect(ops('employer')).toEqual(['eq', 'ne', 'in', 'not_in']);
 		expect(ops('amount')).toContain('in');

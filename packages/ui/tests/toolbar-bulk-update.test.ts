@@ -69,13 +69,27 @@ async function show(
 	cat: NonNullable<KindsHost['catalog']> = catalog
 ) {
 	// every field the query promises; the host answers only those requested
-	const values: Readonly<Record<string, Value>> = of === 'orders'
-		? { status: 'draft', about: null }
-		: { enabled: true, count: 8, amount: '1.000', note: null, locked: 'L', secret: 'S', state: 'open' };
+	const values: Readonly<Record<string, Value>> =
+		of === 'orders'
+			? { status: 'draft', about: null }
+			: {
+					enabled: true,
+					count: 8,
+					amount: '1.000',
+					note: null,
+					locked: 'L',
+					secret: 'S',
+					state: 'open'
+				};
 	const { fuselage } = await viewFixture({
 		catalog: cat,
 		read: () => ({
-			rows: ['job-a', 'job-b'].map((id, index) => ({ id, revision: index + 1, name: index === 0 ? 'A' : 'B', ...values })),
+			rows: ['job-a', 'job-b'].map((id, index) => ({
+				id,
+				revision: index + 1,
+				name: index === 0 ? 'A' : 'B',
+				...values
+			})),
 			next: null,
 			total: 2
 		}),
@@ -172,7 +186,11 @@ it.live(
 					}))
 				}
 			]);
-			yield* Deferred.succeed(gate, { kind: 'committed', output: { 'jobs.update': null }, records: [] });
+			yield* Deferred.succeed(gate, {
+				kind: 'committed',
+				output: { 'jobs.update': null },
+				records: []
+			});
 			yield* browser(settle);
 			assert.equal(target.querySelector('[data-selected-count]'), null);
 			assert.equal(document.querySelector('[data-bulk-update]'), null);
@@ -229,9 +247,7 @@ it.live(
 		Effect.gen(function* () {
 			for (const toolbar of [false, { actions: false }, { select: false }] satisfies Toolbar[]) {
 				assert.equal(selectionEnabled(toolbar, catalog['jobs']), false);
-				const target = yield* browser(() =>
-					show(committed, toolbar)
-				);
+				const target = yield* browser(() => show(committed, toolbar));
 				assert.equal(target.querySelector('tbody input[type=checkbox]'), null);
 			}
 			assert.equal(
@@ -379,63 +395,83 @@ it.live(
 		})
 );
 
-it.live('an existing-child read failure keeps bulk commands unchanged and a retry retains the actual revision', () =>
-	Effect.gen(function* () {
-		let unavailable = true;
-		const changes: Links[] = [];
-		const { fuselage } = yield* browser(() => viewFixture({
-			catalog: orders,
-			read: () => ({ rows: [{ id: 'free', revision: 11, sku: 'X-1' }], next: null, total: 1 }),
-			get: () => unavailable
-				? new Response(JSON.stringify({ error: { code: 'refused', message: 'Child details unavailable' } }), {
-					status: 503,
-					headers: { 'content-type': 'application/json' }
-				})
-				: { id: 'free', revision: 11 }
-		}));
-		const target = yield* browser(async () => {
-			const target = document.body.appendChild(document.createElement('div'));
-			const app = mount(Harness, {
-				target,
-				props: {
-					fuselage,
+it.live(
+	'an existing-child read failure keeps bulk commands unchanged and a retry retains the actual revision',
+	() =>
+		Effect.gen(function* () {
+			let unavailable = true;
+			const changes: Links[] = [];
+			const { fuselage } = yield* browser(() =>
+				viewFixture({
 					catalog: orders,
-					part: 'bulk-relation',
-					view: BulkRelation,
+					read: () => ({ rows: [{ id: 'free', revision: 11, sku: 'X-1' }], next: null, total: 1 }),
+					get: () =>
+						unavailable
+							? new Response(
+									JSON.stringify({
+										error: { code: 'refused', message: 'Child details unavailable' }
+									}),
+									{
+										status: 503,
+										headers: { 'content-type': 'application/json' }
+									}
+								)
+							: { id: 'free', revision: 11 }
+				})
+			);
+			const target = yield* browser(async () => {
+				const target = document.body.appendChild(document.createElement('div'));
+				const app = mount(Harness, {
+					target,
 					props: {
-						name: 'lines',
-						child: { model: 'lines', parent: 'order', link: true },
-						parent_id: 'order-1',
-						value: { create: [], link: [], unlink: [], delete: [] },
-						on_change: (next: Links) => changes.push(next),
-						id: 'bulk-lines',
-						errors: new Map<string, string>()
+						fuselage,
+						catalog: orders,
+						part: 'bulk-relation',
+						view: BulkRelation,
+						props: {
+							name: 'lines',
+							child: { model: 'lines', parent: 'order', link: true },
+							parent_id: 'order-1',
+							value: { create: [], link: [], unlink: [], delete: [] },
+							on_change: (next: Links) => changes.push(next),
+							id: 'bulk-lines',
+							errors: new Map<string, string>()
+						}
 					}
-				}
+				});
+				mounted.push(async () => {
+					await unmount(app);
+					target.remove();
+				});
+				await settle();
+				return target;
 			});
-			mounted.push(async () => { await unmount(app); target.remove(); });
-			await settle();
-			return target;
-		});
-		const chooseExisting = async () => {
-			element<HTMLButtonElement>(target, '[data-bulk-relation-op="link"] [role=combobox]').click();
-			await settle();
-			await vi.waitFor(() => {
-				flushSync();
-				element(document, '[role=listbox] [data-value="free"] button');
-			});
-			element<HTMLButtonElement>(document, '[role=listbox] [data-value="free"] button').click();
-			await settle();
-		};
-		yield* browser(chooseExisting);
-		yield* browser(() => vi.waitFor(() => {
-			flushSync();
-			assert.equal(toasts.at(-1)?.tone, 'error');
-			assert.equal(toasts.at(-1)?.text, 'Child details unavailable');
-		}));
-		assert.deepEqual(changes, []);
-		unavailable = false;
-		yield* browser(chooseExisting);
-		assert.deepEqual(changes, [{ create: [], link: [{ id: 'free', revision: 11 }], unlink: [], delete: [] }]);
-	})
+			const chooseExisting = async () => {
+				element<HTMLButtonElement>(
+					target,
+					'[data-bulk-relation-op="link"] [role=combobox]'
+				).click();
+				await settle();
+				await vi.waitFor(() => {
+					flushSync();
+					element(document, '[role=listbox] [data-value="free"] button');
+				});
+				element<HTMLButtonElement>(document, '[role=listbox] [data-value="free"] button').click();
+				await settle();
+			};
+			yield* browser(chooseExisting);
+			yield* browser(() =>
+				vi.waitFor(() => {
+					flushSync();
+					assert.equal(toasts.at(-1)?.tone, 'error');
+					assert.equal(toasts.at(-1)?.text, 'Child details unavailable');
+				})
+			);
+			assert.deepEqual(changes, []);
+			unavailable = false;
+			yield* browser(chooseExisting);
+			assert.deepEqual(changes, [
+				{ create: [], link: [{ id: 'free', revision: 11 }], unlink: [], delete: [] }
+			]);
+		})
 );

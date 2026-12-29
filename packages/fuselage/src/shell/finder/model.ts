@@ -201,7 +201,8 @@ export function scopeQuery(scopes: readonly SearchScope[], input: string) {
 	if (!input.startsWith('/')) return { explicit: false, scope: undefined, query: input };
 	const text = input.slice(1);
 	const match = /^(\S+)\s([\s\S]*)$/.exec(text);
-	const command = match?.[1], query = match?.[2];
+	const command = match?.[1],
+		query = match?.[2];
 	if (command !== undefined && query !== undefined) {
 		const scope = scopes.find((scope) => scope.command.toLowerCase() === command.toLowerCase());
 		if (scope) return { explicit: true, scope, query };

@@ -26,7 +26,7 @@ import { decodeInput } from '../callables/decode.ts';
 export const SYNC_SEED = ['sys_sync', 'sys_sync_row'] as const;
 const isSyncSeed = (c: string): c is (typeof SYNC_SEED)[number] => SYNC_SEED.some((s) => s === c);
 const modelDecl = (m: EngineManifest, c: string) =>
-	m.models[c] ?? (isSyncSeed(c) ? SYSTEM.models[c] : undefined);
+	Object.hasOwn(m.models, c) ? m.models[c] : isSyncSeed(c) ? SYSTEM.models[c] : undefined;
 /** Rows per model, as a seed pack's `seed/<model>.json` holds them. */
 export type SeedPack = {
 	readonly [model: string]: readonly RowData[];
@@ -76,9 +76,15 @@ export const restore_source = (pack: SeedPack): RestoreSource => ({
 	rows: (model, from) => Stream.fromIterable((pack[model] ?? []).slice(from))
 });
 const decodeFailure = (error: unknown) =>
-	error instanceof FuselageError ? error : FuselageError.make('seed_decode', 'decode', String(error));
+	error instanceof FuselageError
+		? error
+		: FuselageError.make('seed_decode', 'decode', String(error));
 const Inserted = Schema.Struct({ n: Schema.Int });
-const Paged = Schema.Struct({ n: Schema.Int, seen: Schema.Int, last: Schema.NullOr(Schema.String) });
+const Paged = Schema.Struct({
+	n: Schema.Int,
+	seen: Schema.Int,
+	last: Schema.NullOr(Schema.String)
+});
 const Drift = Schema.fromJsonString(
 	Schema.Struct({
 		model: Schema.String,
@@ -144,6 +150,7 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 			return values;
 		});
 	let inserted = 0;
+	let asyncWritten = false;
 	/** Given roll-up values, kept across steps to compare with what the last step derives: by model and field. */
 	const given = new Map<string, { id: Json; value: Json; at: number }[]>();
 	const counters = new Map<
@@ -182,23 +189,36 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 		chain.cte(
 			'context',
 			`SELECT set_config('store.write', jsonb_build_object('mode', 'seed', 'actor', NULL, 'at', ${chain.shared('now', now)}::timestamptz)::text, true),
-	set_config('fuselage.write', statement_timestamp()::text, true)`
+	set_config('fuselage.write', statement_timestamp()::text, true),
+	set_config('synchronous_commit', 'off', true)`
 		);
 	/** The history of a seed piece's rows, from its own RETURNING images. */
-	const seedHistory = (chain: Chain, c: string, op: 'create' | 'update', o: string, n: string, rows: string) => {
+	const seedHistory = (
+		chain: Chain,
+		c: string,
+		op: 'create' | 'update',
+		o: string,
+		n: string,
+		rows: string
+	) => {
 		chain.cte(
 			'seed_changes',
 			`SELECT ${literal(c)}::text AS c, id::text AS id, revision, ${chain.shared('now', now)}::timestamptz AS at, 'system:seed'::text AS actor,
 	'${op}'::text AS op, 'seed'::text AS cause, ${o} AS o, ${n} AS n FROM ${rows}`
 		);
-		history_piece(chain, 'seed_changes', cat.models.get(c)?.fields.get('id')?.pg === 'uuid' ? { uuid: true } : {});
+		history_piece(
+			chain,
+			'seed_changes',
+			cat.models.get(c)?.fields.get('id')?.pg === 'uuid' ? { uuid: true } : {}
+		);
 	};
 	/** Rows of `c` from row `from`, decoded within the shared byte budget: the next step's row, or `undefined` once `c`
 	 * is in. A row past the budget is read again by the next step; one larger alone is its own chunk. */
 	const chunkOf = (c: string, from: number) =>
 		Effect.gen(function* () {
 			const derived = isSyncSeed(c) ? [] : rollups(m, cat, c).map((r) => r.field);
-			const model = cat.models.get(c), declaration = modelDecl(m, c);
+			const model = cat.models.get(c),
+				declaration = modelDecl(m, c);
 			if (model === undefined || declaration === undefined)
 				return yield* FuselageError.make('seed_decode', 'decode', `seed: unknown model '${c}'`);
 			const fields = model.fields;
@@ -215,7 +235,11 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 					const values = yield* normalized(c, row);
 					const id = values['id'];
 					if (typeof id !== 'string')
-						return yield* FuselageError.make('seed_decode', 'decode', `seed ${c}[${at}]: every row carries its id`);
+						return yield* FuselageError.make(
+							'seed_decode',
+							'decode',
+							`seed ${c}[${at}]: every row carries its id`
+						);
 					const cell = Object.fromEntries(
 						Object.entries(values)
 							.filter(([f]) => !derived.includes(f))
@@ -230,10 +254,7 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 						const value = values[field];
 						if (value !== undefined) {
 							const key = `${c}\0${field}`;
-							pendingGiven.set(key, [
-								...(pendingGiven.get(key) ?? []),
-								{ id, value, at }
-							]);
+							pendingGiven.set(key, [...(pendingGiven.get(key) ?? []), { id, value, at }]);
 						}
 					}
 					for (const [field, k] of seqs) {
@@ -309,6 +330,7 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 					)
 				]
 			});
+			asyncWritten = true;
 			return yield* Schema.decodeUnknownEffect(Paged)(results[0]?.rows[0]).pipe(
 				Effect.mapError((error) =>
 					FuselageError.make('bad_answer', 'commit', `seed ${c} roll-ups: ${error.message}`, error)
@@ -381,7 +403,18 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 					return true;
 				}
 				const statements = yield* finish();
-				if (statements.length > 0) yield* db.transaction({ statements });
+				if (statements.length > 0 || asyncWritten) {
+					yield* db.transaction({
+						statements: [
+							{
+								text: "SELECT set_config('synchronous_commit', 'on', true), pg_current_xact_id()::text",
+								params: []
+							},
+							...statements
+						]
+					});
+					asyncWritten = false;
+				}
 				next++;
 				return false;
 			}
@@ -389,9 +422,8 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 			const plan = yield* chunkOf(c, from);
 			if (plan.statement !== undefined) {
 				const results = yield* db.transaction({ statements: plan.statement });
-				const result = yield* Schema.decodeUnknownEffect(Inserted)(
-					results[0]?.rows[0]
-				).pipe(
+				asyncWritten = true;
+				const result = yield* Schema.decodeUnknownEffect(Inserted)(results[0]?.rows[0]).pipe(
 					Effect.mapError((error) =>
 						FuselageError.make('bad_answer', 'commit', `seed ${c}: ${error.message}`, error)
 					)
@@ -415,7 +447,9 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 					const detail = yield* Schema.decodeUnknownEffect(Drift)(
 						e.message.slice('seed_drift '.length)
 					).pipe(
-						Effect.mapError((error) => FuselageError.make('bad_answer', 'derive', error.message, error))
+						Effect.mapError((error) =>
+							FuselageError.make('bad_answer', 'derive', error.message, error)
+						)
 					);
 					const row = given
 						.get(`${detail.model}\0${detail.field}`)
@@ -436,7 +470,12 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 							: FuselageError.make('bug', 'commit', String(error), error)
 				});
 				return yield* Effect.fail(
-					FuselageError.make('seed_refused', 'commit', `seed: ${'message' in d ? d.message : d.kind}`, e)
+					FuselageError.make(
+						'seed_refused',
+						'commit',
+						`seed: ${'message' in d ? d.message : d.kind}`,
+						e
+					)
 				);
 			})
 		)

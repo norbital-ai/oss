@@ -1,5 +1,5 @@
 import { expect, it } from '@effect/vitest';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import { Effect, Layer } from 'effect';
 import { FacilitiesLive } from '../src/engine/facilities.ts';
 import {
@@ -221,7 +221,7 @@ it.effect(
 			})
 		).pipe(Layer.provide(Ai.fromAbi({ system1: off, system2: off, embed: off })));
 		const ports = Layer.mergeAll(
-			NodeCrypto.layer,
+			BunCrypto.layer,
 			Layer.succeed(
 				TenantDb,
 				TenantDb.typed({
@@ -246,9 +246,11 @@ it.effect(
 			const decisions = yield* Decisions;
 			const facilities = yield* Facilities;
 			expect(yield* decisions.decide('triage', request)).toEqual(result);
-			const dispatch = facilities.dispatch({ _tag: 'ai.sys_1.decide', args: [request] }).pipe(
-				madeBy({ by: 'automation', invocation: 'run-1:1', run: 'run-1', automation: 'route' })
-			);
+			const dispatch = facilities
+				.dispatch({ _tag: 'ai.sys_1.decide', args: [request] })
+				.pipe(
+					madeBy({ by: 'automation', invocation: 'run-1:1', run: 'run-1', automation: 'route' })
+				);
 			for (let index = 0; index < 2; index++)
 				expect(yield* dispatch).toEqual({
 					ok: true,
@@ -277,7 +279,12 @@ it.effect(
 					severity: 'info',
 					invocation: 'run-1:1',
 					run: 'run-1',
-					attributes: { use: 'author', by: 'automation', automation: 'route', answers: result.answers }
+					attributes: {
+						use: 'author',
+						by: 'automation',
+						automation: 'route',
+						answers: result.answers
+					}
 				});
 			mode = 'refused';
 			expect(yield* dispatch).toEqual({
@@ -328,7 +335,9 @@ it.effect(
 			expect(written.filter((event) => event.event === 'ai.call')).toHaveLength(7);
 		}).pipe(
 			Effect.provide(FacilitiesLive.pipe(Layer.provideMerge(services))),
-			Effect.provide(Logs.fromAbi({ write: (event) => void written.push(event), query: async () => [] }))
+			Effect.provide(
+				Logs.fromAbi({ write: (event) => void written.push(event), query: async () => [] })
+			)
 		);
 	}
 );

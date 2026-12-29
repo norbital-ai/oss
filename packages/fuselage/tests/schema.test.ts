@@ -470,7 +470,9 @@ describe('next schema: SQLSTATE → refusal (every row)', () => {
 		expect(refusalOf(DbError.make('40001', 'x'), idx)).toBe('conflict');
 		expect(refusalOf(DbError.make('40P01', 'x'), idx)).toBe('conflict');
 		// a lock_timeout is a concurrent act holding a lock, replayed then a conflict, never a bug
-		expect(refusalOf(DbError.make('55P03', 'canceling statement due to lock timeout'), idx)).toBe('conflict');
+		expect(refusalOf(DbError.make('55P03', 'canceling statement due to lock timeout'), idx)).toBe(
+			'conflict'
+		);
 		const e = DbError.make('42P01', 'relation "x" does not exist');
 		const bug = refusalOf(e, idx);
 		expect(bug).toBeInstanceOf(FuselageError);

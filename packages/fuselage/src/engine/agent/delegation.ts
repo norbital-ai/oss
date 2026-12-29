@@ -61,7 +61,9 @@ export const delegation = (
 			own(
 				task,
 				Effect.gen(function* () {
-					const status = (yield* store.children(id)).find(({ task_id }) => task_id === task)?.status;
+					const status = (yield* store.children(id)).find(
+						({ task_id }) => task_id === task
+					)?.status;
 					const rows = (yield* store.transcript(task)).flatMap(
 						(row) => transcriptRow(row, true, false) ?? []
 					);
@@ -83,7 +85,9 @@ export const delegation = (
 						records: rows.flatMap(({ receipts }) => receipts ?? []),
 						writes: worked
 							.flatMap(({ trace }) => trace ?? [])
-							.flatMap(({ tool, ok, args, summary }) => (tool === 'act' && ok ? [given({ args, summary })] : []))
+							.flatMap(({ tool, ok, args, summary }) =>
+								tool === 'act' && ok ? [given({ args, summary })] : []
+							)
 							.slice(-50),
 						source: worked
 							.flatMap(({ changes }) => changes ?? [])

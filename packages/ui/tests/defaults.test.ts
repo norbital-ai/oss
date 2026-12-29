@@ -400,7 +400,11 @@ test("Table: search falls back to the label fields; the empty text keeps the lab
 	const box = document.querySelector<HTMLInputElement>('[data-search]');
 	assert.ok(box, 'a search box');
 	assert.match(box.placeholder, /Title/);
-	assert.equal(document.querySelector('[data-search-fields]'), null, 'no duplicate fields row when <= 3 fields');
+	assert.equal(
+		document.querySelector('[data-search-fields]'),
+		null,
+		'no duplicate fields row when <= 3 fields'
+	);
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 	box.value = 'acme';
 	box.dispatchEvent(new Event('input', { bubbles: true }));
@@ -553,7 +557,8 @@ test("CustomView with `model`: the menu offers that model's file sync, and the s
 	await settle();
 	assert.deepEqual(synced, [
 		{
-			model: 'jobs', sync: 'sheet',
+			model: 'jobs',
+			sync: 'sheet',
 			input: { mode: 'export', to: 'xlsx', context: { site: 's1' } }
 		}
 	]);

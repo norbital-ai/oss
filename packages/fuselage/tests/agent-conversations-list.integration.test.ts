@@ -13,9 +13,7 @@ import { conversationId } from '../src/engine/conversations/store.ts';
 import { shell_api } from '../src/shell/runtime.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 
-const runtime_accounts = [
-	{ id: 'whatsapp', integration: 'whatsapp' },
-] as const;
+const runtime_accounts = [{ id: 'whatsapp', integration: 'whatsapp' }] as const;
 
 const manifest = Result.getOrThrow(
 	decode_projected_manifest({
@@ -27,7 +25,6 @@ const manifest = Result.getOrThrow(
 		agent: { internal: 'Staff brief.', skills: {} },
 		integrations: {},
 		automations: {},
-		
 
 		apps: {},
 		custom_fields: {}
@@ -53,7 +50,13 @@ const ORIGIN = 'http://cell';
 /** One workspace for the file: a public whatsapp envoy beside the in-app agent; no model runs (posts only queue). */
 const fixture = Effect.gen(function* () {
 	const context = yield* Layer.build(
-		with_envoys(with_accounts(TestWorkspace.layer({ manifest, host: { public_url: ORIGIN } }), runtime_accounts), runtimeEnvoys)
+		with_envoys(
+			with_accounts(
+				TestWorkspace.layer({ manifest, host: { public_url: ORIGIN } }),
+				runtime_accounts
+			),
+			runtimeEnvoys
+		)
 	);
 	const t = Context.get(context, TestWorkspace),
 		agent = Context.get(context, Agents);
@@ -219,9 +222,12 @@ layer(Layer.effect(Fixture, fixture))('the conversations read', (it) => {
 		() =>
 			Effect.gen(function* () {
 				const s = yield* Fixture;
-				expect(yield* s.t.db.value(Schema.Null, {
-					text: 'SELECT status FROM sys_integration WHERE id = $1', params: ['whatsapp']
-				})).toBeNull();
+				expect(
+					yield* s.t.db.value(Schema.Null, {
+						text: 'SELECT status FROM sys_integration WHERE id = $1',
+						params: ['whatsapp']
+					})
+				).toBeNull();
 				// the first case's conversations stay in the shared workspace: read only this case's
 				s.as('bob');
 				const own = (yield* s.list).map((r) => r.id);

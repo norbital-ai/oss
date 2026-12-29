@@ -281,11 +281,15 @@ split/inline `<LogInspector>`.
 
 	const resolvedColumns = $derived.by((): readonly LogViewerColumn[] => {
 		if (columns !== undefined) return columns;
-		const hasSource = rows.some((r) => r.source !== null && r.source !== undefined && r.source !== '');
+		const hasSource = rows.some(
+			(r) => r.source !== null && r.source !== undefined && r.source !== ''
+		);
 		const hasEvent = rows.some((r) => r.event !== null && r.event !== undefined && r.event !== '');
 		const cols: LogViewerColumn[] = [];
-		if (hasSource) cols.push({ key: 'source', label: t('logColSource'), width: '9.5rem', hide_narrow: true });
-		if (hasEvent) cols.push({ key: 'event', label: t('logColEvent'), width: '11rem', hide_narrow: true });
+		if (hasSource)
+			cols.push({ key: 'source', label: t('logColSource'), width: '9.5rem', hide_narrow: true });
+		if (hasEvent)
+			cols.push({ key: 'event', label: t('logColEvent'), width: '11rem', hide_narrow: true });
 		return cols;
 	});
 
@@ -294,7 +298,8 @@ split/inline `<LogInspector>`.
 	);
 
 	const gridTemplate = $derived.by(() => {
-		const timeWidth = timeFormat === 'utc' ? '12.5rem' : timeFormat === 'relative' ? '5.5rem' : '10.75rem';
+		const timeWidth =
+			timeFormat === 'utc' ? '12.5rem' : timeFormat === 'relative' ? '5.5rem' : '10.75rem';
 		const mid = visibleColumns.map((c) => c.width ?? '9rem').join(' ');
 		return mid === ''
 			? `${timeWidth} 3.75rem minmax(0, 1fr)`
@@ -309,9 +314,7 @@ split/inline `<LogInspector>`.
 	const buckets = $derived(histogram ? densityBuckets(displayRows) : []);
 	const maxBucket = $derived(buckets.reduce((m, b) => (b.total > m ? b.total : m), 1));
 
-	const activeFilterRows = $derived(
-		filter === undefined ? [] : filter.view.rows.filter(complete)
-	);
+	const activeFilterRows = $derived(filter === undefined ? [] : filter.view.rows.filter(complete));
 
 	const win = virtual_list({
 		count: () => displayRows.length,
@@ -375,9 +378,7 @@ split/inline `<LogInspector>`.
 	function stepSelection(delta: -1 | 1): void {
 		if (displayRows.length === 0) return;
 		const nextIndex =
-			selectedIndex < 0
-				? 0
-				: Math.max(0, Math.min(displayRows.length - 1, selectedIndex + delta));
+			selectedIndex < 0 ? 0 : Math.max(0, Math.min(displayRows.length - 1, selectedIndex + delta));
 		const next = displayRows[nextIndex];
 		if (next !== undefined) {
 			selectedId = next.id;
@@ -429,9 +430,18 @@ split/inline `<LogInspector>`.
 		filter.view.setRows([...existing, nextNode]);
 	}
 
-	const opWords = (op: string, path: string, r?: import('../filter/catalog.js').Resolved | null) => {
+	const opWords = (
+		op: string,
+		path: string,
+		r?: import('../filter/catalog.js').Resolved | null
+	) => {
 		const offered = filter?.view.offers.find(
-			(o) => o.op === op && o.path.map((s) => (s.k === 'field' ? s.name : s.rel)).join('.').endsWith(path)
+			(o) =>
+				o.op === op &&
+				o.path
+					.map((s) => (s.k === 'field' ? s.name : s.rel))
+					.join('.')
+					.endsWith(path)
 		)?.opLabel;
 		const translated = localizedOp(words, op, r ?? null);
 		return words.locale.toLowerCase().startsWith('en') ? (offered ?? translated) : translated;
@@ -502,7 +512,8 @@ split/inline `<LogInspector>`.
 				bind:this={searchEl}
 				bind:value={query}
 				type="text"
-				placeholder={search_placeholder ?? t('logSearchPlaceholder').replace('{n}', String(displayRows.length))}
+				placeholder={search_placeholder ??
+					t('logSearchPlaceholder').replace('{n}', String(displayRows.length))}
 				aria-label={t('search')}
 				class="h-full min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground [@media(pointer:coarse)]:text-base"
 				data-log-search
@@ -583,11 +594,7 @@ split/inline `<LogInspector>`.
 				<div class="flex flex-col gap-1">
 					<span class="text-micro font-medium text-muted-foreground">{t('logTimeFormat')}</span>
 					<div class="grid grid-cols-1 gap-0.5">
-						{#each [
-							['compact', t('logTimeCompact')],
-							['relative', t('logTimeRelative')],
-							['utc', t('logTimeUtc')]
-						] as const as [val, label] (val)}
+						{#each [['compact', t('logTimeCompact')], ['relative', t('logTimeRelative')], ['utc', t('logTimeUtc')]] as const as [val, label] (val)}
 							<button
 								type="button"
 								class={cn(
@@ -597,7 +604,10 @@ split/inline `<LogInspector>`.
 								onclick={() => (timeFormat = val)}
 							>
 								<span>{label}</span>
-								{#if timeFormat === val}<Icon icon="lucide:check" class="size-3 text-foreground" />{/if}
+								{#if timeFormat === val}<Icon
+										icon="lucide:check"
+										class="size-3 text-foreground"
+									/>{/if}
 							</button>
 						{/each}
 					</div>
@@ -706,8 +716,7 @@ split/inline `<LogInspector>`.
 							type="button"
 							class="text-muted-foreground transition-colors hover:text-foreground"
 							aria-label={msg(words, 'view.removeFilter')}
-							onclick={() =>
-								filter.view.setRows(filter.view.rows.filter((_, idx) => idx !== i))}
+							onclick={() => filter.view.setRows(filter.view.rows.filter((_, idx) => idx !== i))}
 						>
 							×
 						</button>
@@ -751,7 +760,8 @@ split/inline `<LogInspector>`.
 			{/if}
 			<div class="flex h-full min-w-0 flex-1 items-end gap-px">
 				{#each buckets as bucket, i (i)}
-					{@const pct = bucket.total === 0 ? 0 : Math.max(16, Math.round((bucket.total / maxBucket) * 100))}
+					{@const pct =
+						bucket.total === 0 ? 0 : Math.max(16, Math.round((bucket.total / maxBucket) * 100))}
 					{@const barClass =
 						bucket.error > 0
 							? 'bg-destructive/75'
@@ -847,12 +857,9 @@ split/inline `<LogInspector>`.
 										isSelected && 'bg-surface-active'
 									)}
 								>
-									<time
-										datetime={ts.iso}
-										title={ts.title}
-										class="whitespace-nowrap"
-									>
-										{#if ts.date !== ''}<span class="mr-1.5 text-muted-foreground">{ts.date}</span>{/if}<span class="text-foreground">{ts.time}</span>
+									<time datetime={ts.iso} title={ts.title} class="whitespace-nowrap">
+										{#if ts.date !== ''}<span class="mr-1.5 text-muted-foreground">{ts.date}</span
+											>{/if}<span class="text-foreground">{ts.time}</span>
 									</time>
 									<span class={cn('font-medium uppercase', TAG_TONE[tone])}>{tag}</span>
 									{#each visibleColumns as col (col.key)}
@@ -872,7 +879,9 @@ split/inline `<LogInspector>`.
 												>{/each}
 										</span>
 										{#if row.count !== undefined && row.count > 1}
-											<span class="shrink-0 rounded-sm bg-muted px-1 text-micro text-muted-foreground">
+											<span
+												class="shrink-0 rounded-sm bg-muted px-1 text-micro text-muted-foreground"
+											>
 												({row.count})
 											</span>
 										{/if}
@@ -884,7 +893,9 @@ split/inline `<LogInspector>`.
 										{ctx}
 										entry={row}
 										inline
-										on_pivot={on_pivot !== undefined || filter !== undefined ? handlePivot : undefined}
+										on_pivot={on_pivot !== undefined || filter !== undefined
+											? handlePivot
+											: undefined}
 										on_close={() => (selectedId = null)}
 									/>
 								{/if}

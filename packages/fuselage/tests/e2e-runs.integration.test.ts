@@ -163,7 +163,9 @@ describe('an effect queued by a member who is then deactivated', () => {
 				});
 				yield* Effect.flip(t.run_due());
 				const runs = present(
-					(yield* t.db.read([{ text: `SELECT automation FROM sys_run WHERE automation = 'remind'`, params: [] }]))[0]
+					(yield* t.db.read([
+						{ text: `SELECT automation FROM sys_run WHERE automation = 'remind'`, params: [] }
+					]))[0]
 				).rows;
 				expect(runs).toEqual([]);
 			})
@@ -210,7 +212,8 @@ describe('a started automation whose body fails', () => {
 							callable: 'run',
 							input: {
 								automation: 'quotes_boom',
-								id: uuidv7(Date.parse(t.clock.now())), input: {}
+								id: uuidv7(Date.parse(t.clock.now())),
+								input: {}
 							},
 							issued_at: t.clock.now()
 						}

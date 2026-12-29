@@ -49,7 +49,9 @@ middle, a click picks one, and Up/Down, Page Up/Down, Home and End step it. An e
 	} = $props();
 	const t = ui_text();
 	const shown = $derived(value ?? rest);
-	const parts = $derived(precision === 'hour' ? (['hour'] as const) : (['hour', 'minute'] as const));
+	const parts = $derived(
+		precision === 'hour' ? (['hour'] as const) : (['hour', 'minute'] as const)
+	);
 	const pad = (n: number) => String(n).padStart(2, '0');
 	const pick = (part: 'hour' | 'minute', n: number) =>
 		on_change(

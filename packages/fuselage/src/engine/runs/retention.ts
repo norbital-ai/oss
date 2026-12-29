@@ -13,11 +13,17 @@ export const RETENTION_HOUR = 3;
 /** The settings and the last pass's day (`null` before the first), in one read. */
 export const retentionState = (db: Pick<TenantDbShape, 'one'>) =>
 	db
-		.one(Schema.Struct({ settings: Schema.fromJsonString(StoredRetention), pass: Schema.NullOr(Schema.String) }), {
-			text: `SELECT coalesce((SELECT value FROM sys_config WHERE key = '${RETENTION_KEY}'), '{}') AS settings,
+		.one(
+			Schema.Struct({
+				settings: Schema.fromJsonString(StoredRetention),
+				pass: Schema.NullOr(Schema.String)
+			}),
+			{
+				text: `SELECT coalesce((SELECT value FROM sys_config WHERE key = '${RETENTION_KEY}'), '{}') AS settings,
 				(SELECT value FROM sys_config WHERE key = '${RETENTION_PASS_KEY}') AS pass`,
-			params: []
-		})
+				params: []
+			}
+		)
 		.pipe(Effect.map(Option.getOrElse(() => ({ settings: RETENTION_DEFAULTS, pass: null }))));
 
 export const saveRetention = (db: TenantDbShape, s: Retention) =>

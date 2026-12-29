@@ -62,7 +62,11 @@ export type ReadIR =
 			readonly view?: true | undefined;
 	  }
 	/** A read request: each root's read, answered together in one crossing, the answer keyed by root; `one`: a named read, answered as its only root's. */
-	| { readonly kind: 'request'; readonly roots: readonly RequestRoot[]; readonly one?: true | undefined }
+	| {
+			readonly kind: 'request';
+			readonly roots: readonly RequestRoot[];
+			readonly one?: true | undefined;
+	  }
 	/** The agent panel's messages of one conversation in `seq` order. */
 	| {
 			readonly kind: 'transcript';
@@ -121,7 +125,9 @@ export const ApprovalFilter = Schema.Struct({
 	limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 })))
 });
 export type ApprovalFilter = typeof ApprovalFilter.Type;
-const InstantText = Schema.String.check(Schema.makeFilter((v) => !Number.isNaN(Date.parse(v)) || 'an ISO instant'));
+const InstantText = Schema.String.check(
+	Schema.makeFilter((v) => !Number.isNaN(Date.parse(v)) || 'an ISO instant')
+);
 /**
  * A runs read's `where` (`ctx.runs.list({ where })`): equality on a run's `id`, `status`, `cause` or whole `input`,
  * and when it was due, every condition holding. An `input` condition matches only a run whose input the caller may read.
@@ -253,7 +259,11 @@ const store = <A>(effect: Effect.Effect<A, StoreError>): Effect.Effect<A, Fusela
  * A `where` at level `c` filters on its own fields and crosses only the relations its query joins, for every reader:
  * the workspace's reads too, though they compile unscoped.
  */
-const declared_hops = (cat: Catalog, c: ExposureInfo, p: Pred): Effect.Effect<void, FuselageError> =>
+const declared_hops = (
+	cat: Catalog,
+	c: ExposureInfo,
+	p: Pred
+): Effect.Effect<void, FuselageError> =>
 	Effect.gen(function* () {
 		switch (p.t) {
 			case 'and':
@@ -285,7 +295,11 @@ const declared_hops = (cat: Catalog, c: ExposureInfo, p: Pred): Effect.Effect<vo
  * The layers a named read stands for, by the queries `cat` declares. A row still being written has none of the values the
  * database works out for it (a number, a roll-up, a computed field), so an `as_of: 'write'` read leaves them out.
  */
-export const declared_layers = (cat: Catalog, model: string, read: unknown): Result.Result<ReadLayersJson, string> =>
+export const declared_layers = (
+	cat: Catalog,
+	model: string,
+	read: unknown
+): Result.Result<ReadLayersJson, string> =>
 	Result.map(query_layers(cat, model, read), (layers) => {
 		const root = layers[model];
 		if (root?.as_of !== 'write' || root.fields === undefined) return layers;
@@ -297,12 +311,20 @@ export const declared_layers = (cat: Catalog, model: string, read: unknown): Res
 		return { ...layers, [model]: { ...root, fields: root.fields.filter(stored) } };
 	});
 const query_layers = (cat: Catalog, model: string, read: unknown) =>
-	named_layers(model, read, cat.exposures.has(model) ? [DEFAULT_QUERY, ...(cat.queries.get(model)?.keys() ?? [])] : [], (name) => {
-		const query = query_of(cat, model, name);
-		return query === undefined
-			? undefined
-			: new Map([[model, query_fields(query.root)], ...[...query.layers].map(([path, level]) => [path, query_fields(level)] as const)]);
-	});
+	named_layers(
+		model,
+		read,
+		cat.exposures.has(model) ? [DEFAULT_QUERY, ...(cat.queries.get(model)?.keys() ?? [])] : [],
+		(name) => {
+			const query = query_of(cat, model, name);
+			return query === undefined
+				? undefined
+				: new Map([
+						[model, query_fields(query.root)],
+						...[...query.layers].map(([path, level]) => [path, query_fields(level)] as const)
+					]);
+		}
+	);
 /** A named read (`query.<model>({ name, … })`): the query's fields and joins, less what it omits, of the rows it asks for. */
 export const named = Effect.fn('Fuselage.read.named')(function* (
 	cat: Catalog,
@@ -345,9 +367,11 @@ const lowered = Effect.fnUntraced(function* (
 			const below = Object.keys(layers).filter((path) => path !== root);
 			const only = (what: string) =>
 				below.length > 0
-					? Effect.fail(invalid(
-							`'${root}': ${what} names no layers (${below.join(', ')}); remove those keys from this read, or read the layers in a separate read without aggregate/as_of`
-						))
+					? Effect.fail(
+							invalid(
+								`'${root}': ${what} names no layers (${below.join(', ')}); remove those keys from this read, or read the layers in a separate read without aggregate/as_of`
+							)
+						)
 					: Effect.void;
 			/** A level's `where`, its hops checked against the layers `path` declares. */
 			const checked = Effect.fnUntraced(function* (path: string, model: string, json: Json) {
@@ -378,12 +402,15 @@ const lowered = Effect.fnUntraced(function* (
 					const info = cat.models.get(model);
 					const relations: { [rel: string]: RelSelectIR } = {};
 					for (const child of below.filter((p) => p.slice(0, p.lastIndexOf('.')) === path)) {
-						const rel = child.slice(child.lastIndexOf('.') + 1), layer = layers[child];
-						if (layer === undefined) return yield* invalid(`'${child}' is no relation this query joins`);
+						const rel = child.slice(child.lastIndexOf('.') + 1),
+							layer = layers[child];
+						if (layer === undefined)
+							return yield* invalid(`'${child}' is no relation this query joins`);
 						const one = info?.one.get(rel),
 							many = info?.many.get(rel);
 						const target = one?.targets[0] ?? many?.child;
-						if (target === undefined) return yield* invalid(`'${child}' is no relation of ${model}`);
+						if (target === undefined)
+							return yield* invalid(`'${child}' is no relation of ${model}`);
 						const filter = yield* layerWhere(child, target, layer);
 						if (one !== undefined) {
 							if (layer.aggregate !== undefined)
@@ -510,12 +537,16 @@ const lowered = Effect.fnUntraced(function* (
 				model: root,
 				...query,
 				select,
-				page: yield* store(page({ limit, ...(top.after === undefined ? {} : { after: top.after }) })),
+				page: yield* store(
+					page({ limit, ...(top.after === undefined ? {} : { after: top.after }) })
+				),
 				// the first page counts every row the read matches (`total`), in the same statement; a later page's rows are
 				// the same scope and filter after its cursor, so it keeps the count it started from and counts nothing
 				...(top.after === undefined ? { total: true as const } : {}),
 				...(rootWhere === undefined ? {} : { where: rootWhere }),
-				...(top.order_by === undefined ? {} : { order: yield* store(order(top.order_by, cat, root)) }),
+				...(top.order_by === undefined
+					? {}
+					: { order: yield* store(order(top.order_by, cat, root)) }),
 				...(typeof top.search === 'string' && top.search !== '' ? { search: top.search } : {})
 			};
 			const strict = top.limit === undefined && top.after === undefined;
@@ -544,7 +575,8 @@ export const get = Effect.fn('Fuselage.read.get')(function* (
 	if (q.revision === undefined) return yield* store(storeGet(cat, model, id, q));
 	yield* store(exposure_of(cat, model));
 	// ponytail: `select` does not narrow a revision get
-	if (typeof q.revision !== 'number' || !Number.isInteger(q.revision)) return yield* invalid('revision is an integer');
+	if (typeof q.revision !== 'number' || !Number.isInteger(q.revision))
+		return yield* invalid('revision is an integer');
 	return {
 		kind: 'history',
 		model,
@@ -559,12 +591,17 @@ const HistoryPoint = Schema.Union([
 	Schema.Struct({ revision: Schema.Number }),
 	Schema.Struct({ before: Schema.String })
 ]);
-const historyOptions = Schema.decodeUnknownEffect(Schema.Struct({
-	at: Schema.optionalKey(HistoryPoint),
-	name: Schema.optionalKey(Schema.String),
-	view: Schema.optionalKey(Schema.Literal(true))
-}), { onExcessProperty: 'error' });
-function history_at(at: typeof HistoryPoint.Type): NonNullable<Extract<ReadIR, { kind: 'history' }>['at']> {
+const historyOptions = Schema.decodeUnknownEffect(
+	Schema.Struct({
+		at: Schema.optionalKey(HistoryPoint),
+		name: Schema.optionalKey(Schema.String),
+		view: Schema.optionalKey(Schema.Literal(true))
+	}),
+	{ onExcessProperty: 'error' }
+);
+function history_at(
+	at: typeof HistoryPoint.Type
+): NonNullable<Extract<ReadIR, { kind: 'history' }>['at']> {
 	if ('instant' in at) return { _tag: 'Instant', instant: at.instant };
 	if ('revision' in at) return { _tag: 'Revision', revision: at.revision };
 	return { _tag: 'Before', before: at.before };
@@ -575,48 +612,50 @@ export const decodeRead = Effect.fn('Fuselage.read.decode')(function* (
 	member: string,
 	args: readonly Json[]
 ): Effect.fn.Return<ReadIR, FuselageError> {
-		const model = String(args[0]),
-			[, a, b, d] = args;
-		const object = (value: Json | undefined): Obj => (Predicate.isObject(value) ? value : {});
-		switch (member.replace(/^db\./, '')) {
-			case 'read':
-				return yield* read(cat, model, object(a));
-			case 'get':
-				return yield* get(cat, model, String(a), object(b));
-			case 'aggregate': {
-				// `query` names the reader's view, as a request root's does
-				const { query, ...options } = object(a);
-				return typeof query === 'string'
-					? {
-							...(yield* store(aggregate(yield* store(catalog_for(cat, model, query)), model, options))),
-							query
-						}
-					: yield* store(aggregate(cat, model, options));
-			}
-			case 'similar':
-				return yield* store(
-					a !== null && typeof a === 'object'
-						? semantic(cat, model, object(a))
-						: similar(cat, model, String(a), b ?? null, object(d))
-				);
-			case 'history': {
-				const options = yield* historyOptions(b === undefined ? {} : b).pipe(
-					Effect.mapError((error) => invalid(error.message))
-				);
-				return {
-					kind: 'history',
-					model,
-					id: String(a),
-					...(options.view === true ? { view: true } : {}),
-					...(options.at == null ? {} : { at: history_at(options.at) }),
-					...(options.name === undefined ? {} : { query: options.name })
-				};
-			}
-			case 'query':
-				return yield* named(cat, model, a);
-			case 'view':
-				return yield* request(cat, args[0]);
-			default:
-				return yield* invalid(`'${member}' is not a read`);
+	const model = String(args[0]),
+		[, a, b, d] = args;
+	const object = (value: Json | undefined): Obj => (Predicate.isObject(value) ? value : {});
+	switch (member.replace(/^db\./, '')) {
+		case 'read':
+			return yield* read(cat, model, object(a));
+		case 'get':
+			return yield* get(cat, model, String(a), object(b));
+		case 'aggregate': {
+			// `query` names the reader's view, as a request root's does
+			const { query, ...options } = object(a);
+			return typeof query === 'string'
+				? {
+						...(yield* store(
+							aggregate(yield* store(catalog_for(cat, model, query)), model, options)
+						)),
+						query
+					}
+				: yield* store(aggregate(cat, model, options));
 		}
+		case 'similar':
+			return yield* store(
+				a !== null && typeof a === 'object'
+					? semantic(cat, model, object(a))
+					: similar(cat, model, String(a), b ?? null, object(d))
+			);
+		case 'history': {
+			const options = yield* historyOptions(b === undefined ? {} : b).pipe(
+				Effect.mapError((error) => invalid(error.message))
+			);
+			return {
+				kind: 'history',
+				model,
+				id: String(a),
+				...(options.view === true ? { view: true } : {}),
+				...(options.at == null ? {} : { at: history_at(options.at) }),
+				...(options.name === undefined ? {} : { query: options.name })
+			};
+		}
+		case 'query':
+			return yield* named(cat, model, a);
+		case 'view':
+			return yield* request(cat, args[0]);
+		default:
+			return yield* invalid(`'${member}' is not a read`);
+	}
 });

@@ -255,6 +255,72 @@ export class Chat {
 			}).pipe(Effect.catch((cause) => Effect.sync(() => failed(cause.message))))
 		);
 	}
+	/** Dispatches a short prompt collected by the decoupled voice interface into this real Norbius conversation. */
+	dispatch_voice_prompt(
+		prompt: string,
+		options: { readonly steer?: boolean; readonly after_current?: boolean } = {}
+	): Effect.Effect<
+		{ readonly conversation: string; readonly message: string | null },
+		{ readonly message: string }
+	> {
+		const { open, draft, acts } = this;
+		const { request, t } = this.props;
+		const written = prompt.trim();
+		if (written === '') return Effect.fail({ message: t('Message cannot be empty.') });
+		const schedule =
+			options.after_current === true && open.status === 'running' ? 'finish' : undefined;
+		const steer = schedule === undefined && options.steer === true;
+		acts.problem = null;
+		open.latest();
+		const about =
+			request.about === undefined
+				? ''
+				: `(${t('About')} ${request.about.model}/${request.about.id}) `;
+		const text = about + written;
+		const local = `local:${crypto.randomUUID()}`;
+		this.#outbox.add({
+			id: local,
+			seq: Number.MAX_SAFE_INTEGER,
+			after: open.window.rows.at(-1)?.seq ?? 0,
+			role: 'user',
+			text,
+			state: schedule !== undefined ? 'scheduled' : open.status === 'running' ? 'queued' : null,
+			tag: null,
+			files: []
+		});
+		let target = open.id;
+		const model = this.models.picked ?? undefined;
+		return Effect.gen({ self: this }, function* () {
+			const id = target ?? (yield* this.#start(written, model));
+			if (target === null) {
+				if (open.id === null) {
+					draft.started(id);
+					open.started(id);
+					this.models.picked = null;
+				}
+				target = id;
+			}
+			const output = yield* output_of(this.#agent.post(id, text, steer, [], undefined, schedule));
+			const posted = yield* Effect.option(decodeStarted(output));
+			const row = posted._tag === 'Some' ? posted.value.id : null;
+			if (open.id === target) {
+				this.#last_send = row === null ? { status: 'idle' } : { status: 'posted', id: row };
+				if (this.#outbox.acknowledge(local, row, open.window.rows) && row !== null)
+					acts.act(this.#agent.dequeue(row));
+			}
+			return { conversation: id, message: row };
+		}).pipe(
+			Effect.tapError((cause) =>
+				Effect.sync(() => {
+					this.#outbox.withdraw(local);
+					if (open.id === target) {
+						this.#last_send = { status: 'failed' };
+						acts.problem = cause.message;
+					}
+				})
+			)
+		);
+	}
 	/** A new conversation, named after its first line. */
 	#start(
 		text: string,

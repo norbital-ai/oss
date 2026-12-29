@@ -10,7 +10,10 @@ import { Drivers } from '../src/engine/ports.ts';
 import { manifest } from './catalogue-fixture.ts';
 import type { Json } from '../src/decl/values.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
-import { validate_database_request, validate_database_result } from '../src/engine/integrations/database.ts';
+import {
+	validate_database_request,
+	validate_database_result
+} from '../src/engine/integrations/database.ts';
 import { instanceRequest } from '../src/engine/integrations/instances.ts';
 const request = { op: 'values' as const, values: { name: 'Ada' } };
 const m: EngineManifest = {
@@ -164,32 +167,36 @@ it.live('interrupts a SQL batch and drains native rollback before closing its da
 
 it.effect('request shape and transport-independent bounds reject malformed operations', () =>
 	Effect.gen(function* () {
-	for (const value of [
-		{ ...request, maxRows: 10 },
-		{ ...request, max_rows: 1001 },
-		{ ...request, max_rows: 1.5 },
-		{ ...request, transaction: 'unsafe' },
-		{ ...request, values: { value: Infinity } },
-		{
-			op: 'call',
-			procedure: { schema: 'dbo', name: 'submit' },
-			arguments: { 'name; DROP TABLE x': 'Ada' }
-		},
-		{
-			op: 'read',
-			table: { schema: 'dbo', name: 'contacts', extra: 'not part of the table descriptor' },
-			columns: ['name']
-		},
-		{ ...request, values: { text: 'x'.repeat(DATABASE_MAX_BYTES + 1) } }
-	])
-		expect(yield* Effect.flip(validate_database_request(value))).toMatchObject({ code: 'invalid_input' });
-	expect(yield* validate_database_request(request)).toEqual(request);
-	expect(
-		(yield* Effect.flip(validate_database_result({ rows: [{ v: 'x'.repeat(DATABASE_MAX_BYTES) }] }))).message
-	).toContain('bounds');
-	expect((yield* Effect.flip(validate_database_result({ rows: [{ v: 1 }, { v: 2 }] }, 1))).message).toContain(
-		'bounds'
-	);
+		for (const value of [
+			{ ...request, maxRows: 10 },
+			{ ...request, max_rows: 1001 },
+			{ ...request, max_rows: 1.5 },
+			{ ...request, transaction: 'unsafe' },
+			{ ...request, values: { value: Infinity } },
+			{
+				op: 'call',
+				procedure: { schema: 'dbo', name: 'submit' },
+				arguments: { 'name; DROP TABLE x': 'Ada' }
+			},
+			{
+				op: 'read',
+				table: { schema: 'dbo', name: 'contacts', extra: 'not part of the table descriptor' },
+				columns: ['name']
+			},
+			{ ...request, values: { text: 'x'.repeat(DATABASE_MAX_BYTES + 1) } }
+		])
+			expect(yield* Effect.flip(validate_database_request(value))).toMatchObject({
+				code: 'invalid_input'
+			});
+		expect(yield* validate_database_request(request)).toEqual(request);
+		expect(
+			(yield* Effect.flip(
+				validate_database_result({ rows: [{ v: 'x'.repeat(DATABASE_MAX_BYTES) }] })
+			)).message
+		).toContain('bounds');
+		expect(
+			(yield* Effect.flip(validate_database_result({ rows: [{ v: 1 }, { v: 2 }] }, 1))).message
+		).toContain('bounds');
 	})
 );
 
@@ -238,7 +245,9 @@ it.effect('transport diagnostics cannot disclose credentials to an authored body
 		});
 		// a refusal is the statement's own: it keeps its reason
 		const refused = drivers(() =>
-			Effect.fail(new FacilityFailure({ kind: 'invalid', message: 'The quantity is below what shipped.' }))
+			Effect.fail(
+				new FacilityFailure({ kind: 'invalid', message: 'The quantity is below what shipped.' })
+			)
 		);
 		expect(yield* instanceRequest({ manifest: m, db, links: refused }, 'books', request)).toEqual({
 			ok: false,

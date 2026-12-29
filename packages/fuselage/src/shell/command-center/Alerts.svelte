@@ -127,9 +127,13 @@
 					<label class="flex items-start gap-2.5">
 						<input type="checkbox" class="mt-0.5" bind:checked={storageNearlyFull} />
 						<span>
-							<strong class="block font-medium text-foreground">{t('Storage capacity warnings')}</strong>
+							<strong class="block font-medium text-foreground"
+								>{t('Storage capacity warnings')}</strong
+							>
 							<span class="text-meta">
-								{t('Alert administrators when the workspace database approaches its storage limit.')}
+								{t(
+									'Alert administrators when the workspace database approaches its storage limit.'
+								)}
 							</span>
 						</span>
 					</label>
@@ -181,34 +185,48 @@
 						<span>
 							<strong class="block font-medium text-foreground">{t('Maintenance notices')}</strong>
 							<span class="text-meta">
-								{t('Notify members when maintenance is scheduled or cancelled, and alert administrators if it fails.')}
+								{t(
+									'Notify members when maintenance is scheduled or cancelled, and alert administrators if it fails.'
+								)}
 							</span>
 						</span>
 					</label>
 					<label class="flex items-start gap-2.5">
 						<input type="checkbox" class="mt-0.5" bind:checked={deployments} />
 						<span>
-							<strong class="block font-medium text-foreground">{t('Deployments & runtime updates')}</strong>
+							<strong class="block font-medium text-foreground"
+								>{t('Deployments & runtime updates')}</strong
+							>
 							<span class="text-meta">
-								{t('Notify administrators when changes merge to live or the workspace runtime upgrades.')}
+								{t(
+									'Notify administrators when changes merge to live or the workspace runtime upgrades.'
+								)}
 							</span>
 						</span>
 					</label>
 					<label class="flex items-start gap-2.5">
 						<input type="checkbox" class="mt-0.5" bind:checked={bulletinAdmin} />
 						<span>
-							<strong class="block font-medium text-foreground">{t('Bulletin & Norbius escalations')}</strong>
+							<strong class="block font-medium text-foreground"
+								>{t('Bulletin & Norbius escalations')}</strong
+							>
 							<span class="text-meta">
-								{t('Notify administrators about new tickets, merge requests, Norbius questions, and stalled Auto-fix queues.')}
+								{t(
+									'Notify administrators about new tickets, merge requests, Norbius questions, and stalled Auto-fix queues.'
+								)}
 							</span>
 						</span>
 					</label>
 					<label class="flex items-start gap-2.5">
 						<input type="checkbox" class="mt-0.5" bind:checked={bulletinEmail} />
 						<span>
-							<strong class="block font-medium text-foreground">{t('Bulletin email & SMS notifications')}</strong>
+							<strong class="block font-medium text-foreground"
+								>{t('Bulletin email & SMS notifications')}</strong
+							>
 							<span class="text-meta">
-								{t('Send email or SMS for Bulletin comments, @mentions and status updates by default. Turning this off keeps Bulletin updates in-app only across this workspace.')}
+								{t(
+									'Send email or SMS for Bulletin comments, @mentions and status updates by default. Turning this off keeps Bulletin updates in-app only across this workspace.'
+								)}
 							</span>
 						</span>
 					</label>

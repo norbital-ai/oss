@@ -45,7 +45,11 @@ it('preserves format:1 disk metadata and opaque payload keys behind the public a
 		recordedAt: '2026-10-25T00:00:01.000Z',
 		payloadBytes
 	});
-	expect(auditRecord(historical)).toEqual({ ...publicEvent, recorded_at: '2026-10-25T00:00:01.000Z', payload_bytes: payloadBytes });
+	expect(auditRecord(historical)).toEqual({
+		...publicEvent,
+		recorded_at: '2026-10-25T00:00:01.000Z',
+		payload_bytes: payloadBytes
+	});
 	expect(auditRecord(historical)).not.toHaveProperty('recordedAt');
 	expect(auditRecord(historical).payload).toEqual(payload);
 });

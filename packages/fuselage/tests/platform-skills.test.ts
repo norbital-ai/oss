@@ -10,8 +10,7 @@ it('every platform skill is a concise protocol from the canonical source corpus'
 		const [, front = '', body = ''] = text.split(/^---$/m);
 		expect(front, name).toMatch(/^description: \S/m);
 		expect(text.length, name).toBeLessThan(4_000);
-		expect(
-			body, name).toMatch(/^1\. \S/m);
+		expect(body, name).toMatch(/^1\. \S/m);
 		const folder = /^name: (.+)$/m.exec(front)?.[1];
 		expect(name).toBe(folder);
 		expect(text).toBe(
@@ -41,6 +40,11 @@ it('workspace authors receive the same UI flow review and interaction craft stan
 			expect(PLATFORM_SKILLS[name]?.text, `${name} -> ${file}`).toContain(file);
 		}
 	}
-	expect(AUTHORING_SKILLS.has('authoring-test-suites')).toBe(true);
-	expect(PLATFORM_SKILLS['authoring-test-suites']?.files).toContain('references/coverage-rules.md');
+	expect(AUTHORING_SKILLS.has('formal-verification')).toBe(true);
+	expect(PLATFORM_SKILLS['formal-verification']?.files).toContain(
+		'references/service-architecture.md'
+	);
+	expect(PLATFORM_SKILLS['formal-verification']?.files).toContain(
+		'references/sensitivity-and-coverage.md'
+	);
 });

@@ -192,7 +192,9 @@ function intersectPlan(left: JsonSchema, right: JsonSchema): JsonSchema | undefi
 		else if (isUpper(key) && left[key] !== undefined && right[key] !== undefined)
 			merged[key] = Math.min(left[key], right[key]);
 		else if (key === 'enum' && left.enum !== undefined && right.enum !== undefined)
-			merged.enum = left.enum.filter((item) => right.enum?.some((other) => data_equal(item, other)));
+			merged.enum = left.enum.filter((item) =>
+				right.enum?.some((other) => data_equal(item, other))
+			);
 		else if (key === 'const' && left.const !== undefined && right.const !== undefined) {
 			if (!data_equal(left.const, right.const)) return false;
 		} else return undefined;
@@ -207,7 +209,12 @@ export type SchemaVariant = {
 	readonly schema: SchemaObject;
 };
 
-function schemaCompatible(raw: JsonSchema, held: Value, root: JsonSchema, depth: number): boolean | undefined {
+function schemaCompatible(
+	raw: JsonSchema,
+	held: Value,
+	root: JsonSchema,
+	depth: number
+): boolean | undefined {
 	if (depth >= 24) return undefined;
 	const current = resolve_json_schema(raw, root);
 	if (typeof current === 'boolean') return current === false ? false : undefined;
@@ -273,7 +280,9 @@ export function structuredSchema(schema: JsonSchema, root: JsonSchema, value?: V
 		const variants = current.oneOf ?? current.anyOf;
 		if (variants === undefined) return current;
 		const candidates = variants.map((branch) => plan(branch, held, depth + 1, nextSeen));
-		const matches = candidates.filter((branch) => schemaCompatible(branch, held, root, depth + 1) === true);
+		const matches = candidates.filter(
+			(branch) => schemaCompatible(branch, held, root, depth + 1) === true
+		);
 		// Unknown arms can still match; selecting a known arm beside one would hide a possible shape.
 		if (
 			matches.length !== 1 ||
@@ -312,7 +321,10 @@ const variantSignature = (arm: SchemaObject, root: JsonSchema): string | undefin
  * Selectable non-null arms of a `oneOf`/`anyOf` schema. Returns an empty list when arms are ambiguous
  * (for example, two untitled, undiscriminated object arms) so the renderer stays conservative.
  */
-export function schema_variants(schema: JsonSchema, root: JsonSchema = schema): readonly SchemaVariant[] {
+export function schema_variants(
+	schema: JsonSchema,
+	root: JsonSchema = schema
+): readonly SchemaVariant[] {
 	const resolved = structuredSchema(schema, root);
 	if (typeof resolved === 'boolean') return [];
 	const rawArms = resolved.oneOf ?? resolved.anyOf;
@@ -342,7 +354,8 @@ export function schema_variants(schema: JsonSchema, root: JsonSchema = schema): 
 					: humanize(type);
 	return resolvedArms.map((arm, index) => {
 		const types = schemaTypes(arm).filter((t) => t !== 'null');
-		const label = variantDiscriminator(arm, root) ?? (types[0] ? typeLabel(types[0]) : `Option ${index + 1}`);
+		const label =
+			variantDiscriminator(arm, root) ?? (types[0] ? typeLabel(types[0]) : `Option ${index + 1}`);
 		return { index, label, schema: arm };
 	});
 }
@@ -371,7 +384,8 @@ export function schema_field_initial(
 	if (resolved.const !== undefined) return resolved.const;
 	if (resolved.enum !== undefined && resolved.enum.length > 0) return resolved.enum[0] ?? null;
 	const types = schemaTypes(resolved).filter((t) => t !== 'null');
-	const primary = types[0] ?? (resolved.properties ? 'object' : resolved.items ? 'array' : undefined);
+	const primary =
+		types[0] ?? (resolved.properties ? 'object' : resolved.items ? 'array' : undefined);
 	if (primary === 'object') {
 		const out: Record<string, Value> = {};
 		const required = new Set(resolved.required ?? []);
@@ -459,7 +473,10 @@ export function kind_json_schema(kind: Kind): JsonSchema {
 		...(kind.label === undefined ? {} : { title: kind.label }),
 		...(kind.help === undefined ? {} : { description: kind.help })
 	};
-	const object = (fields: Readonly<Record<string, Kind>>, rest?: Kind): Exclude<JsonSchema, boolean> => {
+	const object = (
+		fields: Readonly<Record<string, Kind>>,
+		rest?: Kind
+	): Exclude<JsonSchema, boolean> => {
 		const shown = Object.entries(fields).filter(([, child]) => !child.hidden);
 		return {
 			...common,

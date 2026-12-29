@@ -17,7 +17,11 @@ import { SHELL, type ShellBoot } from '../src/shell/nav.ts';
 import { KitInvalid, TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { teams_sql } from './support/teams.ts';
 
-const TEAMS = { Sales: { policies: ['rep'] }, Finance: { name: 'Finance desk', policies: [] }, Proposer: { policies: ['proposer'] } };
+const TEAMS = {
+	Sales: { policies: ['rep'] },
+	Finance: { name: 'Finance desk', policies: [] },
+	Proposer: { policies: ['proposer'] }
+};
 
 const OPEN = '0199a000-0000-4000-8000-00000000000a';
 const manifest = Result.getOrThrow(
@@ -179,7 +183,15 @@ const studio: StudioPort = {
 	surfaces: async (auth) => {
 		surfaceReads.push(auth.admin);
 		return auth.admin
-			? [{ key: 'fixes', label: 'Fixes', icon: 'lucide:wrench', segment: 'fixes', badge: waitingFixes }]
+			? [
+					{
+						key: 'fixes',
+						label: 'Fixes',
+						icon: 'lucide:wrench',
+						segment: 'fixes',
+						badge: waitingFixes
+					}
+				]
 			: [];
 	},
 	bundle: async () => '/__host/studio.js',
@@ -206,10 +218,23 @@ const studio: StudioPort = {
 		return {
 			can_inspect: true,
 			as_of: '2026-10-26T08:00:00.000Z',
-			usage: [{
-				title: 'Memory held', unit: 'MiB', utilization: null,
-				lines: [{ label: 'Memory', bound: false, points: [{ at: 0, value: null }, { at: 1, value: 512 }] }]
-			}],
+			usage: [
+				{
+					title: 'Memory held',
+					unit: 'MiB',
+					utilization: null,
+					lines: [
+						{
+							label: 'Memory',
+							bound: false,
+							points: [
+								{ at: 0, value: null },
+								{ at: 1, value: 512 }
+							]
+						}
+					]
+				}
+			],
 			members: [],
 			studio: null,
 			logs: [],
@@ -306,8 +331,13 @@ const call = (
 const signIn = (email: string) =>
 	Effect.gen(function* () {
 		const j = jar();
-		expect((yield* call(j, 'POST', '/__fuselage/session/code', { address: email })).status).toBe(200);
-		const v = yield* call(j, 'POST', '/__fuselage/session/verify', { address: email, code: '123456' });
+		expect((yield* call(j, 'POST', '/__fuselage/session/code', { address: email })).status).toBe(
+			200
+		);
+		const v = yield* call(j, 'POST', '/__fuselage/session/verify', {
+			address: email,
+			code: '123456'
+		});
 		expect(v.status).toBe(200);
 		expect(j.has('__Host-fuselage-session')).toBe(true);
 		return j;
@@ -442,7 +472,11 @@ layer(workspace)('shell routes', (it) => {
 					expect(refused).toMatchObject({
 						status: 401,
 						// a refused boot still names its workspace and recovery: the access pages and the failure card show them
-						body: { error: { workspace: { handle: 'acme', recovery: 'https://example.test/acme/recovery' } } }
+						body: {
+							error: {
+								workspace: { handle: 'acme', recovery: 'https://example.test/acme/recovery' }
+							}
+						}
 					});
 					expect(b.workspace).toMatchObject({
 						name: 'Acme',
@@ -455,15 +489,17 @@ layer(workspace)('shell routes', (it) => {
 				})
 		);
 
-		it.effect('a member boot reads its name, workspace, envoys and inbox in one database trip', () =>
-			Effect.gen(function* () {
-				const t = yield* TestWorkspace;
-				// the session and the member row are remembered from here on
-				yield* call(admin, 'GET', '/__fuselage/shell');
-				t.count.reset();
-				expect((yield* call(admin, 'GET', '/__fuselage/shell')).status).toBe(200);
-				expect(t.count).toMatchObject({ reads: 1, writes: 0 });
-			})
+		it.effect(
+			'a member boot reads its name, workspace, envoys and inbox in one database trip',
+			() =>
+				Effect.gen(function* () {
+					const t = yield* TestWorkspace;
+					// the session and the member row are remembered from here on
+					yield* call(admin, 'GET', '/__fuselage/shell');
+					t.count.reset();
+					expect((yield* call(admin, 'GET', '/__fuselage/shell')).status).toBe(200);
+					expect(t.count).toMatchObject({ reads: 1, writes: 0 });
+				})
 		);
 
 		it.effect(
@@ -491,21 +527,47 @@ layer(workspace)('shell routes', (it) => {
 					const actPath = doc.paths['/__fuselage/act'];
 					if (actPath === undefined) throw new Error('OpenAPI has no act path');
 					const alternatives = actPath.post.requestBody.content['application/json'].schema.oneOf;
-					const write = alternatives.find((alternative) => Schema.is(Schema.Struct({
-						properties: Schema.Struct({ acts: Schema.Json })
-					}))(alternative));
-					const writes = yield* Schema.decodeUnknownEffect(Schema.Struct({
-						properties: Schema.Struct({ acts: Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Json) }) })
-					}))(write);
+					const write = alternatives.find((alternative) =>
+						Schema.is(
+							Schema.Struct({
+								properties: Schema.Struct({ acts: Schema.Json })
+							})
+						)(alternative)
+					);
+					const writes = yield* Schema.decodeUnknownEffect(
+						Schema.Struct({
+							properties: Schema.Struct({
+								acts: Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Json) })
+							})
+						})
+					)(write);
 					const callables = Object.keys(writes.properties.acts.properties);
 					expect(callables).toContain('applications.create');
 					expect(callables).not.toContain('openings.create'); // openings declares no create
-					const schema = yield* Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Json))(write);
+					const schema = yield* Schema.decodeUnknownEffect(
+						Schema.Record(Schema.String, Schema.Json)
+					)(write);
 					const validator = new Validator(schema, '2020-12', false);
 					const t = yield* TestWorkspace;
-					expect(validator.validate({ acts: { 'applications.create': [{ opening: OPEN, name: 'Ada' }] }, issued_at: t.clock.now() }).valid).toBe(true);
-					expect(validator.validate({ callable: 'applications.create', input: [{ opening: OPEN, name: 'Ada' }], issued_at: t.clock.now() }).valid).toBe(false);
-					expect(validator.validate({ acts: { 'applications.create': [{ opening: OPEN, name: 42 }] }, issued_at: t.clock.now() }).valid).toBe(false);
+					expect(
+						validator.validate({
+							acts: { 'applications.create': [{ opening: OPEN, name: 'Ada' }] },
+							issued_at: t.clock.now()
+						}).valid
+					).toBe(true);
+					expect(
+						validator.validate({
+							callable: 'applications.create',
+							input: [{ opening: OPEN, name: 'Ada' }],
+							issued_at: t.clock.now()
+						}).valid
+					).toBe(false);
+					expect(
+						validator.validate({
+							acts: { 'applications.create': [{ opening: OPEN, name: 42 }] },
+							issued_at: t.clock.now()
+						}).valid
+					).toBe(false);
 					// a read it describes is one the workspace answers, and a read it refuses is not
 					const described = yield* Schema.decodeUnknownEffect(
 						Schema.Struct({
@@ -531,7 +593,13 @@ layer(workspace)('shell routes', (it) => {
 					);
 					for (const [read, answers] of [
 						[{ m: 'query', a: ['openings', { name: 'default' }] }, true],
-						[{ m: 'query', a: ['applications', { name: 'default', where: { name: { eq: 'Ada' } }, limit: 5 }] }, true],
+						[
+							{
+								m: 'query',
+								a: ['applications', { name: 'default', where: { name: { eq: 'Ada' } }, limit: 5 }]
+							},
+							true
+						],
 						[{ m: 'query', a: ['openings', { name: 'public' }] }, true],
 						[{ m: 'aggregate', a: ['openings', { count: true }] }, true],
 						[{ m: 'history', a: ['openings', OPEN] }, true],
@@ -578,7 +646,12 @@ layer(workspace)('shell routes', (it) => {
 						surfaces: { settings: false, inbox: true, studio: true }
 					});
 					expect(b.nav.map((n) => n.name)).toEqual(['sales']);
-					expect(Object.keys(b.catalog).sort()).toEqual(['openings', 'sys_team', 'sys_user', 'sys_workspace']); // the kernel directories + workspace display name
+					expect(Object.keys(b.catalog).sort()).toEqual([
+						'openings',
+						'sys_team',
+						'sys_user',
+						'sys_workspace'
+					]); // the kernel directories + workspace display name
 					expect((yield* call(rep, 'GET', '/__fuselage/shell/settings')).status).toBe(403);
 					expect(
 						(yield* call(rep, 'POST', '/__fuselage/shell/settings', {
@@ -589,19 +662,21 @@ layer(workspace)('shell routes', (it) => {
 				})
 		);
 
-		it.effect('a shell showing host surfaces refreshes their counts with its metadata; no other asks the host', () =>
-			Effect.gen(function* () {
-				const shell = yield* api(admin);
-				const surface = { key: 'fixes', label: 'Fixes', icon: 'lucide:wrench', segment: 'fixes' };
-				expect((yield* shell.boot()).host_surfaces).toEqual([{ ...surface, badge: 2 }]);
-				surfaceReads.length = 0;
-				expect((yield* shell.meta()).host_surfaces).toBeUndefined();
-				expect((yield* (yield* api(jar())).meta(true)).host_surfaces).toBeUndefined();
-				expect(surfaceReads).toEqual([]);
-				waitingFixes = 1;
-				expect((yield* shell.meta(true)).host_surfaces).toEqual([{ ...surface, badge: 1 }]);
-				expect((yield* (yield* api(rep)).boot()).host_surfaces).toBeUndefined();
-			})
+		it.effect(
+			'a shell showing host surfaces refreshes their counts with its metadata; no other asks the host',
+			() =>
+				Effect.gen(function* () {
+					const shell = yield* api(admin);
+					const surface = { key: 'fixes', label: 'Fixes', icon: 'lucide:wrench', segment: 'fixes' };
+					expect((yield* shell.boot()).host_surfaces).toEqual([{ ...surface, badge: 2 }]);
+					surfaceReads.length = 0;
+					expect((yield* shell.meta()).host_surfaces).toBeUndefined();
+					expect((yield* (yield* api(jar())).meta(true)).host_surfaces).toBeUndefined();
+					expect(surfaceReads).toEqual([]);
+					waitingFixes = 1;
+					expect((yield* shell.meta(true)).host_surfaces).toEqual([{ ...surface, badge: 1 }]);
+					expect((yield* (yield* api(rep)).boot()).host_surfaces).toBeUndefined();
+				})
 		);
 
 		it.effect('a shell write states the booted contract and the act accepts it', () =>
@@ -614,12 +689,12 @@ layer(workspace)('shell routes', (it) => {
 
 		it.effect('preview-as is admin-only and clears the administrator flag', () =>
 			Effect.gen(function* () {
-				expect((yield* call(rep, 'POST', '/__fuselage/shell/preview', { user: repId })).status).toBe(
-					403
-				);
-				expect((yield* call(admin, 'POST', '/__fuselage/shell/preview', { user: repId })).status).toBe(
-					204
-				);
+				expect(
+					(yield* call(rep, 'POST', '/__fuselage/shell/preview', { user: repId })).status
+				).toBe(403);
+				expect(
+					(yield* call(admin, 'POST', '/__fuselage/shell/preview', { user: repId })).status
+				).toBe(204);
 				const b = yield* bootValue(admin);
 				expect(b).toMatchObject({
 					admin: false,
@@ -627,38 +702,63 @@ layer(workspace)('shell routes', (it) => {
 					surfaces: { settings: false }
 				});
 				expect((yield* call(admin, 'GET', '/__fuselage/shell/settings')).status).toBe(403);
-				expect((yield* call(admin, 'POST', '/__fuselage/shell/preview', { user: null })).status).toBe(
-					204
-				);
+				expect(
+					(yield* call(admin, 'POST', '/__fuselage/shell/preview', { user: null })).status
+				).toBe(204);
 				expect(yield* bootValue(admin)).toMatchObject({ admin: true, preview: null });
 			})
 		);
 
-		it.effect('direct impersonation retains the target grants and can only start from a real admin', () =>
-			Effect.gen(function* () {
-				const own = yield* bootValue(admin);
-				if (own.actor?.kind !== 'member') throw new Error('Missing admin member');
-				expect((yield* call(rep, 'POST', '/__fuselage/shell/preview', { user: own.actor.id, impersonate: true })).status).toBe(403);
-				expect((yield* call(admin, 'POST', '/__fuselage/shell/preview', { user: own.actor.id, impersonate: true })).status).toBe(204);
-				expect(yield* bootValue(admin)).toMatchObject({ admin: true, preview: { user: own.actor.id, by: own.actor.id, impersonate: true } });
-				expect((yield* call(admin, 'POST', '/__fuselage/shell/preview', { user: repId, impersonate: true })).status).toBe(204);
-				expect(yield* bootValue(admin)).toMatchObject({ admin: false, preview: { user: repId, by: own.actor.id, impersonate: true } });
-				expect((yield* call(admin, 'POST', '/__fuselage/shell/preview', { user: null })).status).toBe(204);
-				expect(yield* bootValue(admin)).toMatchObject({ admin: true, preview: null });
-			})
+		it.effect(
+			'direct impersonation retains the target grants and can only start from a real admin',
+			() =>
+				Effect.gen(function* () {
+					const own = yield* bootValue(admin);
+					if (own.actor?.kind !== 'member') throw new Error('Missing admin member');
+					expect(
+						(yield* call(rep, 'POST', '/__fuselage/shell/preview', {
+							user: own.actor.id,
+							impersonate: true
+						})).status
+					).toBe(403);
+					expect(
+						(yield* call(admin, 'POST', '/__fuselage/shell/preview', {
+							user: own.actor.id,
+							impersonate: true
+						})).status
+					).toBe(204);
+					expect(yield* bootValue(admin)).toMatchObject({
+						admin: true,
+						preview: { user: own.actor.id, by: own.actor.id, impersonate: true }
+					});
+					expect(
+						(yield* call(admin, 'POST', '/__fuselage/shell/preview', {
+							user: repId,
+							impersonate: true
+						})).status
+					).toBe(204);
+					expect(yield* bootValue(admin)).toMatchObject({
+						admin: false,
+						preview: { user: repId, by: own.actor.id, impersonate: true }
+					});
+					expect(
+						(yield* call(admin, 'POST', '/__fuselage/shell/preview', { user: null })).status
+					).toBe(204);
+					expect(yield* bootValue(admin)).toMatchObject({ admin: true, preview: null });
+				})
 		);
 
 		it.effect('a team preview names the team by its declared name for the banner', () =>
 			Effect.gen(function* () {
-				expect((yield* call(admin, 'POST', '/__fuselage/shell/preview', { team: 'Finance' })).status).toBe(
-					204
-				);
+				expect(
+					(yield* call(admin, 'POST', '/__fuselage/shell/preview', { team: 'Finance' })).status
+				).toBe(204);
 				expect(yield* bootValue(admin)).toMatchObject({
 					preview: { team: 'Finance', name: 'Finance desk' }
 				});
-				expect((yield* call(admin, 'POST', '/__fuselage/shell/preview', { team: null })).status).toBe(
-					204
-				);
+				expect(
+					(yield* call(admin, 'POST', '/__fuselage/shell/preview', { team: null })).status
+				).toBe(204);
 			})
 		);
 
@@ -684,14 +784,20 @@ layer(workspace)('shell routes', (it) => {
 						call(admin, 'POST', '/__fuselage/shell/logs/query', q).pipe(
 							Effect.flatMap((reply) =>
 								Schema.decodeUnknownEffect(
-									Schema.Struct({ rows: Schema.Array(Schema.Struct({ attributes: Schema.Struct({ n: Schema.Number }) })) })
+									Schema.Struct({
+										rows: Schema.Array(
+											Schema.Struct({ attributes: Schema.Struct({ n: Schema.Number }) })
+										)
+									})
 								)(reply.body?.value)
 							),
 							Effect.map(({ rows }) => rows.map((r) => r.attributes.n))
 						);
 					expect(yield* ns({})).toEqual([1, 0]);
 					expect(yield* ns({ level: 'error' })).toEqual([1]);
-					expect((yield* call(admin, 'POST', '/__fuselage/shell/logs/query', { since: 'soon' })).status).toBe(400);
+					expect(
+						(yield* call(admin, 'POST', '/__fuselage/shell/logs/query', { since: 'soon' })).status
+					).toBe(400);
 					expect((yield* call(rep, 'POST', '/__fuselage/shell/logs/query', {})).status).toBe(403);
 				})
 		);
@@ -717,14 +823,36 @@ layer(workspace)('shell routes', (it) => {
 					expect([stale.status, stale.body?.error?.code]).toEqual([409, 'conflict']);
 					// a staff member opens Studio too; the host's metering is an administrator's
 					expect((yield* call(rep, 'GET', '/__fuselage/shell/studio')).status).toBe(200);
-					expect((yield* call(rep, 'GET', '/__fuselage/shell/studio/inspect?range=24h&view=telemetry')).status).toBe(403);
-					const inspected = yield* call(admin, 'GET', '/__fuselage/shell/studio/inspect?range=24h&view=telemetry');
+					expect(
+						(yield* call(rep, 'GET', '/__fuselage/shell/studio/inspect?range=24h&view=telemetry'))
+							.status
+					).toBe(403);
+					const inspected = yield* call(
+						admin,
+						'GET',
+						'/__fuselage/shell/studio/inspect?range=24h&view=telemetry'
+					);
 					expect(inspected.status).toBe(200);
 					expect(inspected.body?.value).toMatchObject({
-						usage: [{ title: 'Memory held', lines: [{ label: 'Memory', points: [{ at: 0, value: null }, { at: 1, value: 512 }] }] }]
+						usage: [
+							{
+								title: 'Memory held',
+								lines: [
+									{
+										label: 'Memory',
+										points: [
+											{ at: 0, value: null },
+											{ at: 1, value: 512 }
+										]
+									}
+								]
+							}
+						]
 					});
 					expect(inspectionScopes).toEqual([{ range: '24h', view: 'telemetry' }]);
-					expect((yield* call(admin, 'GET', '/__fuselage/shell/studio/inspect?range=forever')).status).toBe(422);
+					expect(
+						(yield* call(admin, 'GET', '/__fuselage/shell/studio/inspect?range=forever')).status
+					).toBe(422);
 				})
 		);
 
@@ -944,7 +1072,11 @@ layer(workspace)('shell routes', (it) => {
 				{ reads: [{ m: 'view', a: [{ [model]: query === undefined ? {} : { query } }] }] },
 				headers
 			);
-		const act = (j: Jar, acts: Readonly<Record<string, Json>>, headers: Record<string, string> = {}) =>
+		const act = (
+			j: Jar,
+			acts: Readonly<Record<string, Json>>,
+			headers: Record<string, string> = {}
+		) =>
 			Effect.gen(function* () {
 				const t = yield* TestWorkspace;
 				return yield* call(
@@ -1019,9 +1151,9 @@ layer(workspace)('shell routes', (it) => {
 						(yield* act(j, { 'applications.create': [{ opening: OPEN, name: 'Kay' }] }, K('lobby')))
 							.body?.['outcome']
 					).toMatchObject({ kind: 'committed' });
-					expect((yield* act(j, { 'openings.create': [{ title: 'Nope' }] }, K('lobby'))).status).toBe(
-						403
-					);
+					expect(
+						(yield* act(j, { 'openings.create': [{ title: 'Nope' }] }, K('lobby'))).status
+					).toBe(403);
 					// a member's broader grants are replaced inside, not joined — and no admin bypass applies
 					expect((yield* rows(rep, {})).map((r) => r['status'])).toEqual(['open']);
 					const desk = (yield* rows(rep, K('desk'), 'public'))[0];
@@ -1061,7 +1193,8 @@ layer(workspace)('shell routes', (it) => {
 				const v = jar();
 				yield* boot(v, 'careers');
 				expect(
-					(yield* call(v, 'GET', '/__fuselage/live', undefined, { 'Fuselage-App': 'careers' })).status
+					(yield* call(v, 'GET', '/__fuselage/live', undefined, { 'Fuselage-App': 'careers' }))
+						.status
 				).toBe(403);
 			})
 		);
@@ -1076,47 +1209,45 @@ layer(workspace)('shell routes', (it) => {
 	});
 });
 
-it.effect(
-	'shell_api.act states the contract the shell booted against in Fuselage-Contract',
-	() =>
-		Effect.gen(function* () {
-			const stated: (string | null)[] = [];
-			const fetch: typeof globalThis.fetch = async (input, init) => {
-				const request = new Request(
-					input instanceof Request ? input : new URL(String(input), ORIGIN),
-					init
-				);
-				const path = new URL(request.url).pathname;
-				if (path === SHELL)
-					return Response.json({
-						value: {
-							workspace: { name: 'Acme', locale: 'en', tz: 'UTC' },
-							actor: null,
-							policies: [],
-							name: null,
-							admin: false,
-							preview: null,
-							nav: [],
-							surfaces: { inbox: false, runs: false, settings: false, agent: false, studio: false },
-							kiosks: [],
-							startable: [],
-							envoys: {},
-							search: [],
-							push: null,
-							visitor: null,
-							catalog: {},
-							automations: {},
-							read_catalog: { models: {}, queries: {} },
-							operation_outputs: { automations: {} },
-							contract: 'booted'
-						} satisfies ShellBoot
-					});
-				if (path === PATHS.act) stated.push(request.headers.get(HEADERS.contract));
-				return Response.json({ outcome: { kind: 'committed', output: null, records: [] }, v: 0 });
-			};
-			const api = shell_api(fetch, { base: ORIGIN });
-			yield* api.boot();
-			expect(yield* api.mark_all_notices_read()).toMatchObject({ kind: 'committed' });
-			expect(stated).toEqual(['booted']);
-		})
+it.effect('shell_api.act states the contract the shell booted against in Fuselage-Contract', () =>
+	Effect.gen(function* () {
+		const stated: (string | null)[] = [];
+		const fetch: typeof globalThis.fetch = async (input, init) => {
+			const request = new Request(
+				input instanceof Request ? input : new URL(String(input), ORIGIN),
+				init
+			);
+			const path = new URL(request.url).pathname;
+			if (path === SHELL)
+				return Response.json({
+					value: {
+						workspace: { name: 'Acme', locale: 'en', tz: 'UTC' },
+						actor: null,
+						policies: [],
+						name: null,
+						admin: false,
+						preview: null,
+						nav: [],
+						surfaces: { inbox: false, runs: false, settings: false, agent: false, studio: false },
+						kiosks: [],
+						startable: [],
+						envoys: {},
+						search: [],
+						push: null,
+						visitor: null,
+						catalog: {},
+						automations: {},
+						read_catalog: { models: {}, queries: {} },
+						operation_outputs: { automations: {} },
+						contract: 'booted'
+					} satisfies ShellBoot
+				});
+			if (path === PATHS.act) stated.push(request.headers.get(HEADERS.contract));
+			return Response.json({ outcome: { kind: 'committed', output: null, records: [] }, v: 0 });
+		};
+		const api = shell_api(fetch, { base: ORIGIN });
+		yield* api.boot();
+		expect(yield* api.mark_all_notices_read()).toMatchObject({ kind: 'committed' });
+		expect(stated).toEqual(['booted']);
+	})
 );

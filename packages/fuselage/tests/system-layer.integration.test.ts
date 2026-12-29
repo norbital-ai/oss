@@ -2,7 +2,7 @@ import { seed_envoys } from './support/envoys.ts';
 // The built-in layer's integration instances on PGlite: `sys_integration` written through ordinary acts and its
 // engine-side transform, and the instance credential store's epoch fence.
 import { randomBytes } from 'node:crypto';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import { describe, expect, it } from '@effect/vitest';
 import { Context, Effect, Layer, Option, Schema } from 'effect';
 import type { Json } from '../src/decl/values.ts';
@@ -152,7 +152,7 @@ class SystemFixture extends Context.Service<SystemFixture, Effect.Success<typeof
 	'test/SystemFixture'
 ) {}
 const SystemFixtureLive = Layer.effect(SystemFixture, fixture).pipe(
-	Layer.provideMerge(NodeCrypto.layer)
+	Layer.provideMerge(BunCrypto.layer)
 );
 
 describe('sys_integration: ordinary acts and the engine transform', () => {
@@ -187,7 +187,10 @@ describe('sys_integration: ordinary acts and the engine transform', () => {
 					})
 				).toMatchObject({ kind: 'refused', field: 'owner' });
 				expect(
-					yield* read(Count, `select count(*)::int as n from sys_integration where integration = 'erp'`)
+					yield* read(
+						Count,
+						`select count(*)::int as n from sys_integration where integration = 'erp'`
+					)
 				).toEqual([{ n: 0 }]);
 				// a valid one is created, its configuration decoded and defaulted
 				const id = yield* created({
@@ -232,7 +235,9 @@ describe('sys_integration: ordinary acts and the engine transform', () => {
 				expect(
 					yield* run({
 						verb: 'update',
-						input: [{ target: { id }, set: { configuration: { region: 'my', lag: 5 }, active: false } }]
+						input: [
+							{ target: { id }, set: { configuration: { region: 'my', lag: 5 }, active: false } }
+						]
 					})
 				).toMatchObject({ kind: 'committed' });
 				expect(
@@ -250,7 +255,7 @@ describe('sys_integration: ordinary acts and the engine transform', () => {
 	);
 
 	it.effect(
-		"binds a runtime envoy only on a workspace conversation instance via sys_envoy_channel; validates listen scope; preserves definition and owner; deletes ordinary runtime accounts",
+		'binds a runtime envoy only on a workspace conversation instance via sys_envoy_channel; validates listen scope; preserves definition and owner; deletes ordinary runtime accounts',
 		() =>
 			Effect.gen(function* () {
 				const { db, read, run, created } = yield* SystemFixture;
@@ -313,7 +318,10 @@ describe('sys_integration: ordinary acts and the engine transform', () => {
 							{
 								envoy: deskEnvoy,
 								integration: 'desk',
-								scope: { dm: { mode: 'selected', handles: ['+65 9000 0001'] }, groups: { mode: 'off' } }
+								scope: {
+									dm: { mode: 'selected', handles: ['+65 9000 0001'] },
+									groups: { mode: 'off' }
+								}
 							}
 						]
 					})
@@ -344,18 +352,25 @@ describe('sys_integration: ordinary acts and the engine transform', () => {
 					})
 				).toMatchObject({ kind: 'refused', code: 'invalid_input' });
 				expect(
-					yield* run({ verb: 'update', input: [{ target: { id: personal }, set: { owner: 'u2' } }] })
+					yield* run({
+						verb: 'update',
+						input: [{ target: { id: personal }, set: { owner: 'u2' } }]
+					})
 				).toMatchObject({ kind: 'refused', code: 'invalid_input' });
 				expect(yield* run({ verb: 'delete', input: [{ target: { id: 'mail' } }] })).toMatchObject({
 					kind: 'committed'
 				});
-				expect(yield* run({ verb: 'delete', input: [{ target: { id: personal } }] })).toMatchObject({
-					kind: 'committed'
-				});
+				expect(yield* run({ verb: 'delete', input: [{ target: { id: personal } }] })).toMatchObject(
+					{
+						kind: 'committed'
+					}
+				);
 				expect(
-					(yield* read(Id, `select id from sys_integration where id in ('desk', 'mail', $1) order by id`, [
-						personal
-					])).map((r) => r['id'])
+					(yield* read(
+						Id,
+						`select id from sys_integration where id in ('desk', 'mail', $1) order by id`,
+						[personal]
+					)).map((r) => r['id'])
 				).toEqual(['desk']);
 			}).pipe(Effect.provide(SystemFixtureLive), Effect.scoped)
 	);
@@ -394,7 +409,11 @@ describe('sys_integration: ordinary acts and the engine transform', () => {
 						delete: [delete_arm()]
 					})
 				});
-				const mine = yield* created({ integration: 'personal_email', name: 'Ada mail', owner: ada });
+				const mine = yield* created({
+					integration: 'personal_email',
+					name: 'Ada mail',
+					owner: ada
+				});
 				expect(
 					yield* run({
 						verb: 'create',
@@ -406,7 +425,9 @@ describe('sys_integration: ordinary acts and the engine transform', () => {
 				expect(
 					yield* run({
 						verb: 'create',
-						input: [{ integration: 'personal_email', name: 'Bob mail', owner: ada, configuration: {} }],
+						input: [
+							{ integration: 'personal_email', name: 'Bob mail', owner: ada, configuration: {} }
+						],
 						authority: caller
 					})
 				).toMatchObject({ kind: 'refused', code: 'forbidden', field: 'configuration' });
@@ -503,8 +524,12 @@ describe('seed packs: runtime accounts are tenant data', () => {
 					}
 				};
 				expect(yield* (yield* packLoader(db, m, source_of(pack), NOW)).step).toBe('hadRows');
-				expect(yield* read(IdConfiguration, 'select id, configuration from sys_integration order by id'))
-					.toEqual([{ id: 'desk', configuration: {} }, { id: 'mail', configuration: {} }]);
+				expect(
+					yield* read(IdConfiguration, 'select id, configuration from sys_integration order by id')
+				).toEqual([
+					{ id: 'desk', configuration: {} },
+					{ id: 'mail', configuration: {} }
+				]);
 				expect(yield* read(Count, 'select count(*)::int as n from tags')).toEqual([{ n: 0 }]);
 				yield* db.write({ text: 'DELETE FROM sys_integration', params: [] });
 				// it loads in steps: identity, each model, the last step; then the answer stays
@@ -514,15 +539,14 @@ describe('seed packs: runtime accounts are tenant data', () => {
 				expect(step).toBe('loaded');
 				expect(yield* loader.step).toBe('loaded');
 				expect(
+					yield* read(IdConfiguration, `select id, configuration from sys_integration order by id`)
+				).toEqual([{ id, configuration: { lag: 15, region: 'sg' } }]);
+				expect(
 					yield* read(
-						IdConfiguration,
-						`select id, configuration from sys_integration order by id`
+						Schema.Struct({ id: Schema.String, name: Schema.String }),
+						'select id, name from tags'
 					)
-				).toEqual([
-					{ id, configuration: { lag: 15, region: 'sg' } }
-				]);
-				expect(yield* read(Schema.Struct({ id: Schema.String, name: Schema.String }), 'select id, name from tags'))
-					.toEqual([{ id: '0199a000-0000-7000-8000-000000000043', name: 'vip' }]);
+				).toEqual([{ id: '0199a000-0000-7000-8000-000000000043', name: 'vip' }]);
 				expect(yield* (yield* packLoader(db, m, source_of(pack), NOW)).step).toBe('hadRows');
 				expect(yield* load_pack(db, m, source_of(pack), NOW)).toBe(false);
 			}).pipe(Effect.provide(SystemFixtureLive), Effect.scoped)
@@ -567,35 +591,49 @@ describe('seed packs: runtime accounts are tenant data', () => {
 });
 
 describe('one configuration shape, however an instance is made', () => {
-	it.effect('a seeded runtime account and a created instance both store the definition defaults', () =>
-		Effect.gen(function* () {
-			const { db, read, created } = yield* SystemFixture;
-			yield* db.write({ text: 'DELETE FROM sys_integration', params: [] });
-			yield* db.write({ text: 'DELETE FROM sys_user', params: [] });
-			const pack: Pack = {
-				dir: '',
-				meta: { format: 1, name: 'test', hash: '', start: [], assets: [], rows: { sys_user: 2, sys_integration: 1 } },
-				rows: {
-					sys_user: [{ id: ada, name: 'Ada' }, { id: 'u2', name: 'Bob' }],
-					sys_integration: [{ id: 'ledger', integration: 'erp', name: 'Ledger', configuration: { region: 'sg' } }]
-				}
-			};
-			expect(yield* load_pack(db, m, source_of(pack), NOW)).toBe(true);
-			const id = yield* created({
-				integration: 'erp',
-				name: 'Ledger 2',
-				configuration: { region: 'sg' }
-			});
-			expect(
-				yield* read(
-					IdConfiguration,
-					`select id, configuration from sys_integration where integration = 'erp' order by id`
-				)
-			).toEqual([
-				{ id, configuration: { lag: 15, region: 'sg' } },
-				{ id: 'ledger', configuration: { lag: 15, region: 'sg' } }
-			]);
-		}).pipe(Effect.provide(SystemFixtureLive), Effect.scoped)
+	it.effect(
+		'a seeded runtime account and a created instance both store the definition defaults',
+		() =>
+			Effect.gen(function* () {
+				const { db, read, created } = yield* SystemFixture;
+				yield* db.write({ text: 'DELETE FROM sys_integration', params: [] });
+				yield* db.write({ text: 'DELETE FROM sys_user', params: [] });
+				const pack: Pack = {
+					dir: '',
+					meta: {
+						format: 1,
+						name: 'test',
+						hash: '',
+						start: [],
+						assets: [],
+						rows: { sys_user: 2, sys_integration: 1 }
+					},
+					rows: {
+						sys_user: [
+							{ id: ada, name: 'Ada' },
+							{ id: 'u2', name: 'Bob' }
+						],
+						sys_integration: [
+							{ id: 'ledger', integration: 'erp', name: 'Ledger', configuration: { region: 'sg' } }
+						]
+					}
+				};
+				expect(yield* load_pack(db, m, source_of(pack), NOW)).toBe(true);
+				const id = yield* created({
+					integration: 'erp',
+					name: 'Ledger 2',
+					configuration: { region: 'sg' }
+				});
+				expect(
+					yield* read(
+						IdConfiguration,
+						`select id, configuration from sys_integration where integration = 'erp' order by id`
+					)
+				).toEqual([
+					{ id, configuration: { lag: 15, region: 'sg' } },
+					{ id: 'ledger', configuration: { lag: 15, region: 'sg' } }
+				]);
+			}).pipe(Effect.provide(SystemFixtureLive), Effect.scoped)
 	);
 });
 

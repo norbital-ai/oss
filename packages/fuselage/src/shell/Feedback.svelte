@@ -20,7 +20,9 @@
 		on_close
 	}: {
 		/** What the dialog calls: the panel's upload for its images, then the send. */
-		api: Pick<ShellApi, 'feedback' | 'feedback_sent'> & { agent: Pick<ShellApi['agent'], 'upload'> };
+		api: Pick<ShellApi, 'feedback' | 'feedback_sent'> & {
+			agent: Pick<ShellApi['agent'], 'upload'>;
+		};
 		t: (key: string) => string;
 		/** The open page's route pattern (`route_pattern`). */
 		route: string;
@@ -112,7 +114,9 @@
 					onchange={(event) => {
 						images = [
 							...images,
-							...[...(event.currentTarget.files ?? [])].filter((file) => file.type.startsWith('image/'))
+							...[...(event.currentTarget.files ?? [])].filter((file) =>
+								file.type.startsWith('image/')
+							)
 						];
 						event.currentTarget.value = '';
 					}}
@@ -122,7 +126,9 @@
 						<Icon name="lucide:image-plus" class="size-4" />{t('Add images')}
 					</Button>
 				</Inline>
-				{#if submission.kind === 'failed'}<p role="alert" class="text-sm text-destructive">{submission.message}</p>{/if}
+				{#if submission.kind === 'failed'}<p role="alert" class="text-sm text-destructive">
+						{submission.message}
+					</p>{/if}
 				<Dialog.Footer>
 					<Button type="submit" disabled={sending || (text.trim() === '' && images.length === 0)}>
 						{#if sending}<Spinner class="size-3.5" />{/if}{t('Send')}
@@ -138,12 +144,16 @@
 						<Stack gap="xs">
 							<Inline justify="between" gap="sm">
 								<span class="text-xs text-muted-foreground">{day.format(new Date(one.at))}</span>
-								<Badge variant={one.status === 'done' ? 'brand' : 'outline'}>{t(STATUS[one.status])}</Badge>
+								<Badge variant={one.status === 'done' ? 'brand' : 'outline'}
+									>{t(STATUS[one.status])}</Badge
+								>
 							</Inline>
 							<p class="line-clamp-2 text-sm">{one.text}</p>
 							{#if one.reply !== null}
 								<p class="text-sm text-muted-foreground">
-									<span class="font-medium">{t(one.reply.by === 'assistant' ? 'Assistant' : 'Administrator')}:</span>
+									<span class="font-medium"
+										>{t(one.reply.by === 'assistant' ? 'Assistant' : 'Administrator')}:</span
+									>
 									{one.reply.text}
 								</p>
 							{/if}

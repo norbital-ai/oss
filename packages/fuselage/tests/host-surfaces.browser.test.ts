@@ -78,7 +78,12 @@ const shown = (at: string, boot: ShellBoot, next: readonly HostSurface[]) => {
 	// A late subscription receives the current inbox. Registering an unrelated
 	// view must never clear an unread count that has already arrived.
 	const answer = (view: string) =>
-		push({ t: 'answer', view, v, value: { rows: [...notices], unread: notices.length, requests: [] } });
+		push({
+			t: 'answer',
+			view,
+			v,
+			value: { rows: [...notices], unread: notices.length, requests: [] }
+		});
 	const inbox = (rows: readonly NoticeRow[]) => {
 		notices = rows;
 		v++;
@@ -202,14 +207,17 @@ it('a person who sees no host surface has no count and asks for none', async () 
 });
 
 it('never overlaps the unread notification badge when the active More button is next to it', async () => {
-	const { inbox, inboxes } = shown('/workspace/organization/general', bootOf([fixes(2)]), [fixes(2)]);
+	const { inbox, inboxes } = shown('/workspace/organization/general', bootOf([fixes(2)]), [
+		fixes(2)
+	]);
 	await expect.poll(() => inboxes.size).toBeGreaterThan(0);
 	inbox(Array.from({ length: 16 }, (_, i) => notice(`n${i}`)));
 	await expect.element(page.getByTestId('notification-unread-badge')).toHaveTextContent('16');
 	const bell = document.querySelector<HTMLElement>('[data-testid="notification-bell"]');
 	const badge = document.querySelector<HTMLElement>('[data-testid="notification-unread-badge"]');
 	const more = document.querySelector<HTMLElement>('button[aria-label="More"]');
-	if (bell === null || badge === null || more === null) throw new Error('Expected bell, badge, and More button');
+	if (bell === null || badge === null || more === null)
+		throw new Error('Expected bell, badge, and More button');
 	expect(more.getAttribute('data-active')).toBe('true');
 	const bellRect = bell.getBoundingClientRect();
 	const badgeRect = badge.getBoundingClientRect();

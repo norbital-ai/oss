@@ -8,11 +8,14 @@ import { shop } from './fixture.ts';
 
 const cat = catalog_of(shop, {
 	order: {
-		queries: { default: {
-			order: { fields: 'all' },
-			'order.customer': { fields: ['name'] },
-			'order.lines': { fields: 'all' }
-		}, brief: { order: { fields: ['number'] }, 'order.customer': { fields: ['name'] } } }
+		queries: {
+			default: {
+				order: { fields: 'all' },
+				'order.customer': { fields: ['name'] },
+				'order.lines': { fields: 'all' }
+			},
+			brief: { order: { fields: ['number'] }, 'order.customer': { fields: ['name'] } }
+		}
 	}
 });
 
@@ -26,7 +29,10 @@ describe('query layers by path', () => {
 					return path === 'order.lines' ? [{ t: 'const', value: false }] : undefined;
 				}
 			};
-			const ir = yield* read(cat, 'order', { with: { customer: true, lines: { limit: 10 } }, limit: 10 });
+			const ir = yield* read(cat, 'order', {
+				with: { customer: true, lines: { limit: 10 } },
+				limit: 10
+			});
 			const { sql } = yield* compile(cat, ir, { scope });
 			expect(new Set(rows)).toEqual(
 				new Set(['default:order', 'default:order.customer', 'default:order.lines'])
@@ -50,12 +56,12 @@ describe('query layers by path', () => {
 			expect(new Set(rows)).toEqual(new Set(['brief:order', 'brief:order.customer']));
 			expect(sql.text).not.toContain('"total"');
 			const lines = yield* read(cat, 'order', { with: { lines: { limit: 10 } }, limit: 10 });
-			expect(
-				(yield* Effect.flip(compile(cat, { ...lines, query: 'brief' }, { scope }))).code
-			).toBe('invalid');
-			expect(
-				(yield* Effect.flip(compile(cat, { ...ir, query: 'missing' }, { scope }))).code
-			).toBe('invalid');
+			expect((yield* Effect.flip(compile(cat, { ...lines, query: 'brief' }, { scope }))).code).toBe(
+				'invalid'
+			);
+			expect((yield* Effect.flip(compile(cat, { ...ir, query: 'missing' }, { scope }))).code).toBe(
+				'invalid'
+			);
 		})
 	);
 
@@ -65,39 +71,37 @@ describe('query layers by path', () => {
 			Effect.gen(function* () {
 				expect((yield* Effect.flip(read(cat, 'customer', {}))).code).toBe('invalid');
 				const undeclared = yield* read(cat, 'order', { with: { notes: true } }).pipe(
-					Effect.flatMap((ir) =>
-						compile(cat, ir, { scope: { rows: () => undefined } })
-					),
+					Effect.flatMap((ir) => compile(cat, ir, { scope: { rows: () => undefined } })),
 					Effect.flip
 				);
 				expect(undeclared.code).toBe('invalid');
 				const hidden = yield* read(cat, 'order', {
 					with: { customer: { select: { credit: true } } }
 				}).pipe(
-					Effect.flatMap((ir) =>
-						compile(cat, ir, { scope: { rows: () => undefined } })
-					),
+					Effect.flatMap((ir) => compile(cat, ir, { scope: { rows: () => undefined } })),
 					Effect.flip
 				);
 				expect(hidden.code).toBe('invalid');
 			})
 	);
 
-	it.effect('filters and sorts only across declared layers, never through a relation the root does not declare', () =>
-		Effect.gen(function* () {
-			const scope: Scope = { rows: () => undefined };
-			const compiled = (q: Parameters<typeof read>[2]) =>
-				read(cat, 'order', q).pipe(Effect.flatMap((ir) => compile(cat, ir, { scope })));
-			// declared: a filter on the customer layer and a quantified filter over the lines layer
-			yield* compiled({ where: { customer: { is: { name: { eq: 'Ada' } } } }, limit: 10 });
-			yield* compiled({ where: { lines: { some: {} } }, limit: 10 });
-			// undeclared: the notes relation, by quantifier and by count
-			for (const where of [{ notes: { some: {} } }, { notes: { count: { gt: 0 } } }]) {
-				const refused = yield* Effect.flip(compiled({ where, limit: 10 }));
-				expect(refused.code).toBe('invalid');
-				expect(refused.message).toContain("joins no 'notes'");
-			}
-		})
+	it.effect(
+		'filters and sorts only across declared layers, never through a relation the root does not declare',
+		() =>
+			Effect.gen(function* () {
+				const scope: Scope = { rows: () => undefined };
+				const compiled = (q: Parameters<typeof read>[2]) =>
+					read(cat, 'order', q).pipe(Effect.flatMap((ir) => compile(cat, ir, { scope })));
+				// declared: a filter on the customer layer and a quantified filter over the lines layer
+				yield* compiled({ where: { customer: { is: { name: { eq: 'Ada' } } } }, limit: 10 });
+				yield* compiled({ where: { lines: { some: {} } }, limit: 10 });
+				// undeclared: the notes relation, by quantifier and by count
+				for (const where of [{ notes: { some: {} } }, { notes: { count: { gt: 0 } } }]) {
+					const refused = yield* Effect.flip(compiled({ where, limit: 10 }));
+					expect(refused.code).toBe('invalid');
+					expect(refused.message).toContain("joins no 'notes'");
+				}
+			})
 	);
 
 	it.effect('fails schema_invalid when a declared exposure omits its root layer', () =>

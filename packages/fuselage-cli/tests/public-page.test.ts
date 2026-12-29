@@ -1,5 +1,5 @@
 import { Context, Effect, FileSystem, Layer, Schema } from 'effect';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { expect, it } from '@effect/vitest';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -86,7 +86,12 @@ it.live('compiles a public component and renders its caller query in the isolate
 			messages: {},
 			catalog: {},
 			// the page decodes its answer against the caller's granted query, so the boot carries it
-			read_catalog: { models: { jobs: { fields: { id: { kind: 'text' }, title: { kind: 'text' } }, always: [], heavy: [] } }, queries: { jobs: { default: { jobs: { model: 'jobs', fields: 'all' } } } } },
+			read_catalog: {
+				models: {
+					jobs: { fields: { id: { kind: 'text' }, title: { kind: 'text' } }, always: [], heavy: [] }
+				},
+				queries: { jobs: { default: { jobs: { model: 'jobs', fields: 'all' } } } }
+			},
 			automations: {},
 			operation_outputs: { automations: {} }
 		};
@@ -126,5 +131,5 @@ it.live('compiles a public component and renders its caller query in the isolate
 			}
 		});
 		expect(calls).toHaveLength(1);
-	}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+	}).pipe(Effect.scoped, Effect.provide(BunServices.layer))
 );

@@ -56,7 +56,9 @@ export function readInferTool(x: ReadToolContext): InferTool | undefined {
 				Effect.matchEffect({
 					onFailure: (error) => Effect.succeed<Json>({ error: error.message }),
 					onSuccess: ({ model, read }) =>
-						Effect.catch(clientRead(x, 'query', [model, read]), (error) => Effect.succeed(failedAnswer(error)))
+						Effect.catch(clientRead(x, 'query', [model, read]), (error) =>
+							Effect.succeed(failedAnswer(error))
+						)
 				})
 			)
 	};

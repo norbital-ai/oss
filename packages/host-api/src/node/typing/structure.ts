@@ -42,7 +42,8 @@ export const structureOf = async (c: Project['checker'], root: Type): Promise<st
 		const arms = new Set(said.filter((arm) => arm !== 'undefined' && arm !== 'never'));
 		if (arms.has('true') && arms.delete('false')) (arms.delete('true'), arms.add('boolean'));
 		// an id written out is an id, a day a day: the pattern its text has says nothing more
-		if ([...arms].some((arm) => WRITTEN.test(arm))) for (const arm of arms) if (arm.startsWith('`')) arms.delete(arm);
+		if ([...arms].some((arm) => WRITTEN.test(arm)))
+			for (const arm of arms) if (arm.startsWith('`')) arms.delete(arm);
 		// arms of one key each (`{ a: X } | { b: X }`) are one arm of either key
 		const keyed = Map.groupBy(arms, (arm) => ONE_KEY.exec(arm)?.[2]),
 			literals = [...arms].filter((arm) => arm.startsWith('"'));

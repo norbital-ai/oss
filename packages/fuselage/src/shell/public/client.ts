@@ -17,7 +17,10 @@ import Turnstile from '../auth/Turnstile.svelte';
 import type { ChallengeQueue } from '../runtime.ts';
 import { HEADERS, PATHS } from '../../protocol/wire.ts';
 
-export type PublicClient = Omit<Fuselage, 'native_query' | 'native_act' | 'observe' | 'closed' | 'sync'> &
+export type PublicClient = Omit<
+	Fuselage,
+	'native_query' | 'native_act' | 'observe' | 'closed' | 'sync'
+> &
 	ReturnType<typeof public_context> &
 	UiContext;
 
@@ -64,7 +67,9 @@ export const hydrate_public_page = (
 	Effect.gen(function* () {
 		const target = document.getElementById('fuselage');
 		const text = document.getElementById(PUBLIC_HYDRATION_ID)?.textContent;
-		const release = document.querySelector('meta[name="fuselage-release"]')?.getAttribute('content');
+		const release = document
+			.querySelector('meta[name="fuselage-release"]')
+			?.getAttribute('content');
 		if (
 			target === null ||
 			text === undefined ||
@@ -120,9 +125,20 @@ export const hydrate_public_page = (
 			Scope.provide(scope),
 			Effect.onError(() => Scope.close(scope, Exit.void))
 		);
-		const { native_query: _native_query, native_act: _native_act, observe: _observe, closed: _closed, sync: _sync, ...authored } = pageClient;
+		const {
+			native_query: _native_query,
+			native_act: _native_act,
+			observe: _observe,
+			closed: _closed,
+			sync: _sync,
+			...authored
+		} = pageClient;
 		const page = Object.assign(authored, public_context(props.boot));
-		const views = view_client({ ...pageClient, ...public_context(props.boot) }, props.boot.read_catalog, props.boot.catalog);
+		const views = view_client(
+			{ ...pageClient, ...public_context(props.boot) },
+			props.boot.read_catalog,
+			props.boot.catalog
+		);
 		const ctx = Object.assign(page, { ui: public_ui(props.boot, page, views) });
 		const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
 		const view = yield* Effect.try({

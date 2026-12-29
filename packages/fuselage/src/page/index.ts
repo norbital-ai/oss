@@ -9,6 +9,7 @@ import type { UiContext } from '@norbital-ai/ui';
 export type { PageFuselage } from './page-fuselage.ts';
 export type { PageSnapshotHost } from './fuselage.ts';
 export { file_ref } from './file-ref.ts';
+export { everyPage, type EveryPageResult, type PageRead } from './every-page.ts';
 export { default as ConnectionBadge } from './ConnectionBadge.svelte';
 export { default as Connections } from './Connections.svelte';
 export { default as IntegrationSetup } from './IntegrationSetup.svelte';
@@ -30,7 +31,8 @@ export type IntegrationViewProps = { ctx: PageContext; connection: Id<'sys_integ
  * page passes `ctx` whole (`<Table {ctx} of="projects">`). Nothing else of the shell client is the page's.
  */
 export interface PageContext
-	extends PageFuselage,
+	extends
+		PageFuselage,
 		UiContext,
 		WorkspaceClient,
 		Pick<
@@ -58,7 +60,8 @@ export interface PageContext
  * loads only its own browser graph; navigation is a document request.
  */
 export interface PublicPageContext
-	extends PageFuselage,
+	extends
+		PageFuselage,
 		UiContext,
 		Pick<PublicClient, 'locale' | 'tz' | 'device' | 'href' | 'org' | 'location'> {}
 

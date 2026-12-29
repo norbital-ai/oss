@@ -10,24 +10,28 @@
 
 	let { fuselage, initialFilter }: { fuselage: ViewFuselage; initialFilter?: Json } = $props();
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
-	const ctx: UiContext = { ui: { get fuselage() { return fuselage; }, kinds: { catalog, zone: 'Asia/Singapore' } } };
-	const view = viewState(
-		() => ctx,
-		{
-			key: () => 'filter-browser',
-			model: () => 'people',
-			catalog: () => catalog,
-			initial_filter: () =>
-				initialFilter ?? {
-					employer: { eq: '0197a000-0000-7000-8000-000000000001' },
-					contracts: {
-						some: {
-							or: [{ status: { eq: 'active' } }, { status: { eq: 'on_leave' } }]
-						}
+	const ctx: UiContext = {
+		ui: {
+			get fuselage() {
+				return fuselage;
+			},
+			kinds: { catalog, zone: 'Asia/Singapore' }
+		}
+	};
+	const view = viewState(() => ctx, {
+		key: () => 'filter-browser',
+		model: () => 'people',
+		catalog: () => catalog,
+		initial_filter: () =>
+			initialFilter ?? {
+				employer: { eq: '0197a000-0000-7000-8000-000000000001' },
+				contracts: {
+					some: {
+						or: [{ status: { eq: 'active' } }, { status: { eq: 'on_leave' } }]
 					}
 				}
-		}
-	);
+			}
+	});
 </script>
 
 <div class="p-4">

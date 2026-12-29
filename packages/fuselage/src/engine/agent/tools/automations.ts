@@ -71,9 +71,7 @@ const scheduledSummary = (rows: readonly (typeof ScheduledRow.Type)[]): Json => 
 						error: error ?? `the run ${state}`
 					}))
 				}),
-		...(next === undefined
-			? {}
-			: { next_due: next.due, follow: 'ctx.runs.list({ automation })' })
+		...(next === undefined ? {} : { next_due: next.due, follow: 'ctx.runs.list({ automation })' })
 	};
 };
 
@@ -137,7 +135,8 @@ const endOf = (result: Json): string => {
 	].join('');
 };
 
-const ENDS = 'Its end, after the runs it schedules to start at once, arrives by itself or wakes this conversation.';
+const ENDS =
+	'Its end, after the runs it schedules to start at once, arrives by itself or wakes this conversation.';
 /**
  * The runs of one start as a job (like an ingest): their end (succeeded, failed or stopped; a success once the runs they
  * scheduled to start at once ended too) steers the next step once, or wakes the conversation.
@@ -154,7 +153,9 @@ export const runJob = Effect.fn('AgentTool.runJob')(function* (
 		label = sync === undefined ? `automation ${name}` : `sync ${name}.${sync}`,
 		of = runs.length === 1 ? `run ${run}` : `${runs.length} runs`;
 	const each = (one: string) =>
-		runEnd(e, a, one).pipe(Effect.catch((error) => Effect.succeed({ status: 'failed', run: one, error: error.message })));
+		runEnd(e, a, one).pipe(
+			Effect.catch((error) => Effect.succeed({ status: 'failed', run: one, error: error.message }))
+		);
 	const end =
 		runs.length === 1
 			? runEnd(e, a, run)
@@ -198,7 +199,10 @@ const startAutomation = Effect.fn('AgentTool.startAutomation')(function* (
 	const caller = { authority: x.authority, bindings: x.bindings, ...startedHere(x) };
 	if (manifest.automations[automation]?.mode === 'call')
 		return ok(yield* automations.call({ automation, input: inputs[0] ?? {}, ...caller }));
-	const runs = inputs.map((input, n) => ({ id: requestId(x, n === 0 ? callId : `${callId}:${n}`), input })),
+	const runs = inputs.map((input, n) => ({
+			id: requestId(x, n === 0 ? callId : `${callId}:${n}`),
+			input
+		})),
 		ids = runs.map(({ id }) => id),
 		outcome = yield* calls.start({ automation, runs, ...caller }),
 		callable = `${AUTOMATION}${automation}`;
@@ -218,8 +222,10 @@ function* startRun(
 	if (!automations.includes(automation))
 		return err(`You may not run '${automation}'. Yours: ${automations.join(', ')}`);
 	// (a list is one run for each of its inputs, which a call takes none of)
-	const each = isList(input) && x.engine.manifest.automations[automation]?.mode !== 'call' ? input : [input];
-	if (each.length === 0) return err(`'${automation}' was given no inputs: there is nothing to start.`);
+	const each =
+		isList(input) && x.engine.manifest.automations[automation]?.mode !== 'call' ? input : [input];
+	if (each.length === 0)
+		return err(`'${automation}' was given no inputs: there is nothing to start.`);
 	const held = consent.ask('run', i, 'start an automation');
 	return held ?? (yield* startAutomation(x, automation, each, callId));
 }
@@ -233,7 +239,12 @@ export function bindRun(
 	add(runAutomationTool, (i, callId) => startRun(x, consent, automations, i, callId));
 }
 
-export function bindSync(x: ToolContext, add: AddTool, consent: Consent, syncs: readonly Sync[]): void {
+export function bindSync(
+	x: ToolContext,
+	add: AddTool,
+	consent: Consent,
+	syncs: readonly Sync[]
+): void {
 	add(syncTool, function* ({ model, sync, input }, callId) {
 		const one = syncs.find((held) => held.model === model && held.sync === sync);
 		if (one === undefined)
@@ -242,7 +253,9 @@ export function bindSync(x: ToolContext, add: AddTool, consent: Consent, syncs: 
 			);
 		// (a file's rows come back as the person's own import; a refresh reads another system now)
 		const held =
-			one.modes.length > 0 ? undefined : consent.ask('sync', { model, sync, input }, 'refresh a connection');
+			one.modes.length > 0
+				? undefined
+				: consent.ask('sync', { model, sync, input }, 'refresh a connection');
 		if (held !== undefined) return held;
 		const run = requestId(x, callId),
 			callable = `${model}.sync.${sync}`;

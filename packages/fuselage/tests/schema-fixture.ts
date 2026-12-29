@@ -21,7 +21,10 @@ export const slice = (): SchemaSlice => ({
 					colour: { kind: 'vector', dim: 3, metric: 'l2', optional: true }
 				},
 				key: ['name'],
-				unique: [{ fields: ['name'], name: 'one_name', import_key: true }, { fields: ['email'], name: 'email' }],
+				unique: [
+					{ fields: ['name'], name: 'one_name', import_key: true },
+					{ fields: ['email'], name: 'email' }
+				],
 				search: { text: ['name', 'tags', 'shout'] },
 				computed: { shout: { kind: 'text', expr: { upper: { field: 'name' } } } }
 			},

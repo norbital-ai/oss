@@ -56,7 +56,13 @@ const manifest = Result.getOrThrow(
 				policies: ['filer']
 			},
 			count: { mode: 'call', description: 'Counts', input: {}, policies: ['filer'] },
-			price: { mode: 'call', description: 'Prices', input: {}, output: { kind: 'int' }, policies: ['filer'] }
+			price: {
+				mode: 'call',
+				description: 'Prices',
+				input: {},
+				output: { kind: 'int' },
+				policies: ['filer']
+			}
 		},
 		custom_fields: {},
 		agent: { skills: {} },
@@ -112,7 +118,12 @@ const setup = Effect.gen(function* () {
 				return calls.acts(one_act({ model, verb, input, key, invocationId: key, ...at() }));
 			},
 			call: (automation: string) =>
-				Context.get(context, Automations).call({ automation, input: {}, authority, bindings: at().bindings }),
+				Context.get(context, Automations).call({
+					automation,
+					input: {},
+					authority,
+					bindings: at().bindings
+				}),
 			start: (input: Json) => {
 				const id = randomUUID();
 				return calls.start({ automation: 'tidy', runs: [{ id, input }], ...at() });
@@ -122,159 +133,202 @@ const setup = Effect.gen(function* () {
 	return { t, context, said, page, ana: t.member(['filer'], { id: 'ana' }) };
 });
 
-it.live("a person's save, the run they start and what its code prints all name them; a failed run is logged", () =>
-	Effect.scoped(
-		Effect.gen(function* () {
-			const { t, said, page, ana } = yield* setup;
-			const caller = yield* page(ana);
-			yield* caller.act('items', 'create', [{ title: 'by hand' }]);
-			const [saved] = said();
-			expect(saved).toMatchObject({ event: 'act.settled', callable: 'items.create', by: 'person', person: 'ana', run: null });
-			expect(saved).not.toHaveProperty('automation');
+it.live(
+	"a person's save, the run they start and what its code prints all name them; a failed run is logged",
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { t, said, page, ana } = yield* setup;
+				const caller = yield* page(ana);
+				yield* caller.act('items', 'create', [{ title: 'by hand' }]);
+				const [saved] = said();
+				expect(saved).toMatchObject({
+					event: 'act.settled',
+					callable: 'items.create',
+					by: 'person',
+					person: 'ana',
+					run: null
+				});
+				expect(saved).not.toHaveProperty('automation');
 
-			yield* caller.start({ fail: false });
-			yield* t.run_due();
-			const ran = said();
-			expect(ran.map(({ event }) => event)).toEqual(
-				expect.arrayContaining(['console', 'act.settled', 'run.finished'])
-			);
-			const inside = ran.filter(({ event }) => ['console', 'act.settled', 'run.finished'].includes(event));
-			for (const line of inside)
-				expect(line).toMatchObject({
+				yield* caller.start({ fail: false });
+				yield* t.run_due();
+				const ran = said();
+				expect(ran.map(({ event }) => event)).toEqual(
+					expect.arrayContaining(['console', 'act.settled', 'run.finished'])
+				);
+				const inside = ran.filter(({ event }) =>
+					['console', 'act.settled', 'run.finished'].includes(event)
+				);
+				for (const line of inside)
+					expect(line).toMatchObject({
+						by: 'automation',
+						automation: 'tidy',
+						person: 'ana',
+						run: expect.any(String)
+					});
+
+				yield* caller.start({ fail: true });
+				yield* Effect.flip(t.run_due());
+				expect(said().find(({ event }) => event === 'run.failed')).toMatchObject({
+					severity: 'error',
 					by: 'automation',
 					automation: 'tidy',
 					person: 'ana',
-					run: expect.any(String)
+					message: expect.stringContaining('the broom broke')
 				});
-
-			yield* caller.start({ fail: true });
-			yield* Effect.flip(t.run_due());
-			expect(said().find(({ event }) => event === 'run.failed')).toMatchObject({
-				severity: 'error',
-				by: 'automation',
-				automation: 'tidy',
-				person: 'ana',
-				message: expect.stringContaining('the broom broke')
-			});
-		})
-	)
+			})
+		)
 );
 
-it.live('what the workspace’s own code throws behind a call or a save is an error line of its own words', () =>
-	Effect.scoped(
-		Effect.gen(function* () {
-			const { said, page, ana } = yield* setup;
-			const caller = yield* page(ana);
-			expect(yield* Effect.flip(caller.call('count'))).toMatchObject({ message: expect.stringContaining('lost count') });
-			expect(said()).toMatchObject([
-				{ event: 'call.failed', severity: 'error', automation: 'count', by: 'person', person: 'ana', message: expect.stringContaining('lost count') }
-			]);
-			// an answer that breaks the declared output is the workspace's own code failing too
-			const { message } = yield* Effect.flip(caller.call('price'));
-			expect(message).not.toBe('');
-			expect(said()).toMatchObject([{ event: 'call.failed', severity: 'error', automation: 'price', person: 'ana', message }]);
-			yield* caller.act('items', 'create', [{ title: 'glass' }]);
-			expect(said()).toMatchObject([
-				{
-					event: 'act.refused',
-					severity: 'error',
-					callable: 'items.create',
-					person: 'ana',
-					message: expect.stringContaining('the shelf broke')
-				}
-			]);
-			// a refusal is nobody's fault
-			yield* caller.act('items', 'create', [{ title: 1 }]);
-			expect(said()).toMatchObject([{ event: 'act.refused', severity: 'warn', code: 'invalid_input' }]);
-		})
-	)
-);
-
-it.live('a connection changing its state or its settings is one line, of the connection and of who changed it', () =>
-	Effect.scoped(
-		Effect.gen(function* () {
-			const { t, context, said, page } = yield* setup;
-			yield* writeStatus('anas', { state: 'error', error: 'Wrong password' }).pipe(Effect.provide(context));
-			expect(said()).toMatchObject([
-				{
-					event: 'connection.state',
-					severity: 'error',
-					by: 'connection',
-					connection: 'anas',
-					connection_name: 'My diary',
-					person: 'ana',
-					to: 'error',
-					message: 'Wrong password'
-				}
-			]);
-			yield* writeStatus('anas', { state: 'error', error: 'Wrong password' }).pipe(Effect.provide(context));
-			expect(said()).toEqual([]);
-			// a connection that has never been connected has nothing to disconnect: only its connecting is a line
-			yield* writeStatus('shared', { state: 'unpaired' }).pipe(Effect.provide(context));
-			expect(said()).toEqual([]);
-			yield* writeStatus('shared', { state: 'connected' }).pipe(Effect.provide(context));
-			expect(said()).toMatchObject([{ event: 'connection.state', connection: 'shared', to: 'connected' }]);
-			yield* writeStatus('shared', { state: 'unpaired' }).pipe(Effect.provide(context));
-			expect(said()).toMatchObject([{ event: 'connection.state', connection: 'shared', to: 'unpaired' }]);
-
-			const admin = yield* page(t.admin);
-			yield* admin.act('sys_integration', 'update', [
-				{ target: 'shared', set: { configuration: { region: 'MY' } } }
-			]);
-			const told = said();
-			expect(told.map(({ event }) => event)).toEqual(['connection.changed']);
-			const [changed] = told;
-			expect(changed).toMatchObject({
-				by: 'person',
-				connection: 'shared',
-				change: 'changed',
-				fields: ['region']
-			});
-			expect(JSON.stringify(changed)).not.toContain('MY');
-		})
-	)
-);
-
-it.live("the log is filtered by connection and person, names both, and shows a member their own account's alone", () =>
-	Effect.scoped(
-		Effect.gen(function* () {
-			const { t, context, ana } = yield* setup;
-			yield* writeStatus('anas', { state: 'connected' }).pipe(Effect.provide(context));
-			yield* writeStatus('shared', { state: 'connected' }).pipe(Effect.provide(context));
-			yield* t.db.write({ text: "UPDATE sys_integration SET name = 'Renamed diary' WHERE id = 'anas'", params: [] });
-			const admin = yield* t.session(t.admin.actor.kind === 'member' ? t.admin.actor.id : ''),
-				member = yield* t.session(ana.id);
-			const Body = Schema.Struct({
-				value: Schema.Struct({ rows: Schema.Array(Schema.Struct({ attributes: Schema.Record(Schema.String, Schema.Json) })) })
-			});
-			const read = (cookie: string, query: Json) =>
-				Effect.gen(function* () {
-					const response = yield* t.handle(
-						new Request('http://localhost/__fuselage/shell/logs/query', {
-							method: 'POST',
-							headers: { cookie, 'content-type': 'application/json' },
-							body: JSON.stringify(query)
-						})
-					);
-					if (response.status !== 200) return response.status;
-					const body = yield* Effect.promise(() => response.json());
-					return (yield* Schema.decodeUnknownEffect(Body)(body)).value.rows.map(({ attributes }) => [
-						attributes['connection_name'],
-						attributes['person_name'] ?? null
-					]);
+it.live(
+	'what the workspace’s own code throws behind a call or a save is an error line of its own words',
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { said, page, ana } = yield* setup;
+				const caller = yield* page(ana);
+				expect(yield* Effect.flip(caller.call('count'))).toMatchObject({
+					message: expect.stringContaining('lost count')
 				});
-			expect(yield* read(admin, { by: 'connection' })).toEqual([
-				['Head office CRM', null],
-				['Renamed diary', 'Ana']
-			]);
-			expect(yield* read(admin, { connection: 'anas' })).toEqual([['Renamed diary', 'Ana']]);
-			expect(yield* read(admin, { person: 'ana', connection: 'shared' })).toEqual([]);
-			expect(yield* read(admin, { by: 'nobody' })).toBe(400);
-			expect(yield* read(member, { connection: 'anas' })).toEqual([['Renamed diary', 'Ana']]);
-			expect(yield* read(member, { connection: 'shared' })).toBe(403);
-			expect(yield* read(member, { person: 'ana' })).toBe(403);
-		})
-	)
+				expect(said()).toMatchObject([
+					{
+						event: 'call.failed',
+						severity: 'error',
+						automation: 'count',
+						by: 'person',
+						person: 'ana',
+						message: expect.stringContaining('lost count')
+					}
+				]);
+				// an answer that breaks the declared output is the workspace's own code failing too
+				const { message } = yield* Effect.flip(caller.call('price'));
+				expect(message).not.toBe('');
+				expect(said()).toMatchObject([
+					{ event: 'call.failed', severity: 'error', automation: 'price', person: 'ana', message }
+				]);
+				yield* caller.act('items', 'create', [{ title: 'glass' }]);
+				expect(said()).toMatchObject([
+					{
+						event: 'act.refused',
+						severity: 'error',
+						callable: 'items.create',
+						person: 'ana',
+						message: expect.stringContaining('the shelf broke')
+					}
+				]);
+				// a refusal is nobody's fault
+				yield* caller.act('items', 'create', [{ title: 1 }]);
+				expect(said()).toMatchObject([
+					{ event: 'act.refused', severity: 'warn', code: 'invalid_input' }
+				]);
+			})
+		)
+);
+
+it.live(
+	'a connection changing its state or its settings is one line, of the connection and of who changed it',
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { t, context, said, page } = yield* setup;
+				yield* writeStatus('anas', { state: 'error', error: 'Wrong password' }).pipe(
+					Effect.provide(context)
+				);
+				expect(said()).toMatchObject([
+					{
+						event: 'connection.state',
+						severity: 'error',
+						by: 'connection',
+						connection: 'anas',
+						connection_name: 'My diary',
+						person: 'ana',
+						to: 'error',
+						message: 'Wrong password'
+					}
+				]);
+				yield* writeStatus('anas', { state: 'error', error: 'Wrong password' }).pipe(
+					Effect.provide(context)
+				);
+				expect(said()).toEqual([]);
+				// a connection that has never been connected has nothing to disconnect: only its connecting is a line
+				yield* writeStatus('shared', { state: 'unpaired' }).pipe(Effect.provide(context));
+				expect(said()).toEqual([]);
+				yield* writeStatus('shared', { state: 'connected' }).pipe(Effect.provide(context));
+				expect(said()).toMatchObject([
+					{ event: 'connection.state', connection: 'shared', to: 'connected' }
+				]);
+				yield* writeStatus('shared', { state: 'unpaired' }).pipe(Effect.provide(context));
+				expect(said()).toMatchObject([
+					{ event: 'connection.state', connection: 'shared', to: 'unpaired' }
+				]);
+
+				const admin = yield* page(t.admin);
+				yield* admin.act('sys_integration', 'update', [
+					{ target: 'shared', set: { configuration: { region: 'MY' } } }
+				]);
+				const told = said();
+				expect(told.map(({ event }) => event)).toEqual(['connection.changed']);
+				const [changed] = told;
+				expect(changed).toMatchObject({
+					by: 'person',
+					connection: 'shared',
+					change: 'changed',
+					fields: ['region']
+				});
+				expect(JSON.stringify(changed)).not.toContain('MY');
+			})
+		)
+);
+
+it.live(
+	"the log is filtered by connection and person, names both, and shows a member their own account's alone",
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { t, context, ana } = yield* setup;
+				yield* writeStatus('anas', { state: 'connected' }).pipe(Effect.provide(context));
+				yield* writeStatus('shared', { state: 'connected' }).pipe(Effect.provide(context));
+				yield* t.db.write({
+					text: "UPDATE sys_integration SET name = 'Renamed diary' WHERE id = 'anas'",
+					params: []
+				});
+				const admin = yield* t.session(t.admin.actor.kind === 'member' ? t.admin.actor.id : ''),
+					member = yield* t.session(ana.id);
+				const Body = Schema.Struct({
+					value: Schema.Struct({
+						rows: Schema.Array(
+							Schema.Struct({ attributes: Schema.Record(Schema.String, Schema.Json) })
+						)
+					})
+				});
+				const read = (cookie: string, query: Json) =>
+					Effect.gen(function* () {
+						const response = yield* t.handle(
+							new Request('http://localhost/__fuselage/shell/logs/query', {
+								method: 'POST',
+								headers: { cookie, 'content-type': 'application/json' },
+								body: JSON.stringify(query)
+							})
+						);
+						if (response.status !== 200) return response.status;
+						const body = yield* Effect.promise(() => response.json());
+						return (yield* Schema.decodeUnknownEffect(Body)(body)).value.rows.map(
+							({ attributes }) => [attributes['connection_name'], attributes['person_name'] ?? null]
+						);
+					});
+				expect(yield* read(admin, { by: 'connection' })).toEqual([
+					['Head office CRM', null],
+					['Renamed diary', 'Ana']
+				]);
+				expect(yield* read(admin, { connection: 'anas' })).toEqual([['Renamed diary', 'Ana']]);
+				expect(yield* read(admin, { person: 'ana', connection: 'shared' })).toEqual([]);
+				expect(yield* read(admin, { by: 'nobody' })).toBe(400);
+				expect(yield* read(member, { connection: 'anas' })).toEqual([['Renamed diary', 'Ana']]);
+				expect(yield* read(member, { connection: 'shared' })).toBe(403);
+				expect(yield* read(member, { person: 'ana' })).toBe(403);
+			})
+		)
 );
 
 it.live('supports v7 log query fields (levels, multi-by, event, exclude_events, invocation)', () =>

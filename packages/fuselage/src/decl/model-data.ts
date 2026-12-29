@@ -2,17 +2,31 @@
 import { Predicate, Record as EffectRecord, Result, Schema } from 'effect';
 import { FieldData, ModelFieldData } from './field-data.ts';
 import { ExprSchema, computed_field, computed_expr, SYSTEM_COLUMNS } from '@norbital-ai/store';
-import { column_layers, exclude_fields, LAYER_MAX_DEPTH, type ExposureSpec, type ModelParts, type ModelSpec, type QueryLayers, type SearchIndexSpec, type SyncEntry } from './model.ts';
+import {
+	column_layers,
+	exclude_fields,
+	LAYER_MAX_DEPTH,
+	type ExposureSpec,
+	type ModelParts,
+	type ModelSpec,
+	type QueryLayers,
+	type SearchIndexSpec,
+	type SyncEntry
+} from './model.ts';
 import type { RelationshipSpec } from './names.ts';
 
 const ModelFields = Schema.Record(Schema.String, FieldData);
 const ModelStrings = Schema.Array(Schema.String);
 const ModelMarker = Schema.optionalKey(Schema.Literal(true));
 const SearchIndexData = Schema.Struct({
-	description: Schema.String, dim: Schema.Number,
+	description: Schema.String,
+	dim: Schema.Number,
 	metric: Schema.Literals(['l2', 'cosine', 'ip']),
-	field: Schema.optionalKey(Schema.String), input: ModelFields,
-	candidates: Schema.optionalKey(Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])),
+	field: Schema.optionalKey(Schema.String),
+	input: ModelFields,
+	candidates: Schema.optionalKey(
+		Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+	),
 	rerank: ModelMarker
 });
 const ModelMetadata = {
@@ -35,7 +49,10 @@ const ModelMetadata = {
 	record_label: Schema.optionalKey(Schema.String)
 };
 const SystemTableData = Schema.Struct({
-	primary: Schema.Union([Schema.Literals(['text', 'uuid', 'identity']), Schema.Struct({ field: Schema.String })]),
+	primary: Schema.Union([
+		Schema.Literals(['text', 'uuid', 'identity']),
+		Schema.Struct({ field: Schema.String })
+	]),
 	identity: Schema.optionalKey(Schema.String)
 });
 /** Native storage metadata shares the canonical kind and expression codecs; author literals retain their narrower checks. */
@@ -43,27 +60,55 @@ export const ModelData = Schema.Struct({
 	...ModelMetadata,
 	fields: Schema.Record(Schema.String, ModelFieldData),
 	key: Schema.optionalKey(ModelStrings),
-	unique: Schema.optionalKey(Schema.Array(Schema.Struct({
-		fields: ModelStrings, where: Schema.optionalKey(Schema.JsonObject),
-		name: Schema.optionalKey(Schema.String), import_key: ModelMarker
-	}))),
-	indexes: Schema.optionalKey(Schema.Array(Schema.Struct({
-		on: Schema.Array(Schema.Union([Schema.String, Schema.Struct({ lower: Schema.String })])),
-		unique: ModelMarker, where: Schema.optionalKey(Schema.JsonObject)
-	}))),
+	unique: Schema.optionalKey(
+		Schema.Array(
+			Schema.Struct({
+				fields: ModelStrings,
+				where: Schema.optionalKey(Schema.JsonObject),
+				name: Schema.optionalKey(Schema.String),
+				import_key: ModelMarker
+			})
+		)
+	),
+	indexes: Schema.optionalKey(
+		Schema.Array(
+			Schema.Struct({
+				on: Schema.Array(Schema.Union([Schema.String, Schema.Struct({ lower: Schema.String })])),
+				unique: ModelMarker,
+				where: Schema.optionalKey(Schema.JsonObject)
+			})
+		)
+	),
 	check: Schema.optionalKey(Schema.Record(Schema.String, Schema.JsonObject)),
-	locks: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({
-		where: Schema.JsonObject, except: Schema.optionalKey(ModelStrings)
-	}))),
-	no_overlap: Schema.optionalKey(Schema.Array(Schema.Struct({
-		key: ModelStrings, period: Schema.String, where: Schema.optionalKey(Schema.JsonObject), name: Schema.optionalKey(Schema.String)
-	}))),
+	locks: Schema.optionalKey(
+		Schema.Record(
+			Schema.String,
+			Schema.Struct({
+				where: Schema.JsonObject,
+				except: Schema.optionalKey(ModelStrings)
+			})
+		)
+	),
+	no_overlap: Schema.optionalKey(
+		Schema.Array(
+			Schema.Struct({
+				key: ModelStrings,
+				period: Schema.String,
+				where: Schema.optionalKey(Schema.JsonObject),
+				name: Schema.optionalKey(Schema.String)
+			})
+		)
+	),
 	computed: Schema.optionalKey(Schema.Record(Schema.String, computed_field({ expr: ExprSchema }))),
-	search: Schema.optionalKey(Schema.Struct({
-		text: ModelStrings,
-		semantic: Schema.optionalKey(Schema.Struct({ fields: ModelStrings, model: Schema.String, dim: Schema.Number })),
-		indexes: Schema.optionalKey(Schema.Record(Schema.String, SearchIndexData))
-	})),
+	search: Schema.optionalKey(
+		Schema.Struct({
+			text: ModelStrings,
+			semantic: Schema.optionalKey(
+				Schema.Struct({ fields: ModelStrings, model: Schema.String, dim: Schema.Number })
+			),
+			indexes: Schema.optionalKey(Schema.Record(Schema.String, SearchIndexData))
+		})
+	),
 	/** Each named constraint's refusal message: a catalogue key, rendered as a refusal's (no schema effect). */
 	messages: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 	/** Native physical keys and numbered fields, never a workspace authoring option. */
@@ -72,16 +117,24 @@ export const ModelData = Schema.Struct({
 /** Native sync data; guest bodies are markers, never executable manifest values. */
 export const SyncData = Schema.Struct({
 	with: Schema.String,
-	parser: Schema.optionalKey(Schema.Array(Schema.Union([
-		Schema.String, Schema.Struct({ type: Schema.String, extensions: ModelStrings })
-	]))),
-	schema: Schema.optionalKey(ModelFields), context: Schema.optionalKey(ModelFields),
-	partitions: Schema.optionalKey(Schema.String), report_observation: Schema.optionalKey(Schema.Boolean),
+	parser: Schema.optionalKey(
+		Schema.Array(
+			Schema.Union([
+				Schema.String,
+				Schema.Struct({ type: Schema.String, extensions: ModelStrings })
+			])
+		)
+	),
+	schema: Schema.optionalKey(ModelFields),
+	context: Schema.optionalKey(ModelFields),
+	partitions: Schema.optionalKey(Schema.String),
+	report_observation: Schema.optionalKey(Schema.Boolean),
 	initialize: Schema.optionalKey(Schema.Literals(['all', 'unbound'])),
 	batch: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
 	/** A remote sync's: the policies its pages are written as. */
 	policies: Schema.optionalKey(Schema.Array(Schema.String)),
-	read: ModelMarker, write: ModelMarker
+	read: ModelMarker,
+	write: ModelMarker
 });
 
 export const ConstraintData = /* @__PURE__ */ (() => {
@@ -110,67 +163,118 @@ export const RelationshipData = Schema.Struct({
 	/** The previous field name, preserved by a schema rename. */
 	was: Schema.optionalKey(Schema.String),
 	to: Schema.Union([Schema.String, Schema.Array(Schema.String)]),
-	inverse: Schema.optionalKey(Schema.String), optional: ModelMarker,
+	inverse: Schema.optionalKey(Schema.String),
+	optional: ModelMarker,
 	default: Schema.optionalKey(Schema.Struct({ var: Schema.Literals(['actor.id', 'actor.party']) })),
 	on_delete: Schema.optionalKey(Schema.Literals(['restrict', 'cascade', 'set_null'])),
-	owned: ModelMarker, where: Schema.optionalKey(Schema.JsonObject)
+	owned: ModelMarker,
+	where: Schema.optionalKey(Schema.JsonObject)
 });
 const SourceIndexData = Schema.Union([
 	Schema.Struct({
 		on: Schema.Array(Schema.Union([Schema.String, Schema.Struct({ lower: Schema.String })])),
-		unique: ModelMarker, where: Schema.optionalKey(Schema.JsonObject)
+		unique: ModelMarker,
+		where: Schema.optionalKey(Schema.JsonObject)
 	}),
 	Schema.Struct({ text: ModelStrings }),
-	Schema.Struct({ semantic: Schema.Struct({ fields: ModelStrings, model: Schema.String, dim: Schema.Number }) }),
 	Schema.Struct({
-		description: Schema.String, dim: Schema.Number, metric: Schema.Literals(['l2', 'cosine', 'ip']),
-		vector: Schema.Unknown, probe: Schema.Unknown, input: ModelFields,
-		rerank: Schema.optionalKey(Schema.Unknown), candidates: SearchIndexData.fields.candidates
+		semantic: Schema.Struct({ fields: ModelStrings, model: Schema.String, dim: Schema.Number })
+	}),
+	Schema.Struct({
+		description: Schema.String,
+		dim: Schema.Number,
+		metric: Schema.Literals(['l2', 'cosine', 'ip']),
+		vector: Schema.Unknown,
+		probe: Schema.Unknown,
+		input: ModelFields,
+		rerank: Schema.optionalKey(Schema.Unknown),
+		candidates: SearchIndexData.fields.candidates
 	})
 ]);
 /** Bodies and unresolved trees remain unknown until their owning compiler/lowerer validates them; no claimed literal type. */
 const SourceModelData = Schema.Struct({
 	...ModelMetadata,
-	fields: Schema.Record(Schema.String, Schema.Union([
-		ModelFieldData,
-		computed_field({ computed: Schema.String })
-	])),
+	fields: Schema.Record(
+		Schema.String,
+		Schema.Union([ModelFieldData, computed_field({ computed: Schema.String })])
+	),
 	constraints: Schema.optionalKey(ConstraintData),
 	indexes: Schema.optionalKey(Schema.Record(Schema.String, SourceIndexData)),
-	queries: Schema.optionalKey(Schema.StructWithRest(Schema.Struct({ default: Schema.Unknown }), [
-		Schema.Record(Schema.String, Schema.Unknown)
-	])),
-	create: Schema.optionalKey(Schema.StructWithRest(Schema.Struct({
-		filled: Schema.optionalKey(Schema.Unknown),
-		transform: Schema.optionalKey(Schema.Unknown), effect: Schema.optionalKey(Schema.Unknown)
-	}), [Schema.Record(Schema.String, Schema.Unknown)])),
-	update: Schema.optionalKey(Schema.StructWithRest(Schema.Struct({
-		transform: Schema.optionalKey(Schema.Unknown), effect: Schema.optionalKey(Schema.Unknown)
-	}), [Schema.Record(Schema.String, Schema.Unknown)])),
-	delete: Schema.optionalKey(Schema.Struct({
-		transform: Schema.optionalKey(Schema.Unknown), effect: Schema.optionalKey(Schema.Unknown)
-	})),
+	queries: Schema.optionalKey(
+		Schema.StructWithRest(Schema.Struct({ default: Schema.Unknown }), [
+			Schema.Record(Schema.String, Schema.Unknown)
+		])
+	),
+	create: Schema.optionalKey(
+		Schema.StructWithRest(
+			Schema.Struct({
+				filled: Schema.optionalKey(Schema.Unknown),
+				transform: Schema.optionalKey(Schema.Unknown),
+				effect: Schema.optionalKey(Schema.Unknown)
+			}),
+			[Schema.Record(Schema.String, Schema.Unknown)]
+		)
+	),
+	update: Schema.optionalKey(
+		Schema.StructWithRest(
+			Schema.Struct({
+				transform: Schema.optionalKey(Schema.Unknown),
+				effect: Schema.optionalKey(Schema.Unknown)
+			}),
+			[Schema.Record(Schema.String, Schema.Unknown)]
+		)
+	),
+	delete: Schema.optionalKey(
+		Schema.Struct({
+			transform: Schema.optionalKey(Schema.Unknown),
+			effect: Schema.optionalKey(Schema.Unknown)
+		})
+	),
 	erase: Schema.optionalKey(Schema.Struct({ fields: ModelStrings })),
 	/** Each `+<sync>.sync.ts` beside the model, merged in by the compiler (`with_syncs`). */
-	syncs: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({
-		with: Schema.String,
-		parser: Schema.optionalKey(Schema.Array(Schema.Union([
-			Schema.String, Schema.Struct({ type: Schema.String, extensions: ModelStrings, parse: Schema.Unknown })
-		]))),
-		schema: Schema.optionalKey(ModelFields), context: Schema.optionalKey(ModelFields),
-		partitions: Schema.optionalKey(Schema.String), report_observation: Schema.optionalKey(Schema.Boolean),
-	initialize: Schema.optionalKey(Schema.Literals(['all', 'unbound'])),
-		batch: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
-		policies: Schema.optionalKey(Schema.Array(Schema.String)),
-		read: Schema.optionalKey(Schema.Unknown), write: Schema.optionalKey(Schema.Unknown)
-	})))
+	syncs: Schema.optionalKey(
+		Schema.Record(
+			Schema.String,
+			Schema.Struct({
+				with: Schema.String,
+				parser: Schema.optionalKey(
+					Schema.Array(
+						Schema.Union([
+							Schema.String,
+							Schema.Struct({
+								type: Schema.String,
+								extensions: ModelStrings,
+								parse: Schema.Unknown
+							})
+						])
+					)
+				),
+				schema: Schema.optionalKey(ModelFields),
+				context: Schema.optionalKey(ModelFields),
+				partitions: Schema.optionalKey(Schema.String),
+				report_observation: Schema.optionalKey(Schema.Boolean),
+				initialize: Schema.optionalKey(Schema.Literals(['all', 'unbound'])),
+				batch: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
+				policies: Schema.optionalKey(Schema.Array(Schema.String)),
+				read: Schema.optionalKey(Schema.Unknown),
+				write: Schema.optionalKey(Schema.Unknown)
+			})
+		)
+	)
 });
-const decodeSourceModel = Schema.decodeUnknownResult(SourceModelData, { onExcessProperty: 'error' });
-const decodeSystemModel = Schema.decodeUnknownSync(Schema.Struct({
-	...SourceModelData.fields,
-	table: SystemTableData
-}), { onExcessProperty: 'error' });
-const decodeRelationship = Schema.decodeUnknownSync(RelationshipData, { onExcessProperty: 'error' });
+const decodeSourceModel = Schema.decodeUnknownResult(SourceModelData, {
+	onExcessProperty: 'error'
+});
+const decodeSystemModel = Schema.decodeUnknownSync(
+	Schema.Struct({
+		...SourceModelData.fields,
+		table: SystemTableData
+	}),
+	{ onExcessProperty: 'error' }
+);
+const decodeRelationship = Schema.decodeUnknownSync(RelationshipData, {
+	onExcessProperty: 'error'
+});
 const decodeWhere = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Json));
 const decodeStrings = Schema.decodeUnknownResult(ModelStrings);
 const QueryFields = Schema.Union([Schema.Literal('all'), ModelStrings]);
@@ -179,10 +283,13 @@ const decodeQueryFields = Schema.decodeUnknownResult(QueryFields);
 /** An erase's personal fields: at least one, each a stored own value (no single ref, counter, roll-up or state). */
 function erase_fields(
 	name: string,
-	fields: typeof SourceModelData.Type['fields'],
+	fields: (typeof SourceModelData.Type)['fields'],
 	named: readonly string[]
 ): readonly string[] {
-	if (named.length === 0) throw new Error(`model '${name}': erase.fields names the personal fields an anonymise may overwrite`);
+	if (named.length === 0)
+		throw new Error(
+			`model '${name}': erase.fields names the personal fields an anonymise may overwrite`
+		);
 	for (const field of named) {
 		const kind = fields[field];
 		if (
@@ -229,14 +336,20 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 	const own: Record<string, ModelSpec['fields'][string]> = {};
 	const computed: Record<string, NonNullable<ModelSpec['computed']>[string]> = {};
 	const relationships: { [key: string]: RelationshipSpec } = {};
-	const text_field = (field: string) => ['text', 'enum', 'state', 'currency'].includes(fields[field]?.kind ?? '');
+	const text_field = (field: string) =>
+		['text', 'enum', 'state', 'currency'].includes(fields[field]?.kind ?? '');
 	for (const [field, kind] of Object.entries(fields)) {
 		if ('computed' in kind) {
 			const { computed: expression, ...own } = kind;
 			computed[field] = {
 				...own,
-				expr: Result.getOrThrowWith(Result.try(() => computed_expr(expression, text_field)), (error) =>
-					new Error(`model '${name}': field '${field}': ${error instanceof Error ? error.message : String(error)}`))
+				expr: Result.getOrThrowWith(
+					Result.try(() => computed_expr(expression, text_field)),
+					(error) =>
+						new Error(
+							`model '${name}': field '${field}': ${error instanceof Error ? error.message : String(error)}`
+						)
+				)
 			};
 		} else if (kind.kind !== 'ref') own[field] = kind;
 		else if (kind.many === true) {
@@ -271,9 +384,12 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 						throw new Error(`model '${name}': import_key '${rule}' cannot be partial`);
 					rules.key = fields;
 				}
-				unique.push({ fields, name: rule,
+				unique.push({
+					fields,
+					name: rule,
 					...(where === undefined ? {} : { where }),
-					...(import_key === undefined ? {} : { import_key }) });
+					...(import_key === undefined ? {} : { import_key })
+				});
 			} else if ('check' in constraint) {
 				check[rule] = constraint.check;
 			} else if ('no_overlap' in constraint) {
@@ -331,8 +447,10 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 				})
 	};
 	if (queries === undefined) {
-		if (syncs !== undefined) throw new Error(`${name}: a sync exchanges an exposed model's rows; declare queries.default`);
-		if (erase !== undefined) throw new Error(`${name}: erase is an exposed model's write; declare queries.default`);
+		if (syncs !== undefined)
+			throw new Error(`${name}: a sync exchanges an exposed model's rows; declare queries.default`);
+		if (erase !== undefined)
+			throw new Error(`${name}: erase is an exposed model's write; declare queries.default`);
 		return { model: stored, relationships };
 	}
 	const { default: defaultQuery, ...named } = queries;
@@ -356,7 +474,9 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 				return;
 			}
 			if (depth > LAYER_MAX_DEPTH || !Predicate.isReadonlyObject(layer) || Array.isArray(layer))
-				throw new Error(`${path}: expected a joined relation at most ${LAYER_MAX_DEPTH} levels deep`);
+				throw new Error(
+					`${path}: expected a joined relation at most ${LAYER_MAX_DEPTH} levels deep`
+				);
 			const raw = layer['fields'];
 			if (
 				Predicate.isReadonlyObject(raw) &&
@@ -366,11 +486,13 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 			) {
 				if (depth !== 1) throw new Error(`${path}: { exclude } is root-only`);
 				const ex = decodeStrings(raw['exclude']);
-				if (Result.isFailure(ex)) throw new Error(`${path}: a query's fields: ${ex.failure.message}`);
+				if (Result.isFailure(ex))
+					throw new Error(`${path}: a query's fields: ${ex.failure.message}`);
 				layers[path] = { fields: exclude_fields(columns, ex.success, path) };
 			} else {
 				const parsed = decodeQueryFields(raw);
-				if (Result.isFailure(parsed)) throw new Error(`${path}: a query's fields: ${parsed.failure.message}`);
+				if (Result.isFailure(parsed))
+					throw new Error(`${path}: a query's fields: ${parsed.failure.message}`);
 				layers[path] = { fields: parsed.success };
 			}
 			for (const [relation, child] of Object.entries(layer)) {
@@ -388,10 +510,18 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 			? {}
 			: {
 					create: {
-						columns: column_layers(name, create, ['filled', 'transform', 'effect'], 'create', writable(false)),
-						...(create.filled === undefined ? {} : { filled: column_layers(name, create.filled, [], 'create.filled') }),
+						columns: column_layers(
+							name,
+							create,
+							['filled', 'transform', 'effect'],
+							'create',
+							writable(false)
+						),
+						...(create.filled === undefined
+							? {}
+							: { filled: column_layers(name, create.filled, [], 'create.filled') }),
 						...(create.transform === undefined ? {} : { transform: true }),
-						...(create.effect === undefined ? {} : { effect: true }),
+						...(create.effect === undefined ? {} : { effect: true })
 					}
 				}),
 		...(update === undefined
@@ -403,10 +533,14 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 						...(update.effect === undefined ? {} : { effect: true })
 					}
 				}),
-		...(del === undefined ? {} : { delete: {
-			...(del.transform === undefined ? {} : { transform: true }),
-			...(del.effect === undefined ? {} : { effect: true })
-		} }),
+		...(del === undefined
+			? {}
+			: {
+					delete: {
+						...(del.transform === undefined ? {} : { transform: true }),
+						...(del.effect === undefined ? {} : { effect: true })
+					}
+				}),
 		...(erase === undefined ? {} : { erase: { fields: erase_fields(name, fields, erase.fields) } }),
 		...(syncs === undefined
 			? {}
@@ -434,4 +568,3 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 	};
 	return { model: stored, relationships, exposure };
 }
-

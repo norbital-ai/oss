@@ -25,13 +25,13 @@ const cmpDecimal = (a: Value, b: Value): number | undefined => {
 const cmpVal = (a: Value, b: Value): number =>
 	cmpDecimal(a, b) ??
 	(typeof a === 'string' &&
-			  typeof b === 'string' &&
-			  /^\d{4}-\d{2}-\d{2}T/.test(a) &&
-			  /^\d{4}-\d{2}-\d{2}T/.test(b)
-			? Date.parse(a) - Date.parse(b)
-			: typeof a === 'number' && typeof b === 'number'
-				? a - b
-				: String(a).localeCompare(String(b)));
+	typeof b === 'string' &&
+	/^\d{4}-\d{2}-\d{2}T/.test(a) &&
+	/^\d{4}-\d{2}-\d{2}T/.test(b)
+		? Date.parse(a) - Date.parse(b)
+		: typeof a === 'number' && typeof b === 'number'
+			? a - b
+			: String(a).localeCompare(String(b)));
 
 /** Evaluates whether a local in-memory row satisfies a filter tree node against an optional clock. */
 export function matches(
@@ -70,9 +70,7 @@ export function matches(
 			target: Value = n.n;
 		if (n.q !== 'count') {
 			const fieldName = n.field;
-			const values = children
-				.map((child) => child[fieldName] ?? null)
-				.filter((v) => v !== null);
+			const values = children.map((child) => child[fieldName] ?? null).filter((v) => v !== null);
 			if (n.q === 'sum' || n.q === 'avg') {
 				if (n.q === 'avg' && values.length === 0) return false;
 				value = BigDecimal.format(
@@ -189,7 +187,8 @@ export function matches(
 }
 
 /** What a value sorts by: a period, where it starts. */
-const sortable = (value: Value): Value => value_object(value) ? (value['from'] ?? value['start'] ?? value) : value;
+const sortable = (value: Value): Value =>
+	value_object(value) ? (value['from'] ?? value['start'] ?? value) : value;
 
 /** Nulls last ascending and first descending. */
 export function sortRows<R extends { readonly [f: string]: Value }>(
@@ -254,7 +253,9 @@ export function localFilterFields(
 			field.kind === 'bool' ||
 			field.kind === 'instant'
 		) {
-			return [{ name, label: field.label ?? name, kind: field.kind, optional: field.optional === true }];
+			return [
+				{ name, label: field.label ?? name, kind: field.kind, optional: field.optional === true }
+			];
 		}
 		if (field.kind === 'enum') {
 			return [

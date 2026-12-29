@@ -18,13 +18,33 @@
 	export type ViewPart =
 		| { part: 'table'; view: Table; props: Omit<ComponentProps<Table>, 'ctx'> }
 		| { part: 'board'; view: typeof Board; props: Omit<ComponentProps<typeof Board>, 'ctx'> }
-		| { part: 'record'; view: typeof RecordShell; props: Omit<ComponentProps<typeof RecordShell>, 'ctx'> }
-		| { part: 'point'; view: typeof PointInput; props: Omit<ComponentProps<typeof PointInput>, 'ctx'> }
+		| {
+				part: 'record';
+				view: typeof RecordShell;
+				props: Omit<ComponentProps<typeof RecordShell>, 'ctx'>;
+		  }
+		| {
+				part: 'point';
+				view: typeof PointInput;
+				props: Omit<ComponentProps<typeof PointInput>, 'ctx'>;
+		  }
 		| { part: 'picker'; view: typeof Picker; props: Omit<ComponentProps<typeof Picker>, 'ctx'> }
 		| { part: 'form'; view: typeof Form; props: Omit<ComponentProps<typeof Form>, 'ctx'> }
-		| { part: 'approval'; view: typeof ApprovalPanel; props: Omit<ComponentProps<typeof ApprovalPanel>, 'ctx'> }
-		| { part: 'child'; view: typeof ChildGrid; props: Omit<ComponentProps<typeof ChildGrid>, 'ctx'> }
-		| { part: 'bulk-relation'; view: typeof BulkRelation; props: Omit<ComponentProps<typeof BulkRelation>, 'ctx'> }
+		| {
+				part: 'approval';
+				view: typeof ApprovalPanel;
+				props: Omit<ComponentProps<typeof ApprovalPanel>, 'ctx'>;
+		  }
+		| {
+				part: 'child';
+				view: typeof ChildGrid;
+				props: Omit<ComponentProps<typeof ChildGrid>, 'ctx'>;
+		  }
+		| {
+				part: 'bulk-relation';
+				view: typeof BulkRelation;
+				props: Omit<ComponentProps<typeof BulkRelation>, 'ctx'>;
+		  }
 		| { part: 'map'; view: typeof Map; props: Omit<ComponentProps<typeof Map>, 'ctx'> };
 	export type ViewHarnessProps = {
 		catalog: NonNullable<KindsHost['catalog']>;
@@ -57,30 +77,41 @@
 	provideControls(() => ({ readonly: fixture.readonly }));
 	// svelte-ignore state_referenced_locally
 	const client = fixture.fuselage;
-	const ctx: UiContext = { ui: { fuselage: client, get ask_agent() { return fixture.ask_agent; }, kinds: {
-		get catalog() {
-			return fixture.catalog;
-		},
-		get automations() {
-			return fixture.automations;
-		},
-		get geocoder() {
-			return fixture.geocoder;
-		},
-		get zone() {
-			return fixture.zone;
-		},
-		get currency() {
-			return fixture.currency;
-		},
-		get upload() {
-			return fixture.upload;
-		},
-		get query() {
-			const fuselage = fixture.fuselage;
-			return fixture.query ?? (fuselage === undefined ? undefined : (request) => fuselage.query(request));
+	const ctx: UiContext = {
+		ui: {
+			fuselage: client,
+			get ask_agent() {
+				return fixture.ask_agent;
+			},
+			kinds: {
+				get catalog() {
+					return fixture.catalog;
+				},
+				get automations() {
+					return fixture.automations;
+				},
+				get geocoder() {
+					return fixture.geocoder;
+				},
+				get zone() {
+					return fixture.zone;
+				},
+				get currency() {
+					return fixture.currency;
+				},
+				get upload() {
+					return fixture.upload;
+				},
+				get query() {
+					const fuselage = fixture.fuselage;
+					return (
+						fixture.query ??
+						(fuselage === undefined ? undefined : (request) => fuselage.query(request))
+					);
+				}
+			}
 		}
-	} } };
+	};
 	let boardScope = $state<BoardProps['where']>(undefined);
 	export function setBoardScope(where: BoardProps['where']) {
 		boardScope = where;
@@ -108,7 +139,11 @@
 		{...tableScope === undefined ? {} : { where: tableScope }}
 	/>
 {:else if fixture.part === 'board'}
-	<fixture.view {ctx} {...fixture.props} {...boardScope === undefined ? {} : { where: boardScope }} />
+	<fixture.view
+		{ctx}
+		{...fixture.props}
+		{...boardScope === undefined ? {} : { where: boardScope }}
+	/>
 {:else if fixture.part === 'record'}
 	<Sheet open><fixture.view {ctx} {...fixture.props} /></Sheet>
 {:else if fixture.part === 'point'}

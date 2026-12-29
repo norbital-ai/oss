@@ -21,11 +21,7 @@ const run = (text: string, result: 'text' | 'date' | 'instant' | 'list') => {
 describe('filter variables', () => {
 	it('names the requestor members an expression reads at any depth', () => {
 		const c = compile_var('actor.id in actor.team_tree || size(actor.teams) > 0');
-		expect('error' in c ? c.error : [...c.actor].sort()).toEqual([
-			'id',
-			'team_tree',
-			'teams'
-		]);
+		expect('error' in c ? c.error : [...c.actor].sort()).toEqual(['id', 'team_tree', 'teams']);
 	});
 	it('evaluates requestor members, a missing one as null', () => {
 		expect(run('actor.id', 'text')).toBe('u1');

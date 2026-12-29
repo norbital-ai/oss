@@ -69,20 +69,42 @@ describe('declarations', () => {
 		const field = Schema.decodeUnknownOption(FieldData);
 		for (const descriptor of [
 			{ kind: 'text', label: 'Old caption' },
-			{ kind: 'json', shape: { kind: 'object', fields: { note: { kind: 'text', help: 'Old help' } } } },
+			{
+				kind: 'json',
+				shape: { kind: 'object', fields: { note: { kind: 'text', help: 'Old help' } } }
+			},
 			{ kind: 'record', of: { kind: 'text', label: 'Old caption' } },
 			{ kind: 'union', by: 'type', arms: { note: { text: { kind: 'text', help: 'Old help' } } } }
-		]) expect(Option.isNone(field(descriptor))).toBe(true);
-		expect(Option.isSome(field({ kind: 'json', default: { label: 'Business label', help: 'Business help' } }))).toBe(true);
-		expect(Option.isNone(Schema.decodeUnknownOption(OutputData)({
-			kind: 'object', fields: { order: { kind: 'row', of: 'orders', label: 'Old caption' } }
-		}))).toBe(true);
-		expect(Option.isSome(Schema.decodeUnknownOption(KindSchema)({
-			kind: 'text', label: 'Standalone view caption', help: 'Standalone view help'
-		}))).toBe(true);
-		expect(() => split_model('notes', {
-			description: 'Notes', fields: { note: { kind: 'text', help: 'Old help' } }
-		})).toThrow(/message catalogue/);
+		])
+			expect(Option.isNone(field(descriptor))).toBe(true);
+		expect(
+			Option.isSome(
+				field({ kind: 'json', default: { label: 'Business label', help: 'Business help' } })
+			)
+		).toBe(true);
+		expect(
+			Option.isNone(
+				Schema.decodeUnknownOption(OutputData)({
+					kind: 'object',
+					fields: { order: { kind: 'row', of: 'orders', label: 'Old caption' } }
+				})
+			)
+		).toBe(true);
+		expect(
+			Option.isSome(
+				Schema.decodeUnknownOption(KindSchema)({
+					kind: 'text',
+					label: 'Standalone view caption',
+					help: 'Standalone view help'
+				})
+			)
+		).toBe(true);
+		expect(() =>
+			split_model('notes', {
+				description: 'Notes',
+				fields: { note: { kind: 'text', help: 'Old help' } }
+			})
+		).toThrow(/message catalogue/);
 	});
 
 	it('names the layer whose fields are no list', () => {
@@ -92,22 +114,31 @@ describe('declarations', () => {
 			queries: { default: { fields: 'all' } }
 		};
 		// root create/update accept 'all'; a child write layer or bad fields value still refuses naming the path
-		expect(split_model('purchase_order', { ...order, create: { fields: 'all' } }).exposure?.create?.columns).toEqual({
+		expect(
+			split_model('purchase_order', { ...order, create: { fields: 'all' } }).exposure?.create
+				?.columns
+		).toEqual({
 			purchase_order: ['code']
 		});
 		expect(() =>
-			split_model('purchase_order', { ...order, create: { fields: ['code'], lines: { fields: 'all' } } })
+			split_model('purchase_order', {
+				...order,
+				create: { fields: ['code'], lines: { fields: 'all' } }
+			})
 		).toThrow(/^create 'purchase_order\.lines\.fields': lists column names/);
 		expect(() =>
 			split_model('purchase_order', { ...order, update: { fields: ['code'], lines: {} } })
 		).toThrow(/^update 'purchase_order\.lines\.fields': lists column names/);
 		expect(() =>
-			split_model('purchase_order', { ...order, queries: { default: { fields: 'all', lines: {} } } })
+			split_model('purchase_order', {
+				...order,
+				queries: { default: { fields: 'all', lines: {} } }
+			})
 		).toThrow(/^purchase_order\.lines: a query's fields/);
 		// a malformed key names its path and the model
-		expect(() => split_model('purchase_order', { ...order, indexes: { by: { on: 'code' } } })).toThrow(
-			/^model 'purchase_order': Expected array\n\s+at \["indexes"\]\["by"\]\["on"\]/
-		);
+		expect(() =>
+			split_model('purchase_order', { ...order, indexes: { by: { on: 'code' } } })
+		).toThrow(/^model 'purchase_order': Expected array\n\s+at \["indexes"\]\["by"\]\["on"\]/);
 	});
 
 	it('lowers an opted-in erase to its personal fields, each a stored own value', () => {
@@ -123,28 +154,39 @@ describe('declarations', () => {
 			queries: { default: 'all' }
 		};
 		expect(split_model('person', person).exposure?.erase).toBeUndefined();
-		expect(split_model('person', { ...person, erase: { fields: ['name'] } }).exposure?.erase).toEqual({ fields: ['name'] });
+		expect(
+			split_model('person', { ...person, erase: { fields: ['name'] } }).exposure?.erase
+		).toEqual({ fields: ['name'] });
 		for (const field of ['code', 'team', 'shout', 'nope'])
 			expect(() => split_model('person', { ...person, erase: { fields: [field] } })).toThrow(
 				new RegExp(`erase.fields: '${field}' is no stored own value`)
 			);
-		expect(() => split_model('person', { ...person, erase: { fields: [] } })).toThrow(/erase.fields names/);
+		expect(() => split_model('person', { ...person, erase: { fields: [] } })).toThrow(
+			/erase.fields names/
+		);
 		const { queries: _queries, ...hidden } = person;
-		expect(() => split_model('person', { ...hidden, erase: { fields: ['name'] } })).toThrow(/declare queries.default/);
+		expect(() => split_model('person', { ...hidden, erase: { fields: ['name'] } })).toThrow(
+			/declare queries.default/
+		);
 	});
 
 	it('keeps physical key metadata private to native models and rejects it at the workspace boundary', () => {
 		expect(fuselage).not.toHaveProperty('bind_system_model');
 		for (const table of [{ primary: 'text' }, { primary: 'uuid', identity: 'sequence' }])
-			expect(() => split_model('notes', {
-				description: 'Notes', fields: { note: { kind: 'text' } }, table
-			})).toThrow(/table/);
+			expect(() =>
+				split_model('notes', {
+					description: 'Notes',
+					fields: { note: { kind: 'text' } },
+					table
+				})
+			).toThrow(/table/);
 		const messages = split_system_model(message.name, message.spec).model;
 		expect(messages.table).toEqual({ primary: 'text', identity: 'seq' });
 		expect(messages.fields['seq']).toEqual({ kind: 'int' });
 		expect(messages.fields['created_at']).toMatchObject({ kind: 'instant' });
-		expect(split_system_model(configuration.name, configuration.spec).model.table)
-			.toEqual({ primary: { field: 'key' } });
+		expect(split_system_model(configuration.name, configuration.spec).model.table).toEqual({
+			primary: { field: 'key' }
+		});
 		expect(() => split_model(message.name, message.spec)).toThrow(/table/);
 	});
 
@@ -164,18 +206,32 @@ describe('declarations', () => {
 		const split = split_model(arrays.name, arrays.spec).model;
 		expect(split.computed?.['length']?.expr).toEqual({ json_length: { field: 'required' } });
 		for (const [name, expected] of [
-			['length', false], ['optional_length', true], ['plus_one', true], ['safe_length', false], ['chosen_length', false]
+			['length', false],
+			['optional_length', true],
+			['plus_one', true],
+			['safe_length', false],
+			['chosen_length', false]
 		] as const) {
 			const computed = split.computed?.[name];
 			if (computed === undefined) throw new Error(`Missing computed field ${name}`);
 			expect(nullable_of_expr(computed.expr, split)).toBe(expected);
 		}
-		expect(nullable_of_expr({ json_length: { field: 'items' } }, {
-			fields: { items: { kind: 'json', optional: false } }
-		})).toBe(false);
-		expect(nullable_of_expr({ json_length: { field: 'items' } }, {
-			fields: { items: { kind: 'json', optional: true } }
-		})).toBe(true);
+		expect(
+			nullable_of_expr(
+				{ json_length: { field: 'items' } },
+				{
+					fields: { items: { kind: 'json', optional: false } }
+				}
+			)
+		).toBe(false);
+		expect(
+			nullable_of_expr(
+				{ json_length: { field: 'items' } },
+				{
+					fields: { items: { kind: 'json', optional: true } }
+				}
+			)
+		).toBe(true);
 	});
 
 	it('keeps a custom field validator with its literal', () => {

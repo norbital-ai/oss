@@ -49,7 +49,10 @@ async function show(props: Omit<ComponentProps<typeof RecordForm>, 'ctx'>) {
 	mounted.push(mount_edge(ManagedRuntime.make(Layer.empty)));
 	const app = mount(RecordForm, {
 		target,
-		props: { ctx: { ui: { fuselage, kinds: { catalog, query: (request) => fuselage.query(request) } } }, ...props }
+		props: {
+			ctx: { ui: { fuselage, kinds: { catalog, query: (request) => fuselage.query(request) } } },
+			...props
+		}
 	});
 	mounted.push(async () => {
 		await unmount(app);
@@ -61,30 +64,35 @@ async function show(props: Omit<ComponentProps<typeof RecordForm>, 'ctx'>) {
 const fields = (target: ParentNode) =>
 	[...target.querySelectorAll<HTMLElement>('[data-field]')].map((field) => field.dataset['field']);
 
-it.live('with no body the form is generated, and the form’s own props reach it: fields, submit, confirm', () =>
-	browser(async () => {
-		const { target, acts } = await show({
-			view: { model: 'jobs', mode: 'create', values: { crew: 'B' } },
-			fields: ['crew', 'title'],
-			submit: 'Book the job',
-			confirm: ({ values }) => ({ title: `Book ${String(values['title'])}?`, confirm_label: 'Book' }),
-			on_done: () => {}
-		});
-		assert.deepEqual(fields(target), ['crew', 'title']);
-		const title = element<HTMLInputElement>(target, '[data-field=title] input');
-		title.value = 'Paint';
-		title.dispatchEvent(new Event('input', { bubbles: true }));
-		await settle();
-		const save = element<HTMLButtonElement>(target, '[data-record-save]');
-		assert.match(textOf(save), /Book the job/);
-		save.click();
-		await settle();
-		assert.deepEqual(acts, []);
-		assert.equal(confirmDialog()?.title, 'Book Paint?');
-		confirmDialog()?.answer(true);
-		await settle();
-		assert.deepEqual(acts, [{ callable: 'jobs.create', input: [{ title: 'Paint', crew: 'B' }] }]);
-	})
+it.live(
+	'with no body the form is generated, and the form’s own props reach it: fields, submit, confirm',
+	() =>
+		browser(async () => {
+			const { target, acts } = await show({
+				view: { model: 'jobs', mode: 'create', values: { crew: 'B' } },
+				fields: ['crew', 'title'],
+				submit: 'Book the job',
+				confirm: ({ values }) => ({
+					title: `Book ${String(values['title'])}?`,
+					confirm_label: 'Book'
+				}),
+				on_done: () => {}
+			});
+			assert.deepEqual(fields(target), ['crew', 'title']);
+			const title = element<HTMLInputElement>(target, '[data-field=title] input');
+			title.value = 'Paint';
+			title.dispatchEvent(new Event('input', { bubbles: true }));
+			await settle();
+			const save = element<HTMLButtonElement>(target, '[data-record-save]');
+			assert.match(textOf(save), /Book the job/);
+			save.click();
+			await settle();
+			assert.deepEqual(acts, []);
+			assert.equal(confirmDialog()?.title, 'Book Paint?');
+			confirmDialog()?.answer(true);
+			await settle();
+			assert.deepEqual(acts, [{ callable: 'jobs.create', input: [{ title: 'Paint', crew: 'B' }] }]);
+		})
 );
 
 it.live('a body lays the stored record’s form out itself, in place of the generated fields', () =>

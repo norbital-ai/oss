@@ -1,5 +1,10 @@
 import { Config, Console, Effect, FileSystem, Option, Path } from 'effect';
 import type { AppConfig } from './config.ts';
+import {
+	findCleartextReleaseAddress,
+	planAppStoreAuthMode,
+	planReleaseTargets
+} from './config.kernel.ts';
 import { capacitor, generate, NATIVE_DIR } from './generate.ts';
 import { uploadToInternalTrack } from './play.ts';
 import { AppShellFailure, stream } from './process.ts';
@@ -12,9 +17,11 @@ export const env = (name: string) =>
 
 /** A store build serves its host (and its workspace, when pinned) over HTTPS; the development exception is for `run` only. */
 const refuseCleartext = (config: AppConfig) => {
-	const plain = [config.host, config.workspace].find(
-		(address) => address !== undefined && new URL(address).protocol !== 'https:'
-	);
+	const plain = findCleartextReleaseAddress({
+		host: config.host,
+		workspace: config.workspace,
+		start: config.start
+	});
 	return plain === undefined
 		? Effect.void
 		: Effect.fail(new AppShellFailure({ message: `A store build needs https, not ${plain}.` }));
@@ -60,7 +67,8 @@ const appStoreConnectFlags = Effect.fn('AppShell.appStoreConnectFlags')(function
 	const optional = yield* Config.all(
 		APP_STORE_CONNECT.map((name) => Config.option(Config.String(name)))
 	);
-	if (!upload && optional.every(Option.isNone)) return [];
+	const presentCount = optional.filter(Option.isSome).length;
+	if (planAppStoreAuthMode(upload, presentCount, APP_STORE_CONNECT.length) === 'omit') return [];
 	const { keyFile, keyId, issuerId } = yield* loadConfig(
 		AppStoreConnectConfig,
 		'App Store Connect authentication'
@@ -191,8 +199,8 @@ export const build = Effect.fn('AppShell.build')(function* (
 ) {
 	const config = yield* generate(appDir);
 	yield* refuseCleartext(config);
-	for (const platform of platforms)
-		if (platform === 'ios') yield* ios(appDir, config, 'export');
+	for (const step of planReleaseTargets('build', platforms))
+		if (step.platform === 'ios') yield* ios(appDir, config, step.destination);
 		else yield* androidBundle(appDir);
 });
 
@@ -203,9 +211,9 @@ export const deploy = Effect.fn('AppShell.deploy')(function* (
 ) {
 	const config = yield* generate(appDir);
 	yield* refuseCleartext(config);
-	for (const platform of platforms) {
-		if (platform === 'ios') {
-			yield* ios(appDir, config, 'upload');
+	for (const step of planReleaseTargets('deploy', platforms)) {
+		if (step.platform === 'ios') {
+			yield* ios(appDir, config, step.destination);
 			continue;
 		}
 		const { serviceAccountFile: accountFile } = yield* loadConfig(

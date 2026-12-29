@@ -14,7 +14,9 @@ export type OutputOf<X> = X extends { output: infer O } ? ValueOf<O> : undefined
 /** A body as a declaration stores it and the guest calls it by path. */
 export type Body = (...args: never[]) => unknown;
 /** A known authored generator, retaining its argument tuple and result; its failures are tagged (`BodyError`). */
-export type GeneratorBody<A extends readonly unknown[] = readonly never[], O = unknown> = (...args: A) => BodyReturn<O>;
+export type GeneratorBody<A extends readonly unknown[] = readonly never[], O = unknown> = (
+	...args: A
+) => BodyReturn<O>;
 /** An attached generator at the invocation boundary. */
 export type AttachedBody<A extends readonly unknown[], O> = (...args: A) => Promise<O>;
 
@@ -33,7 +35,8 @@ const seed_body = <A extends readonly unknown[]>(body: (...args: A) => unknown) 
  * `wrap` only in a bundle that carries generator bodies, so a body-free bundle carries no Effect.
  */
 export function attached<A extends readonly unknown[], O>(
-	body: GeneratorBody<A, O>, at: number
+	body: GeneratorBody<A, O>,
+	at: number
 ): AttachedBody<A, O> {
 	// Keep the compiler's generator diagnostic when no generator installed the edge.
 	if (attached.wrap === undefined) {
@@ -46,7 +49,8 @@ export function attached<A extends readonly unknown[], O>(
 }
 /** A policy check has a distinct result boundary: authored Verdict values become native verdict data. */
 export function attached_verdict<A extends readonly unknown[]>(
-	body: GeneratorBody<A, Verdict>, at: number
+	body: GeneratorBody<A, Verdict>,
+	at: number
 ): AttachedBody<A, VerdictData> {
 	if (attached.verdict === undefined) {
 		const seedBuild: unknown = Reflect.get(globalThis, SEED_BUILD);
@@ -57,10 +61,16 @@ export function attached_verdict<A extends readonly unknown[]>(
 }
 /** The ambient property adds no module initialization to bundles without a guest edge. */
 export declare namespace attached {
-	export let wrap: (<A extends readonly unknown[], O>(
-		body: GeneratorBody<A, O>, at: number
-	) => AttachedBody<A, O>) | undefined;
-	export let verdict: (<A extends readonly unknown[]>(
-		body: GeneratorBody<A, Verdict>, at: number
-	) => AttachedBody<A, VerdictData>) | undefined;
+	export let wrap:
+		| (<A extends readonly unknown[], O>(
+				body: GeneratorBody<A, O>,
+				at: number
+		  ) => AttachedBody<A, O>)
+		| undefined;
+	export let verdict:
+		| (<A extends readonly unknown[]>(
+				body: GeneratorBody<A, Verdict>,
+				at: number
+		  ) => AttachedBody<A, VerdictData>)
+		| undefined;
 }

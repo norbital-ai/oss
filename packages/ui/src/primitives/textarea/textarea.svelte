@@ -5,7 +5,14 @@ field chrome; `disabled` keeps the box, muted.
 -->
 <script lang="ts">
 	import CopyText from '../copy-text/copy-text.svelte';
-	import { claimFieldControl, cn, use_controls, ui_text, type WithElementRef, type WithoutChildren } from '../utils.js';
+	import {
+		claimFieldControl,
+		cn,
+		use_controls,
+		ui_text,
+		type WithElementRef,
+		type WithoutChildren
+	} from '../utils.js';
 	import type { HTMLTextareaAttributes } from 'svelte/elements';
 
 	let {

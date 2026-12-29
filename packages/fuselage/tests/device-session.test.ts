@@ -32,12 +32,7 @@ describe('the device environment', () => {
 			freshNotices(
 				new Set(['a']),
 				inboxNotices({
-					rows: [
-						row('d'),
-						row('c', false, { model: 'jobs', id: '1' }),
-						row('b', true),
-						row('a')
-					]
+					rows: [row('d'), row('c', false, { model: 'jobs', id: '1' }), row('b', true), row('a')]
 				})
 			)
 		).toEqual([
@@ -98,7 +93,9 @@ describe('the device environment', () => {
 				rows: [row('b', false, { model: 'jobs', id: '1' }), row('a')]
 			});
 			yield* Effect.promise(() => vi.waitFor(() => expect(shown).toHaveLength(1)));
-			expect(shown).toEqual([{ id: 'b', title: 'T b', body: null, path: '/personal/approvals?record=jobs/1' }]);
+			expect(shown).toEqual([
+				{ id: 'b', title: 'T b', body: null, path: '/personal/approvals?record=jobs/1' }
+			]);
 			expect(stored).toEqual([{ kind: 'apns', endpoint, keys }]);
 			expect(start).toHaveBeenCalledWith({ url: 'https://acme.example/__fuselage/notices' });
 			// a visible page shows its own toast instead
@@ -112,7 +109,10 @@ describe('the device environment', () => {
 			expect(off).toHaveBeenCalledOnce();
 			const second = vi.fn();
 			const next = yield* deviceSession(device, {
-				inbox: Stream.empty, vapid: null, navigate: second, store: () => Effect.void
+				inbox: Stream.empty,
+				vapid: null,
+				navigate: second,
+				store: () => Effect.void
 			});
 			late?.('/previous');
 			open?.('/new');
@@ -159,7 +159,12 @@ describe('the device environment', () => {
 				keys = { p256dh: 'p', auth: 'a' };
 			const subscribe = vi.fn(async () => ({ toJSON: () => ({ endpoint, keys }) }));
 			vi.stubGlobal('navigator', {
-				serviceWorker: { register: async () => ({ active: Object.assign(new EventTarget(), { state: 'activated' }), pushManager: { subscribe } }) }
+				serviceWorker: {
+					register: async () => ({
+						active: Object.assign(new EventTarget(), { state: 'activated' }),
+						pushManager: { subscribe }
+					})
+				}
 			});
 			const stored: PushBody[] = [];
 			const answers = yield* Queue.unbounded<unknown>();
@@ -204,45 +209,70 @@ describe('the device environment', () => {
 		})
 	);
 
-	it.live('waits for this workspace worker activation before subscribing and releases its listener', () =>
-		Effect.gen(function* () {
-			vi.stubGlobal('Notification', { permission: 'granted' });
-			vi.stubGlobal('document', { querySelector: () => ({ getAttribute: () => '/workspace' }) });
-			vi.stubGlobal('atob', (value: string) => Buffer.from(value, 'base64').toString('latin1'));
-			const worker = Object.assign(new EventTarget(), { state: 'installing' });
-			const added = vi.spyOn(worker, 'addEventListener'), removed = vi.spyOn(worker, 'removeEventListener');
-			const endpoint = 'https://push.example/durable', keys = { p256dh: 'public', auth: 'auth' };
-			const subscribe = vi.fn(async () => ({ toJSON: () => ({ endpoint, keys }) }));
-			const register = vi.fn(async () => ({ active: null, waiting: null, installing: worker, pushManager: { subscribe } }));
-			vi.stubGlobal('navigator', { serviceWorker: { register } });
-			const pending = yield* webPush('AQAB').pipe(Effect.forkChild);
-			yield* Effect.promise(() => vi.waitFor(() => expect(added).toHaveBeenCalledOnce()));
-			expect(register).toHaveBeenCalledWith('/workspace/__fuselage/sw.js', { scope: '/workspace/' });
-			expect(subscribe).not.toHaveBeenCalled();
-			worker.state = 'activated';
-			worker.dispatchEvent(new Event('statechange'));
-			expect(yield* Fiber.join(pending)).toEqual({ endpoint, keys });
-			expect(subscribe).toHaveBeenCalledOnce();
-			expect(removed).toHaveBeenCalledOnce();
-		})
+	it.live(
+		'waits for this workspace worker activation before subscribing and releases its listener',
+		() =>
+			Effect.gen(function* () {
+				vi.stubGlobal('Notification', { permission: 'granted' });
+				vi.stubGlobal('document', { querySelector: () => ({ getAttribute: () => '/workspace' }) });
+				vi.stubGlobal('atob', (value: string) => Buffer.from(value, 'base64').toString('latin1'));
+				const worker = Object.assign(new EventTarget(), { state: 'installing' });
+				const added = vi.spyOn(worker, 'addEventListener'),
+					removed = vi.spyOn(worker, 'removeEventListener');
+				const endpoint = 'https://push.example/durable',
+					keys = { p256dh: 'public', auth: 'auth' };
+				const subscribe = vi.fn(async () => ({ toJSON: () => ({ endpoint, keys }) }));
+				const register = vi.fn(async () => ({
+					active: null,
+					waiting: null,
+					installing: worker,
+					pushManager: { subscribe }
+				}));
+				vi.stubGlobal('navigator', { serviceWorker: { register } });
+				const pending = yield* webPush('AQAB').pipe(Effect.forkChild);
+				yield* Effect.promise(() => vi.waitFor(() => expect(added).toHaveBeenCalledOnce()));
+				expect(register).toHaveBeenCalledWith('/workspace/__fuselage/sw.js', {
+					scope: '/workspace/'
+				});
+				expect(subscribe).not.toHaveBeenCalled();
+				worker.state = 'activated';
+				worker.dispatchEvent(new Event('statechange'));
+				expect(yield* Fiber.join(pending)).toEqual({ endpoint, keys });
+				expect(subscribe).toHaveBeenCalledOnce();
+				expect(removed).toHaveBeenCalledOnce();
+			})
 	);
 
-	it.live('cancels activation observation on close and fails a redundant worker without subscribing', () =>
-		Effect.gen(function* () {
-			vi.stubGlobal('Notification', { permission: 'granted' });
-			vi.stubGlobal('document', { querySelector: () => null });
-			const worker = Object.assign(new EventTarget(), { state: 'installing' });
-			const added = vi.spyOn(worker, 'addEventListener'), removed = vi.spyOn(worker, 'removeEventListener');
-			const subscribe = vi.fn();
-			vi.stubGlobal('navigator', { serviceWorker: { register: async () => ({ installing: worker, active: null, waiting: null, pushManager: { subscribe } }) } });
-			const pending = yield* webPush('AQAB').pipe(Effect.forkChild);
-			yield* Effect.promise(() => vi.waitFor(() => expect(added).toHaveBeenCalledOnce()));
-			yield* Fiber.interrupt(pending);
-			expect(removed).toHaveBeenCalledOnce();
-			worker.state = 'redundant';
-			expect(yield* Effect.flip(webPush('AQAB'))).toMatchObject({ operation: 'serviceWorker.activate' });
-			expect(subscribe).not.toHaveBeenCalled();
-		})
+	it.live(
+		'cancels activation observation on close and fails a redundant worker without subscribing',
+		() =>
+			Effect.gen(function* () {
+				vi.stubGlobal('Notification', { permission: 'granted' });
+				vi.stubGlobal('document', { querySelector: () => null });
+				const worker = Object.assign(new EventTarget(), { state: 'installing' });
+				const added = vi.spyOn(worker, 'addEventListener'),
+					removed = vi.spyOn(worker, 'removeEventListener');
+				const subscribe = vi.fn();
+				vi.stubGlobal('navigator', {
+					serviceWorker: {
+						register: async () => ({
+							installing: worker,
+							active: null,
+							waiting: null,
+							pushManager: { subscribe }
+						})
+					}
+				});
+				const pending = yield* webPush('AQAB').pipe(Effect.forkChild);
+				yield* Effect.promise(() => vi.waitFor(() => expect(added).toHaveBeenCalledOnce()));
+				yield* Fiber.interrupt(pending);
+				expect(removed).toHaveBeenCalledOnce();
+				worker.state = 'redundant';
+				expect(yield* Effect.flip(webPush('AQAB'))).toMatchObject({
+					operation: 'serviceWorker.activate'
+				});
+				expect(subscribe).not.toHaveBeenCalled();
+			})
 	);
 
 	it.effect('opens a link out of the workspace through the shell, else in the browser', () =>

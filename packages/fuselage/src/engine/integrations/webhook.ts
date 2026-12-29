@@ -16,15 +16,22 @@ type WebhookResponse = { status: number; body?: string };
 const TOLERANCE_S = 300;
 
 /** The HMAC-SHA256 of `prefix` then `body`, the bytes a provider signs. */
-const hmac = (key: string | Uint8Array, prefix: string, body: Uint8Array, encoding: 'hex' | 'base64') =>
-	createHmac('sha256', key).update(prefix).update(body).digest(encoding);
+const hmac = (
+	key: string | Uint8Array,
+	prefix: string,
+	body: Uint8Array,
+	encoding: 'hex' | 'base64'
+) => createHmac('sha256', key).update(prefix).update(body).digest(encoding);
 const fresh = (ts: string | undefined, now: number) =>
 	ts !== undefined && /^\d+$/.test(ts) && Math.abs(now / 1000 - Number(ts)) <= TOLERANCE_S;
 
 /** The most of a delivery's body buffered before its signature is checked; past it, nothing more is read. */
 export const WEBHOOK_BYTES = 4 * 1024 * 1024;
 /** The body, read up to `max` bytes; `null` once it is longer (by its declared length or as it streams). */
-export async function cappedBody(request: Request, max = WEBHOOK_BYTES): Promise<Uint8Array | null> {
+export async function cappedBody(
+	request: Request,
+	max = WEBHOOK_BYTES
+): Promise<Uint8Array | null> {
 	if (Number(request.headers.get('content-length') ?? 0) > max) return null;
 	const reader = request.body?.getReader();
 	if (reader === undefined) return new Uint8Array();
@@ -84,7 +91,10 @@ export function verifySignature(
 		case 'bearer':
 			return same_secret(h['authorization'] ?? '', `Bearer ${secret}`);
 		case 'hmac-sha256':
-			return same_secret((h['x-signature'] ?? '').replace(/^sha256=/, ''), hmac(secret, '', body, 'hex'));
+			return same_secret(
+				(h['x-signature'] ?? '').replace(/^sha256=/, ''),
+				hmac(secret, '', body, 'hex')
+			);
 		case 'meta':
 			return same_secret(h['x-hub-signature-256'] ?? '', `sha256=${hmac(secret, '', body, 'hex')}`);
 		case 'slack': {
@@ -95,9 +105,7 @@ export function verifySignature(
 			);
 		}
 		case 'stripe': {
-			const parts = (h['stripe-signature'] ?? '')
-				.split(',')
-				.map((p) => p.split('='));
+			const parts = (h['stripe-signature'] ?? '').split(',').map((p) => p.split('='));
 			const t = parts.find(([k]) => k === 't')?.[1];
 			const want = hmac(secret, `${t}.`, body, 'hex');
 			return fresh(t, now) && parts.some(([k, v]) => k === 'v1' && same_secret(v ?? '', want));

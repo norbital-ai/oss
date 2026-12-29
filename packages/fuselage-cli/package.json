@@ -1,7 +1,7 @@
 {
 	"name": "@norbital-ai/fuselage-cli",
-	"version": "0.0.148",
-	"description": "Fuselage's tooling: the compiler, the `fuselage` command (check, build, test, dev, seed, platform, templates) and the test kit.",
+	"version": "0.0.149",
+	"description": "Fuselage's tooling: the compiler, the `fuselage` command (check, verify, build, dev, seed, platform, templates), formal verification helpers and the platform test kit.",
 	"type": "module",
 	"sideEffects": false,
 	"license": "AGPL-3.0-only",
@@ -10,6 +10,10 @@
 		"./test": {
 			"types": "./build/test/index.d.ts",
 			"default": "./build/test/index.js"
+		},
+		"./verify": {
+			"types": "./build/verify/index.d.ts",
+			"default": "./build/verify/index.js"
 		}
 	},
 	"bin": {
@@ -18,7 +22,7 @@
 	"typescript": {
 		"contentMapper": {
 			"exec": [
-				"node",
+				"bun",
 				"./build/cli/editor.js"
 			],
 			"extensions": [
@@ -37,12 +41,12 @@
 		"package.json"
 	],
 	"scripts": {
-		"build": "node ../../scripts/build-package.ts tsc -p tsconfig.json --outDir {}",
+		"build": "bun ../../scripts/build-package.ts tsc -p tsconfig.json --outDir {}",
 		"lint": "tsrs -p tsconfig.json --noEmit && tsrs -p tests/tsconfig.json --noEmit",
 		"prepack": "bun run turbo run build --filter=@norbital-ai/fuselage-cli"
 	},
 	"dependencies": {
-		"@effect/platform-node": "catalog:",
+		"@effect/platform-bun": "catalog:",
 		"@effect/vitest": "catalog:",
 		"@electric-sql/pglite": "^0.6.1",
 		"@iconify-json/lucide": "1.2.161",

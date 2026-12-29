@@ -1,8 +1,8 @@
 // Test acquisition uses the same native graph and the caller's scope; it never adds a Promise facade.
 import { Layer, Option } from 'effect';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
-import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
-import * as NodePath from '@effect/platform-node/NodePath';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
+import * as BunFileSystem from '@effect/platform-bun/BunFileSystem';
+import * as BunPath from '@effect/platform-bun/BunPath';
 import { randomBytes } from 'node:crypto';
 import { refused, refused_files } from './support/refused.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
@@ -101,10 +101,14 @@ export const bare_host = (db: TenantDbShape, options: { readonly guest?: GuestPr
 		WebRead.fromAbi(off),
 		Geo.fromAbi(off),
 		Drivers.fromAbi(off),
-		DeadlinePort.fromAbi({ announce: async () => {}, settle: async () => {}, teardown: async () => {} }),
-		NodeCrypto.layer,
-		NodeFileSystem.layer,
-		NodePath.layer,
+		DeadlinePort.fromAbi({
+			announce: async () => {},
+			settle: async () => {},
+			teardown: async () => {}
+		}),
+		BunCrypto.layer,
+		BunFileSystem.layer,
+		BunPath.layer,
 		Layer.succeed(TenantDb, db),
 		Layer.succeed(Activation, {
 			scope: 'test',

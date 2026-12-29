@@ -65,16 +65,36 @@ const manifest: EngineManifest = {
 		}
 	},
 	automations: {
-		debit_a: { description: 'First concurrent debit', input, output: { kind: 'json' }, policies: ['debit'] },
-		debit_b: { description: 'Second concurrent debit', input, output: { kind: 'json' }, policies: ['debit'] },
+		debit_a: {
+			description: 'First concurrent debit',
+			input,
+			output: { kind: 'json' },
+			policies: ['debit']
+		},
+		debit_b: {
+			description: 'Second concurrent debit',
+			input,
+			output: { kind: 'json' },
+			policies: ['debit']
+		},
 		reread: {
 			description: 'A changed repeated read poisons later writes',
 			input,
 			output: { kind: 'json' },
 			policies: ['debit']
 		},
-		fanout: { description: 'Independent writes after one shared read', input, output: { kind: 'json' }, policies: ['debit'] },
-		titled: { description: 'A write after a read of names alone', input, output: { kind: 'json' }, policies: ['debit'] }
+		fanout: {
+			description: 'Independent writes after one shared read',
+			input,
+			output: { kind: 'json' },
+			policies: ['debit']
+		},
+		titled: {
+			description: 'A write after a read of names alone',
+			input,
+			output: { kind: 'json' },
+			policies: ['debit']
+		}
 	}
 };
 const guest = program(`import { Effect } from 'effect';
@@ -357,7 +377,11 @@ it.live.each([
 		'update ledger set amount=5,revision=revision+1,updated_at=now() where account=$1::uuid',
 		'committed'
 	],
-	['a field it read', "update accounts set name='Renamed',revision=revision+1 where id=$1::uuid", 'ActConflict'],
+	[
+		'a field it read',
+		"update accounts set name='Renamed',revision=revision+1 where id=$1::uuid",
+		'ActConflict'
+	],
 	[
 		'a field it read of a joined row',
 		"update ledger set label='Renamed',revision=revision+1 where account=$1::uuid",

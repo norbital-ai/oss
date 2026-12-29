@@ -22,7 +22,10 @@ const cidrs = (list: string) =>
 			return v === 0 ||
 				(bits !== undefined && !(/^\d+$/.test(bits) && Number(bits) <= (v === 6 ? 128 : 32)))
 				? Effect.fail(
-						new ServerError({ code: 'invalid_spec', message: `--trust-proxy: '${c}' is not a CIDR` })
+						new ServerError({
+							code: 'invalid_spec',
+							message: `--trust-proxy: '${c}' is not a CIDR`
+						})
 					)
 				: Effect.succeed(c);
 		}
@@ -64,12 +67,10 @@ const command = Command.make(
 );
 const PackageVersion = Schema.fromJsonString(Schema.Struct({ version: Schema.String }));
 const readVersion = Effect.flatMap(FileSystem.FileSystem, (fs) =>
-	fs
-		.readFileString(fileURLToPath(new URL('../package.json', import.meta.url)))
-		.pipe(
-			Effect.flatMap(Schema.decodeUnknownEffect(PackageVersion)),
-			Effect.map(({ version }) => version)
-		)
+	fs.readFileString(fileURLToPath(new URL('../package.json', import.meta.url))).pipe(
+		Effect.flatMap(Schema.decodeUnknownEffect(PackageVersion)),
+		Effect.map(({ version }) => version)
+	)
 );
 export const main = (argv: readonly string[]) =>
 	readVersion.pipe(

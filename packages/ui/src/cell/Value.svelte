@@ -255,7 +255,9 @@
 	<Popover.Root>
 		<Popover.Trigger
 			class="hover:text-foreground flex max-w-full min-w-0 items-center gap-1 text-left text-muted-foreground"
-			aria-label={text('table.inspectValue', 'Inspect {name}', { name: name ?? uiText('schemaValue') })}
+			aria-label={text('table.inspectValue', 'Inspect {name}', {
+				name: name ?? uiText('schemaValue')
+			})}
 			data-structured-preview
 			onclick={(event: MouseEvent) => event.stopPropagation()}
 		>
@@ -276,7 +278,8 @@
 	</Popover.Root>
 {:else if kind !== undefined || typeof value === 'boolean'}
 	<!-- a boolean without a catalog kind (a local array's column) is still a check or a cross, not a glyph in text -->
-	<Show {ctx}
+	<Show
+		{ctx}
 		kind={kind ?? { kind: 'bool' }}
 		{value}
 		{dense}

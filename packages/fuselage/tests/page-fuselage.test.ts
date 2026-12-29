@@ -44,7 +44,10 @@ const decimal = (value: unknown) => {
 };
 const all_jobs = { read: { m: 'view', a: [{ jobs: {} }] } } as const;
 
-const client = (answer: (url: string, body: unknown) => Response, messages?: Readonly<Record<string, string>>) =>
+const client = (
+	answer: (url: string, body: unknown) => Response,
+	messages?: Readonly<Record<string, string>>
+) =>
 	Effect.gen(function* () {
 		const sent: unknown[] = [];
 		const fetch: typeof globalThis.fetch = async (url, init) => {
@@ -425,20 +428,34 @@ describe('PDF preview', () => {
 });
 
 describe('acts, starts, uploads and the session', () => {
-	it.effect('render authored write refusals with the viewer catalogue and keep unknown fallbacks', () =>
-		Effect.gen(function* () {
-			const failure = {
-				kind: 'refused', code: 'refused', key: 'errors.stale', values: { record: 'A-17' },
-				message: 'A-17 changed.', field: 'price', row: 3
-			};
-			const localized = yield* client(outcome(failure), { 'errors.stale': '{record} 已更改。' });
-			const original = yield* client(outcome(failure), {});
-			const write = { 'jobs.create': [{}] };
-			expect(yield* Effect.flip(localized.fuselage.native_act(write))).toMatchObject({
-				_tag: 'ActRefused', key: failure.key, values: failure.values, field: 'price', row: 3, message: 'A-17 已更改。'
-			});
-			expect(yield* Effect.flip(original.fuselage.native_act(write))).toMatchObject({ message: failure.message });
-		})
+	it.effect(
+		'render authored write refusals with the viewer catalogue and keep unknown fallbacks',
+		() =>
+			Effect.gen(function* () {
+				const failure = {
+					kind: 'refused',
+					code: 'refused',
+					key: 'errors.stale',
+					values: { record: 'A-17' },
+					message: 'A-17 changed.',
+					field: 'price',
+					row: 3
+				};
+				const localized = yield* client(outcome(failure), { 'errors.stale': '{record} 已更改。' });
+				const original = yield* client(outcome(failure), {});
+				const write = { 'jobs.create': [{}] };
+				expect(yield* Effect.flip(localized.fuselage.native_act(write))).toMatchObject({
+					_tag: 'ActRefused',
+					key: failure.key,
+					values: failure.values,
+					field: 'price',
+					row: 3,
+					message: 'A-17 已更改。'
+				});
+				expect(yield* Effect.flip(original.fuselage.native_act(write))).toMatchObject({
+					message: failure.message
+				});
+			})
 	);
 	it.effect('acts are lazy and their refusal carries the field', () =>
 		Effect.gen(function* () {
@@ -464,7 +481,9 @@ describe('acts, starts, uploads and the session', () => {
 				Response.json({ error: { code: 'busy', message: busy } }, { status: 503 })
 			);
 			expect(
-				yield* Effect.flip(fuselage.approvals.decide('r1', { revision: 3, decision: 'reject', reason: 'No' }))
+				yield* Effect.flip(
+					fuselage.approvals.decide('r1', { revision: 3, decision: 'reject', reason: 'No' })
+				)
 			).toMatchObject({ _tag: 'ActRefused', code: 'rate_limited', message: busy });
 		})
 	);
@@ -528,7 +547,9 @@ describe('acts, starts, uploads and the session', () => {
 			const refused = (yield* client(
 				outcome({ kind: 'refused', code: 'forbidden', message: 'No.' })
 			)).fuselage;
-			expect(yield* Effect.flip(refused.native_act({ 'jobs.create': [{}] }))).toBeInstanceOf(ActRefused);
+			expect(yield* Effect.flip(refused.native_act({ 'jobs.create': [{}] }))).toBeInstanceOf(
+				ActRefused
+			);
 		})
 	);
 	it.effect('run names its job at once and submits it when executed', () =>
@@ -638,8 +659,10 @@ describe('acts, starts, uploads and the session', () => {
 				skipped: [{ model: 'jobs', id: 'j1', field: '*', reason: 'modelRemoved' }]
 			};
 			const answering = (output: typeof decided | null) =>
-				Effect.flatMap(client(outcome({ kind: 'committed', output, records: [] })), ({ fuselage }) =>
-					fuselage.approvals.decide('r1', { revision: 3, decision: 'reject', reason: 'No' })
+				Effect.flatMap(
+					client(outcome({ kind: 'committed', output, records: [] })),
+					({ fuselage }) =>
+						fuselage.approvals.decide('r1', { revision: 3, decision: 'reject', reason: 'No' })
 				);
 			expect(yield* answering(decided)).toMatchObject({ kind: 'committed', output: decided });
 			expect(yield* Effect.flip(answering(null))).toMatchObject({ _tag: 'ProtocolFailed' });
@@ -904,68 +927,75 @@ it.effect(
 		})
 );
 
-it.effect('outside production the author hears of a heavy answer, and of reads that took over two batches to show', () =>
-	Effect.gen(function* () {
-		const warnings: string[] = [];
-		const opened = yield* Queue.unbounded<EventSourceLike>();
-		const registrations = yield* Queue.unbounded<typeof LiveBody.Type>();
-		const fuselage = yield* create_fuselage({
-			operation_outputs: { automations: {} },
-			actor: null,
-			policies: [],
-			locale: 'en',
-			base: 'https://workspace.test',
-			on_warning: (message) => void warnings.push(message),
-			fetch: async (_url, init) => {
-				const request = new Request('https://workspace.test/__fuselage/live', init);
-				Queue.offerUnsafe(registrations, Schema.decodeUnknownSync(LiveBody)(await request.json()));
-				return Response.json({ errors: [] });
-			},
-			open_stream: () => {
-				let handler: EventSourceLike['onmessage'] = null;
-				const source: EventSourceLike = {
-					get onmessage() {
-						return handler;
-					},
-					set onmessage(next) {
-						handler = next;
-						if (next !== null) Queue.offerUnsafe(opened, source);
-					},
-					onerror: null,
-					close() {}
-				};
-				return source;
-			}
-		});
-		const read = (limit: number) => ({ read: { m: 'view', a: [{ jobs: { limit } }] } }) as const;
-		const observe = (limit: number) =>
-			Stream.runDrain(fuselage.observe(read(limit), Ids)).pipe(Effect.scoped, Effect.forkScoped);
-		yield* observe(1);
-		const source = yield* Queue.take(opened);
-		const push = (frame: Frame) =>
-			source.onmessage?.(new MessageEvent('message', { data: JSON.stringify(frame) }));
-		push({ t: 'hello', conn: 'c1', v: 0 });
-		// each read asked once the last registration went: three batches before the page has its answers
-		const views: string[] = [];
-		for (const limit of [1, 2, 3]) {
-			if (limit > 1) yield* observe(limit);
-			const added = (yield* Queue.take(registrations)).add?.[0];
-			if (added === undefined) throw new Error('No registration');
-			views.push(added.view);
-		}
-		const rows = Array.from({ length: 1001 }, (_, i) => ({ id: `j${i}` }));
-		for (const [i, view] of views.entries())
-			push({
-				t: 'answer',
-				view,
-				v: i + 1,
-				value: { jobs: { rows: i === 0 ? rows : [], next: null, total: i === 0 ? rows.length : 0 } }
+it.effect(
+	'outside production the author hears of a heavy answer, and of reads that took over two batches to show',
+	() =>
+		Effect.gen(function* () {
+			const warnings: string[] = [];
+			const opened = yield* Queue.unbounded<EventSourceLike>();
+			const registrations = yield* Queue.unbounded<typeof LiveBody.Type>();
+			const fuselage = yield* create_fuselage({
+				operation_outputs: { automations: {} },
+				actor: null,
+				policies: [],
+				locale: 'en',
+				base: 'https://workspace.test',
+				on_warning: (message) => void warnings.push(message),
+				fetch: async (_url, init) => {
+					const request = new Request('https://workspace.test/__fuselage/live', init);
+					Queue.offerUnsafe(
+						registrations,
+						Schema.decodeUnknownSync(LiveBody)(await request.json())
+					);
+					return Response.json({ errors: [] });
+				},
+				open_stream: () => {
+					let handler: EventSourceLike['onmessage'] = null;
+					const source: EventSourceLike = {
+						get onmessage() {
+							return handler;
+						},
+						set onmessage(next) {
+							handler = next;
+							if (next !== null) Queue.offerUnsafe(opened, source);
+						},
+						onerror: null,
+						close() {}
+					};
+					return source;
+				}
 			});
-		// the stream's fiber applies the frames
-		for (let turn = 0; turn < 100 && warnings.length < 2; turn++) yield* Effect.yieldNow;
-		expect(warnings).toEqual([
-			expect.stringContaining('in 1001 rows'),
-			expect.stringContaining('in 3 registration batches')
-		]);
-	})
+			const read = (limit: number) => ({ read: { m: 'view', a: [{ jobs: { limit } }] } }) as const;
+			const observe = (limit: number) =>
+				Stream.runDrain(fuselage.observe(read(limit), Ids)).pipe(Effect.scoped, Effect.forkScoped);
+			yield* observe(1);
+			const source = yield* Queue.take(opened);
+			const push = (frame: Frame) =>
+				source.onmessage?.(new MessageEvent('message', { data: JSON.stringify(frame) }));
+			push({ t: 'hello', conn: 'c1', v: 0 });
+			// each read asked once the last registration went: three batches before the page has its answers
+			const views: string[] = [];
+			for (const limit of [1, 2, 3]) {
+				if (limit > 1) yield* observe(limit);
+				const added = (yield* Queue.take(registrations)).add?.[0];
+				if (added === undefined) throw new Error('No registration');
+				views.push(added.view);
+			}
+			const rows = Array.from({ length: 1001 }, (_, i) => ({ id: `j${i}` }));
+			for (const [i, view] of views.entries())
+				push({
+					t: 'answer',
+					view,
+					v: i + 1,
+					value: {
+						jobs: { rows: i === 0 ? rows : [], next: null, total: i === 0 ? rows.length : 0 }
+					}
+				});
+			// the stream's fiber applies the frames
+			for (let turn = 0; turn < 100 && warnings.length < 2; turn++) yield* Effect.yieldNow;
+			expect(warnings).toEqual([
+				expect.stringContaining('in 1001 rows'),
+				expect.stringContaining('in 3 registration batches')
+			]);
+		})
 );

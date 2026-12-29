@@ -10,7 +10,8 @@ afterEach(async () => {
 	// An answered confirmation leaves once its close has played, on a timer that must not outlive the file's document.
 	await vi.waitFor(() => {
 		const open = document.querySelectorAll('[data-confirm-dialog][data-state=open]').length;
-		if (document.querySelectorAll('[data-confirm-host]').length > open) throw new Error('A confirmation is still closing.');
+		if (document.querySelectorAll('[data-confirm-host]').length > open)
+			throw new Error('A confirmation is still closing.');
 	});
 	document.body.replaceChildren();
 });

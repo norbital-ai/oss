@@ -22,6 +22,12 @@
 			on_change={(next) => (step = next)}
 		/>
 		<InputGroupLabel for="on">Order date</InputGroupLabel>
-		<TimeInput {ctx} id="on" of="date" value={on} on_change={(next: string | null) => (on = next)} />
+		<TimeInput
+			{ctx}
+			id="on"
+			of="date"
+			value={on}
+			on_change={(next: string | null) => (on = next)}
+		/>
 	</InputGroup>
 </div>

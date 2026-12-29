@@ -69,17 +69,19 @@ const member = {
 	admin: true,
 	party: null
 } as const;
-const admin = Effect.runSync(compile_authority(m, { actor: member, admin: true, policies: [] }, 'a'));
-const rep = Effect.runSync(compile_authority(
-	m,
-	{ actor: { ...member, admin: false }, admin: false, policies: [] },
-	'r'
-));
-const eraser = Effect.runSync(compile_authority(
-	m,
-	{ actor: { ...member, admin: false }, admin: false, policies: ['eraser'] },
-	'e'
-));
+const admin = Effect.runSync(
+	compile_authority(m, { actor: member, admin: true, policies: [] }, 'a')
+);
+const rep = Effect.runSync(
+	compile_authority(m, { actor: { ...member, admin: false }, admin: false, policies: [] }, 'r')
+);
+const eraser = Effect.runSync(
+	compile_authority(
+		m,
+		{ actor: { ...member, admin: false }, admin: false, policies: ['eraser'] },
+		'e'
+	)
+);
 const bindings = { now: '2026-01-01T00:00:00.000Z', today: '2026-01-01', tz: 'UTC' };
 
 describe('engine/identity: erasure admission', () => {
@@ -90,36 +92,66 @@ describe('engine/identity: erasure admission', () => {
 
 	it('remove refuses a locked row; anonymise of a personal field on it commits; naming a fixed field is `locked`', () => {
 		const paid = { id: 'p1', status: 'paid' };
-		expect(Effect.runSync(judgeErase(m, admin, 'payslips', [paid], { mode: 'remove' }, bindings))).toMatchObject({
+		expect(
+			Effect.runSync(judgeErase(m, admin, 'payslips', [paid], { mode: 'remove' }, bindings))
+		).toMatchObject({
 			ok: false,
 			code: 'locked'
 		});
 		expect(
-			Effect.runSync(judgeErase(m, admin, 'payslips', [{ ...paid, status: 'draft' }], { mode: 'remove' }, bindings))
+			Effect.runSync(
+				judgeErase(
+					m,
+					admin,
+					'payslips',
+					[{ ...paid, status: 'draft' }],
+					{ mode: 'remove' },
+					bindings
+				)
+			)
 		).toEqual({ ok: true });
 		expect(
-			Effect.runSync(judgeErase(m, admin, 'payslips', [paid], {
-				mode: 'anonymise',
-				set: { employee_name: 'Erased' }
-			}, bindings))
+			Effect.runSync(
+				judgeErase(
+					m,
+					admin,
+					'payslips',
+					[paid],
+					{
+						mode: 'anonymise',
+						set: { employee_name: 'Erased' }
+					},
+					bindings
+				)
+			)
 		).toEqual({ ok: true });
 		expect(
-			Effect.runSync(judgeErase(m, admin, 'payslips', [paid], { mode: 'anonymise', set: { net: '0' } }, bindings))
+			Effect.runSync(
+				judgeErase(m, admin, 'payslips', [paid], { mode: 'anonymise', set: { net: '0' } }, bindings)
+			)
 		).toMatchObject({ code: 'locked' });
 	});
 
-	it('an administrator or an erase grant\'s holder erases, never routed to source approval', () => {
+	it("an administrator or an erase grant's holder erases, never routed to source approval", () => {
 		const draft = [{ id: 'p', status: 'draft' }];
-		expect(Effect.runSync(judgeErase(m, rep, 'payslips', draft, { mode: 'remove' }, bindings))).toMatchObject({
+		expect(
+			Effect.runSync(judgeErase(m, rep, 'payslips', draft, { mode: 'remove' }, bindings))
+		).toMatchObject({
 			code: 'forbidden'
 		});
-		expect(Effect.runSync(judgeErase(m, eraser, 'payslips', draft, { mode: 'remove' }, bindings))).toEqual({ ok: true });
-		expect(Effect.runSync(judgeErase(m, admin, 'payslips', draft, { mode: 'remove' }, bindings))).toEqual({ ok: true });
+		expect(
+			Effect.runSync(judgeErase(m, eraser, 'payslips', draft, { mode: 'remove' }, bindings))
+		).toEqual({ ok: true });
+		expect(
+			Effect.runSync(judgeErase(m, admin, 'payslips', draft, { mode: 'remove' }, bindings))
+		).toEqual({ ok: true });
 	});
 
 	it('a model that declares no erase has none, not even for an administrator', () => {
 		expect(
-			Effect.runSync(judgeErase(m, admin, 'lines', [{ id: 'l', memo: 'x' }], { mode: 'remove' }, bindings))
+			Effect.runSync(
+				judgeErase(m, admin, 'lines', [{ id: 'l', memo: 'x' }], { mode: 'remove' }, bindings)
+			)
 		).toMatchObject({ ok: false, code: 'invalid_input' });
 	});
 });

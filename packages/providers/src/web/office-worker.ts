@@ -1,6 +1,6 @@
 // Office parsing stays in an isolated native worker.
 import { Effect, Schema } from 'effect';
-import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
+import * as BunRuntime from '@effect/platform-bun/BunRuntime';
 import { parentPort, workerData } from 'node:worker_threads';
 import { OfficeResult } from './documents.ts';
 class OfficeFailure extends Schema.TaggedError<OfficeFailure>()('OfficeFailure', {
@@ -67,7 +67,7 @@ const parse = Effect.gen(function* () {
 	port.postMessage(OfficeResult.cases.Extracted.make({ body }));
 	port.ref();
 });
-NodeRuntime.runMain(
+BunRuntime.runMain(
 	parse.pipe(
 		Effect.catchTag('OfficeFailure', (error) =>
 			Effect.sync(() => {

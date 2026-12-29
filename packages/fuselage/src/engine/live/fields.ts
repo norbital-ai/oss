@@ -2,11 +2,16 @@
 // (`Compiled.dependencies`): a commit that changes none of a statement's columns leaves its answer as it was, and one that
 // changes none of those deciding which rows it holds and in what order (`filter`) moves no row in or out (`patch.resolve`).
 import { Effect } from 'effect';
-import { compile, type Catalog, type Compiled, type ReadIR as StoreReadIR } from '@norbital-ai/store';
-import { same } from '../query/view.ts';
+import {
+	compile,
+	type Catalog,
+	type Compiled,
+	type ReadIR as StoreReadIR
+} from '@norbital-ai/store';
 import { readOptions } from '../query/reader.ts';
 import type { Authority, Bindings, Captured } from '../contracts.ts';
 import type { ReadIR } from '../../protocol/reads.ts';
+import { captureTouchesColumns, diffImageColumns } from './patch.kernel.ts';
 
 /** The physical columns of a model a statement reads, or `'all'`: the compiler names the model and none of its columns. */
 export type Columns = ReadonlySet<string> | 'all';
@@ -53,7 +58,8 @@ export const viewReads = Effect.fn('Live.viewReads')(function* (
 	const options = readOptions({ as: 'caller', authority, i18n: true }, bindings);
 	const out = new Map<string, Reads>();
 	for (const leaf of leaves(read)) {
-		if (leaf.kind === 'read' && leaf.search !== undefined && /^\/semantic(\s|$)/.test(leaf.search)) continue;
+		if (leaf.kind === 'read' && leaf.search !== undefined && /^\/semantic(\s|$)/.test(leaf.search))
+			continue;
 		const key = JSON.stringify(leaf);
 		if (out.has(key)) continue;
 		// the rows alone: the key, and what selects and orders them (a label a row always carries rides along)
@@ -71,13 +77,18 @@ export const viewReads = Effect.fn('Live.viewReads')(function* (
 				const reads = new Map(columnsOf(cat, all.dependencies));
 				// the request holding a row (`$approval`) names its requester by name or email, outside the statement
 				const users = reads.get('sys_user');
-				if (users !== undefined && users !== 'all') reads.set('sys_user', new Set([...users, 'name', 'email']));
-				return { all: reads, filter: filter === undefined ? reads : columnsOf(cat, filter.dependencies) };
+				if (users !== undefined && users !== 'all')
+					reads.set('sys_user', new Set([...users, 'name', 'email']));
+				return {
+					all: reads,
+					filter: filter === undefined ? reads : columnsOf(cat, filter.dependencies)
+				};
 			}),
 			Effect.catch((error) =>
-				Effect.logWarning('A live view’s columns could not be proved; every commit on its models reaches it', error).pipe(
-					Effect.as(undefined)
-				)
+				Effect.logWarning(
+					'A live view’s columns could not be proved; every commit on its models reaches it',
+					error
+				).pipe(Effect.as(undefined))
 			)
 		);
 		if (proved !== undefined) out.set(key, proved);
@@ -86,21 +97,14 @@ export const viewReads = Effect.fn('Live.viewReads')(function* (
 });
 
 /** The columns an update's images disagree on (an image lacking a column the other holds included). */
-export const changedColumns = (c: Captured): ReadonlySet<string> => {
-	const out = new Set<string>();
-	if (c.old === null || c.new === null) return out;
-	for (const column of Object.keys(c.new)) if (!same(c.old[column], c.new[column])) out.add(column);
-	for (const column of Object.keys(c.old)) if (!Object.hasOwn(c.new, column)) out.add(column);
-	return out;
-};
+export const changedColumns = (c: Captured): ReadonlySet<string> => diffImageColumns(c.old, c.new);
 
 /**
  * Whether `c` may change what `columns` read of its model: a create or a delete always; an update when it changes one of
  * them, or when its images lack one (they were not read whole).
  */
-export const touches = (c: Captured, changed: ReadonlySet<string>, columns: Columns | undefined): boolean => {
-	if (columns === undefined || columns === 'all' || c.old === null || c.new === null) return true;
-	for (const column of columns)
-		if (changed.has(column) || !Object.hasOwn(c.new, column) || !Object.hasOwn(c.old, column)) return true;
-	return false;
-};
+export const touches = (
+	c: Captured,
+	changed: ReadonlySet<string>,
+	columns: Columns | undefined
+): boolean => captureTouchesColumns(c.old, c.new, changed, columns);

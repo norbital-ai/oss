@@ -19,5 +19,4 @@ export const scriptChecker = (): Effect.Effect<Types> => {
 };
 
 /** A workspace whose scripts bring their names in their own scope. */
-export const scriptWorkspace = (id: string) =>
-	folderScripts(id, undefined, installed(OSS_MODULES));
+export const scriptWorkspace = (id: string) => folderScripts(id, undefined, installed(OSS_MODULES));

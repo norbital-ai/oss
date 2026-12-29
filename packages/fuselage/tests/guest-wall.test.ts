@@ -80,7 +80,10 @@ it.effect('preserves answers and malformed failure mapping; empty bodies invoke 
 		expect(
 			output(yield* guest.invoke(invocation, { cross: () => Effect.die(new Error('native')) }))
 		).toEqual(
-			answers.map(() => ({ ok: false, error: { kind: 'fuselage', code: 'bridge', message: 'native' } }))
+			answers.map(() => ({
+				ok: false,
+				error: { kind: 'fuselage', code: 'bridge', message: 'native' }
+			}))
 		);
 		expect(output(yield* guest.invoke(invocation, { cross: () => Effect.succeed([]) }))).toEqual(
 			answers.map(() => ({
@@ -142,41 +145,63 @@ it.effect('expires exactly at the wall and aborts an adapter that ignores cancel
 		expect(output(yield* Fiber.join(work))).toEqual(timeout);
 	})
 );
-it.effect('facility crossings keep the ordinary override, the ingest wall and inference liveness', () =>
-	Effect.gen(function* () {
-		for (const member of ['files.image', 'convert.ingest', 'ai.sys_2.infer'] as const) {
-			const context = yield* Layer.build(guest_layer({
-				source: `export default { automation: { a: { body: () => globalThis[Symbol.for('norbital.fuselage.call')]('${member}', [], 'wall').then(value => ({ ok: true, value }), error => ({ ok: false, error })) } } };`
-			}, { call_wall_ms: 20 }));
-			const guest = Context.get(context, Guest),
-				ready = yield* Deferred.make<AbortSignal>(),
-				held = yield* Deferred.make<CrossAnswer>();
-			let settled = false;
-			const work = yield* guest.invoke(invocation, {
-				cross: (calls) => Effect.scoped(Effect.gen(function* () {
-					expect(calls.map((call) => call._tag)).toEqual([member]);
-					yield* Deferred.succeed(ready, yield* adapterSignal);
-					return [yield* Deferred.await(held)];
-				}))
-			}).pipe(Effect.tap(() => Effect.sync(() => { settled = true; })), Effect.forkScoped);
-			const signal = yield* Deferred.await(ready);
-			if (member === 'ai.sys_2.infer') {
-				yield* TestClock.adjust(LIMITS.callMs.ingest + 20);
-				expect(settled).toBe(false);
-				expect(signal.aborted).toBe(false);
-				yield* Deferred.succeed(held, { ok: true, value: 'finished' });
-				expect(output(yield* Fiber.join(work))).toEqual({ ok: true, value: 'finished' });
-			} else {
-				const wall = member === 'convert.ingest' ? LIMITS.callMs.ingest : 20;
-				yield* TestClock.adjust(wall - 1);
-				expect(settled).toBe(false);
-				expect(signal.aborted).toBe(false);
-				yield* TestClock.adjust(1);
-				expect(output(yield* Fiber.join(work))).toEqual({ ok: false, error: { kind: 'timeout', message: `no answer within ${wall} ms` } });
-				expect(signal.aborted).toBe(true);
+it.effect(
+	'facility crossings keep the ordinary override, the ingest wall and inference liveness',
+	() =>
+		Effect.gen(function* () {
+			for (const member of ['files.image', 'convert.ingest', 'ai.sys_2.infer'] as const) {
+				const context = yield* Layer.build(
+					guest_layer(
+						{
+							source: `export default { automation: { a: { body: () => globalThis[Symbol.for('norbital.fuselage.call')]('${member}', [], 'wall').then(value => ({ ok: true, value }), error => ({ ok: false, error })) } } };`
+						},
+						{ call_wall_ms: 20 }
+					)
+				);
+				const guest = Context.get(context, Guest),
+					ready = yield* Deferred.make<AbortSignal>(),
+					held = yield* Deferred.make<CrossAnswer>();
+				let settled = false;
+				const work = yield* guest
+					.invoke(invocation, {
+						cross: (calls) =>
+							Effect.scoped(
+								Effect.gen(function* () {
+									expect(calls.map((call) => call._tag)).toEqual([member]);
+									yield* Deferred.succeed(ready, yield* adapterSignal);
+									return [yield* Deferred.await(held)];
+								})
+							)
+					})
+					.pipe(
+						Effect.tap(() =>
+							Effect.sync(() => {
+								settled = true;
+							})
+						),
+						Effect.forkScoped
+					);
+				const signal = yield* Deferred.await(ready);
+				if (member === 'ai.sys_2.infer') {
+					yield* TestClock.adjust(LIMITS.callMs.ingest + 20);
+					expect(settled).toBe(false);
+					expect(signal.aborted).toBe(false);
+					yield* Deferred.succeed(held, { ok: true, value: 'finished' });
+					expect(output(yield* Fiber.join(work))).toEqual({ ok: true, value: 'finished' });
+				} else {
+					const wall = member === 'convert.ingest' ? LIMITS.callMs.ingest : 20;
+					yield* TestClock.adjust(wall - 1);
+					expect(settled).toBe(false);
+					expect(signal.aborted).toBe(false);
+					yield* TestClock.adjust(1);
+					expect(output(yield* Fiber.join(work))).toEqual({
+						ok: false,
+						error: { kind: 'timeout', message: `no answer within ${wall} ms` }
+					});
+					expect(signal.aborted).toBe(true);
+				}
 			}
-		}
-	})
+		})
 );
 it.effect('a closed generation refuses without invoking the bridge', () =>
 	Effect.gen(function* () {

@@ -267,7 +267,11 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 
 	// ── turns ──
 
-	type Turn = { readonly id: string; readonly first: boolean; readonly go: Deferred.Deferred<void> };
+	type Turn = {
+		readonly id: string;
+		readonly first: boolean;
+		readonly go: Deferred.Deferred<void>;
+	};
 	const waiting = new Set<Turn>(),
 		served = new Map<string, number>();
 	let busy = false,
@@ -339,8 +343,7 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 					schedule: Schedule.spaced(LOOK),
 					until: (now) =>
 						now !== undefined &&
-						(now.cpuMs - before.cpuMs > cpuMs ||
-							now.memoryMiB - before.memoryMiB > LIMIT.memoryMiB)
+						(now.cpuMs - before.cpuMs > cpuMs || now.memoryMiB - before.memoryMiB > LIMIT.memoryMiB)
 				}),
 				Effect.delay(LOOK),
 				Effect.andThen(
@@ -363,8 +366,7 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 			const failed =
 				Exit.isFailure(exit) &&
 				!Exit.findErrorOption(exit).pipe(
-					(error) =>
-						error._tag === 'Some' && ['refused', 'unopened'].includes(error.value.reason)
+					(error) => error._tag === 'Some' && ['refused', 'unopened'].includes(error.value.reason)
 				);
 			if (failed || used.memoryMiB > memoryMiB) yield* stop;
 			return yield* exit;
@@ -420,13 +422,18 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 				{ symlinks: links(packages, mapper) }
 			)
 		});
-		const least = keep(on.bases, name, {
-			snapshot,
-			files: new Map(texts.map(([rel, text]) => [rel, digest(text)])),
-			packages: digest(...packages.folders, JSON.stringify(packages.names)),
-			names: packages.names,
-			unread: undefined
-		}, LIMIT.bases);
+		const least = keep(
+			on.bases,
+			name,
+			{
+				snapshot,
+				files: new Map(texts.map(([rel, text]) => [rel, digest(text)])),
+				packages: digest(...packages.folders, JSON.stringify(packages.names)),
+				names: packages.names,
+				unread: undefined
+			},
+			LIMIT.bases
+		);
 		await least?.snapshot.dispose();
 		return null;
 	};
@@ -438,9 +445,7 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 	};
 	const changesOf = ({ changed }: Copy) =>
 		[...changed].flatMap(([rel, text]): [string, string | null][] =>
-			!own(rel)
-				? []
-				: [[rel, rel === 'tsconfig.json' ? (text ?? DEFAULT_TSCONFIG) : text]]
+			!own(rel) ? [] : [[rel, rel === 'tsconfig.json' ? (text ?? DEFAULT_TSCONFIG) : text]]
 		);
 	const keyOf = (copy: Copy) =>
 		digest(copy.base, ...changesOf(copy).flatMap(([rel, text]) => [rel, text ?? '\0']));
@@ -636,9 +641,7 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 		on.checks.delete(key);
 		await snapshot.dispose();
 		return [
-			...[...check.files]
-				.sort(([a], [b]) => (a < b ? -1 : 1))
-				.flatMap(([, { found }]) => found),
+			...[...check.files].sort(([a], [b]) => (a < b ? -1 : 1)).flatMap(([, { found }]) => found),
 			...program
 		].slice(0, LIMIT.diagnostics);
 	};
@@ -694,10 +697,7 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 				const place = await s.placed(at, feature);
 				return place === null ? empty : work(s, place.file, place.offset);
 			});
-	const script = <A>(
-		{ id, fuselage, types }: ScriptWorkspace,
-		asked: ScriptQuestion<A>
-	) => {
+	const script = <A>({ id, fuselage, types }: ScriptWorkspace, asked: ScriptQuestion<A>) => {
 		const own = new Map([...types, ...asked.files]),
 			entries = asked.entries.filter((rel) => own.has(rel)),
 			config = scriptConfig(entries, asked.options);
@@ -738,7 +738,11 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 				twice(
 					ended,
 					digest('open', name),
-					inTurn(id, false, question(id, LIMIT.questionMs, (on) => open(on, name, base)))
+					inTurn(
+						id,
+						false,
+						question(id, LIMIT.questionMs, (on) => open(on, name, base))
+					)
 				)
 			),
 		hover: at<LangHover | null>(SpanMapFeature.Hover, null, (s, file, offset) =>
@@ -752,10 +756,8 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 		references: at<readonly LangPosition[]>(SpanMapFeature.References, [], (s, file, offset) =>
 			s.references(file, offset)
 		),
-		completions: at<readonly LangCompletion[]>(
-			SpanMapFeature.Completion,
-			[],
-			(s, file, offset) => s.completions(file, offset)
+		completions: at<readonly LangCompletion[]>(SpanMapFeature.Completion, [], (s, file, offset) =>
+			s.completions(file, offset)
 		),
 		signature: at<readonly string[]>(SpanMapFeature.SignatureHelp, [], (s, file, offset) =>
 			s.signature(file, offset)
@@ -771,27 +773,29 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 					component === undefined ? [] : [`import('svelte').ComponentProps<typeof ${component}>`];
 			const text = aliases(imports, [type, ...props]),
 				file = `${ROOT}/${PROBE}`;
-			const answer = (names: PackageSet['names']) => async (s: Language): Promise<LangType | null> => {
-				const found = (await s.diagnostics([file])).filter((d) => d.category === 'error'),
-					beside = await s.aliased(file, 1),
-					diagnostics = found.filter(({ line }) => beside === undefined || line < beside.from);
-				if (diagnostics.length > 0) {
-					const lacks = diagnostics.find(({ code }) => code === 2694),
-						guessed = diagnostics.find(({ code }) => code === 2307),
-						near =
-							lacks !== undefined
-								? await s.namesNear(file, lacks.message)
-								: guessed !== undefined
-									? modulesOf(store, names, guessed.message)
-									: [];
-					return { diagnostics, ...(near.length === 0 ? {} : { near }) };
-				}
-				const is = await (await s.aliased(file, 0))?.resolve(),
-					takes = found.length === 0 ? await beside?.resolve() : undefined;
-				return is === undefined || takes === undefined
-					? (is ?? null)
-					: { ...takes, type: `Component<${takes.type}>`, docs: is.docs };
-			};
+			const answer =
+				(names: PackageSet['names']) =>
+				async (s: Language): Promise<LangType | null> => {
+					const found = (await s.diagnostics([file])).filter((d) => d.category === 'error'),
+						beside = await s.aliased(file, 1),
+						diagnostics = found.filter(({ line }) => beside === undefined || line < beside.from);
+					if (diagnostics.length > 0) {
+						const lacks = diagnostics.find(({ code }) => code === 2694),
+							guessed = diagnostics.find(({ code }) => code === 2307),
+							near =
+								lacks !== undefined
+									? await s.namesNear(file, lacks.message)
+									: guessed !== undefined
+										? modulesOf(store, names, guessed.message)
+										: [];
+						return { diagnostics, ...(near.length === 0 ? {} : { near }) };
+					}
+					const is = await (await s.aliased(file, 0))?.resolve(),
+						takes = found.length === 0 ? await beside?.resolve() : undefined;
+					return is === undefined || takes === undefined
+						? (is ?? null)
+						: { ...takes, type: `Component<${takes.type}>`, docs: is.docs };
+				};
 			const work = question(copy.id, LIMIT.questionMs, async (on) =>
 				once(
 					await over(await copyOf(on, copy), () => true, [[PROBE, text]]),

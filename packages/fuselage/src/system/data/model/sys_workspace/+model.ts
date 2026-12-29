@@ -3,7 +3,8 @@ import { bind_system_model } from '../../../../decl/model.ts';
 import { WORKSPACE_SETTINGS_ID } from '../../../settings.ts';
 
 export default bind_system_model('sys_workspace')({
-	description: 'Workspace display settings, editable by administrators. An absent name inherits the host display name.',
+	description:
+		'Workspace display settings, editable by administrators. An absent name inherits the host display name.',
 	record_label: 'record.name',
 	fields: {
 		name: { kind: 'text', optional: true, max: 120 },

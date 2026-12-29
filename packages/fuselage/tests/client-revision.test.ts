@@ -7,7 +7,9 @@ import { ActBody, QBody, type WireRead } from '../src/protocol/schema.ts';
 const Call = Schema.Union([QBody, ActBody]);
 const Jobs = Schema.Struct({
 	jobs: Schema.Struct({
-		rows: Schema.Array(Schema.Struct({ id: Schema.String, revision: Schema.Number, title: Schema.String })),
+		rows: Schema.Array(
+			Schema.Struct({ id: Schema.String, revision: Schema.Number, title: Schema.String })
+		),
 		next: Schema.NullOr(Schema.String),
 		total: Schema.Number
 	})
@@ -26,7 +28,9 @@ it.effect('a read request supplies the row revision an update sends as its targe
 			sent.push({ url: request.url, body });
 			if ('reads' in body)
 				return Response.json({
-					answers: [{ jobs: { rows: [{ id: 'j1', revision: 3, title: 'live' }], next: null, total: 1 } }]
+					answers: [
+						{ jobs: { rows: [{ id: 'j1', revision: 3, title: 'live' }], next: null, total: 1 } }
+					]
 				});
 			return Response.json({
 				outcome: { kind: 'refused', code: 'invalid_input', message: 'no' },
@@ -50,9 +54,15 @@ it.effect('a read request supplies the row revision an update sends as its targe
 			m: 'view',
 			a: [request]
 		});
-		yield* Effect.flip(fuselage.native_act({ 'jobs.update': [{ target: present(answer.jobs.rows[0]), set: { title: 'x' } }] }));
+		yield* Effect.flip(
+			fuselage.native_act({
+				'jobs.update': [{ target: present(answer.jobs.rows[0]), set: { title: 'x' } }]
+			})
+		);
 		expect(Schema.decodeUnknownSync(ActBody)(present(sent[1]).body)).toMatchObject({
-			acts: { 'jobs.update': [{ target: { id: 'j1', revision: 3, title: 'live' }, set: { title: 'x' } }] }
+			acts: {
+				'jobs.update': [{ target: { id: 'j1', revision: 3, title: 'live' }, set: { title: 'x' } }]
+			}
 		});
 	})
 );
@@ -68,7 +78,11 @@ it.effect(
 				sent.push(body);
 				return Response.json(
 					'reads' in body
-						? { answers: [{ jobs: { rows: [{ id: 'j1', revision, title: 'live' }], next: null, total: 1 } }] }
+						? {
+								answers: [
+									{ jobs: { rows: [{ id: 'j1', revision, title: 'live' }], next: null, total: 1 } }
+								]
+							}
 						: {
 								outcome: {
 									kind: 'conflict',
@@ -95,7 +109,11 @@ it.effect(
 				fuselage.native_act({ 'jobs.update': [{ target, set: { title: 'draft' } }] })
 			);
 			expect(sent[2]).toMatchObject({
-				acts: { 'jobs.update': [{ target: { id: 'j1', revision: 3, title: 'live' }, set: { title: 'draft' } }] }
+				acts: {
+					'jobs.update': [
+						{ target: { id: 'j1', revision: 3, title: 'live' }, set: { title: 'draft' } }
+					]
+				}
 			});
 			expect(outcome._tag).toBe('ActConflict');
 		})

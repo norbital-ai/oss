@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/fuselage-server",
-	"version": "0.0.148",
+	"version": "0.0.149",
 	"description": "An example untethered Fuselage host: one workspace artifact served on its own facility adapters.",
 	"type": "module",
 	"sideEffects": false,
@@ -20,24 +20,24 @@
 		"package.json"
 	],
 	"scripts": {
-		"build": "node ../../scripts/build-package.ts tsc -p tsconfig.json --outDir {} --then cp -R src/audit/standalone src/audit/scoped build/audit/",
+		"build": "bun ../../scripts/build-package.ts tsc -p tsconfig.json --outDir {} --then cp -R src/audit/standalone src/audit/scoped build/audit/",
 		"lint": "tsrs -p tsconfig.json --noEmit && tsrs -p tests/tsconfig.json --noEmit",
-		"migrations:audit": "node --experimental-strip-types scripts/audit-migrations.ts",
+		"migrations:audit": "bun scripts/audit-migrations.ts",
 		"prepack": "bun run turbo run build --filter=@norbital-ai/fuselage-server"
 	},
 	"dependencies": {
+		"@effect/platform-bun": "catalog:",
 		"@effect/platform-node": "catalog:",
 		"@electric-sql/pglite": "^0.6.1",
 		"@norbital-ai/host-api": "workspace:*",
 		"@norbital-ai/providers": "workspace:*",
 		"@norbital-ai/store": "workspace:*",
 		"effect": "catalog:",
-		"pg": "^8.23.1",
 		"playwright": "1.65.1"
 	},
 	"devDependencies": {
+		"@types/bun": "1.5.0",
 		"@types/node": "^26.6.11",
-		"@types/pg": "^8.23.1",
 		"typescript": "catalog:"
 	},
 	"repository": {

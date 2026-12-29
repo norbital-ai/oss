@@ -3,7 +3,7 @@
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Result } from 'effect';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { discover } from '../../fuselage-cli/src/compiler/discover.ts';
 import { load, type Manifest } from '../../fuselage-cli/src/compiler/load.ts';
 import { ManifestInvalid } from '../src/engine/errors.ts';
@@ -40,10 +40,29 @@ const refusal = (u: unknown) =>
 	Result.match(decode_manifest(u), { onFailure: (e) => e, onSuccess: () => undefined });
 const loaded = (over: Partial<Manifest>): Manifest => ({
 	workspace: { '': { tz: 'UTC', locale: 'en' } },
-	secrets: {}, model: {}, representation: {}, sync: {}, custom_field: {}, renderer: {},
-	integration_definition: {}, integration_setup: {}, integration_settings: {}, integration_view: {}, policy: {},
-	agent: {}, agent_external: {}, skill: {}, automation: {}, app: {},
-	session: {}, page: {}, messages: {}, locale: {}, group: {},
+	secrets: {},
+	model: {},
+	representation: {},
+	sync: {},
+	custom_field: {},
+	renderer: {},
+	integration_definition: {},
+	integration_setup: {},
+	integration_settings: {},
+	integration_view: {},
+	policy: {},
+	agent: {},
+	agent_external: {},
+	skill: {},
+	service: {},
+	verify: {},
+	automation: {},
+	app: {},
+	session: {},
+	page: {},
+	messages: {},
+	locale: {},
+	group: {},
 	...over
 });
 
@@ -75,26 +94,41 @@ describe('decode_manifest', () => {
 	});
 
 	it('resolves the authored catalogue with the client exact-locale then language precedence', () => {
-		const messages = { '': {
-			'models.entries.fields.title': 'Title',
-			'models.entries.help.title': 'The entry title',
-			'models.entries.syncs.sheet.schema.fields.title': 'Sheet title'
-		} };
+		const messages = {
+			'': {
+				'models.entries.fields.title': 'Title',
+				'models.entries.help.title': 'The entry title',
+				'models.entries.syncs.sheet.schema.fields.title': 'Sheet title'
+			}
+		};
 		const locale = {
 			fr: { 'models.entries.fields.title': 'Titre', 'models.entries.help.title': 'Le titre' },
 			'FR-CA': { 'models.entries.fields.title': 'Titre canadien' }
 		};
-		const resolve = (tag: string) => Result.getOrThrow(decode_projected_manifest(project_manifest(loaded({
-			workspace: { '': { tz: 'UTC', locale: tag } }, messages, locale
-		})))).messages;
+		const resolve = (tag: string) =>
+			Result.getOrThrow(
+				decode_projected_manifest(
+					project_manifest(
+						loaded({
+							workspace: { '': { tz: 'UTC', locale: tag } },
+							messages,
+							locale
+						})
+					)
+				)
+			).messages;
 		expect(resolve('fr-CA')).toEqual({
-			...messages[''], 'models.entries.fields.title': 'Titre canadien'
+			...messages[''],
+			'models.entries.fields.title': 'Titre canadien'
 		});
 		expect(resolve('FR-FR')).toEqual({
-			...messages[''], ...locale.fr
+			...messages[''],
+			...locale.fr
 		});
 		expect(resolve('de-DE')).toEqual(messages['']);
-		expect(Result.getOrThrow(decode_projected_manifest(project_manifest(loaded({}))))).not.toHaveProperty('messages');
+		expect(
+			Result.getOrThrow(decode_projected_manifest(project_manifest(loaded({}))))
+		).not.toHaveProperty('messages');
 	});
 
 	it('refuses malformed base and locale catalogues, including an unselected locale', () => {
@@ -103,7 +137,8 @@ describe('decode_manifest', () => {
 			{ messages: { '': undefined } },
 			{ locale: { en: null } },
 			{ locale: { fr: { title: false } } }
-		]) expect(() => project_manifest(loaded(over))).toThrow(ManifestInvalid);
+		])
+			expect(() => project_manifest(loaded(over))).toThrow(ManifestInvalid);
 	});
 
 	it('keeps a standalone automation outside model exposure', () => {
@@ -188,7 +223,7 @@ describe('decode_manifest', () => {
 				expect(m.integrations.mail).toMatchObject({ driver: 'email' });
 				expect(m.apps.sales?.title).toBe('Sales');
 				expect(m.apps.clock?.policies).toEqual(['kiosk_reader']);
-			}).pipe(Effect.provide(NodeServices.layer))
+			}).pipe(Effect.provide(BunServices.layer))
 	);
 });
 

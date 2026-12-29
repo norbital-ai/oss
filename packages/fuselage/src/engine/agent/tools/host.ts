@@ -62,7 +62,11 @@ type Made = {
 };
 
 /** A call's result with the files it made, named once they are stored. */
-export const withFiles = Effect.fnUntraced(function* (x: ToolContext, { shown, kept }: Made, result: Json) {
+export const withFiles = Effect.fnUntraced(function* (
+	x: ToolContext,
+	{ shown, kept }: Made,
+	result: Json
+) {
 	const store = x.engine.files;
 	if (!isObj(result)) return result;
 	const pictures =

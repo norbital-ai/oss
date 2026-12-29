@@ -75,7 +75,12 @@ export type SpringState = {
 export function step_spring(
 	state: { readonly position: number; readonly velocity: number },
 	target: number,
-	config: { readonly stiffness?: number; readonly damping?: number; readonly mass?: number; readonly precision?: number } = {},
+	config: {
+		readonly stiffness?: number;
+		readonly damping?: number;
+		readonly mass?: number;
+		readonly precision?: number;
+	} = {},
 	dt = 1 / 60
 ): SpringState {
 	const k = config.stiffness ?? 320;
@@ -87,7 +92,9 @@ export function step_spring(
 	const velocity = state.velocity + accel * dt;
 	const position = state.position + velocity * dt;
 	const settled = Math.abs(position - target) <= eps && Math.abs(velocity) <= eps;
-	return settled ? { position: target, velocity: 0, settled: true } : { position, velocity, settled: false };
+	return settled
+		? { position: target, velocity: 0, settled: true }
+		: { position, velocity, settled: false };
 }
 
 /** Side from which a swipeable drawer slides in. */
@@ -126,9 +133,9 @@ export function create_drawer(options: DrawerOptions = {}) {
 	const side = options.side ?? 'bottom';
 	const vertical = side === 'bottom' || side === 'top';
 	const dismissSign = side === 'bottom' || side === 'right' ? 1 : -1;
-	const snaps = (options.snap_points && options.snap_points.length > 0 ? [...options.snap_points] : [1]).sort(
-		(a, b) => a - b
-	);
+	const snaps = (
+		options.snap_points && options.snap_points.length > 0 ? [...options.snap_points] : [1]
+	).sort((a, b) => a - b);
 	const dismissible = options.dismissible !== false;
 
 	let internalOpen = $state(false);
@@ -139,7 +146,10 @@ export function create_drawer(options: DrawerOptions = {}) {
 
 	const open = $derived(options.open ? options.open() : internalOpen);
 	const snapIndex = $derived(
-		Math.max(0, Math.min(snaps.length - 1, options.active_snap ? options.active_snap() : internalSnap))
+		Math.max(
+			0,
+			Math.min(snaps.length - 1, options.active_snap ? options.active_snap() : internalSnap)
+		)
 	);
 	const snapFraction = $derived(snaps[snapIndex] ?? 1);
 
@@ -250,7 +260,10 @@ export function create_drawer(options: DrawerOptions = {}) {
 				'data-side': side,
 				'data-dragging': dragging ? '' : undefined,
 				'data-state': open ? ('open' as const) : ('closed' as const),
-				style: dragOffset !== null && dragOffset !== 0 ? `transform:${axisProp}(${Math.round(dragOffset)}px);` : undefined
+				style:
+					dragOffset !== null && dragOffset !== 0
+						? `transform:${axisProp}(${Math.round(dragOffset)}px);`
+						: undefined
 			};
 		}
 	};

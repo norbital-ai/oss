@@ -31,7 +31,9 @@ describe('the file-run resolver', () => {
 		const from = '/app/scripts/report.js';
 		expect(resolve('./math', from, 'import')).toEqual({ path: '/app/scripts/math.ts' });
 		expect(resolve('./lib', from, 'import')).toEqual({ path: '/app/scripts/lib/index.ts' });
-		expect(resolve('./lib/summarize', from, 'import')).toEqual({ path: '/app/scripts/lib/summarize.js' });
+		expect(resolve('./lib/summarize', from, 'import')).toEqual({
+			path: '/app/scripts/lib/summarize.js'
+		});
 		expect(resolve('./lib/summarize', from, 'require')).toEqual({
 			path: '/app/scripts/lib/summarize.js'
 		});

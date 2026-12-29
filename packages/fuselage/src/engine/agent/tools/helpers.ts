@@ -42,8 +42,9 @@ const decodeJson = Schema.decodeUnknownOption(Schema.Json);
 /** A tool handler's steps, as `AddTool` runs them. */
 export type Handling = Effect.gen.Return<ToolAnswer, EngineError | PortFailure>;
 /** What a tool's definition decodes its input to. */
-export type InputOf<Tool extends { readonly decode: (input: unknown) => Effect.Effect<unknown, unknown> }> =
-	Effect.Success<ReturnType<Tool['decode']>>;
+export type InputOf<
+	Tool extends { readonly decode: (input: unknown) => Effect.Effect<unknown, unknown> }
+> = Effect.Success<ReturnType<Tool['decode']>>;
 
 export const ok = (result: Json): ToolAnswer => ({ result });
 
@@ -85,7 +86,8 @@ export const guard = (
 ): Effect.Effect<ToolAnswer> =>
 	work.pipe(Effect.catch((error) => Effect.succeed({ result: failedAnswer(error) })));
 
-const PACKAGES = ': installed packages are outside the workspace: workspace_lang reads their types.';
+const PACKAGES =
+	': installed packages are outside the workspace: workspace_lang reads their types.';
 
 export const outsideSource = (asked: string, path: string): string | undefined => {
 	if (path.split('/').includes('node_modules')) return `${asked}${PACKAGES}`;
@@ -163,14 +165,21 @@ export const filePage = (path: string, text: string, offset?: number, limit = RE
 /** The names directly in the folder `path`: its folders, each ending in `/`, then its files. */
 const entriesIn = (path: string, files: readonly string[]): readonly string[] => {
 	const prefix = path === '' ? '' : `${path}/`,
-		inside = files.filter((file) => file.startsWith(prefix)).map((file) => file.slice(prefix.length)),
+		inside = files
+			.filter((file) => file.startsWith(prefix))
+			.map((file) => file.slice(prefix.length)),
 		folders = inside.filter((file) => file.includes('/')).map((file) => `${before(file, '/')}/`);
 	return [folders, inside.filter((file) => !file.includes('/'))].flatMap((names) =>
 		[...new Set(names)].sort((a, b) => a.localeCompare(b))
 	);
 };
 
-export const directoryPage = (path: string, files: readonly string[], offset = 1, limit = READ_LINES) => {
+export const directoryPage = (
+	path: string,
+	files: readonly string[],
+	offset = 1,
+	limit = READ_LINES
+) => {
 	const entries = entriesIn(path, files),
 		from = Math.max(1, offset),
 		shown = entries.slice(from - 1, from - 1 + Math.min(limit, READ_LINES)),
@@ -302,11 +311,16 @@ export const reachesWeb = ({ authority: a, inApp }: ToolContext): boolean =>
 
 /** What a skill's file fetches with. */
 export const scriptHttp = (x: ToolContext): Http['Service'] | undefined => {
-	const { beforeCall, engine: { http } } = x;
+	const {
+		beforeCall,
+		engine: { http }
+	} = x;
 	if (http === undefined || !reachesWeb(x)) return undefined;
-	return beforeCall === undefined ? http : {
-		fetch: (request, options) => Effect.andThen(beforeCall, () => http.fetch(request, options))
-	};
+	return beforeCall === undefined
+		? http
+		: {
+				fetch: (request, options) => Effect.andThen(beforeCall, () => http.fetch(request, options))
+			};
 };
 
 export const readsOnly = (http: Http['Service']): Http['Service'] => ({
@@ -349,7 +363,9 @@ export function readQueries(m: EngineManifest, a: Authority, root: string): read
 	if (root === 'sys_run') return [];
 	const administered = !Object.hasOwn(SYSTEM.models, root) || ADMIN_READS.has(root);
 	return queriesOf(m, root).filter((query) =>
-		(a.models[root]?.read[query]?.[root] ?? []).some((arm) => administered || arm.policy !== '$admin')
+		(a.models[root]?.read[query]?.[root] ?? []).some(
+			(arm) => administered || arm.policy !== '$admin'
+		)
 	);
 }
 
@@ -364,9 +380,7 @@ export const queryLayers = (m: EngineManifest, root: string, query: string) => {
  */
 export function readPaths(m: EngineManifest, a: Authority): string[] {
 	return Object.keys(layered(m).exposures).flatMap((root) => [
-		...new Set(
-			readQueries(m, a, root).flatMap((query) => Object.keys(queryLayers(m, root, query)))
-		)
+		...new Set(readQueries(m, a, root).flatMap((query) => Object.keys(queryLayers(m, root, query))))
 	]);
 }
 
@@ -417,7 +431,9 @@ export const syncsFor = (m: EngineManifest, a: Authority): Sync[] => {
 	return Object.entries(m.exposures).flatMap(([model, spec]) =>
 		Object.entries(spec.syncs ?? {}).flatMap(([sync, entry]): Sync[] => {
 			if (entry.with !== 'file')
-				return entry.read === true && readsAny(a, model) && (a.admin || a.capabilities.syncs.includes(`${model}.${sync}`))
+				return entry.read === true &&
+					readsAny(a, model) &&
+					(a.admin || a.capabilities.syncs.includes(`${model}.${sync}`))
 					? [{ model, sync, modes: [] }]
 					: [];
 			const modes = syncModes(a, model);

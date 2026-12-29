@@ -32,11 +32,13 @@ import {
 	kiosk_nav,
 	nav,
 	nav_apps,
+	navigation_paths,
 	preview_route,
 	startable_automations,
 	route,
 	surfaces
 } from '../src/shell/nav.ts';
+import { route_pattern } from '../src/shell/page-views.ts';
 import { challenge_queue, kiosk_fetch, visitor_fetch, shell_api } from '../src/shell/runtime.ts';
 import { FuselageRoutes } from '../src/protocol/http.ts';
 import {
@@ -164,7 +166,11 @@ it('an empty home offers only a first step the viewer can take', () => {
 			for (const agent of [true, false])
 				for (const ai_unconfigured of [true, false]) {
 					const surfaces = { studio, agent, inbox: true, runs: true, settings: admin };
-					const action = first_app({ admin, surfaces, ...(ai_unconfigured ? { ai_unconfigured } : {}) });
+					const action = first_app({
+						admin,
+						surfaces,
+						...(ai_unconfigured ? { ai_unconfigured } : {})
+					});
 					if (!admin) expect(action).toBe('access');
 					else if (!studio) expect(action).toBe('source');
 					else if (!agent || ai_unconfigured) expect(action).toBe('studio');
@@ -1003,7 +1009,9 @@ describe('preview environments drop the meta tools', () => {
 			].map(at)
 		).toEqual(Array.from({ length: 8 }, () => ({ kind: 'home' })));
 		expect(at('/app/sales/quotes')).toEqual({ kind: 'page', app: 'sales', page: 'quotes' });
-		expect(preview_route({ kind: 'workspace', route: { kind: 'foundry', path: '' } }, false)).toEqual({
+		expect(
+			preview_route({ kind: 'workspace', route: { kind: 'foundry', path: '' } }, false)
+		).toEqual({
 			kind: 'workspace',
 			route: { kind: 'foundry', path: '' }
 		});
@@ -1069,9 +1077,7 @@ describe('preview environments drop the meta tools', () => {
 			command_center_tabs(surfaces({ agent: { skills: {} } }, admin, true), true, false)
 		).not.toContain('memory');
 		// a staff member: their runs only; an external: none
-		expect(command_center_tabs(surfaces(m, staff, false, true), false, false)).toEqual([
-			'queue'
-		]);
+		expect(command_center_tabs(surfaces(m, staff, false, true), false, false)).toEqual(['queue']);
 		expect(
 			command_center_tabs(surfaces(m, member([], { external: true }).actor, false), false, false)
 		).toEqual([]);
@@ -1196,14 +1202,21 @@ describe('routes and hrefs', () => {
 			route: { kind: 'host_surface', surface: 'custom', path: '14' }
 		});
 		expect(at('/invite/abc')).toEqual({ kind: 'invite', id: 'abc' });
+		expect(at('/install')).toEqual({ kind: 'install' });
+		expect(at('/install/extra')).toEqual({ kind: 'not_found' });
+		expect(at('/install/')).toEqual({ kind: 'not_found' });
+		expect(route_pattern({ kind: 'install' })).toBe('/install');
+		expect(navigation_paths([], false)).toContain('/install');
 		expect(at('/sign-in?next=/app/sales')).toEqual({ kind: 'sign_in', next: '/app/sales' });
 		expect(at('/sign-in?next=//evil.example')).toEqual({ kind: 'sign_in' });
 		expect(at('/sign-in?next=/\\evil.example')).toEqual({ kind: 'sign_in' });
 		expect(at('/sign-in?next=/%09/evil.example')).toEqual({ kind: 'sign_in' });
 	});
-	it('only public pages, sign-in and invitation open signed out', () => {
+	it('only public pages, sign-in, invitation and install open signed out', () => {
 		expect(
-			['/app/careers/apply', '/sign-in', '/invite/x'].every((p) => is_open_route(m, at(p)))
+			['/app/careers/apply', '/sign-in', '/invite/x', '/install'].every((p) =>
+				is_open_route(m, at(p))
+			)
 		).toBe(true);
 		expect(['/app/sales', '/personal/approvals', '/'].some((p) => is_open_route(m, at(p)))).toBe(
 			false
@@ -1315,9 +1328,9 @@ describe('visitor fetch', () => {
 		};
 		// a read request crosses as `query(request)`: every root must be one the visitor reads
 		expect(admits(visitor, { m: 'view', a: [{ openings: {} }] })).toBe(true);
-		expect(
-			admits(visitor, { m: 'view', a: [{ openings: { where: { id: { eq: 'id' } } } }] })
-		).toBe(true);
+		expect(admits(visitor, { m: 'view', a: [{ openings: { where: { id: { eq: 'id' } } } }] })).toBe(
+			true
+		);
 		expect(admits(visitor, { m: 'view', a: [{ orders: {} }] })).toBe(false);
 		expect(
 			FuselageRoutes['POST /__fuselage/live'].admits(visitor, {

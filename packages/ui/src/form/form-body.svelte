@@ -12,6 +12,8 @@
 	import { provideControls, ui_text } from '../primitives/utils.js';
 	import { wideKind, type Fields } from '../kinds/kind.js';
 	import { draftKey, locked, type FormSpec, type Row } from './draft.js';
+	import { actorKeyOf } from './local-drafts.kernel.js';
+	import { toast } from '../toast/toast.svelte.js';
 	import Field from './field.svelte';
 	import Problems from './problems.svelte';
 	import Grid from '../layout/grid.svelte';
@@ -57,8 +59,24 @@
 		actions,
 		writes,
 		size = 'fill'
-	}: Pick<FormProps, 'ctx' | 'sections' | 'submit' | 'readonly' | 'disabled' | 'on_outcome' | 'on_reset' |
-		'confirm' | 'validate' | 'children' | 'editors' | 'viewers' | 'actions' | 'writes' | 'size'> & {
+	}: Pick<
+		FormProps,
+		| 'ctx'
+		| 'sections'
+		| 'submit'
+		| 'readonly'
+		| 'disabled'
+		| 'on_outcome'
+		| 'on_reset'
+		| 'confirm'
+		| 'validate'
+		| 'children'
+		| 'editors'
+		| 'viewers'
+		| 'actions'
+		| 'writes'
+		| 'size'
+	> & {
 		spec: FormSpec;
 		record: Row | null;
 		values: Row;
@@ -80,13 +98,16 @@
 			shared.spec.target.id === spec.target.id &&
 			scope?.historical !== true
 	);
-	const submitOwner = getContext<{
-		add(entry: {
-			readonly label: string | undefined;
-			readonly writable: boolean;
-			readonly disabled: boolean;
-		}): () => void;
-	} | undefined>(Symbol.for('ui.record.form.submit'));
+	const submitOwner = getContext<
+		| {
+				add(entry: {
+					readonly label: string | undefined;
+					readonly writable: boolean;
+					readonly disabled: boolean;
+				}): () => void;
+		  }
+		| undefined
+	>(Symbol.for('ui.record.form.submit'));
 	const nativeSubmit = matching ? submitOwner : undefined;
 	const controls = provideControls(
 		() => ({
@@ -99,7 +120,29 @@
 	const t = ui_text();
 	const fuselage = $derived(fuselage_of(ctx));
 	// svelte-ignore state_referenced_locally -- the key belongs to this mounted form
-	const storageKey = scope?.historical === true ? undefined : draftKey(fuselage.actor, spec, values);
+	const storageKey =
+		scope?.historical === true ? undefined : draftKey(fuselage.actor, spec, values);
+	// svelte-ignore state_referenced_locally -- a draft is built once per mount; a new row is a new form
+	const localDraftTarget =
+		scope?.historical === true || spec.target.of !== 'model'
+			? undefined
+			: spec.target.mode === 'create'
+				? {
+						actor: actorKeyOf(fuselage.actor),
+						model: spec.target.model,
+						kind: 'create' as const,
+						id: 'default',
+						prefill: values
+					}
+				: spec.target.id !== undefined
+					? {
+							actor: actorKeyOf(fuselage.actor),
+							model: spec.target.model,
+							kind: 'update' as const,
+							id: spec.target.id,
+							prefill: {}
+						}
+					: undefined;
 	// svelte-ignore state_referenced_locally -- a draft is built once per mount; a new row is a new form
 	const form =
 		matching && shared != null
@@ -118,11 +161,16 @@
 					},
 					(field) => locked(model_fields, record, spec.locks)(field),
 					(automation, input) => fuselage.run(automation, input),
-					{ kind: 'save', draft: storageKey }
+					{
+						kind: 'save',
+						draft: storageKey,
+						...(localDraftTarget === undefined ? {} : { local: localDraftTarget })
+					}
 				);
 	if (matching) untrack(() => form.prefill(values));
 	// a shared (RecordShell-owned) form takes this view's writes too: its one footer Save commits them
-	if (!matching || untrack(() => writes) !== undefined) form.extra = () => (writes === undefined ? {} : fuselage.acts_of(writes()));
+	if (!matching || untrack(() => writes) !== undefined)
+		form.extra = () => (writes === undefined ? {} : fuselage.acts_of(writes()));
 	$effect(() => {
 		if (create_id !== undefined) form.create_id = create_id;
 	});
@@ -228,17 +276,18 @@
 	const saves = $derived(!readonly && !settled && ownSubmit);
 	watch(
 		() => nativeSubmit,
-		(owner) => owner?.add({
-			get label() {
-				return submit;
-			},
-			get writable() {
-				return !readonly && !settled;
-			},
-			get disabled() {
-				return controls.disabled;
-			}
-		})
+		(owner) =>
+			owner?.add({
+				get label() {
+					return submit;
+				},
+				get writable() {
+					return !readonly && !settled;
+				},
+				get disabled() {
+					return controls.disabled;
+				}
+			})
 	);
 
 	function send(e: SubmitEvent): void {
@@ -266,7 +315,9 @@
 		>
 			<!-- a column the body's height bounds: open sections share it and scroll inside themselves -->
 			<div class="flex h-full min-h-0 flex-col gap-1.5 md:gap-4" data-form-content>
-				{#if form.capabilities_state.status === 'not_found'}<Alert variant="secondary">{t('not_found')}</Alert>{/if}
+				{#if form.capabilities_state.status === 'not_found'}<Alert variant="secondary"
+						>{t('not_found')}</Alert
+					>{/if}
 				{#if children}
 					{@render children(form)}
 				{:else if sections && sections.length > 0}
@@ -288,13 +339,23 @@
 								data-form-overview={s === undefined || undefined}
 								data-generated-fields
 								class={s === undefined ? undefined : 'max-md:gap-y-2'}
-							>{#each g.names as name (name)}<Field {ctx} {name} editor={editors?.[name]} view={viewers?.[name]} />{/each}</Grid
+								>{#each g.names as name (name)}<Field
+										{ctx}
+										{name}
+										editor={editors?.[name]}
+										view={viewers?.[name]}
+									/>{/each}</Grid
 							>
 						</Section>
 					{/each}
 				{:else}
 					<Grid minimum="compact" data-generated-fields class="max-md:gap-y-2"
-						>{#each visible as name (name)}<Field {ctx} {name} editor={editors?.[name]} view={viewers?.[name]} />{/each}</Grid
+						>{#each visible as name (name)}<Field
+								{ctx}
+								{name}
+								editor={editors?.[name]}
+								view={viewers?.[name]}
+							/>{/each}</Grid
 					>
 				{/if}
 				<!-- what a save was refused for stands beside the buttons, where it moves nothing; without them it is told here -->
@@ -306,10 +367,12 @@
 						{fuselage.t(form.notice.text)}
 					</Alert>
 				{/if}
-				{#if form.run !== null}<RunStatus {ctx}
+				{#if form.run !== null}<RunStatus
+						{ctx}
 						automation={form.run.automation}
 						run={form.run}
-					/>{:else if form.notice?.run !== undefined}<RunStatus {ctx}
+					/>{:else if form.notice?.run !== undefined}<RunStatus
+						{ctx}
 						automation={spec.callable}
 						run={form.notice.run}
 					/>{/if}
@@ -332,6 +395,19 @@
 						disabled={form.pending || controls.disabled}
 						onclick={() => form.reset()}>{t('clear')}</Button
 					>{/if}
+				{#if saves && form.can_save_draft && spec.target.of === 'model'}
+					<Button
+						type="button"
+						variant="outline"
+						disabled={form.pending ||
+							controls.disabled ||
+							(update && !form.dirty && !form.has_saved_draft)}
+						data-form-save-draft
+						onclick={() => {
+							if (form.save_draft() !== null) toast.success(msg(fuselage, 'draft.saved'));
+						}}>{t('saveAsDraft')}</Button
+					>
+				{/if}
 				{#if saves}
 					{@const idleSubmit = form.resubmitting
 						? msg(fuselage, 'record.resubmit')
@@ -349,7 +425,10 @@
 						type="submit"
 						disabled={!form.can_save || controls.disabled || (update && !form.dirty)}
 					>
-						{#if form.pending}<Spinner class="size-4" />{/if}<SteadyLabel text={form.pending ? pendingSubmit : idleSubmit} other={form.pending ? idleSubmit : pendingSubmit} />
+						{#if form.pending}<Spinner class="size-4" />{/if}<SteadyLabel
+							text={form.pending ? pendingSubmit : idleSubmit}
+							other={form.pending ? idleSubmit : pendingSubmit}
+						/>
 					</Button>
 				{/if}
 			</footer>{/if}

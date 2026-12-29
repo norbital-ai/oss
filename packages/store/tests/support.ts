@@ -129,7 +129,10 @@ export const exec =
 				r.rows.map((row) =>
 					// a compiled read prints each row as one JSON text (`j`): parsed as its caller parses it
 					Object.fromEntries(
-						Object.entries(row).map(([k, v]) => [k, k === 'j' && typeof v === 'string' ? printedRow(v) : json(v)])
+						Object.entries(row).map(([k, v]) => [
+							k,
+							k === 'j' && typeof v === 'string' ? printedRow(v) : json(v)
+						])
 					)
 				)
 			)

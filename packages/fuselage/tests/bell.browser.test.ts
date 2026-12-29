@@ -38,12 +38,13 @@ const opened = async (
 	let emit: (() => void) | undefined;
 	const answer = () => ({ rows: [...current], unread: current.filter((row) => !row.read).length });
 	const done = Effect.succeed<ActOutcome>({ kind: 'committed', output: null, records: [] });
-	const read = (ids: readonly string[]) => Effect.suspend(() => {
-		seen.read.push([...ids]);
-		current = current.map((row) => ids.includes(row.id) ? { ...row, read: true } : row);
-		emit?.();
-		return done;
-	});
+	const read = (ids: readonly string[]) =>
+		Effect.suspend(() => {
+			seen.read.push([...ids]);
+			current = current.map((row) => (ids.includes(row.id) ? { ...row, read: true } : row));
+			emit?.();
+			return done;
+		});
 	const view = mount(Bell, {
 		target,
 		props: {
@@ -52,12 +53,15 @@ const opened = async (
 				mark_all_notices_read: () => read(current.filter((row) => !row.read).map((row) => row.id))
 			},
 			fuselage: {
-				observe: () => Stream.callback<{ rows: NoticeRow[]; unread: number }>((queue) =>
-					Effect.sync(() => {
-						emit = () => { Queue.offerUnsafe(queue, answer()); };
-						emit();
-					})
-				)
+				observe: () =>
+					Stream.callback<{ rows: NoticeRow[]; unread: number }>((queue) =>
+						Effect.sync(() => {
+							emit = () => {
+								Queue.offerUnsafe(queue, answer());
+							};
+							emit();
+						})
+					)
 			},
 			t: (key: string) => key,
 			on_navigate: (href: string) => {
@@ -121,38 +125,47 @@ it('runs from the keyboard: moves, marks read, and opens a whole line', () =>
 		}
 	));
 
-
 it('keeps read lines steady until the next open, then moves them to the read tab', () =>
-	opened([notice('n1', 'A completed update'), notice('n2', 'Another completed update')], async (seen) => {
-		await expect.element(page.getByText('A completed update')).toBeVisible();
-		// measure the settled popover, not its open animation
-		await Promise.all(document.getAnimations().map((animation) => animation.finished));
-		const popover = document.querySelector<HTMLElement>('[data-slot="popover-content"]');
-		if (popover === null) throw new Error('Missing popover');
-		const popoverBefore = popover.getBoundingClientRect();
-		const before = page.getByRole('button', { name: /A completed update/ }).element().getBoundingClientRect();
-		await page.getByRole('button', { name: 'Mark all read', exact: true }).click();
-		await expect.poll(() => seen.read).toEqual([['n1', 'n2']]);
-		await expect.element(page.getByText('A completed update')).toBeVisible();
-		const after = page.getByRole('button', { name: /A completed update/ }).element().getBoundingClientRect();
-		expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(1);
-		expect(Math.abs(popover.getBoundingClientRect().height - popoverBefore.height)).toBeLessThanOrEqual(1);
-		await page.getByTestId('notification-bell').click();
-		await page.getByTestId('notification-bell').click();
-		await expect.element(page.getByText('You’re all caught up', { exact: true })).toBeVisible();
-		await expect.element(page.getByText('A completed update')).not.toBeInTheDocument();
-		const empty = document.querySelector<HTMLElement>('[data-notice-empty]');
-		if (empty === null) throw new Error('Missing empty inbox');
-		expect(empty.getBoundingClientRect().height).toBeGreaterThanOrEqual(140);
-		await page.getByRole('radio', { name: 'Read', exact: true }).click();
-		await expect.element(page.getByText('A completed update')).toBeVisible();
-		await expect.element(page.getByText('Another completed update')).toBeVisible();
-		await page.getByTestId('notification-bell').click();
-		await page.getByTestId('notification-bell').click();
-		await expect.element(page.getByText('A completed update')).not.toBeInTheDocument();
-		await expect.element(page.getByText('You’re all caught up', { exact: true })).toBeVisible();
-	})
-);
+	opened(
+		[notice('n1', 'A completed update'), notice('n2', 'Another completed update')],
+		async (seen) => {
+			await expect.element(page.getByText('A completed update')).toBeVisible();
+			// measure the settled popover, not its open animation
+			await Promise.all(document.getAnimations().map((animation) => animation.finished));
+			const popover = document.querySelector<HTMLElement>('[data-slot="popover-content"]');
+			if (popover === null) throw new Error('Missing popover');
+			const popoverBefore = popover.getBoundingClientRect();
+			const before = page
+				.getByRole('button', { name: /A completed update/ })
+				.element()
+				.getBoundingClientRect();
+			await page.getByRole('button', { name: 'Mark all read', exact: true }).click();
+			await expect.poll(() => seen.read).toEqual([['n1', 'n2']]);
+			await expect.element(page.getByText('A completed update')).toBeVisible();
+			const after = page
+				.getByRole('button', { name: /A completed update/ })
+				.element()
+				.getBoundingClientRect();
+			expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(1);
+			expect(
+				Math.abs(popover.getBoundingClientRect().height - popoverBefore.height)
+			).toBeLessThanOrEqual(1);
+			await page.getByTestId('notification-bell').click();
+			await page.getByTestId('notification-bell').click();
+			await expect.element(page.getByText('You’re all caught up', { exact: true })).toBeVisible();
+			await expect.element(page.getByText('A completed update')).not.toBeInTheDocument();
+			const empty = document.querySelector<HTMLElement>('[data-notice-empty]');
+			if (empty === null) throw new Error('Missing empty inbox');
+			expect(empty.getBoundingClientRect().height).toBeGreaterThanOrEqual(140);
+			await page.getByRole('radio', { name: 'Read', exact: true }).click();
+			await expect.element(page.getByText('A completed update')).toBeVisible();
+			await expect.element(page.getByText('Another completed update')).toBeVisible();
+			await page.getByTestId('notification-bell').click();
+			await page.getByTestId('notification-bell').click();
+			await expect.element(page.getByText('A completed update')).not.toBeInTheDocument();
+			await expect.element(page.getByText('You’re all caught up', { exact: true })).toBeVisible();
+		}
+	));
 
 it('hoists source and read/unread tabs onto the header row without popover or accordion layout shifts', () =>
 	opened(
@@ -172,42 +185,73 @@ it('hoists source and read/unread tabs onto the header row without popover or ac
 			const initial = popover.getBoundingClientRect();
 
 			// Title, source tabs, and read/unread icon tabs share the header row.
-			const titleBox = page.getByText(/^Notifications/).element().getBoundingClientRect();
-			const sourceTabBox = page.getByRole('radio', { name: /^Business/ }).element().getBoundingClientRect();
-			const statusTabBox = page.getByRole('radio', { name: 'Unread', exact: true }).element().getBoundingClientRect();
-			expect(Math.abs((titleBox.top + titleBox.bottom) / 2 - (sourceTabBox.top + sourceTabBox.bottom) / 2)).toBeLessThanOrEqual(4);
-			expect(Math.abs((titleBox.top + titleBox.bottom) / 2 - (statusTabBox.top + statusTabBox.bottom) / 2)).toBeLessThanOrEqual(4);
+			const titleBox = page
+				.getByText(/^Notifications/)
+				.element()
+				.getBoundingClientRect();
+			const sourceTabBox = page
+				.getByRole('radio', { name: /^Business/ })
+				.element()
+				.getBoundingClientRect();
+			const statusTabBox = page
+				.getByRole('radio', { name: 'Unread', exact: true })
+				.element()
+				.getBoundingClientRect();
+			expect(
+				Math.abs(
+					(titleBox.top + titleBox.bottom) / 2 - (sourceTabBox.top + sourceTabBox.bottom) / 2
+				)
+			).toBeLessThanOrEqual(4);
+			expect(
+				Math.abs(
+					(titleBox.top + titleBox.bottom) / 2 - (statusTabBox.top + statusTabBox.bottom) / 2
+				)
+			).toBeLessThanOrEqual(4);
 
 			// Clicking a short non-expandable notice marks it read without expanding or shifting height.
 			const shortBtn = page.getByRole('button', { name: /Sync needs attention/ }).element();
 			const shortBefore = shortBtn.getBoundingClientRect();
 			await page.getByRole('button', { name: /Sync needs attention/ }).click();
 			await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-			expect(Math.abs(shortBtn.getBoundingClientRect().height - shortBefore.height)).toBeLessThanOrEqual(1);
-			expect(Math.abs(popover.getBoundingClientRect().height - initial.height)).toBeLessThanOrEqual(1);
+			expect(
+				Math.abs(shortBtn.getBoundingClientRect().height - shortBefore.height)
+			).toBeLessThanOrEqual(1);
+			expect(Math.abs(popover.getBoundingClientRect().height - initial.height)).toBeLessThanOrEqual(
+				1
+			);
 			expect(Math.abs(popover.getBoundingClientRect().top - initial.top)).toBeLessThanOrEqual(1);
 
 			// Expanding a long notice keeps the popover box and the row's title position rock-steady.
 			const longRow = page.getByRole('button', { name: /kingdee needs attention/ }).element();
 			const longTitleBefore = longRow.getBoundingClientRect().top;
 			await page.getByRole('button', { name: 'Show more', exact: true }).click();
-			await expect.element(page.getByRole('button', { name: 'Show less', exact: true })).toBeVisible();
+			await expect
+				.element(page.getByRole('button', { name: 'Show less', exact: true }))
+				.toBeVisible();
 			await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-			expect(Math.abs(longRow.getBoundingClientRect().top - longTitleBefore)).toBeLessThanOrEqual(1);
-			expect(Math.abs(popover.getBoundingClientRect().height - initial.height)).toBeLessThanOrEqual(1);
+			expect(Math.abs(longRow.getBoundingClientRect().top - longTitleBefore)).toBeLessThanOrEqual(
+				1
+			);
+			expect(Math.abs(popover.getBoundingClientRect().height - initial.height)).toBeLessThanOrEqual(
+				1
+			);
 			expect(Math.abs(popover.getBoundingClientRect().top - initial.top)).toBeLessThanOrEqual(1);
 
 			// Switching source and read/unread tabs never changes the popover's size or position.
 			await page.getByRole('radio', { name: /^System/ }).click();
 			await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-			expect(Math.abs(popover.getBoundingClientRect().height - initial.height)).toBeLessThanOrEqual(1);
+			expect(Math.abs(popover.getBoundingClientRect().height - initial.height)).toBeLessThanOrEqual(
+				1
+			);
 			expect(Math.abs(popover.getBoundingClientRect().top - initial.top)).toBeLessThanOrEqual(1);
 
 			await page.getByRole('radio', { name: /^All/ }).click();
 			await page.getByRole('radio', { name: 'Read', exact: true }).click();
 			await expect.element(page.getByText('Archived notice')).toBeVisible();
 			await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-			expect(Math.abs(popover.getBoundingClientRect().height - initial.height)).toBeLessThanOrEqual(1);
+			expect(Math.abs(popover.getBoundingClientRect().height - initial.height)).toBeLessThanOrEqual(
+				1
+			);
 			expect(Math.abs(popover.getBoundingClientRect().top - initial.top)).toBeLessThanOrEqual(1);
 		}
 	));
@@ -221,12 +265,16 @@ it('expands long messages in place, linkifies inline URLs, and navigates via CTA
 			})
 		],
 		async (seen) => {
-			await expect.element(page.getByRole('button', { name: 'Show more', exact: true })).toBeVisible();
+			await expect
+				.element(page.getByRole('button', { name: 'Show more', exact: true }))
+				.toBeVisible();
 			await page.getByRole('button', { name: 'Show more', exact: true }).click();
 			await expect.element(page.getByText(/reconciliation and audit sign-off\./)).toBeVisible();
 			const inlineLink = page.getByRole('link', { name: 'https://erp.example.org/invoices/17774' });
 			await expect.element(inlineLink).toBeVisible();
-			await expect.element(inlineLink).toHaveAttribute('href', 'https://erp.example.org/invoices/17774');
+			await expect
+				.element(inlineLink)
+				.toHaveAttribute('href', 'https://erp.example.org/invoices/17774');
 			await page.getByRole('button', { name: 'Open reconciliation' }).click();
 			expect(seen.to).toEqual(['/app/kingdee/reconcile']);
 		}
@@ -246,5 +294,6 @@ it('keeps the source picker and read actions in reach on a phone', () =>
 			expect(mark.getBoundingClientRect().height).toBeGreaterThanOrEqual(36);
 			expect(mark.getBoundingClientRect().right).toBeLessThanOrEqual(innerWidth);
 		},
-		320, true
+		320,
+		true
 	));

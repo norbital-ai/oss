@@ -1,5 +1,10 @@
 // What a step acts with: whom it serves and with what authority, and the `ToolContext` its tools run on.
-import { type HostSkill, Port, type SearchRequest, type WorkspaceNote } from '@norbital-ai/host-api';
+import {
+	type HostSkill,
+	Port,
+	type SearchRequest,
+	type WorkspaceNote
+} from '@norbital-ai/host-api';
 import { Effect, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import { acting_member } from '../access/actor.ts';
@@ -95,7 +100,13 @@ const previewed = Effect.fnUntraced(function* (
 	const real = yield* authorities.member(db, publish, by);
 	if (real === null || !real.admin) return null;
 	const person = impersonate ? { member } : member;
-	const seen = yield* preview_as(real, authorities, db, publish, team === null ? person : { team }).pipe(
+	const seen = yield* preview_as(
+		real,
+		authorities,
+		db,
+		publish,
+		team === null ? person : { team }
+	).pipe(
 		Effect.catchTag('FuselageError', (error) =>
 			error.code === 'forbidden' || error.code === 'not_found'
 				? Effect.succeed(null)
@@ -118,8 +129,7 @@ export const makeAuthorityResolver = (
 		}
 		if ('run' in as) return yield* runAuthority(authorities, as);
 		const { member, team, preview } = as;
-		if (preview !== undefined)
-			return yield* previewed(authorities, db, publish, member, preview);
+		if (preview !== undefined) return yield* previewed(authorities, db, publish, member, preview);
 		const own = yield* authorities.member(db, publish, member);
 		if (team === undefined) return own;
 		return own?.admin && own.actor.kind === 'member'
@@ -137,8 +147,7 @@ export const servedBy = Effect.fn('Agents.servedBy')(function* (
 	{ actor }: Authority
 ) {
 	const id = conv.envoy ?? (actor.kind === 'envoy' ? actor.envoy : null);
-	if (id === null)
-		return { envoy: undefined, external: actor.kind === 'member' && actor.external };
+	if (id === null) return { envoy: undefined, external: actor.kind === 'member' && actor.external };
 	const spec = yield* envoySpec(db, id);
 	return { envoy: conv.envoy === null ? undefined : spec, external: spec?.audience === 'public' };
 });
@@ -309,11 +318,7 @@ const ingestThrough =
 			{ sha256, name, mime, key },
 			{
 				...read,
-				...(page !== undefined
-					? { page }
-					: size > TEXT_FIRST_BYTES
-						? { pictures: false }
-						: {})
+				...(page !== undefined ? { page } : size > TEXT_FIRST_BYTES ? { pictures: false } : {})
 			}
 		).pipe(Port.call('ingest', JOBS.ingestMs));
 const STAFF_SKILLS: ReadonlySet<string> = new Set(['research', 'skill-authoring']);

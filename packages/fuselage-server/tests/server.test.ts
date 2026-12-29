@@ -1,10 +1,12 @@
 // fuselage-server serves a built release through HOST_API: a fixture workspace's kit release checkpoint on the oss
 // checkout's own (`build/host-api.js`), and refuses a module that speaks a version it does not serve.
 import { symlinkSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from '@effect/vitest';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
+import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer';
 import {
 	Context,
 	Deferred,
@@ -118,6 +120,7 @@ const workspaceOn = (dir: string, name: string, source: string) =>
 		for (const dependency of [
 			'@norbital-ai/fuselage-server',
 			'@norbital-ai/host-api',
+			'@effect/platform-bun',
 			'@effect/platform-node',
 			'effect',
 			'pg'
@@ -183,7 +186,7 @@ describe('a release served through its runtime', () => {
 					try: check.run,
 					catch: (cause) => new Error(`${check.name}: ${String(cause)}`)
 				});
-		}).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Pristine.layer]))
+		}).pipe(Effect.scoped, Effect.provide([BunServices.layer, Pristine.layer]))
 	);
 
 	it.live(
@@ -240,7 +243,34 @@ describe('a release served through its runtime', () => {
 				);
 				yield* Fiber.interrupt(serving);
 				expect(yield* name(workspace, EXAMPLE)).toBe('Release fixture');
-			}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+			}).pipe(Effect.scoped, Effect.provide(BunServices.layer))
+	);
+
+	it.live('serves a release through an explicit NodeHttpServer layer', () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const { dir, workspace, built } = yield* fixture;
+			yield* hostEnv(dir);
+			const context = yield* Layer.build(
+				ServerLive({
+					workspace,
+					artifact: path.join(built, 'bundle'),
+					hostFile: EXAMPLE,
+					host: '127.0.0.1',
+					port: 0,
+					trustProxy: [],
+					httpServer: NodeHttpServer.layer(createServer, { host: '127.0.0.1', port: 0 }),
+					log: () => {}
+				})
+			);
+			const { url } = Context.get(context, Server);
+			const response = yield* Effect.promise(() => fetch(`${url}/manifest.webmanifest`));
+			expect(response.status).toBe(200);
+			const body = Schema.decodeUnknownSync(Schema.Struct({ name: Schema.String }))(
+				yield* Effect.promise(() => response.json())
+			);
+			expect(body.name).toBe('Release fixture');
+		}).pipe(Effect.scoped, Effect.provide(BunServices.layer))
 	);
 
 	it.live('refuses a release that speaks a HOST_API it does not serve', () =>
@@ -272,7 +302,7 @@ describe('a release served through its runtime', () => {
 					message: `The release speaks HOST_API ${version}; this server serves HOST_API ${SUPPORTED_HOST_API_VERSIONS.join(', ')}`
 				});
 			}
-		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+		}).pipe(Effect.scoped, Effect.provide(BunServices.layer))
 	);
 
 	it.live('fires an overdue fus_timer on server startup without receiving any HTTP request', () =>
@@ -400,6 +430,7 @@ export default automation({
 			for (const name of [
 				'@norbital-ai/fuselage-server',
 				'@norbital-ai/host-api',
+				'@effect/platform-bun',
 				'@effect/platform-node',
 				'effect',
 				'pg'
@@ -484,6 +515,6 @@ export default automation({
 					expect(remainingTimers?.rows).toEqual([{ n: 0 }]);
 				})
 			);
-		}).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Pristine.layer]))
+		}).pipe(Effect.scoped, Effect.provide([BunServices.layer, Pristine.layer]))
 	);
 });

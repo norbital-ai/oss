@@ -84,26 +84,29 @@ describe('the editor’s questions', () => {
 		})
 	);
 
-	it.live('has no answer for a word that names nothing, and says a value’s type where it has no name', () =>
-		Effect.gen(function* () {
-			const one = yield* open({
-				'src/loose.ts': 'export const loose: any = JSON.parse("1");\n'
-			});
-			const use = (line: number, column: number) => one.hover({ path: 'src/use.ts', line, column });
-			// `import`, `from`, `export` and `const` are the language's own words
-			for (const [line, column] of [
-				[1, 1],
-				[1, 18],
-				[2, 1],
-				[2, 8]
-			] as const)
-				expect(yield* use(line, column)).toBeNull();
-			expect(yield* use(2, 26)).toMatchObject({ type: '1' });
-			expect(yield* one.hover({ path: 'src/loose.ts', line: 1, column: 14 })).toMatchObject({
-				name: 'loose',
-				type: 'any'
-			});
-		})
+	it.live(
+		'has no answer for a word that names nothing, and says a value’s type where it has no name',
+		() =>
+			Effect.gen(function* () {
+				const one = yield* open({
+					'src/loose.ts': 'export const loose: any = JSON.parse("1");\n'
+				});
+				const use = (line: number, column: number) =>
+					one.hover({ path: 'src/use.ts', line, column });
+				// `import`, `from`, `export` and `const` are the language's own words
+				for (const [line, column] of [
+					[1, 1],
+					[1, 18],
+					[2, 1],
+					[2, 8]
+				] as const)
+					expect(yield* use(line, column)).toBeNull();
+				expect(yield* use(2, 26)).toMatchObject({ type: '1' });
+				expect(yield* one.hover({ path: 'src/loose.ts', line: 1, column: 14 })).toMatchObject({
+					name: 'loose',
+					type: 'any'
+				});
+			})
 	);
 
 	it.live('answers unsaved text as typed, until it is taken back', () =>
@@ -159,7 +162,9 @@ parse;
 				expect(answer).not.toHaveProperty('type');
 				expect(answer).toHaveProperty('diagnostics.0');
 			}
-			expect(yield* one.type('ReturnType<typeof total>', imports)).toMatchObject({ type: 'number' });
+			expect(yield* one.type('ReturnType<typeof total>', imports)).toMatchObject({
+				type: 'number'
+			});
 			// a function's members are each call's parameters, under the parameter's name
 			for (const [type, members, before] of [
 				[
@@ -257,7 +262,11 @@ export interface API {
 });
 
 /** Edits one after another, each with the files in error after it. */
-const EDITS: readonly (readonly [string, Readonly<Record<string, string | null>>, readonly string[]])[] = [
+const EDITS: readonly (readonly [
+	string,
+	Readonly<Record<string, string | null>>,
+	readonly string[]
+])[] = [
 	['a body edit', { 'src/alone.ts': 'export const alone: string = 2;\n' }, ['src/alone.ts']],
 	[
 		'a changed export breaks what imports it, through another file too',
@@ -301,7 +310,10 @@ const EDITS: readonly (readonly [string, Readonly<Record<string, string | null>>
 	],
 	[
 		'an addition to another module',
-		{ 'src/more.ts': "declare module './a.ts' { interface Extra { readonly size: string } }\nexport {};\n" },
+		{
+			'src/more.ts':
+				"declare module './a.ts' { interface Extra { readonly size: string } }\nexport {};\n"
+		},
 		['src/alone.ts', 'src/c.ts', 'src/limit.ts', 'src/size.ts']
 	],
 	[
@@ -320,7 +332,8 @@ describe('all errors of a workspace', () => {
 	it.live('after each edit, those a first check finds', () =>
 		Effect.gen(function* () {
 			const one = yield* open({
-				'src/a.ts': 'export const amount: number = 1;\nexport type Kind = "x" | "y";\nexport interface Extra {}\n',
+				'src/a.ts':
+					'export const amount: number = 1;\nexport type Kind = "x" | "y";\nexport interface Extra {}\n',
 				'src/b.ts':
 					"import { amount, type Kind } from './a.ts';\nexport const doubled = amount;\nexport const kind: Kind = 'x';\n",
 				'src/c.ts':
@@ -331,14 +344,18 @@ describe('all errors of a workspace', () => {
 				'src/unused.ts': 'const unused = 1;\nexport {};\n',
 				'src/global.d.ts': 'declare const LIMIT: number;\n',
 				'src/limit.ts': 'export const limit: number = LIMIT;\n',
-				'src/more.ts': "declare module './a.ts' { interface Extra { readonly size: number } }\nexport {};\n",
-				'src/size.ts': "import type { Extra } from './a.ts';\nexport const size: Extra['size'] = 1;\n"
+				'src/more.ts':
+					"declare module './a.ts' { interface Extra { readonly size: number } }\nexport {};\n",
+				'src/size.ts':
+					"import type { Extra } from './a.ts';\nexport const size: Extra['size'] = 1;\n"
 			});
 			expect(yield* one.errors()).toEqual([]);
 			for (const [what, edit, failing] of EDITS) {
 				one.edit(
 					// `a.ts` keeps what `more.ts` adds to
-					'src/a.ts' in edit ? { 'src/a.ts': `${edit['src/a.ts']}export interface Extra {}\n` } : edit
+					'src/a.ts' in edit
+						? { 'src/a.ts': `${edit['src/a.ts']}export interface Extra {}\n` }
+						: edit
 				);
 				const found = yield* one.errors();
 				expect([...new Set(found.map(({ path }) => path))].sort(), what).toEqual(failing);

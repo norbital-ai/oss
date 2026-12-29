@@ -16,7 +16,11 @@ export const manifest = Result.getOrThrow(
 		models: {
 			...base.models,
 			// a ref names its order by the import key's values
-			orders: { ...base.models.orders, key: ['title'], unique: [{ fields: ['title'], import_key: true }] },
+			orders: {
+				...base.models.orders,
+				key: ['title'],
+				unique: [{ fields: ['title'], import_key: true }]
+			},
 			tags: {
 				description: 'A tag',
 				record_label: 'record.name',
@@ -98,5 +102,7 @@ export const open = (m: EngineManifest = manifest) =>
 	});
 
 /** The same workspace bridge, dependencies and fingerprints as a native transform. */
-export const bridge_on = (db: TenantDbShape, m: EngineManifest = manifest) =>
-	(inv: Invocation) => transformBridge(m, db, inv);
+export const bridge_on =
+	(db: TenantDbShape, m: EngineManifest = manifest) =>
+	(inv: Invocation) =>
+		transformBridge(m, db, inv);

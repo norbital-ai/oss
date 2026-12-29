@@ -9,10 +9,16 @@ export function adjacentCell(cell: GridCell, rows: number, cols: number, reverse
 
 // Only ordinary single-line editors participate. A picker, multiline field or segmented
 // date already has keyboard semantics and must keep its own keys.
-const plain = 'input:is(:not([type]),[type=text],[type=email],[type=tel],[type=url],[type=number]):not(:disabled,[readonly],[role],[aria-expanded],[data-inline-editor])';
+const plain =
+	'input:is(:not([type]),[type=text],[type=email],[type=tel],[type=url],[type=number]):not(:disabled,[readonly],[role],[aria-expanded],[data-inline-editor])';
 function matrixInput(cell: HTMLElement) {
 	const input = cell.querySelector<HTMLInputElement>(plain);
-	return input?.closest('td') === cell && !input.closest('[data-date-input],[data-period-input],[data-time-range],[data-code-box],[data-tags-input]') ? input : null;
+	return input?.closest('td') === cell &&
+		!input.closest(
+			'[data-date-input],[data-period-input],[data-time-range],[data-code-box],[data-tags-input]'
+		)
+		? input
+		: null;
 }
 
 /** Editing a mounted field keeps its native text selection, shortcuts and IME. */
@@ -34,7 +40,12 @@ export function matrixEditor() {
 			'button:is([data-unit-picker],[data-period-input],[data-point-picker],[data-selector-trigger],[data-structured-expand],[data-file-collection],[role=checkbox]), textarea, [data-tags-input] input, [role=spinbutton], [contenteditable=true]'
 		);
 		const control = controls[0];
-		if (!control || control.closest('td') !== cell || control.matches(':disabled,[aria-disabled=true]')) return false;
+		if (
+			!control ||
+			control.closest('td') !== cell ||
+			control.matches(':disabled,[aria-disabled=true]')
+		)
+			return false;
 		if (control instanceof HTMLButtonElement && controls.length !== 1) return false;
 		control.focus();
 		if (control instanceof HTMLButtonElement) control.click();
@@ -86,8 +97,10 @@ export function matrixEditor() {
 		if (!enter && event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return true;
 		event.preventDefault();
 		const row = cell.parentElement;
-		const next = event.key === 'ArrowUp' || (enter && event.shiftKey)
-			? row?.previousElementSibling : row?.nextElementSibling;
+		const next =
+			event.key === 'ArrowUp' || (enter && event.shiftKey)
+				? row?.previousElementSibling
+				: row?.nextElementSibling;
 		const dest = next instanceof HTMLTableRowElement ? next.cells[cell.cellIndex] : undefined;
 		if (dest?.hasAttribute('data-column-cell')) {
 			const peer = matrixInput(dest);
@@ -102,7 +115,14 @@ export function matrixEditor() {
 }
 
 /** A staged editor gives the focus back to its grid exactly once, after the commit. */
-export function editKey(event: KeyboardEvent, cell: GridCell, rows: number, cols: number, edit: InlineEdit, focus: GridFocus) {
+export function editKey(
+	event: KeyboardEvent,
+	cell: GridCell,
+	rows: number,
+	cols: number,
+	edit: InlineEdit,
+	focus: GridFocus
+) {
 	if (event.isComposing || event.defaultPrevented) return;
 	if (event.key === 'Escape') {
 		event.preventDefault();

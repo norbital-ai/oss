@@ -3,12 +3,12 @@ import { Schema } from 'effect';
 import { canonical, type Catalog } from '@norbital-ai/store';
 import {
 	ApprovalSnapshot,
-	type ApprovalGate,
 	type ApprovalRoute,
-	type ApprovalStep,
 	type RouteGate,
 	type RouteStep
 } from '../../protocol/approval-flow.ts';
+import { stepGates } from './route.kernel.ts';
+export { stepGates };
 import type { Json } from '../../decl/values.ts';
 import type { RowData } from '../contracts.ts';
 import { storedField } from '../db/stored.ts';
@@ -27,15 +27,6 @@ export const StoredSnapshot = Schema.Struct({
 	__fuselagePriorSigners: Schema.optionalKey(Schema.Array(PriorStepSigners))
 });
 export type StoredSnapshot = typeof StoredSnapshot.Type;
-
-/** A step's gates: `all` of them, or the one gate it is (sql.ts `gates_sql` reads the same off a stored step). */
-export function stepGates(step: ApprovalStep): readonly ApprovalGate[];
-export function stepGates(step: RouteStep): readonly RouteGate[];
-export function stepGates(step: RouteStep): readonly RouteGate[] {
-	if ('all' in step) return step.all;
-	const { name: _, ...gate } = step;
-	return [gate];
-}
 
 /** Total signatures required across all steps and gates of `flow`. */
 export const totalSignatures = (flow: ApprovalRoute): number =>

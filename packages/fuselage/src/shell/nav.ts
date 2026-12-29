@@ -104,6 +104,7 @@ export function navigation_paths(
 		);
 	return [
 		'/',
+		'/install',
 		'/personal/approvals',
 		'/personal/approvals/ongoing',
 		'/personal/approvals/completed',
@@ -115,9 +116,7 @@ export function navigation_paths(
 		'/workspace/bulletin',
 		'/personal/connection',
 		'/personal/connection/skills',
-		...(personalConnections
-			? ['/personal/connection/channels', '/personal/connection/mcp']
-			: []),
+		...(personalConnections ? ['/personal/connection/channels', '/personal/connection/mcp'] : []),
 		...pages(nodes),
 		...(admin
 			? [
@@ -540,16 +539,28 @@ export type SkillRoute = {
 
 export type WorkspaceConnectionRoute =
 	| { readonly kind: 'root' }
-	| { readonly kind: 'integrations'; readonly item?: { readonly id: string; readonly panel?: IntegrationPanel } }
-	| { readonly kind: 'channels'; readonly item?: { readonly id: string; readonly panel?: ChannelPanel } }
+	| {
+			readonly kind: 'integrations';
+			readonly item?: { readonly id: string; readonly panel?: IntegrationPanel };
+	  }
+	| {
+			readonly kind: 'channels';
+			readonly item?: { readonly id: string; readonly panel?: ChannelPanel };
+	  }
 	| { readonly kind: 'mcp'; readonly item?: { readonly id: string; readonly panel?: McpPanel } }
 	| { readonly kind: 'skills'; readonly at?: SkillRoute }
-	| { readonly kind: 'envoys'; readonly item?: { readonly id: string; readonly panel?: EnvoyPanel } }
+	| {
+			readonly kind: 'envoys';
+			readonly item?: { readonly id: string; readonly panel?: EnvoyPanel };
+	  }
 	| { readonly kind: 'api_keys'; readonly id?: string };
 
 export type PersonalConnectionRoute =
 	| { readonly kind: 'root' }
-	| { readonly kind: 'channels'; readonly item?: { readonly id: string; readonly panel?: ChannelPanel } }
+	| {
+			readonly kind: 'channels';
+			readonly item?: { readonly id: string; readonly panel?: ChannelPanel };
+	  }
 	| { readonly kind: 'mcp'; readonly item?: { readonly id: string; readonly panel?: McpPanel } }
 	| { readonly kind: 'skills'; readonly at?: SkillRoute };
 
@@ -608,8 +619,7 @@ export type PersonalSettingsSubRoute =
 	| { readonly kind: 'memory'; readonly id?: string };
 
 export type PersonalApprovalsSubRoute =
-	| { readonly kind: 'ongoing' | 'completed' }
-	| { readonly kind: 'request'; readonly id: string };
+	{ readonly kind: 'ongoing' | 'completed' } | { readonly kind: 'request'; readonly id: string };
 
 export type PersonalRoute =
 	| { readonly kind: 'connection'; readonly sub: PersonalConnectionRoute }
@@ -618,13 +628,19 @@ export type PersonalRoute =
 
 export type Route =
 	| { readonly kind: 'home' }
-	| { readonly kind: 'page'; readonly app: string; readonly page: string; readonly record?: { readonly model: string; readonly id: string } }
+	| {
+			readonly kind: 'page';
+			readonly app: string;
+			readonly page: string;
+			readonly record?: { readonly model: string; readonly id: string };
+	  }
 	| { readonly kind: 'kiosk'; readonly kiosk: string; readonly page: string }
 	| { readonly kind: 'workspace'; readonly route: WorkspaceRoute }
 	| { readonly kind: 'personal'; readonly route: PersonalRoute }
 	| { readonly kind: 'sign_in'; readonly next?: string }
 	| { readonly kind: 'invite'; readonly id: string }
 	| { readonly kind: 'verify_email'; readonly token: string }
+	| { readonly kind: 'install' }
 	| { readonly kind: 'not_found' };
 
 /** The compiled page module a page or kiosk route names. */
@@ -841,17 +857,16 @@ function parseCommandCenter(rest: readonly string[]): CommandCenterRoute | null 
 		}
 		case 'memory':
 			if (b !== undefined) return null;
-			return a === undefined
-				? { kind: 'memory' }
-				: a !== ''
-					? { kind: 'memory', owner: a }
-					: null;
+			return a === undefined ? { kind: 'memory' } : a !== '' ? { kind: 'memory', owner: a } : null;
 		default:
 			return null;
 	}
 }
 
-function parseWorkspace(rest: readonly string[], hostSurfaces?: readonly HostSurface[]): WorkspaceRoute | null {
+function parseWorkspace(
+	rest: readonly string[],
+	hostSurfaces?: readonly HostSurface[]
+): WorkspaceRoute | null {
 	const [mod, ...tail] = rest;
 	if (!mod) return null;
 	switch (mod) {
@@ -864,10 +879,19 @@ function parseWorkspace(rest: readonly string[], hostSurfaces?: readonly HostSur
 			const [sub, id, ...extra] = tail;
 			if (extra.length > 0) return null;
 			const simple = named(
-				['general', 'appearance', 'billing', 'assistant', 'notifications', 'access', 'retention'] as const,
+				[
+					'general',
+					'appearance',
+					'billing',
+					'assistant',
+					'notifications',
+					'access',
+					'retention'
+				] as const,
 				sub
 			);
-			if (simple !== undefined) return id === undefined ? { kind: 'organization', sub: { kind: simple } } : null;
+			if (simple !== undefined)
+				return id === undefined ? { kind: 'organization', sub: { kind: simple } } : null;
 			if (sub === 'teams')
 				return id === undefined
 					? { kind: 'organization', sub: { kind: 'teams' } }
@@ -895,9 +919,7 @@ function parseWorkspace(rest: readonly string[], hostSurfaces?: readonly HostSur
 			return { kind: 'bulletin', path: tail.join('/') };
 		default: {
 			const full = `workspace/${rest.join('/')}`;
-			const hs = hostSurfaces?.find(
-				(s) => full === s.segment || full.startsWith(`${s.segment}/`)
-			);
+			const hs = hostSurfaces?.find((s) => full === s.segment || full.startsWith(`${s.segment}/`));
 			if (hs === undefined) return null;
 			const subPath = full.length > hs.segment.length ? full.slice(hs.segment.length + 1) : '';
 			return { kind: 'host_surface', surface: hs.key, path: subPath };
@@ -918,7 +940,8 @@ function parsePersonal(rest: readonly string[]): PersonalRoute | null {
 			const [sub, id, ...extra] = tail;
 			if (extra.length > 0) return null;
 			const simple = named(['preferences', 'notifications', 'browser'] as const, sub);
-			if (simple !== undefined) return id === undefined ? { kind: 'settings', sub: { kind: simple } } : null;
+			if (simple !== undefined)
+				return id === undefined ? { kind: 'settings', sub: { kind: simple } } : null;
 			if (sub === 'memory')
 				return id === undefined
 					? { kind: 'settings', sub: { kind: 'memory' } }
@@ -989,6 +1012,8 @@ export function route(m: ShellManifest, url: URL, hostSurfaces?: readonly HostSu
 			return seg.length === 2 && seg[1]
 				? { kind: 'verify_email', token: seg[1] }
 				: { kind: 'not_found' };
+		case 'install':
+			return seg.length === 1 ? { kind: 'install' } : { kind: 'not_found' };
 		case 'app':
 			break;
 		default:
@@ -1035,6 +1060,7 @@ export function is_open_route(m: ShellManifest, r: Route): boolean {
 		r.kind === 'sign_in' ||
 		r.kind === 'invite' ||
 		r.kind === 'verify_email' ||
+		r.kind === 'install' ||
 		(r.kind === 'page' && audience_of(appOf(m, r.app)) === 'public') ||
 		(r.kind === 'kiosk' && audience_of(kiosk_of(m, r.kiosk)) === 'public')
 	);

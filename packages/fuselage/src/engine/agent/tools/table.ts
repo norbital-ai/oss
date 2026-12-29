@@ -88,7 +88,9 @@ export const toolTable = (x: ToolContext) => {
 			const member = scriptCall(name, Schema.is(Schema.Json)(input) ? input : undefined);
 			if (member !== undefined)
 				return Effect.succeed(
-					refused({ message: `${member} is not offered: this person's access does not include it, or this step only reads.` })
+					refused({
+						message: `${member} is not offered: this person's access does not include it, or this step only reads.`
+					})
 				);
 			const names =
 				direct()

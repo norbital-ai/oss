@@ -1,6 +1,17 @@
 // Durable attempt execution and settlement share one generation's stop and parking controls.
 import { SYSTEM_COLUMNS } from '@norbital-ai/store';
-import { Clock, Deferred, Effect, Option, Predicate, PubSub, Random, Result, Schedule, Schema } from 'effect';
+import {
+	Clock,
+	Deferred,
+	Effect,
+	Option,
+	Predicate,
+	PubSub,
+	Random,
+	Result,
+	Schedule,
+	Schema
+} from 'effect';
 
 import { madeBy, originOfRun } from '../log.ts';
 import type { AutomationSpec } from '../../decl/runtime/automation.ts';
@@ -26,7 +37,17 @@ import { DELIVER } from '../integrations/outbound.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { makeParking } from '../parking.ts';
 import { Logs, RunUnits } from '../ports.ts';
-import { Automations, Deadlines, Identity, Live, Manifest, RunEnds, RunHandlers, type AutomationJob, type RunHandler } from '../services.ts';
+import {
+	Automations,
+	Deadlines,
+	Identity,
+	Live,
+	Manifest,
+	RunEnds,
+	RunHandlers,
+	type AutomationJob,
+	type RunHandler
+} from '../services.ts';
 import { retryDelay } from '../queue.ts';
 import { Chain } from '../write/sql.ts';
 import type { RunAttempt, RunError } from './attempt.ts';
@@ -37,7 +58,13 @@ import { QUEUED, type Ledger } from './ledger.ts';
 import { PRUNE, type makePruner } from './prune.ts';
 import { effectOf } from './queue.ts';
 import { liveTimerRecords, timerCurrent } from './timers.ts';
-import { scheduleChanges, scheduleKey, scheduleWrite, scheduleConflict, staleSchedule } from './schedules.ts';
+import {
+	scheduleChanges,
+	scheduleKey,
+	scheduleWrite,
+	scheduleConflict,
+	staleSchedule
+} from './schedules.ts';
 import { runPiece, type Row } from './rows.ts';
 import { duration, due_at, iso, self_schedule_due_at } from './time.ts';
 import { LIMITS } from '../contracts.ts';
@@ -52,7 +79,10 @@ export const retriable = (outcome: GuestOutcome): boolean =>
 		: outcome.kind === 'refused' && outcome.code === 'conflict';
 
 /** A model effect's run: the writer's authority (`sys_run.starter`), retried 3 times; it holds no policy of its own. */
-const EFFECT: Pick<Extract<AutomationSpec, { mode?: 'job' }>, 'description' | 'retry' | 'input' | 'output'> = {
+const EFFECT: Pick<
+	Extract<AutomationSpec, { mode?: 'job' }>,
+	'description' | 'retry' | 'input' | 'output'
+> = {
 	description: 'A model effect.',
 	retry: { attempts: 3 }
 };
@@ -67,7 +97,12 @@ const policyHolder = (head: Row, policies: readonly string[]): Holder => ({
 	admin: false
 });
 /** The columns the write itself stamps: no writer sends one. */
-const STAMPS: ReadonlySet<string> = new Set(['created_at', 'created_by', 'updated_at', 'updated_by']);
+const STAMPS: ReadonlySet<string> = new Set([
+	'created_at',
+	'created_by',
+	'updated_at',
+	'updated_by'
+]);
 /**
  * An effect's images as its writer reads them: the root fields of the writer's query of the model (`default` when it
  * holds it, else the first named query it holds, in declaration order). A writer holding none sees its own write as
@@ -81,16 +116,25 @@ function writerInput(
 	input: typeof EffectInput.Type
 ): Json {
 	const query = viewQuery(m, a, model);
-	const keep = a.admin || query === undefined ? undefined : new Set([...SYSTEM_COLUMNS, ...exposed(m, model, model, model, query)]);
+	const keep =
+		a.admin || query === undefined
+			? undefined
+			: new Set([...SYSTEM_COLUMNS, ...exposed(m, model, model, model, query)]);
 	// stored images keep int8 and numeric cells as exact text; the body reads them as the read compiler's wire values
-	const columns = new Map([...(catalog_of(m).models.get(model)?.fields.values() ?? [])]
-		.filter((field) => field.arms === undefined).map((field) => [field.column, field]));
-	const shown = (image: RowData): RowData => Object.fromEntries(Object.entries(image)
-		.filter(([field]) => keep === undefined || keep.has(field))
-		.map(([column, value]) => {
-			const field = columns.get(column);
-			return [column, field === undefined ? value : storedWireValue(field, value) ?? value];
-		}));
+	const columns = new Map(
+		[...(catalog_of(m).models.get(model)?.fields.values() ?? [])]
+			.filter((field) => field.arms === undefined)
+			.map((field) => [field.column, field])
+	);
+	const shown = (image: RowData): RowData =>
+		Object.fromEntries(
+			Object.entries(image)
+				.filter(([field]) => keep === undefined || keep.has(field))
+				.map(([column, value]) => {
+					const field = columns.get(column);
+					return [column, field === undefined ? value : (storedWireValue(field, value) ?? value)];
+				})
+		);
 	const sent = (set: RowData): RowData =>
 		Object.fromEntries(Object.entries(shown(set)).filter(([field]) => !STAMPS.has(field)));
 	return input.changes.map((change) => ({
@@ -130,8 +174,16 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 	prune: Effect.Success<ReturnType<typeof makePruner>>['prune'],
 	ended: Effect.Success<typeof makeRunsEnded>
 ) {
-	const m = yield* Manifest, db = yield* TenantDb, audit = yield* Audit, live = yield* Live, deadlines = yield* Deadlines;
-	const identity = yield* Identity, automations = yield* Automations, registry = yield* RunHandlers, ends = yield* RunEnds, logs = yield* Logs;
+	const m = yield* Manifest,
+		db = yield* TenantDb,
+		audit = yield* Audit,
+		live = yield* Live,
+		deadlines = yield* Deadlines;
+	const identity = yield* Identity,
+		automations = yield* Automations,
+		registry = yield* RunHandlers,
+		ends = yield* RunEnds,
+		logs = yield* Logs;
 	/** Per-key rapid-wake timestamps for the spin-loop breaker (`LIMITS.wakeSpin`). */
 	const wakeSpins = new Map<string, number[]>();
 	let pruneSpinsAt = 0;
@@ -180,15 +232,22 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 								text: `UPDATE sys_run s SET started_at = ${c.p(iso(yield* Clock.currentTimeMillis))}::timestamptz WHERE s.state = 'running' AND ${attemptOf(c, rows)}`,
 								params: c.params
 							})
-							.pipe(Effect.catch((cause) => Effect.logWarning('A run lease did not renew.', cause)));
+							.pipe(
+								Effect.catch((cause) => Effect.logWarning('A run lease did not renew.', cause))
+							);
 					}).pipe(Effect.repeat(Schedule.spaced(HEARTBEAT_MS)), Effect.delay(HEARTBEAT_MS))
 				),
 				work
 			)
 		);
 	const settle = Effect.fn('Runs.settle')(function* (
-		rows: readonly Row[], head: Row, spec: ExecutionSpec | undefined,
-		outcome: GuestOutcome, now: number, warnings: readonly string[], job?: AutomationJob
+		rows: readonly Row[],
+		head: Row,
+		spec: ExecutionSpec | undefined,
+		outcome: GuestOutcome,
+		now: number,
+		warnings: readonly string[],
+		job?: AutomationJob
 	) {
 		const platformRetry = yield* registry.retry(head.automation),
 			policy = spec?.retry ?? Option.getOrUndefined(platformRetry);
@@ -219,7 +278,9 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 								code: outcome.error.code,
 								message: outcome.error.message,
 								sqlstate: outcome.error.cause.sqlstate,
-								...(outcome.error.cause.outcome_unknown === true ? { outcome_unknown: true as const } : {})
+								...(outcome.error.cause.outcome_unknown === true
+									? { outcome_unknown: true as const }
+									: {})
 							}
 						: {
 								code: outcome.error.code,
@@ -275,7 +336,12 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		const schedules = state === 'succeeded' ? job?.schedules : undefined;
 		const admitted = 'EXISTS (SELECT 1 FROM done)';
 		if (schedules?.length && head.trigger?.kind === 'system' && head.trigger.cause === 'time')
-			c.assert(timerCurrent(c, { id: head.id, attempt: head.attempts, records: head.trigger.records }), 'fingerprint', null, admitted);
+			c.assert(
+				timerCurrent(c, { id: head.id, attempt: head.attempts, records: head.trigger.records }),
+				'fingerprint',
+				null,
+				admitted
+			);
 		const next = schedules?.length
 			? scheduleChanges(c, schedules, at, admitted, (s, due) => {
 					const spinKey = `${s.automation}:${s.key ?? ''}`;
@@ -311,9 +377,21 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 				attributes: { seconds: LIMITS.wakeSpin.backoffMs / 1000 }
 			});
 		}
-		const rawCommit: Effect.Effect<typeof CapturedResult.Type & { readonly next_queued: string | null | undefined }, DbError | FuselageError> = next === undefined
-			? nativeCommit(db.write, live.publish, c, CapturedResult).pipe(Effect.map((r) => ({ ...r, next_queued: undefined })))
-			: nativeCommit(scheduleWrite(c, db, job?.scheduleReads, admitted), live.publish, c, SettledWithNext, `${next}::text AS next_queued`);
+		const rawCommit: Effect.Effect<
+			typeof CapturedResult.Type & { readonly next_queued: string | null | undefined },
+			DbError | FuselageError
+		> =
+			next === undefined
+				? nativeCommit(db.write, live.publish, c, CapturedResult).pipe(
+						Effect.map((r) => ({ ...r, next_queued: undefined }))
+					)
+				: nativeCommit(
+						scheduleWrite(c, db, job?.scheduleReads, admitted),
+						live.publish,
+						c,
+						SettledWithNext,
+						`${next}::text AS next_queued`
+					);
 		const commit = rawCommit.pipe(
 			Effect.retry({ schedule: Schedule.exponential('1 second'), times: 4, while: is_transient })
 		);
@@ -338,7 +416,12 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		const settled = yield* settledEffect.pipe(
 			Effect.catchIf(scheduleConflict, () => Effect.succeed('conflict' as const)),
 			// the row stays running: its lease hands it to a later attempt
-			Effect.catch((cause) => Effect.logError('A run did not settle; its lease will reclaim it.', { run: head.id, cause }).pipe(Effect.as(undefined)))
+			Effect.catch((cause) =>
+				Effect.logError('A run did not settle; its lease will reclaim it.', {
+					run: head.id,
+					cause
+				}).pipe(Effect.as(undefined))
+			)
 		);
 		if (settled === 'conflict') return settled;
 		if (settled === undefined) return null;
@@ -347,14 +430,11 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 			.filter((row) => row.new?.['state'] !== 'queued')
 			.map((row) => row.id);
 		if (settled.next_queued !== undefined) {
-			if (settled.next_queued === null || schedules?.some((s) => s.kind === 'cancel')) yield* deadlines.settle(settled.next_queued);
+			if (settled.next_queued === null || schedules?.some((s) => s.kind === 'cancel'))
+				yield* deadlines.settle(settled.next_queued);
 			else yield* deadlines.announce(settled.next_queued);
 		}
-		if (endedIds.length > 0)
-			yield* PubSub.publish(
-				ends,
-				endedIds
-			);
+		if (endedIds.length > 0) yield* PubSub.publish(ends, endedIds);
 		// a run stopped while it ran, or handed to a later attempt, did not end here
 		if (committed.includes(head.id)) yield* ended.settled(head, outcome, { due, ms: at - now });
 		if (spinClamped && committed.includes(head.id)) yield* ended.paced(head);
@@ -362,14 +442,20 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 			retry &&
 			settled.captured.length > 0 &&
 			settled.captured.every((row) => row.new?.['state'] === 'stopped');
-		return settled.next_queued == null ? (stoppedByDisable ? null : due) : Date.parse(settled.next_queued);
+		return settled.next_queued == null
+			? stoppedByDisable
+				? null
+				: due
+			: Date.parse(settled.next_queued);
 	});
 	/**
 	 * A long 2-arg `ctx.query.<model>(read, onBatch)` yielded a durable continuation slice: requeue immediately with
 	 * `progress -> '$scan'` preserved and attempts reset so the next slice starts with a fresh crossing/CPU budget
 	 * (or settle directly to `'stopped'` if the automation was turned off while running).
 	 */
-	const requeueContinuation = Effect.fn('Runs.requeueContinuation')(function* (rows: readonly Row[]) {
+	const requeueContinuation = Effect.fn('Runs.requeueContinuation')(function* (
+		rows: readonly Row[]
+	) {
 		const at = yield* Clock.currentTimeMillis;
 		const c = new Chain();
 		const disabled = isDisabledSql('s.automation');
@@ -410,7 +496,8 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		}
 		return at;
 	});
-	const execute = Effect.fn('Runs.execute')(function* (rows: readonly Row[], ledger: Ledger = QUEUED) {
+	const execute = Effect.fn('Runs.execute')(
+		function* (rows: readonly Row[], ledger: Ledger = QUEUED) {
 			const first = rows[0];
 			if (first === undefined) return [];
 			if (!ANSWERING.has(first.automation)) {
@@ -426,9 +513,13 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 				const records = yield* liveTimerRecords(db, first.id, first.attempts);
 				if (records.length === 0) {
 					const c = new Chain();
-					runPiece(c, 'skipped', `UPDATE sys_run s SET state='skipped',
+					runPiece(
+						c,
+						'skipped',
+						`UPDATE sys_run s SET state='skipped',
 						finished_at=${c.p(iso(yield* Clock.currentTimeMillis))}::timestamptz
-						WHERE state='running' AND ${attemptOf(c, rows)}`);
+						WHERE state='running' AND ${attemptOf(c, rows)}`
+					);
 					const skipped = yield* nativeCommit(db.write, live.publish, c, CapturedResult);
 					if (skipped.captured.length) yield* PubSub.publish(ends, [first.id]);
 					return [];
@@ -443,7 +534,8 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 			let activeJob: AutomationJob | undefined;
 			if (spec !== undefined) parking.enter(head.id);
 			let input: Json = head.input;
-			const decoded = spec?.input === undefined ? undefined : decodeAutomationInput(spec.input, input);
+			const decoded =
+				spec?.input === undefined ? undefined : decodeAutomationInput(spec.input, input);
 			let outcome: GuestOutcome;
 			const handler =
 				head.automation === PRUNE
@@ -465,7 +557,12 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 							error:
 								error._tag === 'FuselageError'
 									? error
-									: FuselageError.make(is_transient(error) ? 'upstream' : 'internal', 'guest', error.message, error)
+									: FuselageError.make(
+											is_transient(error) ? 'upstream' : 'internal',
+											'guest',
+											error.message,
+											error
+										)
 						} satisfies GuestOutcome)
 					)
 				);
@@ -511,20 +608,34 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 							'The effect run input did not decode.'
 						)
 					};
-				else if (writer !== undefined && Result.isFailure(writer)) outcome = { kind: 'failed', error: writer.failure };
+				else if (writer !== undefined && Result.isFailure(writer))
+					outcome = { kind: 'failed', error: writer.failure };
 				else {
 					// an effect's images as its writer reads them, handed over as the body's first argument
-					if (effect !== undefined && images !== undefined && Option.isSome(images) && writer !== undefined && Result.isSuccess(writer))
+					if (
+						effect !== undefined &&
+						images !== undefined &&
+						Option.isSome(images) &&
+						writer !== undefined &&
+						Result.isSuccess(writer)
+					)
 						input = writerInput(m, writer.success, effect.model, images.value);
 					const halt = yield* Deferred.make<void>();
 					halts.set(head.id, halt);
 					const job: AutomationJob = {
-						ids: rows.map((row) => row.id), record: ledger.record, halt,
-						stopped: () => stopping.has(head.id), stop: () => stopping.add(head.id), dues, warnings,
+						ids: rows.map((row) => row.id),
+						record: ledger.record,
+						halt,
+						stopped: () => stopping.has(head.id),
+						stop: () => stopping.add(head.id),
+						dues,
+						warnings,
 						schedules: []
 					};
 					activeJob = job;
-					outcome = yield* automations.invoke(head, holder, input, job).pipe(Effect.ensuring(Effect.sync(() => halts.delete(head.id))));
+					outcome = yield* automations
+						.invoke(head, holder, input, job)
+						.pipe(Effect.ensuring(Effect.sync(() => halts.delete(head.id))));
 					if (job.suspension !== undefined) {
 						const due = yield* requeueContinuation(rows);
 						if (due !== null) dues.push(due);

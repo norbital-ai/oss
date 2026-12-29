@@ -5,10 +5,22 @@ import { Schema } from 'effect';
 /** Values produced by the tenant-controlled prelude, decoded before the host or engine consumes them. */
 export const GuestFinalSchema = Schema.Union([
 	Schema.Tuple([Schema.Literal('ok'), Schema.String]),
-	Schema.Tuple([Schema.Literal('refused'), Schema.String, Schema.NullOr(Schema.String), Schema.NullOr(Schema.Int), Schema.String]),
+	Schema.Tuple([
+		Schema.Literal('refused'),
+		Schema.String,
+		Schema.NullOr(Schema.String),
+		Schema.NullOr(Schema.Int),
+		Schema.String
+	]),
 	Schema.Tuple([Schema.Literal('missing'), Schema.String]),
 	Schema.Tuple([Schema.Literal('error'), Schema.String, Schema.String, Schema.String]),
-	Schema.Tuple([Schema.Literal('error'), Schema.String, Schema.String, Schema.String, Schema.String])
+	Schema.Tuple([
+		Schema.Literal('error'),
+		Schema.String,
+		Schema.String,
+		Schema.String,
+		Schema.String
+	])
 ]);
 /** A guest invocation's end state as the prelude reports it (`GuestFinalSchema`). */
 export type GuestFinal = typeof GuestFinalSchema.Type;
@@ -28,9 +40,11 @@ export const GuestTurnSchema = Schema.Struct({
 });
 /** One guest turn (`GuestTurnSchema`). */
 export type GuestTurn = typeof GuestTurnSchema.Type;
-/** A compiled guest bundle the runner loads: its JavaScript source, optional source map and embedded assets. */
+/** A compiled guest bundle the runner loads: its JavaScript source, optional pre-lowered script, source map and embedded assets. */
 export type GuestProgram = {
 	source: string;
+	/** Optional pre-lowered classic script (`lower_guest_module(source)`) emitted by `fuselage build` so guest workers skip `parseSync`. */
+	script?: string;
 	source_map?: string;
 	assets?: Readonly<Record<string, Uint8Array>>;
 };

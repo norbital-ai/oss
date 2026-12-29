@@ -34,7 +34,14 @@ A phone number: a country calling-code picker (flag and code) joined to the numb
 	import { claimFieldControl, ui_text } from '../primitives/utils.js';
 	import { callingCode, groupDigits, regionOf, splitPhone, toE164 } from './phone.js';
 
-	let { ctx, value, on_change, id = claimFieldControl(), disabled = false, invalid = false }: PhoneInputProps = $props();
+	let {
+		ctx,
+		value,
+		on_change,
+		id = claimFieldControl(),
+		disabled = false,
+		invalid = false
+	}: PhoneInputProps = $props();
 	const host = $derived(ctx.ui.kinds);
 	const t = ui_text();
 	const home = $derived(regionOf(host.locale));
@@ -67,17 +74,23 @@ A phone number: a country calling-code picker (flag and code) joined to the numb
 	let last: Value | undefined;
 	watch.pre(
 		// an outside value (reset, refusal) replaces the draft; our own echo does not
-		() => value === last ? null : {
-			value,
-			parsed: typeof value === 'string' ? splitPhone(value, region) : null
-		},
+		() =>
+			value === last
+				? null
+				: {
+						value,
+						parsed: typeof value === 'string' ? splitPhone(value, region) : null
+					},
 		(next) => {
 			if (next === null) return;
 			last = next.value;
 			if (next.parsed !== null) region = next.parsed.region;
-			text = next.parsed !== null
-				? groupDigits(next.parsed.national)
-				: typeof next.value === 'string' ? next.value : '';
+			text =
+				next.parsed !== null
+					? groupDigits(next.parsed.national)
+					: typeof next.value === 'string'
+						? next.value
+						: '';
 			blurred = false;
 		}
 	);

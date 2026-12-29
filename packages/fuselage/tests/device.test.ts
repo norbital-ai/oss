@@ -26,9 +26,9 @@ it('prefers optional native Device, retains browser support and reports absence'
 		source: 'native',
 		api: native
 	});
-	expect(resolve_device({ geolocation: { source: 'browser', api: browser } }).geolocation?.api).toBe(
-		browser
-	);
+	expect(
+		resolve_device({ geolocation: { source: 'browser', api: browser } }).geolocation?.api
+	).toBe(browser);
 	vi.stubGlobal('window', {});
 	vi.stubGlobal('navigator', {});
 	expect(resolve_device()).toEqual({});
@@ -82,7 +82,13 @@ it.effect(
 			expect(apis.geolocation?.source).toBe('native');
 			expect(apis.platform).toBe('ios');
 			expect(Object.keys(apis).sort()).toEqual([
-				'camera', 'geolocation', 'navigation', 'notices', 'notifications', 'platform', 'push'
+				'camera',
+				'geolocation',
+				'navigation',
+				'notices',
+				'notifications',
+				'platform',
+				'push'
 			]);
 			expect(background.status).not.toHaveBeenCalled();
 			expect(notifications.status).not.toHaveBeenCalled();
@@ -233,46 +239,68 @@ it('validates native Promise results without losing permission states, receivers
 	class PermissionPort {
 		response: unknown = Promise.resolve('prompt');
 		opened = 0;
-		status() { return this.response; }
-		request() { return this.response; }
-		async open_settings() { this.opened++; }
+		status() {
+			return this.response;
+		}
+		request() {
+			return this.response;
+		}
+		async open_settings() {
+			this.opened++;
+		}
 	}
 	const port = new PermissionPort();
 	let authorization: unknown = { enabled: true, always: false };
 	let endpoint: unknown = {
-		kind: 'apns', endpoint: 'ab',
+		kind: 'apns',
+		endpoint: 'ab',
 		keys: { topic: 'ai.norbital.app', environment: 'production', team_id: 'TEAM' }
 	};
 	let completion: unknown = undefined;
-	const started: string[] = [], opened: string[] = [];
+	const started: string[] = [],
+		opened: string[] = [];
 	vi.stubGlobal('navigator', {});
-	vi.stubGlobal('window', { fuselage_device: {
-		camera: port,
-		geolocation: {
-			source: 'native', api: geolocation(2),
-			background: {
-				status: () => Promise.resolve(authorization),
-				open_settings: async () => undefined
-			}
-		},
-		push: { register: () => Promise.resolve(endpoint) },
-		notices: {
-			start: (options: { url: string }) => {
-				started.push(options.url);
-				return Promise.resolve(completion);
+	vi.stubGlobal('window', {
+		fuselage_device: {
+			camera: port,
+			geolocation: {
+				source: 'native',
+				api: geolocation(2),
+				background: {
+					status: () => Promise.resolve(authorization),
+					open_settings: async () => undefined
+				}
 			},
-			stop: () => Promise.resolve(completion)
-		},
-		navigation: { open_external: (url: string) => {
-			opened.push(url);
-			return Promise.resolve(completion);
-		} }
-	} });
+			push: { register: () => Promise.resolve(endpoint) },
+			notices: {
+				start: (options: { url: string }) => {
+					started.push(options.url);
+					return Promise.resolve(completion);
+				},
+				stop: () => Promise.resolve(completion)
+			},
+			navigation: {
+				open_external: (url: string) => {
+					opened.push(url);
+					return Promise.resolve(completion);
+				}
+			}
+		}
+	});
 	const device = resolve_device();
-	const camera = device.camera, background = device.geolocation?.background,
-		push = device.push, notices = device.notices, navigation = device.navigation;
-	if (camera === undefined || background === undefined || push === undefined ||
-		notices === undefined || navigation === undefined) throw new Error('Missing native device capability');
+	const camera = device.camera,
+		background = device.geolocation?.background,
+		push = device.push,
+		notices = device.notices,
+		navigation = device.navigation;
+	if (
+		camera === undefined ||
+		background === undefined ||
+		push === undefined ||
+		notices === undefined ||
+		navigation === undefined
+	)
+		throw new Error('Missing native device capability');
 	for (const state of ['granted', 'prompt', 'denied']) {
 		port.response = Promise.resolve(state);
 		expect(await camera.status()).toBe(state);
@@ -316,14 +344,18 @@ it('validates notification tap payloads and unsubscribe results while retaining 
 		status: async () => 'granted',
 		request: async () => 'granted',
 		open_settings: async () => undefined,
-		show: async (value: unknown) => { shown.push(value); },
+		show: async (value: unknown) => {
+			shown.push(value);
+		},
 		on_open(listener: (value: unknown) => void) {
 			this.listeners.add(listener);
 			listener('/inbox?record=jobs/1');
-			return malformed_unsubscribe ? false : () => {
-				this.listeners.delete(listener);
-				return cleanup_result;
-			};
+			return malformed_unsubscribe
+				? false
+				: () => {
+						this.listeners.delete(listener);
+						return cleanup_result;
+					};
 		}
 	};
 	vi.stubGlobal('navigator', {});
@@ -354,22 +386,37 @@ it('validates notification tap payloads and unsubscribe results while retaining 
 it('decodes full native location callbacks, options and watch handles while retaining cancellation', () => {
 	const point = {
 		coords: {
-			latitude: 1.3, longitude: 103.8, accuracy: 4, altitude: null,
-			altitudeAccuracy: null, heading: null, speed: 0
+			latitude: 1.3,
+			longitude: 103.8,
+			accuracy: 4,
+			altitude: null,
+			altitudeAccuracy: null,
+			heading: null,
+			speed: 0
 		},
 		timestamp: 1234
 	};
 	const problem = {
-		code: 3, message: 'Timed out', PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3
+		code: 3,
+		message: 'Timed out',
+		PERMISSION_DENIED: 1,
+		POSITION_UNAVAILABLE: 2,
+		TIMEOUT: 3
 	};
 	class NativePosition {
-		get coords() { return point.coords; }
-		get timestamp() { return point.timestamp; }
+		get coords() {
+			return point.coords;
+		}
+		get timestamp() {
+			return point.timestamp;
+		}
 	}
 	const watched = new Map<number, (value: unknown) => void>();
 	const options_seen: Array<PositionOptions | undefined> = [];
-	let current_point: unknown = new NativePosition(), current_error: unknown = undefined;
-	let current_result: unknown = undefined, handle: unknown = 7;
+	let current_point: unknown = new NativePosition(),
+		current_error: unknown = undefined;
+	let current_result: unknown = undefined,
+		handle: unknown = 7;
 	const native = {
 		watched,
 		getCurrentPosition(
@@ -387,13 +434,16 @@ it('decodes full native location callbacks, options and watch handles while reta
 			this.watched.set(7, success);
 			return handle;
 		},
-		clearWatch(id: number) { this.watched.delete(id); }
+		clearWatch(id: number) {
+			this.watched.delete(id);
+		}
 	};
 	vi.stubGlobal('navigator', {});
 	vi.stubGlobal('window', { fuselage_device: { geolocation: { source: 'native', api: native } } });
 	const api = resolve_device().geolocation?.api;
 	if (api === undefined) throw new Error('Missing native location');
-	const received: unknown[] = [], errors: GeolocationPositionError[] = [];
+	const received: unknown[] = [],
+		errors: GeolocationPositionError[] = [];
 	const receive = (value: GeolocationPosition) => {
 		received.push(value.toJSON());
 		expect(value.coords.toJSON()).toEqual(point.coords);

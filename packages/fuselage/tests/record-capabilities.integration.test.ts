@@ -10,7 +10,17 @@ import { read_engine } from '../src/engine/query/engine.ts';
 import { toPred } from '../src/engine/access/pred.ts';
 import { delete_verdict, type WriteEngine } from '../src/engine/write/act.ts';
 import { record_capabilities } from '../src/engine/capabilities/record.ts';
-import { admin, arm, authority, delete_arm, grants, manifest, NOW, TODAY, write_arm } from './write-fixture.ts';
+import {
+	admin,
+	arm,
+	authority,
+	delete_arm,
+	grants,
+	manifest,
+	NOW,
+	TODAY,
+	write_arm
+} from './write-fixture.ts';
 import { exposure } from '../src/engine/access/exposure.ts';
 import type { RecordParentContext } from '../src/protocol/record-contracts.ts';
 import { act_one } from './support/act-one.ts';
@@ -35,7 +45,8 @@ const required = <T>(value: T | undefined): T => {
 	return value;
 };
 /** A pooled database for the capability reads. */
-const setup = () => Effect.flatMap(TestDb.open(manifest), (pg) => withDb(TenantDb.typed(PgliteDb.make(pg))));
+const setup = () =>
+	Effect.flatMap(TestDb.open(manifest), (pg) => withDb(TenantDb.typed(PgliteDb.make(pg))));
 const withDb = (db: TenantDbShape) =>
 	Effect.gen(function* () {
 		let n = 0;
@@ -131,7 +142,10 @@ it.live(
 			const { parent, child } = yield* create();
 			const source: EngineManifest = {
 				...manifest,
-				exposures: { ...manifest.exposures, lines: { queries: { default: { lines: { fields: 'all' } } } } }
+				exposures: {
+					...manifest.exposures,
+					lines: { queries: { default: { lines: { fields: 'all' } } } }
+				}
 			};
 			const readOnly = grants('lines', { create: [], update: [], delete: [] });
 			const layer = { 'orders.lines': ['label', 'amount'] };
@@ -196,7 +210,9 @@ it.live(
 					read: {
 						default: {
 							orders: [arm()],
-							'orders.lines': [arm(yield* toPred(source, 'lines', { order: { is: { title: { eq: 'Desk' } } } }))]
+							'orders.lines': [
+								arm(yield* toPred(source, 'lines', { order: { is: { title: { eq: 'Desk' } } } }))
+							]
 						}
 					},
 					update: [write_arm(layer)]
@@ -204,7 +220,9 @@ it.live(
 				lines: readOnly
 			});
 			expect(
-				(yield* capabilities('lines', child, related, { manifest: source }, context))?.fields['amount']?.writable
+				(yield* capabilities('lines', child, related, { manifest: source }, context))?.fields[
+					'amount'
+				]?.writable
 			).toBe(true);
 			const other = yield* write('orders', 'create', [{ title: 'Other' }]);
 			const otherParent = other.find((row) => row.model === 'orders');
@@ -254,7 +272,10 @@ it.live('free links and declared unlinks gain only their nested foreign-key capa
 			...manifest,
 			exposures: {
 				...manifest.exposures,
-				tags: { queries: { default: { tags: { fields: 'all' } } }, create: { columns: { tags: ['name'] } } }
+				tags: {
+					queries: { default: { tags: { fields: 'all' } } },
+					create: { columns: { tags: ['name'] } }
+				}
 			}
 		};
 		const records = yield* write('tags', 'create', [{ name: 'Free' }], source);
@@ -271,13 +292,8 @@ it.live('free links and declared unlinks gain only their nested foreign-key capa
 		expect(linking?.delete.allowed).toBe(false);
 		yield* write('orders', 'update', [{ target: parent, set: { tags: { link: [tag.id] } } }]);
 		expect(
-			(yield* capabilities(
-				'tags',
-				tag.id,
-				auth,
-				{ manifest: source },
-				context
-			))?.fields['order']?.writable
+			(yield* capabilities('tags', tag.id, auth, { manifest: source }, context))?.fields['order']
+				?.writable
 		).toBe(true);
 	})
 );
@@ -291,7 +307,10 @@ it.live('publishes the fields of the query the caller reads; a query it lacks hi
 			...manifest,
 			exposures: {
 				...manifest.exposures,
-				orders: { ...orders, queries: { ...orders.queries, brief: { orders: { fields: ['note', 'status'] } } } }
+				orders: {
+					...orders,
+					queries: { ...orders.queries, brief: { orders: { fields: ['note', 'status'] } } }
+				}
 			}
 		};
 		const auth = authority({
@@ -413,7 +432,9 @@ it.live('rechecks a many-relation read scope before exposing record capabilities
 	Effect.gen(function* () {
 		const { db, write, create, capabilities } = yield* setup();
 		const { parent, child } = yield* create();
-		const predicate = yield* toPred(manifest, 'orders', { lines: { some: { amount: { gte: 1 } } } });
+		const predicate = yield* toPred(manifest, 'orders', {
+			lines: { some: { amount: { gte: 1 } } }
+		});
 		const auth = authority({
 			orders: grants('orders', {
 				read: { default: { orders: [arm(predicate)] } },
@@ -514,7 +535,9 @@ it.live('sync-owned fields stay readable and local fields remain writable', () =
 				orders: {
 					...orders,
 					create: { columns: { orders: ['title'] } },
-					update: { columns: { ...required(orders.update).columns, orders: ['title', 'note', 'status'] } },
+					update: {
+						columns: { ...required(orders.update).columns, orders: ['title', 'note', 'status'] }
+					},
 					syncs: { erp: { with: 'erp', read: true } }
 				}
 			},
@@ -539,7 +562,10 @@ it.live('sync-owned fields stay readable and local fields remain writable', () =
 		const reader = authority({ orders: grants('orders') });
 		expect((yield* exposure(source, reader))['orders']?.syncs).toBeUndefined();
 		expect(
-			(yield* exposure(source, { ...reader, capabilities: { ...reader.capabilities, syncs: ['orders.erp'] } }))['orders']?.syncs
+			(yield* exposure(source, {
+				...reader,
+				capabilities: { ...reader.capabilities, syncs: ['orders.erp'] }
+			}))['orders']?.syncs
 		).toEqual({ erp: { kind: 'remote', with: 'erp' } });
 	})
 );
@@ -597,50 +623,61 @@ it.live(
 		})
 );
 
-it.live("records asked together are each judged on their own, in one read and one guest run per verb", () =>
-	Effect.gen(function* () {
-		const { db, write, batch } = yield* setup();
-		const ids = (yield* write('orders', 'create', [{ title: 'Desk' }, { title: 'Chair' }, { title: 'Lamp' }]))
-			.filter((row) => row.model === 'orders')
-			.map((row) => row.id);
-		const auth = authority({
-			orders: grants('orders', {
-				update: [write_arm({ orders: ['note'] }, true)],
-				delete: [delete_arm(true)]
-			})
-		});
-		const runs: (readonly { readonly target: string; readonly input: Json }[])[] = [];
-		const chair = JSON.stringify(ids[1]);
-		// the one verdict refuses the chair alone: the rows beside it keep theirs
-		const engine: Partial<WriteEngine> = {
-			guest: {
-				invoke: () => Effect.die(new Error('A verdict runs with its batch.')),
-				invokeProgram: () => Effect.die(new Error('No supplied program runs here.')),
-				invokeEach: (_invocation, parts) =>
-					Effect.sync(() => {
-						runs.push(parts);
-						return parts.map(({ input }) => ({
-							kind: 'ok' as const,
-							output: JSON.stringify(input).includes(chair) ? { kind: 'refuse', message: 'Not this one.' } : { kind: 'allow' }
-						}));
-					})
-			}
-		};
-		let reads = 0;
-		const counted: TenantDbShape = { ...db, read: (statements) => (reads++, db.read(statements)) };
-		const many = yield* batch('orders', ids, auth, { ...engine, db: counted });
-		const together = reads;
-		expect(many.map((advice) => advice?.update.allowed)).toEqual([true, false, true]);
-		expect(many.map((advice) => advice?.delete.allowed)).toEqual([true, false, true]);
-		expect(runs.map((parts) => parts.map(({ target }) => target))).toEqual([
-			ids.map(() => 'p.orders.update'),
-			ids.map(() => 'p.orders.delete')
-		]);
-		// one record asks as many reads as three
-		reads = 0;
-		yield* batch('orders', ids.slice(0, 1), auth, { ...engine, db: counted });
-		expect(together).toBe(reads);
-	})
+it.live(
+	'records asked together are each judged on their own, in one read and one guest run per verb',
+	() =>
+		Effect.gen(function* () {
+			const { db, write, batch } = yield* setup();
+			const ids = (yield* write('orders', 'create', [
+				{ title: 'Desk' },
+				{ title: 'Chair' },
+				{ title: 'Lamp' }
+			]))
+				.filter((row) => row.model === 'orders')
+				.map((row) => row.id);
+			const auth = authority({
+				orders: grants('orders', {
+					update: [write_arm({ orders: ['note'] }, true)],
+					delete: [delete_arm(true)]
+				})
+			});
+			const runs: (readonly { readonly target: string; readonly input: Json }[])[] = [];
+			const chair = JSON.stringify(ids[1]);
+			// the one verdict refuses the chair alone: the rows beside it keep theirs
+			const engine: Partial<WriteEngine> = {
+				guest: {
+					invoke: () => Effect.die(new Error('A verdict runs with its batch.')),
+					invokeProgram: () => Effect.die(new Error('No supplied program runs here.')),
+					invokeEach: (_invocation, parts) =>
+						Effect.sync(() => {
+							runs.push(parts);
+							return parts.map(({ input }) => ({
+								kind: 'ok' as const,
+								output: JSON.stringify(input).includes(chair)
+									? { kind: 'refuse', message: 'Not this one.' }
+									: { kind: 'allow' }
+							}));
+						})
+				}
+			};
+			let reads = 0;
+			const counted: TenantDbShape = {
+				...db,
+				read: (statements) => (reads++, db.read(statements))
+			};
+			const many = yield* batch('orders', ids, auth, { ...engine, db: counted });
+			const together = reads;
+			expect(many.map((advice) => advice?.update.allowed)).toEqual([true, false, true]);
+			expect(many.map((advice) => advice?.delete.allowed)).toEqual([true, false, true]);
+			expect(runs.map((parts) => parts.map(({ target }) => target))).toEqual([
+				ids.map(() => 'p.orders.update'),
+				ids.map(() => 'p.orders.delete')
+			]);
+			// one record asks as many reads as three
+			reads = 0;
+			yield* batch('orders', ids.slice(0, 1), auth, { ...engine, db: counted });
+			expect(together).toBe(reads);
+		})
 );
 
 it.live('a delete verdict reads every record once and judges them in one verdict', () =>
@@ -656,7 +693,16 @@ it.live('a delete verdict reads every record once and judges them in one verdict
 		const engine: WriteEngine = {
 			manifest,
 			db: counted,
-			...checks(() => ({ kind: 'approve', flow: { steps: [{ name: 'Review', teams: ['t'], users: [], required: 1 }], superseded_by: [] } }), calls)
+			...checks(
+				() => ({
+					kind: 'approve',
+					flow: {
+						steps: [{ name: 'Review', teams: ['t'], users: [], required: 1 }],
+						superseded_by: []
+					}
+				}),
+				calls
+			)
 		};
 		expect(yield* delete_verdict(engine, 'orders', ids, auth, bindings)).toBe('approve');
 		expect(reads).toBe(1);
@@ -665,7 +711,9 @@ it.live('a delete verdict reads every record once and judges them in one verdict
 			target: 'p.orders.delete',
 			input: ids.map((id) => ({ before: { id }, set: {}, after: null }))
 		});
-		expect(yield* delete_verdict(engine, 'orders', [ids[0] ?? '', crypto.randomUUID()], auth, bindings)).toBe('refuse');
+		expect(
+			yield* delete_verdict(engine, 'orders', [ids[0] ?? '', crypto.randomUUID()], auth, bindings)
+		).toBe('refuse');
 	})
 );
 
@@ -732,7 +780,9 @@ it.effect('exposure reports redacted non-hidden fields omitted by a narrow query
 				}
 			})
 		);
-		expect(Object.keys(writer['orders']?.fields ?? {})).toEqual(expect.arrayContaining(['title', 'note']));
+		expect(Object.keys(writer['orders']?.fields ?? {})).toEqual(
+			expect.arrayContaining(['title', 'note'])
+		);
 		expect(writer['orders']?.write_only).toEqual(['note']);
 	})
 );

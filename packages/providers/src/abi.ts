@@ -39,8 +39,7 @@ export type LinkDef = {
 				attachments: readonly OutboundAttachment[] | undefined
 		  ) => Effect.Effect<SendReceipt, ProviderFailure>)
 		| undefined;
-	readonly typing?:
-		((to: string, on: boolean) => Effect.Effect<void, ProviderFailure>) | undefined;
+	readonly typing?: ((to: string, on: boolean) => Effect.Effect<void, ProviderFailure>) | undefined;
 	readonly request?: ((op: Json) => Effect.Effect<Json, ProviderFailure>) | undefined;
 	readonly read?:
 		| ((
@@ -67,12 +66,12 @@ type Translated<T> = [T] extends [LocalText]
 	: T extends PromiseLike<unknown>
 		? T
 		: T extends (...args: infer A) => infer R
-		? (...args: A) => Translated<R>
-		: T extends readonly (infer E)[]
-			? readonly Translated<E>[]
-			: T extends object
-				? { readonly [K in keyof T]: Translated<T[K]> }
-				: T;
+			? (...args: A) => Translated<R>
+			: T extends readonly (infer E)[]
+				? readonly Translated<E>[]
+				: T extends object
+					? { readonly [K in keyof T]: Translated<T[K]> }
+					: T;
 /** A provider written as Effects: `open` acquires the link's resources in the scope `close` ends. */
 export type ProviderDef = Translated<Omit<Provider, 'open' | 'describe'>> & {
 	/** Labels the workspace's own definition authored pass through untranslated. */

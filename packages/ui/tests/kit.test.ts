@@ -219,32 +219,40 @@ it('logs: a JSON payload previews compact and highlighted, also when JSON-encode
 	assert.equal(text(`big ${JSON.stringify({ a: 'x'.repeat(1000) })}`).length, 404);
 });
 
-it.live('logs: 10k rows render a window, inspector opens on click, and density/export helpers work', () =>
-	browser(async () => {
-		const rows = Array.from({ length: 10_000 }, (_, i): LogViewerEntry => ({
-			id: String(i),
-			at: 1_700_000_000_000 + i * 1000,
-			level: i % 7 ? 'info' : 'warn',
-			message: `line ${i}`,
-			source: i % 2 ? 'worker' : null,
-			event: 'tick',
-			meta: [{ key: 'event', label: 'Event', value: 'tick', mono: true }]
-		}));
-		const v = show({ part: 'logs', rows });
-		const lines = v.target.querySelectorAll<HTMLButtonElement>('[data-log-level]');
-		assert.ok(
-			lines.length > 0 && lines.length < 100,
-			`virtualized: ${lines.length} rows in the DOM`
-		);
-		lines[0]?.click();
-		flushSync();
-		assert.ok(v.target.querySelector('[data-log-inspector]') !== null, 'inspector opens on row click');
-		assert.ok(densityBuckets(rows.slice(0, 20)).length > 0);
-		assert.match(formatLogTime('2026-12-25T13:54:50.123Z', 'utc').iso, /^2026-12-25T13:54:50/);
-		assert.equal(entriesToJsonl(rows.slice(0, 2)).split('\n').length, 2);
-		assert.match(entriesToCsv(rows.slice(0, 1), [{ key: 'source', label: 'Source' }]), /^time,level,source,message\n/);
-		await v.done();
-	})
+it.live(
+	'logs: 10k rows render a window, inspector opens on click, and density/export helpers work',
+	() =>
+		browser(async () => {
+			const rows = Array.from({ length: 10_000 }, (_, i): LogViewerEntry => ({
+				id: String(i),
+				at: 1_700_000_000_000 + i * 1000,
+				level: i % 7 ? 'info' : 'warn',
+				message: `line ${i}`,
+				source: i % 2 ? 'worker' : null,
+				event: 'tick',
+				meta: [{ key: 'event', label: 'Event', value: 'tick', mono: true }]
+			}));
+			const v = show({ part: 'logs', rows });
+			const lines = v.target.querySelectorAll<HTMLButtonElement>('[data-log-level]');
+			assert.ok(
+				lines.length > 0 && lines.length < 100,
+				`virtualized: ${lines.length} rows in the DOM`
+			);
+			lines[0]?.click();
+			flushSync();
+			assert.ok(
+				v.target.querySelector('[data-log-inspector]') !== null,
+				'inspector opens on row click'
+			);
+			assert.ok(densityBuckets(rows.slice(0, 20)).length > 0);
+			assert.match(formatLogTime('2026-12-25T13:54:50.123Z', 'utc').iso, /^2026-12-25T13:54:50/);
+			assert.equal(entriesToJsonl(rows.slice(0, 2)).split('\n').length, 2);
+			assert.match(
+				entriesToCsv(rows.slice(0, 1), [{ key: 'source', label: 'Source' }]),
+				/^time,level,source,message\n/
+			);
+			await v.done();
+		})
 );
 
 it.live("open_record writes the shell's one record link, ?record=<model>/<id|new>", () =>
@@ -283,7 +291,8 @@ it.live("open_record carries the opener's contexts to the shell's sheet for that
 
 it.live("an instant is picked, and snaps, in the workspace's zone, whatever the viewer's", () =>
 	browser(async () => {
-		const { dateText, dateValue, localDay, snapHour } = await import('../src/kinds/date-input.svelte');
+		const { dateText, dateValue, localDay, snapHour } =
+			await import('../src/kinds/date-input.svelte');
 		// 14:37 in Singapore, 12:07 in India, whose hours start on the half hour of UTC
 		const at = '2026-09-24T06:37:12.345Z';
 		for (const [zone, hour, snapped] of [
@@ -299,7 +308,11 @@ it.live("an instant is picked, and snaps, in the workspace's zone, whatever the 
 		// an unzoned CalendarDateTime placeholder is read there too, never null
 		const { CalendarDateTime } = await import('@internationalized/date');
 		assert.equal(
-			dateText('instant', snapHour(new CalendarDateTime(2026, 9, 24, 14, 5), 'hour'), 'Asia/Singapore'),
+			dateText(
+				'instant',
+				snapHour(new CalendarDateTime(2026, 9, 24, 14, 5), 'hour'),
+				'Asia/Singapore'
+			),
 			'2026-09-24T06:00:00.000Z'
 		);
 	})

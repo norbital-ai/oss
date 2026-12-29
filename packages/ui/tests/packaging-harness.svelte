@@ -33,15 +33,20 @@
 	let fixture: PackagingHarnessProps = $props();
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
 	// svelte-ignore state_referenced_locally
-	const ctx: UiContext = { ui: { fuselage: fixture.fuselage, kinds: {
-		get catalog() {
-			return fixture.catalog;
-		},
-		get custom_fields() {
-			return fixture.customFields;
-		},
-		query: (request) => fixture.fuselage.query(request)
-	} } };
+	const ctx: UiContext = {
+		ui: {
+			fuselage: fixture.fuselage,
+			kinds: {
+				get catalog() {
+					return fixture.catalog;
+				},
+				get custom_fields() {
+					return fixture.customFields;
+				},
+				query: (request) => fixture.fuselage.query(request)
+			}
+		}
+	};
 	// svelte-ignore state_referenced_locally
 	provide_representations(fixture.representations ?? {});
 </script>

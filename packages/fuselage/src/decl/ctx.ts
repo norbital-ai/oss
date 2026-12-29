@@ -150,9 +150,11 @@ type HopNumericField<C, O, R extends string = JoinedLink<C, O>> = R extends unkn
 type AggColumnValue<C, K, P extends string = C & string> = K extends `${infer R}.${infer F}`
 	? R extends keyof OneRels<PathModel<C, P>>
 		? AggColumnValue<C, F, `${P}.${R & string}`> | null
-		: K extends DateField<C> ? PlainDate | null
-		: K extends InstantField<C> ? Instant | null
-		: never
+		: K extends DateField<C>
+			? PlainDate | null
+			: K extends InstantField<C>
+				? Instant | null
+				: never
 	: ColumnValue<PathModel<C, P>, K>;
 /** What `aggregate` buckets by: a readable field (or `rel.field` through the links the query joins, or a period's end), or a date, instant or period field (by its start) truncated to a calendar unit. */
 export type Bucket<C, O = 'default'> =
@@ -170,12 +172,15 @@ type NumericColumns<C, F extends string> = {
 	[P in F & keyof Columns<C>]: Columns<C>[P] extends {
 		kind: 'int' | 'number' | 'decimal' | 'money' | 'sum' | 'count';
 	}
-		? Columns<C>[P] extends { many: true } ? never : P
+		? Columns<C>[P] extends { many: true }
+			? never
+			: P
 		: never;
 }[F & keyof Columns<C>] &
 	string;
 /** Readable fields `sum` and `avg` measure (root fields and `rel.field` paths through the links the query joins). */
-type NumericField<C, O = 'default'> = NumericColumns<C, ReadField<C, O> & string> | HopNumericField<C, O>;
+type NumericField<C, O = 'default'> =
+	NumericColumns<C, ReadField<C, O> & string> | HopNumericField<C, O>;
 /** What an `aggregate` measures over its scope (`where`): a `count`, sums and averages of numbers, minimums and maximums (of a period, by its start). */
 export type Measures<C, O = 'default'> = {
 	count?: true;
@@ -196,12 +201,21 @@ export type AggRow<C, By = never, O = 'default'> = AggregateRow<
 	By,
 	NumericField<C, O> & string
 >;
-type BucketValue<C, B, K> = B extends readonly (infer Item)[] ? BucketValue<C, Item, K>
-	: B extends { readonly [unit: string]: K } ? PlainDate | Extract<AggColumnValue<C, K>, null>
-		: B extends K ? AggColumnValue<C, K> : never;
-type AggregateRow<C, F extends string, By = never, N extends string = NumericColumns<C, F>> = ([By] extends [never]
+type BucketValue<C, B, K> = B extends readonly (infer Item)[]
+	? BucketValue<C, Item, K>
+	: B extends { readonly [unit: string]: K }
+		? PlainDate | Extract<AggColumnValue<C, K>, null>
+		: B extends K
+			? AggColumnValue<C, K>
+			: never;
+type AggregateRow<C, F extends string, By = never, N extends string = NumericColumns<C, F>> = ([
+	By
+] extends [never]
 	? { readonly count?: number }
-	: { readonly key: { readonly [K in BucketField<By> & F]: BucketValue<C, By, K> }; readonly count: number }) & {
+	: {
+			readonly key: { readonly [K in BucketField<By> & F]: BucketValue<C, By, K> };
+			readonly count: number;
+		}) & {
 	readonly sum?: { readonly [K in N]?: Decimal | null };
 	readonly avg?: { readonly [K in N]?: Decimal | null };
 	readonly min?: { readonly [K in F]?: Extreme<AggColumnValue<C, K>> | null };
@@ -209,7 +223,9 @@ type AggregateRow<C, F extends string, By = never, N extends string = NumericCol
 };
 /** An aggregate's `Row` with the measures `A` asks for, which it always has. */
 type Asked<Row, A> = Row & {
-	readonly [M in keyof A & keyof Row & ('sum' | 'avg' | 'min' | 'max')]: A[M] extends readonly (infer F)[]
+	readonly [
+		M in keyof A & keyof Row & ('sum' | 'avg' | 'min' | 'max')
+	]: A[M] extends readonly (infer F)[]
 		? Required<Pick<NonNullable<Row[M]>, F & keyof NonNullable<Row[M]>>>
 		: Row[M];
 } & (A extends { count: true } ? { readonly count: number } : unknown);
@@ -260,7 +276,9 @@ export type QueryRead<C, N = 'default'> = {
 		by?:
 			| ((ReadField<C, N> | HopReadField<C, N>) & string)
 			| Exclude<Bucket<C, N>, string>
-			| readonly (((ReadField<C, N> | HopReadField<C, N>) & string) | Exclude<Bucket<C, N>, string>)[];
+			| readonly (
+					((ReadField<C, N> | HopReadField<C, N>) & string) | Exclude<Bucket<C, N>, string>
+			  )[];
 	};
 	/**
 	 * An ISO instant: the rows as they stood then (folded from history), of the ids `where` names. In a write callback,
@@ -305,11 +323,14 @@ type RowLevel<
 	D extends string,
 	T = PathModel<C, P>,
 	I = Id<T & string>,
-	S extends string = Joined extends true ? Exclude<SubLayer<ReadPath<C, N>, P>, OmittedAt<X, D>> : never
+	S extends string = Joined extends true
+		? Exclude<SubLayer<ReadPath<C, N>, P>, OmittedAt<X, D>>
+		: never
 > = Simplify<
 	{ readonly id: I } & {
 		readonly [
-			F in Exclude<QueryField<C, P, N>, S | 'id' | OmittedAt<X, D>> & (keyof Columns<T> | keyof OneRels<T>)
+			F in Exclude<QueryField<C, P, N>, S | 'id' | OmittedAt<X, D>> &
+				(keyof Columns<T> | keyof OneRels<T>)
 		]: ColumnValue<T, F>;
 	} & {
 		readonly [Q in S]: Q extends keyof OneRels<T>
@@ -323,9 +344,12 @@ type RowLevel<
  * @example
  * type Order = QueryRow<'orders', 'list'>;
  */
-export type QueryRow<C extends string, N = 'default', X = never, D = IntegrationName> = N extends unknown
-	? Connected<C, RowLevel<C, N, X, true, C, ''>, D> & RowState<C>
-	: never;
+export type QueryRow<
+	C extends string,
+	N = 'default',
+	X = never,
+	D = IntegrationName
+> = N extends unknown ? Connected<C, RowLevel<C, N, X, true, C, ''>, D> & RowState<C> : never;
 /** The integrations a read of connections names in its `where`; each there is when it names none. */
 type IntegrationsOf<R> = R extends { readonly where: { readonly integration: infer W } }
 	? W extends { readonly eq: infer D extends IntegrationName }
@@ -344,18 +368,27 @@ type Omitted<R> = R extends { readonly omit: readonly (infer X)[] } ? X & string
 type RowOfRead<C extends string, R extends ReadBase<C>> = 'as_of' extends keyof R
 	? R['as_of'] extends 'approved' | undefined
 		? QueryRow<C, R['name'], Omitted<R>, IntegrationsOf<R>>
-		: FlatRow<C, R['name'], Omitted<R> | (R['as_of'] extends 'write' ? WorkedOut<C> : never), IntegrationsOf<R>>
+		: FlatRow<
+				C,
+				R['name'],
+				Omitted<R> | (R['as_of'] extends 'write' ? WorkedOut<C> : never),
+				IntegrationsOf<R>
+			>
 	: QueryRow<C, R['name'], Omitted<R>, IntegrationsOf<R>>;
 /**
  * A first page's `total`: every row the read matches (scope, `where`, text search), its `limit` aside. A later page
  * (`after`) has none: it reads the same rows past its cursor, so the first page's count stands.
  */
-type PageTotal<R> = 'after' extends keyof R ? { readonly total?: number } : { readonly total: number };
+type PageTotal<R> = 'after' extends keyof R
+	? { readonly total?: number }
+	: { readonly total: number };
 /**
  * What `ctx.query.<C>(read)` answers: its totals, its index or semantic search's nearest rows (each with `$distance`), or
  * its page of rows with their `total` (`PageTotal`).
  */
-export type QueryAnswer<C extends string, R extends ReadBase<C>> = R extends { readonly aggregate: infer A }
+export type QueryAnswer<C extends string, R extends ReadBase<C>> = R extends {
+	readonly aggregate: infer A;
+}
 	? A extends { by: infer B }
 		? Page<Asked<AggRow<C, B, R['name']>, A>>
 		: Asked<AggRow<C, never, R['name']>, A>
@@ -490,11 +523,17 @@ type ChildCreate<
 };
 type ChildChanges<C, Q extends string, T, S, Child extends string = PathModel<C, Q> & string> = {
 	readonly create?: readonly ChildCreate<C, Q>[];
-	readonly update?: readonly { readonly target: WriteTarget<Child>; readonly set: UpdateLayer<C, Q> }[];
+	readonly update?: readonly {
+		readonly target: WriteTarget<Child>;
+		readonly set: UpdateLayer<C, Q>;
+	}[];
 	readonly delete?: readonly WriteTarget<Child>[];
 } & (S extends OwnedInverse<T>
 	? {}
-	: { readonly link?: readonly WriteTarget<Child>[]; readonly unlink?: readonly WriteTarget<Child>[] });
+	: {
+			readonly link?: readonly WriteTarget<Child>[];
+			readonly unlink?: readonly WriteTarget<Child>[];
+		});
 type UpdateLayer<C, P extends string, T = PathModel<C, P>> = {
 	readonly [F in LayerColumn<C, 'update', P>]?: WriteColumnValue<T, F>;
 } & {
@@ -516,10 +555,16 @@ type StoredLayer<
 };
 /** The stored row of `M` with each child layer its `V` declares, as update verdicts and transforms see it (`before`). */
 export type StoredTree<M, V extends 'create' | 'update'> = StoredLayer<M, V, M & string>;
-type ProposedChild<C, V extends 'create' | 'update', P extends string, T = PathModel<C, P>> =
-	(StoredRow<T> | (Omit<V extends 'create' ? CreateLayer<C, P> : ChildCreate<C, P>, SubLayer<WritePath<C, V>, P>> & {
-		readonly id: Id<T & string>;
-	})) & ProposedChildren<C, V, P>;
+type ProposedChild<C, V extends 'create' | 'update', P extends string, T = PathModel<C, P>> = (
+	| StoredRow<T>
+	| (Omit<
+			V extends 'create' ? CreateLayer<C, P> : ChildCreate<C, P>,
+			SubLayer<WritePath<C, V>, P>
+	  > & {
+			readonly id: Id<T & string>;
+	  })
+) &
+	ProposedChildren<C, V, P>;
 type ProposedChildren<C, V extends 'create' | 'update', P extends string> = {
 	readonly [S in SubLayer<WritePath<C, V>, P>]: readonly ProposedChild<C, V, `${P}.${S}`>[];
 };
@@ -534,15 +579,13 @@ export type Keyed<C> =
 		: false;
 // An import matches records by the declared import key.
 type Verbs<C, S = ExposureSpecOf<C>> =
-	| (S extends { create: unknown }
-			? | 'create'
-				| (Keyed<C> extends true ? 'import' : never)
-			: never)
+	| (S extends { create: unknown } ? 'create' | (Keyed<C> extends true ? 'import' : never) : never)
 	| (S extends { update: unknown } ? 'update' : never)
 	| (S extends { delete: unknown } ? 'delete' : never)
 	| (S extends { erase: unknown } ? 'erase' : never);
 /** The personal fields model `C`'s `erase` declares: what an anonymise may overwrite. */
-type EraseField<C> = ExposureSpecOf<C> extends { erase: { fields: readonly (infer F)[] } } ? F & string : never;
+type EraseField<C> =
+	ExposureSpecOf<C> extends { erase: { fields: readonly (infer F)[] } } ? F & string : never;
 /** Every callable: a model's generated write verb. */
 export type Callable = {
 	[C in ModelName]: `${C}.${Verbs<C>}`;
@@ -615,7 +658,11 @@ export type ImportReport<C> = {
  * @see PendingApproval
  */
 export type WriteOutput<N> = N extends `${infer C}.${infer V}`
-	? V extends 'import' ? ImportReport<C> : V extends 'create' | 'update' | 'delete' | 'erase' ? null : never
+	? V extends 'import'
+		? ImportReport<C>
+		: V extends 'create' | 'update' | 'delete' | 'erase'
+			? null
+			: never
 	: never;
 /** A selected row carries the revision checked by its write. Versionless system records carry their id. */
 export type WriteTarget<C extends string> = { readonly id: Id<C> } & (C extends SystemModelName
@@ -662,11 +709,10 @@ declare const written: unique symbol;
  * One write, made and not yet sent: run it (`yield*`) and it commits by itself, or give it to `ctx.transaction` to commit with
  * others. It answers its receipt; a refusal, a conflict and an unconfirmed outcome are its typed failures.
  */
-export interface Write<out N, out Also = never, out Failed = never>
-	extends Eff<
-		Committed<WriteOutput<N>, WrittenBy<N>> | PendingApproval<WrittenBy<N>> | Also,
-		ActRefused | ActConflict | ActUnknown | Failed
-	> {
+export interface Write<out N, out Also = never, out Failed = never> extends Eff<
+	Committed<WriteOutput<N>, WrittenBy<N>> | PendingApproval<WrittenBy<N>> | Also,
+	ActRefused | ActConflict | ActUnknown | Failed
+> {
 	readonly [written]: N;
 }
 /** The writes `V` of every model that declares it, by model. */
@@ -804,7 +850,10 @@ export type Change<Before, Set, After> = {
 	readonly set: Set;
 	/** The row as this write leaves it: stored values with `set` applied; a create's carries its future id; `null` on delete. */
 	readonly after: After;
-	changed(...fields: readonly ((keyof NonNullable<Before> | keyof Set | keyof NonNullable<After>) & string)[]): boolean;
+	changed(
+		...fields: readonly ((keyof NonNullable<Before> | keyof Set | keyof NonNullable<After>) &
+			string)[]
+	): boolean;
 };
 /**
  * Rows of other models a write callback carries into its own commit: creates, and updates naming the revision they read
@@ -836,7 +885,9 @@ export type TransformAnswer<R> = readonly R[] | ({ readonly sets: readonly R[] }
 // `length?: never`: an array's own `with` method would otherwise pass for a carried map
 export type DeleteAnswer =
 	| void
-	| (Carried & { readonly length?: never } & ({ readonly with: CarriedWrites } | { readonly on_approved: CarriedWrites }));
+	| (Carried & { readonly length?: never } & (
+				{ readonly with: CarriedWrites } | { readonly on_approved: CarriedWrites }
+			));
 /**
  * What a write callback sees: the clock, the writer's policies, the workspace reads (unmasked; `as_of: 'write'` sees
  * every row being written) and `refuse`. A callback crosses into the host at most 10 times per call (`LIMITS.crossings.write`),
@@ -872,11 +923,12 @@ export interface WriteCtx<in out M> extends Clock, SnapshotQuery {
 
 // ── the names the page client (`page/page-fuselage.ts`) shares with the `ctx` above ──
 /** Non-English languages declared in `src/+workspace.ts` (`languages`). */
-type ExtraLanguages = NamesPart<'workspace'> extends {
-	readonly languages: readonly (infer L extends string)[];
-}
-	? Exclude<L, 'en'>
-	: never;
+type ExtraLanguages =
+	NamesPart<'workspace'> extends {
+		readonly languages: readonly (infer L extends string)[];
+	}
+		? Exclude<L, 'en'>
+		: never;
 /** `true` when `src/+workspace.ts` declares at least one language beyond `'en'`. */
 export type IsMultiLanguage = [ExtraLanguages] extends [never] ? false : true;
 /** A key of `src/i18n/+messages.ts`. */
@@ -898,8 +950,12 @@ type Chars<S, Found = never> = S extends `${infer C}${infer Rest}` ? Chars<Rest,
 type WordChar = Chars<'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_'>;
 /** `P` when it is a name: one or more word characters. */
 type Word<P, Left = P> = Left extends `${infer C}${infer Rest}`
-	? C extends WordChar ? Word<P, Rest> : never
-	: P extends '' ? never : P;
+	? C extends WordChar
+		? Word<P, Rest>
+		: never
+	: P extends ''
+		? never
+		: P;
 /** The names a text's `{name}` tokens hold, as the runtime fills them (`{\w+}`): any other braces are the text's own. */
 type Placeholders<S> = S extends `${string}{${infer After}`
 	? (After extends `${infer P}}${string}` ? Word<P> : never) | Placeholders<After>
@@ -913,12 +969,16 @@ export type MsgArgs<K extends MessageKey> = [Placeholders<NamesPart<'messages'>[
 	? []
 	: [values: MessageValues<K>];
 /** A notification message (`ctx.notify`): requires a plain key or `msg(key, values)` in multi-language workspaces. */
-export type NoticeMsg = IsMultiLanguage extends true ? PlainMessageKey | LocalizedMessage : string | LocalizedMessage;
+export type NoticeMsg = IsMultiLanguage extends true
+	? PlainMessageKey | LocalizedMessage
+	: string | LocalizedMessage;
 /**
  * `ctx.refuse`'s second argument: where (`At`) and, when the message has placeholders, exactly their `values`
  * (then required); a message without placeholders takes none.
  */
-export type RefuseAt<K extends MessageKey, At> = [Placeholders<NamesPart<'messages'>[K]>] extends [never]
+export type RefuseAt<K extends MessageKey, At> = [Placeholders<NamesPart<'messages'>[K]>] extends [
+	never
+]
 	? [at?: At]
 	: [at: At & { readonly values: MessageValues<K> }];
 /**

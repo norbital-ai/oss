@@ -96,7 +96,9 @@ it.effect(
 					}
 				]);
 			const result = yield* act('lines', ['id', 'label']);
-			expect(result).toMatchObject([{ ok: true, value: { lines: { rows: [{ id: line, label: 'Child' }] } } }]);
+			expect(result).toMatchObject([
+				{ ok: true, value: { lines: { rows: [{ id: line, label: 'Child' }] } } }
+			]);
 			// a workspace row holds no seq or roll-up: the read names the staged sequence to depend on it
 			const generated = yield* act('orders', ['id', 'number']);
 			expect(generated).toMatchObject([{ ok: false, error: { code: 'prepared_computed' } }]);

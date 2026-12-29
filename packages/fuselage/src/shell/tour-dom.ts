@@ -16,7 +16,10 @@ export function tourAnchor(id?: string, selector?: string) {
 }
 /** Follow the selected primary tab. Panels may mount secondary tab lists before the highlight is measured. */
 export const primaryTabAnchor = (id: string) =>
-	tourAnchor(id, '[role="tablist"][data-tabs-variant="default"] > [role="tab"][aria-selected="true"]');
+	tourAnchor(
+		id,
+		'[role="tablist"][data-tabs-variant="default"] > [role="tab"][aria-selected="true"]'
+	);
 
 const showing = (el: Element | null | undefined): el is HTMLElement =>
 	el instanceof HTMLElement &&

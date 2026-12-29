@@ -78,7 +78,9 @@ const FILES = new Map([
 const person = (admin: boolean): Authority => ({
 	admin,
 	models: {
-		orders: { read: { default: { orders: [{ policy: 'sales', where: { t: 'const', value: true } }] } } }
+		orders: {
+			read: { default: { orders: [{ policy: 'sales', where: { t: 'const', value: true } }] } }
+		}
 	},
 	actor: { kind: 'member', id: 'u1', email: null, phone: null, external: false, admin }
 });
@@ -95,7 +97,7 @@ const Answers = Schema.Struct({
 
 describe('workspace_lang over the SDK', () => {
 	it.live(
-		"answers its shapes exactly, with no any or unknown, and none of a model its reader may not see",
+		'answers its shapes exactly, with no any or unknown, and none of a model its reader may not see',
 		() =>
 			Effect.gen(function* () {
 				const types = yield* checker,
@@ -155,41 +157,48 @@ describe('workspace_lang over the SDK', () => {
 				);
 			})
 	);
-	it.live('finds every type of the SDK, with the documentation of what a workspace declares and calls', () =>
-		Effect.gen(function* () {
-			const types = yield* checker,
-				packages = yield* installed(OSS_MODULES);
-			const at = (text: string) =>
-				folderSources()(
-					'lang-docs',
-					new Map([...FILES, ['src/lib/at.ts', `import type * as Fuselage from '@norbital-ai/fuselage';\n${text}`]]),
-					packages
+	it.live(
+		'finds every type of the SDK, with the documentation of what a workspace declares and calls',
+		() =>
+			Effect.gen(function* () {
+				const types = yield* checker,
+					packages = yield* installed(OSS_MODULES);
+				const at = (text: string) =>
+					folderSources()(
+						'lang-docs',
+						new Map([
+							...FILES,
+							['src/lib/at.ts', `import type * as Fuselage from '@norbital-ai/fuselage';\n${text}`]
+						]),
+						packages
+					);
+				const offered = yield* types.completions(at('type Contract = Fuselage.\n'), {
+					path: 'src/lib/at.ts',
+					line: 2,
+					column: 26
+				});
+				const sdk = (yield* docs).namespace('fuselage')?.symbols ?? [];
+				expect(sdk).not.toHaveLength(0);
+				expect(offered.map(({ name }) => name)).toEqual(
+					expect.arrayContaining(
+						sdk
+							.filter(({ kind }) => kind === 'type' || kind === 'interface')
+							.map(({ name }) => name)
+					)
 				);
-			const offered = yield* types.completions(at('type Contract = Fuselage.\n'), {
-				path: 'src/lib/at.ts',
-				line: 2,
-				column: 26
-			});
-			const sdk = (yield* docs).namespace('fuselage')?.symbols ?? [];
-			expect(sdk).not.toHaveLength(0);
-			expect(offered.map(({ name }) => name)).toEqual(
-				expect.arrayContaining(
-					sdk.filter(({ kind }) => kind === 'type' || kind === 'interface').map(({ name }) => name)
-				)
-			);
-			const documented = (type: string) =>
-				types.type(at(''), { imports: '', type }).pipe(
-					Effect.flatMap(Schema.decodeUnknownEffect(Schema.Struct({ docs: Schema.String }))),
-					Effect.map(({ docs }) => docs)
-				);
-			const workspace = yield* documented("typeof import('@norbital-ai/fuselage').workspace");
-			for (const part of ['src/+workspace.ts', '@example', "tz: 'Asia/Singapore'", '@param spec'])
-				expect(workspace).toContain(part);
-			expect(
-				yield* documented("import('@norbital-ai/fuselage/page').PageFuselage['transaction']")
-			).toContain('Several writes in one commit');
-			const chart = yield* documented("typeof import('@norbital-ai/ui').Chart");
-			for (const part of ['@example', '<Chart']) expect(chart).toContain(part);
-		})
+				const documented = (type: string) =>
+					types.type(at(''), { imports: '', type }).pipe(
+						Effect.flatMap(Schema.decodeUnknownEffect(Schema.Struct({ docs: Schema.String }))),
+						Effect.map(({ docs }) => docs)
+					);
+				const workspace = yield* documented("typeof import('@norbital-ai/fuselage').workspace");
+				for (const part of ['src/+workspace.ts', '@example', "tz: 'Asia/Singapore'", '@param spec'])
+					expect(workspace).toContain(part);
+				expect(
+					yield* documented("import('@norbital-ai/fuselage/page').PageFuselage['transaction']")
+				).toContain('Several writes in one commit');
+				const chart = yield* documented("typeof import('@norbital-ai/ui').Chart");
+				for (const part of ['@example', '<Chart']) expect(chart).toContain(part);
+			})
 	);
 });

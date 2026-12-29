@@ -90,7 +90,8 @@ export function create_joined_selector(frame: () => HTMLElement | null) {
 	const stands_right = (a: JoinedSegment, b: JoinedSegment) =>
 		a.trigger_el !== null &&
 		b.trigger_el !== null &&
-		(a.trigger_el.compareDocumentPosition(b.trigger_el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 !==
+		((a.trigger_el.compareDocumentPosition(b.trigger_el) & Node.DOCUMENT_POSITION_FOLLOWING) !==
+			0) !==
 			is_rtl(a.trigger_el);
 
 	function show(segment: JoinedSegment): void {

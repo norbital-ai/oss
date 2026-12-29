@@ -95,7 +95,10 @@ export function listRequest(
 			list.push(subRest.join('.'));
 			bySub.set(sub, list);
 		}
-		return [...bySub].map(([sub, subFields]) => [`${of}.${fk}.${sub}`, { fields: [...new Set(subFields)] }]);
+		return [...bySub].map(([sub, subFields]) => [
+			`${of}.${fk}.${sub}`,
+			{ fields: [...new Set(subFields)] }
+		]);
 	});
 	const layers: { [path: string]: Layer } = Object.fromEntries([
 		...refs.flatMap((fk) => {

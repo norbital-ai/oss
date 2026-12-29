@@ -4,6 +4,7 @@ import type { ManifestItem } from '../finder/manifest.ts';
 import type { FinderRead } from '../finder/model.ts';
 import type { NavNode } from '../nav.ts';
 import type { AgentRequest, ShellFuselage } from '../runtime.ts';
+import type { VoiceSession } from './voice.svelte.ts';
 
 /** What the shell gives the agent panel. */
 export type AgentProps = {
@@ -15,6 +16,8 @@ export type AgentProps = {
 	read: FinderRead;
 	t: (key: string) => string;
 	request: AgentRequest;
+	/** Shell-owned persistent live voice session so voice survives closing the side sheet. */
+	voice?: VoiceSession;
 	/** The host binds no AI provider: say so plainly (a send still fails with the fixed reply and an `agent.failed` event). */
 	unconfigured?: boolean;
 	/** The viewer is an administrator: each triaged batch shows its `decision.made` events (the log refuses anyone else). */

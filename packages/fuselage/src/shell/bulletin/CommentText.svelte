@@ -33,8 +33,7 @@ Renders a Bulletin comment body with highlighted `@mention` chips and clickable 
 		);
 		const parts: string[] = [];
 		if (refs.length > 0) parts.push(`@?#(?:${refs.map((r) => r.number).join('|')})\\b`);
-		if (mentionLabels.length > 0)
-			parts.push(`@(?:${mentionLabels.map(escapeRegex).join('|')})`);
+		if (mentionLabels.length > 0) parts.push(`@(?:${mentionLabels.map(escapeRegex).join('|')})`);
 		if (parts.length === 0) return [{ kind: 'text', value: text }];
 
 		const pattern = new RegExp(`(${parts.join('|')})`, 'gi');
@@ -60,9 +59,9 @@ Renders a Bulletin comment body with highlighted `@mention` chips and clickable 
 		{#if seg.kind === 'text'}
 			{seg.value}
 		{:else if seg.kind === 'mention'}
-			<span
-				class="inline rounded bg-info/15 px-1 py-0.5 font-medium whitespace-nowrap text-info"
-			>{seg.value}</span>
+			<span class="inline rounded bg-info/15 px-1 py-0.5 font-medium whitespace-nowrap text-info"
+				>{seg.value}</span
+			>
 		{:else}
 			<button
 				type="button"

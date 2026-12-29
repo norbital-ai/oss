@@ -8,16 +8,12 @@
 	import { Effect, Schema } from 'effect';
 	import type { Snippet } from 'svelte';
 	import { observe_once } from '@norbital-ai/ui/effect';
-	import {
-		Alert,
-		EmptyState,
-		Spinner
-	} from '@norbital-ai/ui';
+	import { Alert, EmptyState, Spinner } from '@norbital-ai/ui';
 	import { Inline, Stack } from '@norbital-ai/ui/layout';
 	import type { PersonalIntegrationName, WorkspaceIntegrationName } from '../decl/names.ts';
 	import { ConnectionStatus } from '../decl/runtime/connection.ts';
 	import IntegrationCard from './IntegrationCard.svelte';
-	import { listedConnections } from './connection-fsm.ts';
+	import { listedConnections } from './connection-fsm.kernel.ts';
 	import ConnectionDetails from '../shell/integration/ConnectionDetails.svelte';
 	import { shell_zh } from '../shell/i18n.ts';
 	import {
@@ -40,9 +36,7 @@
 			  >
 			| undefined;
 		/** The page's own controls for a connection, under its details. */
-		manage?:
-			| Snippet<[{ integration: string; instance: string }]>
-			| undefined;
+		manage?: Snippet<[{ integration: string; instance: string }]> | undefined;
 		/** Optional translator for framework/configuration strings; defaults to Fuselage's built-in locale strings. */
 		translate?: ((key: string) => string) | undefined;
 		/** The title shown when there is no connection to offer. */
@@ -75,9 +69,8 @@
 		empty_hint
 	}: Props = $props();
 
-	const t = $derived(
-		(key: string) =>
-			ctx.locale.toLowerCase().startsWith('zh') ? (shell_zh()[key] ?? key) : key
+	const t = $derived((key: string) =>
+		ctx.locale.toLowerCase().startsWith('zh') ? (shell_zh()[key] ?? key) : key
 	);
 
 	const me = $derived(ctx.actor?.kind === 'member' ? ctx.actor.id : null);
@@ -123,9 +116,7 @@
 		ctx.ui.fuselage === undefined || (!canReadTeams && !canReadMembers)
 			? null
 			: ctx.ui.fuselage.query({
-					...(canReadTeams
-						? { sys_team: { fields: ['name'], order_by: 'name', limit: 200 } }
-						: {}),
+					...(canReadTeams ? { sys_team: { fields: ['name'], order_by: 'name', limit: 200 } } : {}),
 					...(canReadMembers
 						? {
 								sys_user: {

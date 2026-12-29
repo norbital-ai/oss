@@ -98,12 +98,47 @@ export const ROLES = [
 	{ role: 'page', dir: 'app/**', file: '+*.page.svelte', note: '' },
 	{ role: 'messages', dir: 'i18n', file: '+messages.ts', note: 'base text' },
 	{ role: 'locale', dir: 'i18n', file: '+*.messages.ts', note: 'translation' },
-	{ role: 'group', dir: 'app/**', file: '+group.ts', note: 'app group' }
+	{ role: 'group', dir: 'app/**', file: '+group.ts', note: 'app group' },
+	{
+		role: 'service',
+		dir: 'service/**',
+		file: '+service.ts',
+		note: 'pure zero-dep isomorphic service'
+	},
+	{
+		role: 'verify',
+		dir: 'service/**',
+		file: '+verify.tla.ts',
+		note: 'colocated formal verification spec'
+	},
+	{
+		role: 'verify',
+		dir: 'service/**',
+		file: '+*.verify.tla.ts',
+		note: 'additional colocated verification spec'
+	},
+	{
+		role: 'verify',
+		dir: 'service',
+		file: '+*.verify.tla.ts',
+		note: 'cross-service formal verification spec'
+	}
 ] as const;
 export type Role = (typeof ROLES)[number]['role'];
+export const ROLE_NAMES: readonly Role[] = [...new Set(ROLES.map((r) => r.role))];
+/** Roles whose `.ts` files are not evaluated as manifest declarations (`service` and `verify`). */
+export const NON_MANIFEST_ROLES: ReadonlySet<Role> = new Set(['service', 'verify']);
 
 const escape = (s: string) => s.replace(/[.+]/g, '\\$&');
-export const file_re = (file: string) => new RegExp(`^${escape(file).replace('*', '([^.]+)')}$`);
+const fileReCache = new Map<string, RegExp>();
+export const file_re = (file: string): RegExp => {
+	let cached = fileReCache.get(file);
+	if (cached === undefined) {
+		cached = new RegExp(`^${escape(file).replace('*', '([^.]+)')}$`);
+		fileReCache.set(file, cached);
+	}
+	return cached;
+};
 /** Matches a dir pattern; returns the folder name (`''` when the pattern has none) or undefined. */
 export function match_dir(pattern: string, segs: string[]): string | undefined {
 	const p = pattern === '' ? [] : pattern.split('/');
@@ -132,6 +167,8 @@ export function role_at(path: string) {
 export const FOLDER_NOTES: { readonly [dir: string]: string } = {
 	'src/': 'compiled source: + files are compiler roles, the rest ordinary modules',
 	'src/data/model/': 'one folder per model; a child model is a folder inside its owner',
+	'src/service/':
+		'pure zero-dep isomorphic services (+service.ts) beside formal verification specs (+verify.tla.ts)',
 	'migrations/': 'generated SQL history'
 };
 
@@ -141,11 +178,7 @@ const placeholders = (dir: string) =>
 	dir
 		.split('/')
 		.map((seg, i, all) =>
-			seg === '**' && all[i - 1] === 'app'
-				? `<${all[i - 1]}>`
-				: seg.includes('*')
-					? '<name>'
-					: seg
+			seg === '**' && all[i - 1] === 'app' ? `<${all[i - 1]}>` : seg.includes('*') ? '<name>' : seg
 		)
 		.join('/');
 /** The help text of every layout error prints the file-role table. */

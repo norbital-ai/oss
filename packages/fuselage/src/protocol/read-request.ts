@@ -72,7 +72,10 @@ function layersOf(request: Readonly<Record<string, Json>>): Result.Result<ReadLa
 				: { ...decoded.success, fields: [...new Set(decoded.success.fields)] };
 		const wordy = searched(layer.search);
 		if (wordy !== undefined) return `${path}: ${wordy}`;
-		if (depth > 1 && (layer.query !== undefined || layer.as_of !== undefined || layer.after !== undefined))
+		if (
+			depth > 1 &&
+			(layer.query !== undefined || layer.as_of !== undefined || layer.after !== undefined)
+		)
 			return `${path}: query, as_of and after belong to a root`;
 		layers.set(path, layer);
 		for (const [relation, child] of entries) {
@@ -83,7 +86,8 @@ function layersOf(request: Readonly<Record<string, Json>>): Result.Result<ReadLa
 		}
 		return undefined;
 	};
-	if (Object.keys(request).length === 0) return Result.fail('a read request names at least one root');
+	if (Object.keys(request).length === 0)
+		return Result.fail('a read request names at least one root');
 	for (const [root, node] of Object.entries(request)) {
 		if (!NAME.test(root)) return Result.fail(`${root}: expected a model name and nested relations`);
 		const error = visit(root, node, 1);
@@ -115,7 +119,9 @@ export function named_layers(
 	const queries = `its queries: ${names.join(', ')}`;
 	if (names.length === 0) return Result.fail(`'${model}' is no model to read here`);
 	if (!Predicate.isObject(read) || typeof Reflect.get(read, 'name') !== 'string')
-		return Result.fail(`'${model}': a read names a query, as { name: '${names[0] ?? 'default'}' }; ${queries}`);
+		return Result.fail(
+			`'${model}': a read names a query, as { name: '${names[0] ?? 'default'}' }; ${queries}`
+		);
 	const decoded = decodeNamed(read);
 	if (Result.isFailure(decoded)) return Result.fail(`${model}: ${decoded.failure.message}`);
 	const { name, omit = [], ...rows } = decoded.success;
@@ -125,38 +131,54 @@ export function named_layers(
 	if (wordy !== undefined) return Result.fail(`${model}: ${wordy}`);
 	const at = (path: string) => (path === model ? '' : `${path.slice(model.length + 1)}.`);
 	const omitted = new Set(omit);
-	const known = new Set([...shows].flatMap(([path, fields]) => [
-		...(path === model ? [] : [at(path).slice(0, -1)]),
-		...fields.filter((field) => field !== 'id').map((field) => `${at(path)}${field}`)
-	]));
+	const known = new Set(
+		[...shows].flatMap(([path, fields]) => [
+			...(path === model ? [] : [at(path).slice(0, -1)]),
+			...fields.filter((field) => field !== 'id').map((field) => `${at(path)}${field}`)
+		])
+	);
 	const stray = omit.filter((path) => !known.has(path));
 	if (stray.length > 0)
-		return Result.fail(`'${model}': ${stray.map((path) => `'${path}'`).join(', ')} is nothing to omit from '${name}'; it shows: ${[...known].join(', ')}`);
+		return Result.fail(
+			`'${model}': ${stray.map((path) => `'${path}'`).join(', ')} is nothing to omit from '${name}'; it shows: ${[...known].join(', ')}`
+		);
 	if (rows.aggregate !== undefined) {
-		if (omit.length > 0) return Result.fail(`'${model}': aggregate answers totals, not rows, and omits nothing`);
+		if (omit.length > 0)
+			return Result.fail(`'${model}': aggregate answers totals, not rows, and omits nothing`);
 		return Result.succeed({ [model]: { query: name, ...rows } });
 	}
 	const joined = rows.as_of === undefined || rows.as_of === 'approved';
 	const layers: { [path: string]: LayerRequestJson } = {};
 	for (const [path, fields] of shows) {
 		const parent = path.slice(0, path.lastIndexOf('.'));
-		if (path !== model && (!joined || layers[parent] === undefined || omitted.has(at(path).slice(0, -1)))) continue;
+		if (
+			path !== model &&
+			(!joined || layers[parent] === undefined || omitted.has(at(path).slice(0, -1)))
+		)
+			continue;
 		// (a joined relation answers its row under the link's own name)
-		const kept = fields.filter((field) => !omitted.has(`${at(path)}${field}`) && !(joined && shows.has(`${path}.${field}`)));
+		const kept = fields.filter(
+			(field) => !omitted.has(`${at(path)}${field}`) && !(joined && shows.has(`${path}.${field}`))
+		);
 		layers[path] = { ...(path === model ? { query: name, ...rows } : {}), fields: kept };
 	}
 	return Result.succeed(layers);
 }
 /** Schema of a read request as JSON (an agent's `infer` reads by one): model roots and nested relations that lower to valid query layers. Host-internal; authors write typed literals. */
-export const ReadRequestJson = Schema.JsonObject.check(Schema.makeFilter((request) => {
-	const decoded = layersOf(request);
-	return Result.isFailure(decoded) ? decoded.failure : undefined;
-}));
+export const ReadRequestJson = Schema.JsonObject.check(
+	Schema.makeFilter((request) => {
+		const decoded = layersOf(request);
+		return Result.isFailure(decoded) ? decoded.failure : undefined;
+	})
+);
 export type ReadRequestJson = typeof ReadRequestJson.Type;
 const decode = Schema.decodeUnknownResult(ReadRequestJson);
 /** Decode the single public tree shape, then lower to native paths. */
 export const decode_read_request = (u: unknown): Result.Result<ReadLayersJson, string> =>
-	Result.flatMap(Result.mapError(decode(u), (error) => error.message), layersOf);
+	Result.flatMap(
+		Result.mapError(decode(u), (error) => error.message),
+		layersOf
+	);
 
 /** A decoded request grouped by root: each root's layers by path, every implied parent present (`{}`). */
 export type ReadPlan = {
@@ -195,9 +217,7 @@ export function plan_read_request(
 				`'${root}' declares no query '${query}'; it declares: ${Object.keys(spec.queries).join(', ')}`
 			);
 		if (!Object.hasOwn(read, path))
-			return Result.fail(
-				`'${path}' is no relation ${root}'s query '${query}' joins`
-			);
+			return Result.fail(`'${path}' is no relation ${root}'s query '${query}' joins`);
 		const layers = (plan[root] ??= {});
 		for (let i = 1; i < segments.length; i++) layers[segments.slice(0, i).join('.')] ??= {};
 		layers[path] = layer;

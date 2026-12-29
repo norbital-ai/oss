@@ -123,7 +123,11 @@
 <input data-testid="lb-search" bind:value={listbox.query} />
 <div data-testid="lb" {...listbox.list_attrs()}>
 	{#each listbox.items as item (item.value)}
-		<div data-lb-opt={item.value} {@attach listbox.item(item.value)} {...listbox.option_attrs(item.value)}>
+		<div
+			data-lb-opt={item.value}
+			{@attach listbox.item(item.value)}
+			{...listbox.option_attrs(item.value)}
+		>
 			{item.label}
 		</div>
 	{/each}
@@ -139,10 +143,16 @@
 </div>
 
 <!-- LIFO Dismiss Layers -->
-<button type="button" bind:this={outerTrigger} data-testid="open-outer" onclick={() => (outerOpen = true)}>
+<button
+	type="button"
+	bind:this={outerTrigger}
+	data-testid="open-outer"
+	onclick={() => (outerOpen = true)}
+>
 	Open Outer
 </button>
-<button type="button" data-testid="open-inner" onclick={() => (innerOpen = true)}>Open Inner</button>
+<button type="button" data-testid="open-inner" onclick={() => (innerOpen = true)}>Open Inner</button
+>
 <div data-testid="outside-area">Outside</div>
 {#if outerOpen}
 	<div data-testid="outer-layer" {@attach outerDismiss.surface}>Outer</div>

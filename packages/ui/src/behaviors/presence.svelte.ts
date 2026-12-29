@@ -208,7 +208,9 @@ export function create_presence(options: PresenceOptions) {
 
 /** Whether this browser supports find-in-page revelation via `hidden="until-found"` and `beforematch`. */
 export function supports_hidden_until_found(): boolean {
-	return typeof document !== 'undefined' && document.body !== null && 'onbeforematch' in document.body;
+	return (
+		typeof document !== 'undefined' && document.body !== null && 'onbeforematch' in document.body
+	);
 }
 
 /** Options for `bind_findable`. */

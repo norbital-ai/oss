@@ -148,7 +148,9 @@
 		const availableWidth = 'calc(100vw - 1rem)';
 		const parts = [same_width ? 'width: var(--anchor-width);' : 'width: max-content;'];
 		if (min_width)
-			parts.push(`min-width: ${min_width === 'anchor' ? 'var(--anchor-width)' : `${min_width}px`};`);
+			parts.push(
+				`min-width: ${min_width === 'anchor' ? 'var(--anchor-width)' : `${min_width}px`};`
+			);
 		parts.push(
 			`max-width: ${max_width ? `min(${max_width}px, ${availableWidth})` : availableWidth};`
 		);

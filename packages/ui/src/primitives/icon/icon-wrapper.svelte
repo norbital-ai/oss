@@ -8,7 +8,11 @@ An icon by Iconify name (`lucide:users`), or a Fuselage concept's own icon (`con
 	import { concept_of } from '../../brand/concept-icons.js';
 	import { resolveIcon } from './entity-icons.js';
 
-	let { name, class: className, ...restProps }: {
+	let {
+		name,
+		class: className,
+		...restProps
+	}: {
 		/** An Iconify name (`lucide:users`), a concept (`concept:models`), or an entity name from the icon registry (`money`) resolved to its icon. */
 		name: string;
 		/** Classes on the svg (size and colour). */

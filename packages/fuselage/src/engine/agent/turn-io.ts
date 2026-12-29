@@ -4,11 +4,7 @@ import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { settle as settleMessage, stream as streamMessage } from '../conversations/store.ts';
 import { Chain } from '../write/sql.ts';
-import {
-	STREAM_FLUSH_MS,
-	streamFlushMs,
-	TYPING_REFRESH_MS
-} from './limits.ts';
+import { STREAM_FLUSH_MS, streamFlushMs, TYPING_REFRESH_MS } from './limits.ts';
 import type { AgentStore, InsertMessageRow } from './messages.ts';
 import { NO_AI } from './models.ts';
 import { inApp, storable, type ConversationRow, type MessageRow, type Meta } from './schema.ts';
@@ -26,7 +22,9 @@ export type StreamerDeps = {
  * everything so far, `streamFlushMs` after the last write. A step that ends sooner than that writes no row here.
  */
 export const makeStreamer = ({ id, turn, insert, messageStatement }: StreamerDeps) =>
-	Effect.fn('Agents.streamer')(function* (from: { row: MessageRow; text: string; reasoning: string } | null) {
+	Effect.fn('Agents.streamer')(function* (
+		from: { row: MessageRow; text: string; reasoning: string } | null
+	) {
 		let row = from?.row ?? null,
 			text = from?.text ?? '',
 			reasoning = from?.reasoning ?? '';
@@ -40,7 +38,14 @@ export const makeStreamer = ({ id, turn, insert, messageStatement }: StreamerDep
 			if (writing.size === saved.size) return;
 			const content = { text, toolCalls: [], ...(reasoning === '' ? {} : { reasoning }) };
 			if (row === null)
-				row = yield* insert({ conversation: id, role: 'assistant', content, text, state: 'streaming', turn });
+				row = yield* insert({
+					conversation: id,
+					role: 'assistant',
+					content,
+					text,
+					state: 'streaming',
+					turn
+				});
 			else {
 				const chain = new Chain(),
 					source = streamMessage(chain, row.id, text, content);

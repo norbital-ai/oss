@@ -4,7 +4,11 @@ import { canonical } from '@norbital-ai/store';
 import { FuselageError } from '../../protocol/errors.ts';
 import { LIMITS, type Invocation, type Outcome, type RowData } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
-import { envoyChannelTransform, envoyTransform, instanceTransform } from '../integrations/instances.ts';
+import {
+	envoyChannelTransform,
+	envoyTransform,
+	instanceTransform
+} from '../integrations/instances.ts';
 import { prepareSysUserUpdates, type SysUserUpdateHooks } from '../identity/members.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { changeInputs, judgeSubmitted } from './admit.ts';
@@ -57,7 +61,11 @@ const displayNameTransform =
 			}
 			const name = c.set['name'].trim();
 			if (name.length === 0 || name.length > 120)
-				return refused('check', 'A display name must have 1–120 characters.', [...c.path, 'set', 'name']);
+				return refused('check', 'A display name must have 1–120 characters.', [
+					...c.path,
+					'set',
+					'name'
+				]);
 			changed.push({ ...item, change: { ...c, set: { ...c.set, name } } });
 		}
 		return changed;
@@ -217,7 +225,8 @@ export const prepareChanges = Effect.fn('Fuselage.prepareChanges')(function* (
 						readTables,
 						fingerprints
 					});
-					if (missing !== undefined) return { guest: runs, outcome: missing_record(missing.change.path) };
+					if (missing !== undefined)
+						return { guest: runs, outcome: missing_record(missing.change.path) };
 					const from = chunk[0]?.change.path ?? [];
 					const invocation: Invocation = {
 						id: seed,
@@ -232,7 +241,14 @@ export const prepareChanges = Effect.fn('Fuselage.prepareChanges')(function* (
 						budget: { crossings: LIMITS.crossings.write, readBytes: LIMITS.readBytes }
 					};
 					const original = e.bridge?.(invocation, own) ?? transformBridge(m, own, invocation);
-					const bridge = prospectiveBridge(e, cat, b, auth.actor, [{ items, pre }, ...siblings], original);
+					const bridge = prospectiveBridge(
+						e,
+						cat,
+						b,
+						auth.actor,
+						[{ items, pre }, ...siblings],
+						original
+					);
 					const g = yield* port.invoke(invocation, bridge);
 					runs = true;
 					for (const table of original.tables?.() ?? []) {
@@ -350,7 +366,7 @@ export const prepareChanges = Effect.fn('Fuselage.prepareChanges')(function* (
 			items = [...prepared.items];
 			sysUser = prepared.hooks;
 		}
-const PERSONAL_MCP_MAX = 20;
+		const PERSONAL_MCP_MAX = 20;
 		for (const [model, transform] of Object.entries(ENGINE_TRANSFORMS)) {
 			if (!items.some((item) => item.change.model === model)) continue;
 			const t = transform(m, items, (target, id) => pre.get(k(target, id)));

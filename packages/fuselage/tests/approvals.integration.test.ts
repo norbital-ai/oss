@@ -27,8 +27,8 @@ const TEAMS = {
 };
 
 const required = <A>(value: A | undefined): A => {
- if (value === undefined) throw new Error('Missing approval fixture value.');
- return value;
+	if (value === undefined) throw new Error('Missing approval fixture value.');
+	return value;
 };
 const ApprovalSearch = Schema.Struct({
 	rows: Schema.Array(
@@ -77,11 +77,13 @@ const manifest: EngineManifest = {
 					expenses: ['name', 'amount', 'manager', 'receipt', 'cost_centre'],
 					'expenses.lines': ['name']
 				},
-				transform: true, effect: true
+				transform: true,
+				effect: true
 			},
 			update: {
 				columns: { expenses: ['name', 'amount', 'manager', 'receipt'], 'expenses.lines': ['name'] },
-				transform: true, effect: true
+				transform: true,
+				effect: true
 			},
 			delete: { effect: true }
 		},
@@ -100,7 +102,10 @@ const manifest: EngineManifest = {
 				expenses: {
 					queries: { default: {} },
 					create: {
-						columns: { expenses: ['name', 'amount', 'manager', 'receipt'], 'expenses.lines': ['name'] },
+						columns: {
+							expenses: ['name', 'amount', 'manager', 'receipt'],
+							'expenses.lines': ['name']
+						},
 						verdict: true
 					},
 					update: { verdict: true },
@@ -108,7 +113,10 @@ const manifest: EngineManifest = {
 				}
 			}
 		},
-		bystander: { description: 'Reads no expense', grants: { approval_request: { queries: { default: {} } } } },
+		bystander: {
+			description: 'Reads no expense',
+			grants: { approval_request: { queries: { default: {} } } }
+		},
 		reviewer: {
 			description: 'Reviews',
 			grants: {
@@ -126,10 +134,17 @@ const manifest: EngineManifest = {
 		decided: {
 			description: 'Hears an expense request close',
 			policies: ['reviewer'],
-			on: [{
-				model: 'approval_request', verbs: ['update'], changed: ['status'],
-				where: { model: { eq: 'expenses' }, status: { in: ['Approved', 'Rejected', 'Withdrawn'] } }
-			}]
+			on: [
+				{
+					model: 'approval_request',
+					verbs: ['update'],
+					changed: ['status'],
+					where: {
+						model: { eq: 'expenses' },
+						status: { in: ['Approved', 'Rejected', 'Withdrawn'] }
+					}
+				}
+			]
 		},
 		elsewhere: {
 			description: 'Hears the requests of a model nobody asks approval for',
@@ -225,16 +240,18 @@ const fixture = Effect.gen(function* () {
 	const act = (verb: 'create' | 'update' | 'delete', input: Json, authority = requester) => {
 		const key = randomUUID(),
 			now = t.clock.now();
-		return writes.acts(one_act({
-			model: 'expenses',
-			verb,
-			input,
-			authority,
-			key,
-			issuedAt: now,
-			invocationId: key,
-			bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
-		}));
+		return writes.acts(
+			one_act({
+				model: 'expenses',
+				verb,
+				input,
+				authority,
+				key,
+				issuedAt: now,
+				invocationId: key,
+				bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+			})
+		);
 	};
 	const decide = (
 		request_id: string,
@@ -267,14 +284,12 @@ const fixture = Effect.gen(function* () {
 		});
 	const search = (query: string, authority = manager) =>
 		t.as(authority).pipe(
-				Effect.flatMap((caller) =>
-					caller.query.approval_request(
-						{ name: 'default', search: query, limit: 20 }
-					)
-				),
-				Effect.flatMap(Schema.decodeUnknownEffect(ApprovalSearch)),
-				Effect.map((answer) => answer.rows)
-			);
+			Effect.flatMap((caller) =>
+				caller.query.approval_request({ name: 'default', search: query, limit: 20 })
+			),
+			Effect.flatMap(Schema.decodeUnknownEffect(ApprovalSearch)),
+			Effect.map((answer) => answer.rows)
+		);
 	const notices = () =>
 		Effect.gen(function* () {
 			yield* t.run_due();
@@ -289,19 +304,36 @@ const fixture = Effect.gen(function* () {
 			text: "SELECT count(*)::int FROM sys_run WHERE automation=$1 AND cause='write' AND trigger::text LIKE '%' || $2 || '%'",
 			params: [automation, request_id]
 		});
-	return { t, requester, manager, finance, act, decide, row, request, face, search, notices, heard };
+	return {
+		t,
+		requester,
+		manager,
+		finance,
+		act,
+		decide,
+		row,
+		request,
+		face,
+		search,
+		notices,
+		heard
+	};
 });
 
 layer(workspace, { excludeTestServices: true })('approval pagination', (it) => {
-	it.effect('finds an older approval behind 2,000 inaccessible requests with the same timestamp', () =>
-		Effect.gen(function* () {
-			const f = yield* fixture;
-			const approvals = yield* Approvals;
-			const { outcome } = yield* f.act('create', [{ name: 'Fare', amount: 50, manager: managerId }]);
-			if (outcome.kind !== 'pending_approval') throw new Error(JSON.stringify(outcome));
-			// The insert order breaks ties. None of these requests belongs to the original requester.
-			yield* f.t.db.write({
-				text: `WITH requests AS (
+	it.effect(
+		'finds an older approval behind 2,000 inaccessible requests with the same timestamp',
+		() =>
+			Effect.gen(function* () {
+				const f = yield* fixture;
+				const approvals = yield* Approvals;
+				const { outcome } = yield* f.act('create', [
+					{ name: 'Fare', amount: 50, manager: managerId }
+				]);
+				if (outcome.kind !== 'pending_approval') throw new Error(JSON.stringify(outcome));
+				// The insert order breaks ties. None of these requests belongs to the original requester.
+				yield* f.t.db.write({
+					text: `WITH requests AS (
 					INSERT INTO fus_approvals (id,state,step,collection,record,action,requestor,requestor_user,route,records,at)
 					SELECT uuidv7(),state,step,collection,uuidv7()::text,action,'member:' || $2::text,$2,route,records,at
 					FROM fus_approvals CROSS JOIN generate_series(1,2000) WHERE id=$1::uuid RETURNING id,record
@@ -311,13 +343,15 @@ layer(workspace, { excludeTestServices: true })('approval pagination', (it) => {
 				SELECT requests.id,p.model,requests.record,p.action,$2,p.status,p.step,p.steps,p.step_names,
 					p.approver_teams,p.approver_users,p.superseder_teams,p.created_at
 				FROM requests CROSS JOIN approval_request p WHERE p.id=$1::uuid`,
-				params: [outcome.request_id, financeId]
-			});
-			const visible = yield* approvals.list({}, f.requester, (refs) => Effect.succeed(refs.map(() => false)));
-			expect(visible.map((row) => row.id)).toEqual([outcome.request_id]);
-			const box = yield* inbox(f.t.db, f.requester);
-			expect(box.requests.map((row) => row.id)).toEqual([outcome.request_id]);
-		})
+					params: [outcome.request_id, financeId]
+				});
+				const visible = yield* approvals.list({}, f.requester, (refs) =>
+					Effect.succeed(refs.map(() => false))
+				);
+				expect(visible.map((row) => row.id)).toEqual([outcome.request_id]);
+				const box = yield* inbox(f.t.db, f.requester);
+				expect(box.requests.map((row) => row.id)).toEqual([outcome.request_id]);
+			})
 	);
 });
 
@@ -401,7 +435,9 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 				route: { steps: [{ name: 'Named', teams: [], users: [financeId] }] }
 			});
 			for (const decision of ['approve', 'reject', 'request_changes'] as const)
-				expect(yield* f.decide(submitted.request_id, decision, f.manager, 'Not mine')).toMatchObject({
+				expect(
+					yield* f.decide(submitted.request_id, decision, f.manager, 'Not mine')
+				).toMatchObject({
 					kind: 'refused',
 					code: 'forbidden'
 				});
@@ -411,43 +447,51 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 			});
 		})
 	);
-	it.effect('an open request grants its approvers the read of the record it holds, and no more', () =>
-		Effect.gen(function* () {
-			const f = yield* fixture;
-			const auditId = '0199a000-0000-7000-8000-000000000009';
-			yield* f.t.db.write({
-				text: "INSERT INTO sys_user (id,name,kind,team) VALUES ($1,'Auditor','staff','auditors') ON CONFLICT (id) DO NOTHING",
-				params: [auditId]
-			});
-			const other = (yield* f.act('create', [{ name: 'Not theirs', amount: 5, manager: managerId }])).outcome;
-			const submitted = (yield* f.act('create', [
-				{ name: 'Named approver', amount: 50, manager: auditId }
-			])).outcome;
-			if (submitted.kind !== 'pending_approval' || other.kind !== 'pending_approval')
-				throw new Error('Missing approval');
-			const authorities = new Authorities(manifest, 'test');
-			const auditor = () =>
-				authorities.member(f.t.db, 'bootstrap', auditId).pipe(
-					Effect.flatMap((a) => (a === null ? Effect.die(new Error('no member')) : Effect.succeed(a)))
-				);
-			const held = (request: string) =>
-				f.t.db.value(Schema.String, {
-					text: 'SELECT record FROM fus_approvals WHERE id=$1::uuid',
-					params: [request]
+	it.effect(
+		'an open request grants its approvers the read of the record it holds, and no more',
+		() =>
+			Effect.gen(function* () {
+				const f = yield* fixture;
+				const auditId = '0199a000-0000-7000-8000-000000000009';
+				yield* f.t.db.write({
+					text: "INSERT INTO sys_user (id,name,kind,team) VALUES ($1,'Auditor','staff','auditors') ON CONFLICT (id) DO NOTHING",
+					params: [auditId]
 				});
-			// the auditors' policy reads no expense: the held one is theirs to read through the request alone
-			const arms = (yield* auditor()).models['expenses']?.read['default']?.['expenses'] ?? [];
-			expect(arms.map((arm) => arm.policy)).toEqual([APPROVAL]);
-			const scope = JSON.stringify(arms.map((arm) => arm.where));
-			expect(scope).toContain(yield* held(submitted.request_id));
-			expect(scope).not.toContain(yield* held(other.request_id));
-			expect(yield* f.decide(submitted.request_id, 'approve', yield* auditor())).toMatchObject({
-				kind: 'decided',
-				status: 'Approved'
-			});
-			// once the request closes, so does the read
-			expect((yield* auditor()).models['expenses']).toBeUndefined();
-		})
+				const other = (yield* f.act('create', [
+					{ name: 'Not theirs', amount: 5, manager: managerId }
+				])).outcome;
+				const submitted = (yield* f.act('create', [
+					{ name: 'Named approver', amount: 50, manager: auditId }
+				])).outcome;
+				if (submitted.kind !== 'pending_approval' || other.kind !== 'pending_approval')
+					throw new Error('Missing approval');
+				const authorities = new Authorities(manifest, 'test');
+				const auditor = () =>
+					authorities
+						.member(f.t.db, 'bootstrap', auditId)
+						.pipe(
+							Effect.flatMap((a) =>
+								a === null ? Effect.die(new Error('no member')) : Effect.succeed(a)
+							)
+						);
+				const held = (request: string) =>
+					f.t.db.value(Schema.String, {
+						text: 'SELECT record FROM fus_approvals WHERE id=$1::uuid',
+						params: [request]
+					});
+				// the auditors' policy reads no expense: the held one is theirs to read through the request alone
+				const arms = (yield* auditor()).models['expenses']?.read['default']?.['expenses'] ?? [];
+				expect(arms.map((arm) => arm.policy)).toEqual([APPROVAL]);
+				const scope = JSON.stringify(arms.map((arm) => arm.where));
+				expect(scope).toContain(yield* held(submitted.request_id));
+				expect(scope).not.toContain(yield* held(other.request_id));
+				expect(yield* f.decide(submitted.request_id, 'approve', yield* auditor())).toMatchObject({
+					kind: 'decided',
+					status: 'Approved'
+				});
+				// once the request closes, so does the read
+				expect((yield* auditor()).models['expenses']).toBeUndefined();
+			})
 	);
 	it.effect('a pending step nobody can decide is marked stalled until someone can', () =>
 		Effect.gen(function* () {
@@ -459,14 +503,21 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 				text: "INSERT INTO sys_user (id,name,kind,team,active) VALUES ($1,'Away approver','staff','auditors',false)",
 				params: [lone]
 			});
-			const submitted = (yield* f.act('create', [{ name: 'Named approver', amount: 50, manager: lone }])).outcome;
+			const submitted = (yield* f.act('create', [
+				{ name: 'Named approver', amount: 50, manager: lone }
+			])).outcome;
 			if (submitted.kind !== 'pending_approval') throw new Error('Missing approval');
 			const stalled = Effect.gen(function* () {
-				const view = yield* approvals.view(submitted.request_id, f.requester, (refs) => Effect.succeed(refs.map(() => true)));
+				const view = yield* approvals.view(submitted.request_id, f.requester, (refs) =>
+					Effect.succeed(refs.map(() => true))
+				);
 				return Option.getOrThrow(view).stalled;
 			});
 			expect(yield* stalled).toBe(true);
-			yield* f.t.db.write({ text: 'UPDATE sys_user SET active = true WHERE id = $1', params: [lone] });
+			yield* f.t.db.write({
+				text: 'UPDATE sys_user SET active = true WHERE id = $1',
+				params: [lone]
+			});
 			expect(yield* stalled).toBe(false);
 		})
 	);
@@ -582,8 +633,11 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 						code: 'forbidden'
 					});
 					expect(
-						Option.getOrThrow(yield* approvals.view(request_id, auth, (refs) => Effect.succeed(refs.map(() => true))))
-							.moves
+						Option.getOrThrow(
+							yield* approvals.view(request_id, auth, (refs) =>
+								Effect.succeed(refs.map(() => true))
+							)
+						).moves
 					).toEqual(moves);
 				}
 				const [open] = yield* f.t.db.read([inboxSql(admin)]);
@@ -612,12 +666,12 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 					requester
 				)).outcome;
 				if (updated.kind !== 'pending_approval') throw new Error(JSON.stringify(updated));
-				expect(yield* f.decide(updated.request_id, 'approve', admin, 'Self override')).toMatchObject(
-					{
-						kind: 'refused',
-						code: 'forbidden'
-					}
-				);
+				expect(
+					yield* f.decide(updated.request_id, 'approve', admin, 'Self override')
+				).toMatchObject({
+					kind: 'refused',
+					code: 'forbidden'
+				});
 				for (const record of updated.records)
 					expect(Option.getOrThrow(yield* f.row(record.id)).amount).toBe(60);
 				expect(yield* f.decide(updated.request_id, 'approve')).toMatchObject({
@@ -870,12 +924,14 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 					const id = result.outcome.records[0]?.id;
 					if (id === undefined) throw new Error('Missing expense');
 					expect(Option.getOrThrow(yield* f.row(id)).name).toBe('Travel');
-					expect(yield* f.search('Travel Manager')).toContainEqual(expect.objectContaining({
-						id: result.outcome.request_id,
-						model: 'expenses',
-						$label: 'TRAVEL · Manager',
-						$records: [id]
-					}));
+					expect(yield* f.search('Travel Manager')).toContainEqual(
+						expect.objectContaining({
+							id: result.outcome.request_id,
+							model: 'expenses',
+							$label: 'TRAVEL · Manager',
+							$records: [id]
+						})
+					);
 					expect(yield* f.search(id)).toEqual([]);
 					expect(yield* f.search('150')).not.toContainEqual(
 						expect.objectContaining({ id: result.outcome.request_id })
@@ -912,10 +968,12 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 						status: 'Approved'
 					});
 					// the create stands: its effect runs once, with the row
-					expect((yield* f.notices()).map((n) => n.title).filter((title) => title.endsWith(id)).sort()).toEqual([
-						`effect:create:${id}`,
-						`request:Approved:${id}`
-					]);
+					expect(
+						(yield* f.notices())
+							.map((n) => n.title)
+							.filter((title) => title.endsWith(id))
+							.sort()
+					).toEqual([`effect:create:${id}`, `request:Approved:${id}`]);
 				})
 			)
 	);
@@ -937,12 +995,14 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 						(yield* f.act('update', [{ target: id, set: { name: '  Clarified  ' } }])).outcome
 					).toMatchObject({ kind: 'pending_approval', request_id });
 					expect(Option.getOrThrow(yield* f.row(id)).name).toBe('Clarified');
-					expect(yield* f.search('Clarified Manager')).toContainEqual(expect.objectContaining({
-						id: request_id,
-						model: 'expenses',
-						$label: 'CLARIFIED · Manager',
-						$records: [id]
-					}));
+					expect(yield* f.search('Clarified Manager')).toContainEqual(
+						expect.objectContaining({
+							id: request_id,
+							model: 'expenses',
+							$label: 'CLARIFIED · Manager',
+							$records: [id]
+						})
+					);
 					expect(yield* f.request(request_id)).toMatchObject({ state: 'Pending', step: 1 });
 					yield* f.decide(request_id, 'request_changes', f.finance, 'Reduce');
 					yield* f.act('update', [{ target: id, set: { amount: 50 } }]);
@@ -952,43 +1012,91 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 						route: { steps: [{ name: 'Manager', users: [], teams: ['managers'] }] }
 					});
 					// a resubmit is no committed write: no effect runs while the request waits
-					expect((yield* f.notices()).map((n) => n.title).filter((title) => title.endsWith(id))).toEqual([]);
+					expect(
+						(yield* f.notices()).map((n) => n.title).filter((title) => title.endsWith(id))
+					).toEqual([]);
 				})
 			)
 	);
 	it.effect('resubmission compares nested final values with the original child checkpoint', () =>
-  Effect.scoped(Effect.gen(function* () {
-   const f = yield* fixture;
-   const made = (yield* f.act('create', [{ name: 'Checkpoint tree', amount: 50, manager: managerId, lines: [{ name: 'Original' }] }], (yield* f.t.as(f.t.admin)).authority)).outcome;
-   if (made.kind !== 'committed') throw new Error('The baseline must commit.');
-   const root = made.records.find(({model}) => model === 'expenses'), child = made.records.find(({model}) => model === 'lines');
-   if (root === undefined || child === undefined) throw new Error('Both baseline records are required.');
-   const propose = (name: string) => f.act('update', [{ target: root.id, set: { lines: { update: [{ target: child.id, set: { name } }] } } }]);
-   const pending = (yield* propose('Proposed')).outcome;
-   if (pending.kind !== 'pending_approval') throw new Error('The nested edit must need review.');
-   yield* f.decide(pending.request_id, 'request_changes', f.manager, 'Revise the line');
-   expect((yield* propose('Revised')).outcome).toMatchObject({ kind: 'pending_approval', request_id: pending.request_id });
-   expect(yield* f.t.db.value(Schema.String, {text:'SELECT name FROM lines WHERE id=$1',params:[child.id]})).toBe('Revised');
-   expect(yield* f.decide(pending.request_id,'reject',f.manager,'Restore')).toMatchObject({status:'Rejected'});
-   expect(yield* f.t.db.value(Schema.String, {text:'SELECT name FROM lines WHERE id=$1',params:[child.id]})).toBe('Original');
-  }))
- );
- it.effect('a missing resubmission checkpoint conflicts while the proposal stays held', () =>
-  Effect.scoped(Effect.gen(function* () {
-   const f = yield* fixture;
-   const made = (yield* f.act('create', [{name:'Missing tree checkpoint',amount:50,manager:managerId}], (yield* f.t.as(f.t.admin)).authority)).outcome;
-   if(made.kind!=='committed')throw new Error('The baseline must commit.');
-   const root=made.records.find(({model})=>model==='expenses');
-   if(root===undefined)throw new Error('The baseline expense is required.');
-   const pending=(yield* f.act('update',[{target:root.id,set:{amount:150}}])).outcome;
-   if(pending.kind!=='pending_approval')throw new Error('The edit must need review.');
-   yield* f.decide(pending.request_id,'request_changes',f.manager,'Clarify');
-   yield* f.t.db.write({text:"DELETE FROM fus_history WHERE collection='expenses' AND record=$1",params:[root.id]});
-   expect((yield* f.act('update',[{target:root.id,set:{amount:151}}])).outcome).toMatchObject({kind:'conflict'});
-   expect(yield* f.request(pending.request_id)).toMatchObject({state:'ChangesRequested'});
-   expect(Option.getOrThrow(yield* f.row(root.id)).amount).toBe(150);
-  }))
- );
+		Effect.scoped(
+			Effect.gen(function* () {
+				const f = yield* fixture;
+				const made = (yield* f.act(
+					'create',
+					[
+						{
+							name: 'Checkpoint tree',
+							amount: 50,
+							manager: managerId,
+							lines: [{ name: 'Original' }]
+						}
+					],
+					(yield* f.t.as(f.t.admin)).authority
+				)).outcome;
+				if (made.kind !== 'committed') throw new Error('The baseline must commit.');
+				const root = made.records.find(({ model }) => model === 'expenses'),
+					child = made.records.find(({ model }) => model === 'lines');
+				if (root === undefined || child === undefined)
+					throw new Error('Both baseline records are required.');
+				const propose = (name: string) =>
+					f.act('update', [
+						{ target: root.id, set: { lines: { update: [{ target: child.id, set: { name } }] } } }
+					]);
+				const pending = (yield* propose('Proposed')).outcome;
+				if (pending.kind !== 'pending_approval')
+					throw new Error('The nested edit must need review.');
+				yield* f.decide(pending.request_id, 'request_changes', f.manager, 'Revise the line');
+				expect((yield* propose('Revised')).outcome).toMatchObject({
+					kind: 'pending_approval',
+					request_id: pending.request_id
+				});
+				expect(
+					yield* f.t.db.value(Schema.String, {
+						text: 'SELECT name FROM lines WHERE id=$1',
+						params: [child.id]
+					})
+				).toBe('Revised');
+				expect(yield* f.decide(pending.request_id, 'reject', f.manager, 'Restore')).toMatchObject({
+					status: 'Rejected'
+				});
+				expect(
+					yield* f.t.db.value(Schema.String, {
+						text: 'SELECT name FROM lines WHERE id=$1',
+						params: [child.id]
+					})
+				).toBe('Original');
+			})
+		)
+	);
+	it.effect('a missing resubmission checkpoint conflicts while the proposal stays held', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const f = yield* fixture;
+				const made = (yield* f.act(
+					'create',
+					[{ name: 'Missing tree checkpoint', amount: 50, manager: managerId }],
+					(yield* f.t.as(f.t.admin)).authority
+				)).outcome;
+				if (made.kind !== 'committed') throw new Error('The baseline must commit.');
+				const root = made.records.find(({ model }) => model === 'expenses');
+				if (root === undefined) throw new Error('The baseline expense is required.');
+				const pending = (yield* f.act('update', [{ target: root.id, set: { amount: 150 } }]))
+					.outcome;
+				if (pending.kind !== 'pending_approval') throw new Error('The edit must need review.');
+				yield* f.decide(pending.request_id, 'request_changes', f.manager, 'Clarify');
+				yield* f.t.db.write({
+					text: "DELETE FROM fus_history WHERE collection='expenses' AND record=$1",
+					params: [root.id]
+				});
+				expect(
+					(yield* f.act('update', [{ target: root.id, set: { amount: 151 } }])).outcome
+				).toMatchObject({ kind: 'conflict' });
+				expect(yield* f.request(pending.request_id)).toMatchObject({ state: 'ChangesRequested' });
+				expect(Option.getOrThrow(yield* f.row(root.id)).amount).toBe(150);
+			})
+		)
+	);
 	it.effect('held owned relation actions still require review on a same-value parent Save', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
@@ -1161,14 +1269,19 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 				const approvals = yield* Approvals;
 				expect(
 					Option.getOrThrow(
-						yield* approvals.view(submitted.request_id, f.requester, (refs) => Effect.succeed(refs.map(() => false)))
+						yield* approvals.view(submitted.request_id, f.requester, (refs) =>
+							Effect.succeed(refs.map(() => false))
+						)
 					).label
 				).toBe('TAXI FARE · Manager');
 				expect(
-					yield* f.t.db.rows(Schema.Struct({ title: Schema.String, body: Schema.NullOr(Schema.String) }), {
-						text: 'SELECT title, body FROM sys_notification WHERE member = $1',
-						params: [requesterId]
-					})
+					yield* f.t.db.rows(
+						Schema.Struct({ title: Schema.String, body: Schema.NullOr(Schema.String) }),
+						{
+							text: 'SELECT title, body FROM sys_notification WHERE member = $1',
+							params: [requesterId]
+						}
+					)
 				).toContainEqual({ title: 'Rejected · TAXI FARE · Manager', body: 'Duplicate claim' });
 			})
 	);
@@ -1191,7 +1304,9 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 			const own = yield* approvals.list({ ids }, f.requester, readable);
 			expect(own.map(({ id }) => id).toSorted()).toEqual(ids.toSorted());
 			// the newest so many
-			expect(yield* approvals.list({ ids, limit: 1 }, f.requester, readable)).toEqual(own.slice(0, 1));
+			expect(yield* approvals.list({ ids, limit: 1 }, f.requester, readable)).toEqual(
+				own.slice(0, 1)
+			);
 			expect(asked).toEqual([]);
 			const stranger = yield* compile_authority(
 				manifest,
@@ -1218,105 +1333,121 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 					code: 'invalid_input',
 					message: `This request is ${decided.status}; it no longer changes.`
 				});
-				expect(Option.isSome(yield* f.row(required(submitted.records[0]).id))).toBe(decision === 'approve');
+				expect(Option.isSome(yield* f.row(required(submitted.records[0]).id))).toBe(
+					decision === 'approve'
+				);
 			}
 		})
 	);
-	it.effect('a write of a request is an approval_request write to the automations that listen for it', () =>
-		Effect.gen(function* () {
-			const f = yield* fixture;
-			const open = (name: string, amount = 50) =>
-				Effect.map(f.act('create', [{ name, amount, manager: managerId }]), ({ outcome }) => {
-					if (outcome.kind !== 'pending_approval') throw new Error(JSON.stringify(outcome));
-					return { request: outcome.request_id, id: required(outcome.records[0]).id };
-				});
-			const approved = yield* open('Heard approved', 150),
-				rejected = yield* open('Heard rejected'),
-				withdrawn = yield* open('Heard withdrawn');
-			// the request's own statement queued its listener; nothing has closed
-			expect(yield* f.heard('waiting', approved.request)).toBe(1);
-			expect(yield* f.heard('decided', approved.request)).toBe(0);
-			// a step handed on moves no status
-			yield* f.decide(approved.request, 'approve');
-			expect(yield* f.heard('decided', approved.request)).toBe(0);
-			yield* f.decide(approved.request, 'approve', f.finance);
-			yield* f.decide(rejected.request, 'request_changes', f.manager, 'Clarify');
-			yield* f.act('update', [{ target: rejected.id, set: { amount: 60 } }]);
-			expect(yield* f.heard('waiting', rejected.request)).toBe(2);
-			yield* f.decide(rejected.request, 'reject', f.manager, 'No');
-			yield* f.decide(withdrawn.request, 'withdraw', f.requester);
-			// each closing decision queued its run in its own statement, once
-			for (const { request } of [approved, rejected, withdrawn]) expect(yield* f.heard('decided', request)).toBe(1);
-			expect(yield* f.heard('waiting', approved.request)).toBe(1);
-			// each run read the requests it was started for, under its policy's grant
-			expect((yield* f.notices()).map((n) => n.title)).toEqual(
-				expect.arrayContaining([
-					`request:Approved:${approved.id}`,
-					`request:Rejected:${rejected.id}`,
-					`request:Withdrawn:${withdrawn.id}`
-				])
-			);
-			expect(yield* f.heard('elsewhere', '')).toBe(0);
-		})
-	);
-	it.effect('a request names every row of its model it holds, and still does once an approved delete removed them', () =>
-		Effect.gen(function* () {
-			const f = yield* fixture;
-			const held = (verb: 'create' | 'update' | 'delete', input: Json) =>
-				Effect.map(f.act(verb, input), ({ outcome }) => {
-					if (outcome.kind !== 'pending_approval') throw new Error(JSON.stringify(outcome));
-					return outcome;
-				});
-			// one act makes two rows, one edits both, one deletes both: each is one request, whose `record` names one row
-			const made = yield* held('create', ['Flight', 'Hotel'].map((name) => ({ name, amount: 50, manager: managerId })));
-			const ids = made.records.map((row) => row.id);
-			expect(ids).toHaveLength(2);
-			yield* f.decide(made.request_id, 'approve');
-			const edited = yield* held('update', ids.map((target) => ({ target, set: { amount: 60 } })));
-			yield* f.decide(edited.request_id, 'approve');
-			const deleted = yield* held('delete', ids.map((target) => ({ target })));
-			yield* f.decide(deleted.request_id, 'approve');
-			for (const id of ids) expect(Option.isNone(yield* f.row(id))).toBe(true);
-			// each decision's listener read every row its request was about, the deleted ones by their ids
-			const about = (yield* f.notices()).flatMap(({ title }) =>
-				title.startsWith('request:Approved:') ? [title.slice('request:Approved:'.length).split(',').toSorted()] : []
-			);
-			expect(about.filter((rows) => rows.join() === ids.toSorted().join())).toHaveLength(3);
-		})
-	);
 	it.effect(
-		'an automation decides nothing, not even withdrawing the request it raised',
+		'a write of a request is an approval_request write to the automations that listen for it',
 		() =>
 			Effect.gen(function* () {
 				const f = yield* fixture;
-				const run = (automation: string, id = randomUUID()) =>
-					compile_authority(
-						manifest,
-						{
-							actor: { kind: 'system', run: id, by: { automation } },
-							policies: ['requester'],
-							admin: false
-						},
-						id
-					);
-				const raised = (yield* f.act(
-					'create',
-					[{ name: 'Cash out', amount: 50, manager: managerId }],
-					yield* run('offboard')
-				)).outcome;
-				if (raised.kind !== 'pending_approval') throw new Error(JSON.stringify(raised));
-				const id = required(raised.records[0]).id;
-				for (const decision of ['approve', 'reject', 'request_changes', 'withdraw'] as const)
-					expect(
-						yield* f.decide(raised.request_id, decision, yield* run('offboard'), 'Automated')
-					).toMatchObject({
-						kind: 'refused',
-						code: 'forbidden',
-						message: 'Only a member may decide an approval.'
+				const open = (name: string, amount = 50) =>
+					Effect.map(f.act('create', [{ name, amount, manager: managerId }]), ({ outcome }) => {
+						if (outcome.kind !== 'pending_approval') throw new Error(JSON.stringify(outcome));
+						return { request: outcome.request_id, id: required(outcome.records[0]).id };
 					});
-				expect(Option.isSome(yield* f.row(id))).toBe(true);
-				expect(yield* f.request(raised.request_id)).toMatchObject({ state: 'Pending' });
+				const approved = yield* open('Heard approved', 150),
+					rejected = yield* open('Heard rejected'),
+					withdrawn = yield* open('Heard withdrawn');
+				// the request's own statement queued its listener; nothing has closed
+				expect(yield* f.heard('waiting', approved.request)).toBe(1);
+				expect(yield* f.heard('decided', approved.request)).toBe(0);
+				// a step handed on moves no status
+				yield* f.decide(approved.request, 'approve');
+				expect(yield* f.heard('decided', approved.request)).toBe(0);
+				yield* f.decide(approved.request, 'approve', f.finance);
+				yield* f.decide(rejected.request, 'request_changes', f.manager, 'Clarify');
+				yield* f.act('update', [{ target: rejected.id, set: { amount: 60 } }]);
+				expect(yield* f.heard('waiting', rejected.request)).toBe(2);
+				yield* f.decide(rejected.request, 'reject', f.manager, 'No');
+				yield* f.decide(withdrawn.request, 'withdraw', f.requester);
+				// each closing decision queued its run in its own statement, once
+				for (const { request } of [approved, rejected, withdrawn])
+					expect(yield* f.heard('decided', request)).toBe(1);
+				expect(yield* f.heard('waiting', approved.request)).toBe(1);
+				// each run read the requests it was started for, under its policy's grant
+				expect((yield* f.notices()).map((n) => n.title)).toEqual(
+					expect.arrayContaining([
+						`request:Approved:${approved.id}`,
+						`request:Rejected:${rejected.id}`,
+						`request:Withdrawn:${withdrawn.id}`
+					])
+				);
+				expect(yield* f.heard('elsewhere', '')).toBe(0);
 			})
+	);
+	it.effect(
+		'a request names every row of its model it holds, and still does once an approved delete removed them',
+		() =>
+			Effect.gen(function* () {
+				const f = yield* fixture;
+				const held = (verb: 'create' | 'update' | 'delete', input: Json) =>
+					Effect.map(f.act(verb, input), ({ outcome }) => {
+						if (outcome.kind !== 'pending_approval') throw new Error(JSON.stringify(outcome));
+						return outcome;
+					});
+				// one act makes two rows, one edits both, one deletes both: each is one request, whose `record` names one row
+				const made = yield* held(
+					'create',
+					['Flight', 'Hotel'].map((name) => ({ name, amount: 50, manager: managerId }))
+				);
+				const ids = made.records.map((row) => row.id);
+				expect(ids).toHaveLength(2);
+				yield* f.decide(made.request_id, 'approve');
+				const edited = yield* held(
+					'update',
+					ids.map((target) => ({ target, set: { amount: 60 } }))
+				);
+				yield* f.decide(edited.request_id, 'approve');
+				const deleted = yield* held(
+					'delete',
+					ids.map((target) => ({ target }))
+				);
+				yield* f.decide(deleted.request_id, 'approve');
+				for (const id of ids) expect(Option.isNone(yield* f.row(id))).toBe(true);
+				// each decision's listener read every row its request was about, the deleted ones by their ids
+				const about = (yield* f.notices()).flatMap(({ title }) =>
+					title.startsWith('request:Approved:')
+						? [title.slice('request:Approved:'.length).split(',').toSorted()]
+						: []
+				);
+				expect(about.filter((rows) => rows.join() === ids.toSorted().join())).toHaveLength(3);
+			})
+	);
+	it.effect('an automation decides nothing, not even withdrawing the request it raised', () =>
+		Effect.gen(function* () {
+			const f = yield* fixture;
+			const run = (automation: string, id = randomUUID()) =>
+				compile_authority(
+					manifest,
+					{
+						actor: { kind: 'system', run: id, by: { automation } },
+						policies: ['requester'],
+						admin: false
+					},
+					id
+				);
+			const raised = (yield* f.act(
+				'create',
+				[{ name: 'Cash out', amount: 50, manager: managerId }],
+				yield* run('offboard')
+			)).outcome;
+			if (raised.kind !== 'pending_approval') throw new Error(JSON.stringify(raised));
+			const id = required(raised.records[0]).id;
+			for (const decision of ['approve', 'reject', 'request_changes', 'withdraw'] as const)
+				expect(
+					yield* f.decide(raised.request_id, decision, yield* run('offboard'), 'Automated')
+				).toMatchObject({
+					kind: 'refused',
+					code: 'forbidden',
+					message: 'Only a member may decide an approval.'
+				});
+			expect(Option.isSome(yield* f.row(id))).toBe(true);
+			expect(yield* f.request(raised.request_id)).toMatchObject({ state: 'Pending' });
+		})
 	);
 });
 
@@ -1336,12 +1467,14 @@ layer(
 			const result = (yield* f.act('create', [{ name: 'Travel', amount: 150, manager: managerId }]))
 				.outcome;
 			if (result.kind !== 'pending_approval') throw new Error(JSON.stringify(result));
-			expect(yield* f.search('expenses')).toContainEqual(expect.objectContaining({
-				id: result.request_id,
-				model: 'expenses',
-				$label: result.records[0]?.id,
-				$records: result.records.map((row) => row.id)
-			}));
+			expect(yield* f.search('expenses')).toContainEqual(
+				expect.objectContaining({
+					id: result.request_id,
+					model: 'expenses',
+					$label: result.records[0]?.id,
+					$records: result.records.map((row) => row.id)
+				})
+			);
 			expect(yield* f.search('Travel')).toEqual([]);
 		})
 	);

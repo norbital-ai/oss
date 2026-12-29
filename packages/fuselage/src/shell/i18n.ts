@@ -1,8 +1,15 @@
 // The shell's copy in each framework locale. English is the key itself and Chinese is written out here.
 // The member record owns the language choice; fuselage.locale caches it before boot and serves signed-out pages.
 import { Effect, Result } from 'effect';
-import { UI_TEXT, ui_messages_for, ui_text_for, use_ui_zh, type UiTextKey } from '@norbital-ai/ui/i18n';
+import {
+	UI_TEXT,
+	ui_messages_for,
+	ui_text_for,
+	use_ui_zh,
+	type UiTextKey
+} from '@norbital-ai/ui/i18n';
 import { PERSONAL_LOCALES } from '../decl/preferences.ts';
+import { resolveViewerLocale } from './locale.kernel.ts';
 
 export const LOCALES = PERSONAL_LOCALES;
 /** Whether Fuselage ships built-in framework translations for this locale (`en`, `zh`, and their subtags). */
@@ -29,16 +36,33 @@ export function languageLabel(code: string): string {
 }
 const CHOICE = 'fuselage.locale';
 
-/** The viewer's chosen locale, else the workspace's. Storage may be absent or refuse (a private window). */
-export function chosenLocale(workspace: string): string {
-	// Synchronous browser preference at component initialization; storage denial uses the workspace locale.
-	return Result.getOrElse(
+const browserLanguages = (): readonly string[] => {
+	if (typeof navigator === 'undefined') return [];
+	if (Array.isArray(navigator.languages) && navigator.languages.length > 0) {
+		return navigator.languages;
+	}
+	return typeof navigator.language === 'string' && navigator.language !== ''
+		? [navigator.language]
+		: [];
+};
+
+/**
+ * The viewer's chosen locale: explicit stored choice, else the first matching browser language
+ * among the workspace's declared languages, else the workspace's default locale. Storage may be
+ * absent or refuse (a private window).
+ */
+export function chosenLocale(
+	workspace: string,
+	available: readonly string[] = [workspace, ...LOCALES]
+): string {
+	const stored = Result.getOrElse(
 		Result.try({
-			try: () => localStorage.getItem(CHOICE) ?? workspace,
+			try: () => localStorage.getItem(CHOICE),
 			catch: (cause) => ({ _tag: 'LocaleStorageFailed' as const, cause })
 		}),
-		() => workspace
+		() => null
 	);
+	return resolveViewerLocale(stored, browserLanguages(), workspace, available);
 }
 /** Keeps the viewer's choice in this browser, where `chosenLocale` reads it. */
 export const storeLocale = (locale: string): Effect.Effect<void> =>
@@ -89,7 +113,6 @@ export const usd = (value: number, maximum_fraction_digits?: number): string =>
 			? {}
 			: { maximumFractionDigits: maximum_fraction_digits })
 	}).format(value);
-
 
 let shellZh: { readonly [key: string]: string } = {};
 /** The shell's Chinese copy once `use_framework_zh` has it; none before. */

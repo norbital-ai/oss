@@ -117,7 +117,10 @@ const fixture = Effect.gen(function* () {
 			manifest,
 			guest: yield* guest,
 			db: Layer.succeed(TenantDb, db),
-			seed: { documents: [{ id: recordId, title: 'A' }], settings: [{ id: randomUUID(), label: 'skip' }] }
+			seed: {
+				documents: [{ id: recordId, title: 'A' }],
+				settings: [{ id: randomUUID(), label: 'skip' }]
+			}
 		})
 	);
 	const t = Context.get(context, TestWorkspace),
@@ -130,11 +133,7 @@ const fixture = Effect.gen(function* () {
 		params: [requesterId, reviewerId, secondId]
 	});
 	const authority = (id: string, team: string, policy: string) =>
-		compile_authority(
-			manifest,
-			{ actor: member(id, team), policies: [policy], admin: false },
-			id
-		);
+		compile_authority(manifest, { actor: member(id, team), policies: [policy], admin: false }, id);
 	const requester = yield* authority(requesterId, 'requesters', 'requester'),
 		reviewer = yield* authority(reviewerId, 'reviewers', 'reviewer'),
 		second = yield* authority(secondId, 'reviewers', 'reviewer');
@@ -282,7 +281,8 @@ it.live('approval rechecks the held update and callback reads even when it plann
 	Effect.scoped(
 		Effect.gen(function* () {
 			const { t, approvals, requester, reviewer, second, update, row, pause } = yield* fixture;
-			const set = (label: string) => t.db.write({ text: 'UPDATE settings SET label = $1', params: [label] });
+			const set = (label: string) =>
+				t.db.write({ text: 'UPDATE settings SET label = $1', params: [label] });
 			const posted = t.db.rows(Schema.Struct({ label: Schema.String }), {
 				text: 'SELECT label FROM postings',
 				params: []
@@ -290,10 +290,14 @@ it.live('approval rechecks the held update and callback reads even when it plann
 			const submitted = (yield* update('B', 1, requester)).outcome;
 			assert.ok(submitted.kind === 'pending_approval');
 			const approve = approvals.decide({
-				request_id: submitted.request_id, authority: reviewer, now: t.clock.now(), decision: 'approve'
+				request_id: submitted.request_id,
+				authority: reviewer,
+				now: t.clock.now(),
+				decision: 'approve'
 			});
 			const state = t.db.value(Schema.String, {
-				text: 'SELECT state FROM fus_approvals WHERE id = $1::uuid', params: [submitted.request_id]
+				text: 'SELECT state FROM fus_approvals WHERE id = $1::uuid',
+				params: [submitted.request_id]
 			});
 			assert.equal((yield* update('stale', 1, second)).outcome.kind, 'conflict');
 			assert.deepEqual(yield* row(), [{ title: 'B', revision: 2 }]);
@@ -323,42 +327,55 @@ it.live('approval rechecks the held update and callback reads even when it plann
 	)
 );
 
-it.live('the decision follows the reviewed version across resubmission and edits by another reviewer', () =>
-	Effect.scoped(
-		Effect.gen(function* () {
-			const { t, approvals, requester, reviewer, second, update, row } = yield* fixture;
-			const submitted = (yield* update('First', 1, requester)).outcome;
-			assert.ok(submitted.kind === 'pending_approval');
-			const request_id = submitted.request_id;
-			const read = Effect.gen(function* () {
-				const [view] = yield* approvals.list({ ids: [request_id] }, reviewer,
-					(refs) => Effect.succeed(refs.map(() => true)));
-				assert.ok(view);
-				return view.revision;
-			});
-			const decide = (revision: number, decision: 'approve' | 'reject' | 'request_changes') =>
-				approvals.decide({ request_id, revision, authority: reviewer, now: t.clock.now(), decision, reason: 'Review' });
-			const original = yield* read;
-			assert.equal((yield* decide(original, 'request_changes')).kind, 'decided');
-			const revised = (yield* update('Second', 2, requester)).outcome;
-			assert.ok(revised.kind === 'pending_approval');
-			assert.equal(revised.request_id, request_id);
-			const resubmitted = yield* read;
-			assert.equal(resubmitted, original + 2);
-			assert.equal((yield* update('Third', 3, second)).outcome.kind, 'committed');
-			const current = yield* read;
-			assert.equal(current, resubmitted + 1);
-			yield* t.db.write({ text: "UPDATE settings SET label = '!' ", params: [] });
-			const posted = t.db.rows(Schema.Struct({ label: Schema.String }), { text: 'SELECT label FROM postings', params: [] });
-			for (const stale of [original, resubmitted, current + 1]) {
-				for (const move of ['approve', 'reject', 'request_changes'] as const)
-					assert.equal((yield* decide(stale, move)).kind, 'conflict');
-				assert.equal(yield* read, current);
-				assert.deepEqual(yield* posted, []);
-				assert.deepEqual(yield* row(), [{ title: 'Third', revision: 4 }]);
-			}
-			assert.equal((yield* decide(current, 'approve')).kind, 'decided');
-			assert.deepEqual(yield* posted, [{ label: 'Third!' }]);
-		})
-	)
+it.live(
+	'the decision follows the reviewed version across resubmission and edits by another reviewer',
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { t, approvals, requester, reviewer, second, update, row } = yield* fixture;
+				const submitted = (yield* update('First', 1, requester)).outcome;
+				assert.ok(submitted.kind === 'pending_approval');
+				const request_id = submitted.request_id;
+				const read = Effect.gen(function* () {
+					const [view] = yield* approvals.list({ ids: [request_id] }, reviewer, (refs) =>
+						Effect.succeed(refs.map(() => true))
+					);
+					assert.ok(view);
+					return view.revision;
+				});
+				const decide = (revision: number, decision: 'approve' | 'reject' | 'request_changes') =>
+					approvals.decide({
+						request_id,
+						revision,
+						authority: reviewer,
+						now: t.clock.now(),
+						decision,
+						reason: 'Review'
+					});
+				const original = yield* read;
+				assert.equal((yield* decide(original, 'request_changes')).kind, 'decided');
+				const revised = (yield* update('Second', 2, requester)).outcome;
+				assert.ok(revised.kind === 'pending_approval');
+				assert.equal(revised.request_id, request_id);
+				const resubmitted = yield* read;
+				assert.equal(resubmitted, original + 2);
+				assert.equal((yield* update('Third', 3, second)).outcome.kind, 'committed');
+				const current = yield* read;
+				assert.equal(current, resubmitted + 1);
+				yield* t.db.write({ text: "UPDATE settings SET label = '!' ", params: [] });
+				const posted = t.db.rows(Schema.Struct({ label: Schema.String }), {
+					text: 'SELECT label FROM postings',
+					params: []
+				});
+				for (const stale of [original, resubmitted, current + 1]) {
+					for (const move of ['approve', 'reject', 'request_changes'] as const)
+						assert.equal((yield* decide(stale, move)).kind, 'conflict');
+					assert.equal(yield* read, current);
+					assert.deepEqual(yield* posted, []);
+					assert.deepEqual(yield* row(), [{ title: 'Third', revision: 4 }]);
+				}
+				assert.equal((yield* decide(current, 'approve')).kind, 'decided');
+				assert.deepEqual(yield* posted, [{ label: 'Third!' }]);
+			})
+		)
 );

@@ -60,8 +60,10 @@ export const SKIP_REASONS = {
 	hook: 'It runs by itself when something happens. Nothing in a plugin runs by itself here.',
 	agent: 'It is a helper for another assistant.',
 	language_server: 'It starts a program on a computer.',
-	command_server: 'It starts a program on a computer. Only a server with a web address can be added.',
-	server_address: 'Its web address is missing, does not start with https, or is only filled in on a computer.',
+	command_server:
+		'It starts a program on a computer. Only a server with a web address can be added.',
+	server_address:
+		'Its web address is missing, does not start with https, or is only filled in on a computer.',
 	program: 'It is a program for a computer.',
 	style: 'It changes how another assistant looks or answers.',
 	background: 'It keeps working in the background on a computer.',
@@ -237,7 +239,11 @@ export type SkillsPort = {
 	/** Host-stored custom personal skills for the calling internal staff member (`u/<user>/skills/`). */
 	readonly custom?: {
 		readonly list: (auth: Authority) => Promise<readonly PersonalCustomSkill[]>;
-		readonly file: (auth: Authority, name: string, path: string) => Promise<SkillFileContent | null>;
+		readonly file: (
+			auth: Authority,
+			name: string,
+			path: string
+		) => Promise<SkillFileContent | null>;
 		readonly save: (auth: Authority, name: string, text: string) => Promise<void>;
 		readonly set_active: (auth: Authority, name: string, active: boolean) => Promise<void>;
 		readonly remove: (auth: Authority, name: string) => Promise<void>;
@@ -245,6 +251,10 @@ export type SkillsPort = {
 	/** Platform authoring skills bundled with the release's docs corpus, surfaced under the System tier. */
 	readonly authoring?: {
 		readonly list: (auth: Authority) => Promise<readonly AuthoringSkillSummary[]>;
-		readonly file: (auth: Authority, name: string, path: string) => Promise<SkillFileContent | null>;
+		readonly file: (
+			auth: Authority,
+			name: string,
+			path: string
+		) => Promise<SkillFileContent | null>;
 	};
 };

@@ -8,12 +8,18 @@ import { q } from '../sql.ts';
 import { canonical, sha256_hex } from '../hash.ts';
 import { StoreError } from '../errors.ts';
 import { RANK, schema_objects, type SchemaObject } from './ddl.ts';
+import {
+	REWRITE_RISKS,
+	validateRename,
+	WIDENING_RISKS,
+	widensColumn,
+	worstStepClass,
+	type StepClass,
+	type StepRisk
+} from './plan.kernel.ts';
 import type { SchemaSpec } from './spec.ts';
 
-export type StepClass = 'additive' | 'rename' | 'backfill' | 'validating' | 'destructive';
-/** Operational costs to review even when a step preserves every stored value. */
-export type StepRisk =
-	'access-exclusive-lock' | 'writes-blocked' | 'table-scan' | 'table-rewrite' | 'index-rebuild';
+export type { StepClass, StepRisk };
 /**
  * One migration step: `drop`, `create`, `replace` (`drop` then `create`), `rename` (one RENAME statement), or `widen`
  * (a proven lossless storage widening via `alter`).
@@ -68,27 +74,10 @@ export type PlannedStatement = {
 /** A schema's fingerprint: SHA-256 of its canonical JSON. */
 export const fingerprint = (s: SchemaSpec): string => sha256_hex(canonical(s));
 
-const ORDER: readonly StepClass[] = ['additive', 'rename', 'backfill', 'validating', 'destructive'];
-const worst = (a: StepClass, b: StepClass): StepClass =>
-	ORDER.indexOf(a) > ORDER.indexOf(b) ? a : b;
+const worst = worstStepClass;
 const def = (o: SchemaObject) => o.shape ?? o.create.join(';\n');
 const colKey = (o: SchemaObject, c: string) => `${o.table}.${c}`;
-const WIDENING_RISKS: readonly StepRisk[] = [
-	'access-exclusive-lock',
-	'table-rewrite',
-	'index-rebuild'
-];
-const REWRITE_RISKS: readonly StepRisk[] = ['table-rewrite'];
-/** Only unconstrained physical casts proven to retain all int32 values; new semantic constraints validate separately. */
-const widens = (before: SchemaObject, after: SchemaObject): boolean =>
-	before.rank === 'column' &&
-	before.stored === true &&
-	after.stored === true &&
-	before.shape === 'int' &&
-	(after.shape === 'bigint' || after.shape === 'numeric') &&
-	before.deps.length === 1 &&
-	after.deps.length === 1 &&
-	before.deps[0] === after.deps[0];
+const widens = widensColumn;
 
 /** The renames `next` declares against `applied`: tables (`was`) and fields of a table (`was`), new name ← old. */
 type Renames = {
@@ -104,32 +93,33 @@ const renamesOf = (applied: SchemaSpec, next: SchemaSpec): Effect.Effect<Renames
 		const fields = new Map<string, Map<string, string>>();
 		const columns = new Map<string, Map<string, string>>();
 		const fail = (message: string) => Effect.fail(StoreError.of('schema', 'derive', message));
+		const beforeTables = Object.keys(applied.tables);
+		const afterTables = Object.keys(next.tables);
 		for (const [name, spec] of Object.entries(next.tables)) {
 			const old = spec.was !== undefined && applied.tables[name] === undefined ? spec.was : name;
-			const before = applied.tables[old];
-			if (old !== name) {
-				if (before === undefined)
-					return yield* fail(`'${name}' renames '${old}', which the database does not hold`);
-				if (next.tables[old] !== undefined || [...tables.values()].includes(old))
-					return yield* fail(`'${name}' renames '${old}', which another table still uses`);
-				tables.set(name, old);
-			}
+			const check = validateRename(name, old, beforeTables, afterTables, [...tables.values()]);
+			if (check === 'missing_source')
+				return yield* fail(`'${name}' renames '${old}', which the database does not hold`);
+			if (check === 'collision')
+				return yield* fail(`'${name}' renames '${old}', which another table still uses`);
+			if (check === 'ok') tables.set(name, old);
 		}
 		for (const [name, spec] of Object.entries(next.tables)) {
 			const before = applied.tables[tables.get(name) ?? name];
 			if (before === undefined) continue;
 			const own = new Map<string, string>();
 			const physical = new Map<string, string>();
+			const beforeFields = Object.keys(before.fields);
+			const afterFields = Object.keys(spec.fields);
 			for (const [f, k] of Object.entries(spec.fields)) {
 				const old = k.was !== undefined && before.fields[f] === undefined ? k.was : f;
 				const previous = before.fields[old];
-				if (old !== f) {
-					if (previous === undefined)
-						return yield* fail(`'${name}.${f}' renames '${old}', which the database does not hold`);
-					if (spec.fields[old] !== undefined || [...own.values()].includes(old))
-						return yield* fail(`'${name}.${f}' renames '${old}', which another field still uses`);
-					own.set(f, old);
-				}
+				const check = validateRename(f, old, beforeFields, afterFields, [...own.values()]);
+				if (check === 'missing_source')
+					return yield* fail(`'${name}.${f}' renames '${old}', which the database does not hold`);
+				if (check === 'collision')
+					return yield* fail(`'${name}.${f}' renames '${old}', which another field still uses`);
+				if (check === 'ok') own.set(f, old);
 				const oldArms =
 					previous?.kind === 'ref' && typeof previous.to !== 'string' && previous.to.length > 1
 						? previous.to
@@ -367,7 +357,12 @@ export const plan = Effect.fn('Store.plan')(function* <E = never>(
 			})),
 		...after
 			.filter((o) => !before.has(o.id))
-			.map((o): Step => ({ kind: 'create', id: `create:${o.id}`, class: createClass(o), create: o }))
+			.map((o): Step => ({
+				kind: 'create',
+				id: `create:${o.id}`,
+				class: createClass(o),
+				create: o
+			}))
 	];
 	const p: Plan = {
 		from: applied === null ? null : fingerprint(applied),

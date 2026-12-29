@@ -13,17 +13,25 @@
 	import Section from '../src/form/section.svelte';
 	import { type ViewFuselage } from '../src/client/contract.js';
 
-	let { fuselage, catalog }: { fuselage: ViewFuselage; catalog: NonNullable<KindsHost['catalog']> } = $props();
+	let {
+		fuselage,
+		catalog
+	}: { fuselage: ViewFuselage; catalog: NonNullable<KindsHost['catalog']> } = $props();
 	// svelte-ignore state_referenced_locally
-	const ctx: UiContext = { ui: { fuselage: fuselage, kinds: {
-		get catalog() {
-			return catalog;
-		},
-		query: (request) => fuselage.query(request),
-		locale: 'en',
-		zone: 'UTC',
-		currency: 'SGD'
-	} } };
+	const ctx: UiContext = {
+		ui: {
+			fuselage: fuselage,
+			kinds: {
+				get catalog() {
+					return catalog;
+				},
+				query: (request) => fuselage.query(request),
+				locale: 'en',
+				zone: 'UTC',
+				currency: 'SGD'
+			}
+		}
+	};
 </script>
 
 <Form {ctx} of="jobs" mode="create">
@@ -40,9 +48,11 @@
 	<Section title="Meta"><Field {ctx} name="meta" /></Section>
 	<Section title="Rates"><Field {ctx} name="rates" /></Section>
 	<Section title="Reads"
-		><FieldControl id="reads-custom" label="Reads" readonly><div>read entries</div></FieldControl></Section
+		><FieldControl id="reads-custom" label="Reads" readonly><div>read entries</div></FieldControl
+		></Section
 	>
 	<Section title="Custom"
-		><FieldControl id="custom-other" label="Details" readonly><div>other</div></FieldControl></Section
+		><FieldControl id="custom-other" label="Details" readonly><div>other</div></FieldControl
+		></Section
 	>
 </Form>

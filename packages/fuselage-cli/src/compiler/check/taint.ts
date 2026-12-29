@@ -10,8 +10,7 @@ export type DirtyWitness = {
 };
 
 export type Taint =
-	| { readonly kind: 'clean' }
-	| { readonly kind: 'dirty'; readonly witness: DirtyWitness };
+	{ readonly kind: 'clean' } | { readonly kind: 'dirty'; readonly witness: DirtyWitness };
 
 export const CLEAN_TAINT: Taint = { kind: 'clean' };
 export const dirtyTaint = (preview: string, start: number): Taint => ({
@@ -46,11 +45,8 @@ export const collapse = (a: AVal): Taint => {
 	return acc;
 };
 
-export const lookupField = (
-	fields: ReadonlyMap<string, AVal>,
-	rest: Taint,
-	key: string
-): AVal => fields.get(key) ?? { kind: 'scalar', taint: rest };
+export const lookupField = (fields: ReadonlyMap<string, AVal>, rest: Taint, key: string): AVal =>
+	fields.get(key) ?? { kind: 'scalar', taint: rest };
 
 export const joinAVal = (a: AVal, b: AVal): AVal => {
 	if (a.kind === 'scalar' && b.kind === 'scalar')
@@ -109,7 +105,8 @@ export const getField = (a: AVal, field: string): AVal => {
 export const elemSummary = (a: AVal): AVal =>
 	a.kind === 'arr' ? a.elem : { kind: 'scalar', taint: collapse(a) };
 
-export type PathStep = { readonly kind: 'field'; readonly name: string } | { readonly kind: 'elem' };
+export type PathStep =
+	{ readonly kind: 'field'; readonly name: string } | { readonly kind: 'elem' };
 
 export const extractPath = (a: AVal, path: readonly PathStep[]): Taint => {
 	let cur = a;
@@ -117,8 +114,7 @@ export const extractPath = (a: AVal, path: readonly PathStep[]): Taint => {
 		const step = path[i];
 		if (step === undefined) break;
 		if (step.kind === 'field') cur = getField(cur, step.name);
-		else if (cur.kind === 'arr' && path[i + 1]?.kind === 'field')
-			cur = cur.objElem ?? CLEAN_VAL;
+		else if (cur.kind === 'arr' && path[i + 1]?.kind === 'field') cur = cur.objElem ?? CLEAN_VAL;
 		else cur = elemSummary(cur);
 	}
 	return collapse(cur);
@@ -146,7 +142,9 @@ const isTranslateCall = (callee: unknown): boolean => {
 		isRecord(inner.object) &&
 		inner.object.type === 'Identifier' &&
 		inner.property.name === 't' &&
-		(inner.object.name === 'ctx' || inner.object.name === 'fuselage' || inner.object.name === 'words')
+		(inner.object.name === 'ctx' ||
+			inner.object.name === 'fuselage' ||
+			inner.object.name === 'words')
 	);
 };
 
@@ -198,12 +196,7 @@ const collectReturnExprs = (node: unknown, out: unknown[]): void => {
 	}
 };
 
-const evalFnBody = (
-	body: unknown,
-	env: EvalEnv,
-	depth: number,
-	fallbackStart: number
-): AVal => {
+const evalFnBody = (body: unknown, env: EvalEnv, depth: number, fallbackStart: number): AVal => {
 	if (!isRecord(body)) return CLEAN_VAL;
 	if (body.type !== 'BlockStatement') return evalExpr(body, env, depth, fallbackStart);
 	const returns: unknown[] = [];
@@ -355,12 +348,16 @@ export const evalExpr = (
 			if (isTranslateCall(node.callee)) {
 				// key (arg 0) is validated by messages.ts; interpolation vars (arg 1+) must be clean of untranslated static prose
 				let acc: Taint = CLEAN_TAINT;
-				for (const arg of args.slice(1)) acc = joinTaint(acc, collapse(evalExpr(arg, env, depth, start)));
+				for (const arg of args.slice(1))
+					acc = joinTaint(acc, collapse(evalExpr(arg, env, depth, start)));
 				return { kind: 'scalar', taint: acc };
 			}
 			const callee = node.callee;
 			if (isRecord(callee) && callee.type === 'Identifier' && typeof callee.name === 'string') {
-				if ((callee.name === '$derived' || callee.name === '$state' || callee.name === 'String') && args.length >= 1)
+				if (
+					(callee.name === '$derived' || callee.name === '$state' || callee.name === 'String') &&
+					args.length >= 1
+				)
 					return evalExpr(args[0], env, depth, start);
 				const helper = env.funcs.get(callee.name);
 				if (helper !== undefined) {
@@ -391,7 +388,8 @@ export const evalExpr = (
 					return evalFnBody(args[0].body, env, depth - 1, start);
 				if (callee.property.name === 'join') {
 					const recv = collapse(evalExpr(callee.object, env, depth, start));
-					const sep = args.length >= 1 ? collapse(evalExpr(args[0], env, depth, start)) : CLEAN_TAINT;
+					const sep =
+						args.length >= 1 ? collapse(evalExpr(args[0], env, depth, start)) : CLEAN_TAINT;
 					return { kind: 'scalar', taint: joinTaint(recv, sep) };
 				}
 				if (
@@ -403,7 +401,11 @@ export const evalExpr = (
 					const recv = evalExpr(callee.object, env, depth, start);
 					const nextVars = new Map(env.vars);
 					const params = Array.isArray(args[0].params) ? args[0].params : [];
-					if (isRecord(params[0]) && params[0].type === 'Identifier' && typeof params[0].name === 'string')
+					if (
+						isRecord(params[0]) &&
+						params[0].type === 'Identifier' &&
+						typeof params[0].name === 'string'
+					)
 						nextVars.set(params[0].name, elemSummary(recv));
 					const rawMapped = evalFnBody(args[0].body, { ...env, vars: nextVars }, depth - 1, start);
 					const mapped = callee.property.name === 'flatMap' ? elemSummary(rawMapped) : rawMapped;
@@ -411,11 +413,25 @@ export const evalExpr = (
 						? { kind: 'arr', elem: mapped, objElem: mapped }
 						: { kind: 'arr', elem: mapped };
 				}
-				if (callee.property.name === 'filter' || callee.property.name === 'slice' || callee.property.name === 'sort' || callee.property.name === 'toSorted')
+				if (
+					callee.property.name === 'filter' ||
+					callee.property.name === 'slice' ||
+					callee.property.name === 'sort' ||
+					callee.property.name === 'toSorted'
+				)
 					return evalExpr(callee.object, env, depth, start);
-				if (callee.property.name === 'trim' || callee.property.name === 'toLowerCase' || callee.property.name === 'toUpperCase' || callee.property.name === 'replace' || callee.property.name === 'replaceAll') {
+				if (
+					callee.property.name === 'trim' ||
+					callee.property.name === 'toLowerCase' ||
+					callee.property.name === 'toUpperCase' ||
+					callee.property.name === 'replace' ||
+					callee.property.name === 'replaceAll'
+				) {
 					let acc = collapse(evalExpr(callee.object, env, depth, start));
-					if ((callee.property.name === 'replace' || callee.property.name === 'replaceAll') && args.length >= 2)
+					if (
+						(callee.property.name === 'replace' || callee.property.name === 'replaceAll') &&
+						args.length >= 2
+					)
 						acc = joinTaint(acc, collapse(evalExpr(args[1], env, depth, start)));
 					return { kind: 'scalar', taint: acc };
 				}
@@ -436,7 +452,9 @@ type Facts = {
 const isFunction = (node: unknown): node is Record<string, unknown> =>
 	isRecord(node) && (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression');
 const nameOf = (node: unknown): string | undefined =>
-	isRecord(node) && node.type === 'Identifier' && typeof node.name === 'string' ? node.name : undefined;
+	isRecord(node) && node.type === 'Identifier' && typeof node.name === 'string'
+		? node.name
+		: undefined;
 /** One walk for every question asked of a program: `nested` counts what its functions and blocks declare too. */
 const factsOf = (body: readonly unknown[], nested: boolean): Facts => {
 	const funcs = new Map<string, HelperDef>(),
@@ -456,7 +474,11 @@ const factsOf = (body: readonly unknown[], nested: boolean): Facts => {
 		if (declares && node.type === 'FunctionDeclaration') {
 			const name = nameOf(node.id);
 			if (name !== undefined) helper(name, node);
-		} else if (declares && node.type === 'VariableDeclaration' && Array.isArray(node.declarations)) {
+		} else if (
+			declares &&
+			node.type === 'VariableDeclaration' &&
+			Array.isArray(node.declarations)
+		) {
 			for (const decl of node.declarations) {
 				const name = isRecord(decl) ? nameOf(decl.id) : undefined;
 				if (name === undefined || !isRecord(decl.init)) continue;
@@ -502,23 +524,24 @@ export const buildScriptEnv = (
 };
 
 /** Structured display-sink prop paths for `@norbital-ai/ui` & HTML props. */
-export const STRUCTURED_DISPLAY_PATHS: Readonly<Record<string, readonly (readonly PathStep[])[]>> = {
-	toolbar: [
-		[{ kind: 'field', name: 'title' }],
-		[{ kind: 'field', name: 'description' }],
-		[{ kind: 'field', name: 'actions' }, { kind: 'elem' }, { kind: 'field', name: 'name' }],
-		[{ kind: 'field', name: 'actions' }, { kind: 'elem' }, { kind: 'field', name: 'description' }]
-	],
-	columns: [[{ kind: 'elem' }, { kind: 'field', name: 'label' }]],
-	tabs: [[{ kind: 'elem' }, { kind: 'field', name: 'title' }]],
-	actions: [
-		[{ kind: 'elem' }, { kind: 'field', name: 'name' }],
-		[{ kind: 'elem' }, { kind: 'field', name: 'label' }],
-		[{ kind: 'elem' }, { kind: 'field', name: 'description' }]
-	],
-	acts: [[{ kind: 'elem' }, { kind: 'field', name: 'label' }]],
-	options: [
-		[{ kind: 'elem' }, { kind: 'field', name: 'label' }],
-		[{ kind: 'elem' }, { kind: 'field', name: 'description' }]
-	]
-};
+export const STRUCTURED_DISPLAY_PATHS: Readonly<Record<string, readonly (readonly PathStep[])[]>> =
+	{
+		toolbar: [
+			[{ kind: 'field', name: 'title' }],
+			[{ kind: 'field', name: 'description' }],
+			[{ kind: 'field', name: 'actions' }, { kind: 'elem' }, { kind: 'field', name: 'name' }],
+			[{ kind: 'field', name: 'actions' }, { kind: 'elem' }, { kind: 'field', name: 'description' }]
+		],
+		columns: [[{ kind: 'elem' }, { kind: 'field', name: 'label' }]],
+		tabs: [[{ kind: 'elem' }, { kind: 'field', name: 'title' }]],
+		actions: [
+			[{ kind: 'elem' }, { kind: 'field', name: 'name' }],
+			[{ kind: 'elem' }, { kind: 'field', name: 'label' }],
+			[{ kind: 'elem' }, { kind: 'field', name: 'description' }]
+		],
+		acts: [[{ kind: 'elem' }, { kind: 'field', name: 'label' }]],
+		options: [
+			[{ kind: 'elem' }, { kind: 'field', name: 'label' }],
+			[{ kind: 'elem' }, { kind: 'field', name: 'description' }]
+		]
+	};

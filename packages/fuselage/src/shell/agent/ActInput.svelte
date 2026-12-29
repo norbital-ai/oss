@@ -100,7 +100,9 @@
 				<Icon name="lucide:square-pen" class="size-3.5 shrink-0 text-brand-text" />
 				<span class="min-w-0 flex-1 font-medium text-foreground">
 					{callableWords(callable, t)}
-					{#if name}<bdi class="block truncate font-normal text-muted-foreground" data-act-named>{name}</bdi>{/if}
+					{#if name}<bdi class="block truncate font-normal text-muted-foreground" data-act-named
+							>{name}</bdi
+						>{/if}
 				</span>
 				{#if edited}<Badge variant="info" data-act-edited>{t('Edited')}</Badge>{/if}
 				{#if count !== null}<span
@@ -148,11 +150,7 @@
 						</div>
 					</div>
 					{#if proposal !== null}
-						<div
-							class="min-w-0 overflow-x-auto p-3"
-							hidden={card.view === 'json'}
-							inert={busy}
-						>
+						<div class="min-w-0 overflow-x-auto p-3" hidden={card.view === 'json'} inert={busy}>
 							{#key JSON.stringify(value)}
 								<!-- a representation is workspace code: one that breaks leaves its write readable and answerable -->
 								<svelte:boundary
@@ -180,7 +178,11 @@
 						>
 							{#if card.view === 'json'}
 								<CodeEditor
-									value={JSON.stringify(form === undefined ? value : [form.proposed_row()], null, 2)}
+									value={JSON.stringify(
+										form === undefined ? value : [form.proposed_row()],
+										null,
+										2
+									)}
 									language="json"
 									readonly
 									wrap

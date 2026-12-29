@@ -70,10 +70,14 @@ it('opens a PDF viewer only on request and closes it with Escape', async () => {
 	try {
 		flushSync();
 		expect(document.querySelector('iframe[title="report.pdf"]')).toBeNull();
-		const preview = target.querySelector<HTMLButtonElement>('button[aria-label="Preview report.pdf"]');
+		const preview = target.querySelector<HTMLButtonElement>(
+			'button[aria-label="Preview report.pdf"]'
+		);
 		if (preview === null) throw new Error('The PDF preview button did not render');
 		preview.click();
-		await vi.waitFor(() => expect(document.querySelector('iframe[title="report.pdf"]')).not.toBeNull());
+		await vi.waitFor(() =>
+			expect(document.querySelector('iframe[title="report.pdf"]')).not.toBeNull()
+		);
 		const frame = document.querySelector<HTMLIFrameElement>('iframe[title="report.pdf"]');
 		if (frame === null) throw new Error('The PDF viewer did not open');
 		expect(frame.title).toBe('report.pdf');
@@ -98,14 +102,20 @@ it('frames a made screenshot that opens large, its download in the corner', asyn
 	});
 	try {
 		flushSync();
-		const frame = target.querySelector<HTMLButtonElement>('[data-attachment="screenshot.png"] button[data-media]');
+		const frame = target.querySelector<HTMLButtonElement>(
+			'[data-attachment="screenshot.png"] button[data-media]'
+		);
 		if (frame === null) throw new Error('The screenshot frame did not render');
 		expect(frame.querySelector('img')?.getAttribute('alt')).toBe('screenshot.png');
-		const download = target.querySelector('[data-attachment="screenshot.png"] a[download="screenshot.png"]');
+		const download = target.querySelector(
+			'[data-attachment="screenshot.png"] a[download="screenshot.png"]'
+		);
 		expect(download?.parentElement).toBe(frame.parentElement);
 		expect(frame.contains(download)).toBe(false);
 		frame.click();
-		await vi.waitFor(() => expect(document.querySelector('[role="dialog"] img[alt="screenshot.png"]')).not.toBeNull());
+		await vi.waitFor(() =>
+			expect(document.querySelector('[role="dialog"] img[alt="screenshot.png"]')).not.toBeNull()
+		);
 	} finally {
 		await unmount(view);
 		target.remove();

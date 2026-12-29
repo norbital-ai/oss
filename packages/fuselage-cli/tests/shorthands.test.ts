@@ -67,7 +67,9 @@ describe('Phase 4A compiler rules', () => {
 			}
 		};
 		expect(
-			checkRules(valid, { automations: [] }, (_r, name) => name).filter((f) => f.code === 'access/where')
+			checkRules(valid, { automations: [] }, (_r, name) => name).filter(
+				(f) => f.code === 'access/where'
+			)
 		).toEqual([]);
 
 		const invalid: EngineManifest = {
@@ -130,9 +132,9 @@ describe('Phase 4A compiler rules', () => {
 			checkZh(`export default messages({ 'a': '甲', 'ghost': '幽灵' }, { partial: true });`)
 		).toEqual(['check/messages-extra']);
 		// Mismatched placeholder STILL fails even with partial: true
-		expect(
-			checkZh(`export default messages({ 'b': '你好 {wrong}' }, { partial: true });`)
-		).toEqual(['check/messages-placeholders']);
+		expect(checkZh(`export default messages({ 'b': '你好 {wrong}' }, { partial: true });`)).toEqual(
+			['check/messages-placeholders']
+		);
 
 		// Non-native locale with partial: true skips both missing base and missing framework keys, still flags unknown keys
 		const frFiles: Discovered[] = [

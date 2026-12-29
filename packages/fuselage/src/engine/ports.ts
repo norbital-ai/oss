@@ -236,7 +236,9 @@ export class Render extends Context.Service<
 	static fromAbi(port: RenderPort | Off): Layer.Layer<Render> {
 		return Layer.succeed(
 			Render,
-			is_off(port) ? { pdf: () => turnedOff('render') } : { pdf: lift('render', port.pdf.bind(port)) }
+			is_off(port)
+				? { pdf: () => turnedOff('render') }
+				: { pdf: lift('render', port.pdf.bind(port)) }
 		);
 	}
 }
@@ -264,7 +266,10 @@ export class WebRead extends Context.Service<
 }
 /** A browser tab as a scoped resource: close it when the scope ends, never leave it to an idle timer alone. */
 type BrowserSession = {
-	readonly navigate: (to: BrowserTarget, find?: string) => Effect.Effect<BrowserSnapshot, PortFailure>;
+	readonly navigate: (
+		to: BrowserTarget,
+		find?: string
+	) => Effect.Effect<BrowserSnapshot, PortFailure>;
 	readonly snapshot: (options: {
 		readonly find?: string;
 		readonly from?: number;
@@ -352,23 +357,32 @@ export class Browser extends Context.Service<
 				evaluate: lift('browser', port.evaluate.bind(port)),
 				screenshot: lift('browser', port.screenshot.bind(port)),
 				download: lift('browser', port.download.bind(port)),
-				close: (profile: string) => Port.attempt('browser', (signal) => close(profile, signal)).pipe(
-					Port.call('browser.close', LIMITS.callMs.http), Effect.asVoid
-				)
+				close: (profile: string) =>
+					Port.attempt('browser', (signal) => close(profile, signal)).pipe(
+						Port.call('browser.close', LIMITS.callMs.http),
+						Effect.asVoid
+					)
 			};
 		return Layer.succeed(Browser, {
 			...shape,
 			...(openWorkspace === undefined
 				? {}
 				: {
-						openWorkspace: (profile: string, target: BrowserWorkspaceTarget, caller: BrowserCaller) =>
-							snapshot((signal) => openWorkspace(profile, target, caller, signal))
+						openWorkspace: (
+							profile: string,
+							target: BrowserWorkspaceTarget,
+							caller: BrowserCaller
+						) => snapshot((signal) => openWorkspace(profile, target, caller, signal))
 					}),
 			...(signIns === undefined
 				? {}
 				: {
 						signIns: (person: string) =>
-							Port.fromPromise((signal) => signIns(person, signal), Schema.Array(Schema.String), 'browser')
+							Port.fromPromise(
+								(signal) => signIns(person, signal),
+								Schema.Array(Schema.String),
+								'browser'
+							)
 					}),
 			scoped: (profile) => {
 				const session: BrowserSession = {
@@ -380,9 +394,12 @@ export class Browser extends Context.Service<
 					download: (url) => shape.download(profile, url)
 				};
 				// the first call opens the tab: a run that never browses holds no browser
-				return Effect.acquireRelease(Effect.succeed(session), () => shape.close(profile).pipe(
-					Effect.tapError((error) => Effect.logWarning('Browser.close_failed', error)), Effect.ignore
-				));
+				return Effect.acquireRelease(Effect.succeed(session), () =>
+					shape.close(profile).pipe(
+						Effect.tapError((error) => Effect.logWarning('Browser.close_failed', error)),
+						Effect.ignore
+					)
+				);
 			}
 		});
 	}
@@ -398,7 +415,11 @@ export class Geo extends Context.Service<
 >()('fuselage/Geo') {
 	static fromAbi(port: GeocoderPort | Off): Layer.Layer<Geo> {
 		return is_off(port)
-			? Layer.succeed(Geo, { off: true, search: () => turnedOff('geo'), reverse: () => turnedOff('geo') })
+			? Layer.succeed(Geo, {
+					off: true,
+					search: () => turnedOff('geo'),
+					reverse: () => turnedOff('geo')
+				})
 			: Layer.succeed(Geo, {
 					search: lift('geo', port.search.bind(port)),
 					reverse: lift('geo', port.reverse.bind(port))
@@ -566,10 +587,7 @@ export class Drivers extends Context.Service<
 			instance: string,
 			message: Json,
 			attachments?: readonly OutboundFile[]
-		) => Effect.Effect<
-			SendReceipt,
-			PortFailure | SendRefused | Fenced
-		>;
+		) => Effect.Effect<SendReceipt, PortFailure | SendRefused | Fenced>;
 		readonly typing: (
 			instance: string,
 			to: string,
@@ -707,7 +725,8 @@ export class Ai extends Context.Service<
 					? Ai.noSystem1
 					: (request, model) => Port.attempt('sys_1', (signal) => sys1.ask(request, signal, model)),
 			maxChoices: sys1?.max_choices,
-			deciders: sys1 === undefined ? turnedOff('sys_1') : Port.attempt('sys_1', () => sys1.catalog()),
+			deciders:
+				sys1 === undefined ? turnedOff('sys_1') : Port.attempt('sys_1', () => sys1.catalog()),
 			models: sys2?.models ?? [],
 			catalog: sys2 === undefined ? turnedOff('ai') : Port.attempt('ai', () => sys2.catalog()),
 			infer:
@@ -730,7 +749,11 @@ export class Ai extends Context.Service<
 										}
 									)
 								).pipe(
-									Effect.flatMap((response) => Schema.decodeUnknownEffect(AiPortResponseSchema)(response).pipe(Effect.mapError(Port.failure('ai')))),
+									Effect.flatMap((response) =>
+										Schema.decodeUnknownEffect(AiPortResponseSchema)(response).pipe(
+											Effect.mapError(Port.failure('ai'))
+										)
+									),
 									Effect.flatMap((response) => Queue.offer(queue, { _tag: 'Response', response })),
 									Effect.andThen(Queue.end(queue)),
 									Effect.catch((e) => Queue.fail(queue, e))
@@ -1017,10 +1040,7 @@ export class Docs extends Context.Service<
 			);
 		return Layer.effect(
 			Docs,
-			Effect.map(
-				Effect.cached(corpus(read)),
-				(loaded) => ({ corpus: loaded })
-			)
+			Effect.map(Effect.cached(corpus(read)), (loaded) => ({ corpus: loaded }))
 		);
 	}
 }

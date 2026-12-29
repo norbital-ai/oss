@@ -21,7 +21,8 @@ import { confirmed_send } from '../conversations/status.ts';
 /** The most bytes of one result the transcript takes: opencode's `MAX_BYTES`, and `workspace_read`'s page. */
 export const RESULT_BYTES = 50 * 1024;
 
-const utf8 = new TextEncoder(), decoder = new TextDecoder();
+const utf8 = new TextEncoder(),
+	decoder = new TextDecoder();
 /** A value's size as JSON, in UTF-8 bytes. */
 export const size = (v: unknown) => utf8.encode(JSON.stringify(v) ?? '').length;
 
@@ -29,7 +30,8 @@ export const size = (v: unknown) => utf8.encode(JSON.stringify(v) ?? '').length;
 export const outputText = (v: Json) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
 
 /** Where the rest of a cut result is read, by its call, notice or job. */
-export const restOf = (id: string) => `Read the rest with read_output { call: ${JSON.stringify(id)} }.`;
+export const restOf = (id: string) =>
+	`Read the rest with read_output { call: ${JSON.stringify(id)} }.`;
 /** The marker's way to the rest of a stored call's result. */
 export const wholeResult = (call: string) => `Narrow the call. ${restOf(call)}`;
 
@@ -74,12 +76,12 @@ const KERNEL = `Policies govern access. Follow workspace rules and finish author
 /** What a Studio author's turn adds: what source is to this workspace. */
 const SOURCE = `# Source
 Commit edits and migrations together. A person approves the merge to live. Never prepare it with live writes.
-Keep one canonical owner per fact and partition authored inputs from server-derived fields. Put pure calculation and transition logic in deterministic helpers, test them with seeded property tests, and prove every migration data step on populated rows.
-Use authoring-test-suites. Fuzz the rule. Show the same cases catch a fault and pass the fix.
+Keep one canonical owner per fact and partition authored inputs from server-derived fields. Put pure calculation, invariant, and state-transition logic in zero-dependency services under \`src/service/<domain>/+service.ts\` beside colocated \`+verify.tla.ts\` specs so TLC directly imports and formally verifies them.
+Use formal-verification. Prove each critical rule in \`src/service/<domain>/+verify.tla.ts\` and show a real fault produces a counterexample trace and the fix clears it.
 For UI, read product-ux and references/ui-standard.md first. Use workspace-eval on phone and desktop. Report unverified interactions and layouts.`;
 /** What a sub-agent's turn adds: which work is its own. */
 const SUBAGENT = `# Subagent
-You work for the main agent, whose message is your task. Read and write what the task names and nothing else: others work beside you. Source edits stay in the shared working tree. The main agent commits, migrates, merges, runs the tests, decides approvals, changes settings and sends messages out. End with what you changed, by name, and what is left to it.`;
+You work for the main agent, whose message is your task. Read and write what the task names and nothing else: others work beside you. Source edits stay in the shared working tree. The main agent commits, migrates, merges, runs verification, decides approvals, changes settings and sends messages out. End with what you changed, by name, and what is left to it.`;
 
 /** The Code Mode section: how a script runs, then the API of this audience and host (`codeModeApi`). */
 const codeMode = (api: string) => `# Code Mode
@@ -119,7 +121,12 @@ const PLAN_MODE =
 export const COMPACT_FORMAT = `Summarize the conversation so far so the work can continue from the summary alone. Return a Markdown table with the rows Goal, Progress, What we learned, What's left. Keep decisions, constraints, exact ids and the next action. At most 800 words, in text, with no tool call.`;
 
 /** States of a row no turn has taken, or never will. */
-const UNREAD: ReadonlySet<MessageRow['state']> = new Set(['pending', 'queued', 'scheduled', 'cancelled']);
+const UNREAD: ReadonlySet<MessageRow['state']> = new Set([
+	'pending',
+	'queued',
+	'scheduled',
+	'cancelled'
+]);
 type Planned = Pick<ConversationRow, 'plan'>;
 type ToolRow = Extract<MessageRow, { readonly role: 'tool' }>;
 type SaidRow = Exclude<MessageRow, ToolRow>;
@@ -139,7 +146,11 @@ export function projection(rows: readonly MessageRow[], conv: Planned): MessageR
 	const superseded = new Set(rows.map((r) => r.supersedes)),
 		executed = planFloor(conv);
 	const live = rows.filter(
-		(r) => !superseded.has(r.id) && !ambient(r) && !UNREAD.has(r.state) && (r.role !== null || wentOut(r))
+		(r) =>
+			!superseded.has(r.id) &&
+			!ambient(r) &&
+			!UNREAD.has(r.state) &&
+			(r.role !== null || wentOut(r))
 	);
 	const checkpoint = checkpointOf(live),
 		cutoff = checkpoint?.cutoff ?? 0,
@@ -328,7 +339,11 @@ export function system(parts: {
 const floorOf = (shown: readonly MessageRow[], conv: Planned) =>
 	Math.max(checkpointOf(shown)?.cutoff ?? 0, planFloor(conv));
 /** A sender's own earlier unaddressed messages, copied once at the end of the transcript. */
-export function senderAsides(rows: readonly MessageRow[], conv: Planned, sender: string | undefined) {
+export function senderAsides(
+	rows: readonly MessageRow[],
+	conv: Planned,
+	sender: string | undefined
+) {
 	if (sender === undefined) return [];
 	const floor = floorOf(projection(rows, conv), conv);
 	const copied = new Set(
@@ -351,7 +366,10 @@ const turnStart = (rows: readonly MessageRow[], turn: string): number => {
 	const { own = [], others = [] } = Object.groupBy(rows, (row) =>
 		turnOf(row) === turn ? 'own' : 'others'
 	);
-	const wrote = own.reduce((least, row) => (isInput(row) ? least : Math.min(least, row.seq)), Infinity);
+	const wrote = own.reduce(
+		(least, row) => (isInput(row) ? least : Math.min(least, row.seq)),
+		Infinity
+	);
 	return others.reduce((most, { seq }) => (seq < wrote ? Math.max(most, seq) : most), -1);
 };
 /**
@@ -387,7 +405,9 @@ const hiddenNote = (row: MessageRow, floor: number): AiMessage[] => {
 	if (!told || (!aside && row.state !== 'cancelled')) return [];
 	const lines = filesOf(row).map((file) => fileNote(file, row));
 	if (aside)
-		lines.unshift(`[1 message not addressed to you; read_messages { before: ${row.seq + 1} } to view]`);
+		lines.unshift(
+			`[1 message not addressed to you; read_messages { before: ${row.seq + 1} } to view]`
+		);
 	return lines.length === 0 ? [] : [{ role: 'user', content: lines.join('\n') }];
 };
 const callsOf = (row: MessageRow): readonly { readonly id: string }[] =>
@@ -439,7 +459,9 @@ export function modelTranscript(rows: readonly MessageRow[], conv: Planned): AiM
 		const results = resultsOf(row, stored.get(row.id) ?? []);
 		// an unsettled call ends the transcript: what follows it waits for its result
 		if (results === undefined || (row.role === 'tool' && row.state !== null)) break;
-		out.push(...(row.role === 'tool' ? [earlierResult(row)] : messages([row, ...results], ordered)));
+		out.push(
+			...(row.role === 'tool' ? [earlierResult(row)] : messages([row, ...results], ordered))
+		);
 		for (const { id } of results) answered.add(id);
 	}
 	return out;
@@ -448,11 +470,7 @@ export function modelTranscript(rows: readonly MessageRow[], conv: Planned): AiM
 /** How the closing note opens: providers tell it from a person's message by it. */
 export const STATE_NOTE = '[conversation state';
 /** The conversation's state for this step (plan, mode), sent as a closing note, never in the system prompt. */
-export function state(
-	conv: Planned,
-	mode: 'agent' | 'plan',
-	facts?: string
-): string | undefined {
+export function state(conv: Planned, mode: 'agent' | 'plan', facts?: string): string | undefined {
 	const parts = [
 		facts,
 		conv.plan === null

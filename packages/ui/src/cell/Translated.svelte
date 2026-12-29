@@ -34,7 +34,10 @@ A text shown in the reader's language, with a mark that shows the original when 
 		>
 			<Glyph name="languages" class="size-3" />
 		</Popover.Trigger>
-		<Popover.Content align="start" class="flex max-h-72 w-72 flex-col gap-1 overflow-auto p-3 text-sm">
+		<Popover.Content
+			align="start"
+			class="flex max-h-72 w-72 flex-col gap-1 overflow-auto p-3 text-sm"
+		>
 			<span class="text-meta">{t('original')}</span>
 			<p class="wrap-anywhere whitespace-pre-wrap" data-original>{original}</p>
 		</Popover.Content>

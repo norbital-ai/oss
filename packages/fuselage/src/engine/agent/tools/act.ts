@@ -118,7 +118,12 @@ const readBack = (x: ToolContext, records: Records) => {
 				const [query] = readQueries(manifest, x.authority, model);
 				return query === undefined
 					? []
-					: [[model, { query, where: { id: { in: rows.slice(0, READ_BACK).map(({ id }) => id) } } }] as const];
+					: [
+							[
+								model,
+								{ query, where: { id: { in: rows.slice(0, READ_BACK).map(({ id }) => id) } } }
+							] as const
+						];
 			})
 		);
 	return Object.keys(request).length === 0 ? Effect.succeed({}) : clientRead(x, 'view', [request]);
@@ -163,7 +168,9 @@ export const commitActs = Effect.fn('AgentTool.commitActs')(function* (
 	const looked = <A>(what: string, look: Effect.Effect<A, EngineError>) =>
 		look.pipe(
 			Effect.tapCause(Effect.logWarning),
-			Effect.catch(({ message }) => Effect.succeed({ error: `The write committed. ${what} could not be read: ${message}` }))
+			Effect.catch(({ message }) =>
+				Effect.succeed({ error: `The write committed. ${what} could not be read: ${message}` })
+			)
 		);
 	const stored = yield* looked('Its rows', readBack(x, records)),
 		runs = yield* looked('The runs it queued', queuedRuns(x, records));

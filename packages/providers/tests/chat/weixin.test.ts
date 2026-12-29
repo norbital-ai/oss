@@ -12,7 +12,10 @@ const settings = { accountId: 'bot@im', token: 'token' };
 const BASE = 'https://ilinkai.weixin.qq.com/ilink/bot';
 const idle = () => json({ ret: 0, msgs: [] });
 /** iLink: each poll takes the next answer, then holds; `other` answers everything else. */
-const ilink = (polls: (() => Response)[], other: (call: Call) => Response = () => json({ ret: 0 })) =>
+const ilink = (
+	polls: (() => Response)[],
+	other: (call: Call) => Response = () => json({ ret: 0 })
+) =>
 	Effect.acquireRelease(
 		Effect.sync(() => {
 			const real = globalThis.fetch,
@@ -53,16 +56,15 @@ const message = (id: number, extra: object = {}) => ({
 	item_list: [{ type: 1, text_item: { text: '你好' } }],
 	...extra
 });
-const batch = (cursor: string, ...msgs: object[]) => () =>
-	json({ ret: 0, msgs, get_updates_buf: cursor });
+const batch =
+	(cursor: string, ...msgs: object[]) =>
+	() =>
+		json({ ret: 0, msgs, get_updates_buf: cursor });
 
 describe('Weixin', () => {
 	it.live('stores a batch, skips the bot’s own, and polls on from the new cursor', () =>
 		Effect.gen(function* () {
-			const api = yield* ilink([
-				idle,
-				batch('c1', message(1), message(2, { message_type: 2 }))
-			]);
+			const api = yield* ilink([idle, batch('c1', message(1), message(2, { message_type: 2 }))]);
 			const h = yield* connected(weixin, settings);
 			expect(h.status).toMatchObject({ state: 'connected', account: 'bot@im' });
 			yield* until(() => api.cursors().length === 3);
@@ -180,7 +182,9 @@ describe('Weixin', () => {
 				],
 				bins: [new Uint8Array(Buffer.from('bytes'))]
 			});
-			expect(h.events[1]).toMatchObject({ messages: [{ id: '2', text: '说的话', attachments: [] }] });
+			expect(h.events[1]).toMatchObject({
+				messages: [{ id: '2', text: '说的话', attachments: [] }]
+			});
 			yield* required(h.link.close);
 		})
 	);

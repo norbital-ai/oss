@@ -29,7 +29,8 @@
 	const add = () => {
 		const entry = draft.trim();
 		draft = '';
-		if (entry === '' || entries.some((other) => other.toLowerCase() === entry.toLowerCase())) return;
+		if (entry === '' || entries.some((other) => other.toLowerCase() === entry.toLowerCase()))
+			return;
 		on_change([...entries, entry]);
 	};
 </script>
@@ -71,7 +72,12 @@
 				add();
 			}}
 		/>
-		<Button type="button" variant="outline" disabled={disabled || draft.trim() === ''} onclick={add}>
+		<Button
+			type="button"
+			variant="outline"
+			disabled={disabled || draft.trim() === ''}
+			onclick={add}
+		>
 			{t('Add')}
 		</Button>
 	</div>

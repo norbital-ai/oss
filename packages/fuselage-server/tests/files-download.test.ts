@@ -143,7 +143,10 @@ describe('local_files download', () => {
 						)
 					).toMatchObject({ kind: 'invalid', message: expect.stringMatching(/over/) });
 					expect(
-						yield* refused(`${base}/stall`, local_files(dir, { allow_loopback: true, idle_ms: 200 }))
+						yield* refused(
+							`${base}/stall`,
+							local_files(dir, { allow_loopback: true, idle_ms: 200 })
+						)
 					).toMatchObject({ kind: 'timeout' });
 					// without the development flag, this machine is a private network
 					expect(yield* refused(`${base}/photo`, local_files(dir))).toMatchObject({
@@ -199,7 +202,6 @@ it.live('local files store a real sha256 of their bytes', () =>
 				expect(result.sha256).toBe(createHash('sha256').update(bytes).digest('hex'));
 				expect(yield* files.get(result.key, 100)).toEqual(bytes);
 			}),
-		(dir) =>
-			Effect.sync(() => rmSync(dir, { recursive: true, force: true }))
+		(dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true }))
 	)
 );

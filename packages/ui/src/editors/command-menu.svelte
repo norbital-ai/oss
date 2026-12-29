@@ -81,7 +81,10 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 	const entries = $derived(
 		items.flatMap((item, i): ({ head: string; i: number } | { item: CommandItem; i: number })[] =>
 			item.group !== undefined && item.group !== items[i - 1]?.group
-				? [{ head: item.group, i }, { item, i }]
+				? [
+						{ head: item.group, i },
+						{ item, i }
+					]
 				: [{ item, i }]
 		)
 	);
@@ -273,107 +276,110 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 				class="z-50 w-80 max-w-[calc(100vw-2rem)] rounded-control border bg-popover p-1 text-popover-foreground shadow-deep"
 				data-command-menu={menu.found.trigger.char}
 			>
-					<ul bind:this={list} id={lb.id} role="listbox" class="max-h-72 overflow-auto">
-						{#if menu.phase.status === 'loading'}<li role="status" class="px-2 py-2 text-sm text-muted-foreground">
-								{t('searching')}
-							</li>{:else if menu.phase.status === 'error'}<li
-								role="alert"
-								class="px-2 py-2 text-sm text-destructive"
-							>
-								{menu.phase.message}
-							</li>{:else if items.length === 0}<li
-								role="status"
-								class="px-2 py-2 text-sm text-muted-foreground"
-							>
-								{t('noResults')}
-							</li>{/if}
-						{#if win.on}<li
-								role="presentation"
-								style="height:{win.before}px"
-								{@attach win.anchor}
-							></li>{/if}
-						{#each win.slice(entries) as e, j (entryKey(win.start + j))}
-							{@const i = e.i}
-							{#if 'head' in e}
-								<li
-									role="presentation"
-									class="px-2 pt-2 pb-1 text-overline text-muted-foreground"
-									{@attach win.measure(entryKey(win.start + j))}
-								>
-									{e.head}
-								</li>
-							{:else}
-								{@const item = e.item}
-								{@const opt = lb.option_attrs(item.id)}
-								<li
-									id={opt.id}
-									role="option"
-									aria-selected={i === active && !item.disabled}
-									aria-disabled={item.disabled || undefined}
-									data-highlighted={opt['data-highlighted']}
-									data-index={i}
-									data-item={item.id}
-									class={cn('relative', item.depth && 'ml-3 border-l border-border pl-2')}
-									{@attach win.measure(entryKey(win.start + j))}
-								>
-									<button
-										type="button"
-										disabled={item.disabled}
-										aria-expanded={item.back ? true : undefined}
-										tabindex="-1"
-										class={cn(
-											'flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm',
-											item.drill && 'pr-9',
-											i === active && !item.disabled && 'bg-accent text-accent-foreground'
-										)}
-										onmousedown={(e) => e.preventDefault()}
-										onmousemove={() => {
-											if (!item.disabled) lb.highlight(item.id);
-										}}
-										onclick={() => pick(item)}
-									>
-										{#if item.icon}<Icon
-												name={item.icon}
-												class="size-4 shrink-0 text-muted-foreground"
-											/>{/if}
-										<span class="min-w-0 flex-1">
-											<span class="block truncate">{item.label}</span>
-											{#if item.description}<span class="block text-xs text-muted-foreground"
-													>{item.description}</span
-												>{/if}
-										</span>
-										{#if item.back}<Icon
-												name="lucide:chevron-down"
-												class="size-3.5 shrink-0 text-muted-foreground"
-											/>{:else if item.keep && !item.drill}<Icon
-												name="lucide:chevron-right"
-												class="size-3.5 shrink-0 text-muted-foreground"
-											/>{/if}
-									</button>
-									{#if item.drill}<button
-											type="button"
-											tabindex="-1"
-											aria-label={item.drill.label}
-											title={item.drill.label}
-											class="absolute inset-y-0 right-0 grid w-8 place-items-center rounded-sm text-muted-foreground hover:bg-accent"
-											onmousedown={(e) => e.preventDefault()}
-											onclick={() => explore(item)}
-											><Icon name="lucide:chevron-right" class="size-3.5" /></button
-										>{/if}
-								</li>
-							{/if}
-						{/each}
-						{#if win.after > 0}<li role="presentation" style="height:{win.after}px"></li>{/if}
-					</ul>
-					{#if items.some((item) => item.drill || item.back)}<div
-							class="mt-1 flex gap-3 border-t px-2 pt-2 pb-1 text-xs text-muted-foreground"
+				<ul bind:this={list} id={lb.id} role="listbox" class="max-h-72 overflow-auto">
+					{#if menu.phase.status === 'loading'}<li
+							role="status"
+							class="px-2 py-2 text-sm text-muted-foreground"
 						>
-							<span><kbd>Enter</kbd> {t('selectItem')}</span>{#if items[active]?.drill}<span
-									><kbd>Tab</kbd> {t('explore')}</span
-								>{/if}{#if items.some((item) => item.back)}<span class="ml-auto"
-									><kbd>Esc</kbd> {t('back')}</span
-								>{/if}
-						</div>{/if}
+							{t('searching')}
+						</li>{:else if menu.phase.status === 'error'}<li
+							role="alert"
+							class="px-2 py-2 text-sm text-destructive"
+						>
+							{menu.phase.message}
+						</li>{:else if items.length === 0}<li
+							role="status"
+							class="px-2 py-2 text-sm text-muted-foreground"
+						>
+							{t('noResults')}
+						</li>{/if}
+					{#if win.on}<li
+							role="presentation"
+							style="height:{win.before}px"
+							{@attach win.anchor}
+						></li>{/if}
+					{#each win.slice(entries) as e, j (entryKey(win.start + j))}
+						{@const i = e.i}
+						{#if 'head' in e}
+							<li
+								role="presentation"
+								class="px-2 pt-2 pb-1 text-overline text-muted-foreground"
+								{@attach win.measure(entryKey(win.start + j))}
+							>
+								{e.head}
+							</li>
+						{:else}
+							{@const item = e.item}
+							{@const opt = lb.option_attrs(item.id)}
+							<li
+								id={opt.id}
+								role="option"
+								aria-selected={i === active && !item.disabled}
+								aria-disabled={item.disabled || undefined}
+								data-highlighted={opt['data-highlighted']}
+								data-index={i}
+								data-item={item.id}
+								class={cn('relative', item.depth && 'ml-3 border-l border-border pl-2')}
+								{@attach win.measure(entryKey(win.start + j))}
+							>
+								<button
+									type="button"
+									disabled={item.disabled}
+									aria-expanded={item.back ? true : undefined}
+									tabindex="-1"
+									class={cn(
+										'flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm',
+										item.drill && 'pr-9',
+										i === active && !item.disabled && 'bg-accent text-accent-foreground'
+									)}
+									onmousedown={(e) => e.preventDefault()}
+									onmousemove={() => {
+										if (!item.disabled) lb.highlight(item.id);
+									}}
+									onclick={() => pick(item)}
+								>
+									{#if item.icon}<Icon
+											name={item.icon}
+											class="size-4 shrink-0 text-muted-foreground"
+										/>{/if}
+									<span class="min-w-0 flex-1">
+										<span class="block truncate">{item.label}</span>
+										{#if item.description}<span class="block text-xs text-muted-foreground"
+												>{item.description}</span
+											>{/if}
+									</span>
+									{#if item.back}<Icon
+											name="lucide:chevron-down"
+											class="size-3.5 shrink-0 text-muted-foreground"
+										/>{:else if item.keep && !item.drill}<Icon
+											name="lucide:chevron-right"
+											class="size-3.5 shrink-0 text-muted-foreground"
+										/>{/if}
+								</button>
+								{#if item.drill}<button
+										type="button"
+										tabindex="-1"
+										aria-label={item.drill.label}
+										title={item.drill.label}
+										class="absolute inset-y-0 right-0 grid w-8 place-items-center rounded-sm text-muted-foreground hover:bg-accent"
+										onmousedown={(e) => e.preventDefault()}
+										onclick={() => explore(item)}
+										><Icon name="lucide:chevron-right" class="size-3.5" /></button
+									>{/if}
+							</li>
+						{/if}
+					{/each}
+					{#if win.after > 0}<li role="presentation" style="height:{win.after}px"></li>{/if}
+				</ul>
+				{#if items.some((item) => item.drill || item.back)}<div
+						class="mt-1 flex gap-3 border-t px-2 pt-2 pb-1 text-xs text-muted-foreground"
+					>
+						<span><kbd>Enter</kbd> {t('selectItem')}</span>{#if items[active]?.drill}<span
+								><kbd>Tab</kbd> {t('explore')}</span
+							>{/if}{#if items.some((item) => item.back)}<span class="ml-auto"
+								><kbd>Esc</kbd> {t('back')}</span
+							>{/if}
+					</div>{/if}
 			</div>
 		</div>
 	{/if}

@@ -156,8 +156,10 @@ export const host = Effect.fn('ProviderTest.host')(function* (
 			tcp: loopback_tcp,
 			// the definition's own client when both its secrets are set, else the host's
 			oauth_client: async (vendor) => {
-				const id = definition.oauth === undefined ? undefined : o.secrets?.[definition.oauth.client],
-					secret = definition.oauth === undefined ? undefined : o.secrets?.[definition.oauth.secret];
+				const id =
+						definition.oauth === undefined ? undefined : o.secrets?.[definition.oauth.client],
+					secret =
+						definition.oauth === undefined ? undefined : o.secrets?.[definition.oauth.secret];
 				return id !== undefined && id !== '' && secret !== undefined && secret !== ''
 					? { id, secret }
 					: vendor === undefined
@@ -241,7 +243,8 @@ export const json = (v: unknown, status = 200) => Response.json(v, { status });
 export const signal = () => AbortSignal.timeout(5_000);
 /** A fixture must actually provide the value or capability an assertion uses. */
 export const required = <A>(value: A | null | undefined): A => {
-	if (value === null || value === undefined) throw new Error('A required fixture value is missing.');
+	if (value === null || value === undefined)
+		throw new Error('A required fixture value is missing.');
 	return value;
 };
 /** The authorize URL an OAuth pairing published. */
@@ -253,7 +256,8 @@ export const oauthUrl = (h: Host): URL => {
 /** Turns the event loop until `ok` holds, reading no clock; a mechanism that never gets there fails by the test's timeout. */
 export const until = (ok: () => boolean) =>
 	Effect.gen(function* () {
-		while (!ok()) yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+		while (!ok())
+			yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 	});
 /** The messages an event carries (`[]` for any other event). */
 export const messagesOf = (

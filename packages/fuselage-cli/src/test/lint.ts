@@ -1,14 +1,15 @@
-// The test lint: what a committed test never does. It runs in oss's and Colony's lint step and before `fuselage test` in a
-// template. A test proves one mechanism, in memory, cheaply: it sets no timeout, never waits on the wall
+// The test lint: what a committed platform test never does. It runs in oss's and Colony's lint step.
+// A test proves one mechanism, in memory, cheaply: it sets no timeout, never waits on the wall
 // clock, spawns or builds nothing, snapshots nothing, reads no source of its own, and connects to no host but loopback.
 // The lint step's entry also runs the type-assertion lint (`assertions.ts`) over every module.
-import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
+import * as BunFileSystem from '@effect/platform-bun/BunFileSystem';
 import { Effect, FileSystem } from 'effect';
 import type { PlatformError } from 'effect/PlatformError';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { lintAssertions } from './assertions.ts';
+import { lintPureKernel, lintServiceVerifyCoverage, lintVerifySpec } from '../verify/spec-lint.ts';
 
-type Rule = { readonly pattern: RegExp; readonly message: string; readonly template?: true };
+type Rule = { readonly pattern: RegExp; readonly message: string };
 const RULES: readonly Rule[] = [
 	{
 		pattern: /\b(timeout|testTimeout|hookTimeout)\s*:/,
@@ -43,11 +44,6 @@ const RULES: readonly Rule[] = [
 		message: 'a read of source: lint the rule instead'
 	},
 	{
-		pattern: /(from\s+|import\s*\(\s*)['"][^'"]+\.svelte['"]/,
-		message: 'a Svelte component in a template test: the ui package tests its components',
-		template: true
-	},
-	{
 		// a call that opens a connection; a URL as data (a fake's expected request, a manifest field) reaches nothing
 		pattern:
 			/(?<![.\w$])(fetch|new\s+WebSocket|new\s+EventSource)\s*\(\s*['"`](https?|wss?):\/\/(?!(localhost|127\.0\.0\.1|\[::1\]|[\w.-]*\.(localhost|test|invalid|example)|(www\.)?example\.(com|org|net))([:/?#'"`$]|$))/,
@@ -60,8 +56,7 @@ const CROSS_BROWSER = /\.(css|svelte)$/;
 const BASE_SCROLLBAR_CSS = /(^|[\\/])ui[\\/]src[\\/]base\.css$/;
 const BLOCK_COMMENTS = /\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->/g;
 const FIREFOX_SCROLLBAR_AT_RULE = /@supports\s+not\s+selector\(\s*::-webkit-scrollbar\s*\)/;
-const SCROLLBAR_WIDTH_OR_COLOR =
-	/\bscrollbar-color\s*:|\bscrollbar-width\s*:\s*(?!none\b)[\w-]+/;
+const SCROLLBAR_WIDTH_OR_COLOR = /\bscrollbar-color\s*:|\bscrollbar-width\s*:\s*(?!none\b)[\w-]+/;
 const SCROLLBAR_GUTTER_STABLE =
 	/\bscrollbar-gutter\s*:\s*stable\b|\[scrollbar-gutter\s*:\s*stable\]/;
 const WEBKIT_SCROLLBAR = /::-webkit-scrollbar\b/;
@@ -83,45 +78,15 @@ const SNAPSHOTS = new Set(['__snapshots__', '__screenshots__']);
 /** A string that quotes code (an expected error, a guest's source) is data: the line is read without it. */
 const QUOTED_CODE = /"[^"\n]*'[^"\n]*"|'[^'\n]*"[^'\n]*'|`[^`\n]*['"][^`\n]*`/g;
 
-const TEST_WORKSPACE_LAYER = /\bTestWorkspace\.layer\s*\(/;
-const ALLOW_MULTI_BOOT = /(?:repository-health|fuselage-check):allow\s+[^\n]*\b(?:check\/)?multi-boot-test\b/;
-
 /** One file's violations, as `path:line message`. */
-export const lintTest = (
-	path: string,
-	text: string,
-	options: { readonly template?: boolean } = {}
-): readonly string[] => {
+export const lintTest = (path: string, text: string): readonly string[] => {
 	const lines = text.split('\n');
-	const found = lines.flatMap((line, index) => {
+	return lines.flatMap((line, index) => {
 		const code = line.replace(QUOTED_CODE, '""');
-		return RULES.filter(
-			(rule) => (rule.template !== true || options.template === true) && rule.pattern.test(code)
-		).map((rule) => `${path}:${index + 1} ${rule.message}`);
+		return RULES.filter((rule) => rule.pattern.test(code)).map(
+			(rule) => `${path}:${index + 1} ${rule.message}`
+		);
 	});
-	if (options.template === true) {
-		const stripped = text.replace(BLOCK_COMMENTS, (match) => match.replace(/[^\n]/g, ' '));
-		const boots: number[] = [];
-		for (const [index, raw] of stripped.split('\n').entries()) {
-			const code = raw.replace(/\/\/.*$/, '').replace(QUOTED_CODE, '""');
-			if (TEST_WORKSPACE_LAYER.test(code)) boots.push(index + 1);
-		}
-		if (boots.length > 1) {
-			const second = boots[1] ?? 1;
-			const fileAllowed = ALLOW_MULTI_BOOT.test(lines[0] ?? '');
-			const lineAllowed = boots.slice(1).every((lineNumber) => {
-				for (let i = lineNumber - 1; i >= Math.max(0, lineNumber - 3); i--) {
-					if (ALLOW_MULTI_BOOT.test(lines[i] ?? '')) return true;
-				}
-				return false;
-			});
-			if (!fileAllowed && !lineAllowed)
-				found.push(
-					`${path}:${second} boots TestWorkspace.layer() more than once (${boots.length} times); share one TestWorkspace per file or allow with // fuselage-check:allow multi-boot-test -- <reason>`
-				);
-		}
-	}
-	return found;
 };
 
 /** Cross-OS and cross-browser CSS/Svelte invariants, as `path:line message`. */
@@ -202,7 +167,8 @@ const tree = (root: string) =>
 					if (skipped(name)) continue;
 					const path = join(at, name),
 						info = yield* fs.stat(path);
-					if (info.type === 'Directory' && SNAPSHOTS.has(name)) snapshots.push(relative(root, path));
+					if (info.type === 'Directory' && SNAPSHOTS.has(name))
+						snapshots.push(relative(root, path));
 					else if (info.type === 'Directory') yield* walk(path);
 					else if (info.type === 'File') files.push(relative(root, path));
 				}
@@ -217,23 +183,74 @@ const tree = (root: string) =>
  */
 export const lintTree = (
 	root: string,
-	options: { readonly template?: boolean; readonly assertions?: boolean } = {}
+	options: {
+		readonly assertions?: boolean;
+	} = {}
 ) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const { files, snapshots } = yield* tree(root);
 		const found = snapshots.map((shown) => `${shown} a committed snapshot or screenshot directory`);
+		const normalizedFiles = files.map((f) => f.replaceAll('\\', '/'));
+		const fileSet = new Set(normalizedFiles);
 		for (const shown of files) {
+			const norm = shown.replaceAll('\\', '/');
+			const absPath = join(root, shown);
+			// Platform colocated kernel / verification spec pairing, transitive purity & export coverage
+			if (norm.endsWith('.kernel.ts')) {
+				const dir = dirname(norm);
+				const base = norm.slice(dir === '.' ? 0 : dir.length + 1, -'.kernel.ts'.length);
+				const siblingVerifyFiles = normalizedFiles.filter((other) => {
+					if (dirname(other) !== dir) return false;
+					const fileName = other.slice(dir === '.' ? 0 : dir.length + 1);
+					return (
+						fileName === `${base}.verify.tla.ts` ||
+						(fileName.startsWith(`${base}.`) && fileName.endsWith('.verify.tla.ts'))
+					);
+				});
+				if (siblingVerifyFiles.length === 0) {
+					found.push(
+						`${shown}:1 platform kernel requires a colocated ${base}.verify.tla.ts verification spec`
+					);
+				}
+				const text = yield* fs.readFileString(absPath);
+				for (const diag of lintPureKernel(norm, text, { absPath })) {
+					found.push(diag.message);
+				}
+				if (siblingVerifyFiles.length > 0) {
+					const siblings = yield* Effect.forEach(siblingVerifyFiles, (sibling) =>
+						fs
+							.readFileString(join(root, sibling))
+							.pipe(Effect.map((source) => ({ relPath: sibling, source })))
+					);
+					for (const diag of lintServiceVerifyCoverage(norm, text, siblings)) {
+						found.push(diag.message);
+					}
+				}
+			} else if (norm.endsWith('.verify.tla.ts') && !norm.startsWith('src/service/')) {
+				const dir = dirname(norm);
+				const fileName = norm.slice(dir === '.' ? 0 : dir.length + 1);
+				const base = fileName.slice(0, -'.verify.tla.ts'.length);
+				const primaryBase = base.split('.')[0] ?? base;
+				const siblingKernel =
+					dir === '.' ? `${primaryBase}.kernel.ts` : `${dir}/${primaryBase}.kernel.ts`;
+				if (!fileSet.has(siblingKernel)) {
+					found.push(
+						`${shown}:1 platform verification spec has no colocated ${primaryBase}.kernel.ts beside it`
+					);
+				}
+				const text = yield* fs.readFileString(absPath);
+				for (const diag of lintVerifySpec(norm, text, { absPath })) {
+					found.push(diag.message);
+				}
+			}
 			const test = SOURCE.test(shown) && TEST.test(shown),
 				assert = options.assertions === true && asserted(shown),
 				crossBrowser =
-					options.assertions === true &&
-					options.template !== true &&
-					CROSS_BROWSER.test(shown) &&
-					!TEST.test(shown);
+					options.assertions === true && CROSS_BROWSER.test(shown) && !TEST.test(shown);
 			if (!test && !assert && !crossBrowser) continue;
-			const text = yield* fs.readFileString(join(root, shown));
-			if (test) found.push(...lintTest(shown, text, options));
+			const text = yield* fs.readFileString(absPath);
+			if (test) found.push(...lintTest(shown, text));
 			if (assert)
 				found.push(
 					...lintAssertions(shown, text).map(({ line, message }) => `${shown}:${line} ${message}`)
@@ -243,12 +260,13 @@ export const lintTree = (
 		return found;
 	});
 
-// `node lint.(ts|js) <dir>...`: the lint step's entry, both lints
+// `bun lint.(ts|js) <dir>...`: the lint step's entry
 if (import.meta.main) {
+	const dirs = process.argv.slice(2);
 	const found = await Effect.runPromise(
-		Effect.forEach(process.argv.slice(2), (dir) => lintTree(dir, { assertions: true })).pipe(
+		Effect.forEach(dirs, (dir) => lintTree(dir, { assertions: true })).pipe(
 			Effect.map((all) => all.flat()),
-			Effect.provide(NodeFileSystem.layer)
+			Effect.provide(BunFileSystem.layer)
 		)
 	);
 	process.stderr.write(found.map((line) => `${line}\n`).join(''));

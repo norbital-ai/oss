@@ -39,13 +39,15 @@ it.effect(
 				const as = yield* t.as(t.admin);
 				for (const number of ['SO-0001', 'SO-0002']) {
 					const created = (yield* act_reply(route, as.authority, {
-						acts: { 'orders.create': [
-							{
-								title: number,
-								region: 'north',
-								customer: ACME
-							}
-						] },
+						acts: {
+							'orders.create': [
+								{
+									title: number,
+									region: 'north',
+									customer: ACME
+								}
+							]
+						},
 						issued_at: t.clock.now()
 					})).outcome;
 					expect(created.kind).toBe('committed');
@@ -54,7 +56,11 @@ it.effect(
 					if (record === undefined) throw new Error('create returned no record');
 					const id = record.id;
 					const submitted = (yield* act_reply(route, as.authority, {
-						acts: { 'orders.update': [{ target: { id, revision: record.revision }, set: { status: 'submitted' } }] },
+						acts: {
+							'orders.update': [
+								{ target: { id, revision: record.revision }, set: { status: 'submitted' } }
+							]
+						},
 						issued_at: t.clock.now()
 					})).outcome;
 					expect(submitted.kind).toBe('committed');

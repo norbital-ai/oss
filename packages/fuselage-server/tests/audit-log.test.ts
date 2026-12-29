@@ -81,9 +81,7 @@ it.live(
 			Effect.gen(function* () {
 				const pristine = yield* yield* Pristine;
 				const pg = yield* Effect.acquireRelease(
-					Effect.promise(() =>
-						PGlite.create({ loadDataDir: pristine, extensions: { pg_trgm } })
-					),
+					Effect.promise(() => PGlite.create({ loadDataDir: pristine, extensions: { pg_trgm } })),
 					(instance) => Effect.promise(() => instance.close())
 				);
 				yield* script(pg, "SET TIME ZONE 'UTC';");
@@ -92,7 +90,9 @@ it.live(
 					execute = exec(pg),
 					scope = ['p', 't', 'live'];
 				for (const tenant of ['a', 'b'])
-					yield* execute(yield* commands.append(['p', tenant, 'live'], [event(tenant, 'committed')]));
+					yield* execute(
+						yield* commands.append(['p', tenant, 'live'], [event(tenant, 'committed')])
+					);
 				yield* execute(
 					yield* commands.append(['other', 'foreign', 'live'], [event('foreign', 'committed')])
 				);

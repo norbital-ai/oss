@@ -62,12 +62,22 @@ export const decision_images = (state: DecisionRequest['state']) =>
 			);
 		// Check the budget before scanning payloads. A whole-image backtracking regex can exhaust the JS stack.
 		for (const image of images) {
-			const url = image.image_url.url, data = imageData(image);
-			const body = data.slice(0, data.length - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0));
+			const url = image.image_url.url,
+				data = imageData(image);
+			const body = data.slice(
+				0,
+				data.length - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0)
+			);
 			if (
-				!['data:image/png;base64', 'data:image/jpeg;base64'].includes(url.slice(0, url.indexOf(','))) ||
-				body.length === 0 || /[^A-Za-z0-9+/]/.test(body)
-			) return yield* FacilityFailure.invalid('System 1 images must be inline PNG or JPEG base64 data');
+				!['data:image/png;base64', 'data:image/jpeg;base64'].includes(
+					url.slice(0, url.indexOf(','))
+				) ||
+				body.length === 0 ||
+				/[^A-Za-z0-9+/]/.test(body)
+			)
+				return yield* FacilityFailure.invalid(
+					'System 1 images must be inline PNG or JPEG base64 data'
+				);
 		}
 		return { text, images };
 	});
@@ -88,7 +98,9 @@ const walkJson = (v: Json, leaf: (x: Json) => Json | undefined): Json => {
 	const r = leaf(v);
 	if (r !== undefined) return r;
 	if (isList(v)) return v.map((x) => walkJson(x, leaf));
-	return isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walkJson(x, leaf)])) : v;
+	return isObj(v)
+		? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walkJson(x, leaf)]))
+		: v;
 };
 
 /** A provider's HTTP refusal as the facility failure it maps to; `undefined` is an ordinary failure. Hosts share it. */
@@ -194,8 +206,12 @@ const decodeProviderAnswers = Effect.fn('Decisions.decodeProviderAnswers')(funct
 		else if ('choice' in decoded) answers[id] = { type: 'choice', ...decoded };
 		else if (question.type === 'score') {
 			const best = Object.entries(decoded.probabilities).sort((a, b) => b[1] - a[1])[0];
-			const level = best === undefined ? -1 : /^\d+$/.test(best[0])
-				? Number(best[0]) : question.criteria.indexOf(best[0]);
+			const level =
+				best === undefined
+					? -1
+					: /^\d+$/.test(best[0])
+						? Number(best[0])
+						: question.criteria.indexOf(best[0]);
 			answers[id] = {
 				type: 'score',
 				score: decoded.score,
@@ -389,7 +405,9 @@ function openAiDecisionWire(response: typeof OpenAiDecisionResponse.Type) {
 const onlyAnswer = (question: Question): DecisionAnswer | undefined => {
 	if (question.type === 'noul') return undefined;
 	const [only, ...others] =
-		question.type === 'choice' ? Object.keys(question.criteria) : question.criteria.map((_, at) => String(at));
+		question.type === 'choice'
+			? Object.keys(question.criteria)
+			: question.criteria.map((_, at) => String(at));
 	return only === undefined || others.length > 0
 		? undefined
 		: responseOf(question, { probabilities: { [only]: 1 } });
@@ -433,11 +451,9 @@ export function decisions_system_1(config: DecisionsApiConfig, options: HttpOpti
 					Object.keys(questions).length > DECISION_LIMITS.openai_max_questions
 				)
 					return yield* FacilityFailure.invalid('OpenAI Decisions accepts at most 400 questions');
-				const payload = (config.format === 'openai' ? openAiDecisionRequest : openRouterDecisionRequest)(
-					asked,
-					model,
-					media
-				);
+				const payload = (
+					config.format === 'openai' ? openAiDecisionRequest : openRouterDecisionRequest
+				)(asked, model, media);
 				const body = yield* HttpClientRequest.bodyJson(
 					HttpClientRequest.post(config.url, {
 						headers: {
@@ -496,7 +512,11 @@ export function decisions_system_1(config: DecisionsApiConfig, options: HttpOpti
 			(effect) =>
 				effect.pipe(
 					provide_http(options),
-					Port.call('decisions', config.timeout_ms ?? DECISION_CALL_MS, 'decisions did not answer within its wall')
+					Port.call(
+						'decisions',
+						config.timeout_ms ?? DECISION_CALL_MS,
+						'decisions did not answer within its wall'
+					)
 				)
 		)
 	};
@@ -531,7 +551,9 @@ export function structured_system_1(infer: OpenAiChat, configured: string): Syst
 				catch: Port.failure('sys_1')
 			}).pipe(
 				Effect.flatMap((schema) =>
-					Schema.decodeUnknownEffect(Schema.Json)(schema).pipe(Effect.mapError(Port.failure('sys_1')))
+					Schema.decodeUnknownEffect(Schema.Json)(schema).pipe(
+						Effect.mapError(Port.failure('sys_1'))
+					)
 				)
 			);
 			const events = yield* Stream.runCollect(

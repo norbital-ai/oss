@@ -142,7 +142,9 @@ describe('Lark', () => {
 			yield* overFetch;
 			const h = yield* connected(lark, settings),
 				body = received();
-			expect((yield* required(h.link.webhook)(webhook(body, signature(body, 'wrong')))).status).toBe(401);
+			expect(
+				(yield* required(h.link.webhook)(webhook(body, signature(body, 'wrong')))).status
+			).toBe(401);
 			expect((yield* required(h.link.webhook)(webhook(body, {}))).status).toBe(401);
 			const plain = JSON.stringify({ type: 'url_verification', challenge: 'c1' });
 			expect((yield* required(h.link.webhook)(webhook(plain, signature(plain)))).status).toBe(401);
@@ -191,7 +193,9 @@ describe('Lark', () => {
 				});
 				const own = received({ message_id: 'om_5' }, { sender_type: 'app' });
 				for (const body of [mention, reply, file, recall, own])
-					expect((yield* required(h.link.webhook)(webhook(body, signature(body)))).status).toBe(200);
+					expect((yield* required(h.link.webhook)(webhook(body, signature(body)))).status).toBe(
+						200
+					);
 				expect(h.events.length).toBe(4);
 				expect(h.events).toMatchObject([
 					{
@@ -225,7 +229,16 @@ describe('Lark', () => {
 			expect(sent).toMatchObject({ provider_id: 'om_out' });
 			const chat = api.calls.at(-1);
 			expect(new URL(chat?.url ?? '').searchParams.get('receive_id_type')).toBe('chat_id');
-			const body = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ uuid: Schema.String, receive_id: Schema.String, msg_type: Schema.String, content: Schema.String })))(chat?.body ?? '');
+			const body = Schema.decodeUnknownSync(
+				Schema.fromJsonString(
+					Schema.Struct({
+						uuid: Schema.String,
+						receive_id: Schema.String,
+						msg_type: Schema.String,
+						content: Schema.String
+					})
+				)
+			)(chat?.body ?? '');
 			expect(body).toMatchObject({
 				receive_id: 'oc_1',
 				msg_type: 'text',

@@ -23,8 +23,9 @@ only `now` is one put where there was none.
 </script>
 
 <span class="changed" class:dense
-	>{#if was}<del data-before aria-label={t('previousValue')}>{@render was()}</del>{/if}{#if now}<ins data-after aria-label={t('newValue')}
-			>{@render now()}</ins
+	>{#if was}<del data-before aria-label={t('previousValue')}>{@render was()}</del>{/if}{#if now}<ins
+			data-after
+			aria-label={t('newValue')}>{@render now()}</ins
 		>{/if}</span
 >
 

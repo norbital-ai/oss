@@ -62,9 +62,7 @@ moves, and the writes its agent waits to be allowed. Human comments are never pa
 	const waiting = $derived(confirms.status === 'ready' ? confirms.items : []);
 	const answer = (message: string, approve: boolean, approval?: CardApproval) =>
 		act((id) =>
-			api
-				.confirmMessage(message, approve, approval)
-				.pipe(Effect.andThen(api.improvement(id)))
+			api.confirmMessage(message, approve, approval).pipe(Effect.andThen(api.improvement(id)))
 		);
 </script>
 

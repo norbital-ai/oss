@@ -31,47 +31,58 @@ const manifest: EngineManifest = {
 	models: { movements: movements.model },
 	relationships: {},
 	exposures: movements.exposure === undefined ? {} : { movements: movements.exposure },
-	policies: {},
+	policies: {}
 };
 
-layer(TestWorkspace.layer({ manifest }), { excludeTestServices: true })('constraint messages', (it) => {
-	it.effect('refuses a check and a unique with their catalogue messages, and the default text without one', () =>
-		Effect.gen(function* () {
-			const t = yield* TestWorkspace,
-				writes = yield* Callables;
-			const write = (ref: string, days: number) => {
-				const key = randomUUID(),
-					now = t.clock.now();
-				return writes
-					.acts(one_act({
-						model: 'movements',
-						verb: 'create',
-						input: [{ ref, days }],
-						authority: admin,
-						key,
-						issuedAt: now,
-						invocationId: key,
-						bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
-					}))
-					.pipe(Effect.map((result) => result.outcome));
-			};
-			expect(yield* write('a', 1)).toMatchObject({ kind: 'committed' });
-			expect(yield* write('b', 0)).toMatchObject({
-				kind: 'refused',
-				code: 'check',
-				key: 'errors.no_movement',
-				message: 'A movement must move at least one day.'
-			});
-			expect(yield* write('a', 2)).toMatchObject({
-				kind: 'refused',
-				code: 'unique',
-				key: 'errors.ref_taken',
-				message: 'This reference is already used.',
-				field: 'ref'
-			});
-			const bare = yield* write('c', 1001);
-			expect(bare).toMatchObject({ kind: 'refused', code: 'check', message: "the record breaks the rule 'bounded'" });
-			expect(bare).not.toHaveProperty('key');
-		})
-	);
-});
+layer(TestWorkspace.layer({ manifest }), { excludeTestServices: true })(
+	'constraint messages',
+	(it) => {
+		it.effect(
+			'refuses a check and a unique with their catalogue messages, and the default text without one',
+			() =>
+				Effect.gen(function* () {
+					const t = yield* TestWorkspace,
+						writes = yield* Callables;
+					const write = (ref: string, days: number) => {
+						const key = randomUUID(),
+							now = t.clock.now();
+						return writes
+							.acts(
+								one_act({
+									model: 'movements',
+									verb: 'create',
+									input: [{ ref, days }],
+									authority: admin,
+									key,
+									issuedAt: now,
+									invocationId: key,
+									bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+								})
+							)
+							.pipe(Effect.map((result) => result.outcome));
+					};
+					expect(yield* write('a', 1)).toMatchObject({ kind: 'committed' });
+					expect(yield* write('b', 0)).toMatchObject({
+						kind: 'refused',
+						code: 'check',
+						key: 'errors.no_movement',
+						message: 'A movement must move at least one day.'
+					});
+					expect(yield* write('a', 2)).toMatchObject({
+						kind: 'refused',
+						code: 'unique',
+						key: 'errors.ref_taken',
+						message: 'This reference is already used.',
+						field: 'ref'
+					});
+					const bare = yield* write('c', 1001);
+					expect(bare).toMatchObject({
+						kind: 'refused',
+						code: 'check',
+						message: "the record breaks the rule 'bounded'"
+					});
+					expect(bare).not.toHaveProperty('key');
+				})
+		);
+	}
+);

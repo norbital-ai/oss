@@ -139,7 +139,9 @@ A vertical scroll owner is `size="fill"` (the space left in its parent, scrollin
 			(axis === 'x'
 				? 'snap-x snap-mandatory [&>*]:snap-start max-md:[&>*]:snap-always'
 				: 'snap-y snap-mandatory [&>*]:snap-start'),
-		snap === undefined && axis === 'x' && layout === 'inline' &&
+		snap === undefined &&
+			axis === 'x' &&
+			layout === 'inline' &&
 			'max-md:snap-x max-md:snap-mandatory max-md:[&>*]:snap-start max-md:[&>*]:snap-always',
 		// The caller's class last: floors, layers and colours it names win; layout itself is props.
 		className

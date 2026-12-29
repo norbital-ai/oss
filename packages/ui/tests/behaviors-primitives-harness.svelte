@@ -207,8 +207,12 @@
 		data-selected={singleCalVal?.toString() ?? ''}
 		data-month={singleCal.months[0]?.value.toString() ?? ''}
 	>
-		<button type="button" data-testid="single-prev" onclick={() => singleCal.prev_month()}>prev</button>
-		<button type="button" data-testid="single-next" onclick={() => singleCal.next_month()}>next</button>
+		<button type="button" data-testid="single-prev" onclick={() => singleCal.prev_month()}
+			>prev</button
+		>
+		<button type="button" data-testid="single-next" onclick={() => singleCal.next_month()}
+			>next</button
+		>
 		{#each singleCal.months as month (month.value.toString())}
 			{#each month.weeks as week}
 				{#each week as day (day.toString())}

@@ -74,7 +74,9 @@ const decided = async (after: StudioChangeSet, words: string) => {
 		props: {
 			t: (key: string) => key,
 			step,
-			get studio() { return views.get('current'); },
+			get studio() {
+				return views.get('current');
+			},
 			api: {
 				...shell_api(async () => Response.json({ value: null })),
 				studio_run: () => Effect.succeed(applying)
@@ -83,7 +85,9 @@ const decided = async (after: StudioChangeSet, words: string) => {
 	});
 	try {
 		await page.getByRole('button', { name: 'Merge', exact: true }).click();
-		await expect.element(page.getByText('Applying changes… You can keep using the app.')).toBeVisible();
+		await expect
+			.element(page.getByText('Applying changes… You can keep using the app.'))
+			.toBeVisible();
 		views.set('current', view(after));
 		await expect.poll(() => target.textContent).toContain(words);
 	} finally {
@@ -111,15 +115,30 @@ it('offers Preview, Merge and Deny, and previewing does not decide the request',
 	const requests: unknown[] = [];
 	const change: StudioChangeSet = {
 		...open,
-		preview: { status: 'active', url: 'about:blank', commit: 'head', artifact: 'bundle', stale: false }
-	};
-	const shown = mount(StudioApproval, { target, props: {
-		t: (key: string) => key, step,
-		studio: view(change, held),
-		api: { ...shell_api(async () => Response.json({ value: null })),
-			studio_run: (op: StudioOp) => Effect.sync(() => { requests.push(op); return view(change, held); })
+		preview: {
+			status: 'active',
+			url: 'about:blank',
+			commit: 'head',
+			artifact: 'bundle',
+			stale: false
 		}
-	} });
+	};
+	const shown = mount(StudioApproval, {
+		target,
+		props: {
+			t: (key: string) => key,
+			step,
+			studio: view(change, held),
+			api: {
+				...shell_api(async () => Response.json({ value: null })),
+				studio_run: (op: StudioOp) =>
+					Effect.sync(() => {
+						requests.push(op);
+						return view(change, held);
+					})
+			}
+		}
+	});
 	try {
 		await expect.element(page.getByRole('button', { name: 'Merge', exact: true })).toBeVisible();
 		await expect.element(page.getByRole('button', { name: 'Deny', exact: true })).toBeVisible();
@@ -129,14 +148,15 @@ it('offers Preview, Merge and Deny, and previewing does not decide the request',
 		expect(requests).toEqual([]);
 		await page.getByRole('button', { name: 'Close preview', exact: true }).click();
 		await page.getByRole('button', { name: 'Deny', exact: true }).click();
-		await expect.poll(() => requests).toEqual([{ op: 'approval.decide', id: 'ask', kind: 'rejected' }]);
+		await expect
+			.poll(() => requests)
+			.toEqual([{ op: 'approval.decide', id: 'ask', kind: 'rejected' }]);
 	} finally {
 		await unmount(shown);
 		await dispose();
 		target.remove();
 	}
 });
-
 
 it('discloses long data changes inside a bounded card while keeping its decision reachable', async () => {
 	const previous = { width: innerWidth, height: innerHeight };
@@ -149,14 +169,32 @@ it('discloses long data changes inside a bounded card while keeping its decision
 	const summary = 'Simplify the workspace and keep the information structured. '.repeat(15);
 	const approval = held[0];
 	if (approval === undefined) throw new Error('Missing approval fixture');
-	const shown = mount(StudioApproval, { target, props: {
-		t: (key: string) => key,
-		step: { ...step, tool: { behavior: {}, name: 'workspace_merge', failed: false, approval: 'ask', studio: 'merge', args: JSON.stringify({ summary }) } },
-		studio: view(open, [{ ...approval, destructive }]),
-		api: { ...shell_api(async () => Response.json({ value: null })),
-			studio_run: (op: unknown) => Effect.sync(() => { requests.push(op); return view(open); })
+	const shown = mount(StudioApproval, {
+		target,
+		props: {
+			t: (key: string) => key,
+			step: {
+				...step,
+				tool: {
+					behavior: {},
+					name: 'workspace_merge',
+					failed: false,
+					approval: 'ask',
+					studio: 'merge',
+					args: JSON.stringify({ summary })
+				}
+			},
+			studio: view(open, [{ ...approval, destructive }]),
+			api: {
+				...shell_api(async () => Response.json({ value: null })),
+				studio_run: (op: unknown) =>
+					Effect.sync(() => {
+						requests.push(op);
+						return view(open);
+					})
+			}
 		}
-	} });
+	});
 	try {
 		await expect.element(page.getByRole('button', { name: 'Merge', exact: true })).toBeVisible();
 		const card = target.querySelector<HTMLElement>('[data-approval="ask"]');
@@ -175,7 +213,9 @@ it('discloses long data changes inside a bounded card while keeping its decision
 		expect(target.querySelectorAll('[data-role="impact"] li')).toHaveLength(45);
 		const cancel = page.getByRole('button', { name: 'Deny', exact: true });
 		await expect.element(cancel).toBeVisible();
-		expect(cancel.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(card.getBoundingClientRect().bottom);
+		expect(cancel.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+			card.getBoundingClientRect().bottom
+		);
 		await cancel.click();
 		await expect.element(page.getByText('Changes rejected.', { exact: true })).toBeVisible();
 		expect(requests).toEqual([{ op: 'approval.decide', id: 'ask', kind: 'rejected' }]);

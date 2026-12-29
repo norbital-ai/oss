@@ -91,12 +91,18 @@ export function create_slider(options: SliderOptions = {}) {
 	const initMax = typeof options.max === 'function' ? options.max() : (options.max ?? 100);
 	const initStep = typeof options.step === 'function' ? options.step() : (options.step ?? 1);
 	let internalSingle = $state(
-		quantize(isRangeOptions(options) ? initMin : (options.default_value ?? initMin), initMin, initMax, initStep)
+		quantize(
+			isRangeOptions(options) ? initMin : (options.default_value ?? initMin),
+			initMin,
+			initMax,
+			initStep
+		)
 	);
 	let internalMulti = $state.raw<readonly number[]>(
-		(isRangeOptions(options) ? (options.default_values ?? [initMin, initMax]) : [initMin, initMax]).map(
-			(v) => quantize(v, initMin, initMax, initStep)
-		)
+		(isRangeOptions(options)
+			? (options.default_values ?? [initMin, initMax])
+			: [initMin, initMax]
+		).map((v) => quantize(v, initMin, initMax, initStep))
 	);
 	let dragging = $state(false);
 	let activeThumb = $state(0);

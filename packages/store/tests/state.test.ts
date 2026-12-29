@@ -34,10 +34,7 @@ const fresh = Effect.gen(function* () {
 	yield* script(pg, `${(yield* build(declaration)).join(';\n')};`);
 	return pg;
 });
-const rejected = Effect.fnUntraced(function* (
-	pg: Effect.Success<typeof database>,
-	statement: Sql
-) {
+const rejected = Effect.fnUntraced(function* (pg: Effect.Success<typeof database>, statement: Sql) {
 	const error = yield* Effect.flip(
 		Effect.tryPromise({
 			try: () =>

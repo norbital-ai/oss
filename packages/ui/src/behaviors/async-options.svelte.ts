@@ -80,7 +80,9 @@ export function create_async_options<T>(options: AsyncOptionsOptions<T>) {
 		loadState = { kind: 'loading' };
 
 		try {
-			const result = normalizePage(await options.load(nextQuery, { signal: ac.signal, page: nextPage }));
+			const result = normalizePage(
+				await options.load(nextQuery, { signal: ac.signal, page: nextPage })
+			);
 			if (ac.signal.aborted || seq !== requestSeq) return;
 			items = append ? [...items, ...result.items] : [...result.items];
 			hasMore = result.has_more;

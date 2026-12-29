@@ -97,12 +97,18 @@ const n = (x: unknown) => Number(x);
 const shift = (d: Day, s: Span, sign: number): Day => {
 	if (s.ms !== 0) throw new RangeError('a date shifts by whole days, weeks, months or years');
 	return new Day(
-		DateTime.formatIsoDateUtc(DateTime.add(DateTime.makeUnsafe(d.iso), { months: sign * s.months, days: sign * s.days }))
+		DateTime.formatIsoDateUtc(
+			DateTime.add(DateTime.makeUnsafe(d.iso), { months: sign * s.months, days: sign * s.days })
+		)
 	);
 };
 const instant = (t: Date, s: Span, sign: number): Date =>
 	DateTime.toDateUtc(
-		DateTime.add(DateTime.makeUnsafe(t), { months: sign * s.months, days: sign * s.days, milliseconds: sign * s.ms })
+		DateTime.add(DateTime.makeUnsafe(t), {
+			months: sign * s.months,
+			days: sign * s.days,
+			milliseconds: sign * s.ms
+		})
 	);
 const env = new Environment({ homogeneousAggregateLiterals: false })
 	.registerType('Date', Day)
@@ -129,7 +135,11 @@ const env = new Environment({ homogeneousAggregateLiterals: false })
 	.registerFunction('months(int): Span', (x) => new Span(n(x), 0, 0))
 	.registerFunction('years(int): Span', (x) => new Span(12 * n(x), 0, 0))
 	.registerFunction('start_of_week(Date): Date', (d: Day) => {
-		return new Day(DateTime.formatIsoDateUtc(DateTime.startOf(DateTime.makeUnsafe(d.iso), 'week', { weekStartsOn: 1 })));
+		return new Day(
+			DateTime.formatIsoDateUtc(
+				DateTime.startOf(DateTime.makeUnsafe(d.iso), 'week', { weekStartsOn: 1 })
+			)
+		);
 	})
 	.registerFunction('start_of_month(Date): Date', (d: Day) => new Day(`${d.iso.slice(0, 7)}-01`))
 	.registerFunction('start_of_quarter(Date): Date', (d: Day) => {
@@ -137,16 +147,11 @@ const env = new Environment({ homogeneousAggregateLiterals: false })
 			m = Number(iso.slice(5, 7));
 		return new Day(`${iso.slice(0, 4)}-${String(m - ((m - 1) % 3)).padStart(2, '0')}-01`);
 	})
-	.registerFunction(
-		'start_of_year(Date): Date',
-		(d: Day) => new Day(`${d.iso.slice(0, 4)}-01-01`)
-	)
+	.registerFunction('start_of_year(Date): Date', (d: Day) => new Day(`${d.iso.slice(0, 4)}-01-01`))
 	.registerOperator('Date + Span', (d: Day, s: Span) => shift(d, s, 1))
 	.registerOperator('Date - Span', (d: Day, s: Span) => shift(d, s, -1))
 	.registerOperator('google.protobuf.Timestamp + Span', (t: Date, s: Span) => instant(t, s, 1))
-	.registerOperator('google.protobuf.Timestamp - Span', (t: Date, s: Span) =>
-		instant(t, s, -1)
-	);
+	.registerOperator('google.protobuf.Timestamp - Span', (t: Date, s: Span) => instant(t, s, -1));
 
 const CEL: { readonly [R in VarResult]: string } = {
 	text: 'string',

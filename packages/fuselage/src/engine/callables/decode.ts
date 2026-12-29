@@ -9,14 +9,22 @@ import {
 import { Array as EffectArray, Predicate, Result, Schema, SchemaIssue } from 'effect';
 import type { Json } from '../../decl/values.ts';
 
-import { automation_fields, type AutomationInputSchema } from '../../decl/runtime/automation-input.ts';
+import {
+	automation_fields,
+	type AutomationInputSchema
+} from '../../decl/runtime/automation-input.ts';
 import { LIMITS } from '../contracts.ts';
 import { clock_default, compile_var, evaluate_var } from '@norbital-ai/store/vars';
 import { customShape, kindChildren } from './kinds.ts';
 
 export type InputSpec = Fields;
 export type DecodedProblem = { readonly path: string; readonly message: string };
-export type DecodedRef = { readonly model: string; readonly id: string; readonly field: string; readonly where?: Where };
+export type DecodedRef = {
+	readonly model: string;
+	readonly id: string;
+	readonly field: string;
+	readonly where?: Where;
+};
 export type DecodedCustom = { readonly name: string; readonly value: Json; readonly path: string };
 export type DecodedFile = { readonly id: string; readonly field: string };
 export type Decoded =
@@ -189,29 +197,56 @@ export function decodeInput(
 	const traversal = {
 		...(custom_fields === undefined ? {} : { custom_fields }),
 		union: (arms: readonly Kind[], value: unknown, path: string): Kind | undefined =>
-			arms.find((arm) => Result.isSuccess(Schema.decodeUnknownResult(
-				input_schema(custom_fields === undefined ? arm : expand(arm, path, new Set()))
-			)(value)))
+			arms.find((arm) =>
+				Result.isSuccess(
+					Schema.decodeUnknownResult(
+						input_schema(custom_fields === undefined ? arm : expand(arm, path, new Set()))
+					)(value)
+				)
+			)
 	};
 	function visit(kind: Kind, value: Value, at: string): void {
 		if (value === null) return;
 		if (kind.many !== true && kind.kind === 'custom') {
 			if (custom_fields === undefined) return;
-			if (custom_fields[kind.of]?.check === true)
-				custom.push({ name: kind.of, value, path: at });
+			if (custom_fields[kind.of]?.check === true) custom.push({ name: kind.of, value, path: at });
 		}
-		if (kind.many !== true && kind.kind === 'file' && Predicate.isObject(value) && typeof value.id === 'string')
+		if (
+			kind.many !== true &&
+			kind.kind === 'file' &&
+			Predicate.isObject(value) &&
+			typeof value.id === 'string'
+		)
 			files.push({ id: value.id, field: at });
 		if (kind.many !== true && kind.kind === 'ref') {
-			const model = typeof kind.to === 'string' ? kind.to : Predicate.isObject(value) &&
-				typeof value.model === 'string' && kind.to.includes(value.model) ? value.model : undefined;
-			const id = typeof value === 'string' ? value : Predicate.isObject(value) && typeof value.id === 'string' ? value.id : undefined;
+			const model =
+				typeof kind.to === 'string'
+					? kind.to
+					: Predicate.isObject(value) &&
+						  typeof value.model === 'string' &&
+						  kind.to.includes(value.model)
+						? value.model
+						: undefined;
+			const id =
+				typeof value === 'string'
+					? value
+					: Predicate.isObject(value) && typeof value.id === 'string'
+						? value.id
+						: undefined;
 			if (model !== undefined && id !== undefined)
-				refs.push({ model, id, field: at, ...(kind.where === undefined ? {} : {
-					where: kind.where
-				}) });
+				refs.push({
+					model,
+					id,
+					field: at,
+					...(kind.where === undefined
+						? {}
+						: {
+								where: kind.where
+							})
+				});
 		}
-		for (const child of kindChildren(kind, value, at, traversal)) visit(child.kind, child.value, child.path);
+		for (const child of kindChildren(kind, value, at, traversal))
+			visit(child.kind, child.value, child.path);
 	}
 	if (Result.isFailure(result)) {
 		function valid(kind: Kind, raw: unknown, at: string): void {
@@ -223,9 +258,20 @@ export function decodeInput(
 				visit(kind, decoded.success, at);
 				return;
 			}
-			if (kind.many === true || kind.kind === 'record' || kind.kind === 'object' || (kind.kind === 'union' && 'arms' in kind)) {
+			if (
+				kind.many === true ||
+				kind.kind === 'record' ||
+				kind.kind === 'object' ||
+				(kind.kind === 'union' && 'arms' in kind)
+			) {
 				for (const child of kindChildren(kind, raw, at)) {
-					if (kind.many !== true && kind.kind === 'object' && child.key !== undefined && !Object.hasOwn(kind.fields, child.key)) continue;
+					if (
+						kind.many !== true &&
+						kind.kind === 'object' &&
+						child.key !== undefined &&
+						!Object.hasOwn(kind.fields, child.key)
+					)
+						continue;
 					valid(child.kind, child.value, child.path);
 				}
 			}
@@ -266,7 +312,6 @@ export function decodeInput(
 	};
 }
 
-
 /**
  * The wire input of an automation keeps selections as ids until its declared authority loads them. `spec` is the
  * manifest's (or an effect's) decoded input declaration.
@@ -302,11 +347,14 @@ export const withInputDefaults = (
 	if (spec === undefined || !Predicate.isObject(input) || EffectArray.isArray(input)) return input;
 	const filled: Record<string, Json> = { ...input };
 	for (const [name, kind] of Object.entries(spec)) {
-		if (kind.kind === 'rows' || kind.default === undefined || (filled[name] ?? null) !== null) continue;
+		if (kind.kind === 'rows' || kind.default === undefined || (filled[name] ?? null) !== null)
+			continue;
 		const d = kind.default;
 		const text = Predicate.isObject(d) && typeof d['var'] === 'string' ? d['var'] : undefined;
-		const compiled = text !== undefined && clock_default(text) !== undefined ? compile_var(text) : undefined;
-		filled[name] = compiled === undefined || 'error' in compiled ? d : evaluate_var(compiled, clock);
+		const compiled =
+			text !== undefined && clock_default(text) !== undefined ? compile_var(text) : undefined;
+		filled[name] =
+			compiled === undefined || 'error' in compiled ? d : evaluate_var(compiled, clock);
 	}
 	return filled;
 };

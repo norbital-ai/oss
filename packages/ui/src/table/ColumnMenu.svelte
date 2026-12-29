@@ -126,8 +126,8 @@ A column heading's menu: pin or unpin, hide, move left or right, reset its width
 		class="hover:bg-accent data-[highlighted]:bg-accent flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left disabled:opacity-40"
 		disabled={entry.disabled}
 	>
-		<Glyph name={entry.glyph} class="text-muted-foreground size-3.5 shrink-0" /><span class="truncate"
-			>{entry.label}</span
+		<Glyph name={entry.glyph} class="text-muted-foreground size-3.5 shrink-0" /><span
+			class="truncate">{entry.label}</span
 		>
 	</button>
 {/snippet}
@@ -139,10 +139,7 @@ A column heading's menu: pin or unpin, hide, move left or right, reset its width
 		'text-muted-foreground hover:text-foreground absolute top-1/2 z-[2] grid h-6 -translate-y-1/2 place-items-center rounded-sm from-surface-table-header via-surface-table-header/95 to-transparent opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100',
 		side === 'start'
 			? 'left-1.5 bg-gradient-to-r pr-3 pl-1'
-			: [
-					'bg-gradient-to-l pr-1 pl-3',
-					trailing_offset ? 'right-7' : 'right-1.5'
-				]
+			: ['bg-gradient-to-l pr-1 pl-3', trailing_offset ? 'right-7' : 'right-1.5']
 	]}
 	aria-label={msg(text, 'table.columnMenu', { column: label })}
 	data-column-menu={field}><Glyph name="more" class="size-3.5" /></button

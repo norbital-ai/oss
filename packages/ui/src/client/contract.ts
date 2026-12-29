@@ -2,7 +2,17 @@
 import type { Effect, Stream } from 'effect';
 import type { Json } from '@norbital-ai/store';
 import type { Value, FileRef, FileUrlOptions, Kind } from '@norbital-ai/store/kind';
-import type { ModelKey, Page, RecordOf, Row, RowOf, SourceColumns, SourceRow, Values, ViewSource } from '../model/types.js';
+import type {
+	ModelKey,
+	Page,
+	RecordOf,
+	Row,
+	RowOf,
+	SourceColumns,
+	SourceRow,
+	Values,
+	ViewSource
+} from '../model/types.js';
 import type { PermissionScope, RecordPermissions, RestorePreview } from '../record/types.js';
 import type { Offer } from '../filter/catalog.js';
 import type { LocalFilterField } from '../filter/local.js';
@@ -133,7 +143,10 @@ export type RunHandle = Effect.Effect<ActSuccess, ActFailure> & {
 	readonly automation: string;
 };
 /** In-request automation output, with no durable run identity. */
-export type CallHandle = Effect.Effect<Value | undefined, ActFailure> & { readonly mode: 'call'; readonly automation: string };
+export type CallHandle = Effect.Effect<Value | undefined, ActFailure> & {
+	readonly mode: 'call';
+	readonly automation: string;
+};
 export type AutomationHandle = RunHandle | CallHandle;
 export type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'stopped' | 'skipped';
 /** A run row as its viewer may read it. */
@@ -164,12 +177,7 @@ export type ApprovalStep =
 type ApprovalWho = { ref: string; name: string | null };
 /** Pending, ChangesRequested, Approved, Rejected, Superseded or Withdrawn. */
 export type ApprovalStatus =
-	| 'Pending'
-	| 'ChangesRequested'
-	| 'Approved'
-	| 'Rejected'
-	| 'Superseded'
-	| 'Withdrawn';
+	'Pending' | 'ChangesRequested' | 'Approved' | 'Rejected' | 'Superseded' | 'Withdrawn';
 /** One approval request as its participants and authorized record readers see it; the host decides every move. */
 export type ApprovalView = {
 	revision: number;
@@ -215,6 +223,7 @@ export type ApprovalView = {
 		model: string;
 		id: string;
 		op: 'create' | 'update' | 'delete';
+		rebased?: true;
 		changes?: readonly { field: string; before: Json; after: Json }[];
 	}[];
 	/** The decisions this viewer may take now, straight from the host's transition table. */
@@ -282,16 +291,31 @@ export type ViewFuselage = {
 	 */
 	query(request: { readonly [path: string]: Json }): Query<QueryAnswer>;
 	/** Internal model-view read: the host selects and validates every list field the default query promises. */
-	model_query<C extends ModelKey>(model: C, request: Readonly<Record<string, Json>>, mode: 'list'): Query<QueryAnswer<RowOf<C> & Row>>;
+	model_query<C extends ModelKey>(
+		model: C,
+		request: Readonly<Record<string, Json>>,
+		mode: 'list'
+	): Query<QueryAnswer<RowOf<C> & Row>>;
 	/** Internal record-view read: the host selects and validates the default query's complete record. */
-	model_query<C extends ModelKey>(model: C, request: Readonly<Record<string, Json>>, mode: 'record'): Query<QueryAnswer<RecordOf<C> & Row>>;
+	model_query<C extends ModelKey>(
+		model: C,
+		request: Readonly<Record<string, Json>>,
+		mode: 'record'
+	): Query<QueryAnswer<RecordOf<C> & Row>>;
 	/** Internal source-linked model branch; a local source keeps its own rows instead. */
-	source_query<S extends ViewSource>(source: S, request: Readonly<Record<string, Json>>): Query<QueryAnswer<SourceRow<S> & Partial<SourceColumns<S>>>>;
+	source_query<S extends ViewSource>(
+		source: S,
+		request: Readonly<Record<string, Json>>
+	): Query<QueryAnswer<SourceRow<S> & Partial<SourceColumns<S>>>>;
 	/**
 	 * Internal projection for an authored representation of a row read through `query` (absent: the view query); null
 	 * leaves narrower authorized data with the native view.
 	 */
-	project_record<C extends ModelKey>(model: C, record: Row, query?: string): (RecordOf<C> & Row) | null;
+	project_record<C extends ModelKey>(
+		model: C,
+		record: Row,
+		query?: string
+	): (RecordOf<C> & Row) | null;
 	/** Without `by`, one row over the scope (`Values`); with `by`, a page of buckets (`Page<Values>`). */
 	aggregate(model: string, args: Values & { readonly by: Value }): Query<Page<Values>>;
 	aggregate(model: string, args: Value): Query<Values | Page<Values>>;
@@ -301,7 +325,11 @@ export type ViewFuselage = {
 		id: string,
 		options: { at?: Json; name?: string; view: true }
 	): Query<(HistorySnapshot & { readonly projection: (RecordOf<C> & Row) | null }) | null>;
-	history(model: string, id: string, options?: { at?: Json; name?: string }): Query<readonly HistoryEntry[]>;
+	history(
+		model: string,
+		id: string,
+		options?: { at?: Json; name?: string }
+	): Query<readonly HistoryEntry[]>;
 	/** With a unit, reactive (it changes at each minute, hour or day in the workspace zone); without, the page's open. */
 	clock(unit?: 'minute' | 'hour' | 'day'): Clock;
 	/** `query` with its rows' permissions; absent on a host that judges none, where a view leaves every control to the act. */
@@ -310,7 +338,10 @@ export type ViewFuselage = {
 		scope: PermissionScope
 	): PermittedQuery<QueryAnswer>;
 	/** Whether deleting these records would commit, be held for approval or be refused: one read for them all. */
-	delete_verdict?(model: string, ids: readonly string[]): Effect.Effect<'allow' | 'approve' | 'refuse', Error>;
+	delete_verdict?(
+		model: string,
+		ids: readonly string[]
+	): Effect.Effect<'allow' | 'approve' | 'refuse', Error>;
 	act(
 		acts: Readonly<Record<string, Value>>,
 		options?: { key?: string }

@@ -137,7 +137,8 @@ export function linkCalls(link: Link, run: UrlRunner, instance: string): LinkCal
 							try: () => pair(input),
 							catch: (error) =>
 								Option.match(decodePairingInvalid(error), {
-									onSome: (failure) => FuselageError.make('invalid_input', 'admission', failure.message),
+									onSome: (failure) =>
+										FuselageError.make('invalid_input', 'admission', failure.message),
 									onNone: () => linkFailure(instance)(error)
 								})
 						}),

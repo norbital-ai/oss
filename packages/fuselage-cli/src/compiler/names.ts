@@ -103,7 +103,7 @@ const HOST_TOOLS = [
 	'workspace_patch',
 	'workspace_preview',
 	'workspace_review',
-	'workspace_test',
+	'workspace_verify',
 	'workspace_write'
 ] as const;
 
@@ -213,7 +213,6 @@ const TSCONFIG = `${JSON.stringify(
 			'../src/**/*.ts',
 			'../src/**/*.svelte',
 			'../seed/**/*.ts',
-			'../tests/**/*.ts',
 			EDITOR_NAMES,
 			'fuselage.d.ts'
 		],
@@ -230,6 +229,9 @@ declare module '*?bytes' {
 }
 /** Brands \`{ id, name, mime }\` as a stored-file handle for guest writes (prelude; not \`/client\`). */
 declare function file_ref(file: { readonly id: string; readonly name: string; readonly mime: string }): import('@norbital-ai/fuselage').FileRef;
+declare module 'tla-ts:io' {
+	export function io<T>(fn: () => T): T;
+}
 `;
 export const writeTypeSetup = Effect.fn('fuselage.writeTypeSetup')(function* (root: string) {
 	const fs = yield* FileSystem.FileSystem;
@@ -239,7 +241,10 @@ export const writeTypeSetup = Effect.fn('fuselage.writeTypeSetup')(function* (ro
 	for (const [file, text] of [
 		['tsconfig.json', TSCONFIG],
 		['fuselage.d.ts', FUSELAGE_DTS],
-		[EDITOR_NAMES, 'An editor reads the names of the workspace here: evaluated from its models, never edited.\n']
+		[
+			EDITOR_NAMES,
+			'An editor reads the names of the workspace here: evaluated from its models, never edited.\n'
+		]
 	] as const) {
 		const target = path.join(dir, file);
 		if (!(yield* fs.exists(target)) || (yield* fs.readFileString(target)) !== text)

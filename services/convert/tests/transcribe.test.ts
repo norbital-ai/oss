@@ -12,21 +12,44 @@ import { type Converter } from '../src/convert.ts';
 import { ingester } from '../src/ingest.ts';
 import { readTo } from '../src/job.ts';
 import { service } from '../src/server.ts';
-import { FRAME_BYTES, merge, placed, transcriber, windows, type Segment } from '../src/transcribe.ts';
+import {
+	FRAME_BYTES,
+	merge,
+	placed,
+	transcriber,
+	windows,
+	type Segment
+} from '../src/transcribe.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'convert-audio-'));
 /** A test recording written by ffmpeg: `seconds` of tone, with a test-pattern video track when `video`. */
 const media = (name: string, seconds: number, video = false) => {
 	const out = join(dir, name);
 	execFileSync('ffmpeg', [
-		'-hide_banner', '-loglevel', 'error', '-y',
-		'-f', 'lavfi', '-i', `sine=frequency=440:duration=${seconds}`,
-		...(video ? ['-f', 'lavfi', '-i', `testsrc=duration=${seconds}:size=64x64:rate=5`, '-c:v', 'mpeg4'] : []),
-		'-c:a', 'aac', '-shortest', out
+		'-hide_banner',
+		'-loglevel',
+		'error',
+		'-y',
+		'-f',
+		'lavfi',
+		'-i',
+		`sine=frequency=440:duration=${seconds}`,
+		...(video
+			? ['-f', 'lavfi', '-i', `testsrc=duration=${seconds}:size=64x64:rate=5`, '-c:v', 'mpeg4']
+			: []),
+		'-c:a',
+		'aac',
+		'-shortest',
+		out
 	]);
 	return readFileSync(out);
 };
-const seg = (speaker: string, start: number, end: number, text: string): Segment => ({ speaker, start, end, text });
+const seg = (speaker: string, start: number, end: number, text: string): Segment => ({
+	speaker,
+	start,
+	end,
+	text
+});
 
 test('chunk windows overlap by the overlap and end at the duration', () => {
 	assert.deepEqual(windows(700, 300, 15), [
@@ -50,29 +73,51 @@ test('chunk times are shifted to the recording clock, unless the model already a
 });
 
 test('an overlap is cut once: labels follow the voice heard in it, a repeated line goes', () => {
-	const before = [seg('S1', 270, 280, 'we start on monday'), seg('S2', 281, 296, 'agreed the crane comes first')];
-	const next = { start: 285, segments: [seg('S1', 286, 296, 'agreed the crane comes first'), seg('S2', 297, 310, 'and the scaffold after')] };
+	const before = [
+		seg('S1', 270, 280, 'we start on monday'),
+		seg('S2', 281, 296, 'agreed the crane comes first')
+	];
+	const next = {
+		start: 285,
+		segments: [
+			seg('S1', 286, 296, 'agreed the crane comes first'),
+			seg('S2', 297, 310, 'and the scaffold after')
+		]
+	};
 	const out = merge(before, 300, next, ['S1', 'S2']);
-	assert.deepEqual(out.labels, new Map([['S1', 'S2'], ['S2', 'S1']]));
-	assert.deepEqual(out.segments.map((s) => `${s.speaker} ${s.text}`), [
-		'S1 we start on monday',
-		'S2 agreed the crane comes first',
-		'S1 and the scaffold after'
-	]);
+	assert.deepEqual(
+		out.labels,
+		new Map([
+			['S1', 'S2'],
+			['S2', 'S1']
+		])
+	);
+	assert.deepEqual(
+		out.segments.map((s) => `${s.speaker} ${s.text}`),
+		['S1 we start on monday', 'S2 agreed the crane comes first', 'S1 and the scaffold after']
+	);
 });
 
 test('permanent refusals stop the recording without reading or reflecting the provider body', async () => {
 	for (const status of [400, 401, 403, 413, 422]) {
-		let calls = 0, cancelled = 0;
+		let calls = 0,
+			cancelled = 0;
 		const transcribe = transcriber({
-			baseUrl: 'https://example.test', apiKey: 'k', model: 'm',
-			chunkSeconds: 2, overlapSeconds: 0,
+			baseUrl: 'https://example.test',
+			apiKey: 'k',
+			model: 'm',
+			chunkSeconds: 2,
+			overlapSeconds: 0,
 			normalise: () => Effect.succeed(new Uint8Array(120 * FRAME_BYTES)),
 			fetch: async () => {
 				calls++;
 				const body = new ReadableStream<Uint8Array>({
-					start(controller) { controller.enqueue(new TextEncoder().encode('private content')); },
-					cancel() { cancelled++; }
+					start(controller) {
+						controller.enqueue(new TextEncoder().encode('private content'));
+					},
+					cancel() {
+						cancelled++;
+					}
 				});
 				return new Response(body, { status });
 			}
@@ -87,7 +132,9 @@ test('permanent refusals stop the recording without reading or reflecting the pr
 
 test('an invalid transcript does not echo the recording in its diagnostic', async () => {
 	const transcribe = transcriber({
-		baseUrl: 'https://example.test', apiKey: 'k', model: 'm',
+		baseUrl: 'https://example.test',
+		apiKey: 'k',
+		model: 'm',
 		normalise: () => Effect.succeed(new Uint8Array(FRAME_BYTES)),
 		fetch: async () => Response.json({ choices: [{ message: { content: 'private content' } }] })
 	});
@@ -100,9 +147,15 @@ test('a recording is heard chunk by chunk over the fake model, merged, sorted, i
 	const calls: string[] = [];
 	const answers = [
 		// chunk 1 (0-20 s): relative times
-		{ speakers: [{ label: 'S1', description: 'low voice' }], segments: [seg('S1', 1, 8, 'first line'), seg('S1', 9, 19.5, 'second line runs on')] },
+		{
+			speakers: [{ label: 'S1', description: 'low voice' }],
+			segments: [seg('S1', 1, 8, 'first line'), seg('S1', 9, 19.5, 'second line runs on')]
+		},
 		// chunk 2 (15-35 s): absolute times, and a segment out of order
-		{ speakers: [{ label: 'S1', description: 'low voice' }], segments: [seg('S1', 26, 30, 'fourth line'), seg('S1', 20, 25, 'third line')] }
+		{
+			speakers: [{ label: 'S1', description: 'low voice' }],
+			segments: [seg('S1', 26, 30, 'fourth line'), seg('S1', 20, 25, 'third line')]
+		}
 	];
 	const fake: typeof fetch = async (_url, init) => {
 		calls.push(String(init?.body ?? ''));
@@ -114,10 +167,19 @@ test('a recording is heard chunk by chunk over the fake model, merged, sorted, i
 			usage: { cost: 0.001, prompt_tokens: 1000, completion_tokens: 100 }
 		});
 	};
-	const transcribe = transcriber({ baseUrl: 'http://model.test/v1', apiKey: 'k', model: 'm', chunkSeconds: 20, overlapSeconds: 5, fetch: fake,
-		normalise: () => Effect.succeed(new Uint8Array(834 * FRAME_BYTES)) });
+	const transcribe = transcriber({
+		baseUrl: 'http://model.test/v1',
+		apiKey: 'k',
+		model: 'm',
+		chunkSeconds: 20,
+		overlapSeconds: 5,
+		fetch: fake,
+		normalise: () => Effect.succeed(new Uint8Array(834 * FRAME_BYTES))
+	});
 	const ingest = ingester({ transcribe });
-	const out = await Effect.runPromise(ingest({ name: 'site.m4a', mime: 'audio/mp4', bytes: new Uint8Array([1]) }));
+	const out = await Effect.runPromise(
+		ingest({ name: 'site.m4a', mime: 'audio/mp4', bytes: new Uint8Array([1]) })
+	);
 	if (out.kind !== 'document') throw new Error('a transcript is a document');
 	assert.equal(calls.length, 2);
 	assert.equal('reasoning' in JSON.parse(calls[0] ?? '{}'), false);
@@ -130,7 +192,13 @@ test('a recording is heard chunk by chunk over the fake model, merged, sorted, i
 		'<section data-speaker="S1" data-start="26" data-end="30"><time>00:00:26</time> fourth line</section>'
 	]);
 	assert.deepEqual(out.images, []);
-	assert.deepEqual(out.meta.usage, { calls: ['gen-1', 'gen-2'], model: 'm', input: 2000, output: 200, cost: 0.002 });
+	assert.deepEqual(out.meta.usage, {
+		calls: ['gen-1', 'gen-2'],
+		model: 'm',
+		input: 2000,
+		output: 200,
+		cost: 0.002
+	});
 	assert.equal(out.meta.stats.pages, null);
 });
 
@@ -141,11 +209,23 @@ async function start(transcribes: boolean) {
 	const ingest = ingester({
 		transcribe: () =>
 			Effect.succeed({
-				transcript: { language: 'en', durationMs: 2000, speakers: [], segments: [seg('S1', 0, 2, 'hello')] },
+				transcript: {
+					language: 'en',
+					durationMs: 2000,
+					speakers: [],
+					segments: [seg('S1', 0, 2, 'hello')]
+				},
 				usage: { calls: [], model: 'm', input: 0, output: 0, cost: 0 }
 			})
 	});
-	const svc = service({ keys: ['k1'], database: join(dir, `db-${running.length}.db`), pollMs: 20, convert: never, ingest: readTo(ingest), transcribes });
+	const svc = service({
+		keys: ['k1'],
+		database: join(dir, `db-${running.length}.db`),
+		pollMs: 20,
+		convert: never,
+		ingest: readTo(ingest),
+		transcribes
+	});
 	running.push(svc);
 	await new Promise<void>((r) => svc.server.listen(0, r));
 	const address = svc.server.address();
@@ -154,7 +234,12 @@ async function start(transcribes: boolean) {
 		fetch(`http://localhost:${address.port}/v1/ingest`, {
 			method: 'POST',
 			headers: { authorization: 'Bearer k1', 'content-type': 'application/json' },
-			body: JSON.stringify({ name, mime, bytes: Buffer.from(bytes).toString('base64'), options: { diarize: true } })
+			body: JSON.stringify({
+				name,
+				mime,
+				bytes: Buffer.from(bytes).toString('base64'),
+				options: { diarize: true }
+			})
 		});
 }
 
@@ -162,26 +247,45 @@ test('audio without a transcription model is 503', async () => {
 	const off = await start(false);
 	const unavailable = await off('call.mp3', 'audio/mpeg', new Uint8Array([1]));
 	assert.equal(unavailable.status, 503);
-	assert.deepEqual(await unavailable.json(), { error: 'unavailable', message: 'this converter has no transcription model' });
+	assert.deepEqual(await unavailable.json(), {
+		error: 'unavailable',
+		message: 'this converter has no transcription model'
+	});
 });
 parser('audio-only and video mp4 are transcribed', async () => {
 	const on = await start(true);
 	const video = await on('clip.mp4', 'video/mp4', media('clip.mp4', 1, true));
 	assert.equal(video.status, 200);
-	assert.match(await video.text(), /"kind":"document","html":"<section data-speaker=\\"S1\\" data-start=\\"0\\" data-end=\\"2\\"><time>00:00:00<\/time> hello<\/section>","images":\[\],"meta":\{"usage":/);
+	assert.match(
+		await video.text(),
+		/"kind":"document","html":"<section data-speaker=\\"S1\\" data-start=\\"0\\" data-end=\\"2\\"><time>00:00:00<\/time> hello<\/section>","images":\[\],"meta":\{"usage":/
+	);
 	const audio = await on('call.mp4', 'video/mp4', media('call.mp4', 1));
 	assert.equal(audio.status, 200);
-	assert.match(await audio.text(), /"kind":"document","html":"<section data-speaker=\\"S1\\" data-start=\\"0\\" data-end=\\"2\\"><time>00:00:00<\/time> hello<\/section>","images":\[\],"meta":\{"usage":/);
+	assert.match(
+		await audio.text(),
+		/"kind":"document","html":"<section data-speaker=\\"S1\\" data-start=\\"0\\" data-end=\\"2\\"><time>00:00:00<\/time> hello<\/section>","images":\[\],"meta":\{"usage":/
+	);
 });
 
 /** One second of tone as `args` encode it, beside a test pattern where they map one. */
 const made = (name: string, ...args: string[]) => {
 	const out = join(dir, name);
 	execFileSync('ffmpeg', [
-		'-hide_banner', '-loglevel', 'error', '-y',
-		'-f', 'lavfi', '-i', 'sine=frequency=440:duration=1',
-		'-f', 'lavfi', '-i', 'testsrc=duration=1:size=128x128:rate=5',
-		...args, out
+		'-hide_banner',
+		'-loglevel',
+		'error',
+		'-y',
+		'-f',
+		'lavfi',
+		'-i',
+		'sine=frequency=440:duration=1',
+		'-f',
+		'lavfi',
+		'-i',
+		'testsrc=duration=1:size=128x128:rate=5',
+		...args,
+		out
 	]);
 	return readFileSync(out);
 };
@@ -192,8 +296,13 @@ const listen = async (bytes: Uint8Array) => {
 	try {
 		const { transcript } = await Effect.runPromise(
 			transcriber({
-				baseUrl: 'http://model.test/v1', apiKey: 'k', model: 'm',
-				fetch: async () => Response.json({ choices: [{ message: { content: '{"language":"en","speakers":[],"segments":[]}' } }] })
+				baseUrl: 'http://model.test/v1',
+				apiKey: 'k',
+				model: 'm',
+				fetch: async () =>
+					Response.json({
+						choices: [{ message: { content: '{"language":"en","speakers":[],"segments":[]}' } }]
+					})
 			})(bytes, {})
 		);
 		return { ms: transcript.durationMs, opened: readFileSync(report, 'utf8') };
@@ -211,7 +320,20 @@ parser('a film is heard without decoding its picture, whatever drew it', async (
 		['h264', 'call.mp4', ...FILM, '-c:v', 'libx264', '-c:a', 'aac'],
 		['hevc', 'phone.mov', ...FILM, '-c:v', 'libx265', '-c:a', 'aac'],
 		['vp9', 'tab.webm', ...FILM, '-c:v', 'libvpx-vp9', '-c:a', 'libopus'],
-		['mjpeg', 'cover.mp3', '-map', '0:a', '-map', '1:v', '-vf', 'select=eq(n\\,0)', '-c:v', 'mjpeg', '-c:a', 'libmp3lame']
+		[
+			'mjpeg',
+			'cover.mp3',
+			'-map',
+			'0:a',
+			'-map',
+			'1:v',
+			'-vf',
+			'select=eq(n\\,0)',
+			'-c:v',
+			'mjpeg',
+			'-c:a',
+			'libmp3lame'
+		]
 	] as const) {
 		const { ms, opened } = await listen(made(name, ...args));
 		assert.ok(Math.abs(ms - 1000) < 250, `${name} was heard for ${ms} ms`);
@@ -220,7 +342,10 @@ parser('a film is heard without decoding its picture, whatever drew it', async (
 	}
 });
 parser('the recordings people send are heard', async () => {
-	const amr = Buffer.concat([Buffer.from('#!AMR\n'), ...Array.from({ length: 50 }, () => Buffer.from([0x3c, ...new Array<number>(31).fill(0)]))]);
+	const amr = Buffer.concat([
+		Buffer.from('#!AMR\n'),
+		...Array.from({ length: 50 }, () => Buffer.from([0x3c, ...new Array<number>(31).fill(0)]))
+	]);
 	for (const [name, bytes] of [
 		['voice.ogg', made('voice.ogg', ...SOUND, '-c:a', 'libopus')],
 		['vorbis.ogg', made('vorbis.ogg', ...SOUND, '-c:a', 'libvorbis')],
@@ -243,18 +368,32 @@ parser('the recordings people send are heard', async () => {
 	}
 });
 parser('a container no recorder writes is refused', async () => {
-	const film = made('film.avi', '-map', '0:a', '-map', '1:v', '-c:v', 'magicyuv', '-c:a', 'pcm_s16le');
+	const film = made(
+		'film.avi',
+		'-map',
+		'0:a',
+		'-map',
+		'1:v',
+		'-c:v',
+		'magicyuv',
+		'-c:a',
+		'pcm_s16le'
+	);
 	await assert.rejects(listen(film), /could not read the audio/);
 });
 
 test('generated overlapping windows cover every instant and make forward progress', () => {
 	for (let seed = 1; seed <= 512; seed++) {
-		const duration = (seed * 29) % 701 + 1;
-		const width = (seed * 13) % 50 + 1;
+		const duration = ((seed * 29) % 701) + 1;
+		const width = ((seed * 13) % 50) + 1;
 		const overlap = (seed * 23) % width;
 		const slices = windows(duration, width, overlap);
 		const label = JSON.stringify({ seed, duration, width, overlap });
-		assert.equal(slices.length, 1 + Math.max(0, Math.ceil((duration - width) / (width - overlap))), label);
+		assert.equal(
+			slices.length,
+			1 + Math.max(0, Math.ceil((duration - width) / (width - overlap))),
+			label
+		);
 		let covered = 0;
 		for (const [index, slice] of slices.entries()) {
 			assert.equal(slice.start, index === 0 ? 0 : covered - overlap, label);

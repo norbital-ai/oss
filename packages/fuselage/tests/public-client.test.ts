@@ -36,23 +36,33 @@ const body = {
 	reads: {}
 };
 
-it.effect('refuses interactive refresh during server rendering without pretending to reread data', () =>
-	Effect.gen(function* () {
-		let reads = 0;
-		const result = yield* Effect.exit(renderPublicPage(
-			boot,
-			'2026-11-12T00:00:00Z',
-			() => Effect.sync(() => { reads++; return {}; }),
-			(ctx) => {
-				ctx.refresh();
-				return { body: 'Unreachable refresh', head: '' };
-			}
-		));
-		expect(Exit.isFailure(result)).toBe(true);
-		if (Exit.isFailure(result))
-			expect(Cause.squash(result.cause)).toEqual(new Error('Start interactive page effects on mount.'));
-		expect(reads).toBe(0);
-	})
+it.effect(
+	'refuses interactive refresh during server rendering without pretending to reread data',
+	() =>
+		Effect.gen(function* () {
+			let reads = 0;
+			const result = yield* Effect.exit(
+				renderPublicPage(
+					boot,
+					'2026-11-12T00:00:00Z',
+					() =>
+						Effect.sync(() => {
+							reads++;
+							return {};
+						}),
+					(ctx) => {
+						ctx.refresh();
+						return { body: 'Unreachable refresh', head: '' };
+					}
+				)
+			);
+			expect(Exit.isFailure(result)).toBe(true);
+			if (Exit.isFailure(result))
+				expect(Cause.squash(result.cause)).toEqual(
+					new Error('Start interactive page effects on mount.')
+				);
+			expect(reads).toBe(0);
+		})
 );
 
 it('keeps native image previews and original downloads within one encoded public surface', () => {

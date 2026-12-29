@@ -84,8 +84,10 @@ export const notice_push = Effect.gen(function* () {
 				else {
 					failed++;
 					const error = result.failure;
-					if (error._tag === 'FacilityFailure' &&
-						(error.kind === 'upstream' || error.kind === 'timeout' || error.kind === 'rate_limited')) {
+					if (
+						error._tag === 'FacilityFailure' &&
+						(error.kind === 'upstream' || error.kind === 'timeout' || error.kind === 'rate_limited')
+					) {
 						transient++;
 						retry ??= error;
 						owed.add(row.id);
@@ -94,7 +96,9 @@ export const notice_push = Effect.gen(function* () {
 						notice: row.id,
 						kind: error._tag === 'Unavailable' ? 'unavailable' : error.kind,
 						message: error.message,
-						...(error._tag === 'FacilityFailure' && error.status !== undefined ? { status: error.status } : {})
+						...(error._tag === 'FacilityFailure' && error.status !== undefined
+							? { status: error.status }
+							: {})
 					});
 				}
 			}
@@ -102,9 +106,12 @@ export const notice_push = Effect.gen(function* () {
 			// stable notice id lets a device that already has one replace/coalesce it.
 			if (retry !== undefined) {
 				yield* retryOnly(db, attempt.id, [...owed]);
-				return yield* FuselageError.make(retry.kind, 'facility',
+				return yield* FuselageError.make(
+					retry.kind,
+					'facility',
 					`Inbox push: ${sent} accepted, ${failed - transient} permanent failures, ${transient} transient failures.`,
-					{ sent, failed, transient, failure: retry });
+					{ sent, failed, transient, failure: retry }
+				);
 			}
 			return { sent, failed };
 		});

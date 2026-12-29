@@ -175,7 +175,10 @@ describe('Dial', () => {
 		Effect.gen(function* () {
 			const api = yield* platformApi(answer);
 			const h = yield* connected(dial, settings);
-			const sent = yield* required(h.link.send)({ id: 'r1', to: person, text: 'x'.repeat(2000) }, []);
+			const sent = yield* required(h.link.send)(
+				{ id: 'r1', to: person, text: 'x'.repeat(2000) },
+				[]
+			);
 			expect(sent).toMatchObject({ provider_id: 'out1' });
 			const call = api.calls.at(-1);
 			expect(call?.url).toBe('https://api.getdial.ai/api/v1/messages');

@@ -4,15 +4,18 @@ import { value_object, type Value } from '../kinds/kind.js';
 import { canMutateHistory } from '../utilities/url.js';
 
 const CREATE_VALUES = Symbol('norbital.ui.create_values');
+const CREATE_DRAFT = Symbol('norbital.ui.create_draft');
 const ON_CREATED = Symbol('norbital.ui.on_created');
 
-/** Options passed as the third argument to `open_record` to prefill create sheets, hook creation, or carry extra Svelte contexts. */
+/** Options passed as the third argument to `open_record` to prefill create sheets, reopen a saved draft, hook creation, or carry extra Svelte contexts. */
 export type OpenRecordOptions = {
 	/** Initial field values for a create sheet, read via `create_values()`. */
 	readonly values?: Readonly<Record<string, unknown>>;
+	/** Local create draft id to reopen into the creation form, read via `create_draft_id()`. */
+	readonly draft?: string;
 	/** Callback invoked with the newly created record's id, read via `on_created_callback()`. */
 	readonly on_created?: (id: string) => void;
-	/** Additional opener contexts (e.g. `getAllContexts()`) merged alongside `values` and `on_created`. */
+	/** Additional opener contexts (e.g. `getAllContexts()`) merged alongside `values`, `draft`, and `on_created`. */
 	readonly contexts?: ReadonlyMap<unknown, unknown>;
 };
 
@@ -27,6 +30,7 @@ const resolveCarry = (
 	if (isContextMap(carry)) return carry;
 	const merged = new Map<unknown, unknown>(carry.contexts ?? []);
 	if (carry.values !== undefined) merged.set(CREATE_VALUES, carry.values);
+	if (carry.draft !== undefined) merged.set(CREATE_DRAFT, carry.draft);
 	if (carry.on_created !== undefined) merged.set(ON_CREATED, carry.on_created);
 	return merged.size === 0 ? null : merged;
 };
@@ -76,17 +80,35 @@ export function create_values<T = Record<string, unknown>>(): Partial<T> {
 	return getContext<Partial<T> | undefined>(CREATE_VALUES) ?? {};
 }
 /**
+ * Reads the local create draft id carried by `open_record(model, 'new', { draft })` from the
+ * current Svelte component context, or `undefined` when opening a fresh creation form.
+ */
+export function create_draft_id(): string | undefined {
+	return getContext<string | undefined>(CREATE_DRAFT);
+}
+/**
  * Reads the `on_created` callback carried by `open_record(model, 'new', { on_created })` from the
  * current Svelte component context, or `undefined` when none was provided.
  */
 export function on_created_callback(): ((id: string) => void) | undefined {
 	return getContext<((id: string) => void) | undefined>(ON_CREATED);
 }
-/** Keeps a create sheet's prefill (its relation to a party, say) in this history entry, so a reload restores it. */
-export function remember_create(model: string, values: { readonly [field: string]: Value }): void {
-	if (!canMutateHistory() || Object.keys(values).length === 0) return;
+/** Keeps a create sheet's prefill and active draft id in this history entry, so a reload restores them. */
+export function remember_create(
+	model: string,
+	values: { readonly [field: string]: Value },
+	draft?: string
+): void {
+	if (!canMutateHistory() || (Object.keys(values).length === 0 && draft === undefined)) return;
 	history.replaceState(
-		{ ...entryState(), [CREATE]: { model, values: JSON.stringify(values) } },
+		{
+			...entryState(),
+			[CREATE]: {
+				model,
+				values: JSON.stringify(values),
+				...(draft === undefined ? {} : { draft })
+			}
+		},
 		'',
 		location.href
 	);
@@ -96,10 +118,20 @@ export function remembered_create(model: string): { readonly [field: string]: Va
 	if (typeof history === 'undefined') return {};
 	const state: unknown = history.state;
 	const kept = value_object(state) ? state[CREATE] : undefined;
-	if (!value_object(kept) || kept['model'] !== model || typeof kept['values'] !== 'string') return {};
+	if (!value_object(kept) || kept['model'] !== model || typeof kept['values'] !== 'string')
+		return {};
 	const text = kept['values'];
 	const values: unknown = Result.getOrUndefined(Result.try(() => JSON.parse(text)));
 	return value_object(values) ? values : {};
+}
+/** The create draft id `remember_create` kept for `model` in this history entry, or `undefined`. */
+export function remembered_create_draft(model: string): string | undefined {
+	if (typeof history === 'undefined') return undefined;
+	const state: unknown = history.state;
+	const kept = value_object(state) ? state[CREATE] : undefined;
+	if (!value_object(kept) || kept['model'] !== model || typeof kept['draft'] !== 'string')
+		return undefined;
+	return kept['draft'];
 }
 /**
  * The contexts of the views on the page, by model: a sheet opened with nothing carried (a reload or a link with
@@ -108,10 +140,7 @@ export function remembered_create(model: string): { readonly [field: string]: Va
 const onPage = new Map<string, ReadonlyMap<unknown, unknown>>();
 const listeners = new Set<() => void>();
 /** A view offers its page's contexts for its model while mounted; the returned function withdraws them. */
-export function offerContexts(
-	model: string,
-	contexts: ReadonlyMap<unknown, unknown>
-): () => void {
+export function offerContexts(model: string, contexts: ReadonlyMap<unknown, unknown>): () => void {
 	onPage.set(model, contexts);
 	for (const l of listeners) l();
 	return () => {

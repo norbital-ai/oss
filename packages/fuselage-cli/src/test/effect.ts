@@ -1,9 +1,9 @@
 // The workspace kit is a scoped Effect layer; its callers use the same routes as a real host.
 import * as EffectVitest from '@effect/vitest';
-import * as NodeChildProcessSpawner from '@effect/platform-node/NodeChildProcessSpawner';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
-import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
-import * as NodePath from '@effect/platform-node/NodePath';
+import * as BunChildProcessSpawner from '@effect/platform-bun/BunChildProcessSpawner';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
+import * as BunFileSystem from '@effect/platform-bun/BunFileSystem';
+import * as BunPath from '@effect/platform-bun/BunPath';
 import { Context, Effect, FileSystem, Layer, Option, Schema, SchemaGetter } from 'effect';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
@@ -18,7 +18,14 @@ import {
 	type MigrationBundle,
 	type TenantDbShape
 } from '@norbital-ai/fuselage/engine';
-import { fingerprint, KitInvalid, RunsFailed, schema_slice, TestEngine, test_engine } from '@norbital-ai/fuselage/tooling';
+import {
+	fingerprint,
+	KitInvalid,
+	RunsFailed,
+	schema_slice,
+	TestEngine,
+	test_engine
+} from '@norbital-ai/fuselage/tooling';
 import type { Committed, PendingApproval } from '@norbital-ai/fuselage';
 import type { Artifact } from '@norbital-ai/fuselage/artifact';
 import { node_guests } from '@norbital-ai/host-api/node';
@@ -119,8 +126,8 @@ export const respond_system_1 = TestEngine.respond_system_1;
 
 const invalid = (e: unknown) =>
 	new KitInvalid({ message: e instanceof Error ? e.message : String(e) });
-const node = NodeChildProcessSpawner.layer.pipe(
-	Layer.provideMerge(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, NodeCrypto.layer))
+const node = BunChildProcessSpawner.layer.pipe(
+	Layer.provideMerge(Layer.mergeAll(BunFileSystem.layer, BunPath.layer, BunCrypto.layer))
 );
 type CheckResult = import('../compiler/check/index.ts').CheckResult;
 const compiled = new Map<string, Effect.Effect<CheckResult, KitInvalid>>();
@@ -251,52 +258,6 @@ const checked = (root: string) =>
 	});
 /** Check a workspace root and return its diagnostics, manifest and guest program; compiler loading and tool failures become `KitInvalid`. */
 export const check = (root: string) => checked(root);
-/** The template's `test` pack (`seed/test/`), built once per source beside its checkpoint; the first rename wins. */
-const readTestPack = (root: string, manifest: EngineManifest) =>
-	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem;
-		const shared = join(CHECKPOINTS, 'seeds', yield* sourceKey(root, inputs.seed));
-		if (!(yield* fs.exists(join(shared, 'test', 'pack.json'))))
-			yield* Effect.gen(function* () {
-				const artifact = yield* Effect.tryPromise({
-					try: () => import('../compiler/artifact/seed.ts'),
-					catch: invalid
-				});
-				const errors: CheckDiagnostic[] = [];
-				const temporary = `${shared}.${randomUUID()}`;
-				yield* artifact.buildTestPack(root, manifest, temporary, errors);
-				if (errors.length > 0)
-					return yield* Effect.fail(
-						new KitInvalid({
-							message: `TestWorkspace: the test pack failed:\n${errors.map((d) => `  ${d.code} ${d.message}`).join('\n')}`
-						})
-					);
-				yield* fs.makeDirectory(dirname(shared), { recursive: true });
-				yield* fs.rename(temporary, shared).pipe(
-					Effect.catch((error) =>
-						fs.remove(temporary, { recursive: true, force: true }).pipe(
-							Effect.tapCause(Effect.logWarning),
-							Effect.ignore,
-							Effect.andThen(fs.exists(join(shared, 'test', 'pack.json'))),
-							Effect.flatMap((raced) => (raced ? Effect.void : Effect.fail(error)))
-						)
-					)
-				);
-				yield* prune(dirname(shared), KEPT_SEEDS);
-			});
-		return yield* read_pack(join(shared, 'test'));
-	}).pipe(Effect.provide(node), Effect.mapError(invalid));
-const packs = new Map<string, Effect.Effect<Pack, KitInvalid>>();
-/** The test pack, read once per process (hashing the source tree and decoding every row are not per-test work). */
-const testPack = (root: string, manifest: EngineManifest) =>
-	Effect.gen(function* () {
-		let cached = packs.get(root);
-		if (cached === undefined) {
-			cached = yield* Effect.cached(readTestPack(root, manifest));
-			packs.set(root, cached);
-		}
-		return yield* cached;
-	});
 
 /** An injected database at the workspace's schema: Identity loads its keys from native tables. */
 const migrated = (db: TenantDbShape, m: EngineManifest, migrations: MigrationBundle | undefined) =>
@@ -338,23 +299,10 @@ export class TestWorkspace extends Context.Service<TestWorkspace, Kit>()(
 				let guest: GuestProgram | undefined;
 				let transforms: Iterable<string> | undefined;
 				let migrations: MigrationBundle | undefined;
-				let testRoot: string | undefined;
 				if (options.artifact !== undefined) {
 					({ manifest, guest, migrations } = options.artifact);
 				} else if (options.root !== undefined) {
 					const root = options.root;
-					// a template's tests seed from its own `test` pack (`seed/test/`) unless they pass rows, a pack, or 'none';
-					// the public `base` and the bank's `sample` are product seeds, never test fixtures
-					if (
-						seed === undefined &&
-						pack === undefined &&
-						(yield* FileSystem.FileSystem.pipe(
-							Effect.flatMap((fs) => fs.exists(join(root, 'seed', 'test'))),
-							Effect.provide(node),
-							Effect.mapError(invalid)
-						))
-					)
-						testRoot = root;
 					const built = yield* checked(root);
 					if (built.errors.length > 0 || built.manifest === undefined)
 						return yield* Effect.fail(
@@ -398,13 +346,10 @@ export class TestWorkspace extends Context.Service<TestWorkspace, Kit>()(
 					}),
 					audit: memory_audit()
 				};
-				const seedRoot = testRoot;
 				const context = yield* Layer.build(
 					pack !== undefined
 						? test_engine<P>({ ...base, pack: () => Effect.succeed(pack) })
-						: seedRoot !== undefined
-							? test_engine<P>({ ...base, pack: (m) => testPack(seedRoot, m) })
-							: test_engine<P>({ ...base, ...(seed === undefined ? {} : { seed }) })
+						: test_engine<P>({ ...base, ...(seed === undefined ? {} : { seed }) })
 				);
 				return Context.add(context, TestWorkspace, Context.get(context, TestEngine));
 			})

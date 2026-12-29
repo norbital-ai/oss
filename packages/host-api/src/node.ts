@@ -1,5 +1,5 @@
-// `@norbital-ai/host-api/node`: the Node-only parts of the contract — signed host operations —
-// and the one Node implementation of the ports every host (Colony, fuselage-server, fuselage-cli) supplies.
+// `@norbital-ai/host-api/node`: the server-side parts of the contract — signed host operations —
+// and the shared implementation of the ports every host (Colony, fuselage-server, fuselage-cli) supplies.
 export {
 	OP_HEADERS,
 	OP_WINDOW_MS,
@@ -11,14 +11,27 @@ export {
 } from './op.ts';
 export {
 	asset_hook,
+	compile_guest_script,
+	compile_lowered_script,
+	compile_module_script,
+	compile_prelude_script,
 	console_hook,
+	create_guest_realm,
 	digest,
 	digest_hook,
 	GUEST_CONSOLE,
 	GUEST_CRYPTO,
+	is_guest_timeout,
+	lower_guest_module,
 	module_script,
+	normalize_guest_stack,
+	normalize_guest_taken,
 	random_stream,
+	safe_host_call,
+	type GuestBootstrap,
 	type GuestHooks,
+	type GuestPrelude,
+	type GuestRealm,
 	type GuestSaid,
 	type ImportDeclaration
 } from './node/guest-hooks.ts';
@@ -34,8 +47,18 @@ export {
 	type DownloadSink
 } from './node/download.ts';
 export { tenant_db_port } from './node/db/port.ts';
+export {
+	BunSqlDb,
+	bunDbError,
+	bunParams,
+	normalizeBunRows,
+	type BunSqlDbOptions,
+	type BunSqlExecutor,
+	type BunSqlQueryHandle,
+	type BunSqlReserved,
+	type BunSqlUnsafe
+} from './node/db/bun-sql.ts';
 export { PgliteDb, Pristine, type PgliteClient } from './node/db/pglite.ts';
-export { PostgresDb, type PgClient } from './node/db/postgres.ts';
 export { module_hash } from './node/module-hash.ts';
 export {
 	connect_public,
@@ -69,12 +92,10 @@ export {
 export { typing_port } from './node/typing/port.ts';
 export { diagnosticText, lang_tool } from './node/typing/lang-tool.ts';
 export { typeErrors, type Base, type ScriptWorkspace } from './node/typing/questions.ts';
-export {
-	host_api_v7,
-	host_api_version
-} from './node/host-api.ts';
+export { host_api_v7, host_api_version } from './node/host-api.ts';
 export { cron_clock } from './node/cron-clock.ts';
 export { node_guests, type NodeGuestsOptions } from './node/guests.ts';
+export { wasm_guests, type WasmGuestsOptions } from './wasm-guests.ts';
 export { HOST_FILE, host_file_of, host_module, load_host } from './node/host-file.ts';
 
 export {

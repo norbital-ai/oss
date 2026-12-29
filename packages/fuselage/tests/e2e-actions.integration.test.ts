@@ -134,11 +134,13 @@ describe('a generated nested create over /__fuselage/act', () => {
 					}
 				)).outcome;
 				if (queued.kind !== 'committed') throw new Error('Order workflow did not enqueue');
-				const run = yield* Schema.decodeUnknownEffect(Schema.Struct({
-					id: Schema.String,
-					ids: Schema.Array(Schema.String),
-					automation: Schema.String
-				}))(queued.output);
+				const run = yield* Schema.decodeUnknownEffect(
+					Schema.Struct({
+						id: Schema.String,
+						ids: Schema.Array(Schema.String),
+						automation: Schema.String
+					})
+				)(queued.output);
 				expect(run).toEqual({ id: run.id, ids: [run.id], automation: 'orders_place' });
 				expect(yield* count(t.db, 'orders')).toBe(0);
 				expect(

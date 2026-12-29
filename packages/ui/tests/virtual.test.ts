@@ -112,262 +112,290 @@ it('treeWindowOf and fixedWindowOf return empty slices when completely off-scree
 	assert.deepEqual(extreme, { before: 6, after: 26 });
 });
 
-it.live('virtual_list compensates scrollTop when a measured row strictly above the viewport grows', () =>
-	browser(async () => {
-		const callbacks: ResizeObserverCallback[] = [];
-		const frames: FrameRequestCallback[] = [];
-		const OriginalRO = globalThis.ResizeObserver;
-		const OriginalRAF = globalThis.requestAnimationFrame;
+it.live(
+	'virtual_list compensates scrollTop when a measured row strictly above the viewport grows',
+	() =>
+		browser(async () => {
+			const callbacks: ResizeObserverCallback[] = [];
+			const frames: FrameRequestCallback[] = [];
+			const OriginalRO = globalThis.ResizeObserver;
+			const OriginalRAF = globalThis.requestAnimationFrame;
 
-		class StubResizeObserver implements ResizeObserver {
-			constructor(cb: ResizeObserverCallback) {
-				callbacks.push(cb);
-			}
-			observe() {}
-			unobserve() {}
-			disconnect() {}
-		}
-		const flushFrames = () => {
-			while (frames.length > 0) {
-				const cb = frames.shift();
-				cb?.(0);
-			}
-			flushSync();
-		};
-		globalThis.ResizeObserver = StubResizeObserver;
-		globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
-			frames.push(cb);
-			return frames.length;
-		};
-
-		try {
-			const target = document.body.appendChild(document.createElement('div'));
-			const items = Array.from({ length: 100 }, (_, i) => `r-${i}`);
-			const view = mount(VirtualHarness, { target, props: { items } });
-			flushSync();
-
-			const port = required(target.querySelector<HTMLElement>('[data-port]'));
-			const anchor = required(target.querySelector<HTMLElement>('[data-anchor]'));
-			assert.equal(port.style.overflowAnchor, 'none', 'disables competing browser scroll anchoring');
-			Object.defineProperty(port, 'scrollHeight', { value: 4000, configurable: true });
-			Object.defineProperty(port, 'clientHeight', { value: 200, configurable: true });
-			vi.spyOn(port, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 200));
-
-			// Scroll down to y=400 (rows 0..9 are strictly above the visible band; rows 6..9 are in overscan)
-			port.scrollTop = 400;
-			vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -400, 300, 0));
-			flushFrames();
-			port.dispatchEvent(new Event('scroll', { bubbles: true }));
-			flushFrames();
-
-			const aboveRow = required(target.querySelector<HTMLElement>('[data-row="r-7"]'));
-			// Grow r-7 from estimate 40px to 72px (+32px) — scrollTop must shift by +32px so visible content stays anchored
-			const measureCb = callbacks[0];
-			assert.ok(measureCb !== undefined);
-			measureCb(
-				[
-					{
-						target: aboveRow,
-						borderBoxSize: [{ blockSize: 72, inlineSize: 300 }],
-						contentBoxSize: [{ blockSize: 72, inlineSize: 300 }],
-						devicePixelContentBoxSize: [],
-						contentRect: new DOMRectReadOnly(0, 0, 300, 72)
-					}
-				],
-				new StubResizeObserver(() => {})
-			);
-			flushFrames();
-			assert.equal(port.scrollTop, 432);
-
-			// Sub-pixel jitter (< 0.5px) must not shift scrollTop
-			measureCb(
-				[
-					{
-						target: aboveRow,
-						borderBoxSize: [{ blockSize: 72.3, inlineSize: 300 }],
-						contentBoxSize: [{ blockSize: 72.3, inlineSize: 300 }],
-						devicePixelContentBoxSize: [],
-						contentRect: new DOMRectReadOnly(0, 0, 300, 72.3)
-					}
-				],
-				new StubResizeObserver(() => {})
-			);
-			flushFrames();
-			assert.equal(port.scrollTop, 432);
-
-			await unmount(view);
-			assert.equal(port.style.overflowAnchor, '', 'restores inline overflow-anchor on unmount');
-			target.remove();
-		} finally {
-			globalThis.ResizeObserver = OriginalRO;
-			globalThis.requestAnimationFrame = OriginalRAF;
-			vi.restoreAllMocks();
-		}
-	})
-);
-
-it.live('virtual_grid updates synchronously on scroll, skips orthogonal-axis reads, and reports prefetch range', () =>
-	browser(async () => {
-		const observedTargets: Element[] = [];
-		const OriginalRO = globalThis.ResizeObserver;
-		class TrackingRO implements ResizeObserver {
-			observe(el: Element) {
-				observedTargets.push(el);
-			}
-			unobserve() {}
-			disconnect() {}
-		}
-		globalThis.ResizeObserver = TrackingRO;
-
-		try {
-			const ranges: VirtualRange[] = [];
-			const target = document.body.appendChild(document.createElement('div'));
-			const view = mount(VirtualGridHarness, {
-				target,
-				props: { rowCount: 100, colCount: 31, onRowRange: (r: VirtualRange) => ranges.push(r) }
-			});
-			flushSync();
-
-			const port = required(target.querySelector<HTMLElement>('[data-grid-port]'));
-			const rowAnchor = required(target.querySelector<HTMLElement>('[data-row-anchor]'));
-			const colAnchor = required(target.querySelector<HTMLElement>('[data-col-anchor]'));
-
-			// Fixed-size axes observe only clipping containers, never individual rows or columns.
-			assert.equal(
-				observedTargets.some((el) => el.hasAttribute('data-row') || el.hasAttribute('data-col')),
-				false
-			);
-
-			let rowRect = new DOMRect(0, 0, 320, 0);
-			let colRect = new DOMRect(0, 0, 0, 200);
-			vi.spyOn(port, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 200));
-			const rowRectSpy = vi.spyOn(rowAnchor, 'getBoundingClientRect').mockImplementation(() => rowRect);
-			const colRectSpy = vi.spyOn(colAnchor, 'getBoundingClientRect').mockImplementation(() => colRect);
-
-			// Scroll vertically to y=800 (row 20): updates synchronously inside the scroll event (no extra RAF lag).
-			port.scrollTop = 800;
-			rowRect = new DOMRect(0, -800, 320, 0);
-			port.dispatchEvent(new Event('scroll'));
-			flushSync();
-
-			assert.equal(target.querySelector('[data-row="r-20"]') !== null, true, 'vertical slice updates synchronously');
-			assert.equal(target.querySelector('[data-row="r-0"]') === null, true, 'off-screen top rows unmounted');
-			const latestRange = required(ranges.at(-1));
-			assert.equal(latestRange.scrolled, true);
-			assert.ok(latestRange.start > 0 && latestRange.end > 20);
-
-			// Pure horizontal scroll: row virtualizer skips getBoundingClientRect completely while col virtualizer shifts.
-			rowRectSpy.mockClear();
-			colRectSpy.mockClear();
-			port.scrollLeft = 960;
-			colRect = new DOMRect(-960, 0, 0, 200);
-			port.dispatchEvent(new Event('scroll'));
-			flushSync();
-
-			assert.equal(rowRectSpy.mock.calls.length, 0, 'vertical axis ignores pure horizontal scroll');
-			assert.ok(colRectSpy.mock.calls.length > 0, 'horizontal axis reads on horizontal scroll');
-			assert.equal(target.querySelector('[data-col="c-12"]') !== null, true, 'horizontal slice tracks scrollLeft');
-			assert.equal(target.querySelector('[data-col="c-0"]') === null, true, 'off-screen left columns unmounted');
-
-			await unmount(view);
-			target.remove();
-		} finally {
-			globalThis.ResizeObserver = OriginalRO;
-			vi.restoreAllMocks();
-		}
-	})
-);
-
-it.live('Table retains previous page rows without flashing to a skeleton while the next page loads', () =>
-	Effect.gen(function* () {
-		const catalog = {
-			items: {
-				record_label: 'record.name',
-				label: ['name'],
-				fields: { name: { kind: 'text' } }
-			}
-		} satisfies NonNullable<KindsHost['catalog']>;
-		const page2 = Promise.withResolvers<Value>();
-		const fixture = yield* browser(() =>
-			viewFixture({
-				catalog,
-				read: (_model, options) => {
-					if ((options.limit ?? 25) > 25 || options.after !== undefined) return page2.promise;
-					return {
-						rows: [{ id: 'p1-1', revision: 1, name: 'First Row' }],
-						next: 'c1',
-						total: 26
-					};
+			class StubResizeObserver implements ResizeObserver {
+				constructor(cb: ResizeObserverCallback) {
+					callbacks.push(cb);
 				}
-			})
-		);
-		const target = document.body.appendChild(document.createElement('div'));
-		const app = mount(ViewHarness, {
-			target,
-			props: {
-				fuselage: fixture.fuselage,
-				catalog,
-				part: 'table',
-				view: Table,
-				props: { of: 'items', columns: ['name'], page_size: 25, toolbar: false }
+				observe() {}
+				unobserve() {}
+				disconnect() {}
 			}
-		});
-		const settle = async () => {
-			for (let i = 0; i < 3; i++) {
+			const flushFrames = () => {
+				while (frames.length > 0) {
+					const cb = frames.shift();
+					cb?.(0);
+				}
 				flushSync();
-				await tick();
-				await new Promise((r) => setTimeout(r, 0));
+			};
+			globalThis.ResizeObserver = StubResizeObserver;
+			globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
+				frames.push(cb);
+				return frames.length;
+			};
+
+			try {
+				const target = document.body.appendChild(document.createElement('div'));
+				const items = Array.from({ length: 100 }, (_, i) => `r-${i}`);
+				const view = mount(VirtualHarness, { target, props: { items } });
+				flushSync();
+
+				const port = required(target.querySelector<HTMLElement>('[data-port]'));
+				const anchor = required(target.querySelector<HTMLElement>('[data-anchor]'));
+				assert.equal(
+					port.style.overflowAnchor,
+					'none',
+					'disables competing browser scroll anchoring'
+				);
+				Object.defineProperty(port, 'scrollHeight', { value: 4000, configurable: true });
+				Object.defineProperty(port, 'clientHeight', { value: 200, configurable: true });
+				vi.spyOn(port, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 200));
+
+				// Scroll down to y=400 (rows 0..9 are strictly above the visible band; rows 6..9 are in overscan)
+				port.scrollTop = 400;
+				vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -400, 300, 0));
+				flushFrames();
+				port.dispatchEvent(new Event('scroll', { bubbles: true }));
+				flushFrames();
+
+				const aboveRow = required(target.querySelector<HTMLElement>('[data-row="r-7"]'));
+				// Grow r-7 from estimate 40px to 72px (+32px) — scrollTop must shift by +32px so visible content stays anchored
+				const measureCb = callbacks[0];
+				assert.ok(measureCb !== undefined);
+				measureCb(
+					[
+						{
+							target: aboveRow,
+							borderBoxSize: [{ blockSize: 72, inlineSize: 300 }],
+							contentBoxSize: [{ blockSize: 72, inlineSize: 300 }],
+							devicePixelContentBoxSize: [],
+							contentRect: new DOMRectReadOnly(0, 0, 300, 72)
+						}
+					],
+					new StubResizeObserver(() => {})
+				);
+				flushFrames();
+				assert.equal(port.scrollTop, 432);
+
+				// Sub-pixel jitter (< 0.5px) must not shift scrollTop
+				measureCb(
+					[
+						{
+							target: aboveRow,
+							borderBoxSize: [{ blockSize: 72.3, inlineSize: 300 }],
+							contentBoxSize: [{ blockSize: 72.3, inlineSize: 300 }],
+							devicePixelContentBoxSize: [],
+							contentRect: new DOMRectReadOnly(0, 0, 300, 72.3)
+						}
+					],
+					new StubResizeObserver(() => {})
+				);
+				flushFrames();
+				assert.equal(port.scrollTop, 432);
+
+				await unmount(view);
+				assert.equal(port.style.overflowAnchor, '', 'restores inline overflow-anchor on unmount');
+				target.remove();
+			} finally {
+				globalThis.ResizeObserver = OriginalRO;
+				globalThis.requestAnimationFrame = OriginalRAF;
+				vi.restoreAllMocks();
 			}
-			flushSync();
-		};
-		try {
-			yield* browser(() =>
-				vi.waitFor(async () => {
-					await settle();
-					assert.equal(target.textContent?.includes('First Row'), true);
+		})
+);
+
+it.live(
+	'virtual_grid updates synchronously on scroll, skips orthogonal-axis reads, and reports prefetch range',
+	() =>
+		browser(async () => {
+			const observedTargets: Element[] = [];
+			const OriginalRO = globalThis.ResizeObserver;
+			class TrackingRO implements ResizeObserver {
+				observe(el: Element) {
+					observedTargets.push(el);
+				}
+				unobserve() {}
+				disconnect() {}
+			}
+			globalThis.ResizeObserver = TrackingRO;
+
+			try {
+				const ranges: VirtualRange[] = [];
+				const target = document.body.appendChild(document.createElement('div'));
+				const view = mount(VirtualGridHarness, {
+					target,
+					props: { rowCount: 100, colCount: 31, onRowRange: (r: VirtualRange) => ranges.push(r) }
+				});
+				flushSync();
+
+				const port = required(target.querySelector<HTMLElement>('[data-grid-port]'));
+				const rowAnchor = required(target.querySelector<HTMLElement>('[data-row-anchor]'));
+				const colAnchor = required(target.querySelector<HTMLElement>('[data-col-anchor]'));
+
+				// Fixed-size axes observe only clipping containers, never individual rows or columns.
+				assert.equal(
+					observedTargets.some((el) => el.hasAttribute('data-row') || el.hasAttribute('data-col')),
+					false
+				);
+
+				let rowRect = new DOMRect(0, 0, 320, 0);
+				let colRect = new DOMRect(0, 0, 0, 200);
+				vi.spyOn(port, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 200));
+				const rowRectSpy = vi
+					.spyOn(rowAnchor, 'getBoundingClientRect')
+					.mockImplementation(() => rowRect);
+				const colRectSpy = vi
+					.spyOn(colAnchor, 'getBoundingClientRect')
+					.mockImplementation(() => colRect);
+
+				// Scroll vertically to y=800 (row 20): updates synchronously inside the scroll event (no extra RAF lag).
+				port.scrollTop = 800;
+				rowRect = new DOMRect(0, -800, 320, 0);
+				port.dispatchEvent(new Event('scroll'));
+				flushSync();
+
+				assert.equal(
+					target.querySelector('[data-row="r-20"]') !== null,
+					true,
+					'vertical slice updates synchronously'
+				);
+				assert.equal(
+					target.querySelector('[data-row="r-0"]') === null,
+					true,
+					'off-screen top rows unmounted'
+				);
+				const latestRange = required(ranges.at(-1));
+				assert.equal(latestRange.scrolled, true);
+				assert.ok(latestRange.start > 0 && latestRange.end > 20);
+
+				// Pure horizontal scroll: row virtualizer skips getBoundingClientRect completely while col virtualizer shifts.
+				rowRectSpy.mockClear();
+				colRectSpy.mockClear();
+				port.scrollLeft = 960;
+				colRect = new DOMRect(-960, 0, 0, 200);
+				port.dispatchEvent(new Event('scroll'));
+				flushSync();
+
+				assert.equal(
+					rowRectSpy.mock.calls.length,
+					0,
+					'vertical axis ignores pure horizontal scroll'
+				);
+				assert.ok(colRectSpy.mock.calls.length > 0, 'horizontal axis reads on horizontal scroll');
+				assert.equal(
+					target.querySelector('[data-col="c-12"]') !== null,
+					true,
+					'horizontal slice tracks scrollLeft'
+				);
+				assert.equal(
+					target.querySelector('[data-col="c-0"]') === null,
+					true,
+					'off-screen left columns unmounted'
+				);
+
+				await unmount(view);
+				target.remove();
+			} finally {
+				globalThis.ResizeObserver = OriginalRO;
+				vi.restoreAllMocks();
+			}
+		})
+);
+
+it.live(
+	'Table retains previous page rows without flashing to a skeleton while the next page loads',
+	() =>
+		Effect.gen(function* () {
+			const catalog = {
+				items: {
+					record_label: 'record.name',
+					label: ['name'],
+					fields: { name: { kind: 'text' } }
+				}
+			} satisfies NonNullable<KindsHost['catalog']>;
+			const page2 = Promise.withResolvers<Value>();
+			const fixture = yield* browser(() =>
+				viewFixture({
+					catalog,
+					read: (_model, options) => {
+						if ((options.limit ?? 25) > 25 || options.after !== undefined) return page2.promise;
+						return {
+							rows: [{ id: 'p1-1', revision: 1, name: 'First Row' }],
+							next: 'c1',
+							total: 26
+						};
+					}
 				})
 			);
-			assert.equal(target.querySelector('[data-read="loading"]') === null, true);
-			const nextBtn = required(
-				target.querySelector<HTMLButtonElement>('[data-pager] button[aria-label*="Next" i]')
-			);
-			nextBtn.click();
-			yield* browser(settle);
-			// While page 2 is still pending, page 1 stays mounted (no skeleton flash) and marks aria-busy.
-			assert.equal(target.querySelector('[data-read="loading"]') === null, true);
-			assert.equal(target.textContent?.includes('First Row'), true);
-			assert.equal(
-				target.querySelector('[data-table-wide]')?.getAttribute('aria-busy'),
-				'true'
-			);
-			page2.resolve({
-				rows: [
-					...Array.from({ length: 25 }, (_, i) => ({
-						id: `p1-${i + 1}`,
-						revision: 1,
-						name: `Row ${i + 1}`
-					})),
-					{ id: 'p2-1', revision: 1, name: 'Second Page Row' }
-				],
-				next: null,
-				total: 26
+			const target = document.body.appendChild(document.createElement('div'));
+			const app = mount(ViewHarness, {
+				target,
+				props: {
+					fuselage: fixture.fuselage,
+					catalog,
+					part: 'table',
+					view: Table,
+					props: { of: 'items', columns: ['name'], page_size: 25, toolbar: false }
+				}
 			});
-			yield* browser(() =>
-				vi.waitFor(async () => {
-					await settle();
-					assert.equal(target.textContent?.includes('Second Page Row'), true);
-				})
-			);
-			assert.equal(
-				target.querySelector('[data-table-wide]')?.getAttribute('aria-busy'),
-				null
-			);
-		} finally {
-			yield* browser(() => unmount(app));
-			target.remove();
-			history.replaceState(null, '', '/');
-		}
-	})
+			const settle = async () => {
+				for (let i = 0; i < 3; i++) {
+					flushSync();
+					await tick();
+					await new Promise((r) => setTimeout(r, 0));
+				}
+				flushSync();
+			};
+			try {
+				yield* browser(() =>
+					vi.waitFor(async () => {
+						await settle();
+						assert.equal(target.textContent?.includes('First Row'), true);
+					})
+				);
+				assert.equal(target.querySelector('[data-read="loading"]') === null, true);
+				const nextBtn = required(
+					target.querySelector<HTMLButtonElement>('[data-pager] button[aria-label*="Next" i]')
+				);
+				nextBtn.click();
+				yield* browser(settle);
+				// While page 2 is still pending, page 1 stays mounted (no skeleton flash) and marks aria-busy.
+				assert.equal(target.querySelector('[data-read="loading"]') === null, true);
+				assert.equal(target.textContent?.includes('First Row'), true);
+				assert.equal(target.querySelector('[data-table-wide]')?.getAttribute('aria-busy'), 'true');
+				page2.resolve({
+					rows: [
+						...Array.from({ length: 25 }, (_, i) => ({
+							id: `p1-${i + 1}`,
+							revision: 1,
+							name: `Row ${i + 1}`
+						})),
+						{ id: 'p2-1', revision: 1, name: 'Second Page Row' }
+					],
+					next: null,
+					total: 26
+				});
+				yield* browser(() =>
+					vi.waitFor(async () => {
+						await settle();
+						assert.equal(target.textContent?.includes('Second Page Row'), true);
+					})
+				);
+				assert.equal(target.querySelector('[data-table-wide]')?.getAttribute('aria-busy'), null);
+			} finally {
+				yield* browser(() => unmount(app));
+				target.remove();
+				history.replaceState(null, '', '/');
+			}
+		})
 );
 
 it.live('Board keeps existing lane cards mounted while growing its single live page query', () =>
@@ -392,7 +420,10 @@ it.live('Board keeps existing lane cards mounted while growing its single live p
 					const lim = options.limit ?? 25;
 					limits.push(lim);
 					if (lim >= 2) return page2.promise;
-					return { rows: [{ id: 'j1', revision: 1, title: 'Card One', status: 'todo' }], next: 'c1' };
+					return {
+						rows: [{ id: 'j1', revision: 1, title: 'Card One', status: 'todo' }],
+						next: 'c1'
+					};
 				}
 			})
 		);

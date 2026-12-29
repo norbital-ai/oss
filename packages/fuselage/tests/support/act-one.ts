@@ -6,7 +6,14 @@ import type { ActRequest, WriteEngine } from '../../src/engine/write/act.ts';
 
 export type OneAct = Omit<ActRequest, 'mode' | 'restored'> &
 	Pick<ActsRequest, 'issuedAt' | 'retry' | 'rate' | 'restored' | 'sync'>;
-export const one_act = ({ model, verb, input, observed, on_conflict, ...rest }: OneAct): ActsRequest => ({
+export const one_act = ({
+	model,
+	verb,
+	input,
+	observed,
+	on_conflict,
+	...rest
+}: OneAct): ActsRequest => ({
 	...rest,
 	from: 'Client',
 	name: `${model}.${verb}`,

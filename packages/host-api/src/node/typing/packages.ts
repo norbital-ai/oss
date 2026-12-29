@@ -5,7 +5,16 @@
 // to the same folder: a folder holds links to those it names and to no other, so nothing it shows depends on who asks.
 import { constants, existsSync, readFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFile, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+	copyFile,
+	mkdir,
+	readdir,
+	readFile,
+	rename,
+	rm,
+	symlink,
+	writeFile
+} from 'node:fs/promises';
 import { dirname, join, posix, relative } from 'node:path';
 import { Effect, Predicate, Schema } from 'effect';
 import { parseSync } from 'rolldown/utils';
@@ -27,7 +36,16 @@ const READ = /\.(?:[mc]?ts|tsx|json|svelte)$/;
 /** What it only looks for by name. */
 const NAMED = /\.(?:[mc]?js|jsx)$/;
 /** The fields of a `package.json` that resolution reads: a new version with the same declarations is the same package. */
-const RESOLVED = ['name', 'type', 'main', 'types', 'typings', 'typesVersions', 'exports', 'imports'];
+const RESOLVED = [
+	'name',
+	'type',
+	'main',
+	'types',
+	'typings',
+	'typesVersions',
+	'exports',
+	'imports'
+];
 /** Svelte's own `declare module '*.svelte'`, which would stand in for every component; its lines stay, as blank ones. */
 const ANY_COMPONENT = /declare module '\*\.svelte' \{[\s\S]*?\n\}/;
 /** What source names: a module, a type package or a file. */
@@ -117,9 +135,10 @@ const read = async (name: string, dir: string) => {
 		const inner: string[] = [];
 		for (const entry of await readdir(join(dir, at), { withFileTypes: true })) {
 			const rel = at === '' ? entry.name : `${at}/${entry.name}`;
-			// a link may point outside the package, and a compiler would follow it
+			// a link may point outside the package, and a compiler would follow it; hidden dot-directories (e.g. .git, .svelte-kit, .tenant_substrate) are never package exports
 			if (entry.isFile()) inner.push(rel);
-			else if (!entry.isDirectory() || entry.name === 'node_modules') continue;
+			else if (!entry.isDirectory() || entry.name === 'node_modules' || entry.name.startsWith('.'))
+				continue;
 			else if (at === '') folders.push(entry.name);
 			else inner.push(...(await list(rel)));
 		}
@@ -139,7 +158,8 @@ const read = async (name: string, dir: string) => {
 				if (rel === 'package.json')
 					// without `exports` any file can be asked for
 					next.push(...(fields['exports'] === undefined ? folders : targets(fields).map(under)));
-			} else if (name === 'svelte' && rel.startsWith('types/')) kept = text.replace(ANY_COMPONENT, (said) => said.replace(/[^\n]/g, ''));
+			} else if (name === 'svelte' && rel.startsWith('types/'))
+				kept = text.replace(ANY_COMPONENT, (said) => said.replace(/[^\n]/g, ''));
 			files.set(rel, kept === text ? undefined : kept);
 			hash.update(`\0${kept}`);
 			if (!rel.endsWith('.json'))
@@ -163,11 +183,95 @@ const read = async (name: string, dir: string) => {
 	return { name, dir, files, named, content: hash.digest('hex') };
 };
 
-/** Every package under `modules`, those nested in others too, each knowing what the names in it lead to. */
-const walked = Effect.fnUntraced(function* (modules: string) {
+/** Every package under `modules`, those nested in others too, each knowing what the names in it lead to.
+ * When `roots` is given, only those top-level packages and their transitive type dependencies are read. */
+const walked = Effect.fnUntraced(function* (modules: string, roots?: readonly string[]) {
 	/** `node_modules` folder → its packages. */
 	const at = new Map<string, Map<string, Found>>();
-	const pending: { readonly found: Found; readonly named: ReadonlySet<string>; readonly above: readonly string[] }[] = [];
+	if (roots !== undefined) {
+		const dirIndex = new Map<string, ReadonlyMap<string, string>>();
+		const indexOf = (folder: string): Effect.Effect<ReadonlyMap<string, string>, TypingError> => {
+			const cached = dirIndex.get(folder);
+			if (cached !== undefined) return Effect.succeed(cached);
+			return Effect.tryPromise({ try: () => packagesIn(folder), catch: typingFailed }).pipe(
+				Effect.map((entries) => {
+					const map = new Map(entries);
+					dirIndex.set(folder, map);
+					return map;
+				})
+			);
+		};
+		const byDir = new Map<string, Found>();
+		const all: Found[] = [];
+		const top = new Map<string, Found>();
+		const loadAt = (
+			folder: string,
+			name: string,
+			dir: string,
+			above: readonly string[]
+		): Effect.Effect<Found | undefined, TypingError> =>
+			Effect.gen(function* () {
+				if (!existsSync(join(dir, 'package.json'))) return undefined;
+				const existing = byDir.get(dir);
+				if (existing !== undefined) return existing;
+				const { named, ...found } = yield* Effect.tryPromise({
+					try: () => read(name, dir),
+					catch: typingFailed
+				});
+				const made: Found = { ...found, needs: new Map<string, Found>() };
+				byDir.set(dir, made);
+				all.push(made);
+				let here = at.get(folder);
+				if (here === undefined) {
+					here = new Map();
+					at.set(folder, here);
+				}
+				here.set(name, made);
+				const nested = join(dir, 'node_modules');
+				const nextAbove = existsSync(nested) ? [nested, ...above] : above;
+				yield* Effect.forEach(
+					[...named],
+					(dep) =>
+						Effect.forEach(
+							[dep, `@types/${dep.replace(/^@([^/]+)\//, '$1__')}`],
+							(each) =>
+								Effect.gen(function* () {
+									for (let i = 0; i < nextAbove.length; i++) {
+										const scope = nextAbove[i];
+										if (scope === undefined) continue;
+										const map = yield* indexOf(scope);
+										const depDir = map.get(each);
+										if (depDir === undefined) continue;
+										const loaded = yield* loadAt(scope, each, depDir, nextAbove.slice(i));
+										if (loaded !== undefined && loaded !== made) made.needs.set(each, loaded);
+										break;
+									}
+								}),
+							{ concurrency: AT_ONCE, discard: true }
+						),
+					{ concurrency: AT_ONCE, discard: true }
+				);
+				return made;
+			});
+		const topMap = yield* indexOf(modules);
+		yield* Effect.forEach(
+			roots,
+			(name) =>
+				Effect.gen(function* () {
+					const dir = topMap.get(name);
+					if (dir === undefined) return;
+					const loaded = yield* loadAt(modules, name, dir, [modules]);
+					if (loaded !== undefined) top.set(name, loaded);
+				}),
+			{ concurrency: AT_ONCE, discard: true }
+		);
+		return { top, all };
+	}
+	const pending: {
+		readonly found: Found;
+		readonly named: ReadonlySet<string>;
+		readonly above: readonly string[];
+	}[] = [];
 	const enter = (folder: string, above: readonly string[]): Effect.Effect<void, TypingError> =>
 		Effect.gen(function* () {
 			const here = new Map<string, Found>(),
@@ -208,7 +312,10 @@ const walked = Effect.fnUntraced(function* (modules: string) {
 				const other = lookup(each, above);
 				if (other !== undefined && other !== found) found.needs.set(each, other);
 			}
-	return { top: at.get(modules) ?? new Map<string, Found>(), all: pending.map(({ found }) => found) };
+	return {
+		top: at.get(modules) ?? new Map<string, Found>(),
+		all: pending.map(({ found }) => found)
+	};
 });
 
 /**
@@ -248,7 +355,10 @@ const named = (all: readonly Found[]) => {
 		for (const one of circle)
 			folders.set(
 				one,
-				createHash('sha256').update(`${key(one)}\n${said}`).digest('hex').slice(0, 32)
+				createHash('sha256')
+					.update(`${key(one)}\n${said}`)
+					.digest('hex')
+					.slice(0, 32)
 			);
 	};
 	for (const found of all) if (!order.has(found)) visit(found);
@@ -272,8 +382,7 @@ const fill = (found: Found, folders: ReadonlyMap<Found, string>) => async (folde
 	for (const [rel, text] of found.files) {
 		const to = join(own, rel);
 		await mkdir(dirname(to), { recursive: true });
-		if (text === undefined)
-			await copyFile(join(found.dir, rel), to, constants.COPYFILE_FICLONE);
+		if (text === undefined) await copyFile(join(found.dir, rel), to, constants.COPYFILE_FICLONE);
 		else await writeFile(to, text);
 	}
 	for (const [name, other] of found.needs) {
@@ -284,12 +393,14 @@ const fill = (found: Found, folders: ReadonlyMap<Found, string>) => async (folde
 	}
 };
 
-/** Files the packages installed in `modules` into `store`, those it lacks only. */
+/** Files the packages installed in `modules` into `store`, those it lacks only.
+ * When `roots` is given, only those top-level packages and their transitive dependencies are filed. */
 export const filePackages = Effect.fnUntraced(function* (
 	modules: string,
-	store: string
+	store: string,
+	roots?: readonly string[]
 ): Effect.fn.Return<PackageSet, TypingError> {
-	const { top, all } = yield* walked(modules),
+	const { top, all } = yield* walked(modules, roots),
 		folders = named(all),
 		reached = new Set<Found>();
 	const reach = (found: Found): void => {
@@ -316,14 +427,25 @@ export const filePackages = Effect.fnUntraced(function* (
 	};
 });
 
+const FOLDER = /^[0-9a-f]{32}$/;
+
 /** The modules a package exports, when `message` is of an import that names none of them. */
-export const modulesOf = (store: string, names: PackageSet['names'], message: string): readonly string[] => {
+export const modulesOf = (
+	store: string,
+	names: PackageSet['names'],
+	message: string
+): readonly string[] => {
 	const name = /Cannot find module '((?:@[^/']+\/)?[^/']+)/.exec(message)?.[1] ?? '',
-		folder = names[name];
-	if (folder === undefined) return [];
-	const { exports = null } = Schema.decodeUnknownSync(Manifest)(
-		readFileSync(join(store, folder, 'node_modules', name, 'package.json'), 'utf8')
-	);
+		folder = Object.hasOwn(names, name) ? names[name] : undefined;
+	if (typeof folder !== 'string' || !FOLDER.test(folder)) return [];
+	let text: string;
+	try {
+		text = readFileSync(join(store, folder, 'node_modules', name, 'package.json'), 'utf8');
+	} catch (error) {
+		if (Predicate.hasProperty(error, 'code') && error.code === 'ENOENT') return [];
+		throw error;
+	}
+	const { exports = null } = Schema.decodeUnknownSync(Manifest)(text);
 	return Predicate.isObject(exports)
 		? Object.keys(exports)
 				.filter((key) => key.startsWith('.') && !key.includes('*') && !key.endsWith('.css'))

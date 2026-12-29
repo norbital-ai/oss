@@ -172,7 +172,9 @@ it.live('a custom field renderer receives the record row beside its value', () =
 	browser(async () => {
 		const v = await show({
 			part: 'show',
-			customFields: { sign: { shape: { kind: 'text' }, renderer: async () => ({ default: Renderer }) } },
+			customFields: {
+				sign: { shape: { kind: 'text' }, renderer: async () => ({ default: Renderer }) }
+			},
 			props: { kind: { kind: 'custom', of: 'sign' }, value: 'ok', name: 'sign', row: JOB }
 		});
 		assert.deepEqual(

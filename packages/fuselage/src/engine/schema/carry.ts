@@ -86,9 +86,7 @@ const accepted = (sql: string) =>
 	sql.replace(/^-- step (\S+) \(destructive\)\s*$/gm, '$&\n-- accept: $1');
 const generated = (before: SchemaSpec, after: SchemaSpec, number: number, name: string) =>
 	read_snapshot(snapshot_of(before)).pipe(
-		Effect.flatMap((previous) =>
-			generate(previous, after, { number, name }, migration_objects)
-		),
+		Effect.flatMap((previous) => generate(previous, after, { number, name }, migration_objects)),
 		Effect.map(({ file }) => accepted(file.sql))
 	);
 
@@ -156,7 +154,8 @@ export const carry_migrations = ({ base, live, line }: MigrationCarry) =>
 								mentions(hand, table) && (field === undefined || mentions(hand, field))
 						)
 						.map(
-							({ name }) => `Your data step uses ${name}, which changed on live after your work started.`
+							({ name }) =>
+								`Your data step uses ${name}, which changed on live after your work started.`
 						)
 				],
 				snapshot,

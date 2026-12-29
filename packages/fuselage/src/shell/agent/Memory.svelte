@@ -44,7 +44,9 @@
 		t
 	}: {
 		ctx?: UiContext | undefined;
-		api: { readonly agent: Pick<ShellApi['agent'], 'save_memory' | 'forget_memory' | 'restore_memory'> };
+		api: {
+			readonly agent: Pick<ShellApi['agent'], 'save_memory' | 'forget_memory' | 'restore_memory'>;
+		};
 		/** The notes the list shows. */
 		load: () => ReturnType<ShellApi['agent']['memory']>;
 		/** The kind of note Add makes; null: none is added here. */
@@ -74,8 +76,12 @@
 	};
 	const read = observe_once(() => load());
 	/** A note opened, or a new one of a kind. */
-	type Target = { readonly kind: 'note'; readonly note: MemoryNote } | { readonly kind: 'new'; readonly scope: MemoryScope };
-	let view = $state<{ readonly kind: 'list' } | { readonly kind: 'open' | 'saving'; readonly target: Target }>({
+	type Target =
+		| { readonly kind: 'note'; readonly note: MemoryNote }
+		| { readonly kind: 'new'; readonly scope: MemoryScope };
+	let view = $state<
+		{ readonly kind: 'list' } | { readonly kind: 'open' | 'saving'; readonly target: Target }
+	>({
 		kind: 'list'
 	});
 	type StatusFilter = 'all' | 'current' | 'retired';
@@ -94,7 +100,8 @@
 			if (statusFilter === 'current' && note.status !== 'current') return false;
 			if (statusFilter === 'retired' && note.status === 'current') return false;
 			if (words.length === 0) return true;
-			const all = `${note.title} ${note.text} ${note.concepts.join(' ')} ${note.saved_by ?? ''}`.toLowerCase();
+			const all =
+				`${note.title} ${note.text} ${note.concepts.join(' ')} ${note.saved_by ?? ''}`.toLowerCase();
 			return words.every((word) => all.includes(word));
 		});
 	});
@@ -164,7 +171,9 @@
 		data-memory-status={row.status}
 	>
 		<span
-			class="shrink-0 font-medium {row.status === 'current' ? 'text-foreground' : 'text-muted-foreground'}"
+			class="shrink-0 font-medium {row.status === 'current'
+				? 'text-foreground'
+				: 'text-muted-foreground'}"
 		>
 			{row.title}
 		</span>
@@ -183,7 +192,8 @@
 				<Badge variant="outline" class="h-5 px-1.5 py-0 text-micro font-normal">{concept}</Badge>
 			{/each}
 			{#if row.concepts.length > 3}
-				<span class="text-micro text-muted-foreground tabular-nums">+{row.concepts.length - 3}</span>
+				<span class="text-micro text-muted-foreground tabular-nums">+{row.concepts.length - 3}</span
+				>
 			{/if}
 		</div>
 	{/if}
@@ -203,7 +213,9 @@
 
 {#snippet memoryHeader()}
 	<div class="flex flex-col">
-		<div class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-card px-2 py-1.5">
+		<div
+			class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-card px-2 py-1.5"
+		>
 			{#if controls !== undefined}
 				<div class="flex shrink-0 items-center gap-1.5">{@render controls()}</div>
 			{/if}
@@ -213,11 +225,7 @@
 					role="group"
 					aria-label={t('Filter notes')}
 				>
-					{#each [
-						{ id: 'all', label: t('All'), count: notes.length },
-						{ id: 'current', label: t('Active'), count: activeCount },
-						{ id: 'retired', label: t('Retired'), count: retiredCount }
-					] as const as item (item.id)}
+					{#each [{ id: 'all', label: t('All'), count: notes.length }, { id: 'current', label: t('Active'), count: activeCount }, { id: 'retired', label: t('Retired'), count: retiredCount }] as const as item (item.id)}
 						<button
 							type="button"
 							aria-pressed={statusFilter === item.id}
@@ -262,7 +270,10 @@
 				>
 					<Icon name="lucide:info" class="size-3.5" />
 				</Popover.Trigger>
-				<Popover.Content align="end" class="w-[min(22rem,calc(100vw-1rem))] p-3 text-xs leading-relaxed">
+				<Popover.Content
+					align="end"
+					class="w-[min(22rem,calc(100vw-1rem))] p-3 text-xs leading-relaxed"
+				>
 					{t(about)}
 				</Popover.Content>
 			</Popover.Root>
@@ -374,7 +385,12 @@
 				{/if}
 				<label class="flex flex-col gap-1 text-sm">
 					<span class="text-muted-foreground">{t('What it is about')}</span>
-					<Input required maxlength={120} placeholder={t('A term, a customer, a habit')} bind:value={title} />
+					<Input
+						required
+						maxlength={120}
+						placeholder={t('A term, a customer, a habit')}
+						bind:value={title}
+					/>
 				</label>
 				<label class="flex flex-col gap-1 text-sm">
 					<span class="text-muted-foreground">{t('What Norbius should know')}</span>

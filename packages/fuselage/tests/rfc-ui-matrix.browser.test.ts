@@ -160,18 +160,38 @@ const makeApi = () => ({
 	},
 	skills: () =>
 		Effect.succeed({
-			system: [{ name: 'authoring', description: 'Built-in workspace authoring skill', body: '# Authoring\nBuilt-in guide.', files: ['SKILL.md'] }],
+			system: [
+				{
+					name: 'authoring',
+					description: 'Built-in workspace authoring skill',
+					body: '# Authoring\nBuilt-in guide.',
+					files: ['SKILL.md']
+				}
+			],
 			external: [
 				{
 					name: 'stripe-ops',
 					description: 'External Stripe guide',
-					origin: { kind: 'git' as const, url: 'https://github.com/example/stripe-ops', ref: 'main', sha: 'abcdef1234567890' },
+					origin: {
+						kind: 'git' as const,
+						url: 'https://github.com/example/stripe-ops',
+						ref: 'main',
+						sha: 'abcdef1234567890'
+					},
 					active: true,
 					installed_at: '2026-12-01T00:00:00.000Z',
 					files: [{ path: 'SKILL.md', size: 120 }]
 				}
 			],
-			custom: [{ name: 'internal-sop', description: 'Team SOP', active: true, body: '# SOP', files: ['SKILL.md'] }]
+			custom: [
+				{
+					name: 'internal-sop',
+					description: 'Team SOP',
+					active: true,
+					body: '# SOP',
+					files: ['SKILL.md']
+				}
+			]
 		}),
 	queue_automations: () =>
 		Effect.succeed({
@@ -250,7 +270,15 @@ const sampleLogs: readonly LogViewerEntry[] = [
 		source: 'worker',
 		event: 'run.started',
 		message: 'Started daily_sync batch=42',
-		meta: [{ key: 'run', label: 'Run', value: 'run_01', mono: true, pivot: { field: 'run', value: 'run_01' } }],
+		meta: [
+			{
+				key: 'run',
+				label: 'Run',
+				value: 'run_01',
+				mono: true,
+				pivot: { field: 'run', value: 'run_01' }
+			}
+		],
 		payload: { batch: 42, ok: true }
 	},
 	{

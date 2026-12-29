@@ -19,7 +19,8 @@
 </script>
 
 {#if pending && view.mode === 'edit' && view.kind?.kind === 'file'}
-	<FileInput {ctx}
+	<FileInput
+		{ctx}
 		kind={view.kind}
 		value={view.value}
 		name={view.name}

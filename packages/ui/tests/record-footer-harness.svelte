@@ -62,12 +62,19 @@
 		on_close
 	}: RecordFooterHarnessProps = $props();
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
-	const ctx: UiContext = { ui: { get fuselage() { return fuselage; }, kinds: {
-		get catalog() {
-			return catalog;
-		},
-		query: (request) => fuselage.query(request)
-	} } };
+	const ctx: UiContext = {
+		ui: {
+			get fuselage() {
+				return fuselage;
+			},
+			kinds: {
+				get catalog() {
+					return catalog;
+				},
+				query: (request) => fuselage.query(request)
+			}
+		}
+	};
 	setContext<FooterFixtureOptions>('test.record.footer', {
 		get representation() {
 			return representation;

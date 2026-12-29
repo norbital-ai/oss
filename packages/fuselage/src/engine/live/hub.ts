@@ -19,7 +19,13 @@ import {
 } from 'effect';
 import { actor_ref } from '../access/actor.ts';
 import { membershipModels } from '../identity/teams.ts';
-import { grantedArms, historyArms, operand_value, readPredicates, viewQuery } from '../access/authority.ts';
+import {
+	grantedArms,
+	historyArms,
+	operand_value,
+	readPredicates,
+	viewQuery
+} from '../access/authority.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { bindingsAt } from '../query/reader.ts';
 import { readTargets } from '../query/engine.ts';
@@ -43,8 +49,16 @@ import { FuselageError } from '../../protocol/errors.ts';
 import { catalog_of } from '../access/pred.ts';
 import { storedCaptures } from '../db/stored.ts';
 import { ReadSnapshots, type ReadSnapshot } from '../query/snapshot.ts';
-import { ViewCompiler, same, sourceKeys, type ReadView, type ViewPlan, type ViewRow } from '../query/view.ts';
+import {
+	ViewCompiler,
+	same,
+	sourceKeys,
+	type ReadView,
+	type ViewPlan,
+	type ViewRow
+} from '../query/view.ts';
 import * as patch from './patch.ts';
+import { decidePatchStrategy, decideViewPut, selectWireDelivery } from './patch.kernel.ts';
 import { changedColumns, viewReads, type Columns, type Reads as LeafReads } from './fields.ts';
 import { probe, type Ask } from './probe.ts';
 import { syncAt, type Judged } from './deliveries.ts';
@@ -136,7 +150,8 @@ const written = Effect.repeat(Effect.yieldNow, { times: 5 });
 const heldModels = (c: Captured): ReadonlySet<string> | 'all' => {
 	const held = new Set<string>();
 	for (const image of [c.old, c.new]) {
-		if (image === null || (image['state'] !== 'Pending' && image['state'] !== 'ChangesRequested')) continue;
+		if (image === null || (image['state'] !== 'Pending' && image['state'] !== 'ChangesRequested'))
+			continue;
 		const records = image['records'];
 		if (!Array.isArray(records)) return 'all';
 		for (const record of records) {
@@ -163,7 +178,10 @@ const touches = (on: Depends, c: Captured): boolean => {
 	return true;
 };
 /** A view's columns by model across its statements: `'all'` where one reads the model and the compiler names no columns. */
-const reach = (plan: ViewPlan, reads: ReadonlyMap<string, LeafReads>): ReadonlyMap<string, Columns> => {
+const reach = (
+	plan: ViewPlan,
+	reads: ReadonlyMap<string, LeafReads>
+): ReadonlyMap<string, Columns> => {
 	const out = new Map<string, Columns>();
 	const walk = (leaf: ViewPlan): void => {
 		if (leaf.kind === 'request') {
@@ -172,9 +190,13 @@ const reach = (plan: ViewPlan, reads: ReadonlyMap<string, LeafReads>): ReadonlyM
 		}
 		const proved = reads.get(leaf.key);
 		for (const model of leaf.models) {
-			const held = out.get(model), columns = proved?.all.get(model);
+			const held = out.get(model),
+				columns = proved?.all.get(model);
 			if (held === 'all') continue;
-			out.set(model, columns === undefined || columns === 'all' ? 'all' : new Set([...(held ?? []), ...columns]));
+			out.set(
+				model,
+				columns === undefined || columns === 'all' ? 'all' : new Set([...(held ?? []), ...columns])
+			);
 		}
 	};
 	walk(plan);
@@ -183,7 +205,9 @@ const reach = (plan: ViewPlan, reads: ReadonlyMap<string, LeafReads>): ReadonlyM
 /** Whether the reader's scope may hide a row of a layer (`orders.lines`): an arm short of `true` filters it. */
 const layerScoped = (authority: Authority, path: string, query: string): boolean => {
 	const arms = readPredicates(authority, path, query);
-	return arms !== undefined && arms.length > 0 && !arms.some((arm) => arm.t === 'const' && arm.value);
+	return (
+		arms !== undefined && arms.length > 0 && !arms.some((arm) => arm.t === 'const' && arm.value)
+	);
 };
 const isActorPrivate = (item: ReadIR): boolean => {
 	if (item.kind === 'request')
@@ -203,7 +227,8 @@ const isActorPrivate = (item: ReadIR): boolean => {
 const predHasAge = (p: Pred | undefined): boolean => {
 	if (p === undefined) return false;
 	if (p.t === 'age') return true;
-	if (p.t === 'period' && p.op === 'contains' && p.arg._tag === 'Var' && p.arg.text === 'today') return true;
+	if (p.t === 'period' && p.op === 'contains' && p.arg._tag === 'Var' && p.arg.text === 'today')
+		return true;
 	if (p.t === 'and' || p.t === 'or') return p.of.some(predHasAge);
 	if (p.t === 'not') return predHasAge(p.of);
 	if (p.t === 'one' || p.t === 'many' || p.t === 'arm' || p.t === 'each') return predHasAge(p.pred);
@@ -283,7 +308,9 @@ const collectItemVars = (item: ReadIR, out: Set<string>): void => {
 const resolveVarValues = (
 	authority: Authority,
 	vars: ReadonlySet<string>
-): { readonly ok: true; readonly values: { readonly [k: string]: Json } } | { readonly ok: false } => {
+):
+	| { readonly ok: true; readonly values: { readonly [k: string]: Json } }
+	| { readonly ok: false } => {
 	const values: { [k: string]: Json } = {};
 	for (const text of [...vars].sort()) {
 		// Dated scopes bypass the snapshot cache and share only within one read instant.
@@ -328,7 +355,9 @@ export function scopeKey(
 	if (authority.admin) {
 		if (vars.size === 0) return 'admin';
 		const resolved = resolveVarValues(authority, vars);
-		return resolved.ok ? `admin\u0000${canonical(resolved.values)}` : `private\u0000${authority.key}`;
+		return resolved.ok
+			? `admin\u0000${canonical(resolved.values)}`
+			: `private\u0000${authority.key}`;
 	}
 	const labelTargets = new Set<string>();
 	const roots: ReadIR[] = [];
@@ -506,7 +535,10 @@ export const liveHub = (
 			 * The views a capture may change: every view of its model for a create, a delete, or images lacking a column some
 			 * view reads; for an update, those reading a column it changes and those whose columns are not known.
 			 */
-			const reaching = (c: Captured, changed: (c: Captured) => ReadonlySet<string>): Iterable<readonly [View, Conn]> => {
+			const reaching = (
+				c: Captured,
+				changed: (c: Captured) => ReadonlySet<string>
+			): Iterable<readonly [View, Conn]> => {
 				const all = byModel.get(c.model);
 				const columns = byColumn.get(c.model);
 				if (all === undefined) return [];
@@ -514,7 +546,8 @@ export const liveHub = (
 				for (const column of columns.keys())
 					if (!Object.hasOwn(c.old, column) || !Object.hasOwn(c.new, column)) return all;
 				const out = new Map(wide.get(c.model));
-				for (const column of changed(c)) for (const [view, conn] of columns.get(column) ?? []) out.set(view, conn);
+				for (const column of changed(c))
+					for (const [view, conn] of columns.get(column) ?? []) out.set(view, conn);
 				return out;
 			};
 			let v = 0,
@@ -578,939 +611,1071 @@ export const liveHub = (
 			};
 			const answerBytes = (entry: ReadAnswer): number =>
 				bytesOf(JSON.stringify(entry.ok)) +
-				[...entry.snapshots].reduce((sum, [key, snapshot]) => sum + bytesOf(key) + snapshot.bytes, 0);
+				[...entry.snapshots].reduce(
+					(sum, [key, snapshot]) => sum + bytesOf(key) + snapshot.bytes,
+					0
+				);
 			const queue = () => {
 				if (queued) return;
 				queued = true;
 				Queue.offerUnsafe(lane, { _tag: 'Flush' });
 			};
 
-		const put = Effect.fn('Live.put')(function* (
-			conn: Conn,
-			view: View,
-			answer: {
-				value: Json;
-				expected: number;
-				delta?: { readonly ops: readonly PatchOp[]; readonly bytes: number } | undefined;
-				arrivals?: readonly Json[] | undefined;
-				snapshots?: patch.Snapshots;
-			}
-		) {
-			if (conn.views.get(view.id) !== view || view.readVersion !== answer.expected) return;
-			const { value, delta, arrivals } = answer;
-			const snapshots =
-				delta === undefined
-					? (answer.snapshots ?? new Map<string, ReadSnapshot>())
-					: view.snapshots;
-			const text = delta === undefined ? JSON.stringify(value) : null;
-			const reusable =
-				text !== null &&
-				view.value === undefined &&
-				!arrivals?.length &&
-				view.known !== undefined &&
-				view.known === sha256_hex(text);
-			const unchanged =
-				delta === undefined &&
-				!arrivals?.length &&
-				view.value !== undefined &&
-				same(view.value, value);
-			const bytes =
-				text === null
-					? view.bytes + (delta?.bytes ?? 0)
-					: bytesOf(text) +
-						patch.keys(view.plan).reduce((sum, key) => sum + bytesOf(key), 0) +
-						[...snapshots].reduce((sum, [key, snapshot]) => sum + bytesOf(key) + snapshot.bytes, 0);
-			const over: [LiveErrorCode, string] | null =
-				bytes > LIVE.subscriptionBytes
-					? [
-							'subscription_too_large',
-							`the answer is ${bytes} bytes; a live view holds at most ${LIVE.subscriptionBytes}`
-						]
-					: retained - view.bytes + bytes > LIVE.cellBytes
-						? ['cell_budget', `the cell retains at most ${LIVE.cellBytes} bytes of live answers`]
-						: null;
-			if (over !== null) {
-				yield* drop(conn, view.id);
-				yield* conn.send({ t: 'error', view: view.id, code: over[0], message: over[1] });
-				return;
-			}
-			retained += bytes - view.bytes;
-			const previous = view.value;
-			view.bytes = bytes;
-			view.valueBytes = text === null ? Math.max(0, view.valueBytes + (delta?.bytes ?? 0)) : bytesOf(text);
-			view.value = value;
-			view.snapshots = snapshots;
-			view.readVersion++;
-			const known = view.known;
-			view.known = undefined;
-			if (unchanged) return;
-			// the rows go first: their permissions are judged once their frame is on its way
-			const { permissions } = view;
-			const send = (frame: Frame) =>
-				conn.send(
-					frame,
-					permissions === undefined
+			const put = Effect.fn('Live.put')(function* (
+				conn: Conn,
+				view: View,
+				answer: {
+					value: Json;
+					expected: number;
+					delta?: { readonly ops: readonly PatchOp[]; readonly bytes: number } | undefined;
+					arrivals?: readonly Json[] | undefined;
+					snapshots?: patch.Snapshots;
+				}
+			) {
+				if (conn.views.get(view.id) !== view || view.readVersion !== answer.expected) return;
+				const { value, delta, arrivals } = answer;
+				const snapshots =
+					delta === undefined
+						? (answer.snapshots ?? new Map<string, ReadSnapshot>())
+						: view.snapshots;
+				const text = delta === undefined ? JSON.stringify(value) : null;
+				const reusable =
+					text !== null &&
+					view.value === undefined &&
+					!arrivals?.length &&
+					view.known !== undefined &&
+					view.known === sha256_hex(text);
+				const unchanged =
+					delta === undefined &&
+					!arrivals?.length &&
+					view.value !== undefined &&
+					same(view.value, value);
+				const bytes =
+					text === null
+						? view.bytes + (delta?.bytes ?? 0)
+						: bytesOf(text) +
+							patch.keys(view.plan).reduce((sum, key) => sum + bytesOf(key), 0) +
+							[...snapshots].reduce(
+								(sum, [key, snapshot]) => sum + bytesOf(key) + snapshot.bytes,
+								0
+							);
+				const putDecision = decideViewPut({
+					sameView: conn.views.get(view.id) === view,
+					currentVersion: view.readVersion,
+					expectedVersion: answer.expected,
+					nextBytes: bytes,
+					currentViewBytes: view.bytes,
+					totalRetainedBytes: retained,
+					maxSubscriptionBytes: LIVE.subscriptionBytes,
+					maxCellBytes: LIVE.cellBytes
+				});
+				if (putDecision.kind === 'stale') return;
+				if (putDecision.kind === 'drop_error') {
+					const message =
+						putDecision.code === 'subscription_too_large'
+							? `the answer is ${bytes} bytes; a live view holds at most ${LIVE.subscriptionBytes}`
+							: `the cell retains at most ${LIVE.cellBytes} bytes of live answers`;
+					yield* drop(conn, view.id);
+					yield* conn.send({ t: 'error', view: view.id, code: putDecision.code, message });
+					return;
+				}
+				retained = putDecision.nextRetainedBytes;
+				const previous = view.value;
+				view.bytes = bytes;
+				view.valueBytes =
+					text === null ? Math.max(0, view.valueBytes + (delta?.bytes ?? 0)) : bytesOf(text);
+				view.value = value;
+				view.snapshots = snapshots;
+				view.readVersion = putDecision.nextVersion;
+				const known = view.known;
+				view.known = undefined;
+				// the rows go first: their permissions are judged once their frame is on its way
+				const { permissions } = view;
+				const send = (frame: Frame) =>
+					conn.send(
+						frame,
+						permissions === undefined
+							? undefined
+							: () => void Queue.offerUnsafe(permissions.wake, undefined)
+					);
+				const deltaFrame =
+					delta === undefined
 						? undefined
-						: () => void Queue.offerUnsafe(permissions.wake, undefined)
-				);
-			if (reusable && known !== undefined) {
-				yield* send({ t: 'same', view: view.id, v: routed, known });
-				return;
-			}
-			if (delta !== undefined) {
-				const deltaFrame = {
-					t: 'delta' as const,
-					view: view.id,
-					v: routed,
-					ops: delta.ops,
-					...(arrivals?.length ? { arrivals } : {})
-				};
-				// Compare delta wire size against tracked `view.valueBytes` (+ frame header) without serializing the full image.
+						: {
+								t: 'delta' as const,
+								view: view.id,
+								v: routed,
+								ops: delta.ops,
+								...(arrivals?.length ? { arrivals } : {})
+							};
 				const answerBound = view.valueBytes + bytesOf(view.id) + 40;
-				if (bytesOf(JSON.stringify(deltaFrame)) <= answerBound) {
+				const ops =
+					!unchanged && !reusable && text !== null && previous !== undefined
+						? patch.imageOps(previous, value)
+						: undefined;
+				const imageOpsCarried = ops !== undefined && carried(ops);
+				const delivery = selectWireDelivery({
+					isDelta: delta !== undefined,
+					hasPreviousValue: previous !== undefined,
+					unchanged,
+					reusableKnownHash: reusable && known !== undefined,
+					hasArrivals: Boolean(arrivals?.length),
+					deltaFrameBytes:
+						deltaFrame === undefined ? undefined : bytesOf(JSON.stringify(deltaFrame)),
+					answerBoundBytes: answerBound,
+					imageOpsCarried,
+					imageOpsBytes: imageOpsCarried ? bytesOf(JSON.stringify(ops)) : undefined,
+					fullTextBytes: text === null ? undefined : bytesOf(text)
+				});
+				if (delivery === 'skip') return;
+				if (delivery === 'same' && known !== undefined) {
+					yield* send({ t: 'same', view: view.id, v: routed, known });
+					return;
+				}
+				if (delivery === 'delta' && deltaFrame !== undefined) {
 					yield* send(deltaFrame);
 					return;
 				}
-			}
-			// a re-read reaches the client as the rows it changed, by id, whenever those ops are no larger than the value
-			const ops = text === null || previous === undefined ? undefined : patch.imageOps(previous, value);
-			if (text !== null && ops !== undefined && carried(ops) && bytesOf(JSON.stringify(ops)) <= bytesOf(text)) {
-				yield* send({
-					t: 'delta',
-					view: view.id,
-					v: routed,
-					ops,
-					...(arrivals?.length ? { arrivals } : {})
-				});
-				return;
-			}
-			yield* send({
-				t: 'answer',
-				view: view.id,
-				v: routed,
-				value,
-				...(arrivals?.length ? { arrivals } : {})
-			});
-		});
-		const failed = (conn: Conn, view: View, err: unknown, expected: number) =>
-			Effect.suspend(() =>
-				conn.views.get(view.id) !== view || view.readVersion !== expected
-					? Effect.void
-					: drop(conn, view.id).pipe(
-							Effect.andThen(
-								conn.send({
-									t: 'error',
-									view: view.id,
-									code: err instanceof FuselageError ? err.code : 'internal',
-									message: err instanceof Error ? err.message : String(err)
-								})
-							)
-						)
-			);
-
-		const readAll = Effect.fn('Live.readAll')(function* (
-			conn: Conn,
-			batch: readonly ReadIR[],
-			b: Bindings,
-			shared?: SharedMap,
-			prefix?: string,
-			batchModels?: readonly (ReadonlySet<string> | undefined)[],
-			cacheAtVersion?: number
-		): Effect.fn.Return<readonly Answer[]> {
-			if (batch.length === 0) return [];
-			const own: ReadIR[] = [],
-				mine: {
-					readonly key: string;
-					readonly cacheKey: string;
-					readonly depends: Depends;
-					readonly cacheable: boolean;
-					readonly made: Deferred.Deferred<SharedAnswer>;
-				}[] = [];
-			const slots = batch.map((item, idx) => {
-				if (shared === undefined) return undefined;
-				const targets = readTargets(catalog, item, conn.authority);
-				const models =
-					batchModels?.[idx] ?? new Set([...targets, 'fus_approvals', 'sys_user']);
-				const cacheKey = `${scopeKey(catalog, conn.authority, item, models, manifest)}\u0000${canonical(item)}`;
-				const key = `${prefix ?? ''}${cacheKey}`;
-				const held = shared.get(key);
-				if (held !== undefined) return held.deferred;
-				const made = Deferred.makeUnsafe<SharedAnswer>();
-				shared.set(key, { deferred: made, targets, models });
-				own.push(item);
-				mine.push({
-					key,
-					cacheKey,
-					depends: { targets, models },
-					cacheable: !hasClockPred(item, conn.authority, models),
-					made
-				});
-				return made;
-			});
-			if (shared === undefined) own.push(...batch);
-			reads += own.length;
-			const read = Effect.fn('Live.read')(function* (items: readonly ReadIR[]) {
-				const snapshots = new Map<string, ReadSnapshot>();
-				const values = yield* reader
-					.run(items, { as: 'caller', authority: conn.authority, i18n: true }, b)
-					.pipe(Effect.provideService(ReadSnapshots, snapshots), read_first);
-				if (values.length !== items.length)
-					return yield* Effect.fail(
-						FuselageError.make(
-							'internal',
-							'decode',
-							'The live read returned the wrong number of answers.'
-						)
-					);
-				const answers: ReadAnswer[] = [];
-				for (const [index, item] of items.entries()) {
-					const ok = values[index];
-					if (ok === undefined)
-						return yield* Effect.fail(
-							FuselageError.make('internal', 'decode', 'The live read returned no answer.')
-						);
-					const requested = new Set(sourceKeys(item));
-					answers.push({
-						ok,
-						snapshots: new Map([...snapshots].filter(([key]) => requested.has(key)))
+				if (delivery === 'image_delta' && ops !== undefined) {
+					yield* send({
+						t: 'delta',
+						view: view.id,
+						v: routed,
+						ops,
+						...(arrivals?.length ? { arrivals } : {})
 					});
-				}
-				return answers;
-			});
-			const answers = read(own).pipe(
-				Effect.tapError((error) =>
-					Effect.logWarning('A batched live read failed; each of its reads is retried alone', error)
-				),
-				Effect.catch(() =>
-					Effect.forEach(
-						own,
-						(item) =>
-							read([item]).pipe(
-								Effect.match({
-									onSuccess: (values): Answer =>
-										values[0] ?? {
-											err: FuselageError.make('internal', 'decode', 'The live read returned no answer.')
-										},
-									onFailure: (err): Answer => ({ err })
-								})
-							),
-						{ concurrency: 'unbounded' }
-					)
-				)
-			);
-			if (shared === undefined) return yield* answers;
-			yield* (own.length === 0 ? Effect.succeed([]) : answers).pipe(
-				Effect.onExit((exit) => {
-					if (prefix !== undefined)
-						for (const { key, made } of mine)
-							if (shared.get(key)?.deferred === made) shared.delete(key);
-					const interrupted = Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause);
-					const fallback: SharedAnswer = interrupted
-						? { retry: true }
-						: {
-								err: FuselageError.make('internal', 'decode', 'The live read returned no answer.')
-							};
-					if (Exit.isSuccess(exit) && cacheAtVersion !== undefined && v === cacheAtVersion) {
-						for (const [index, entry] of mine.entries()) {
-							if (!entry.cacheable) continue;
-							const result = exit.value[index];
-							if (result !== undefined && 'ok' in result) {
-								cacheSet(entry.cacheKey, {
-									...entry.depends,
-									v: cacheAtVersion,
-									answer: result,
-									bytes: answerBytes(result),
-									today: b.today
-								});
-							}
-						}
-					}
-					return Effect.forEach(
-						mine,
-						({ made }, index) =>
-							Deferred.succeed(made, (Exit.isSuccess(exit) ? exit.value[index] : undefined) ?? fallback),
-						{ discard: true }
-					);
-				})
-			);
-			const resolved = yield* Effect.forEach(slots, (slot) =>
-				slot === undefined
-					? Effect.succeed<SharedAnswer>({
-							err: FuselageError.make('internal', 'decode', 'The live read returned no answer.')
-						})
-					: Deferred.await(slot)
-			);
-			const retryAt: number[] = [];
-			const retryItems: ReadIR[] = [];
-			const out: Answer[] = [];
-			for (const [index, entry] of resolved.entries()) {
-				if ('retry' in entry) {
-					const item = batch[index];
-					if (item !== undefined) {
-						retryAt.push(index);
-						retryItems.push(item);
-					}
-					out.push({
-						err: FuselageError.make('internal', 'decode', 'The live read returned no answer.')
-					});
-				} else {
-					out.push(entry);
-				}
-			}
-			if (retryItems.length > 0) {
-				const retried = yield* readAll(conn, retryItems, b);
-				for (const [i, target] of retryAt.entries()) {
-					const entry = retried[i];
-					if (entry !== undefined) out[target] = entry;
-				}
-			}
-			return out;
-		});
-		const answer = Effect.fn('Live.answer')(function* (
-			conn: Conn,
-			views: readonly View[],
-			arrivals?: (view: View) => readonly Json[] | undefined,
-			shared?: SharedMap,
-			b?: Bindings,
-			prefix?: string,
-			cacheAtVersion?: number
-		) {
-			if (views.length === 0) return;
-			const tickets = new Map(views.map((view) => [view, ++view.readVersion]));
-			const resolved = b ?? (yield* bindings);
-			const values = yield* readAll(
-				conn,
-				views.map((view) => view.read),
-				resolved,
-				shared,
-				prefix,
-				views.map((view) => view.plan.models),
-				cacheAtVersion
-			);
-			for (const [i, view] of views.entries()) {
-				if (conn.views.get(view.id) !== view) continue;
-				const expected = tickets.get(view);
-				if (expected === undefined || view.readVersion !== expected) continue;
-				const result = values[i];
-				if (result === undefined) continue;
-				if ('ok' in result)
-					yield* put(conn, view, {
-						value: result.ok,
-						expected,
-						snapshots: result.snapshots,
-						...(arrivals === undefined ? {} : { arrivals: arrivals(view) })
-					});
-				else yield* failed(conn, view, result.err, expected);
-			}
-		});
-		const drop = (conn: Conn, id: string) =>
-			Effect.sync(() => {
-				const view = conn.views.get(id);
-				if (view === undefined) return;
-				unindex(view);
-				retained -= view.bytes;
-				conn.views.delete(id);
-				if (view.permissions !== undefined) Queue.shutdownUnsafe(view.permissions.wake);
-			});
-		/** Judges the view's rows that changed since they were judged, and sends what each pass answers. */
-		const judgeRows = Effect.fn('Live.judge')(function* (conn: Conn, id: string) {
-			const view = conn.views.get(id);
-			const asked = view?.permissions;
-			if (view === undefined || asked === undefined) return;
-			const { read } = view;
-			const rows = answered_rows(view.value, read.kind === 'request' && read.one === true ? read.roots[0]?.root : undefined);
-			const present = new Set(rows.map(({ key }) => key));
-			for (const key of asked.judged.keys()) if (!present.has(key)) asked.judged.delete(key);
-			const changed = rows.filter(({ key, row }) => {
-				const before = asked.judged.get(key);
-				return before === undefined || (before !== row && !same(before, row));
-			});
-			for (const pass of Arr.chunksOf(changed, JUDGED_ROWS)) {
-				const judged = yield* judging.withPermit(
-					Effect.result(asked.judge(ids_by_root(pass), conn.authority, give_way))
-				);
-				if (conn.views.get(id)?.permissions !== asked) return;
-				if (Result.isFailure(judged)) {
-					// the rows stay unjudged: the view's next change judges them again
-					yield* Effect.logWarning('A view’s record permissions could not be judged.', judged.failure);
-					yield* conn.send({ t: 'unjudged', view: id, ...wire_error(judged.failure).body.error });
 					return;
 				}
-				for (const { key, row } of pass) asked.judged.set(key, row);
-				yield* conn.send({ t: 'permissions', view: id, rows: judged.success });
-			}
-		});
-		const disconnect = Effect.fn('Live.disconnect')(function* (id: string, discard = false) {
-			const conn = conns.get(id);
-			if (conn === undefined) return;
-			for (const view of conn.views.values()) {
-				unindex(view);
-				retained -= view.bytes;
-				if (view.permissions !== undefined) Queue.shutdownUnsafe(view.permissions.wake);
-			}
-			conn.views.clear();
-			conns.delete(id);
-			conn.end(discard);
-			yield* Scope.close(conn.scope, Exit.void);
-		});
-
-		/** Tells a connection the lane's position, unless it has heard it. */
-		const hear = (conn: Conn) =>
-			Effect.suspend(() => {
-				if (conn.told === routed) return Effect.void;
-				conn.told = routed;
-				return conn.send({ t: 'v', v: routed });
+				yield* send({
+					t: 'answer',
+					view: view.id,
+					v: routed,
+					value,
+					...(arrivals?.length ? { arrivals } : {})
+				});
 			});
-		const flush = Effect.fn('Live.flush')(function* () {
-			queued = false;
-			routed = v;
-			const flushV = routed;
-			const batch = pending;
-			pending = [];
-			const b = yield* bindings;
-			syncToday(b.today);
-			const memberships = manifest.workspace.memberships;
-			const roleChange =
-				memberships?.bundles !== undefined &&
-				batch.some(({ captured }) => captured.model === memberships.bundles?.levels);
-			const changed = new Set(
-				batch.flatMap(({ captured: c }) =>
-					memberships !== undefined && (c.model === memberships.model || c.model === memberships.bundles?.assignments)
-						? [c.old?.['member'], c.new?.['member']].filter((id): id is string => typeof id === 'string').map(id => 'member:' + id)
-						: c.model === 'sys_session' && c.op === 'delete' && typeof c.old?.['user'] === 'string'
-						? [`member:${c.old['user']}`]
-						: c.model === 'sys_user' &&
-							  PRINCIPAL.some(
-									(field) => JSON.stringify(c.old?.[field]) !== JSON.stringify(c.new?.[field])
-							  )
-							? [`member:${c.id}`]
-							: c.model === 'sys_api_key' && c.old?.['revision'] !== c.new?.['revision']
-								? [`api_key:${c.id}`]
-								: []
-				)
-			);
-			for (const conn of [...conns.values()]) {
-				const day = conn.authority.membershipDay;
-				if (changed.has(actor_ref(conn.authority.actor)) || (day !== undefined && (roleChange || day !== b.today)))
-					yield* disconnect(conn.id);
-			}
-			type Work = { view: View; captured: typeof batch };
-			const interested = new Map<Conn, Map<View, Work>>();
-			const work = (conn: Conn, view: View): Work => {
-				const views = interested.get(conn) ?? new Map<View, Work>();
-				interested.set(conn, views);
-				const current: Work = views.get(view) ?? { view, captured: [] };
-				views.set(view, current);
-				return current;
-			};
-			const changes = new Map<Captured, ReadonlySet<string>>();
-			const changedOf = (c: Captured): ReadonlySet<string> => {
-				let columns = changes.get(c);
-				if (columns === undefined) changes.set(c, (columns = changedColumns(c)));
-				return columns;
-			};
-			for (const entry of batch)
-				for (const [view, conn] of reaching(entry.captured, changedOf))
-					work(conn, view).captured.push(entry);
-			for (const { captured } of batch)
-				for (const { permissions } of byParent.get(`${captured.model}\u0000${captured.id}`)?.keys() ?? [])
-					if (permissions !== undefined) {
-						permissions.judged.clear();
-						Queue.offerUnsafe(permissions.wake, undefined);
-					}
-			const arrivals = (view: View): readonly Json[] | undefined => {
-				const after = view.arrivalsAfter;
-				return after === undefined
-					? undefined
-					: batch.flatMap(({ captured, version }) =>
-							version > after ? patch.arrivals(view.plan, captured) : []
-						);
-			};
-			// the `$sync` of each record a delivery concerns, or a row change may move, in a view whose filter tests it: one
-			// statement for the flush (a view it cannot tell is read again)
-			const concerns = [...interested.values()].flatMap((views) =>
-				[...views.values()].map(({ view, captured }) => ({ plan: view.plan, reads: view.reads, captured: captured.map(({ captured: c }) => c) }))
-			);
-			const synced = yield* read_first(
-				syncAt(db, manifest, catalog, batch.map(({ captured: c }) => c), concerns, changedOf, judgedAt)
-			).pipe(
-				Effect.catch((error) =>
-					Effect.logWarning('The live `$sync` statement failed; the views it would judge are read again', error).pipe(
-						Effect.as(new Map<Captured, patch.SyncAt>())
-					)
-				)
-			);
-			const sync = (c: Captured) => synced?.get(c);
-			// what no view's JavaScript can judge of the commit's images, judged together in one statement
-			const asks: Ask[] = [];
-			for (const [conn, views] of interested)
-				for (const { view, captured } of views.values()) {
-					const earlier = new Set<string>(),
-						found: { readonly plan: Ask['plan']; readonly image: Ask['image']; readonly sync: Ask['sync'] }[] = [];
-					for (const { captured: c } of captured) {
-						patch.unjudged(view.plan, c, b, { reads: view.reads, changed: changedOf, earlier, sync }, found);
-						earlier.add(patch.recordKey(c));
-					}
-					for (const { plan, image, sync } of found)
-						asks.push({ plan, image, sync, authority: conn.authority, columns: view.reads.get(plan.key)?.filter.get(plan.model) });
-				}
-			const probed =
-				asks.length === 0 ? undefined : yield* read_first(probe(db, catalog, b, asks));
-			let hit = 0,
-				patched = 0;
-			const fallback = new Set<View>();
-			reads = (synced === undefined ? 0 : 1) + (asks.length === 0 ? 0 : 1);
-			const shared: SharedMap = new Map();
-			yield* Effect.forEach(
-				[...interested],
-				([conn, views]) =>
-					Effect.gen(function* () {
-						const full: View[] = [],
-							deltas: { view: View; rows: patch.Resolved[]; ids: ReadonlyMap<ReadView, ReadonlySet<string>> }[] = [];
-						for (const { view, captured } of views.values()) {
-							if (conn.views.get(view.id) !== view) continue;
-							const rows: patch.Resolved[] = [],
-								value = view.value,
-								earlier = new Set<string>();
-							const known: patch.Known = {
-								cat: catalog,
-								reads: view.reads,
-								changed: changedOf,
-								probed: (key, image, state) => probed?.(conn.authority, key, image, state),
-								sync,
-								scoped: (path, query) => layerScoped(conn.authority, path, query),
-								earlier
-							};
-							let unsure = value === undefined;
-							if (!unsure && value !== undefined)
-								for (const { captured: c } of captured) {
-									const result = Result.try(() =>
-										patch.resolve(view.plan, value, c, b, view.snapshots, known)
-									);
-									if (Result.isFailure(result) || result.success === undefined) {
-										unsure = true;
-										break;
-									}
-									rows.push(...result.success);
-									earlier.add(patch.recordKey(c));
-								}
-							if (!unsure && rows.length === 0) continue;
-							// the rows each page reads again by id, in one statement (`fetchAll`): a page is read whole past as many rows as
-							// it holds, or past an eighth of it (four at least) where each row is read alone
-							const ids = new Map<ReadView, Set<string>>();
-							for (const change of rows)
-								if ('fetch' in change && change.plan.kind === 'read') {
-									const held = ids.get(change.plan) ?? new Set<string>();
-									ids.set(change.plan, held.add(change.id));
-									const { fetchAll, limit } = change.plan;
-									if (held.size > (fetchAll === undefined ? Math.max(4, limit / 8) : limit)) unsure = true;
-								}
-							hit++;
-							if (unsure) full.push(view);
-							else deltas.push({ view, rows, ids });
-						}
-						const gets = new Map<string, number>(),
-							fetches: ReadIR[] = [];
-						const slot = (read: ReadIR) => {
-							const key = canonical(read);
-							let at = gets.get(key);
-							if (at === undefined) gets.set(key, (at = full.length + fetches.push(read) - 1));
-							return at;
-						};
-						// where each change's row is read again: with its page's other rows in one statement (`fetchAll`), else alone
-						type Refetch = { readonly slot: number; readonly row: (answer: Json) => ViewRow | null | undefined };
-						const refetches = deltas.map(({ rows, ids }) => {
-							const pages = new Map<ReadView, { readonly slot: number; readonly row: (answer: Json, id: string) => ViewRow | null | undefined }>();
-							for (const [plan, held] of ids) {
-								const all = plan.fetchAll?.([...held]);
-								if (all === undefined) continue;
-								// the page's one answer, decoded once for all its rows
-								let answered: Json | undefined, byId: ReadonlyMap<string, ViewRow> | undefined;
-								pages.set(plan, {
-									slot: slot(all.read),
-									row: (answer, id) => {
-										if (answer !== answered) [answered, byId] = [answer, all.rows(answer)];
-										return byId === undefined ? undefined : (byId.get(id) ?? null);
-									}
-								});
-							}
-							return rows.map((change): Refetch | null | undefined => {
-								if (!('fetch' in change)) return null;
-								const page = change.plan.kind === 'read' ? pages.get(change.plan) : undefined;
-								if (page !== undefined) return { slot: page.slot, row: (answer) => page.row(answer, change.id) };
-								const one = change.plan.fetch?.(change.id);
-								return one === undefined ? undefined : { slot: slot(one.read), row: one.row };
-							});
-						});
-						const tickets = new Map(full.map((view) => [view, ++view.readVersion]));
-						const values = yield* readAll(
-							conn,
-							[...full.map((view) => view.read), ...fetches],
-							b,
-							shared,
-							undefined,
-							[...full.map((view) => view.plan.models), ...fetches.map(() => undefined)],
-							flushV
-						);
-						for (const [i, view] of full.entries()) {
-							const result = values[i],
-								expected = tickets.get(view);
-							if (
-								result === undefined ||
-								expected === undefined ||
-								conn.views.get(view.id) !== view ||
-								view.readVersion !== expected
-							)
-								continue;
-							if ('ok' in result)
-								yield* put(conn, view, {
-									value: result.ok,
-									expected,
-									snapshots: result.snapshots,
-									arrivals: arrivals(view)
-								});
-							else yield* failed(conn, view, result.err, expected);
-						}
-						const again: View[] = [];
-						for (const [d, { view, rows }] of deltas.entries()) {
-							const refetch = refetches[d] ?? [];
-							if (conn.views.get(view.id) !== view) continue;
-							if (refetch.some((at) => at !== null)) fallback.add(view);
-							if (view.value === undefined) {
-								again.push(view);
-								continue;
-							}
-							const work: patch.PatchWork = { value: view.value, ops: [], bytes: 0, whole: false };
-							const expected = view.readVersion;
-							let exact = true;
-							for (const [i, change] of rows.entries()) {
-								const at = refetch[i],
-									answer = at === null || at === undefined ? undefined : values[at.slot];
-								if ('fetch' in change && (answer === undefined || 'err' in answer)) {
-									exact = false;
-									break;
-								}
-								const result = Result.try(() => {
-									const row =
-										'row' in change
-											? change.row
-											: at !== null && at !== undefined && answer !== undefined && 'ok' in answer
-												? at.row(answer.ok)
-												: undefined;
-									return patch.apply(work, change, row, view.snapshots);
-								});
-								if (Result.isFailure(result) || !result.success) {
-									exact = false;
-									break;
-								}
-							}
-							if (!exact) {
-								again.push(view);
-								continue;
-							}
-							const { value, ops, bytes, whole } = work,
-								incoming = arrivals(view);
-							const effectiveOps =
-								ops.length > 0 && same(view.value, value) ? [] : patch.coalesceOps(ops);
-							// a count changed: no op carries it, so the answer goes whole
-							const counted = whole && !same(view.value, value);
-							if (effectiveOps.length === 0 && !incoming?.length && !counted) continue;
-							patched++;
-							yield* put(
-								conn,
-								view,
-								carried(effectiveOps) && !counted
-									? {
-											value: effectiveOps.length === 0 ? view.value : value,
-											expected,
-											delta: { ops: effectiveOps, bytes: effectiveOps.length === 0 ? 0 : bytes },
-											arrivals: incoming
-										}
-									: { value, expected, snapshots: view.snapshots, arrivals: incoming }
-							);
-						}
-						for (const view of [...full, ...again]) fallback.add(view);
-						yield* answer(conn, again, arrivals, shared, b, undefined, flushV);
-					}),
-				{ concurrency: 'unbounded', discard: true }
-			);
-			// Only the connections these models' views are on hear of the version, so an idle one sleeps; whoever wrote hears
-			// of it by `reached`.
-			yield* Effect.forEach(interested.keys(), hear, {
-				concurrency: 'unbounded',
-				discard: true
-			});
-			for (const view of fallback) view.conservative = true;
-			conservative += fallback.size;
-			yield* Effect.logDebug(
-				`live v=${routed} rows=${batch.length} views=${hit} patched=${patched} conservative=${fallback.size} reads=${reads}`
-			);
-		});
-
-		yield* Effect.gen(function* () {
-			while (true) {
-				const work = yield* Queue.take(lane);
-				if (work._tag === 'Barrier') yield* Deferred.succeed(work.done, undefined);
-				else if (work._tag === 'Reached')
-					yield* Effect.forEach(
-						[...conns.values()].filter((conn) => actor_ref(conn.authority.actor) === work.actor),
-						hear,
-						{ concurrency: 'unbounded', discard: true }
-					);
-				else
-					yield* flush().pipe(
-						Effect.catchDefect((defect) =>
-							Effect.logError('Live routing failed. Clients will reconnect.', defect).pipe(
+			const failed = (conn: Conn, view: View, err: unknown, expected: number) =>
+				Effect.suspend(() =>
+					conn.views.get(view.id) !== view || view.readVersion !== expected
+						? Effect.void
+						: drop(conn, view.id).pipe(
 								Effect.andThen(
-									Effect.forEach([...conns.keys()], (id) => disconnect(id, true), { discard: true })
+									conn.send({
+										t: 'error',
+										view: view.id,
+										code: err instanceof FuselageError ? err.code : 'internal',
+										message: err instanceof Error ? err.message : String(err)
+									})
 								)
 							)
-						)
-					);
-			}
-		}).pipe(Effect.forkScoped);
-		yield* Effect.addFinalizer(() =>
-			Effect.forEach([...conns.keys()], (id) => disconnect(id), { discard: true })
-		);
-		const identityModels = new Set(['sys_user', 'sys_team', ...membershipModels(manifest.workspace)]);
-		let identityEpoch = 0;
-		/** An instance's `status` is the engine's own account of its reads: writing it is no news to them. */
-		const ownStatus = (c: Captured) => {
-			if (c.model !== 'sys_integration' || c.old === null || c.new === null) return false;
-			const changed = changedColumns(c);
-			return changed.has('status') && [...changed].every((column) => column === 'status' || column === 'revision');
-		};
-		/**
-		 * Each model's last commit, a decision on its held rows included, so a reader of one can tell whether it still stands
-		 * without asking the database.
-		 */
-		const writtenAt = new Map<string, number>();
-		/** The last commit that may have concerned any of them. */
-		let writtenAll = 0;
-		const applyCaptured = (captured: readonly Captured[]): number => {
-			if (captured.length === 0) return v;
-			v++;
-			const stored = storedCaptures(catalog, captured);
-			const mutated = new Set<string>();
-			for (const row of stored) mutated.add(row.model);
-			for (const row of stored) {
-				if (!ownStatus(row)) writtenAt.set(row.model, v);
-				const held = row.model === 'fus_approvals' ? heldModels(row) : [];
-				if (held === 'all') writtenAll = v;
-				else for (const model of held) writtenAt.set(model, v);
-			}
-			for (const model of mutated) {
-				if (identityModels.has(model)) {
-					identityEpoch++;
-					break;
-				}
-			}
-			const rows = Map.groupBy(stored, (row) => row.model);
-			const stale = (on: Depends) =>
-				[...on.models].some((model) => rows.get(model)?.some((row) => touches(on, row)) === true);
-			for (const [key, entry] of snapshotCache) if (stale(entry)) cacheDelete(key);
-			for (const [key, entry] of inflight) if (stale(entry)) inflight.delete(key);
-			pending.push(...stored.map((row) => ({ captured: row, version: v })));
-			queue();
-			return v;
-		};
+				);
 
-		return Live.of({
-			v: Effect.sync(() => v),
-			written: (model) => Math.max(writtenAt.get(model) ?? 0, writtenAll),
-			connect: (authority) =>
-				Stream.unwrap(
-					Effect.gen(function* () {
-						const frames = yield* Queue.dropping<
-							{ frame: Frame; bytes: number; taken: (() => void) | undefined },
-							Cause.Done
-						>(LIVE.connectionFrames);
-						let queuedBytes = 0;
-						const scope = yield* Scope.fork(generation);
-						const id = `c${++n}`;
-						const conn: Conn = {
-							id,
-							authority,
-							told: routed,
-							views: new Map(),
-							scope,
-							send: (frame, taken) =>
-								Effect.suspend(() => {
-									const bytes = bytesOf(JSON.stringify(frame));
-									if (
-										queuedBytes + bytes > LIVE.connectionQueueBytes ||
-										!Queue.offerUnsafe(frames, { frame, bytes, taken })
-									)
-										// A skipped delta would invalidate every later one. Reconnect for a new snapshot.
-										return disconnect(id, true);
-									queuedBytes += bytes;
-									return Effect.void;
-								}),
-							end: (discard) => {
-								Queue.endUnsafe(frames);
-								if (discard) Queue.shutdownUnsafe(frames);
+			const readAll = Effect.fn('Live.readAll')(function* (
+				conn: Conn,
+				batch: readonly ReadIR[],
+				b: Bindings,
+				shared?: SharedMap,
+				prefix?: string,
+				batchModels?: readonly (ReadonlySet<string> | undefined)[],
+				cacheAtVersion?: number
+			): Effect.fn.Return<readonly Answer[]> {
+				if (batch.length === 0) return [];
+				const own: ReadIR[] = [],
+					mine: {
+						readonly key: string;
+						readonly cacheKey: string;
+						readonly depends: Depends;
+						readonly cacheable: boolean;
+						readonly made: Deferred.Deferred<SharedAnswer>;
+					}[] = [];
+				const slots = batch.map((item, idx) => {
+					if (shared === undefined) return undefined;
+					const targets = readTargets(catalog, item, conn.authority);
+					const models = batchModels?.[idx] ?? new Set([...targets, 'fus_approvals', 'sys_user']);
+					const cacheKey = `${scopeKey(catalog, conn.authority, item, models, manifest)}\u0000${canonical(item)}`;
+					const key = `${prefix ?? ''}${cacheKey}`;
+					const held = shared.get(key);
+					if (held !== undefined) return held.deferred;
+					const made = Deferred.makeUnsafe<SharedAnswer>();
+					shared.set(key, { deferred: made, targets, models });
+					own.push(item);
+					mine.push({
+						key,
+						cacheKey,
+						depends: { targets, models },
+						cacheable: !hasClockPred(item, conn.authority, models),
+						made
+					});
+					return made;
+				});
+				if (shared === undefined) own.push(...batch);
+				reads += own.length;
+				const read = Effect.fn('Live.read')(function* (items: readonly ReadIR[]) {
+					const snapshots = new Map<string, ReadSnapshot>();
+					const values = yield* reader
+						.run(items, { as: 'caller', authority: conn.authority, i18n: true }, b)
+						.pipe(Effect.provideService(ReadSnapshots, snapshots), read_first);
+					if (values.length !== items.length)
+						return yield* Effect.fail(
+							FuselageError.make(
+								'internal',
+								'decode',
+								'The live read returned the wrong number of answers.'
+							)
+						);
+					const answers: ReadAnswer[] = [];
+					for (const [index, item] of items.entries()) {
+						const ok = values[index];
+						if (ok === undefined)
+							return yield* Effect.fail(
+								FuselageError.make('internal', 'decode', 'The live read returned no answer.')
+							);
+						const requested = new Set(sourceKeys(item));
+						answers.push({
+							ok,
+							snapshots: new Map([...snapshots].filter(([key]) => requested.has(key)))
+						});
+					}
+					return answers;
+				});
+				const answers = read(own).pipe(
+					Effect.tapError((error) =>
+						Effect.logWarning(
+							'A batched live read failed; each of its reads is retried alone',
+							error
+						)
+					),
+					Effect.catch(() =>
+						Effect.forEach(
+							own,
+							(item) =>
+								read([item]).pipe(
+									Effect.match({
+										onSuccess: (values): Answer =>
+											values[0] ?? {
+												err: FuselageError.make(
+													'internal',
+													'decode',
+													'The live read returned no answer.'
+												)
+											},
+										onFailure: (err): Answer => ({ err })
+									})
+								),
+							{ concurrency: 'unbounded' }
+						)
+					)
+				);
+				if (shared === undefined) return yield* answers;
+				yield* (own.length === 0 ? Effect.succeed([]) : answers).pipe(
+					Effect.onExit((exit) => {
+						if (prefix !== undefined)
+							for (const { key, made } of mine)
+								if (shared.get(key)?.deferred === made) shared.delete(key);
+						const interrupted = Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause);
+						const fallback: SharedAnswer = interrupted
+							? { retry: true }
+							: {
+									err: FuselageError.make('internal', 'decode', 'The live read returned no answer.')
+								};
+						if (Exit.isSuccess(exit) && cacheAtVersion !== undefined && v === cacheAtVersion) {
+							for (const [index, entry] of mine.entries()) {
+								if (!entry.cacheable) continue;
+								const result = exit.value[index];
+								if (result !== undefined && 'ok' in result) {
+									cacheSet(entry.cacheKey, {
+										...entry.depends,
+										v: cacheAtVersion,
+										answer: result,
+										bytes: answerBytes(result),
+										today: b.today
+									});
+								}
 							}
-						};
-						if (conns.size >= LIVE.maxConnections) {
-							const oldest = conns.keys().next().value;
-							if (oldest !== undefined) yield* disconnect(oldest, true);
 						}
-						conns.set(id, conn);
-						yield* conn.send({ t: 'hello', conn: id, v: routed });
-						yield* Effect.addFinalizer(() => disconnect(id));
-						return Stream.fromQueue(frames).pipe(
-							Stream.map(({ frame, bytes, taken }) => {
-								queuedBytes -= bytes;
-								taken?.();
-								return frame;
-							})
+						return Effect.forEach(
+							mine,
+							({ made }, index) =>
+								Deferred.succeed(
+									made,
+									(Exit.isSuccess(exit) ? exit.value[index] : undefined) ?? fallback
+								),
+							{ discard: true }
 						);
 					})
-				),
-			authorityOf: (id) => Effect.sync(() => Option.fromNullishOr(conns.get(id)?.authority)),
-			register: Effect.fn('Live.register')(function* (connId: string, id: string, view: LiveView) {
-				const conn = conns.get(connId);
-				if (conn === undefined)
-					return yield* Effect.fail(
-						FuselageError.make('not_found', 'admission', 'the live connection is gone')
-					);
-				if (conn.authority.membershipDay !== undefined && conn.authority.membershipDay !== (yield* bindings).today) {
-					yield* disconnect(connId, true);
-					return yield* Effect.fail(FuselageError.make('not_found', 'admission', 'the live connection is gone'));
-				}
-				const plan = yield* compiler.compile(view.read, conn.authority);
-				const b = yield* bindings;
-				const reads = yield* viewReads(catalog, view.read, conn.authority, b);
-				if (!conn.views.has(id) && conn.views.size >= LIVE.perConnection)
-					return yield* Effect.fail(
-						FuselageError.make(
-							'too_many_subscriptions',
-							'admission',
-							`a connection holds at most ${LIVE.perConnection} live views`
-						)
-					);
-				yield* drop(conn, id);
-				const asked = view.permissions;
-				const state: View = {
-					read: view.read,
-					known: view.known,
-					permissions:
-						asked === undefined
-							? undefined
-							: { ...asked, judged: new Map<string, Json>(), wake: yield* Queue.sliding<void>(1) },
-					id,
-					plan,
-					reads,
-					columns: reach(plan, reads),
-					snapshots: new Map<string, ReadSnapshot>(),
-					readVersion: 0,
-					bytes: 0,
-					valueBytes: 0,
-					value: undefined,
-					arrivalsAfter: undefined
-				};
-				conn.views.set(id, state);
-				index(conn, state);
-				const { permissions } = state;
-				if (permissions !== undefined)
-					yield* Stream.fromQueue(permissions.wake).pipe(
-						Stream.runForEach(() => Effect.andThen(written, judgeRows(conn, id))),
-						Effect.forkIn(conn.scope)
-					);
-				const at = v;
-				syncToday(b.today);
-				// a registration naming the image it holds is answered from the cache too: `put` says `same` when it still is
-				const cacheable = !hasClockPred(view.read, conn.authority, plan.models);
-				if (cacheable) {
-					const sKey = scopeKey(catalog, conn.authority, view.read, plan.models, manifest);
-					const cached = cacheGet(`${sKey}\u0000${canonical(view.read)}`, b.today);
-					if (cached !== undefined) {
-						const expected = ++state.readVersion;
-						yield* put(conn, state, {
-							value: cached.answer.ok,
-							expected,
-							snapshots: cached.answer.snapshots
+				);
+				const resolved = yield* Effect.forEach(slots, (slot) =>
+					slot === undefined
+						? Effect.succeed<SharedAnswer>({
+								err: FuselageError.make('internal', 'decode', 'The live read returned no answer.')
+							})
+						: Deferred.await(slot)
+				);
+				const retryAt: number[] = [];
+				const retryItems: ReadIR[] = [];
+				const out: Answer[] = [];
+				for (const [index, entry] of resolved.entries()) {
+					if ('retry' in entry) {
+						const item = batch[index];
+						if (item !== undefined) {
+							retryAt.push(index);
+							retryItems.push(item);
+						}
+						out.push({
+							err: FuselageError.make('internal', 'decode', 'The live read returned no answer.')
 						});
-						state.arrivalsAfter = v;
-						return;
+					} else {
+						out.push(entry);
 					}
 				}
-				const prefix = cacheable ? `${at}\u0000${b.today}\u0000` : `${at}\u0000${b.now}\u0000`;
-				yield* answer(conn, [state], undefined, inflight, b, prefix, cacheable ? at : undefined);
-				state.arrivalsAfter = v;
-			}),
-			drop: (connId, id) => {
-				const conn = conns.get(connId);
-				return conn === undefined ? Effect.void : drop(conn, id);
-			},
-
-			publish(captured: readonly Captured[]): number {
-				if (captured.length === 0) return v;
-				const nextV = applyCaptured(captured);
-				onDelta?.(captured);
-				return nextV;
-			},
-			identityEpoch: () => identityEpoch,
-			ingestDelta: (captured) =>
+				if (retryItems.length > 0) {
+					const retried = yield* readAll(conn, retryItems, b);
+					for (const [i, target] of retryAt.entries()) {
+						const entry = retried[i];
+						if (entry !== undefined) out[target] = entry;
+					}
+				}
+				return out;
+			});
+			const answer = Effect.fn('Live.answer')(function* (
+				conn: Conn,
+				views: readonly View[],
+				arrivals?: (view: View) => readonly Json[] | undefined,
+				shared?: SharedMap,
+				b?: Bindings,
+				prefix?: string,
+				cacheAtVersion?: number
+			) {
+				if (views.length === 0) return;
+				const tickets = new Map(views.map((view) => [view, ++view.readVersion]));
+				const resolved = b ?? (yield* bindings);
+				const values = yield* readAll(
+					conn,
+					views.map((view) => view.read),
+					resolved,
+					shared,
+					prefix,
+					views.map((view) => view.plan.models),
+					cacheAtVersion
+				);
+				for (const [i, view] of views.entries()) {
+					if (conn.views.get(view.id) !== view) continue;
+					const expected = tickets.get(view);
+					if (expected === undefined || view.readVersion !== expected) continue;
+					const result = values[i];
+					if (result === undefined) continue;
+					if ('ok' in result)
+						yield* put(conn, view, {
+							value: result.ok,
+							expected,
+							snapshots: result.snapshots,
+							...(arrivals === undefined ? {} : { arrivals: arrivals(view) })
+						});
+					else yield* failed(conn, view, result.err, expected);
+				}
+			});
+			const drop = (conn: Conn, id: string) =>
 				Effect.sync(() => {
-					applyCaptured(captured);
-				}),
-			sweep: Effect.sync(() => ({
-				conservative,
-				views: [...conns.values()].flatMap((conn) =>
-					[...conn.views.values()]
-						.filter((view) => view.conservative)
-						.map((view) => `${conn.id}/${view.id}`)
-				)
-			})),
-			retained: Effect.sync(() => retained),
-
-			reached: (authority) =>
-				Effect.asVoid(Queue.offer(lane, { _tag: 'Reached', actor: actor_ref(authority.actor) })),
-			settled: Effect.gen(function* () {
-				const done = yield* Deferred.make<void>();
-				yield* Queue.offer(lane, { _tag: 'Barrier', done });
-				yield* Deferred.await(done);
-			}),
-			authorize: Effect.fn('Live.authorize')(function* (connId: string, authority: Authority) {
-				const conn = conns.get(connId);
+					const view = conn.views.get(id);
+					if (view === undefined) return;
+					unindex(view);
+					retained -= view.bytes;
+					conn.views.delete(id);
+					if (view.permissions !== undefined) Queue.shutdownUnsafe(view.permissions.wake);
+				});
+			/** Judges the view's rows that changed since they were judged, and sends what each pass answers. */
+			const judgeRows = Effect.fn('Live.judge')(function* (conn: Conn, id: string) {
+				const view = conn.views.get(id);
+				const asked = view?.permissions;
+				if (view === undefined || asked === undefined) return;
+				const { read } = view;
+				const rows = answered_rows(
+					view.value,
+					read.kind === 'request' && read.one === true ? read.roots[0]?.root : undefined
+				);
+				const present = new Set(rows.map(({ key }) => key));
+				for (const key of asked.judged.keys()) if (!present.has(key)) asked.judged.delete(key);
+				const changed = rows.filter(({ key, row }) => {
+					const before = asked.judged.get(key);
+					return before === undefined || (before !== row && !same(before, row));
+				});
+				for (const pass of Arr.chunksOf(changed, JUDGED_ROWS)) {
+					const judged = yield* judging.withPermit(
+						Effect.result(asked.judge(ids_by_root(pass), conn.authority, give_way))
+					);
+					if (conn.views.get(id)?.permissions !== asked) return;
+					if (Result.isFailure(judged)) {
+						// the rows stay unjudged: the view's next change judges them again
+						yield* Effect.logWarning(
+							'A view’s record permissions could not be judged.',
+							judged.failure
+						);
+						yield* conn.send({ t: 'unjudged', view: id, ...wire_error(judged.failure).body.error });
+						return;
+					}
+					for (const { key, row } of pass) asked.judged.set(key, row);
+					yield* conn.send({ t: 'permissions', view: id, rows: judged.success });
+				}
+			});
+			const disconnect = Effect.fn('Live.disconnect')(function* (id: string, discard = false) {
+				const conn = conns.get(id);
 				if (conn === undefined) return;
-				conn.authority = authority;
-				const views: View[] = [];
+				for (const view of conn.views.values()) {
+					unindex(view);
+					retained -= view.bytes;
+					if (view.permissions !== undefined) Queue.shutdownUnsafe(view.permissions.wake);
+				}
+				conn.views.clear();
+				conns.delete(id);
+				conn.end(discard);
+				yield* Scope.close(conn.scope, Exit.void);
+			});
+
+			/** Tells a connection the lane's position, unless it has heard it. */
+			const hear = (conn: Conn) =>
+				Effect.suspend(() => {
+					if (conn.told === routed) return Effect.void;
+					conn.told = routed;
+					return conn.send({ t: 'v', v: routed });
+				});
+			const flush = Effect.fn('Live.flush')(function* () {
+				queued = false;
+				routed = v;
+				const flushV = routed;
+				const batch = pending;
+				pending = [];
 				const b = yield* bindings;
-				for (const previous of [...conn.views.values()]) {
-					const plan = yield* compiler.compile(previous.read, authority);
-					const reads = yield* viewReads(catalog, previous.read, authority, b);
-					unindex(previous);
-					const view: View = {
-						...previous,
+				syncToday(b.today);
+				const memberships = manifest.workspace.memberships;
+				const roleChange =
+					memberships?.bundles !== undefined &&
+					batch.some(({ captured }) => captured.model === memberships.bundles?.levels);
+				const changed = new Set(
+					batch.flatMap(({ captured: c }) =>
+						memberships !== undefined &&
+						(c.model === memberships.model || c.model === memberships.bundles?.assignments)
+							? [c.old?.['member'], c.new?.['member']]
+									.filter((id): id is string => typeof id === 'string')
+									.map((id) => 'member:' + id)
+							: c.model === 'sys_session' &&
+								  c.op === 'delete' &&
+								  typeof c.old?.['user'] === 'string'
+								? [`member:${c.old['user']}`]
+								: c.model === 'sys_user' &&
+									  PRINCIPAL.some(
+											(field) => JSON.stringify(c.old?.[field]) !== JSON.stringify(c.new?.[field])
+									  )
+									? [`member:${c.id}`]
+									: c.model === 'sys_api_key' && c.old?.['revision'] !== c.new?.['revision']
+										? [`api_key:${c.id}`]
+										: []
+					)
+				);
+				for (const conn of [...conns.values()]) {
+					const day = conn.authority.membershipDay;
+					if (
+						changed.has(actor_ref(conn.authority.actor)) ||
+						(day !== undefined && (roleChange || day !== b.today))
+					)
+						yield* disconnect(conn.id);
+				}
+				type Work = { view: View; captured: typeof batch };
+				const interested = new Map<Conn, Map<View, Work>>();
+				const work = (conn: Conn, view: View): Work => {
+					const views = interested.get(conn) ?? new Map<View, Work>();
+					interested.set(conn, views);
+					const current: Work = views.get(view) ?? { view, captured: [] };
+					views.set(view, current);
+					return current;
+				};
+				const changes = new Map<Captured, ReadonlySet<string>>();
+				const changedOf = (c: Captured): ReadonlySet<string> => {
+					let columns = changes.get(c);
+					if (columns === undefined) changes.set(c, (columns = changedColumns(c)));
+					return columns;
+				};
+				for (const entry of batch)
+					for (const [view, conn] of reaching(entry.captured, changedOf))
+						work(conn, view).captured.push(entry);
+				for (const { captured } of batch)
+					for (const { permissions } of byParent
+						.get(`${captured.model}\u0000${captured.id}`)
+						?.keys() ?? [])
+						if (permissions !== undefined) {
+							permissions.judged.clear();
+							Queue.offerUnsafe(permissions.wake, undefined);
+						}
+				const arrivals = (view: View): readonly Json[] | undefined => {
+					const after = view.arrivalsAfter;
+					return after === undefined
+						? undefined
+						: batch.flatMap(({ captured, version }) =>
+								version > after ? patch.arrivals(view.plan, captured) : []
+							);
+				};
+				// the `$sync` of each record a delivery concerns, or a row change may move, in a view whose filter tests it: one
+				// statement for the flush (a view it cannot tell is read again)
+				const concerns = [...interested.values()].flatMap((views) =>
+					[...views.values()].map(({ view, captured }) => ({
+						plan: view.plan,
+						reads: view.reads,
+						captured: captured.map(({ captured: c }) => c)
+					}))
+				);
+				const synced = yield* read_first(
+					syncAt(
+						db,
+						manifest,
+						catalog,
+						batch.map(({ captured: c }) => c),
+						concerns,
+						changedOf,
+						judgedAt
+					)
+				).pipe(
+					Effect.catch((error) =>
+						Effect.logWarning(
+							'The live `$sync` statement failed; the views it would judge are read again',
+							error
+						).pipe(Effect.as(new Map<Captured, patch.SyncAt>()))
+					)
+				);
+				const sync = (c: Captured) => synced?.get(c);
+				// what no view's JavaScript can judge of the commit's images, judged together in one statement
+				const asks: Ask[] = [];
+				for (const [conn, views] of interested)
+					for (const { view, captured } of views.values()) {
+						const earlier = new Set<string>(),
+							found: {
+								readonly plan: Ask['plan'];
+								readonly image: Ask['image'];
+								readonly sync: Ask['sync'];
+							}[] = [];
+						for (const { captured: c } of captured) {
+							patch.unjudged(
+								view.plan,
+								c,
+								b,
+								{ reads: view.reads, changed: changedOf, earlier, sync },
+								found
+							);
+							earlier.add(patch.recordKey(c));
+						}
+						for (const { plan, image, sync } of found)
+							asks.push({
+								plan,
+								image,
+								sync,
+								authority: conn.authority,
+								columns: view.reads.get(plan.key)?.filter.get(plan.model)
+							});
+					}
+				const probed =
+					asks.length === 0 ? undefined : yield* read_first(probe(db, catalog, b, asks));
+				let hit = 0,
+					patched = 0;
+				const fallback = new Set<View>();
+				reads = (synced === undefined ? 0 : 1) + (asks.length === 0 ? 0 : 1);
+				const shared: SharedMap = new Map();
+				yield* Effect.forEach(
+					[...interested],
+					([conn, views]) =>
+						Effect.gen(function* () {
+							const full: View[] = [],
+								deltas: {
+									view: View;
+									rows: patch.Resolved[];
+									ids: ReadonlyMap<ReadView, ReadonlySet<string>>;
+								}[] = [];
+							for (const { view, captured } of views.values()) {
+								if (conn.views.get(view.id) !== view) continue;
+								const rows: patch.Resolved[] = [],
+									value = view.value,
+									earlier = new Set<string>();
+								const known: patch.Known = {
+									cat: catalog,
+									reads: view.reads,
+									changed: changedOf,
+									probed: (key, image, state) => probed?.(conn.authority, key, image, state),
+									sync,
+									scoped: (path, query) => layerScoped(conn.authority, path, query),
+									earlier
+								};
+								let unsure = value === undefined;
+								if (!unsure && value !== undefined)
+									for (const { captured: c } of captured) {
+										const result = Result.try(() =>
+											patch.resolve(view.plan, value, c, b, view.snapshots, known)
+										);
+										if (Result.isFailure(result) || result.success === undefined) {
+											unsure = true;
+											break;
+										}
+										rows.push(...result.success);
+										earlier.add(patch.recordKey(c));
+									}
+								// the rows each page reads again by id, in one statement (`fetchAll`): a page is read whole past as many rows as
+								// it holds, or past an eighth of it (four at least) where each row is read alone
+								const ids = new Map<ReadView, Set<string>>();
+								for (const change of rows)
+									if ('fetch' in change && change.plan.kind === 'read') {
+										const held = ids.get(change.plan) ?? new Set<string>();
+										ids.set(change.plan, held.add(change.id));
+									}
+								const strategy = decidePatchStrategy({
+									hasValue: value !== undefined,
+									resolveFailed: unsure,
+									changeCount: rows.length,
+									pageRefetchCounts: [...ids].map(([plan, held]) => ({
+										count: held.size,
+										limit: plan.limit,
+										hasFetchAll: plan.fetchAll !== undefined
+									}))
+								});
+								if (strategy === 'noop') continue;
+								hit++;
+								if (strategy === 'refetch') full.push(view);
+								else deltas.push({ view, rows, ids });
+							}
+							const gets = new Map<string, number>(),
+								fetches: ReadIR[] = [];
+							const slot = (read: ReadIR) => {
+								const key = canonical(read);
+								let at = gets.get(key);
+								if (at === undefined) gets.set(key, (at = full.length + fetches.push(read) - 1));
+								return at;
+							};
+							// where each change's row is read again: with its page's other rows in one statement (`fetchAll`), else alone
+							type Refetch = {
+								readonly slot: number;
+								readonly row: (answer: Json) => ViewRow | null | undefined;
+							};
+							const refetches = deltas.map(({ rows, ids }) => {
+								const pages = new Map<
+									ReadView,
+									{
+										readonly slot: number;
+										readonly row: (answer: Json, id: string) => ViewRow | null | undefined;
+									}
+								>();
+								for (const [plan, held] of ids) {
+									const all = plan.fetchAll?.([...held]);
+									if (all === undefined) continue;
+									// the page's one answer, decoded once for all its rows
+									let answered: Json | undefined, byId: ReadonlyMap<string, ViewRow> | undefined;
+									pages.set(plan, {
+										slot: slot(all.read),
+										row: (answer, id) => {
+											if (answer !== answered) [answered, byId] = [answer, all.rows(answer)];
+											return byId === undefined ? undefined : (byId.get(id) ?? null);
+										}
+									});
+								}
+								return rows.map((change): Refetch | null | undefined => {
+									if (!('fetch' in change)) return null;
+									const page = change.plan.kind === 'read' ? pages.get(change.plan) : undefined;
+									if (page !== undefined)
+										return { slot: page.slot, row: (answer) => page.row(answer, change.id) };
+									const one = change.plan.fetch?.(change.id);
+									return one === undefined ? undefined : { slot: slot(one.read), row: one.row };
+								});
+							});
+							const tickets = new Map(full.map((view) => [view, ++view.readVersion]));
+							const values = yield* readAll(
+								conn,
+								[...full.map((view) => view.read), ...fetches],
+								b,
+								shared,
+								undefined,
+								[...full.map((view) => view.plan.models), ...fetches.map(() => undefined)],
+								flushV
+							);
+							for (const [i, view] of full.entries()) {
+								const result = values[i],
+									expected = tickets.get(view);
+								if (
+									result === undefined ||
+									expected === undefined ||
+									conn.views.get(view.id) !== view ||
+									view.readVersion !== expected
+								)
+									continue;
+								if ('ok' in result)
+									yield* put(conn, view, {
+										value: result.ok,
+										expected,
+										snapshots: result.snapshots,
+										arrivals: arrivals(view)
+									});
+								else yield* failed(conn, view, result.err, expected);
+							}
+							const again: View[] = [];
+							for (const [d, { view, rows }] of deltas.entries()) {
+								const refetch = refetches[d] ?? [];
+								if (conn.views.get(view.id) !== view) continue;
+								if (refetch.some((at) => at !== null)) fallback.add(view);
+								if (view.value === undefined) {
+									again.push(view);
+									continue;
+								}
+								const work: patch.PatchWork = {
+									value: view.value,
+									ops: [],
+									bytes: 0,
+									whole: false
+								};
+								const expected = view.readVersion;
+								let exact = true;
+								for (const [i, change] of rows.entries()) {
+									const at = refetch[i],
+										answer = at === null || at === undefined ? undefined : values[at.slot];
+									if ('fetch' in change && (answer === undefined || 'err' in answer)) {
+										exact = false;
+										break;
+									}
+									const result = Result.try(() => {
+										const row =
+											'row' in change
+												? change.row
+												: at !== null && at !== undefined && answer !== undefined && 'ok' in answer
+													? at.row(answer.ok)
+													: undefined;
+										return patch.apply(work, change, row, view.snapshots);
+									});
+									if (Result.isFailure(result) || !result.success) {
+										exact = false;
+										break;
+									}
+								}
+								if (!exact) {
+									again.push(view);
+									continue;
+								}
+								const { value, ops, bytes, whole } = work,
+									incoming = arrivals(view);
+								const effectiveOps =
+									ops.length > 0 && same(view.value, value) ? [] : patch.coalesceOps(ops);
+								// a count changed: no op carries it, so the answer goes whole
+								const counted = whole && !same(view.value, value);
+								if (effectiveOps.length === 0 && !incoming?.length && !counted) continue;
+								patched++;
+								yield* put(
+									conn,
+									view,
+									carried(effectiveOps) && !counted
+										? {
+												value: effectiveOps.length === 0 ? view.value : value,
+												expected,
+												delta: { ops: effectiveOps, bytes: effectiveOps.length === 0 ? 0 : bytes },
+												arrivals: incoming
+											}
+										: { value, expected, snapshots: view.snapshots, arrivals: incoming }
+								);
+							}
+							for (const view of [...full, ...again]) fallback.add(view);
+							yield* answer(conn, again, arrivals, shared, b, undefined, flushV);
+						}),
+					{ concurrency: 'unbounded', discard: true }
+				);
+				// Only the connections these models' views are on hear of the version, so an idle one sleeps; whoever wrote hears
+				// of it by `reached`.
+				yield* Effect.forEach(interested.keys(), hear, {
+					concurrency: 'unbounded',
+					discard: true
+				});
+				for (const view of fallback) view.conservative = true;
+				conservative += fallback.size;
+				yield* Effect.logDebug(
+					`live v=${routed} rows=${batch.length} views=${hit} patched=${patched} conservative=${fallback.size} reads=${reads}`
+				);
+			});
+
+			yield* Effect.gen(function* () {
+				while (true) {
+					const work = yield* Queue.take(lane);
+					if (work._tag === 'Barrier') yield* Deferred.succeed(work.done, undefined);
+					else if (work._tag === 'Reached')
+						yield* Effect.forEach(
+							[...conns.values()].filter((conn) => actor_ref(conn.authority.actor) === work.actor),
+							hear,
+							{ concurrency: 'unbounded', discard: true }
+						);
+					else
+						yield* flush().pipe(
+							Effect.catchDefect((defect) =>
+								Effect.logError('Live routing failed. Clients will reconnect.', defect).pipe(
+									Effect.andThen(
+										Effect.forEach([...conns.keys()], (id) => disconnect(id, true), {
+											discard: true
+										})
+									)
+								)
+							)
+						);
+				}
+			}).pipe(Effect.forkScoped);
+			yield* Effect.addFinalizer(() =>
+				Effect.forEach([...conns.keys()], (id) => disconnect(id), { discard: true })
+			);
+			const identityModels = new Set([
+				'sys_user',
+				'sys_team',
+				...membershipModels(manifest.workspace)
+			]);
+			let identityEpoch = 0;
+			/** An instance's `status` is the engine's own account of its reads: writing it is no news to them. */
+			const ownStatus = (c: Captured) => {
+				if (c.model !== 'sys_integration' || c.old === null || c.new === null) return false;
+				const changed = changedColumns(c);
+				return (
+					changed.has('status') &&
+					[...changed].every((column) => column === 'status' || column === 'revision')
+				);
+			};
+			/**
+			 * Each model's last commit, a decision on its held rows included, so a reader of one can tell whether it still stands
+			 * without asking the database.
+			 */
+			const writtenAt = new Map<string, number>();
+			/** The last commit that may have concerned any of them. */
+			let writtenAll = 0;
+			const applyCaptured = (captured: readonly Captured[]): number => {
+				if (captured.length === 0) return v;
+				v++;
+				const stored = storedCaptures(catalog, captured);
+				const mutated = new Set<string>();
+				for (const row of stored) mutated.add(row.model);
+				for (const row of stored) {
+					if (!ownStatus(row)) writtenAt.set(row.model, v);
+					const held = row.model === 'fus_approvals' ? heldModels(row) : [];
+					if (held === 'all') writtenAll = v;
+					else for (const model of held) writtenAt.set(model, v);
+				}
+				for (const model of mutated) {
+					if (identityModels.has(model)) {
+						identityEpoch++;
+						break;
+					}
+				}
+				const rows = Map.groupBy(stored, (row) => row.model);
+				const stale = (on: Depends) =>
+					[...on.models].some((model) => rows.get(model)?.some((row) => touches(on, row)) === true);
+				for (const [key, entry] of snapshotCache) if (stale(entry)) cacheDelete(key);
+				for (const [key, entry] of inflight) if (stale(entry)) inflight.delete(key);
+				pending.push(...stored.map((row) => ({ captured: row, version: v })));
+				queue();
+				return v;
+			};
+
+			return Live.of({
+				v: Effect.sync(() => v),
+				written: (model) => Math.max(writtenAt.get(model) ?? 0, writtenAll),
+				connect: (authority) =>
+					Stream.unwrap(
+						Effect.gen(function* () {
+							const frames = yield* Queue.dropping<
+								{ frame: Frame; bytes: number; taken: (() => void) | undefined },
+								Cause.Done
+							>(LIVE.connectionFrames);
+							let queuedBytes = 0;
+							const scope = yield* Scope.fork(generation);
+							const id = `c${++n}`;
+							const conn: Conn = {
+								id,
+								authority,
+								told: routed,
+								views: new Map(),
+								scope,
+								send: (frame, taken) =>
+									Effect.suspend(() => {
+										const bytes = bytesOf(JSON.stringify(frame));
+										if (
+											queuedBytes + bytes > LIVE.connectionQueueBytes ||
+											!Queue.offerUnsafe(frames, { frame, bytes, taken })
+										)
+											// A skipped delta would invalidate every later one. Reconnect for a new snapshot.
+											return disconnect(id, true);
+										queuedBytes += bytes;
+										return Effect.void;
+									}),
+								end: (discard) => {
+									Queue.endUnsafe(frames);
+									if (discard) Queue.shutdownUnsafe(frames);
+								}
+							};
+							if (conns.size >= LIVE.maxConnections) {
+								const oldest = conns.keys().next().value;
+								if (oldest !== undefined) yield* disconnect(oldest, true);
+							}
+							conns.set(id, conn);
+							yield* conn.send({ t: 'hello', conn: id, v: routed });
+							yield* Effect.addFinalizer(() => disconnect(id));
+							return Stream.fromQueue(frames).pipe(
+								Stream.map(({ frame, bytes, taken }) => {
+									queuedBytes -= bytes;
+									taken?.();
+									return frame;
+								})
+							);
+						})
+					),
+				authorityOf: (id) => Effect.sync(() => Option.fromNullishOr(conns.get(id)?.authority)),
+				register: Effect.fn('Live.register')(function* (
+					connId: string,
+					id: string,
+					view: LiveView
+				) {
+					const conn = conns.get(connId);
+					if (conn === undefined)
+						return yield* Effect.fail(
+							FuselageError.make('not_found', 'admission', 'the live connection is gone')
+						);
+					if (
+						conn.authority.membershipDay !== undefined &&
+						conn.authority.membershipDay !== (yield* bindings).today
+					) {
+						yield* disconnect(connId, true);
+						return yield* Effect.fail(
+							FuselageError.make('not_found', 'admission', 'the live connection is gone')
+						);
+					}
+					const plan = yield* compiler.compile(view.read, conn.authority);
+					const b = yield* bindings;
+					const reads = yield* viewReads(catalog, view.read, conn.authority, b);
+					if (!conn.views.has(id) && conn.views.size >= LIVE.perConnection)
+						return yield* Effect.fail(
+							FuselageError.make(
+								'too_many_subscriptions',
+								'admission',
+								`a connection holds at most ${LIVE.perConnection} live views`
+							)
+						);
+					yield* drop(conn, id);
+					const asked = view.permissions;
+					const state: View = {
+						read: view.read,
+						known: view.known,
+						permissions:
+							asked === undefined
+								? undefined
+								: {
+										...asked,
+										judged: new Map<string, Json>(),
+										wake: yield* Queue.sliding<void>(1)
+									},
+						id,
+						plan,
 						reads,
 						columns: reach(plan, reads),
-						permissions:
-							previous.permissions === undefined
-								? undefined
-								: { ...previous.permissions, judged: new Map<string, Json>() },
-						value: undefined,
-						known: undefined,
 						snapshots: new Map<string, ReadSnapshot>(),
-						plan
+						readVersion: 0,
+						bytes: 0,
+						valueBytes: 0,
+						value: undefined,
+						arrivalsAfter: undefined
 					};
-					conn.views.set(view.id, view);
-					index(conn, view);
-					views.push(view);
-				}
-				yield* answer(conn, views, undefined, new Map());
-			}),
-			close: Effect.fn('Live.close')(function* (release: string) {
-				cacheClear();
-				inflight.clear();
-				for (const conn of [...conns.values()]) {
-					yield* conn.send({ t: 'close', release });
-					yield* disconnect(conn.id);
-				}
-			})
-		});
-	})
-);
+					conn.views.set(id, state);
+					index(conn, state);
+					const { permissions } = state;
+					if (permissions !== undefined)
+						yield* Stream.fromQueue(permissions.wake).pipe(
+							Stream.runForEach(() => Effect.andThen(written, judgeRows(conn, id))),
+							Effect.forkIn(conn.scope)
+						);
+					const at = v;
+					syncToday(b.today);
+					// a registration naming the image it holds is answered from the cache too: `put` says `same` when it still is
+					const cacheable = !hasClockPred(view.read, conn.authority, plan.models);
+					if (cacheable) {
+						const sKey = scopeKey(catalog, conn.authority, view.read, plan.models, manifest);
+						const cached = cacheGet(`${sKey}\u0000${canonical(view.read)}`, b.today);
+						if (cached !== undefined) {
+							const expected = ++state.readVersion;
+							yield* put(conn, state, {
+								value: cached.answer.ok,
+								expected,
+								snapshots: cached.answer.snapshots
+							});
+							state.arrivalsAfter = v;
+							return;
+						}
+					}
+					const prefix = cacheable ? `${at}\u0000${b.today}\u0000` : `${at}\u0000${b.now}\u0000`;
+					yield* answer(conn, [state], undefined, inflight, b, prefix, cacheable ? at : undefined);
+					state.arrivalsAfter = v;
+				}),
+				drop: (connId, id) => {
+					const conn = conns.get(connId);
+					return conn === undefined ? Effect.void : drop(conn, id);
+				},
+
+				publish(captured: readonly Captured[]): number {
+					if (captured.length === 0) return v;
+					const nextV = applyCaptured(captured);
+					onDelta?.(captured);
+					return nextV;
+				},
+				identityEpoch: () => identityEpoch,
+				ingestDelta: (captured) =>
+					Effect.sync(() => {
+						applyCaptured(captured);
+					}),
+				sweep: Effect.sync(() => ({
+					conservative,
+					views: [...conns.values()].flatMap((conn) =>
+						[...conn.views.values()]
+							.filter((view) => view.conservative)
+							.map((view) => `${conn.id}/${view.id}`)
+					)
+				})),
+				retained: Effect.sync(() => retained),
+
+				reached: (authority) =>
+					Effect.asVoid(Queue.offer(lane, { _tag: 'Reached', actor: actor_ref(authority.actor) })),
+				settled: Effect.gen(function* () {
+					const done = yield* Deferred.make<void>();
+					yield* Queue.offer(lane, { _tag: 'Barrier', done });
+					yield* Deferred.await(done);
+				}),
+				authorize: Effect.fn('Live.authorize')(function* (connId: string, authority: Authority) {
+					const conn = conns.get(connId);
+					if (conn === undefined) return;
+					conn.authority = authority;
+					const views: View[] = [];
+					const b = yield* bindings;
+					for (const previous of [...conn.views.values()]) {
+						const plan = yield* compiler.compile(previous.read, authority);
+						const reads = yield* viewReads(catalog, previous.read, authority, b);
+						unindex(previous);
+						const view: View = {
+							...previous,
+							reads,
+							columns: reach(plan, reads),
+							permissions:
+								previous.permissions === undefined
+									? undefined
+									: { ...previous.permissions, judged: new Map<string, Json>() },
+							value: undefined,
+							known: undefined,
+							snapshots: new Map<string, ReadSnapshot>(),
+							plan
+						};
+						conn.views.set(view.id, view);
+						index(conn, view);
+						views.push(view);
+					}
+					yield* answer(conn, views, undefined, new Map());
+				}),
+				close: Effect.fn('Live.close')(function* (release: string) {
+					cacheClear();
+					inflight.clear();
+					for (const conn of [...conns.values()]) {
+						yield* conn.send({ t: 'close', release });
+						yield* disconnect(conn.id);
+					}
+				})
+			});
+		})
+	);
 
 export const LiveHubLive: Layer.Layer<Live, never, Manifest | Reads | TenantDb> = liveHub();

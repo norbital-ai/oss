@@ -45,7 +45,10 @@ it('exercises accordion, listbox, tree, LIFO dismiss, focus trap, shortcuts, res
 	expect(accPanel('sec3').hidden).toBe(false);
 
 	// 2. Listbox: filter + keyboard nav skipping disabled + select
-	const lbSearch = must(target.querySelector<HTMLInputElement>('[data-testid="lb-search"]'), 'lb-search');
+	const lbSearch = must(
+		target.querySelector<HTMLInputElement>('[data-testid="lb-search"]'),
+		'lb-search'
+	);
 	lbSearch.value = 'asia';
 	lbSearch.dispatchEvent(new Event('input', { bubbles: true }));
 	flushSync();
@@ -59,10 +62,18 @@ it('exercises accordion, listbox, tree, LIFO dismiss, focus trap, shortcuts, res
 	lb.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
 	flushSync();
 	// Skipped disabled 'jp' -> landed on 'us'
-	expect(must(target.querySelector<HTMLElement>('[data-lb-opt="us"]'), 'us').hasAttribute('data-highlighted')).toBe(true);
+	expect(
+		must(target.querySelector<HTMLElement>('[data-lb-opt="us"]'), 'us').hasAttribute(
+			'data-highlighted'
+		)
+	).toBe(true);
 	lb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
 	flushSync();
-	expect(must(target.querySelector<HTMLElement>('[data-lb-opt="us"]'), 'us').getAttribute('aria-selected')).toBe('true');
+	expect(
+		must(target.querySelector<HTMLElement>('[data-lb-opt="us"]'), 'us').getAttribute(
+			'aria-selected'
+		)
+	).toBe('true');
 
 	// 3. Tree: ArrowRight expands then descends; ArrowLeft ascends then collapses
 	const treeEl = must(target.querySelector<HTMLElement>('[data-testid="tree"]'), 'tree');
@@ -75,7 +86,9 @@ it('exercises accordion, listbox, tree, LIFO dismiss, focus trap, shortcuts, res
 	expect(must(target.querySelector<HTMLElement>('[data-tree-row="a-1"]'), 'a-1').tabIndex).toBe(0);
 	treeEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
 	flushSync();
-	expect(must(target.querySelector<HTMLElement>('[data-tree-row="root-a"]'), 'root-a').tabIndex).toBe(0);
+	expect(
+		must(target.querySelector<HTMLElement>('[data-tree-row="root-a"]'), 'root-a').tabIndex
+	).toBe(0);
 	treeEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
 	flushSync();
 	expect(target.querySelector('[data-tree-row="a-1"]')).toBeNull();
@@ -86,14 +99,17 @@ it('exercises accordion, listbox, tree, LIFO dismiss, focus trap, shortcuts, res
 	flushSync();
 	expect(target.querySelector('[data-testid="outer-layer"]')).not.toBeNull();
 	expect(target.querySelector('[data-testid="inner-layer"]')).not.toBeNull();
-	document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+	document.dispatchEvent(
+		new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+	);
 	flushSync();
 	expect(target.querySelector('[data-testid="inner-layer"]')).toBeNull();
 	expect(target.querySelector('[data-testid="outer-layer"]')).not.toBeNull();
 	// Clicking ignored trigger keeps outer open
-	must(target.querySelector<HTMLButtonElement>('[data-testid="open-outer"]'), 'open-outer').dispatchEvent(
-		new PointerEvent('pointerdown', { bubbles: true })
-	);
+	must(
+		target.querySelector<HTMLButtonElement>('[data-testid="open-outer"]'),
+		'open-outer'
+	).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
 	flushSync();
 	expect(target.querySelector('[data-testid="outer-layer"]')).not.toBeNull();
 	// Clicking outside closes outer
@@ -104,16 +120,30 @@ it('exercises accordion, listbox, tree, LIFO dismiss, focus trap, shortcuts, res
 	expect(target.querySelector('[data-testid="outer-layer"]')).toBeNull();
 
 	// 5. Focus trap: auto-focuses first, cycles Tab, restores opener on close
-	const opener = must(target.querySelector<HTMLButtonElement>('[data-testid="trap-opener"]'), 'trap-opener');
+	const opener = must(
+		target.querySelector<HTMLButtonElement>('[data-testid="trap-opener"]'),
+		'trap-opener'
+	);
 	opener.focus();
 	opener.click();
 	flushSync();
-	const trapDialog = must(target.querySelector<HTMLElement>('[data-testid="trap-dialog"]'), 'trap-dialog');
-	const trapFirst = must(target.querySelector<HTMLButtonElement>('[data-testid="trap-first"]'), 'trap-first');
-	const trapLast = must(target.querySelector<HTMLButtonElement>('[data-testid="trap-last"]'), 'trap-last');
+	const trapDialog = must(
+		target.querySelector<HTMLElement>('[data-testid="trap-dialog"]'),
+		'trap-dialog'
+	);
+	const trapFirst = must(
+		target.querySelector<HTMLButtonElement>('[data-testid="trap-first"]'),
+		'trap-first'
+	);
+	const trapLast = must(
+		target.querySelector<HTMLButtonElement>('[data-testid="trap-last"]'),
+		'trap-last'
+	);
 	expect(document.activeElement).toBe(trapFirst);
 	trapLast.focus();
-	trapDialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+	trapDialog.dispatchEvent(
+		new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+	);
 	expect(document.activeElement).toBe(trapFirst);
 	trapDialog.dispatchEvent(
 		new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
@@ -124,34 +154,59 @@ it('exercises accordion, listbox, tree, LIFO dismiss, focus trap, shortcuts, res
 	expect(document.activeElement).toBe(opener);
 
 	// 6. Shortcuts: mod+k works on window, skipped inside input; mod+enter allowed in input
-	window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true }));
-	const scInput = must(target.querySelector<HTMLInputElement>('[data-testid="shortcut-input"]'), 'sc-input');
-	scInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true }));
-	scInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+	window.dispatchEvent(
+		new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true })
+	);
+	const scInput = must(
+		target.querySelector<HTMLInputElement>('[data-testid="shortcut-input"]'),
+		'sc-input'
+	);
+	scInput.dispatchEvent(
+		new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true })
+	);
+	scInput.dispatchEvent(
+		new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })
+	);
 	expect(shortcuts).toEqual(['palette', 'submit']);
 
 	// 7. Resize: inverted ArrowLeft increases width by 20, clamps to max 600
-	const handle = must(target.querySelector<HTMLElement>('[data-testid="resize-handle"]'), 'resize-handle');
+	const handle = must(
+		target.querySelector<HTMLElement>('[data-testid="resize-handle"]'),
+		'resize-handle'
+	);
 	expect(handle.getAttribute('role')).toBe('separator');
 	expect(handle.getAttribute('aria-valuenow')).toBe('400');
-	handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+	handle.dispatchEvent(
+		new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })
+	);
 	flushSync();
 	expect(handle.getAttribute('data-width')).toBe('420');
-	handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+	handle.dispatchEvent(
+		new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+	);
 	flushSync();
 	expect(handle.getAttribute('data-width')).toBe('400');
 
 	// 8. Slider: ArrowRight (+5), PageUp (+50), End (100), Home (0)
-	const thumb = must(target.querySelector<HTMLElement>('[data-testid="slider-thumb"]'), 'slider-thumb');
+	const thumb = must(
+		target.querySelector<HTMLElement>('[data-testid="slider-thumb"]'),
+		'slider-thumb'
+	);
 	expect(thumb.getAttribute('aria-valuenow')).toBe('25');
-	thumb.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+	thumb.dispatchEvent(
+		new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+	);
 	flushSync();
 	expect(thumb.getAttribute('aria-valuenow')).toBe('30');
-	thumb.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+	thumb.dispatchEvent(
+		new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true })
+	);
 	flushSync();
 	expect(thumb.getAttribute('aria-valuenow')).toBe('100');
 	expect(thumb.getAttribute('data-percent')).toBe('100');
-	thumb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+	thumb.dispatchEvent(
+		new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })
+	);
 	flushSync();
 	expect(thumb.getAttribute('aria-valuenow')).toBe('0');
 
@@ -166,7 +221,10 @@ it('exercises accordion, listbox, tree, LIFO dismiss, focus trap, shortcuts, res
 	expect(pagerEl.getAttribute('data-page')).toBe('10');
 
 	// 10. Clipboard: copies and sets copied flag
-	const clipBtn = must(target.querySelector<HTMLButtonElement>('[data-testid="clip-btn"]'), 'clip-btn');
+	const clipBtn = must(
+		target.querySelector<HTMLButtonElement>('[data-testid="clip-btn"]'),
+		'clip-btn'
+	);
 	clipBtn.click();
 	await tick();
 	flushSync();
@@ -174,10 +232,16 @@ it('exercises accordion, listbox, tree, LIFO dismiss, focus trap, shortcuts, res
 	expect(clipBtn.getAttribute('data-copied')).toBe('true');
 
 	// 11. Field: ARIA wiring updates reactively when error clears
-	const fInput = must(target.querySelector<HTMLInputElement>('[data-testid="field-input"]'), 'field-input');
+	const fInput = must(
+		target.querySelector<HTMLInputElement>('[data-testid="field-input"]'),
+		'field-input'
+	);
 	expect(fInput.getAttribute('aria-invalid')).toBe('true');
 	expect(fInput.getAttribute('aria-describedby')).toBe('emp-code-desc emp-code-err');
-	must(target.querySelector<HTMLButtonElement>('[data-testid="field-clear-err"]'), 'clear-err').click();
+	must(
+		target.querySelector<HTMLButtonElement>('[data-testid="field-clear-err"]'),
+		'clear-err'
+	).click();
 	flushSync();
 	expect(fInput.getAttribute('aria-invalid')).toBeNull();
 	expect(fInput.getAttribute('aria-describedby')).toBe('emp-code-desc');
@@ -226,7 +290,11 @@ it('page_range and matches_shortcut pure helpers handle edge cases', () => {
 	expect(page_range(1, 10)).toEqual([1, 2, 'ellipsis', 10]);
 	expect(page_range(5, 10)).toEqual([1, 'ellipsis', 4, 5, 6, 'ellipsis', 10]);
 	expect(page_range(10, 10)).toEqual([1, 'ellipsis', 9, 10]);
-	expect(matches_shortcut(new KeyboardEvent('keydown', { key: 'k', metaKey: true }), 'mod+k')).toBe(true);
-	expect(matches_shortcut(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }), 'mod+k')).toBe(true);
+	expect(matches_shortcut(new KeyboardEvent('keydown', { key: 'k', metaKey: true }), 'mod+k')).toBe(
+		true
+	);
+	expect(matches_shortcut(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }), 'mod+k')).toBe(
+		true
+	);
 	expect(matches_shortcut(new KeyboardEvent('keydown', { key: 'k' }), 'mod+k')).toBe(false);
 });

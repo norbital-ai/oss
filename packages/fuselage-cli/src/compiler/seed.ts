@@ -7,7 +7,7 @@ import type { CheckDiagnostic } from '@norbital-ai/host-api';
 /**
  * The rows of a seed directory, in natural path order: every `**\/<model>.json[.gz]` under `dir` is
  * that model's rows, as stored; its `assets.json` and `assets/**` are not rows. `label` names `dir` in diagnostics (`seed/public`,
- * `seed/test`, a bank tree's `rows`).
+ * a bank tree's `rows`).
  */
 export const rowsIn = Effect.fn('fuselage.rowsIn')(function* (
 	dir: string,
@@ -54,9 +54,8 @@ export const rowsIn = Effect.fn('fuselage.rowsIn')(function* (
 	}
 	return pack;
 });
-/** A template's `seed/public/**` (`base`) or `seed/test/**` (`test`) rows. */
-export const seedPack = (root: string, errors: CheckDiagnostic[], name: 'base' | 'test' = 'base') =>
-	Effect.flatMap(Path.Path, (path) => {
-		const label = name === 'test' ? 'seed/test' : 'seed/public';
-		return rowsIn(path.join(root, label), label, errors);
-	});
+/** A template's `seed/public/**` (`base`) rows. */
+export const seedPack = (root: string, errors: CheckDiagnostic[]) =>
+	Effect.flatMap(Path.Path, (path) =>
+		rowsIn(path.join(root, 'seed/public'), 'seed/public', errors)
+	);

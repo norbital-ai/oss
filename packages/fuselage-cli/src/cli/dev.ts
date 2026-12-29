@@ -4,10 +4,8 @@
 // served through `serve_release` on host-api's `node_guests` runner, the calls fuselage-server makes: integration links,
 // `activate` (whose needs check is the only gate), deadline wakes and crons. The internal SPA is served from source by a
 // Vite dev server, so a page edit is a hot update; a model edit rebuilds the manifest and guest only.
-import { Effect, FileSystem, Option, Path, Scope, ScopedRef } from 'effect';
-import { HttpServerRequest, HttpServerResponse } from 'effect/http';
-import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer';
-import { createServer } from 'node:http';
+import { Effect, FiberSet, FileSystem, Path, Scope, ScopedRef } from 'effect';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { clientDevServer } from '../compiler/artifact/client.ts';
 import { fileURLToPath } from 'node:url';
 import {
@@ -25,12 +23,7 @@ import {
 	workspaceFiles
 } from '@norbital-ai/host-api/node';
 import { DOCS_DIR } from '@norbital-ai/fuselage/docs';
-import {
-	call,
-	serve_release,
-	node_ports,
-	response_error
-} from '@norbital-ai/fuselage/tooling';
+import { call, serve_release, node_ports } from '@norbital-ai/fuselage/tooling';
 import { HOST_API } from '@norbital-ai/fuselage/host-api';
 import { client_page } from '@norbital-ai/host-api';
 import { buildWorkspace, ToolFailure, watchWorkspace, type Built, type Log } from './build.ts';
@@ -76,11 +69,13 @@ export const tethered = Effect.fn('fuselage.tethered')(function* (root: string, 
 	const address = server.address();
 	const origin = `http://127.0.0.1:${address !== null && typeof address === 'object' ? address.port : 0}`;
 	yield* Effect.addFinalizer(() =>
-		fs.remove(record, { force: true }).pipe(
-			Effect.catchTag('PlatformError', (error) =>
-				error.reason._tag === 'NotFound' ? Effect.void : Effect.logWarning(error)
+		fs
+			.remove(record, { force: true })
+			.pipe(
+				Effect.catchTag('PlatformError', (error) =>
+					error.reason._tag === 'NotFound' ? Effect.void : Effect.logWarning(error)
+				)
 			)
-		)
 	);
 	return (built: Built) =>
 		Effect.gen(function* () {
@@ -117,6 +112,7 @@ export const dev = Effect.fn('fuselage.dev')(function* (
 	hostFile: string,
 	options: { readonly port: number; readonly log: Log }
 ) {
+	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
 	const io = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
 	const { facilities, serving } = yield* load_host(hostFile);
@@ -196,40 +192,105 @@ export const dev = Effect.fn('fuselage.dev')(function* (
 		'/'
 	);
 	// Fuselage's routes first, then the release's own files (brand icons, public page entries); a document is the SPA's
-	const app = Effect.gen(function* () {
-		const incoming = yield* HttpServerRequest.HttpServerRequest;
-		const request = yield* HttpServerRequest.toWeb(incoming);
-		const address = Option.getOrElse(incoming.remoteAddress, () => '127.0.0.1');
-		const { workspace, links, built, release } = yield* ScopedRef.get(active);
-		const pathname = new URL(incoming.url, public_url).pathname;
-		const response = yield* pathname.startsWith('/hooks/integration/') ||
-		pathname === '/hooks/oauth/callback'
-			? call(() => links.hook(request))
-			: pathname === '/__fuselage/integrations' || pathname.startsWith('/__fuselage/integrations/')
-				? call(() => links.admin(request))
-				: call(
-						async (signal) =>
-							(await workspace.handle(request, { address })) ??
-							(await workspace.render(request, { address, signal }))
-					);
-		if (response !== null) return HttpServerResponse.fromWeb(response);
-		const page = yield* client_page(built.artifact.dir, pathname);
-		if (page === undefined) return HttpServerResponse.empty({ status: 404 });
-		return page.document
-			? HttpServerResponse.text(client.document, {
-					headers: {
-						...page.headers,
-						'content-security-policy': yield* call((signal) => HOST_API.frame_policy(release, pathname, { signal }))
-					}
-				})
-			: yield* HttpServerResponse.file(page.file, { headers: page.headers });
-	}).pipe(Effect.catch((error) => Effect.succeed(response_error(error))));
-	const fuselage = yield* NodeHttpServer.makeHandler(app, { scope: yield* Effect.scope }).pipe(
-		Effect.provide(NodeHttpServer.layerHttpServices)
-	);
+	const handleWeb = (request: Request, address: string): Effect.Effect<Response, never> =>
+		Effect.gen(function* () {
+			const { workspace, links, built, release } = yield* ScopedRef.get(active);
+			const pathname = new URL(request.url).pathname;
+			const response = yield* pathname.startsWith('/hooks/integration/') ||
+			pathname === '/hooks/oauth/callback'
+				? call(() => links.hook(request))
+				: pathname === '/__fuselage/integrations' ||
+					  pathname.startsWith('/__fuselage/integrations/')
+					? call(() => links.admin(request))
+					: call(
+							async (signal) =>
+								(await workspace.handle(request, { address })) ??
+								(await workspace.render(request, { address, signal }))
+						);
+			if (response !== null) return response;
+			const page = yield* client_page(built.artifact.dir, pathname);
+			if (page === undefined) return new Response(null, { status: 404 });
+			if (page.document) {
+				const csp = yield* call((signal) => HOST_API.frame_policy(release, pathname, { signal }));
+				return new Response(client.document, {
+					status: 200,
+					headers: { ...page.headers, 'content-security-policy': csp }
+				});
+			}
+			const bytes = yield* fs.readFile(page.file);
+			return new Response(new Uint8Array(bytes), { status: 200, headers: page.headers });
+		}).pipe(
+			Effect.catch((error) =>
+				Effect.succeed(
+					Response.json(
+						{
+							error: {
+								code: 'internal',
+								message: error instanceof Error ? error.message : String(error)
+							}
+						},
+						{ status: 500 }
+					)
+				)
+			),
+			Effect.provide(io)
+		);
+	const runHandler = yield* FiberSet.makeRuntimePromise<never>();
+	const toWebRequest = async (incoming: IncomingMessage): Promise<Request> => {
+		const url = new URL(incoming.url ?? '/', public_url);
+		const headers = new Headers();
+		for (const [k, v] of Object.entries(incoming.headers)) {
+			if (v === undefined) continue;
+			if (Array.isArray(v)) for (const item of v) headers.append(k, item);
+			else headers.set(k, v);
+		}
+		const method = incoming.method ?? 'GET';
+		if (method === 'GET' || method === 'HEAD') return new Request(url, { method, headers });
+		const chunks: Buffer[] = [];
+		for await (const chunk of incoming) {
+			chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+		}
+		return new Request(url, { method, headers, body: Buffer.concat(chunks) });
+	};
+	const writeWebResponse = async (web: Response, res: ServerResponse): Promise<void> => {
+		const outHeaders: Record<string, string | string[]> = {};
+		web.headers.forEach((value, key) => {
+			const existing = outHeaders[key];
+			if (existing === undefined) outHeaders[key] = value;
+			else if (Array.isArray(existing)) existing.push(value);
+			else outHeaders[key] = [existing, value];
+		});
+		res.writeHead(web.status, outHeaders);
+		if (web.body === null) {
+			res.end();
+			return;
+		}
+		const reader = web.body.getReader();
+		try {
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				res.write(value);
+			}
+		} finally {
+			reader.releaseLock();
+			res.end();
+		}
+	};
 	// Vite answers its own module, asset and hot-update requests; everything else is Fuselage's
 	server.on('request', (request, response) =>
-		client.middlewares(request, response, () => fuselage(request, response))
+		client.middlewares(request, response, () => {
+			void (async () => {
+				const webReq = await toWebRequest(request);
+				const webRes = await runHandler(
+					handleWeb(webReq, request.socket.remoteAddress ?? '127.0.0.1')
+				);
+				await writeWebResponse(webRes, response);
+			})().catch((cause: unknown) => {
+				if (!response.headersSent) response.writeHead(500);
+				response.end(cause instanceof Error ? cause.message : String(cause));
+			});
+		})
 	);
 	yield* Effect.acquireRelease(
 		Effect.callback<void, ToolFailure>((resume) => {

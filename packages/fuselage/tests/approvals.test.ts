@@ -10,7 +10,7 @@ import {
 	sameFlow,
 	type Request
 } from '../src/engine/approvals/route.ts';
-import { decisionsFor, moveOf, transition } from '../src/engine/approvals/machine.ts';
+import { decisionsFor, moveOf, transition } from '../src/engine/approvals/machine.kernel.ts';
 import { rowApproval } from '../src/engine/approvals/lock.ts';
 import { inboxRequests } from '../src/engine/approvals/inbox.ts';
 import { Checkpoint } from '../src/engine/approvals/snapshot.ts';
@@ -70,7 +70,8 @@ describe('approval flows', () => {
 			at: '2026-10-25T00:00:00.000Z',
 			by: 'Requester',
 			label: null,
-			revision: 1, decided: false
+			revision: 1,
+			decided: false
 		};
 		for (const status of ['Pending', 'ChangesRequested']) {
 			const rows = [{ ...row, status }];
@@ -89,23 +90,26 @@ describe('approval flows', () => {
 			{ id: 'request', mine: false, canDecide: true }
 		]);
 	});
-	it.effect('decodes held approval steps and fails on malformed stored metadata, never reading it as free', () =>
-		Effect.gen(function* () {
-			const held = {
-				request_id: 'request', revision: 1,
-				status: request.status,
-				step: request.step,
-				steps: request.route.steps,
-				requester: 'Requester'
-			};
-			expect(yield* rowApproval(held)).toEqual(held);
-			for (const malformed of [
-				{ ...held, steps: [] },
-				{ ...held, steps: [{ name: 'Manager', teams: [], users: [42], required: 1 }] },
-				{ ...held, status: 'Approved' }
-			])
-				expect(yield* Effect.flip(rowApproval(malformed))).toMatchObject({ code: 'corrupt' });
-		})
+	it.effect(
+		'decodes held approval steps and fails on malformed stored metadata, never reading it as free',
+		() =>
+			Effect.gen(function* () {
+				const held = {
+					request_id: 'request',
+					revision: 1,
+					status: request.status,
+					step: request.step,
+					steps: request.route.steps,
+					requester: 'Requester'
+				};
+				expect(yield* rowApproval(held)).toEqual(held);
+				for (const malformed of [
+					{ ...held, steps: [] },
+					{ ...held, steps: [{ name: 'Manager', teams: [], users: [42], required: 1 }] },
+					{ ...held, status: 'Approved' }
+				])
+					expect(yield* Effect.flip(rowApproval(malformed))).toMatchObject({ code: 'corrupt' });
+			})
 	);
 	it('snapshots literal steps and refuses an empty route', () => {
 		const verdict = Verdict.approve({
@@ -147,7 +151,9 @@ describe('approval flows', () => {
 			...request,
 			route: {
 				...request.route,
-				steps: [{ name: 'Peer review', teams: ['finance'], users: ['requester', 'manager'], required: 1 }]
+				steps: [
+					{ name: 'Peer review', teams: ['finance'], users: ['requester', 'manager'], required: 1 }
+				]
 			}
 		};
 		for (const auth of [
@@ -203,7 +209,8 @@ describe('approval flows', () => {
 				at: '2026-10-25T00:00:00.000Z',
 				by: 'Requester',
 				label: null,
-				revision: 1, decided: false
+				revision: 1,
+				decided: false
 			}
 		];
 		expect(inboxRequests(rows, as('requester', 'finance', true))).toMatchObject([

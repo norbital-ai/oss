@@ -9,7 +9,12 @@ import type { RecordCapabilities, RecordParentContext } from '../src/record/type
 import type { ViewFuselage } from '../src/client/contract.ts';
 import { READ_LIMIT } from '../src/read/request.ts';
 import { committed } from './act-envelope.ts';
-import { read_catalog_of, scriptedFuselage, type ReadReply, type Script } from './scripted-fuselage.ts';
+import {
+	read_catalog_of,
+	scriptedFuselage,
+	type ReadReply,
+	type Script
+} from './scripted-fuselage.ts';
 
 export const required = <A>(value: A | null | undefined): A => {
 	assert.ok(value !== null && value !== undefined);
@@ -131,28 +136,42 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 	const read_catalog = script.read_catalog ?? read_catalog_of(script.catalog ?? {});
 	type Levels = NonNullable<ReturnType<typeof query_levels>>;
 	const plain = (value: Value | undefined): value is Readonly<Record<string, Value>> =>
-		value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype;
+		value !== null &&
+		typeof value === 'object' &&
+		Object.getPrototypeOf(value) === Object.prototype;
 	/** The host answers exactly a node's requested fields (absent values as null, refs as ids), its row state and its nested layers. */
 	const project = (levels: Levels, path: string, node: Json, row: Value): Value => {
 		const level = levels[path];
 		if (level === undefined || !plain(row)) return row;
 		const request = jsonRecord(node);
-		const named = Array.isArray(request.fields) ? request.fields.filter((field) => typeof field === 'string') : undefined;
+		const named = Array.isArray(request.fields)
+			? request.fields.filter((field) => typeof field === 'string')
+			: undefined;
 		const out: Record<string, Value> = {};
 		for (const field of new Set(['id', ...(named ?? Object.keys(level.fields))])) {
 			const value = row[field] ?? null;
 			// a single-target ref read as a field (not a layer) answers its target's id
 			const kind = level.fields[field];
-			out[field] = kind?.kind === 'ref' && typeof kind.to === 'string' && plain(value) && typeof value.id === 'string'
-				? value.id : value;
+			out[field] =
+				kind?.kind === 'ref' &&
+				typeof kind.to === 'string' &&
+				plain(value) &&
+				typeof value.id === 'string'
+					? value.id
+					: value;
 		}
 		for (const [key, value] of Object.entries(row)) if (key.startsWith('$')) out[key] = value;
 		for (const [key, child] of Object.entries(request)) {
 			if (queryOptions.has(key)) continue;
 			const value = row[key] ?? null;
-			out[key] = jsonRecord(child).aggregate !== undefined ? value
-				: Array.isArray(value) ? value.map((item) => project(levels, `${path}.${key}`, child, item))
-				: value === null ? null : project(levels, `${path}.${key}`, child, value);
+			out[key] =
+				jsonRecord(child).aggregate !== undefined
+					? value
+					: Array.isArray(value)
+						? value.map((item) => project(levels, `${path}.${key}`, child, item))
+						: value === null
+							? null
+							: project(levels, `${path}.${key}`, child, value);
 		}
 		return out;
 	};
@@ -160,7 +179,12 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 	 * A search page has no total, nor a later page (`after`): its first page counted. A first page counts its rows when
 	 * the script names none.
 	 */
-	const projectPage = (levels: Levels | undefined, root: string, node: Json, page: Value): Value => {
+	const projectPage = (
+		levels: Levels | undefined,
+		root: string,
+		node: Json,
+		page: Value
+	): Value => {
 		if (levels === undefined || !plain(page) || !Array.isArray(page.rows)) return page;
 		const { total, ...rest } = page,
 			request = jsonRecord(node);
@@ -169,7 +193,17 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 			? { ...rest, rows }
 			: { ...rest, rows, total: total ?? rows.length };
 	};
-	const queryOptions = new Set(['query', 'where', 'fields', 'order_by', 'limit', 'after', 'as_of', 'search', 'aggregate']);
+	const queryOptions = new Set([
+		'query',
+		'where',
+		'fields',
+		'order_by',
+		'limit',
+		'after',
+		'as_of',
+		'search',
+		'aggregate'
+	]);
 	// Native requests nest each relation under its root. Only this assertion helper projects their paths into `layers`.
 	const query = async (request: Json | undefined): Promise<Value | Response> => {
 		const paths = jsonRecord(request ?? {});
@@ -177,9 +211,10 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 		for (const [root, layer] of Object.entries(paths)) {
 			if (root.includes('.')) throw new Error('A read fixture requires nested root requests.');
 			const layers: Record<string, Json> = {};
-			const own = (node: Json): Record<string, Json> => Object.fromEntries(
-				Object.entries(jsonRecord(node)).filter(([key]) => queryOptions.has(key))
-			);
+			const own = (node: Json): Record<string, Json> =>
+				Object.fromEntries(
+					Object.entries(jsonRecord(node)).filter(([key]) => queryOptions.has(key))
+				);
 			const visit = (node: Json, prefix: string) => {
 				for (const [key, child] of Object.entries(jsonRecord(node))) {
 					if (queryOptions.has(key)) continue;
@@ -211,7 +246,11 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 				...(input.query === undefined ? {} : { query: input.query })
 			});
 			if (row instanceof Response) return row;
-			answer[root] = projectPage(levels, root, layer, { rows: row === null ? [] : [row], next: null, total: row === null ? 0 : 1 });
+			answer[root] = projectPage(levels, root, layer, {
+				rows: row === null ? [] : [row],
+				next: null,
+				total: row === null ? 0 : 1
+			});
 		}
 		return answer;
 	};
@@ -238,7 +277,9 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 		changes: (read, emit) => script.changes?.(read, emit) ?? (() => {}),
 		...(script.start === undefined ? {} : { start: script.start }),
 		...(script.sync_control === undefined ? {} : { sync_control: script.sync_control }),
-		...(script.operation_outputs === undefined ? {} : { operation_outputs: script.operation_outputs }),
+		...(script.operation_outputs === undefined
+			? {}
+			: { operation_outputs: script.operation_outputs }),
 		read_catalog,
 		...(script.catalog === undefined ? {} : { catalog: script.catalog }),
 		...(script.runs === undefined ? {} : { runs: script.runs }),

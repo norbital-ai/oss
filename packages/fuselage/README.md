@@ -2,14 +2,14 @@
 
 Fuselage is the framework a Norbital workspace is written in, and the engine a host runs it with. A workspace is a source
 tree of `+`-files: models, policies, automations, integrations and pages. The `fuselage` command
-([`@norbital-ai/fuselage-cli`](../fuselage-cli), a devDependency) checks it, tests it and builds it into a release, and a
+([`@norbital-ai/fuselage-cli`](../fuselage-cli), a devDependency) checks it, formally verifies it and builds it into a release, and a
 host serves that release.
 
 ```sh
 bun add --exact @norbital-ai/fuselage
 bun add --exact --dev @norbital-ai/fuselage-cli
 bunx fuselage check
-bunx fuselage test
+bunx fuselage verify
 bunx fuselage build
 ```
 
@@ -21,6 +21,8 @@ For workspace source:
 
 - `@norbital-ai/fuselage`: the declaration functions and their types.
 - `@norbital-ai/fuselage/errors`: typed failures and refusals.
+- `@norbital-ai/fuselage/pure`: zero-dependency pure value types, exact BigInt decimal arithmetic, calendar dates/instants,
+  and CAS table primitives (`getRow`, `putRow`, `atomicUpdate`) for `src/service/` modules and colocated TLA+ verify specs.
 - `@norbital-ai/fuselage/page`: a page's context types, the connection components (`Connections`, `IntegrationCard`,
   `IntegrationSetup`) with their state helpers, and `file_ref`.
 

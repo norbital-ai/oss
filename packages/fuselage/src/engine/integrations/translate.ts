@@ -26,7 +26,13 @@ import { WorkspaceNotices } from '../notifications/workspace.ts';
 import { Ai } from '../ports.ts';
 import { enqueueDrain } from '../runs/queue.ts';
 import { iso } from '../runs/time.ts';
-import { languagesOf, MARKS_KEY, marksOf, TRANSLATE, translatedModels } from '../runs/translation.ts';
+import {
+	languagesOf,
+	MARKS_KEY,
+	marksOf,
+	TRANSLATE,
+	translatedModels
+} from '../runs/translation.ts';
 import { Live, Manifest, Wake, type RunHandler } from '../services.ts';
 import { Chain } from '../write/sql.ts';
 
@@ -234,7 +240,10 @@ export const translateRun = Effect.gen(function* () {
 	};
 
 	/** What an answer keeps of `text`; none where it leaves a language out. */
-	const keptOf = (text: string, { of, to }: (typeof Answer.Type)['texts'][number]): Kept | undefined => {
+	const keptOf = (
+		text: string,
+		{ of, to }: (typeof Answer.Type)['texts'][number]
+	): Kept | undefined => {
 		const others = languages
 			.filter((language) => language !== of)
 			.map((language) => [language, to[language]?.trim() ?? ''] as const);
@@ -326,15 +335,13 @@ export const translateRun = Effect.gen(function* () {
 		Effect.gen(function* () {
 			if (models.size === 0) return { translated: 0 };
 			yield* clearOutdated;
-			if (
-				!(yield* servesModel(ai, MODEL).pipe(facility))
-			)
+			if (!(yield* servesModel(ai, MODEL).pipe(facility)))
 				return { translated: 0, waits: 'the host has no model for this work' };
 			let calls = 0,
 				answered = 0,
 				rows = 0;
 			for (const [model, fields] of models)
-				for (let after = ''; ; ) {
+				for (let after = ''; ;) {
 					const waiting = yield* nextRows(model, fields, after),
 						last = waiting.at(-1);
 					if (last === undefined) break;

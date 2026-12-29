@@ -1,7 +1,10 @@
 import * as Schema from 'effect/Schema';
 
 /** A catalogue message's `{placeholder}` values. */
-export const MessageValues = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]));
+export const MessageValues = Schema.Record(
+	Schema.String,
+	Schema.Union([Schema.String, Schema.Number])
+);
 export type MessageValues = typeof MessageValues.Type;
 
 /**

@@ -38,48 +38,93 @@ const manifest = {
 	needs: []
 } satisfies EngineManifest;
 
-it.live('a parent write admits its child file upload, without admitting read-only or excluded child fields', () =>
-	Effect.scoped(Effect.gen(function* () {
-		const nested = {
-			...manifest,
-			models: {
-				forms: { description: 'Form', record_label: 'record.title', fields: { title: { kind: 'text' } } },
-				attachments: { description: 'Attachment', record_label: 'record.title', fields: { title: { kind: 'text' }, file: { kind: 'file', accept: ['image/png'], max: '1MiB' }, restricted: { kind: 'file', accept: ['image/png'], max: '1MiB', optional: true } } }
-			},
-			relationships: { 'attachments.form': { to: 'forms', inverse: 'attachments', owned: true } },
-			exposures: { forms: {
-				queries: { default: { forms: { fields: 'all' }, 'forms.attachments': { fields: 'all' } } },
-				create: { columns: { forms: ['title'], 'forms.attachments': ['title', 'file', 'restricted'] } },
-				update: { columns: { forms: ['title'], 'forms.attachments': ['file'] } }
-			} },
-			policies: {
-				writer: { description: 'Creates attachments through forms', grants: { forms: { create: { columns: { forms: ['title'], 'forms.attachments': ['title', 'file'] } } } } },
-				editor: { description: 'Updates attachment files through forms', grants: { forms: { update: {} } } },
-				reader: { description: 'Reads forms', grants: { forms: { queries: { default: {} } } } }
-			}
-		} satisfies EngineManifest;
-		const context = yield* Layer.build(TestWorkspace.layer({ manifest: nested }));
-		const t = Context.get(context, TestWorkspace);
-		const writer = yield* t.as(t.member(['writer']));
-		const editor = yield* t.as(t.member(['editor']));
-		const reader = yield* t.as(t.member(['reader']));
-		const bytes = new Uint8Array([1, 2, 3]);
-		const input = { name: 'page.png', mime: 'image/png', bytes };
-		expect((yield* writer.upload('attachments.file', input)).kind).toBe('committed');
-		expect((yield* editor.upload('attachments.file', input)).kind).toBe('committed');
-		expect(yield* Effect.flip(reader.upload('attachments.file', input))).toMatchObject({ code: 'forbidden' });
-		expect(yield* Effect.flip(writer.upload('attachments.restricted', input))).toMatchObject({ code: 'forbidden' });
-		const direct = yield* Effect.flip(act_reply(yield* route_fixture(context), writer.authority, {
-			acts: { 'attachments.create': [{ title: 'direct' }] }, issued_at: t.clock.now()
-		}));
-		expect(direct).toMatchObject({ code: 'unknown_callable' });
-	}))
+it.live(
+	'a parent write admits its child file upload, without admitting read-only or excluded child fields',
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const nested = {
+					...manifest,
+					models: {
+						forms: {
+							description: 'Form',
+							record_label: 'record.title',
+							fields: { title: { kind: 'text' } }
+						},
+						attachments: {
+							description: 'Attachment',
+							record_label: 'record.title',
+							fields: {
+								title: { kind: 'text' },
+								file: { kind: 'file', accept: ['image/png'], max: '1MiB' },
+								restricted: { kind: 'file', accept: ['image/png'], max: '1MiB', optional: true }
+							}
+						}
+					},
+					relationships: {
+						'attachments.form': { to: 'forms', inverse: 'attachments', owned: true }
+					},
+					exposures: {
+						forms: {
+							queries: {
+								default: { forms: { fields: 'all' }, 'forms.attachments': { fields: 'all' } }
+							},
+							create: {
+								columns: { forms: ['title'], 'forms.attachments': ['title', 'file', 'restricted'] }
+							},
+							update: { columns: { forms: ['title'], 'forms.attachments': ['file'] } }
+						}
+					},
+					policies: {
+						writer: {
+							description: 'Creates attachments through forms',
+							grants: {
+								forms: {
+									create: { columns: { forms: ['title'], 'forms.attachments': ['title', 'file'] } }
+								}
+							}
+						},
+						editor: {
+							description: 'Updates attachment files through forms',
+							grants: { forms: { update: {} } }
+						},
+						reader: { description: 'Reads forms', grants: { forms: { queries: { default: {} } } } }
+					}
+				} satisfies EngineManifest;
+				const context = yield* Layer.build(TestWorkspace.layer({ manifest: nested }));
+				const t = Context.get(context, TestWorkspace);
+				const writer = yield* t.as(t.member(['writer']));
+				const editor = yield* t.as(t.member(['editor']));
+				const reader = yield* t.as(t.member(['reader']));
+				const bytes = new Uint8Array([1, 2, 3]);
+				const input = { name: 'page.png', mime: 'image/png', bytes };
+				expect((yield* writer.upload('attachments.file', input)).kind).toBe('committed');
+				expect((yield* editor.upload('attachments.file', input)).kind).toBe('committed');
+				expect(yield* Effect.flip(reader.upload('attachments.file', input))).toMatchObject({
+					code: 'forbidden'
+				});
+				expect(yield* Effect.flip(writer.upload('attachments.restricted', input))).toMatchObject({
+					code: 'forbidden'
+				});
+				const direct = yield* Effect.flip(
+					act_reply(yield* route_fixture(context), writer.authority, {
+						acts: { 'attachments.create': [{ title: 'direct' }] },
+						issued_at: t.clock.now()
+					})
+				);
+				expect(direct).toMatchObject({ code: 'unknown_callable' });
+			})
+		)
 );
 
 it.live('message attachments download for the conversation, not for every member', () =>
 	Effect.scoped(
 		Effect.gen(function* () {
-			const context = yield* Layer.build(with_accounts(TestWorkspace.layer({ manifest }), [{ id: 'whatsapp', integration: 'whatsapp' }]));
+			const context = yield* Layer.build(
+				with_accounts(TestWorkspace.layer({ manifest }), [
+					{ id: 'whatsapp', integration: 'whatsapp' }
+				])
+			);
 			const t = Context.get(context, TestWorkspace),
 				agents = Context.get(context, Agents),
 				route = yield* route_fixture(context);
@@ -310,7 +355,13 @@ it.live(
 					if (authority === null) throw new Error(`Missing ${id}`);
 					who[id] = authority;
 				}
-				const call = (as: string, method: string, rest: string, body?: Uint8Array<ArrayBuffer>, type = 'image/png') =>
+				const call = (
+					as: string,
+					method: string,
+					rest: string,
+					body?: Uint8Array<ArrayBuffer>,
+					type = 'image/png'
+				) =>
 					route.handle(
 						who[as] ?? null,
 						new Request(`http://cell/__fuselage/files/${rest}`, {
@@ -333,14 +384,20 @@ it.live(
 				);
 				expect((yield* call('root', 'GET', photo.id)).status).toBe(404); // Ann's, in no conversation the administrator reads
 				const o = (yield* act_reply(route, (yield* t.as(t.admin)).authority, {
-					acts: { 'photos.create': [{ name: 'pump', photo: { id: photo.id, name: photo.name, mime: photo.mime } }] },
+					acts: {
+						'photos.create': [
+							{ name: 'pump', photo: { id: photo.id, name: photo.name, mime: photo.mime } }
+						]
+					},
 					issued_at: t.clock.now()
 				})).outcome;
 				expect(o.kind).toBe('committed');
 				expect((yield* call('root', 'GET', photo.id)).status).toBe(200); // the record's reader
 				expect((yield* call('bob', 'GET', photo.id)).status).toBe(404); // no grant on photos
 				// a drawing shows as a picture with its own styles; opened by itself it downloads, and runs nothing
-				const drawn = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><style>text{fill:red}</style></svg>');
+				const drawn = new TextEncoder().encode(
+					'<svg xmlns="http://www.w3.org/2000/svg"><style>text{fill:red}</style></svg>'
+				);
 				const drawing = yield* Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String }))(
 					yield* json(yield* call('ann', 'PUT', 'sys_conversation.inputs', drawn, 'image/svg+xml'))
 				);
@@ -502,7 +559,9 @@ it.live("a file sync's upload keeps its dotted field: `<model>.$import.<sync>`",
 				text: `INSERT INTO sys_user (id, email, name, kind, admin) VALUES ('root', 'r@x.test', 'Root', 'staff', true)`,
 				params: []
 			});
-			const root = present(yield* new Authorities(synced, 'test').member(t.db, 'bootstrap', 'root'));
+			const root = present(
+				yield* new Authorities(synced, 'test').member(t.db, 'bootstrap', 'root')
+			);
 			const response = yield* route.handle(
 				root,
 				new Request('http://cell/__fuselage/files/documents.%24import.sheet', {
@@ -527,4 +586,115 @@ it.live("a file sync's upload keeps its dotted field: `<model>.$import.<sync>`",
 			).toBe('documents.$import.sheet');
 		})
 	)
+);
+
+it.live(
+	'a filename containing another file id never grants read or write authorization to that file',
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const scoped = {
+					...manifest,
+					models: {
+						dossiers: {
+							description: 'Dossiers',
+							record_label: 'record.title',
+							fields: {
+								title: { kind: 'text' },
+								owner: { kind: 'text' },
+								attachments: {
+									kind: 'file',
+									many: true,
+									accept: ['text/plain'],
+									max: '1MiB',
+									optional: true
+								}
+							}
+						}
+					},
+					exposures: {
+						dossiers: {
+							queries: { default: { dossiers: { fields: 'all' } } },
+							create: { columns: { dossiers: ['title', 'owner', 'attachments'] } }
+						}
+					},
+					policies: {
+						member: {
+							description: 'Reads and creates own dossiers',
+							grants: {
+								dossiers: {
+									queries: {
+										default: { scopes: { dossiers: { owner: { eq: { var: 'actor.id' } } } } }
+									},
+									create: { columns: { dossiers: ['title', 'owner', 'attachments'] } }
+								}
+							}
+						}
+					}
+				} satisfies EngineManifest;
+				const context = yield* Layer.build(TestWorkspace.layer({ manifest: scoped }));
+				const t = Context.get(context, TestWorkspace);
+				const route = yield* route_fixture(context);
+				const victimUser = t.member(['member']);
+				const attackerUser = t.member(['member']);
+				const victim = yield* t.as(victimUser);
+				const attacker = yield* t.as(attackerUser);
+
+				const victimUpload = yield* victim.upload('dossiers.attachments', {
+					name: 'secret.txt',
+					mime: 'text/plain',
+					bytes: new TextEncoder().encode('top-secret')
+				});
+				expect(victimUpload.kind).toBe('committed');
+				if (victimUpload.kind !== 'committed') return;
+				const victimRef = victimUpload.output;
+				yield* act_reply(route, victim.authority, {
+					acts: {
+						'dossiers.create': [
+							{ title: 'Victim dossier', owner: victimUser.id, attachments: [victimRef] }
+						]
+					},
+					issued_at: t.clock.now()
+				});
+
+				const spoofUpload = yield* attacker.upload('dossiers.attachments', {
+					name: `copy-${victimRef.id}.txt`,
+					mime: 'text/plain',
+					bytes: new TextEncoder().encode('benign')
+				});
+				expect(spoofUpload.kind).toBe('committed');
+				if (spoofUpload.kind !== 'committed') return;
+				const spoofRef = spoofUpload.output;
+				yield* act_reply(route, attacker.authority, {
+					acts: {
+						'dossiers.create': [
+							{ title: 'Attacker dossier', owner: attackerUser.id, attachments: [spoofRef] }
+						]
+					},
+					issued_at: t.clock.now()
+				});
+
+				const download = yield* route.handle(
+					attacker.authority,
+					new Request(`http://cell/__fuselage/files/${victimRef.id}`, { method: 'GET' })
+				);
+				expect(download.status).toBe(404);
+
+				const stolen = yield* act_reply(route, attacker.authority, {
+					acts: {
+						'dossiers.create': [
+							{
+								title: 'Batch hijack attempt',
+								owner: attackerUser.id,
+								attachments: [spoofRef, victimRef]
+							}
+						]
+					},
+					issued_at: t.clock.now()
+				});
+				expect(stolen).toMatchObject({
+					outcome: { kind: 'refused', code: 'not_found', field: 'attachments' }
+				});
+			})
+		)
 );

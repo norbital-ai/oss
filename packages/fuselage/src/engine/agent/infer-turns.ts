@@ -12,16 +12,17 @@ import { Clock, Effect, Option, Result, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import type { CrossAnswer } from '../contracts.ts';
 import type { Ai, GuestIsolates } from '../ports.ts';
-import {
-	type InferTool,
-	type ModelFile,
-	modelAnswer,
-	ModelIdle,
-	TRANSIENT_RETRIES
-} from './ai.ts';
+import { type InferTool, type ModelFile, modelAnswer, ModelIdle, TRANSIENT_RETRIES } from './ai.ts';
 import { bound } from './context.ts';
 import type { InferArgs } from './infer-args.ts';
-import { type DraftScripts, type InferMode, type InferOffer, REFUSE, RUN_JS, SUBMIT } from './infer-offer.ts';
+import {
+	type DraftScripts,
+	type InferMode,
+	type InferOffer,
+	REFUSE,
+	RUN_JS,
+	SUBMIT
+} from './infer-offer.ts';
 import type { InferOutput } from './infer-output.ts';
 import { given, isList, isObj } from './json.ts';
 import { runJs } from './run-js.ts';
@@ -174,12 +175,13 @@ const script = Effect.fnUntraced(function* (
 		scopeDts: scripts.scopeDts,
 		typeService: scripts.typeService
 	}).pipe(
-		Effect.catch((e) =>
-			Effect.succeed({ kind: 'done' as const, value: { error: e.message } })
-		)
+		Effect.catch((e) => Effect.succeed({ kind: 'done' as const, value: { error: e.message } }))
 	);
 	// (only a call of `ctx` waits for a person, and this script has none)
-	const result: Json = outcome.kind === 'done' ? outcome.value : { error: `a draft script called ${outcome.inner.name}` };
+	const result: Json =
+		outcome.kind === 'done'
+			? outcome.value
+			: { error: `a draft script called ${outcome.inner.name}` };
 	const value = returned(result);
 	if (value !== undefined) inference.draft = value;
 	return { result };
@@ -325,9 +327,7 @@ const answerCall = (batch: Batch, working: boolean) =>
 		const { id, name } = call,
 			{ clock, inference } = batch,
 			started = clock.currentTimeMillisUnsafe();
-		const { result, ends } = stopped
-			? SKIPPED
-			: yield* attempted(batch, call, malformed, working);
+		const { result, ends } = stopped ? SKIPPED : yield* attempted(batch, call, malformed, working);
 		yield* say(
 			batch,
 			{ role: 'tool', content: { id, name, result: bound(result, 'Narrow the call.') } },

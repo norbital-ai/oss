@@ -3,7 +3,17 @@
 // first seen, and again when what is installed has changed.
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import {
+	lstat,
+	mkdir,
+	readdir,
+	readFile,
+	rename,
+	rm,
+	stat,
+	utimes,
+	writeFile
+} from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { Clock, Effect, Schema } from 'effect';
@@ -19,27 +29,43 @@ export const localStore = (): string =>
 const DAY = 86_400_000;
 const UNUSED = 14 * DAY;
 
-const stampOf = async (modules: string) => {
+const stampOf = async (modules: string, roots?: readonly string[]) => {
 	const hash = createHash('sha256').update(RULE);
+	const rootSet = roots === undefined ? undefined : new Set(roots);
+	if (roots !== undefined) hash.update(`\0roots=${[...roots].sort().join(',')}`);
 	const seen = async (path: string) => {
 		const { ino, mtimeMs, size } = await stat(path);
 		return `${path}\0${ino}\0${mtimeMs}\0${size}`;
 	};
 	const said = await Promise.all(
-		(await packagesIn(modules)).map(async ([name, dir]) =>
-			!existsSync(join(dir, 'package.json'))
-				? []
-				: name.startsWith('@norbital-ai/') || (await lstat(dir)).isSymbolicLink()
-					? Promise.all((await readdir(dir)).map((entry) => seen(join(dir, entry))))
-					: [await seen(join(dir, 'package.json'))]
-		)
+		(await packagesIn(modules)).map(async ([name, dir]) => {
+			if (!existsSync(join(dir, 'package.json'))) return [];
+			const linked = (await lstat(dir)).isSymbolicLink();
+			// In a monorepo `node_modules`, unrelated symlinked app workspaces (e.g. `colony`, `website`) are
+			// outside a scoped `roots` graph and should not bust the cache on app edits.
+			if (
+				rootSet !== undefined &&
+				linked &&
+				!name.startsWith('@norbital-ai/') &&
+				!rootSet.has(name)
+			) {
+				return [];
+			}
+			if (name.startsWith('@norbital-ai/') || linked) {
+				const entries = (await readdir(dir)).filter(
+					(entry) => !entry.startsWith('.') && entry !== 'node_modules'
+				);
+				return Promise.all(entries.map((entry) => seen(join(dir, entry))));
+			}
+			return [await seen(join(dir, 'package.json'))];
+		})
 	);
 	for (const each of said.flat().sort()) hash.update(`${each}\n`);
 	return hash.digest('hex');
 };
 /** What tells one installation from another: every package's manifest, and what lies in those built on this machine. */
-export const installation = (modules: string) =>
-	Effect.tryPromise({ try: () => stampOf(modules), catch: typingFailed });
+export const installation = (modules: string, roots?: readonly string[]) =>
+	Effect.tryPromise({ try: () => stampOf(modules, roots), catch: typingFailed });
 /** Marks a set's folders as used, and removes the folders and the sets that nobody has used for two weeks. */
 const sweep = async (store: string, sets: string, { folders }: PackageSet) => {
 	const now = new Date();
@@ -59,17 +85,20 @@ const Filed = Schema.fromJsonString(
 	Schema.Struct({ stamp: Schema.String, at: Schema.Number, set: PackageSet })
 );
 
-/** The packages installed in `modules`, as `store` keeps them: a host's own, or this user's. */
+/** The packages installed in `modules`, as `store` keeps them: a host's own, or this user's.
+ * When `roots` is given, only those top-level packages and their transitive type dependencies are filed. */
 export const installed = Effect.fn('hostApi.types.installed')(function* (
 	modules: string,
-	store: string = localStore()
+	store: string = localStore(),
+	roots?: readonly string[]
 ) {
 	const sets = `${store}-sets`,
-		file = join(
-			sets,
-			`${createHash('sha256').update(resolve(modules)).digest('hex').slice(0, 32)}.json`
-		);
-	const stamp = yield* installation(modules),
+		scopeKey =
+			roots === undefined
+				? resolve(modules)
+				: `${resolve(modules)}\0${[...roots].sort().join(',')}`,
+		file = join(sets, `${createHash('sha256').update(scopeKey).digest('hex').slice(0, 32)}.json`);
+	const stamp = yield* installation(modules, roots),
 		at = yield* Clock.currentTimeMillis;
 	const known = existsSync(file)
 		? yield* Effect.tryPromise({ try: () => readFile(file, 'utf8'), catch: typingFailed }).pipe(
@@ -82,7 +111,7 @@ export const installed = Effect.fn('hostApi.types.installed')(function* (
 			? known
 			: undefined;
 	if (filed !== undefined && at - filed.at < DAY) return filed.set;
-	const set = filed?.set ?? (yield* filePackages(modules, store));
+	const set = filed?.set ?? (yield* filePackages(modules, store, roots));
 	yield* Effect.tryPromise({
 		try: async () => {
 			await mkdir(sets, { recursive: true });
@@ -163,7 +192,11 @@ export const changedFiles = (
 export const folderSources = () => {
 	const bases = new Map<
 		string,
-		{ readonly files: ReadonlyMap<string, string>; readonly packages: PackageSet; readonly name: string }
+		{
+			readonly files: ReadonlyMap<string, string>;
+			readonly packages: PackageSet;
+			readonly name: string;
+		}
 	>();
 	return (id: string, files: ReadonlyMap<string, string>, packages: PackageSet): Source => {
 		const last = bases.get(id),
@@ -212,6 +245,9 @@ export const folderScripts = Effect.fn('hostApi.types.scripts')(function* (
 	const { names } = yield* packages,
 		fuselage = names['@norbital-ai/fuselage'];
 	if (fuselage === undefined)
-		return yield* new TypingError({ reason: 'failed', message: `${id} has no Fuselage installed.` });
+		return yield* new TypingError({
+			reason: 'failed',
+			message: `${id} has no Fuselage installed.`
+		});
 	return { id, fuselage, types } satisfies ScriptWorkspace;
 });

@@ -165,11 +165,13 @@ export function post(
 		${c.p(message.state === undefined ? 'queued' : message.state)}, ${c.p(message.mode === undefined ? 'agent' : message.mode)}, ${c.p(message.as ?? null)}::jsonb, ${c.p(message.author ?? null)},
 		${c.p(message.meta === undefined ? null : message.meta)}::jsonb, ${c.p(message.turn ?? null)}, ${c.p(message.supersedes ?? null)}, ${c.p(message.addressed ?? true)} WHERE ${where}`,
 		// the row it returns carries its files already: a sibling statement's update is not visible to its RETURNING
-		`${messageImage('m', `${refs}::jsonb`)} AS r`, `${refs}::jsonb`
+		`${messageImage('m', `${refs}::jsonb`)} AS r`,
+		`${refs}::jsonb`
 	);
 	// a posted file is one of the conversation's inputs, naming its message
 	if (files.length > 0)
-		capturePiece(c,
+		capturePiece(
+			c,
 			`${row}_inputs`,
 			'sys_conversation',
 			`UPDATE sys_conversation SET inputs = inputs || (SELECT jsonb_agg(f || jsonb_build_object('message', (SELECT r->>'id' FROM ${row})))
@@ -233,8 +235,11 @@ export function cancel(
 		${message === null ? '' : `AND m.id = ${c.p(message)}`}
 		${all_scheduled ? '' : "AND (m.state <> 'scheduled' OR m.meta->>'at' IS NULL)"}`
 	);
-	msg(c, `UPDATE sys_message m SET meta = meta - 'answered' WHERE id IN
-		(SELECT r->'meta'->>'question' FROM ${source} WHERE r->'meta'->>'tag' = 'answer')`);
+	msg(
+		c,
+		`UPDATE sys_message m SET meta = meta - 'answered' WHERE id IN
+		(SELECT r->'meta'->>'question' FROM ${source} WHERE r->'meta'->>'tag' = 'answer')`
+	);
 	return source;
 }
 /** Declines the cards a conversation, or one `turn` of it, still holds for an answer. */

@@ -242,12 +242,17 @@ const signIn = (address: string, j: Jar = new Map()) =>
 		return j;
 	});
 const bootOf = (j: Jar, kiosk?: string) =>
-	boot(j, kiosk).pipe(Effect.flatMap((r) => Schema.decodeUnknownEffect(ShellBootAnswer)(r.body?.value)));
-const member_boot = (j: Jar, kiosk?: string) => bootOf(j, kiosk).pipe(Effect.map((boot) => {
-	const actor = boot.actor;
-	if (actor?.kind !== 'member') throw new Error('Expected a signed-in member boot');
-	return { ...boot, actor };
-}));
+	boot(j, kiosk).pipe(
+		Effect.flatMap((r) => Schema.decodeUnknownEffect(ShellBootAnswer)(r.body?.value))
+	);
+const member_boot = (j: Jar, kiosk?: string) =>
+	bootOf(j, kiosk).pipe(
+		Effect.map((boot) => {
+			const actor = boot.actor;
+			if (actor?.kind !== 'member') throw new Error('Expected a signed-in member boot');
+			return { ...boot, actor };
+		})
+	);
 
 describe('portal declarations', () => {
 	const findings = (m: EngineManifest) =>

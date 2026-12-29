@@ -171,7 +171,13 @@ const DmPage = Schema.Struct({
 });
 
 const postOf = Schema.decodeUnknownOption(Post);
-const direct = (id: string, sender: string, text: string, sent_at: string, name: string | null) => ({
+const direct = (
+	id: string,
+	sender: string,
+	text: string,
+	sent_at: string,
+	name: string | null
+) => ({
 	id,
 	thread: `dm:${sender}`,
 	sent_at,

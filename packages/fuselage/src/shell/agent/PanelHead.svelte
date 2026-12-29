@@ -1,8 +1,10 @@
 <!--
-	The panel's header: the mark, the name, the conversations as plain text, then the side panels and a new conversation.
+	The panel's header: the mark, the name, the conversations (or standalone Live Voice view identity),
+	then the top-level Live Voice view toggle, side panels, and a new conversation.
 	In the shell's sheet (`in_sheet`) it is the sheet's own header, whose leading slot is a phone's touch target.
 -->
 <script lang="ts">
+	import { Icon } from '@norbital-ai/ui';
 	import { AccretionDisc, NorbiusStrip } from '@norbital-ai/ui/brand';
 	import { Inline } from '@norbital-ai/ui/layout';
 	import type { Chat } from './chat.svelte.ts';
@@ -10,13 +12,21 @@
 	import IconButton from './IconButton.svelte';
 	import type { SidePanel } from './side-panel.svelte.ts';
 	import { background, ORB_LABEL } from './view.ts';
+	import type { VoiceSession } from './voice.svelte.ts';
 
-	let { chat, side, in_sheet }: { chat: Chat; side: SidePanel; in_sheet: boolean } = $props();
+	let {
+		chat,
+		side,
+		voice,
+		in_sheet
+	}: { chat: Chat; side: SidePanel; voice: VoiceSession; in_sheet: boolean } = $props();
 	const { t } = $derived(chat.props);
 	const orb = $derived(chat.orb);
 	const mark = $derived(t(ORB_LABEL[orb]));
 	const running = $derived(background(chat.rows).length);
 	const { studio } = $derived(side);
+	const voice_phase = $derived(voice.phase);
+	const in_voice = $derived(voice.in_voice_view);
 </script>
 
 <Inline gap="sm" class="w-full min-w-0" data-agent-head>
@@ -26,7 +36,11 @@
 			? 'max-md:size-11'
 			: ''}"
 	>
-		{#if orb === 'working'}<AccretionDisc size={20} label={mark} class="text-muted-foreground" />
+		{#if orb === 'working' || (voice_phase.kind === 'live' && voice_phase.worker === 'working')}<AccretionDisc
+				size={20}
+				label={mark}
+				class="text-muted-foreground"
+			/>
 		{:else}<span class="shrink-0" title={mark} data-orb={orb}>
 				<NorbiusStrip state={orb === 'failed' ? 'error' : orb} size={18} label={mark} />
 			</span>{/if}
@@ -34,8 +48,82 @@
 	<span class="shrink-0 text-sm font-semibold max-md:hidden">{t('Norbius')}</span>
 	<span class="h-3.5 w-px shrink-0 bg-border max-md:hidden" aria-hidden="true"></span>
 	<div class="flex min-w-0 flex-1 items-center">
-		<ConversationPicker {chat} narrow={side.narrow} />
+		{#if in_voice}
+			<span
+				class="inline-flex items-center gap-1.5 truncate text-xs font-medium text-muted-foreground"
+			>
+				<Icon name="lucide:audio-lines" class="size-3.5 shrink-0 text-brand-text" />
+				<span class="truncate">{t('Live voice')}</span>
+			</span>
+		{:else}
+			<ConversationPicker {chat} narrow={side.narrow} />
+		{/if}
 	</div>
+
+	{#if voice.supported}
+		{#if voice.active && !in_voice}
+			<!-- Active live voice running across sessions while viewing chat/ConfirmCards: one click returns to Voice view -->
+			<div
+				class="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-brand/35 bg-brand-muted/60 p-0.5"
+			>
+				<button
+					type="button"
+					class="inline-flex h-6 items-center gap-1.5 rounded-full px-2 text-xs font-medium text-brand-text transition-colors hover:bg-brand-muted"
+					onclick={() => voice.set_view('voice')}
+					data-live-voice-return
+				>
+					<span
+						class="size-1.5 rounded-full {voice_phase.kind === 'live' && voice_phase.standby
+							? 'bg-muted-foreground'
+							: 'animate-pulse bg-emerald-500'}"
+					></span>
+					{t('Live voice')}
+				</button>
+				{#if voice_phase.kind === 'live'}
+					<button
+						type="button"
+						class="grid size-6 place-items-center rounded-full text-brand-text/80 transition-colors hover:bg-brand-muted hover:text-brand-text"
+						aria-label={voice_phase.muted || voice_phase.standby
+							? t('Unmute microphone')
+							: t('Mute microphone')}
+						onclick={() => voice.toggle_mute()}
+						data-live-voice-mute
+					>
+						<Icon
+							name={voice_phase.muted || voice_phase.standby ? 'lucide:mic-off' : 'lucide:mic'}
+							class="size-3.5"
+						/>
+					</button>
+				{/if}
+				<button
+					type="button"
+					class="grid size-6 place-items-center rounded-full text-destructive/80 transition-colors hover:bg-destructive/15 hover:text-destructive"
+					aria-label={t('End live voice')}
+					onclick={() => void voice.stop()}
+					data-live-voice-stop
+				>
+					<Icon name="lucide:x" class="size-3.5" />
+				</button>
+			</div>
+		{:else}
+			<IconButton
+				class="shrink-0 {in_voice ? 'bg-brand-muted text-brand-text' : ''}"
+				label={in_voice ? t('Chat') : t('Live voice')}
+				icon={in_voice ? 'lucide:message-square-text' : 'lucide:audio-lines'}
+				icon_class="size-4"
+				aria-pressed={in_voice}
+				disabled={!in_voice && chat.props.unconfigured === true}
+				onclick={() =>
+					in_voice
+						? voice.set_view('chat')
+						: voice.active
+							? voice.set_view('voice')
+							: void voice.start()}
+				data-live-voice-toggle
+			/>
+		{/if}
+	{/if}
+
 	{#if studio.available}<IconButton
 			bind:ref={side.preview_toggle}
 			class="relative shrink-0"
@@ -70,11 +158,13 @@
 			</span>
 		{/if}
 	</IconButton>
-	<IconButton
-		class="shrink-0"
-		label={t('New conversation')}
-		icon="lucide:plus"
-		icon_class="size-4"
-		onclick={chat.fresh}
-	/>
+	{#if !in_voice}
+		<IconButton
+			class="shrink-0"
+			label={t('New conversation')}
+			icon="lucide:plus"
+			icon_class="size-4"
+			onclick={chat.fresh}
+		/>
+	{/if}
 </Inline>

@@ -104,7 +104,10 @@ const conversation = (effect: Effect.Effect<Outcome, unknown>) =>
 /** The record file `read_file` is asked for when a message carries no attachment of its own. */
 let recordFile = '';
 /** What the assistant does with that file. */
-let openedBy = (id: string): { readonly name: string; readonly input: Json } => ({ name: 'read_file', input: { id } });
+let openedBy = (id: string): { readonly name: string; readonly input: Json } => ({
+	name: 'read_file',
+	input: { id }
+});
 const setup = Effect.gen(function* () {
 	const requests: AiRequest[] = [],
 		states: DecisionRequest['state'][] = [];
@@ -238,61 +241,80 @@ afterAll(() => Effect.runPromise(Scope.close(fileScope, Exit.void)));
 const plain = Effect.runSync(Effect.cached(setup.pipe(Scope.provide(fileScope))));
 
 describe('in-app attachments', () => {
-	it.live('an attached image is open before the first model call, which thinks nothing over it', () =>
-		Effect.scoped(
-			Effect.gen(function* () {
-				const { t, post, put, who, requests, states, conversation } = yield* plain;
-				const ann = yield* who('ann'),
-					c = yield* conversation();
-				const ref = yield* put(ann, 'pump.png', 'image/png', PNG);
-				expect(ref).toMatchObject({
-					kind: 'committed',
-					output: { name: 'pump.png', mime: 'image/png', bytes: PNG.length }
-				});
-				const file = fileOf(ref),
-					asked = requests.length,
-					decided = states.length;
-				const digest = createHash('sha256').update(PNG).digest('hex');
-				const reference = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(file);
-				expect(
-					yield* post('ann', {
-						conversation: c,
-						text: 'what is this?',
-						attachments: [{ ...reference, sha256: 'MOCKED untrusted digest' }]
-					})
-				).toMatchObject({ kind: 'committed' });
-				// the panel sends a file and its words as one message: nothing asks whether more is coming
-				expect(states).toHaveLength(decided);
-				const row = yield* t.db.one(Schema.Struct({ id: Schema.String, files: Schema.Array(Schema.Json) }), {
-					text: `SELECT id, ${filesOf('m')} AS files FROM sys_message m WHERE conversation = $1 AND role = 'user'`,
-					params: [c]
-				});
-				if (Option.isNone(row)) throw new Error('posted message is missing');
-				const id = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(file).id;
-				expect(row.value.files).toEqual([
-					{ id, name: 'pump.png', mime: 'image/png', bytes: PNG.length, sha256: digest }
-				]);
-				const answered = requests.slice(asked);
-				expect(answered).toHaveLength(1);
-				expect(answered[0]?.reasoning_effort).toBe('none');
-				const firstMessage = answered[0]?.messages[0],
-					attachment = answered[0]?.files?.[0];
-				if (firstMessage === undefined || attachment === undefined)
-					throw new Error('attachment was not passed to the model');
-				expect(String(firstMessage.content)).toContain(`] id ${id}`);
-				expect([...attachment.bytes]).toEqual([...PNG]);
-				expect(attachment.mime).toBe('image/png');
-				// the posted file is one of the conversation's inputs
-				const held = yield* t.db.one(Schema.Struct({ inputs: Schema.Array(Schema.Json), outputs: Schema.Array(Schema.Json) }), {
-					text: `SELECT inputs, outputs FROM sys_conversation WHERE id = $1`, params: [c]
-				});
-				if (Option.isNone(held)) throw new Error('conversation is missing');
-				expect(held.value.outputs).toEqual([]);
-				expect(held.value.inputs).toEqual([
-					{ id, name: 'pump.png', mime: 'image/png', bytes: PNG.length, sha256: digest, message: row.value.id }
-				]);
-			})
-		)
+	it.live(
+		'an attached image is open before the first model call, which thinks nothing over it',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { t, post, put, who, requests, states, conversation } = yield* plain;
+					const ann = yield* who('ann'),
+						c = yield* conversation();
+					const ref = yield* put(ann, 'pump.png', 'image/png', PNG);
+					expect(ref).toMatchObject({
+						kind: 'committed',
+						output: { name: 'pump.png', mime: 'image/png', bytes: PNG.length }
+					});
+					const file = fileOf(ref),
+						asked = requests.length,
+						decided = states.length;
+					const digest = createHash('sha256').update(PNG).digest('hex');
+					const reference = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(file);
+					expect(
+						yield* post('ann', {
+							conversation: c,
+							text: 'what is this?',
+							attachments: [{ ...reference, sha256: 'MOCKED untrusted digest' }]
+						})
+					).toMatchObject({ kind: 'committed' });
+					// the panel sends a file and its words as one message: nothing asks whether more is coming
+					expect(states).toHaveLength(decided);
+					const row = yield* t.db.one(
+						Schema.Struct({ id: Schema.String, files: Schema.Array(Schema.Json) }),
+						{
+							text: `SELECT id, ${filesOf('m')} AS files FROM sys_message m WHERE conversation = $1 AND role = 'user'`,
+							params: [c]
+						}
+					);
+					if (Option.isNone(row)) throw new Error('posted message is missing');
+					const id = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(file).id;
+					expect(row.value.files).toEqual([
+						{ id, name: 'pump.png', mime: 'image/png', bytes: PNG.length, sha256: digest }
+					]);
+					const answered = requests.slice(asked);
+					expect(answered).toHaveLength(1);
+					expect(answered[0]?.reasoning_effort).toBe('none');
+					const firstMessage = answered[0]?.messages[0],
+						attachment = answered[0]?.files?.[0];
+					if (firstMessage === undefined || attachment === undefined)
+						throw new Error('attachment was not passed to the model');
+					expect(String(firstMessage.content)).toContain(`] id ${id}`);
+					expect([...attachment.bytes]).toEqual([...PNG]);
+					expect(attachment.mime).toBe('image/png');
+					// the posted file is one of the conversation's inputs
+					const held = yield* t.db.one(
+						Schema.Struct({
+							inputs: Schema.Array(Schema.Json),
+							outputs: Schema.Array(Schema.Json)
+						}),
+						{
+							text: `SELECT inputs, outputs FROM sys_conversation WHERE id = $1`,
+							params: [c]
+						}
+					);
+					if (Option.isNone(held)) throw new Error('conversation is missing');
+					expect(held.value.outputs).toEqual([]);
+					expect(held.value.inputs).toEqual([
+						{
+							id,
+							name: 'pump.png',
+							mime: 'image/png',
+							bytes: PNG.length,
+							sha256: digest,
+							message: row.value.id
+						}
+					]);
+				})
+			)
 	);
 
 	it.live(
@@ -308,7 +330,9 @@ describe('in-app attachments', () => {
 						kind: 'refused',
 						code: 'invalid_input'
 					});
-					expect(fileOf(yield* put(ann, 'a.mp4', 'video/mp4', PNG))).toMatchObject({ mime: 'video/mp4' });
+					expect(fileOf(yield* put(ann, 'a.mp4', 'video/mp4', PNG))).toMatchObject({
+						mime: 'video/mp4'
+					});
 					const bobs = fileOf(yield* put(bob, 'b.png', 'image/png', PNG));
 					expect(
 						yield* Effect.flip(
@@ -350,12 +374,14 @@ describe('read_file', () => {
 					if (up.kind !== 'committed') throw new Error(up.kind);
 					recordFile = up.output.id;
 					yield* act_reply(yield* route_fixture(context), admin.authority, {
-						acts: { 'photos.create': [
-							{
-								title: 'Site sheet',
-								file: { id: up.output.id, name: up.output.name, mime: up.output.mime }
-							}
-						] },
+						acts: {
+							'photos.create': [
+								{
+									title: 'Site sheet',
+									file: { id: up.output.id, name: up.output.name, mime: up.output.mime }
+								}
+							]
+						},
 						issued_at: t.clock.now()
 					});
 					const ask = (who: string) =>
@@ -376,14 +402,21 @@ describe('read_file', () => {
 					expect(refused.files ?? []).toHaveLength(0);
 					// a file id is no cut call and no source path: the refusal points nowhere else
 					expect(JSON.stringify(refused.messages)).toContain('No file you can read has this id.');
-					expect(JSON.stringify(refused.messages)).not.toContain('It is a call whose result the transcript cut');
+					expect(JSON.stringify(refused.messages)).not.toContain(
+						'It is a call whose result the transcript cut'
+					);
 
 					// a script is handed it the same way, and only to who may read the record
 					openedBy = (id) => ({
 						name: 'run_js',
-						input: { code: 'return `${input.files[0].name} holds ${input.files[0].bytes.length}`;', files: [{ id }] }
+						input: {
+							code: 'return `${input.files[0].name} holds ${input.files[0].bytes.length}`;',
+							files: [{ id }]
+						}
 					});
-					expect(JSON.stringify((yield* ask('ann')).messages)).toContain(`sheet.png holds ${PNG.length}`);
+					expect(JSON.stringify((yield* ask('ann')).messages)).toContain(
+						`sheet.png holds ${PNG.length}`
+					);
 					const kept = JSON.stringify((yield* ask('bob')).messages);
 					expect(kept).toContain(`File ${recordFile} is none you may read`);
 					expect(kept).not.toContain('sheet.png');

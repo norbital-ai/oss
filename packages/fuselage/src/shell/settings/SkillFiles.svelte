@@ -37,7 +37,10 @@ when it replaces an installed one, what became of it. -->
 	<summary class="cursor-pointer text-meta">{count}</summary>
 	<ul class="mt-2 max-h-80 divide-y overflow-auto">
 		{#each rows as file (file.path)}
-			<li class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-1.5" data-skill-file={file.path}>
+			<li
+				class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-1.5"
+				data-skill-file={file.path}
+			>
 				<span class="min-w-0 flex-1 basis-48 font-mono text-xs wrap-anywhere">{file.path}</span>
 				{#if file.change !== null}<Badge>{t(file.change)}</Badge>{/if}
 				<span class="text-meta tabular-nums">{format_file_size(file.bytes)}</span>
@@ -48,7 +51,9 @@ when it replaces an installed one, what became of it. -->
 		{/each}
 		{#each replaces?.removed ?? [] as path (path)}
 			<li class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-1.5" data-skill-file={path}>
-				<span class="min-w-0 flex-1 basis-48 font-mono text-xs line-through wrap-anywhere">{path}</span>
+				<span class="min-w-0 flex-1 basis-48 font-mono text-xs line-through wrap-anywhere"
+					>{path}</span
+				>
 				<Badge>{t('Removed')}</Badge>
 			</li>
 		{/each}

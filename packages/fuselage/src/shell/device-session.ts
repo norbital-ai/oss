@@ -73,9 +73,11 @@ export const deviceSession = Effect.fn('shell.deviceSession')(function* (
 	const session = yield* Scope.fork(yield* Effect.scope);
 	const notifications = device.notifications ?? webNotifications();
 	yield* Effect.acquireRelease(
-		Effect.sync(() => notifications.on_open((path) => {
-			if (session.state._tag !== 'Closed') options.navigate(path);
-		})),
+		Effect.sync(() =>
+			notifications.on_open((path) => {
+				if (session.state._tag !== 'Closed') options.navigate(path);
+			})
+		),
 		(off) => Effect.sync(off)
 	).pipe(Scope.provide(session));
 	const push = device.push,
@@ -126,10 +128,12 @@ export const deviceSession = Effect.fn('shell.deviceSession')(function* (
 			)
 		).pipe(Effect.forkIn(session));
 	return {
-		sign_out: yield* Effect.cached(Effect.gen(function* () {
-			yield* Scope.close(session, Exit.void);
-			if (notices !== undefined) yield* quietly(attempt('notices.stop', () => notices.stop()));
-			if (endpoint !== null) yield* quietly(options.store({ endpoint, remove: true }));
-		}))
+		sign_out: yield* Effect.cached(
+			Effect.gen(function* () {
+				yield* Scope.close(session, Exit.void);
+				if (notices !== undefined) yield* quietly(attempt('notices.stop', () => notices.stop()));
+				if (endpoint !== null) yield* quietly(options.store({ endpoint, remove: true }));
+			})
+		)
 	};
 });

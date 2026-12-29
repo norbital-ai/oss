@@ -2,19 +2,14 @@
 // `serving` parts around it, from typed settings. The example `norbital.host.ts` (`../example/`) reads those settings
 // from its environment; nothing here reads env. Nothing is guessed: an unconfigured member is `off`, and `activate`'s
 // needs check refuses a bundle that needs it.
-import {
-	Effect,
-	FiberSet,
-	FileSystem,
-	Option,
-	PlatformError,
-	Result,
-	Schema,
-	Scope
-} from 'effect';
+import { Effect, FiberSet, FileSystem, Option, PlatformError, Result, Schema, Scope } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpClient } from 'effect/http';
-import { ai_modality_refusals, models, type ModelCatalogue } from '@norbital-ai/providers/openrouter';
+import {
+	ai_modality_refusals,
+	models,
+	type ModelCatalogue
+} from '@norbital-ai/providers/openrouter';
 import { to_drivers } from '@norbital-ai/providers';
 import {
 	type Challenge,
@@ -32,6 +27,8 @@ import {
 } from '@norbital-ai/host-api';
 import { http_port, keys_port, tcp_port } from '@norbital-ai/host-api/node';
 import { local_audit } from './audit/index.ts';
+import { guardAuditHostSeparation } from './audit/chain.kernel.ts';
+import { matchesRuntimeLogFilter, stepLogRingWrite } from './host.kernel.ts';
 import { local_files } from './files.ts';
 import { drivers } from '@norbital-ai/providers';
 import { messaging } from './mail.ts';
@@ -78,7 +75,8 @@ export type Facility = keyof FacilityProviders;
  */
 type Transactional = {
 	email: { provider: 'resend'; key: string; from: string } | { provider: 'log' };
-	phone: { provider: 'twilio'; account_sid: string; auth_token: string } | { provider: 'log' } | null;
+	phone:
+		{ provider: 'twilio'; account_sid: string; auth_token: string } | { provider: 'log' } | null;
 };
 export type AiModel = string | { model: string; inputs?: number; tokens?: number };
 /** What this host is configured with. */
@@ -134,7 +132,6 @@ const cloudflare = (site_key: string, secret: string): Challenge => ({
 		return Option.isSome(answer) && answer.value.success;
 	}
 });
-const RANK = { info: 0, warn: 1, error: 2 } as const;
 const LOG_CAPACITY = 10_000;
 /** The runtime log in this process's memory (the last 10,000 events), each also one line through `log`. */
 // ponytail: memory only, gone with the process; a durable store is the next host's
@@ -143,8 +140,9 @@ const memoryLog = (log: (line: string) => void): Facilities['logs']['runtime'] =
 	let next = 0;
 	return {
 		write: (event) => {
-			const index = next % LOG_CAPACITY;
-			ring[index] = { ...event, id: String(++next).padStart(12, '0') };
+			const planned = stepLogRingWrite(next, LOG_CAPACITY);
+			next = planned.nextSeq;
+			ring[planned.slot] = { ...event, id: planned.id };
 			log(JSON.stringify(event));
 		},
 		query: async (q) => {
@@ -156,14 +154,7 @@ const memoryLog = (log: (line: string) => void): Facilities['logs']['runtime'] =
 				const row = ring[(next - offset) % LOG_CAPACITY];
 				if (row === undefined) continue;
 				if (
-					(q.before === undefined || row.id < q.before) &&
-					(q.after === undefined || row.id > q.after) &&
-					(q.level === undefined || row.severity === q.level) &&
-					(q.min === undefined || RANK[row.severity] >= RANK[q.min]) &&
-					(q.run === undefined || row.run === q.run) &&
-					(q.conversation === undefined || row.conversation === q.conversation) &&
-					(q.since === undefined || row.at >= q.since) &&
-					(q.until === undefined || row.at < q.until) &&
+					matchesRuntimeLogFilter(row, q) &&
 					(q.automation === undefined ||
 						JSON.stringify(row.attributes).includes(JSON.stringify(q.automation))) &&
 					(text === undefined ||
@@ -288,7 +279,8 @@ export const host: (
 	const fs = yield* FileSystem.FileSystem;
 	yield* fs.makeDirectory(config.audit_dir, { recursive: true });
 	const audit_dir = yield* fs.realPath(config.audit_dir);
-	if (options.pglite !== undefined && audit_dir === (yield* fs.realPath(options.pglite)))
+	const pglite_dir = options.pglite === undefined ? undefined : yield* fs.realPath(options.pglite);
+	if (!guardAuditHostSeparation(audit_dir, pglite_dir))
 		return yield* Effect.fail(
 			FacilityFailure.invalid('The audit database must be separate from the tenant database.')
 		);
@@ -317,10 +309,7 @@ export const host: (
 				);
 	const intelligence: Facilities['intelligence'] = {
 		...chat,
-		embed:
-			embed === undefined
-				? off
-				: yield* openAiEmbed(embed, config.ai.embed, files.get, run)
+		embed: embed === undefined ? off : yield* openAiEmbed(embed, config.ai.embed, files.get, run)
 	};
 	const vapid = config.vapid;
 	const facilities: Facilities = {

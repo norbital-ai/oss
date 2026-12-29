@@ -75,9 +75,13 @@ const manifest: EngineManifest = {
 	}
 };
 const Row = Schema.Record(Schema.String, Schema.Json);
-const Changes = Schema.Array(Schema.Struct({
-	before: Schema.NullOr(Row), set: Row, after: Schema.NullOr(Row)
-}));
+const Changes = Schema.Array(
+	Schema.Struct({
+		before: Schema.NullOr(Row),
+		set: Row,
+		after: Schema.NullOr(Row)
+	})
+);
 const Identity = Schema.Struct({ id: Schema.String, code: Schema.String });
 const Page = Schema.Struct({ rows: Schema.Array(Identity), next: Schema.NullOr(Schema.String) });
 type Mode =
@@ -174,7 +178,10 @@ const fixture = Effect.gen(function* () {
 					const [answered] = yield* bridge.cross([
 						{
 							_tag: 'read',
-							read: { kind: 'request', roots: [{ root: query.model, read: query, prospective: true }] }
+							read: {
+								kind: 'request',
+								roots: [{ root: query.model, read: query, prospective: true }]
+							}
 						}
 					]);
 					// the root's page, as an `as_of: 'write'` root answers it

@@ -261,7 +261,9 @@ it('covers extra inputs: token input, trigger menu, checkbox group, file dropzon
 		flushSync();
 		expect(trigger.open).toBe(true);
 		expect(trigger.items.map((i) => i.id)).toEqual(['u1']);
-		trigger.input_attrs().onkeydown(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+		trigger
+			.input_attrs()
+			.onkeydown(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
 		expect(pickedTriggers).toEqual(['u1']);
 		stopField?.();
 
@@ -336,7 +338,9 @@ it('covers extra composite widgets, color math, cropper, waterfall, timeline and
 		});
 		flushSync();
 		expect(panels.sizes).toEqual([30, 70]);
-		panels.handle_attrs(0).onkeydown(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }));
+		panels
+			.handle_attrs(0)
+			.onkeydown(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }));
 		expect(panels.sizes[0]).toBe(32);
 		expect(panels.sizes[1]).toBe(68);
 		panels.reset();
@@ -469,8 +473,15 @@ it('covers UI SDK platform, locale, IME, number math, create_popup, create_table
 	expect(scrub_to(10, 40, 10, { min: 0, max: 100, step: 5 })).toBe(30);
 	expect(fraction_of(25, 0, 100)).toBe(0.25);
 	expect(value_at(0.25, 0, 100, { step: 5 })).toBe(25);
-	expect(step_from_key({ key: 'ArrowUp', shiftKey: false }, { value: 5, min: 0, max: 10, step: 1 })).toBe(6);
-	expect(step_from_key({ key: 'ArrowRight', shiftKey: false }, { value: 5, min: 0, max: 10, step: 1, dir: 'rtl' })).toBe(4);
+	expect(
+		step_from_key({ key: 'ArrowUp', shiftKey: false }, { value: 5, min: 0, max: 10, step: 1 })
+	).toBe(6);
+	expect(
+		step_from_key(
+			{ key: 'ArrowRight', shiftKey: false },
+			{ value: 5, min: 0, max: 10, step: 1, dir: 'rtl' }
+		)
+	).toBe(4);
 	expect(step_from_key({ key: 'Home', shiftKey: false }, { value: 5, min: 0, max: 10 })).toBe(0);
 	expect(step_from_key({ key: 'End', shiftKey: false }, { value: 5, min: 0, max: 10 })).toBe(10);
 	expect(is_partial_number('-12.')).toBe(true);

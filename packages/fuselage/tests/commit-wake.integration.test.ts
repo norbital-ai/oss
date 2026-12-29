@@ -52,13 +52,18 @@ it.effect(
 	() =>
 		Effect.gen(function* () {
 			const orders = base.exposures['orders'];
-			if (orders === undefined || orders.update === undefined) throw new Error('the fixture exposes orders');
+			if (orders === undefined || orders.update === undefined)
+				throw new Error('the fixture exposes orders');
 			const manifest: EngineManifest = {
 				...base,
 				// orders opt into erasure: an order's note may hold a buyer's personal data
 				exposures: {
 					...base.exposures,
-					orders: { ...orders, update: { ...orders.update, effect: true }, erase: { fields: ['note'] } }
+					orders: {
+						...orders,
+						update: { ...orders.update, effect: true },
+						erase: { fields: ['note'] }
+					}
 				}
 			};
 			const pg = yield* TestDb.open(manifest),
@@ -130,7 +135,11 @@ it.effect(
 				erasures: [{ mode: 'anonymise', model: 'orders', ids: [first], purge: ['note'] }]
 			});
 			// the queued effect run is captured too; it is checked below
-			expect(answer?.captured.filter((row) => row.model === 'orders').map((row) => ({ id: row.id, cause: row.cause }))).toEqual([
+			expect(
+				answer?.captured
+					.filter((row) => row.model === 'orders')
+					.map((row) => ({ id: row.id, cause: row.cause }))
+			).toEqual([
 				{ id: first, cause: 'erased' },
 				{ id: second, cause: 'direct' }
 			]);

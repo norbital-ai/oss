@@ -94,7 +94,9 @@ const searchedIn = (tree: Tree, asked: string) =>
 		const said = (answer: ToolAnswer): ToolAnswer => {
 			if (within === asked || !('result' in answer)) return answer;
 			if (typeof answer.result === 'string') return ok(`${note}\n${answer.result}`);
-			return isObj(answer.result) && !('error' in answer.result) ? ok({ note, ...answer.result }) : answer;
+			return isObj(answer.result) && !('error' in answer.result)
+				? ok({ note, ...answer.result })
+				: answer;
 		};
 		return { within, said };
 	});
@@ -160,7 +162,12 @@ const scan = Effect.fnUntraced(function* (tree: Tree, i: GrepInput, within: stri
 const hostAnswer = (found: SearchAnswer, count: boolean | undefined): ToolAnswer | undefined => {
 	if ('error' in found) return err(found.error);
 	if (!count)
-		return ok(grepAnswer(found.hits.filter((hit) => !GENERATED.test(hit.path)), found.truncated));
+		return ok(
+			grepAnswer(
+				found.hits.filter((hit) => !GENERATED.test(hit.path)),
+				found.truncated
+			)
+		);
 	return (
 		found.counts && ok({ matchingLines: found.counts.lines, matchingFiles: found.counts.files })
 	);

@@ -49,8 +49,7 @@ const target = (value: unknown, mode: Mode): string | undefined => {
 export function resolver(files: ReadonlyMap<string, Uint8Array>) {
 	const has = (p: string) => files.has(p);
 	const extensions = ['.js', '.mjs', '.cjs', '.json', '.ts'];
-	const asFile = (p: string) =>
-		[p, ...extensions.map((ext) => p + ext), p + '.node'].find(has);
+	const asFile = (p: string) => [p, ...extensions.map((ext) => p + ext), p + '.node'].find(has);
 	const asIndex = (p: string) => extensions.map((ext) => p + '/index' + ext).find(has);
 	type ManifestResult =
 		| { readonly kind: 'ok'; readonly json: { readonly [key: string]: unknown } }

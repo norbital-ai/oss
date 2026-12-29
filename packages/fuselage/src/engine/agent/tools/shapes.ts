@@ -21,7 +21,10 @@ export const typeTexts = Effect.fnUntraced(function* (
 ): Effect.fn.Return<ReadonlyMap<string, string>, PortFailure> {
 	if (types.length === 0) return new Map<string, string>();
 	const described = yield* Port.attempt('typing', (signal) =>
-		typing.describe_types({ preamble: scopeDts, expressions: types.map(([, type]) => type) }, signal)
+		typing.describe_types(
+			{ preamble: scopeDts, expressions: types.map(([, type]) => type) },
+			signal
+		)
 	);
 	return new Map(
 		types.flatMap(([name], at) => {
@@ -54,7 +57,11 @@ export const shapesOf = Effect.fnUntraced(function* (
 			return input === undefined ? [] : [{ path, ...input }];
 		})
 	);
-	const texts = yield* typeTexts(typing, declared, calls.map(({ path, type }) => [path, type] as const)).pipe(
+	const texts = yield* typeTexts(
+		typing,
+		declared,
+		calls.map(({ path, type }) => [path, type] as const)
+	).pipe(
 		Effect.tapError(Effect.logWarning),
 		Effect.orElseSucceed((): Shapes => new Map())
 	);

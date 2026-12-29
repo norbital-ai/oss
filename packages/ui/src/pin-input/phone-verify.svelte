@@ -58,7 +58,9 @@ which signs the viewer in, signing a newcomer up where the workspace allows it, 
 	let verifyState = $state<VerifyState>({ phase: 'phone', sending: false, error: null });
 	let row = $state<HTMLElement | null>(null);
 
-	const busy = $derived(verifyState.phase === 'phone' ? verifyState.sending : verifyState.busy !== 'idle');
+	const busy = $derived(
+		verifyState.phase === 'phone' ? verifyState.sending : verifyState.busy !== 'idle'
+	);
 	const phoneError = $derived(verifyState.phase === 'phone' ? verifyState.error : null);
 	const verifyError = $derived(verifyState.phase === 'verify' ? verifyState.error : null);
 	const popoverOpen = $derived(verifyState.phase === 'verify' && verifyState.popover_open);
@@ -132,7 +134,8 @@ which signs the viewer in, signing a newcomer up where the workspace allows it, 
 		}
 	}
 	function verify(submitted?: string) {
-		if (verifyState.phase !== 'verify' || verifyState.busy !== 'idle' || request === undefined) return;
+		if (verifyState.phase !== 'verify' || verifyState.busy !== 'idle' || request === undefined)
+			return;
 		const submittedCode = submitted ?? verifyState.code;
 		if (submittedCode.length !== 6) return;
 		const sentTo = verifyState.sent_to;
@@ -176,10 +179,9 @@ which signs the viewer in, signing a newcomer up where the workspace allows it, 
 					else send();
 				}}
 			>
-				{#if verifyState.phase === 'phone' && verifyState.sending}<Spinner class="h-4 w-4" />{/if}{verifyState.phase ===
-				'verify'
-					? t('enterCode')
-					: t('send_code')}
+				{#if verifyState.phase === 'phone' && verifyState.sending}<Spinner
+						class="h-4 w-4"
+					/>{/if}{verifyState.phase === 'verify' ? t('enterCode') : t('send_code')}
 			</Button>
 		</Cluster>
 	</div>
@@ -197,7 +199,10 @@ which signs the viewer in, signing a newcomer up where the workspace allows it, 
 			<Stack gap="xs">
 				<p class="text-sm font-semibold">{t('enterCode')}</p>
 				<p class="text-caption">
-					{t('codeSent').replace('{phone}', verifyState.phase === 'verify' ? verifyState.sent_to : '')}
+					{t('codeSent').replace(
+						'{phone}',
+						verifyState.phase === 'verify' ? verifyState.sent_to : ''
+					)}
 				</p>
 			</Stack>
 			<PinInput
@@ -210,7 +215,9 @@ which signs the viewer in, signing a newcomer up where the workspace allows it, 
 				aria-invalid={verifyError !== null}
 				on_complete={verify}
 			/>
-			{#if verifyError !== null}<p role="alert" class="text-sm text-destructive">{verifyError}</p>{/if}
+			{#if verifyError !== null}<p role="alert" class="text-sm text-destructive">
+					{verifyError}
+				</p>{/if}
 			<Button
 				class="w-full"
 				disabled={verifyState.phase !== 'verify' || verifyState.code.length !== 6 || busy}

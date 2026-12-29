@@ -52,7 +52,11 @@ function pointInConvexPolygon(x: number, y: number, hull: readonly Point[]): boo
  * Returns a point-in-corridor predicate spanning the convex hull of `trigger` and `popup`
  * (padded slightly so hairline gaps never drop hover during diagonal transit).
  */
-export function bridge_between(trigger: Rect, popup: Rect, pad = 4): (x: number, y: number) => boolean {
+export function bridge_between(
+	trigger: Rect,
+	popup: Rect,
+	pad = 4
+): (x: number, y: number) => boolean {
 	const pts: Point[] = [
 		[trigger.left - pad, trigger.top - pad],
 		[trigger.right + pad, trigger.top - pad],

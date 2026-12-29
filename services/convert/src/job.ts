@@ -1,7 +1,9 @@
 // An ingest job: one file read to one answer on the disk. Each runs in a process of its own, so the server stays small and
 // answers through any burst, a file that hangs or eats its memory ends alone, and all a read held goes when it exits.
 // ponytail: a process per job costs about 110 ms of start; a kept worker pays off only if bursts of tiny files dominate.
+import { existsSync } from 'node:fs';
 import { readFile, rename, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Effect } from 'effect';
 import type { Ingester, IngestRequest } from './ingest.ts';
@@ -20,18 +22,68 @@ export type IngestJob = Readonly<{
 export type Reads = (job: IngestJob) => Effect.Effect<void, Error>;
 
 const WORKER = fileURLToPath(new URL('./worker.ts', import.meta.url));
+const WORKER_AOT = fileURLToPath(new URL('../build/worker.aot', import.meta.url));
+
+const aotProgramFile = (execArgv: readonly string[]): string | undefined => {
+	for (let i = 0; i < execArgv.length; i++) {
+		const arg = execArgv[i];
+		if (arg === undefined) continue;
+		if (arg.startsWith('--aot-program-file=')) {
+			const value = arg.slice('--aot-program-file='.length);
+			return value === '' ? undefined : value;
+		}
+		if (arg === '--aot-program-file') return execArgv[i + 1];
+	}
+	return undefined;
+};
+
+const isStandaloneAot = (): boolean => {
+	const bun: unknown = Reflect.get(globalThis, 'Bun');
+	return (
+		typeof bun === 'object' && bun !== null && Reflect.get(bun, 'isStandaloneExecutable') === true
+	);
+};
+
+/**
+ * Worker invocation arguments for `process.execPath`: uses `worker.aot` when running under AOT (or when `src/worker.ts`
+ * is absent in a stripped runtime image), and falls back to `src/worker.ts` for direct dev and test runs.
+ */
+export const workerCommand = (
+	execArgv: readonly string[] = process.execArgv,
+	standalone: boolean = isStandaloneAot(),
+	exists: (path: string) => boolean = existsSync
+): readonly [string] => {
+	const aotProgram = aotProgramFile(execArgv);
+	if (aotProgram !== undefined) {
+		const besideServer = resolve(dirname(aotProgram), 'worker.aot');
+		if (exists(besideServer)) return [`--aot-program-file=${besideServer}`];
+	}
+	if (aotProgram !== undefined || standalone || !exists(WORKER)) {
+		if (exists(WORKER_AOT)) return [`--aot-program-file=${WORKER_AOT}`];
+	}
+	return [WORKER];
+};
+
 const io = <A>(work: () => Promise<A>) =>
-	Effect.tryPromise({ try: work, catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))) });
+	Effect.tryPromise({
+		try: work,
+		catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause)))
+	});
 /** The read itself, its answer landing whole. */
 export const readTo =
 	(ingest: Ingester): Reads =>
 	({ name, mime, path, options, out }) =>
 		Effect.gen(function* () {
 			const where = route(name, mime),
-				bytes = where.ok && fromDisk(where.reader) ? new Uint8Array() : yield* io(() => readFile(path)),
-				answer = yield* ingest({ name, mime, path, bytes, ...(options === undefined ? {} : { options }) }).pipe(
-					Effect.mapError((failure) => new Error(failure.message))
-				);
+				bytes =
+					where.ok && fromDisk(where.reader) ? new Uint8Array() : yield* io(() => readFile(path)),
+				answer = yield* ingest({
+					name,
+					mime,
+					path,
+					bytes,
+					...(options === undefined ? {} : { options })
+				}).pipe(Effect.mapError((failure) => new Error(failure.message)));
 			yield* io(() => writeFile(`${out}.part`, JSON.stringify(answer)));
 			yield* io(() => rename(`${out}.part`, out));
 		});
@@ -40,7 +92,7 @@ export const spawned =
 	(wallMs: number, execute: typeof runProcess = runProcess): Reads =>
 	(job) =>
 		// ponytail: the job, a password included, rides on the worker's argv, which only this container's user sees
-		execute(process.execPath, [WORKER, JSON.stringify(job)], {
+		execute(process.execPath, [...workerCommand(), JSON.stringify(job)], {
 			detached: true,
 			timeoutMs: wallMs
 		}).pipe(

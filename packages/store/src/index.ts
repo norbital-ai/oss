@@ -67,7 +67,21 @@ export {
 	type ListRead,
 	type ReadIR
 } from './ir.ts';
-export { Decimal, PlainDate, PlainTime, Instant, type Json, type Duration, type Offset } from './values.ts';
+export {
+	Decimal,
+	PlainDate,
+	PlainTime,
+	Instant,
+	type brand,
+	type DatePeriod,
+	type Duration,
+	type Id,
+	type InstantPeriod,
+	type Json,
+	type Offset,
+	type RecordRef,
+	type Vector
+} from './values.ts';
 export {
 	compile,
 	compile_gets,
@@ -155,5 +169,5 @@ export {
 	INTROSPECT,
 	IntrospectRow,
 	verify
-} from './migrate.ts';
-export { generate, generate_squash } from './migration-generate.ts';
+} from './migrate/migrate.ts';
+export { generate, generate_squash } from './migrate/generate.ts';

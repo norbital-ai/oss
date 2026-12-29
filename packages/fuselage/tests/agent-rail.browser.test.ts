@@ -86,27 +86,47 @@ const fixture = (preview = false, studio?: () => StudioView) => {
 			});
 		return { id, rows, status: index === 5 ? 'stopped' : index < 3 ? 'running' : 'idle' };
 	});
-	const rows: AgentRow[] = [{ ...row('rail-prompt', 1, 'Coordinate the workspace migration.'), files: [
-		{ id: 'image-input', name: 'workspace-reference.png', mime: 'image/png' },
-		{ id: 'input', name: 'workspace-migration-requirements.pdf', mime: 'application/pdf' }
-	] }];
+	const rows: AgentRow[] = [
+		{
+			...row('rail-prompt', 1, 'Coordinate the workspace migration.'),
+			files: [
+				{ id: 'image-input', name: 'workspace-reference.png', mime: 'image/png' },
+				{ id: 'input', name: 'workspace-migration-requirements.pdf', mime: 'application/pdf' }
+			]
+		}
+	];
 	for (const [index, child] of children.entries())
 		rows.push({
 			...row(`spawn-${index}`, index + 2, ''),
 			role: 'tool',
 			at,
-			tool: { behavior: {},
+			tool: {
+				behavior: {},
 				name: 'task',
 				failed: false,
 				child: child.id,
 				ms: 20,
-				args: JSON.stringify({ description: taskNames[index], prompt: taskNames[index], subagent_type: 'general' })
+				args: JSON.stringify({
+					description: taskNames[index],
+					prompt: taskNames[index],
+					subagent_type: 'general'
+				})
 			}
 		});
-	for (const [index, [name, args]] of ([
-		['task', { description: 'Please include permissions.', prompt: 'Please include permissions.', subagent_type: 'general', task_id: 'rail-child-0' }],
-		['task', { action: 'stop', task_id: 'rail-child-5' }]
-	] as const).entries())
+	for (const [index, [name, args]] of (
+		[
+			[
+				'task',
+				{
+					description: 'Please include permissions.',
+					prompt: 'Please include permissions.',
+					subagent_type: 'general',
+					task_id: 'rail-child-0'
+				}
+			],
+			['task', { action: 'stop', task_id: 'rail-child-5' }]
+		] as const
+	).entries())
 		rows.push({
 			...row(`subagent-action-${index}`, index + 10, ''),
 			role: 'tool',
@@ -128,7 +148,8 @@ const fixture = (preview = false, studio?: () => StudioView) => {
 		rows.push({
 			...row('preview-ready', 14, ''),
 			role: 'tool',
-			tool: { behavior: {},
+			tool: {
+				behavior: {},
 				name: 'workspace_preview',
 				studio: 'preview',
 				failed: false,
@@ -142,12 +163,19 @@ const fixture = (preview = false, studio?: () => StudioView) => {
 			role: 'tool',
 			tag: 'confirm',
 			state: 'confirm',
-			tool: { behavior: {}, name: 'workspace_merge', failed: false, approval: 'ask', studio: 'merge' }
+			tool: {
+				behavior: {},
+				name: 'workspace_merge',
+				failed: false,
+				approval: 'ask',
+				studio: 'merge'
+			}
 		});
 	const fetch: typeof globalThis.fetch = async (input, init) => {
 		const request = new Request(input, init);
 		const pathname = new URL(request.url).pathname;
-		if (studio !== undefined && pathname.endsWith('/studio')) return Response.json({ value: studio() });
+		if (studio !== undefined && pathname.endsWith('/studio'))
+			return Response.json({ value: studio() });
 		if (pathname.endsWith('/models'))
 			return Response.json({
 				value: { models: [{ id: 'default', label: 'Default' }], default: 'default', mcp: [] }
@@ -194,7 +222,9 @@ const fixture = (preview = false, studio?: () => StudioView) => {
 			});
 		const child = children.find((child) => child.id === id);
 		if (child === undefined) throw new Error(`Unexpected rail read: ${String(id)}`);
-		return Response.json({ answers: [{ rows: child.rows, status: child.status, access: 'writable' }] });
+		return Response.json({
+			answers: [{ rows: child.rows, status: child.status, access: 'writable' }]
+		});
 	};
 	return fetch;
 };
@@ -257,7 +287,8 @@ const withComposer = async (
 					const view = view_client(client, { models: {}, queries: {} }, {});
 					const fuselage: typeof client = {
 						...client,
-						file_url: (file, options) => imageFixtures.get(file.id) ?? client.file_url(file, options)
+						file_url: (file, options) =>
+							imageFixtures.get(file.id) ?? client.file_url(file, options)
 					};
 					yield* Effect.promise(async () => {
 						const props = {
@@ -281,7 +312,9 @@ const withComposer = async (
 							await expect
 								.element(page.getByRole('textbox', { name: 'Message', exact: true }))
 								.toBeVisible();
-							await expect.poll(() => target.querySelector('[data-role="steps"] summary')).not.toBeNull();
+							await expect
+								.poll(() => target.querySelector('[data-role="steps"] summary'))
+								.not.toBeNull();
 							const summary = element<HTMLElement>(target, '[data-role="steps"] summary');
 							expect(target.querySelector('[data-steps-list]')).toBeNull();
 							summary.click();
@@ -320,7 +353,9 @@ it('a new conversation keeps its picker legible and usable on a small screen', a
 				expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth + 1);
 		}
 		await picker.click();
-		await expect.poll(() => document.querySelector('[data-slot="popover-content"] input')).not.toBeNull();
+		await expect
+			.poll(() => document.querySelector('[data-slot="popover-content"] input'))
+			.not.toBeNull();
 		await userEvent.keyboard('{Escape}');
 		await expect.element(picker).toHaveFocus();
 	});
@@ -514,32 +549,66 @@ it('one Studio stream serves approval and preview and restores the merge outcome
 	}
 	const at = '2026-11-06T00:00:00Z';
 	const change: StudioChangeSet = {
-		id: '1', title: 'New notes', state: 'open', opened_by: 'ana', contributors: ['ana'],
-		branch: 'change/1', base: 'base', head: 'head', commits: ['New notes'], behind: 0,
-		preview: null, log: [], created_at: at, updated_at: at
+		id: '1',
+		title: 'New notes',
+		state: 'open',
+		opened_by: 'ana',
+		contributors: ['ana'],
+		branch: 'change/1',
+		base: 'base',
+		head: 'head',
+		commits: ['New notes'],
+		behind: 0,
+		preview: null,
+		log: [],
+		created_at: at,
+		updated_at: at
 	};
 	let view: StudioView = {
-		commit: 'head', files: {}, changes: [], manifest: { status: 'unbuilt' }, log: [], preview: null, releases: [],
+		commit: 'head',
+		files: {},
+		changes: [],
+		manifest: { status: 'unbuilt' },
+		log: [],
+		preview: null,
+		releases: [],
 		change_sets: [change],
-		approvals: [{ id: 'ask', requestor: 'ana', conversation: 'rail-root', op: { op: 'change.merge', id: '1' }, at }]
+		approvals: [
+			{
+				id: 'ask',
+				requestor: 'ana',
+				conversation: 'rail-root',
+				op: { op: 'change.merge', id: '1' },
+				at
+			}
+		]
 	};
 	const snapshot = () => view;
 	vi.stubGlobal('EventSource', Source);
 	try {
-		await withComposer(false, async () => {
-			await page.getByRole('button', { name: 'Merge', exact: true }).click();
-			await expect.element(page.getByText('Applying changes… You can keep using the app.')).toBeVisible();
-			await page.getByRole('button', { name: 'New preview', exact: true }).click();
-			await expect.element(page.getByRole('complementary', { name: 'Preview', exact: true })).toBeVisible();
-			expect(sources.map((source) => source.url)).toEqual(['/__fuselage/shell/studio/events']);
-			const source = sources[0];
-			if (source === undefined) throw new Error('Missing Studio subscription');
-			await page.getByRole('button', { name: 'Close preview', exact: true }).click();
-			view = { ...view, change_sets: [{ ...change, state: 'merged' }], approvals: [] };
-			// A merge can finish while the connection is down. The browser's re-open must repair the missed frame.
-			source.onopen?.();
-			await expect.element(page.getByText('Changes applied.', { exact: true })).toBeVisible();
-		}, true, snapshot);
+		await withComposer(
+			false,
+			async () => {
+				await page.getByRole('button', { name: 'Merge', exact: true }).click();
+				await expect
+					.element(page.getByText('Applying changes… You can keep using the app.'))
+					.toBeVisible();
+				await page.getByRole('button', { name: 'New preview', exact: true }).click();
+				await expect
+					.element(page.getByRole('complementary', { name: 'Preview', exact: true }))
+					.toBeVisible();
+				expect(sources.map((source) => source.url)).toEqual(['/__fuselage/shell/studio/events']);
+				const source = sources[0];
+				if (source === undefined) throw new Error('Missing Studio subscription');
+				await page.getByRole('button', { name: 'Close preview', exact: true }).click();
+				view = { ...view, change_sets: [{ ...change, state: 'merged' }], approvals: [] };
+				// A merge can finish while the connection is down. The browser's re-open must repair the missed frame.
+				source.onopen?.();
+				await expect.element(page.getByText('Changes applied.', { exact: true })).toBeVisible();
+			},
+			true,
+			snapshot
+		);
 		expect(sources[0]?.closed).toBe(true);
 	} finally {
 		vi.unstubAllGlobals();
@@ -555,15 +624,26 @@ it('shows compact attachment cards with independent preview and download control
 		expect(image.getBoundingClientRect().height).toBeLessThanOrEqual(162);
 		expect(image.getBoundingClientRect().width).toBeLessThanOrEqual(288);
 		expect(card.textContent).not.toContain('Attached:');
-		const download = page.getByRole('link', { name: 'Download workspace-reference.png', exact: true });
+		const download = page.getByRole('link', {
+			name: 'Download workspace-reference.png',
+			exact: true
+		});
 		await expect.element(download).toHaveAttribute('download', 'workspace-reference.png');
-		await page.getByRole('button', { name: 'Preview workspace-reference.png', exact: true }).click();
-		await expect.element(page.getByRole('dialog', { name: 'workspace-reference.png', exact: true })).toBeVisible();
+		await page
+			.getByRole('button', { name: 'Preview workspace-reference.png', exact: true })
+			.click();
+		await expect
+			.element(page.getByRole('dialog', { name: 'workspace-reference.png', exact: true }))
+			.toBeVisible();
 		await userEvent.keyboard('{Escape}');
-		await expect.element(page.getByRole('button', { name: 'Preview workspace-reference.png', exact: true })).toHaveFocus();
+		await expect
+			.element(page.getByRole('button', { name: 'Preview workspace-reference.png', exact: true }))
+			.toHaveFocus();
 		const viewport = element(target, '[data-agent-transcript]');
 		const steps = element(target, '[data-role="steps"] > details');
-		expect(steps.getBoundingClientRect().width).toBeGreaterThan(viewport.getBoundingClientRect().width * 0.65);
+		expect(steps.getBoundingClientRect().width).toBeGreaterThan(
+			viewport.getBoundingClientRect().width * 0.65
+		);
 		expect(steps.getBoundingClientRect().width).toBeLessThanOrEqual(1200);
 	});
 });

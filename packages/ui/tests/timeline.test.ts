@@ -40,65 +40,76 @@ it('every action has its own icon, and a revision names what it did', () => {
 	const states = new Set(['status']);
 	assert.equal(revisionAction(at({ revision: 1 }), states), 'create');
 	assert.equal(revisionAction(at({}), states), 'update');
-	assert.equal(revisionAction(at({ changes: [{ field: 'status', before: 'open', after: 'done' }] }), states), 'move');
+	assert.equal(
+		revisionAction(at({ changes: [{ field: 'status', before: 'open', after: 'done' }] }), states),
+		'move'
+	);
 	assert.equal(revisionAction(at({ cause: 'erased' }), states), 'delete');
 	assert.equal(revisionAction(at({ restored_from: 1 }), states), 'restore');
 	assert.equal(
-		revisionAction(at({ restored_from: 1, approval: { request: 'r1', status: 'Rejected' } }), states),
+		revisionAction(
+			at({ restored_from: 1, approval: { request: 'r1', status: 'Rejected' } }),
+			states
+		),
 		'rollback'
 	);
 });
 
-it.live('an entry is an icon, one quiet line, its reason quoted and its notes below; a pickable one is a button', () =>
-	browser(async () => {
-		const target = document.body.appendChild(document.createElement('div'));
-		let picked = 0;
-		const view = mount(Timeline, {
-			target,
-			props: {
-				label: 'History',
-				entries: [
-					{
-						key: 'a',
-						action: 'request_changes',
-						line: ['Requested changes', 'Sales rep', '13 Nov, 7:49 pm'],
-						quote: 'Attach the receipt',
-						data: { 'data-move-key': 'a' }
-					},
-					{
-						key: 'b',
-						action: 'update',
-						line: ['Updated', 'Ada', '12 Nov'],
-						notes: [{ kind: 'fields', text: 'Title, Crew' }],
-						mark: { text: 'Current' },
-						current: true,
-						interaction: {
-							kind: 'pick',
-							onpick: () => {
-								picked++;
+it.live(
+	'an entry is an icon, one quiet line, its reason quoted and its notes below; a pickable one is a button',
+	() =>
+		browser(async () => {
+			const target = document.body.appendChild(document.createElement('div'));
+			let picked = 0;
+			const view = mount(Timeline, {
+				target,
+				props: {
+					label: 'History',
+					entries: [
+						{
+							key: 'a',
+							action: 'request_changes',
+							line: ['Requested changes', 'Sales rep', '13 Nov, 7:49 pm'],
+							quote: 'Attach the receipt',
+							data: { 'data-move-key': 'a' }
+						},
+						{
+							key: 'b',
+							action: 'update',
+							line: ['Updated', 'Ada', '12 Nov'],
+							notes: [{ kind: 'fields', text: 'Title, Crew' }],
+							mark: { text: 'Current' },
+							current: true,
+							interaction: {
+								kind: 'pick',
+								onpick: () => {
+									picked++;
+								}
 							}
 						}
-					}
-				]
-			}
-		});
-		flushSync();
-		const [first, second] = [...target.querySelectorAll<HTMLElement>('li[data-action]')];
-		assert.equal(required(first).dataset['moveKey'], 'a');
-		assert.equal(required(first).querySelector('svg')?.dataset['icon'], 'messageWarning');
-		assert.equal(textOf(required(first).querySelector('[data-line]')), 'Requested changes · Sales rep · 13 Nov, 7:49 pm');
-		assert.equal(textOf(required(first).querySelector('[data-reason]')), '“Attach the receipt”');
-		assert.equal(required(first).querySelector('button'), null);
-		assert.equal(required(second).querySelector('svg')?.dataset['icon'], 'pencil');
-		assert.equal(textOf(required(second).querySelector('[data-note=fields]')), 'Title, Crew');
-		assert.equal(textOf(required(second).querySelector('[data-mark]')), 'Current');
-		const pick = required(required(second).querySelector<HTMLButtonElement>('[data-pick]'));
-		assert.equal(pick.getAttribute('aria-current'), 'true');
-		pick.click();
-		assert.equal(picked, 1);
-		await unmount(view);
-		target.remove();
-	})
+					]
+				}
+			});
+			flushSync();
+			const [first, second] = [...target.querySelectorAll<HTMLElement>('li[data-action]')];
+			assert.equal(required(first).dataset['moveKey'], 'a');
+			assert.equal(required(first).querySelector('svg')?.dataset['icon'], 'messageWarning');
+			assert.equal(
+				textOf(required(first).querySelector('[data-line]')),
+				'Requested changes · Sales rep · 13 Nov, 7:49 pm'
+			);
+			assert.equal(textOf(required(first).querySelector('[data-reason]')), '“Attach the receipt”');
+			assert.equal(required(first).querySelector('button'), null);
+			assert.equal(required(second).querySelector('svg')?.dataset['icon'], 'pencil');
+			assert.equal(textOf(required(second).querySelector('[data-note=fields]')), 'Title, Crew');
+			assert.equal(textOf(required(second).querySelector('[data-mark]')), 'Current');
+			const pick = required(required(second).querySelector<HTMLButtonElement>('[data-pick]'));
+			assert.equal(pick.getAttribute('aria-current'), 'true');
+			pick.click();
+			assert.equal(picked, 1);
+			await unmount(view);
+			target.remove();
+		})
 );
 
 it.live('domain entries support icon, title, badge mark, disclosure toggle and body snippet', () =>
@@ -196,25 +207,27 @@ it.live('expanded entry rotates its in-node hover chevron', () =>
 	})
 );
 
-it.live('virtualizes long timelines above threshold while preserving entry order and rail indices', () =>
-	browser(async () => {
-		const target = document.body.appendChild(document.createElement('div'));
-		const entries = Array.from({ length: 120 }, (_, i) => ({
-			key: `e-${i}`,
-			action: 'update' as const,
-			line: [`Item ${i}`]
-		}));
-		const view = mount(Timeline, {
-			target,
-			props: { label: 'Long history', entries }
-		});
-		flushSync();
-		const rendered = target.querySelectorAll('li[data-action]');
-		assert.ok(rendered.length > 0 && rendered.length < entries.length);
-		assert.equal(textOf(required(rendered[0]).querySelector('[data-line]')), 'Item 0');
-		await unmount(view);
-		target.remove();
-	})
+it.live(
+	'virtualizes long timelines above threshold while preserving entry order and rail indices',
+	() =>
+		browser(async () => {
+			const target = document.body.appendChild(document.createElement('div'));
+			const entries = Array.from({ length: 120 }, (_, i) => ({
+				key: `e-${i}`,
+				action: 'update' as const,
+				line: [`Item ${i}`]
+			}));
+			const view = mount(Timeline, {
+				target,
+				props: { label: 'Long history', entries }
+			});
+			flushSync();
+			const rendered = target.querySelectorAll('li[data-action]');
+			assert.ok(rendered.length > 0 && rendered.length < entries.length);
+			assert.equal(textOf(required(rendered[0]).querySelector('[data-line]')), 'Item 0');
+			await unmount(view);
+			target.remove();
+		})
 );
 
 it.live('groups consecutive entries sharing a group label under one day header on the rail', () =>

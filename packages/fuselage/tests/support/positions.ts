@@ -11,5 +11,7 @@ export const positions = (target: HTMLElement, selector: string) =>
 /** Fonts have loaded and two frames are painted: layout has settled. */
 export const settled = async () => {
 	await document.fonts.ready;
-	await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+	await new Promise<void>((resolve) =>
+		requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+	);
 };

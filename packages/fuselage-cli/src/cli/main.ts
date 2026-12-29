@@ -2,9 +2,9 @@
 /// <reference types="node" />
 import { Console, Deferred, Effect, Exit, Option, Predicate, Schema } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
-import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
-import * as NodeServices from '@effect/platform-node/NodeServices';
-import { readFileSync, realpathSync, statSync, watch } from 'node:fs';
+import * as BunRuntime from '@effect/platform-bun/BunRuntime';
+import * as BunServices from '@effect/platform-bun/BunServices';
+import { readFileSync, realpathSync, watch } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CheckDiagnostic } from '@norbital-ai/host-api';
@@ -23,8 +23,9 @@ import {
 	type Built,
 	type Log
 } from './build.ts';
-import { testFiles, testWorkspace } from './test.ts';
+import { verifyWorkspace } from './verify.ts';
 import { operationsEndpoint, seedWorkspace, type SeedTarget } from './seed.ts';
+import { resolveBuildToolchain } from './toolchain.kernel.ts';
 
 const print = (errors: readonly CheckDiagnostic[]) =>
 	Effect.forEach(errors, (error) =>
@@ -75,14 +76,9 @@ const reported = (json: boolean) => (error: AuthorErrors) =>
 const checkCommand = Command.make('check', { dir, json, noTsTypes }, ({ dir, json, noTsTypes }) =>
 	Effect.gen(function* () {
 		const result = yield* diagnose(resolve(dir), { tsTypes: !noTsTypes });
-		if (result.errors.length > 0)
-			return yield* Effect.fail(
-				authorErrors(result.errors)
-			);
+		if (result.errors.length > 0) return yield* Effect.fail(authorErrors(result.errors));
 		for (const advice of result.advice) yield* Console.log(`note ${advice.code} ${advice.message}`);
-		yield* Console.log(
-			`ok (${result.stages.join(' → ')}${noTsTypes ? '' : ' → types'})`
-		);
+		yield* Console.log(`ok (${result.stages.join(' → ')}${noTsTypes ? '' : ' → types'})`);
 	}).pipe(Effect.catchTag('AuthorErrors', reported(json)))
 );
 /**
@@ -101,7 +97,7 @@ const watching = (dir: string) =>
 			);
 			if (first !== undefined) yield* serve(first);
 			yield* watchWorkspace(root, options, serve, first).pipe(
-				// the realm's overlay replaced this workspace's packages: close scopes and let NodeRuntime exit cleanly
+				// the realm's overlay replaced this workspace's packages: close scopes and let BunRuntime exit cleanly
 				Effect.raceFirst(overlaid(root))
 			);
 		})
@@ -110,8 +106,8 @@ const watching = (dir: string) =>
  * `fuselage build`: the release, built once in the template's CI and run unchanged in every environment.
  *
  * Writes `.norbital/bundle/` (manifest, guest, client and server pages, assets, migrations: what a host runs),
- * `.norbital/source/` (the authored tree and its tests, which Studio uses to verify customer changes), `.norbital/seed/<pack>/`
- * (`base` from `seed/public/`, which a release carries; `test` from `seed/test/`, never published) and, last,
+ * `.norbital/source/` (the authored tree, which Studio uses to verify customer changes), `.norbital/seed/<pack>/`
+ * (`base` from `seed/public/`, which a release carries) and, last,
  * `.norbital/release.json` naming each part's SHA-256 digest (over its file tree, `*.map` excluded), so a reader that
  * finds it finds every part. Identical source gives an identical bundle digest. An unchanged seed input reuses its
  * packs; unchanged public page graphs reuse `.norbital/cache/pages`. No type check (`fuselage check` owns it).
@@ -147,16 +143,36 @@ const buildCommand = Command.make(
 		migrations: Flag.Boolean('migrations').pipe(
 			Flag.withDefault(false),
 			Flag.withDescription('compile only: write the next migration and prove the history')
+		),
+		bundler: Flag.Literals('bundler', ['vite', 'bun']).pipe(
+			Flag.withDefault('vite'),
+			Flag.withDescription(
+				'guest module bundler: vite (default, runtime-agnostic) or bun (Bun 1.5+)'
+			)
+		),
+		aot: Flag.Boolean('aot').pipe(
+			Flag.withDefault(false),
+			Flag.withDescription(
+				'emit opt-in native .norbital/guest.aot via bun compile (Bun 1.5+ only; leaves .norbital/bundle/ unchanged)'
+			)
 		)
 	},
-	({ dir, json, squash, platform, migrations }) =>
+	({ dir, json, squash, platform, migrations, bundler, aot }) =>
 		Effect.gen(function* () {
+			const decision = resolveBuildToolchain({
+				bundler,
+				aot,
+				isBun: 'Bun' in globalThis
+			});
+			if (!decision.ok) return yield* Effect.fail(new ToolFailure({ message: decision.message }));
 			yield* (
 				migrations
-					? generateMigrations(resolve(dir))
+					? generateMigrations(resolve(dir), { bundler: decision.bundler })
 					: buildWorkspace(resolve(dir), {
 							...(Option.isNone(squash) ? {} : { squash: squash.value }),
 							...(Option.isNone(platform) ? {} : { platform: platform.value }),
+							bundler: decision.bundler,
+							aot: decision.emitAot,
 							log
 						})
 			).pipe(Effect.catchTag('AuthorErrors', reported(json)));
@@ -236,52 +252,77 @@ const devCommand = Command.make(
 		})
 );
 /**
- * `fuselage test [dir] [vitest args…]`: the workspace's own Vitest, in process, with the test kit preconfigured (Svelte
- * compiled, `@norbital-ai/fuselage-cli/test`, forks without per-file isolation, one per free core and at least 4, a
- * one-minute hang guard and the test lint). Needs no prior `fuselage build`. Each `TestWorkspace` seeds from the `test`
- * pack (`seed/test/`, built once per source hash), never from `base` or bank rows. Run it before a commit and in CI.
- * Exit 0 ok, 1 author errors or failing tests, 2 tool failure.
+ * `fuselage verify [dir]`: formal verification of a workspace's compiled manifest laws (state reachability, policy
+ * liveness, unguarded write-trigger cycle detection) and every colocated `src/service/<domain>/+verify.tla.ts` /
+ * `+*.verify.tla.ts` specification under strict finite-domain lint and state/depth/time bounds. Prints structured counterexample traces on invariant violation and
+ * optionally emits Mermaid `stateDiagram-v2` graphs (`--mermaid`) or machine-readable JSON (`--json`).
+ * Exit 0 ok, 1 verification or author errors, 2 tool failure.
  *
- * A long suite runs in parts: `--list` prints its test files as a JSON array, a run given files runs those, and
- * `--results=<file>` appends one JSON line (`TestFileResult` of `@norbital-ai/host-api`) as each file
- * finishes, so a run that is stopped keeps the files it finished.
- *
- * @example fuselage test . tests/payroll.test.ts
- * @example fuselage test . --results=results.jsonl tests/payroll.test.ts tests/leave.test.ts
+ * @example fuselage verify .
+ * @example fuselage verify . --json --max-states=50000 --timeout-ms=5000
  */
-const testCommand = Command.make(
-	'test',
+const verifyCommand = Command.make(
+	'verify',
 	{
 		dir,
-		list: Flag.Boolean('list').pipe(
-			Flag.withDescription('print the suite’s test files as a JSON array and run none'),
+		json,
+		mermaid: Flag.Boolean('mermaid').pipe(
+			Flag.withDescription('print Mermaid stateDiagram-v2 graphs for every stateful model'),
 			Flag.withDefault(false)
 		),
-		results: Flag.String('results').pipe(
-			Flag.withDescription('append one JSON line to this file as each test file finishes'),
-			Flag.optional
+		spec: Flag.String('spec').pipe(
+			Flag.optional,
+			Flag.withDescription('filter colocated src/service/**/+verify.tla.ts specs by substring')
 		),
-		args: Argument.variadic(Argument.String('args')).pipe(
-			Argument.withDescription('passed to Vitest: test file filters and flags')
+		maxStates: Flag.Int('max-states').pipe(
+			Flag.withDescription('maximum distinct states per spec before failing bounded verification'),
+			Flag.withDefault(50_000)
+		),
+		maxDepth: Flag.Int('max-depth').pipe(
+			Flag.withDescription('maximum BFS depth per spec'),
+			Flag.withDefault(30)
+		),
+		timeoutMs: Flag.Int('timeout-ms').pipe(
+			Flag.withDescription('maximum wall-clock milliseconds per spec'),
+			Flag.withDefault(5_000)
 		)
 	},
-	({ dir, list, results, args }) =>
+	({ dir, json, mermaid, spec, maxStates, maxDepth, timeoutMs }) =>
 		Effect.gen(function* () {
-			// the first positional is the workspace directory, never a test file: a file there would become a build root
-			if (statSync(dir, { throwIfNoEntry: false })?.isFile() === true)
-				return yield* Effect.fail(
-					new ToolFailure({
-						message: `fuselage test: ${dir} is a file. Pass the workspace first and the test filter after it, e.g. \`fuselage test . tests/${dir.split('/').pop()}\``
-					})
+			const report = yield* verifyWorkspace(resolve(dir), {
+				specFilter: Option.getOrUndefined(spec),
+				bounds: { maxStates, maxDepth, timeoutMs }
+			});
+			if (json) {
+				yield* Console.log(JSON.stringify(report));
+			} else {
+				if (report.manifest !== undefined) {
+					const passed = report.manifest.laws.filter((l) => l.ok).length;
+					yield* Console.log(`manifest: ${passed}/${report.manifest.laws.length} laws passed`);
+					if (mermaid) {
+						for (const [key, diagram] of Object.entries(report.manifest.mermaid)) {
+							yield* Console.log(`\n\`\`\`mermaid\n%% ${key}\n${diagram}\n\`\`\``);
+						}
+					}
+				}
+				for (const outcome of report.specs) {
+					yield* Console.log(
+						`${outcome.ok ? 'ok' : 'FAIL'} ${outcome.spec} (${outcome.distinctStates} distinct / ${outcome.statesGenerated} generated states, depth ${outcome.depth}, ${outcome.durationMs}ms)`
+					);
+				}
+				for (const warning of report.warnings) {
+					yield* Console.log(`note ${warning.code} ${warning.message}`);
+				}
+			}
+			if (!report.ok) {
+				return yield* Effect.fail(authorErrors(report.errors));
+			}
+			if (!json) {
+				yield* Console.log(
+					`verified (${report.manifest?.laws.length ?? 0} manifest laws, ${report.specs.length} specs, ${report.durationMs}ms)`
 				);
-			// no build: the kit checks the source and builds its test pack once per source hash, as checkpoints
-			if (list) return yield* Console.log(JSON.stringify(yield* testFiles(resolve(dir), args)));
-			yield* testWorkspace(
-				resolve(dir),
-				args,
-				Option.getOrUndefined(Option.map(results, (file) => resolve(file)))
-			);
-		})
+			}
+		}).pipe(Effect.catchTag('AuthorErrors', reported(json)))
 );
 /**
  * `fuselage seed --bank=<checkout>`: the seeder's bank tree read and decoded in memory; with `--target=<operations url>` and
@@ -306,13 +347,22 @@ const seedCommand = Command.make(
 			Flag.optional,
 			Flag.withDescription('override the bank tree directory name (e.g. trade-operations-test)')
 		),
-		target: Flag.String('target').pipe(Flag.optional, Flag.withDescription('the full host operations URL, or an origin with NORBITAL_OPS_PATH')),
+		target: Flag.String('target').pipe(
+			Flag.optional,
+			Flag.withDescription('the full host operations URL, or an origin with NORBITAL_OPS_PATH')
+		),
 		tenant: Flag.String('tenant').pipe(
 			Flag.optional,
 			Flag.withDescription('the demo workspace handle')
+		),
+		skipRehearse: Flag.Boolean('skip-rehearse').pipe(
+			Flag.withDefault(false),
+			Flag.withDescription(
+				'when targeting a host, skip the local in-memory PGlite rehearsal and let the host validate transactionally on its candidate branch'
+			)
 		)
 	},
-	({ dir, json, bank, tree, target, tenant }) =>
+	({ dir, json, bank, tree, target, tenant, skipRehearse }) =>
 		Effect.gen(function* () {
 			let seedTarget: SeedTarget | undefined;
 			if (Option.isSome(target) || Option.isSome(tenant)) {
@@ -335,18 +385,11 @@ const seedCommand = Command.make(
 				resolve(bank),
 				seedTarget,
 				log,
-				Option.getOrUndefined(tree)
+				Option.getOrUndefined(tree),
+				{ rehearse: !skipRehearse }
 			).pipe(Effect.catchTag('AuthorErrors', reported(json)));
 		})
 );
-const testArgv = (rest: readonly string[]): string[] => {
-	const own = (a: string) => a === '--list' || a.startsWith('--results=');
-	const theirs = rest.filter((a) => a !== '--' && !own(a));
-	const [first, ...more] = theirs;
-	return first === undefined || first.startsWith('-')
-		? ['test', ...rest.filter(own), '.', '--', ...theirs]
-		: ['test', ...rest.filter(own), first, '--', ...more];
-};
 /**
  * `fuselage`: the workspace CLI, the workspace's own pinned `@norbital-ai/fuselage-cli` (a devDependency at its Fuselage's
  * release that never enters a release). Every verb runs in the workspace or takes its directory first; `templates`
@@ -356,9 +399,9 @@ const fuselageCommand = Command.make('fuselage').pipe(
 	Command.withSubcommands([
 		devCommand,
 		checkCommand,
+		verifyCommand,
 		buildCommand,
 		platformCommand,
-		testCommand,
 		seedCommand,
 		templatesCommand
 	])
@@ -366,13 +409,10 @@ const fuselageCommand = Command.make('fuselage').pipe(
 export const main = (argv: readonly string[]) =>
 	Command.runWith(fuselageCommand, {
 		// this package's own version: src/cli and build/cli both sit two levels under its root
-		version: Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ version: Schema.String })))(
-			readFileSync(new URL('../../package.json', import.meta.url), 'utf8')
-		).version
-	})(
-		// `fuselage test [dir] [vitest args…]`: all but the directory, `--list` and `--results=` is Vitest's
-		argv[0] === 'test' ? testArgv(argv.slice(1)) : argv
-	).pipe(
+		version: Schema.decodeUnknownSync(
+			Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
+		)(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version
+	})(argv).pipe(
 		Effect.as(0),
 		Effect.catchTag('AuthorErrors', (error) => failed(error).pipe(Effect.as(1))),
 		// its words: a host reads this line as the failure's reason
@@ -382,13 +422,13 @@ if (
 	process.argv[1] !== undefined &&
 	realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
 )
-	NodeRuntime.runMain(
+	BunRuntime.runMain(
 		main(process.argv.slice(2)).pipe(
 			Effect.tap((code) =>
 				Effect.sync(() => {
 					process.exitCode = code;
 				})
 			),
-			Effect.provide(NodeServices.layer)
+			Effect.provide(BunServices.layer)
 		)
 	);

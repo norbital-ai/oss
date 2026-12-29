@@ -19,7 +19,15 @@ export type H = { y: number; x0: number; x1: number };
 export type V = { x: number; y0: number; y1: number };
 /** Where a picture is painted on the shown page (y up): its pixels' size, and the matrix taking its unit square there. */
 export type Paint = { width: number; height: number; m: readonly number[] };
-export type Traced = { n: number; width: number; height: number; words: Word[]; h: H[]; v: V[]; paints: Paint[] };
+export type Traced = {
+	n: number;
+	width: number;
+	height: number;
+	words: Word[];
+	h: H[];
+	v: V[];
+	paints: Paint[];
+};
 
 const SPACE = 32;
 const NEWLINE = 10;
@@ -216,7 +224,12 @@ class Page {
 }
 
 /** One line of the trace, its indent gone. */
-const handle = (line: string, page: Page | undefined, begin: (p: Page) => void, end: () => void) => {
+const handle = (
+	line: string,
+	page: Page | undefined,
+	begin: (p: Page) => void,
+	end: () => void
+) => {
 	if (line.startsWith('<g ')) page?.glyph(line);
 	else if (line.startsWith('<lineto')) page?.lineto(line);
 	else if (line.startsWith('<moveto')) page?.moveto(line);
@@ -236,11 +249,18 @@ const handle = (line: string, page: Page | undefined, begin: (p: Page) => void, 
 	} else if (line.startsWith('</page')) end();
 };
 /** Pages `first` to `last` of `path`, each handed over as it ends, so a long file is held a page at a time. */
-export const tracePages = (path: string, first: number, last: number, each: (page: Traced) => void) =>
+export const tracePages = (
+	path: string,
+	first: number,
+	last: number,
+	each: (page: Traced) => void
+) =>
 	Effect.callback<void, Error>((resume, signal) => {
-		const child = spawn('mutool', ['trace', path, `${first}-${last}`], { stdio: ['ignore', 'pipe', 'ignore'], signal });
-		let page: Page | undefined,
-			rest: Buffer | undefined;
+		const child = spawn('mutool', ['trace', path, `${first}-${last}`], {
+			stdio: ['ignore', 'pipe', 'ignore'],
+			signal
+		});
+		let page: Page | undefined, rest: Buffer | undefined;
 		const begin = (p: Page) => {
 			page = p;
 		};

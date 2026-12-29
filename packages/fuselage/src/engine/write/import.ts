@@ -149,7 +149,11 @@ const pruned = Effect.fn('Fuselage.pruned')(function* (
 	// its one `id` column (text) parses as its JSON: the read composes with the act's others
 	const [res] = yield* db.read([composable(sql)]);
 	if (res === undefined)
-		return yield* FuselageError.make('corrupt', 'decode', 'The import prune query returned no result.');
+		return yield* FuselageError.make(
+			'corrupt',
+			'decode',
+			'The import prune query returned no result.'
+		);
 	return res.rows.map((r) => String(r['id']));
 });
 /**
@@ -184,7 +188,11 @@ export const importRefs = Effect.fn('Fuselage.importRefs')(function* (
 		if (rel.targets.length !== 1) continue;
 		const [target] = rel.targets;
 		if (target === undefined)
-			return yield* FuselageError.make('corrupt', 'decode', `The import relation '${model}.${fk}' has no target.`);
+			return yield* FuselageError.make(
+				'corrupt',
+				'decode',
+				`The import relation '${model}.${fk}' has no target.`
+			);
 		const at = rows.flatMap((row, i) => {
 			const v = Predicate.isObject(row) ? row[fk] : undefined;
 			return Predicate.isObject(v) && !Object.keys(v).some((x) => x.startsWith('$'))
@@ -272,11 +280,15 @@ export const importRefs = Effect.fn('Fuselage.importRefs')(function* (
 				);
 		}
 	}
-	const out = rows.map((row) => Predicate.isObject(row) ? { ...row } : row);
+	const out = rows.map((row) => (Predicate.isObject(row) ? { ...row } : row));
 	for (const [i, w] of list.entries()) {
 		const result = res[i];
 		if (result === undefined)
-			return yield* FuselageError.make('corrupt', 'decode', `The import reference query for '${w.target}' returned no result.`);
+			return yield* FuselageError.make(
+				'corrupt',
+				'decode',
+				`The import reference query for '${w.target}' returned no result.`
+			);
 		const allowed = visibleIds.get(i);
 		for (const { row, v } of w.at) {
 			const hit = result.rows.find(
@@ -294,7 +306,11 @@ export const importRefs = Effect.fn('Fuselage.importRefs')(function* (
 				};
 			const item = out[row];
 			if (!Predicate.isObject(item))
-				return yield* FuselageError.make('corrupt', 'decode', 'The import reference no longer names an object row.');
+				return yield* FuselageError.make(
+					'corrupt',
+					'decode',
+					'The import reference no longer names an object row.'
+				);
 			item[w.fk] = String(hit['id']);
 		}
 	}

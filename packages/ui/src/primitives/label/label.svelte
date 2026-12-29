@@ -16,7 +16,10 @@ A form label.
 
 <label
 	bind:this={ref}
-	class={cn('text-label min-w-0 break-words peer-disabled:cursor-not-allowed peer-disabled:opacity-70', className)}
+	class={cn(
+		'text-label min-w-0 break-words peer-disabled:cursor-not-allowed peer-disabled:opacity-70',
+		className
+	)}
 	{...restProps}
 >
 	{@render children?.()}

@@ -99,8 +99,7 @@ const connectedFor = Effect.fnUntraced(function* (
 	only?: string
 ) {
 	const personalOwner = personalOwnerOf(authority);
-	const allowPersonal =
-		personalOwner !== null && (yield* agentSettings(db)).personal_mcp === true;
+	const allowPersonal = personalOwner !== null && (yield* agentSettings(db)).personal_mcp === true;
 	const rows = yield* db.rows(Row, {
 		text: `SELECT id::text AS id, name, integration, owner::text AS owner, configuration FROM sys_integration
 			WHERE state = 'connected'
@@ -250,13 +249,18 @@ export const mcpConnections = Effect.fn('Mcp.connections')(function* (
 				'the server is not connected or its settings name none of these policies'
 			);
 		const offered = yield* listed(server).pipe(
-			Effect.catchTag('SchemaError', () => unavailable(server.server, 'its list of tools is unreadable'))
+			Effect.catchTag('SchemaError', () =>
+				unavailable(server.server, 'its list of tools is unreadable')
+			)
 		);
 		const asked = toolAsked(offered, op);
 		// the compiler holds the request's shape, so this is a tool the server no longer offers, or its administrator turned off
 		if (typeof asked === 'string') return yield* unavailable(server.server, asked);
 		if (asked.tool.ask)
-			return yield* unavailable(server.server, `${asked.tool.name} asks a person first, and none attends this run`);
+			return yield* unavailable(
+				server.server,
+				`${asked.tool.name} asks a person first, and none attends this run`
+			);
 		return toolAnswer(asked.tool, yield* call(asked.tool, asked.input, authority));
 	});
 	return { tools, call, request };
@@ -282,12 +286,14 @@ const Failed = Schema.Struct({ isError: Schema.Literal(true) });
 const Part = Schema.Struct({ text: Schema.String });
 /** What a server said failed inside a successful transport response. */
 const failureIn = (result: Json): string => {
-	const parts = Predicate.isObject(result) && Array.isArray(result['content']) ? result['content'] : [];
+	const parts =
+		Predicate.isObject(result) && Array.isArray(result['content']) ? result['content'] : [];
 	return (
 		parts
 			.filter(Schema.is(Part))
 			.map(({ text }) => text.slice(0, 512).trim())
-			.find((reason) => reason !== '') ?? 'The MCP tool reported failure. Check its effects before retrying.'
+			.find((reason) => reason !== '') ??
+		'The MCP tool reported failure. Check its effects before retrying.'
 	);
 };
 /** A tool's reply as a request answers it: what the tool says failed fails the request. */

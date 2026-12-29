@@ -36,7 +36,8 @@ const PARALLEL_READS: ReadonlySet<string> = new Set([
 const PARALLEL_EDITS: ReadonlySet<string> = new Set(['workspace_write', 'workspace_edit']);
 
 const editPathOf = (call: ToolCall): string | null => {
-	if (!PARALLEL_EDITS.has(call.name) || call.invalid !== undefined || !isObj(call.input)) return null;
+	if (!PARALLEL_EDITS.has(call.name) || call.invalid !== undefined || !isObj(call.input))
+		return null;
 	const raw = call.input['path'];
 	if (typeof raw !== 'string') return null;
 	const normalized = raw.trim().replace(/^\/+/, '').replace(/\/+/g, '/');

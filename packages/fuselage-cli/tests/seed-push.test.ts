@@ -12,7 +12,11 @@ const manifest = Result.getOrThrow(
 	decode_projected_manifest({
 		workspace: { tz: 'UTC', locale: 'en' },
 		models: {
-			entities: { description: 'A legal entity', record_label: 'record.name', fields: { name: { kind: 'text' } } }
+			entities: {
+				description: 'A legal entity',
+				record_label: 'record.name',
+				fields: { name: { kind: 'text' } }
+			}
 		},
 		relationships: { 'entities.hotline': { to: 'sys_integration', optional: true } },
 		exposures: { entities: { queries: { default: { entities: { fields: 'all' } } } } },
@@ -24,7 +28,12 @@ const manifest = Result.getOrThrow(
 		agent: { skills: {} }
 	})
 );
-const target = { url: 'http://host.test/custom/control', tenant: 'demo', secret: 'test-secret', scope: 'local' };
+const target = {
+	url: 'http://host.test/custom/control',
+	tenant: 'demo',
+	secret: 'test-secret',
+	scope: 'local'
+};
 const seeding = (hotline: string | null): Seeding => ({
 	tree: 'acme',
 	rows: { entities: [{ id: '0190f1e2-3c4d-7e8f-9a0b-1c2d3e4f5a6b', name: 'Acme', hotline }] },
@@ -68,7 +77,13 @@ it.live("a bank row's `{ asset }` file value restores as the file reference the 
 						record_label: 'record.id',
 						fields: {
 							photo: { kind: 'file', accept: ['image/jpeg'], max: '1MiB' },
-							pages: { kind: 'file', accept: ['image/jpeg'], max: '1MiB', many: true, optional: true }
+							pages: {
+								kind: 'file',
+								accept: ['image/jpeg'],
+								max: '1MiB',
+								many: true,
+								optional: true
+							}
 						}
 					}
 				},
@@ -97,7 +112,14 @@ it.live("a bank row's `{ asset }` file value restores as the file reference the 
 					]
 				},
 				start: [],
-				assets: [{ path: 'assets/a.jpg', sha256: 'a'.repeat(64), bytes: bytes.byteLength, content_type: 'image/jpeg' }],
+				assets: [
+					{
+						path: 'assets/a.jpg',
+						sha256: 'a'.repeat(64),
+						bytes: bytes.byteLength,
+						content_type: 'image/jpeg'
+					}
+				],
 				bytes: () => bytes
 			},
 			target
@@ -110,6 +132,8 @@ it.effect('a seed endpoint is explicit and a configured path keeps the signing h
 		expect(yield* operationsEndpoint(target.url)).toBe(target.url);
 		expect(yield* operationsEndpoint('http://host.test', '/custom/control')).toBe(target.url);
 		for (const path of [undefined, '//other.test/ops', 'https://other.test/ops'])
-			expect((yield* Effect.flip(operationsEndpoint('http://host.test', path))).message).toContain('invalid --target');
+			expect((yield* Effect.flip(operationsEndpoint('http://host.test', path))).message).toContain(
+				'invalid --target'
+			);
 	})
 );

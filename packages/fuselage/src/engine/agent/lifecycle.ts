@@ -55,7 +55,12 @@ const waitsFor = (held: MessageRow): string => {
 	return `Its ${writes?.join(', ') ?? heldName(held)} waits for the person, who answers its card in this conversation. It then goes on by itself and reports again. Say what waits and end your turn.`;
 };
 /** A sub-agent's report, as its parent reads it. */
-const reportText = (child: string, state: TaskEnd['state'], title: string, said: string): string => {
+const reportText = (
+	child: string,
+	state: TaskEnd['state'],
+	title: string,
+	said: string
+): string => {
 	const tag = state === 'error' ? 'task_error' : 'task_result';
 	return [
 		`<task id="${child}" state="${state}">`,
@@ -72,8 +77,7 @@ const tellStarter = Effect.fnUntraced(function* (
 	end: TaskEnd
 ) {
 	if (bulletinEnded !== undefined && (yield* bulletinEnded(end))) return;
-	if (task_ended !== undefined)
-		yield* Port.attempt('agent.task_ended', () => task_ended(end));
+	if (task_ended !== undefined) yield* Port.attempt('agent.task_ended', () => task_ended(end));
 });
 
 /** A completion notice's title, by how the turn left its conversation, and its body when the agent's own words say none. */
@@ -115,9 +119,7 @@ const plain = (value: string): string => {
 		.replace(/^\s*#{1,6}\s+|\*\*|__|~~|`/gm, '')
 		.replace(/\s+/g, ' ')
 		.trim();
-	return clean.length <= NOTICE_CHARS
-		? clean
-		: `${clean.slice(0, NOTICE_CHARS - 1).trimEnd()}…`;
+	return clean.length <= NOTICE_CHARS ? clean : `${clean.slice(0, NOTICE_CHARS - 1).trimEnd()}…`;
 };
 
 /** The notice in the conversation's name, with the agent's own words when it has any. */
@@ -126,9 +128,7 @@ const wordedAs = ({ kind, said }: ReturnType<typeof noticeOf>, named: string | n
 		words = plain(said ?? '');
 	const i18n: NoticeI18n = {
 		title:
-			named === null
-				? { key: title }
-				: { key: `${title} · {title}`, values: { title: named } },
+			named === null ? { key: title } : { key: `${title} · {title}`, values: { title: named } },
 		...(words === '' ? { body: { key: body } } : {}),
 		label: { key: 'Open conversation' }
 	};
@@ -288,7 +288,10 @@ RETURNING n.member, n.channel, c.title`,
 		const latest = reply ?? rows.find((r) => r.role === 'assistant');
 		const held = rows.some((r) => r.role === 'tool');
 		const { title, body, i18n } = wordedAs(noticeOf(held, latest), first.title || null);
-		const link = { path: `/?agent=${encodeURIComponent(conversation)}`, label: 'Open conversation' };
+		const link = {
+			path: `/?agent=${encodeURIComponent(conversation)}`,
+			label: 'Open conversation'
+		};
 		const chain = new Chain();
 		const recipients = consumed.map(({ member, channel }) => {
 			const once = `agent-done:${conversation}:${latest?.id ?? now}:${member}`;

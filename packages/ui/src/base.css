@@ -1398,12 +1398,25 @@ table[data-matrix] > tbody > tr > td[data-column-cell] [data-field] {
 }
 /* Only field surfaces lose their frame. Keep the marks of checkboxes, chips and
    action buttons, and the controls inside a picker panel, distinct. */
-table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell] :is(
-	input:not([type=checkbox],[type=radio],[type=file],[type=range],[type=color]), textarea, select,
-	.field-frame, [role=combobox], [data-slot=input-group], [data-slot=input-group-addon],
-	[data-file-field], [data-file-add], [data-file-collection], [data-code-editor],
-	[data-rich-markdown-editor], [data-structured-expand]
-):not(td[data-column-cell] [data-slot=popover-content] *) {
+table:is([data-matrix], [data-inline-grid])
+	> tbody
+	> tr
+	> td[data-column-cell]
+	:is(
+		input:not([type='checkbox'], [type='radio'], [type='file'], [type='range'], [type='color']),
+		textarea,
+		select,
+		.field-frame,
+		[role='combobox'],
+		[data-slot='input-group'],
+		[data-slot='input-group-addon'],
+		[data-file-field],
+		[data-file-add],
+		[data-file-collection],
+		[data-code-editor],
+		[data-rich-markdown-editor],
+		[data-structured-expand]
+	):not(td[data-column-cell] [data-slot='popover-content'] *) {
 	border: 0;
 	border-radius: 0;
 	background: transparent;
@@ -1413,52 +1426,94 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell] 
 }
 /* The country flag and location pin already identify these pickers. Leave the
    address the full remaining width and give the dial code its own hit area. */
-table:is([data-matrix], [data-inline-grid]) td[data-column-cell] :is([data-phone-input], [data-point-picker]) .selector-chevron {
+table:is([data-matrix], [data-inline-grid])
+	td[data-column-cell]
+	:is([data-phone-input], [data-point-picker])
+	.selector-chevron {
 	display: none;
 }
-table:is([data-matrix], [data-inline-grid]) td[data-column-cell] [data-phone-input] [data-slot=input-group-control] {
+table:is([data-matrix], [data-inline-grid])
+	td[data-column-cell]
+	[data-phone-input]
+	[data-slot='input-group-control'] {
 	column-gap: 0.5rem;
 }
-table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell] [data-phone-input] input[type=tel] {
+table:is([data-matrix], [data-inline-grid])
+	> tbody
+	> tr
+	> td[data-column-cell]
+	[data-phone-input]
+	input[type='tel'] {
 	inline-size: 14ch;
 }
-table:is([data-matrix], [data-inline-grid]) td[data-column-cell] [data-phone-input] [role=combobox] {
+table:is([data-matrix], [data-inline-grid])
+	td[data-column-cell]
+	[data-phone-input]
+	[role='combobox'] {
 	min-inline-size: var(--hit-target);
 	justify-content: start;
 }
-table:is([data-matrix], [data-inline-grid]) td[data-column-cell] :is([data-phone-input] [role=combobox], [data-point-picker]):is(:focus-visible, [aria-expanded=true]) {
+table:is([data-matrix], [data-inline-grid])
+	td[data-column-cell]
+	:is([data-phone-input] [role='combobox'], [data-point-picker]):is(
+		:focus-visible,
+		[aria-expanded='true']
+	) {
 	color: var(--primary);
 	cursor: pointer;
 }
 @media (hover: hover) and (pointer: fine) {
-	table:is([data-matrix], [data-inline-grid]) td[data-column-cell] :is([data-phone-input] [role=combobox], [data-point-picker]):hover {
+	table:is([data-matrix], [data-inline-grid])
+		td[data-column-cell]
+		:is([data-phone-input] [role='combobox'], [data-point-picker]):hover {
 		color: var(--primary);
 		cursor: pointer;
 	}
 }
-table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell] [data-field-body]::before {
+table:is([data-matrix], [data-inline-grid])
+	> tbody
+	> tr
+	> td[data-column-cell]
+	[data-field-body]::before {
 	content: none;
 }
-table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell] [role=checkbox]:only-child {
+table:is([data-matrix], [data-inline-grid])
+	> tbody
+	> tr
+	> td[data-column-cell]
+	[role='checkbox']:only-child {
 	box-shadow: none;
 }
-table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell] [data-money-input] > span {
+table:is([data-matrix], [data-inline-grid])
+	> tbody
+	> tr
+	> td[data-column-cell]
+	[data-money-input]
+	> span {
 	padding-inline-start: 0;
 	border: 0;
 }
-table[data-matrix] > tbody > tr > td[data-column-cell] :is(input[data-slot=input], input[data-matrix-input]) {
+table[data-matrix]
+	> tbody
+	> tr
+	> td[data-column-cell]
+	:is(input[data-slot='input'], input[data-matrix-input]) {
 	height: var(--cell-height);
 	min-width: 0;
 	width: 100%;
 	font-weight: 400;
 }
 /* Tint only mixed grids. When every value is read-only the surface stays neutral. */
-table[data-matrix]:has([data-field]:not([data-readonly]), [data-matrix-input]) > tbody > tr >
-	td:is([data-cell-readonly], :has([data-field][data-readonly])):not([data-cell-selected]) {
+table[data-matrix]:has([data-field]:not([data-readonly]), [data-matrix-input])
+	> tbody
+	> tr
+	> td:is([data-cell-readonly], :has([data-field][data-readonly])):not([data-cell-selected]) {
 	background: var(--muted);
 	color: var(--muted-foreground);
 }
-table[data-matrix]:has([data-field]:not([data-readonly])) [data-field][data-readonly] [data-readonly] {
+table[data-matrix]:has([data-field]:not([data-readonly]))
+	[data-field][data-readonly]
+	[data-readonly] {
 	color: var(--muted-foreground);
 }
 table[data-matrix] > tbody > tr > td {
@@ -1476,7 +1531,7 @@ table[data-matrix] [data-column-resize]:not(:focus-visible):not(:hover) > span {
 	opacity: 0;
 }
 /* Center status icons in the reserved action space without covering the cell edge. */
-table[data-matrix] [data-row-trailing]:has(> [role=img]) {
+table[data-matrix] [data-row-trailing]:has(> [role='img']) {
 	width: max(2.25rem, var(--hit-target));
 	display: grid;
 	place-items: center;
@@ -1486,7 +1541,10 @@ table[data-matrix] > tbody > tr > td[data-cell-focused]:not([data-cell-range]) {
 	outline: 2px solid var(--ring);
 	outline-offset: -2px;
 }
-table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:has([aria-invalid=true], [data-invalid=true]) {
+table:is([data-matrix], [data-inline-grid])
+	> tbody
+	> tr
+	> td[data-column-cell]:has([aria-invalid='true'], [data-invalid='true']) {
 	outline: 2px solid var(--destructive);
 	outline-offset: -2px;
 }
@@ -1500,15 +1558,19 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 [data-child-grid] table[data-matrix] td[data-column-cell] [data-field] {
 	min-inline-size: 10rem;
 }
-[data-child-grid] table[data-matrix] > tbody > tr > td[data-column-cell] input[data-slot=input] {
+[data-child-grid] table[data-matrix] > tbody > tr > td[data-column-cell] input[data-slot='input'] {
 	inline-size: 0;
 	min-inline-size: 100%;
 }
-[data-child-grid][data-save-scope=parent] table[data-matrix] td[data-column-cell]:not(:has(~ td[data-column-cell])) {
+[data-child-grid][data-save-scope='parent']
+	table[data-matrix]
+	td[data-column-cell]:not(:has(~ td[data-column-cell])) {
 	padding-inline-end: 2.25rem;
 }
 @media (pointer: coarse) {
-	[data-child-grid][data-save-scope=parent] table[data-matrix] td[data-column-cell]:not(:has(~ td[data-column-cell])) {
+	[data-child-grid][data-save-scope='parent']
+		table[data-matrix]
+		td[data-column-cell]:not(:has(~ td[data-column-cell])) {
 		padding-inline-end: calc(var(--hit-target) + 0.25rem);
 	}
 }
@@ -1516,12 +1578,13 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	[data-child-grid] table[data-matrix] td[data-column-cell] [data-field] {
 		min-inline-size: 7.25rem;
 	}
-	[data-layout=grid][data-grid-minimum=compact]:has(> [data-field-control]) {
+	[data-layout='grid'][data-grid-minimum='compact']:has(> [data-field-control]) {
 		grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
 		column-gap: 0.75rem;
 	}
 	/* The calendar trigger must fit beside all the date and time segments. */
-	:is([data-generated-fields], [data-grid-minimum], [data-section] [data-layout=grid]) > [data-field-control]:has([data-date-input=instant]) {
+	:is([data-generated-fields], [data-grid-minimum], [data-section] [data-layout='grid'])
+		> [data-field-control]:has([data-date-input='instant']) {
 		grid-column: 1 / -1;
 	}
 	/* Editors stand in line under a label that wraps; values read from the top, level with their labels. */
@@ -1533,15 +1596,15 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	}
 	/* Summaries share one rhythm while loading and ready. Cards with real
 	   controls or explicit tracks keep their author's minimum. */
-	:is(dl, [data-metrics])[data-grid-minimum=compact] {
+	:is(dl, [data-metrics])[data-grid-minimum='compact'] {
 		grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
 		gap: 0.5rem;
 	}
-	:is(dl, [data-metrics])[data-grid-minimum=compact] > * {
+	:is(dl, [data-metrics])[data-grid-minimum='compact'] > * {
 		min-width: 0;
 		overflow-wrap: anywhere;
 	}
-	:is(dl, [data-metrics])[data-grid-minimum=compact] > .bg-card {
+	:is(dl, [data-metrics])[data-grid-minimum='compact'] > .bg-card {
 		padding: 0.625rem;
 	}
 	[data-view-trailing]:has(> [data-dense-control]) {
@@ -1550,22 +1613,29 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	[data-view-trailing] > [data-dense-control] {
 		flex: 1 1 8rem;
 	}
-	[data-view-controls] > :is([data-layout=cluster], [data-layout=inline]) {
+	[data-view-controls] > :is([data-layout='cluster'], [data-layout='inline']) {
 		max-width: 100%;
 		flex-wrap: wrap;
 	}
 }
 @media (pointer: coarse) {
 	/* Keep a short computed value on the same baseline as a neighbouring native editor. */
-	[data-generated-fields]:has(> [data-field]:not([data-readonly])) > [data-field][data-readonly]:not([data-field-large]) {
+	[data-generated-fields]:has(> [data-field]:not([data-readonly]))
+		> [data-field][data-readonly]:not([data-field-large]) {
 		grid-template-rows: auto minmax(0, 1fr);
 	}
 	/* The field body paints the 32px frame within the 36px native hit area. */
-	[data-field-body]:has(> :is(input[data-slot=input]:not([type=file]), [data-selector-trigger]):only-child, > div:only-child > input[data-slot=input]:not([type=file])) {
+	[data-field-body]:has(
+		> :is(input[data-slot='input']:not([type='file']), [data-selector-trigger]):only-child,
+		> div:only-child > input[data-slot='input']:not([type='file'])
+	) {
 		position: relative;
 		isolation: isolate;
 	}
-	[data-field-body]:has(> :is(input[data-slot=input]:not([type=file]), [data-selector-trigger]):only-child, > div:only-child > input[data-slot=input]:not([type=file]))::before {
+	[data-field-body]:has(
+			> :is(input[data-slot='input']:not([type='file']), [data-selector-trigger]):only-child,
+			> div:only-child > input[data-slot='input']:not([type='file'])
+		)::before {
 		content: '';
 		position: absolute;
 		inset: 2px 0;
@@ -1577,29 +1647,35 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	[data-field-body]:focus-within::before {
 		box-shadow: inset 0 0 0 2px var(--ring);
 	}
-	[data-field-body]:has([aria-invalid=true])::before {
+	[data-field-body]:has([aria-invalid='true'])::before {
 		box-shadow: inset 0 0 0 1px var(--destructive);
 	}
-	[data-field-body] > :is(input[data-slot=input]:not([type=file]), [data-selector-trigger]):only-child,
-	[data-field-body] > div:only-child > input[data-slot=input]:not([type=file]) {
+	[data-field-body]
+		> :is(input[data-slot='input']:not([type='file']), [data-selector-trigger]):only-child,
+	[data-field-body] > div:only-child > input[data-slot='input']:not([type='file']) {
 		background: transparent;
 		border: 0;
 		box-shadow: none;
 	}
 	/* The 32px face inside the native hit area. Transparent edges preserve
 	   variant colours, press feedback and the browser's focus rectangle. */
-	[data-button-size=default]:is([data-button-variant=default], [data-button-variant=brand], [data-button-variant=destructive], [data-button-variant=secondary]) {
+	[data-button-size='default']:is(
+		[data-button-variant='default'],
+		[data-button-variant='brand'],
+		[data-button-variant='destructive'],
+		[data-button-variant='secondary']
+	) {
 		border-block: 2px solid transparent;
 		background-clip: padding-box;
 		border-radius: var(--radius-control) / calc(var(--radius-control) + 2px);
 	}
-	[data-button-size=default][data-button-variant=outline] {
+	[data-button-size='default'][data-button-variant='outline'] {
 		position: relative;
 		isolation: isolate;
 		border: 0;
 		background: transparent;
 	}
-	[data-button-size=default][data-button-variant=outline]::before {
+	[data-button-size='default'][data-button-variant='outline']::before {
 		content: '';
 		position: absolute;
 		z-index: -1;
@@ -1608,7 +1684,7 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 		background: var(--surface-input);
 		border: 1px solid var(--border-control);
 	}
-	[data-button-size=default][data-button-variant=outline]:active::before {
+	[data-button-size='default'][data-button-variant='outline']:active::before {
 		background: var(--accent);
 	}
 }
@@ -1619,7 +1695,8 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	container: form-fields / inline-size;
 }
 @container form-fields (width < 38rem) {
-	[data-generated-fields]:not(:has(> [data-field-large])) > [data-field]:first-child:nth-last-child(odd) {
+	[data-generated-fields]:not(:has(> [data-field-large]))
+		> [data-field]:first-child:nth-last-child(odd) {
 		grid-column: 1 / -1;
 	}
 }
@@ -1651,13 +1728,23 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 }
 /* A thumb gets 36px. Tokens, so a component that must stay dense can zero `--hit-target`. */
 @media (pointer: coarse) {
-	:is([data-field-body], [data-view-controls], [data-dense-control]) :is(button[role=combobox]:not([data-field-body] > [data-selector-trigger]:only-child), [data-date-input], [data-money-input]):not([data-slot=input-group] *, table *, [data-date-input] button) {
+	:is([data-field-body], [data-view-controls], [data-dense-control])
+		:is(
+			button[role='combobox']:not([data-field-body] > [data-selector-trigger]:only-child),
+			[data-date-input],
+			[data-money-input]
+		):not([data-slot='input-group'] *, table *, [data-date-input] button) {
 		position: relative;
 		border: 0;
 		background: transparent;
 		box-shadow: none;
 	}
-	:is([data-field-body], [data-view-controls], [data-dense-control]) :is(button[role=combobox]:not([data-field-body] > [data-selector-trigger]:only-child), [data-date-input], [data-money-input]):not([data-slot=input-group] *, table *, [data-date-input] button)::before {
+	:is([data-field-body], [data-view-controls], [data-dense-control])
+		:is(
+			button[role='combobox']:not([data-field-body] > [data-selector-trigger]:only-child),
+			[data-date-input],
+			[data-money-input]
+		):not([data-slot='input-group'] *, table *, [data-date-input] button)::before {
 		content: '';
 		position: absolute;
 		inset: 2px 0;
@@ -1665,11 +1752,21 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 		border: 1px solid var(--border-control);
 		pointer-events: none;
 	}
-	:is([data-field-body], [data-view-controls], [data-dense-control]) :is(button[role=combobox]:not([data-field-body] > [data-selector-trigger]:only-child), [data-date-input], [data-money-input]):focus-within::before {
+	:is([data-field-body], [data-view-controls], [data-dense-control])
+		:is(
+			button[role='combobox']:not([data-field-body] > [data-selector-trigger]:only-child),
+			[data-date-input],
+			[data-money-input]
+		):focus-within::before {
 		border-color: var(--ring);
 		outline: 2px solid var(--ring);
 	}
-	[data-field-body] :is(button[role=combobox]:not([data-field-body] > [data-selector-trigger]:only-child), [data-date-input], [data-money-input])[aria-invalid=true]::before {
+	[data-field-body]
+		:is(
+			button[role='combobox']:not([data-field-body] > [data-selector-trigger]:only-child),
+			[data-date-input],
+			[data-money-input]
+		)[aria-invalid='true']::before {
 		border-color: var(--destructive);
 	}
 	[data-field-body] [data-money-input] > span {
@@ -1706,22 +1803,27 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 		border-radius: var(--radius-touch);
 		background: var(--surface-track);
 	}
-	:is([data-tabs-variant='default'], [data-segmented-control][role='radiogroup']) > :is([data-state='active'], [aria-checked='true']) {
+	:is([data-tabs-variant='default'], [data-segmented-control][role='radiogroup'])
+		> :is([data-state='active'], [aria-checked='true']) {
 		isolation: isolate;
 		position: relative;
 		background: transparent;
 	}
-	:is([data-tabs-variant='default'], [data-segmented-control][role='radiogroup']) > :is([data-state='active'], [aria-checked='true']):not(:focus-visible) {
+	:is([data-tabs-variant='default'], [data-segmented-control][role='radiogroup'])
+		> :is([data-state='active'], [aria-checked='true']):not(:focus-visible) {
 		box-shadow: none;
 	}
-	:is([data-tabs-variant='default'], [data-segmented-control][role='radiogroup']) > :is([data-state='active'], [aria-checked='true'])::before {
+	:is([data-tabs-variant='default'], [data-segmented-control][role='radiogroup'])
+		> :is([data-state='active'], [aria-checked='true'])::before {
 		content: '';
 		position: absolute;
 		inset: 4px 0;
 		z-index: -1;
 		border-radius: var(--radius-control);
 		background: var(--surface-active);
-		box-shadow: inset 0 0 0 1px var(--border-active), var(--shadow-active);
+		box-shadow:
+			inset 0 0 0 1px var(--border-active),
+			var(--shadow-active);
 	}
 	/* a field beside its button stands as tall as the button */
 	input:not([type='checkbox']):not([type='radio']):not([type='range']),
@@ -1797,7 +1899,9 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	filter: invert(1);
 }
 /* A group around a read-only selection must not put the editor frame back. */
-[data-slot='input-group']:has(> [data-slot='input-group-control'] > [data-selector-value]:only-child) {
+[data-slot='input-group']:has(
+	> [data-slot='input-group-control'] > [data-selector-value]:only-child
+) {
 	height: auto;
 	align-items: center;
 	gap: 0.375rem;
@@ -1826,7 +1930,8 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 		background-color: var(--color-surface-hover);
 	}
 }
-[data-slot='input-group-control'] > :is(input, button, [role='group']):not([data-selector-value]):focus-visible {
+[data-slot='input-group-control']
+	> :is(input, button, [role='group']):not([data-selector-value]):focus-visible {
 	border-color: transparent;
 	box-shadow: none;
 	--tw-ring-shadow: 0 0 #0000;
@@ -1845,7 +1950,9 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 }
 /* No room to name them side by side: each label and its pick take a row. */
 @media (width < 40rem) {
-	[data-slot='input-group']:has(> [data-slot='input-group-control'] > [data-slot='input-group-addon']) {
+	[data-slot='input-group']:has(
+		> [data-slot='input-group-control'] > [data-slot='input-group-addon']
+	) {
 		display: grid;
 		grid-template-columns: max-content minmax(0, 1fr);
 		grid-auto-rows: 2rem;
@@ -1866,23 +1973,32 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 		}
 	}
 	@media (pointer: coarse) {
-		[data-slot='input-group']:has(> [data-slot='input-group-control'] > [data-slot='input-group-addon']) {
+		[data-slot='input-group']:has(
+			> [data-slot='input-group-control'] > [data-slot='input-group-addon']
+		) {
 			grid-auto-rows: var(--hit-target);
 		}
 	}
 }
-[data-slot='input-group-control'] > :is(input, button, [role='group']) + :is(input, button, [role='group']) {
+[data-slot='input-group-control']
+	> :is(input, button, [role='group'])
+	+ :is(input, button, [role='group']) {
 	border-inline-start: 1px solid var(--color-border-control);
 }
 /* Inside that frame a fill marks the segment whose panel is open. The one the keyboard is on also turns the group's ring
    solid beneath it, and draws no ring of its own. */
-[data-slot='input-group-control']:has(> :nth-child(2)) > :is(button, [role='group']):is([data-state='open'], :has(> [data-state='open']), :focus-visible) {
+[data-slot='input-group-control']:has(> :nth-child(2))
+	> :is(button, [role='group']):is(
+		[data-state='open'],
+		:has(> [data-state='open']),
+		:focus-visible
+	) {
 	background-color: var(--color-accent);
 }
 :is(
-	[data-slot='input-group-control']:has(> :nth-child(2)) > button,
-	[data-slot='input-group-control'] > [role='group'] > [data-slot='popover-trigger']
-):not([data-selector-value]):focus-visible {
+		[data-slot='input-group-control']:has(> :nth-child(2)) > button,
+		[data-slot='input-group-control'] > [role='group'] > [data-slot='popover-trigger']
+	):not([data-selector-value]):focus-visible {
 	outline: none;
 	border-radius: 0;
 	box-shadow: inset 0 -3px 0 var(--ring);

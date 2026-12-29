@@ -32,11 +32,12 @@
 -->
 <script lang="ts">
 	import { watch } from '@norbital-ai/ui/behaviors';
-	import { getContext, type Snippet } from 'svelte';
+	import { getContext, onDestroy, type Snippet } from 'svelte';
 	import AskFirst from './AskFirst.svelte';
 	import { Chat } from './chat.svelte.ts';
 	import Composer from './Composer.svelte';
 	import { envoy_name } from './conversations.ts';
+	import LiveVoiceStage from './LiveVoiceStage.svelte';
 	import PanelHead from './PanelHead.svelte';
 	import PlanCards from './PlanCards.svelte';
 	import PreviewPane from './PreviewPane.svelte';
@@ -44,18 +45,25 @@
 	import SessionRail from './SessionRail.svelte';
 	import { SidePanel } from './side-panel.svelte.ts';
 	import Transcript from './Transcript.svelte';
+	import { VoiceSession, voice_host_from_chat } from './voice.svelte.ts';
 
 	const props: AgentProps = $props();
 	const { t } = $derived(props);
 	// svelte-ignore state_referenced_locally
 	const chat = new Chat(props);
+	// svelte-ignore state_referenced_locally
+	const ownedVoice = props.voice === undefined;
+	// svelte-ignore state_referenced_locally
+	const voice = props.voice ?? new VoiceSession(voice_host_from_chat(chat));
+	onDestroy(voice.attach_chat(chat));
+	if (ownedVoice) {
+		onDestroy(() => void voice.stop());
+	}
 	const side = new SidePanel(chat);
 	const { open } = chat;
 	const lifetime = chat.acts.lifetime(chat.models.read);
 	/** The plan that runs or ran, over the transcript; a draft waits in the composer's dock. */
-	const plan = $derived(
-		open.writable && !chat.drafting ? (open.current?.plan ?? null) : null
-	);
+	const plan = $derived(open.writable && !chat.drafting ? (open.current?.plan ?? null) : null);
 	let dock_height = $state(0);
 
 	// inside the shell's sheet the panel's header is the sheet's (one header: mark, title, conversations); the
@@ -73,7 +81,7 @@
 </script>
 
 {#snippet head()}
-	<PanelHead {chat} {side} in_sheet={sheet !== undefined} />
+	<PanelHead {chat} {side} {voice} in_sheet={sheet !== undefined} />
 {/snippet}
 
 <!-- the panel is one card surface edge to edge (the sheet's body padding given back); the transcript and the composer
@@ -87,7 +95,7 @@
 >
 	{#if sheet === undefined}<div class="shrink-0 border-b px-4 py-2">{@render head()}</div>{/if}
 	<div class="@container relative flex min-h-0 flex-1 overflow-x-clip" {@attach side.measure}>
-		<div class="flex min-w-0 flex-1 flex-col" inert={side.covers} data-agent-chat>
+		<div class="relative flex min-w-0 flex-1 flex-col" inert={side.covers} data-agent-chat>
 			<div class="relative flex min-h-0 w-full flex-1 flex-col">
 				<div class="flex h-full min-h-0 w-full flex-col">
 					{#if plan !== null}<PlanCards
@@ -133,6 +141,7 @@
 					{/if}
 				</p>
 			{/if}
+			<LiveVoiceStage {voice} {t} />
 		</div>
 		<SessionRail {chat} {side} />
 		{#if side.studio.showing}<PreviewPane {side} zone={props.zone} {t} />{/if}

@@ -1,6 +1,10 @@
 import { expect, it } from '@effect/vitest';
 import { Schema } from 'effect';
-import { compile_sql_server, SqlServerRequest, type SqlServerProjection } from '../src/sqlserver.ts';
+import {
+	compile_sql_server,
+	SqlServerRequest,
+	type SqlServerProjection
+} from '../src/sqlserver.ts';
 
 const source: SqlServerProjection = {
 	table: { schema: 'ledger', name: 'entries' },
@@ -20,8 +24,14 @@ it('validates request limits and LSN format at the strict external request bound
 	for (const input of [
 		{ ...request, max_rows: 0 },
 		{ ...request, max_rows: 1001 },
-		{ op: 'cdc_page', source, after: 'A', changes: { from: 'bad-lsn', to, seq: from, operation: 4 } }
-	]) expect(decode(input)._tag).toBe('Failure');
+		{
+			op: 'cdc_page',
+			source,
+			after: 'A',
+			changes: { from: 'bad-lsn', to, seq: from, operation: 4 }
+		}
+	])
+		expect(decode(input)._tag).toBe('Failure');
 });
 
 it('binds snapshot/CDC positions and keeps current rows, tombstones and delete policy in the native page', () => {

@@ -87,15 +87,26 @@ it('ignores service IDs and other data while retaining literal module import che
 it('exports declarations, artifact and the CLI test kit on their current entries', () => {
 	const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Manifest));
 	const manifests = new Map<string, Pick<Manifest, 'exports'>>([
-		['@norbital-ai/fuselage', decode(readFileSync(new URL('../../packages/fuselage/package.json', import.meta.url), 'utf8'))],
-		['@norbital-ai/fuselage-cli', decode(readFileSync(new URL('../../packages/fuselage-cli/package.json', import.meta.url), 'utf8'))]
+		[
+			'@norbital-ai/fuselage',
+			decode(readFileSync(new URL('../../packages/fuselage/package.json', import.meta.url), 'utf8'))
+		],
+		[
+			'@norbital-ai/fuselage-cli',
+			decode(
+				readFileSync(new URL('../../packages/fuselage-cli/package.json', import.meta.url), 'utf8')
+			)
+		]
 	]);
 	const sources: Array<[string, string]> = [
-		['current.ts', `
+		[
+			'current.ts',
+			`
 			import { model } from '@norbital-ai/fuselage';
 			import { TestWorkspace } from '@norbital-ai/fuselage-cli/test';
 			import { read_artifact } from '@norbital-ai/fuselage/artifact';
-		`]
+		`
+		]
 	];
 	assert.deepEqual(unexportedSpecifiers(sources, manifests), []);
 });

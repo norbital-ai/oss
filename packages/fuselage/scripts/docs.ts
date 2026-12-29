@@ -17,7 +17,7 @@ import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { Effect, Schema } from 'effect';
-import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
+import * as BunRuntime from '@effect/platform-bun/BunRuntime';
 import { skill_file } from '../src/engine/docs-corpus.ts';
 import type {
 	DocIndex,
@@ -40,7 +40,15 @@ const FROM_SOURCE = new Set(['fuselage-cli']);
 /** What an author reads for each role: these symbols' shapes, generated into `fuselage-contract` so a card cannot drift. */
 const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: readonly string[] } } = {
 	model: {
-		fuselage: ['model', 'ModelLiteral', 'CreateInput', 'UpdateInput', 'WriteCtx', 'CarriedWrites', 'Kind']
+		fuselage: [
+			'model',
+			'ModelLiteral',
+			'CreateInput',
+			'UpdateInput',
+			'WriteCtx',
+			'CarriedWrites',
+			'Kind'
+		]
 	},
 	access: { fuselage: ['policy', 'StoredTree', 'ApprovalFlow', 'Verdict'] },
 	automation: {
@@ -67,7 +75,14 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 	},
 	sync: { fuselage: ['sync', 'SyncCtx', 'SyncRow', 'Finding'] },
 	integration: {
-		fuselage: ['integration', 'IntegrationLiteral', 'Integration', 'InstanceId', 'ConnectionState', 'ConnectionStatus'],
+		fuselage: [
+			'integration',
+			'IntegrationLiteral',
+			'Integration',
+			'InstanceId',
+			'ConnectionState',
+			'ConnectionStatus'
+		],
 		'fuselage/page': ['ConnectionBadge', 'Connections', 'IntegrationSetup']
 	},
 	page: {
@@ -268,9 +283,17 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 		'fuselage/page': ['PageFuselage', 'PageContext'],
 		ui: ['RecordShell', 'RecordView', 'Form', 'Field', 'Section', 'Table', 'Col']
 	},
-	test: {
-		'fuselage-cli/test': [
-			'TestWorkspace', 'Kit', 'Caller', 'TestOptions', 'JobResult', 'NativeReadRow', 'NativeReadAnswer', 'WriteAnswer'
+	verify: {
+		'fuselage-cli/verify': [
+			'verifyManifest',
+			'lintVerifySpec',
+			'makeTlaTsBackend',
+			'VerificationBounds',
+			'ManifestVerifyReport',
+			'ManifestLawCheck',
+			'SpecOutcome',
+			'VerificationViolation',
+			'TraceStep'
 		]
 	}
 };
@@ -327,17 +350,20 @@ export const generateDocs = Effect.try({
 			});
 		}).sort((a, b) => byCode(a.namespace, b.namespace));
 
-		const program = ts.createProgram(entries.map((e) => e.file), {
-			noEmit: true,
-			skipLibCheck: true,
-			strict: true,
-			target: ts.ScriptTarget.ESNext,
-			module: ts.ModuleKind.ESNext,
-			moduleResolution: ts.ModuleResolutionKind.Bundler,
-			allowArbitraryExtensions: true,
-			allowImportingTsExtensions: true,
-			types: []
-		});
+		const program = ts.createProgram(
+			entries.map((e) => e.file),
+			{
+				noEmit: true,
+				skipLibCheck: true,
+				strict: true,
+				target: ts.ScriptTarget.ESNext,
+				module: ts.ModuleKind.ESNext,
+				moduleResolution: ts.ModuleResolutionKind.Bundler,
+				allowArbitraryExtensions: true,
+				allowImportingTsExtensions: true,
+				types: []
+			}
+		);
 		const checker = program.getTypeChecker();
 		const FORMAT =
 			ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.UseAliasDefinedOutsideCurrentScope;
@@ -426,8 +452,7 @@ export const generateDocs = Effect.try({
 		}
 
 		const isObjectLike = (t: ts.Type): boolean =>
-			!!(t.flags & ts.TypeFlags.Object) ||
-			(t.isIntersection() && t.types.every(isObjectLike));
+			!!(t.flags & ts.TypeFlags.Object) || (t.isIntersection() && t.types.every(isObjectLike));
 		/** Merge first-party fields across object-like union branches (e.g. discriminated spec literals). */
 		function unionMembersOf(types: readonly ts.Type[], at: ts.Node): DocParam[] {
 			const merged = new Map<string, { param: DocParam; count: number; types: string[] }>();
@@ -466,7 +491,8 @@ export const generateDocs = Effect.try({
 					// a prop of one object shape (`false | { … }` included) lists that shape's fields
 					const own = checker.getNonNullableType(checker.getTypeOfSymbolAtLocation(p, at));
 					const shapes = (own.isUnion() ? own.types : [own]).filter(
-						(t) => isObjectLike(t) && checker.getSignaturesOfType(t, ts.SignatureKind.Call).length === 0
+						(t) =>
+							isObjectLike(t) && checker.getSignaturesOfType(t, ts.SignatureKind.Call).length === 0
 					);
 					const shape = shapes.length === 1 ? shapes[0] : undefined;
 					const fields = expand && shape !== undefined ? membersOf(shape, at) : [];
@@ -700,11 +726,23 @@ export const generateDocs = Effect.try({
 		 * a local const or helper) with their `withDescription` text, and its parents through `Command.withSubcommands`.
 		 */
 		function cliNamespace(): DocNamespace {
-			type Verb = { file: string; name: string; at: ts.VariableDeclaration; make: ts.CallExpression };
+			type Verb = {
+				file: string;
+				name: string;
+				at: ts.VariableDeclaration;
+				make: ts.CallExpression;
+			};
 			const files = readdirSync(CLI)
 				.filter((f) => f.endsWith('.ts'))
 				.sort(byCode)
-				.map((f) => ts.createSourceFile(join(CLI, f), readFileSync(join(CLI, f), 'utf8'), ts.ScriptTarget.ESNext, true));
+				.map((f) =>
+					ts.createSourceFile(
+						join(CLI, f),
+						readFileSync(join(CLI, f), 'utf8'),
+						ts.ScriptTarget.ESNext,
+						true
+					)
+				);
 			const consts = new Map<string, ts.VariableDeclaration>();
 			for (const sf of files)
 				for (const st of sf.statements)
@@ -730,7 +768,9 @@ export const generateDocs = Effect.try({
 			};
 			const callee = (c: ts.CallExpression) => c.expression.getText();
 			const literal = (n: ts.Node | undefined) =>
-				n !== undefined && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) ? n.text : undefined;
+				n !== undefined && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n))
+					? n.text
+					: undefined;
 			const verbs: Verb[] = [];
 			for (const d of consts.values()) {
 				const make =
@@ -743,7 +783,8 @@ export const generateDocs = Effect.try({
 			const parent = new Map<ts.VariableDeclaration, ts.VariableDeclaration>();
 			for (const v of verbs)
 				for (const c of calls(v.at).filter((c) => callee(c) === 'Command.withSubcommands'))
-					for (const id of c.arguments[0] !== undefined && ts.isArrayLiteralExpression(c.arguments[0])
+					for (const id of c.arguments[0] !== undefined &&
+					ts.isArrayLiteralExpression(c.arguments[0])
 						? c.arguments[0].elements
 						: [])
 						if (ts.isIdentifier(id)) {
@@ -761,27 +802,42 @@ export const generateDocs = Effect.try({
 				const all = calls(expr);
 				const ref = ts.isIdentifier(expr) ? lookup(sf, expr.text) : undefined;
 				const helpers = [
-					...all.flatMap((c) => (ts.isIdentifier(c.expression) ? [lookup(sf, c.expression.text)] : [])),
+					...all.flatMap((c) =>
+						ts.isIdentifier(c.expression) ? [lookup(sf, c.expression.text)] : []
+					),
 					ref
 				].flatMap((d) => (d?.initializer === undefined ? [] : [d.initializer]));
 				const chain = [...all, ...helpers.flatMap(calls)];
-				const base = chain.find((c) => /^(Flag|Argument)\.(String|Boolean|Integer|Float|Choice|Path|File|Directory)$/.test(callee(c)));
+				const base = chain.find((c) =>
+					/^(Flag|Argument)\.(String|Boolean|Integer|Float|Choice|Path|File|Directory)$/.test(
+						callee(c)
+					)
+				);
 				const named =
-					literal(base?.arguments[0]) ?? literal(all.find((c) => ts.isIdentifier(c.expression))?.arguments[0]) ?? key;
+					literal(base?.arguments[0]) ??
+					literal(all.find((c) => ts.isIdentifier(c.expression))?.arguments[0]) ??
+					key;
 				const flag = base === undefined ? true : callee(base).startsWith('Flag.');
 				const kind = base === undefined ? 'String' : callee(base).split('.')[1];
 				const variadic = chain.some((c) => callee(c) === 'Argument.variadic');
 				const optional =
 					variadic ||
 					kind === 'Boolean' ||
-					[expr, ...helpers].some((n) => /\b(Flag|Argument)\.(optional|withDefault)\b/.test(n.getText()));
+					[expr, ...helpers].some((n) =>
+						/\b(Flag|Argument)\.(optional|withDefault)\b/.test(n.getText())
+					);
 				const description = chain
 					.filter((c) => /\.withDescription$/.test(callee(c)))
 					.map((c) => literal(c.arguments[0]))
 					.find((t) => t !== undefined);
 				return {
 					name: flag ? `--${named}` : `<${named}${variadic ? '…' : ''}>`,
-					type: kind === 'Boolean' ? 'boolean' : kind === 'Integer' || kind === 'Float' ? 'number' : 'string',
+					type:
+						kind === 'Boolean'
+							? 'boolean'
+							: kind === 'Integer' || kind === 'Float'
+								? 'number'
+								: 'string',
 					...(optional ? { optional: true as const } : {}),
 					...(description === undefined ? {} : { summary: description })
 				};
@@ -805,10 +861,10 @@ export const generateDocs = Effect.try({
 					.map((doc) => ts.getTextOfJSDocComment(doc.comment) ?? '')
 					.join('\n')
 					.trim();
-				const name = ['fuselage', ...path(v.at)].filter((w, i) => i === 0 || w !== 'fuselage').join(' ');
-				const usage = params
-					.map((p) => (p.optional === true ? `[${p.name}]` : p.name))
+				const name = ['fuselage', ...path(v.at)]
+					.filter((w, i) => i === 0 || w !== 'fuselage')
 					.join(' ');
+				const usage = params.map((p) => (p.optional === true ? `[${p.name}]` : p.name)).join(' ');
 				const summary = first(text);
 				return {
 					name,
@@ -931,9 +987,7 @@ export const generateDocs = Effect.try({
 		};
 		const roles = Object.entries(CONTRACT).map(([role, named]) => ({
 			path: `${role}.md`,
-			text: `# ${role}\n\n${Object.entries(
-				named
-			)
+			text: `# ${role}\n\n${Object.entries(named)
 				.flatMap(([namespace, names]) =>
 					names.map((name) => {
 						const found = contractSymbols.get(`${namespace}#${name}`);
@@ -944,11 +998,15 @@ export const generateDocs = Effect.try({
 				.join('\n\n')}\n`
 		}));
 		const starters = join(root, 'fuselage', 'scripts', 'starters');
-		const examples = readdirSync(starters).filter((file) => file.endsWith('.md')).sort().map((file) => ({
-			path: `starters/${file}`,
-			text: readFileSync(join(starters, file), 'utf8')
-		}));
-		const description = "Fuselage's authoring contract: one card per role, generated from its types.";
+		const examples = readdirSync(starters)
+			.filter((file) => file.endsWith('.md'))
+			.sort()
+			.map((file) => ({
+				path: `starters/${file}`,
+				text: readFileSync(join(starters, file), 'utf8')
+			}));
+		const description =
+			"Fuselage's authoring contract: one card per role, generated from its types.";
 		const contract: DocSkill = {
 			name: CONTRACT_SKILL,
 			description,
@@ -980,4 +1038,4 @@ export const generateDocs = Effect.try({
 });
 
 if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1])
-	NodeRuntime.runMain(generateDocs);
+	BunRuntime.runMain(generateDocs);

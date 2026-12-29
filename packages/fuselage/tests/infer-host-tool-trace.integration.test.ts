@@ -258,7 +258,10 @@ const open = (steps: readonly Step[]) =>
 	});
 const clerk = (t: Kit) => t.as(t.member(['clerk'])).pipe(Effect.map((clerk) => clerk.authority));
 const create = (t: Kit, route: FixtureRoute, callable: string, input: Json) =>
-	clerk(t).pipe(Effect.flatMap((authority) => act_reply(route, authority, { acts: { [callable]: input }, issued_at: t.clock.now() })),
+	clerk(t).pipe(
+		Effect.flatMap((authority) =>
+			act_reply(route, authority, { acts: { [callable]: input }, issued_at: t.clock.now() })
+		),
 		Effect.map((reply) => {
 			const outcome: Outcome = reply.outcome;
 			if (outcome.kind !== 'committed') throw new Error(JSON.stringify(outcome));
@@ -266,9 +269,12 @@ const create = (t: Kit, route: FixtureRoute, callable: string, input: Json) =>
 		})
 	);
 const note = (t: Kit, route: FixtureRoute, id: string) =>
-	clerk(t).pipe(Effect.flatMap((authority) => q_reply(route, authority, {
-		reads: [{ m: 'view', a: [{ invoices: { where: { id: { eq: id } }, fields: ['note'] } }] }]
-	})),
+	clerk(t).pipe(
+		Effect.flatMap((authority) =>
+			q_reply(route, authority, {
+				reads: [{ m: 'view', a: [{ invoices: { where: { id: { eq: id } }, fields: ['note'] } }] }]
+			})
+		),
 		Effect.map(
 			(reply) =>
 				Schema.decodeUnknownSync(
@@ -325,7 +331,11 @@ describe('sys_2.infer host tools', () => {
 						step('submit', { value: { matched: false, po: '' } })
 					]);
 					// without a draft there is nothing for a script to work on
-					expect(required(ai.requests[0]?.tools).map((tool) => tool.name)).toEqual(['web_search', 'submit', 'refuse']);
+					expect(required(ai.requests[0]?.tools).map((tool) => tool.name)).toEqual([
+						'web_search',
+						'submit',
+						'refuse'
+					]);
 					// the inference's whole transcript is a conversation of its own, labelled, finished, owned by nobody
 					const { rows: transcripts } = yield* t.db.write({
 						text: 'SELECT id, title, owner, status FROM sys_conversation WHERE run IS NOT NULL',
@@ -397,7 +407,12 @@ describe('sys_2.infer host tools', () => {
 
 					const byPrefix = (prefix: string) =>
 						required(ledgerRows.find((r) => r.title.startsWith(prefix)));
-					for (const unsafe of ['needs_confirm', 'writable_tool', 'studio_preview', 'edit_source']) {
+					for (const unsafe of [
+						'needs_confirm',
+						'writable_tool',
+						'studio_preview',
+						'edit_source'
+					]) {
 						expect(byPrefix(`${unsafe} => `).title).toContain(
 							`Unavailable: '${unsafe}' cannot run inside ai.infer: only read-only, non-confirmable, non-authoring tools are permitted`
 						);

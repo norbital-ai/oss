@@ -1,10 +1,10 @@
 # The `fuselage` verbs, seeds and migrations
 
-Author `src/`, `seed/`, `tests/`, `assets/`; compiler owns `.norbital/` (never edit or commit; authored `tsconfig.json` only extends `.norbital/tsconfig.json`).
+Author `src/` (including `src/service/**/+service.ts` and `+verify.tla.ts`), `seed/`, `assets/`; compiler owns `.norbital/` (never edit or commit; authored `tsconfig.json` only extends `.norbital/tsconfig.json`).
 
 ## Verbs & build
 
-- `fuselage check` (discover, names, bundle, evaluate twice deterministically, manifest, seed decode, schema, type check + assertion lint: no `as` except `as const`, no `!`), `fuselage build` (bundle, source, seed packs, digests, next migration — the host's gate), `fuselage test`, `fuselage seed --bank=<dir>`, `fuselage dev` (`--tethered` or `--host=<file>`). Exit: 0 ok, 1 author error, 2 tool failure.
+- `fuselage check` (discover, names, bundle, evaluate twice deterministically, manifest, seed decode, schema, SQL/policy `EXPLAIN` proofs, service purity/determinism, type check + assertion lint: no `as` except `as const`, no `!`), `fuselage verify` (manifest reachability, policy liveness, verb-typed write-trigger acyclicity, export coverage, and bounded colocated `verify`-role model checking under `src/service/**`), `fuselage build` (bundle, source, seed packs, digests, next migration — the host's gate), `fuselage seed --bank=<dir>`, `fuselage dev` (`--tethered` or `--host=<file>`). Exit: 0 ok, 1 author error, 2 tool failure.
 - Representations/renderers take `ctx` as prop; module init must not start mounted work. SSR pages emit independent browser entries and private server files.
 - **Forbidden:** `schema.ts`, `workspace.ts` outside `src/+workspace.ts`, barrels, `vite.config.ts`, `svelte.config.*`, SvelteKit routes / bare `+page`, `$lib`, `$app/*`, custom build scripts.
 - Compiled JS/CSS are fingerprinted immutable assets; live cutover closes the old generation and reloads clients (respecting unsaved forms) while discarding old data caches.
@@ -15,7 +15,7 @@ No file holds the workspace's names: `fuselage check` and Norbius have them from
 
 ## Seeds
 
-- `seed/public/**/<model>.json[.gz]` (+ `assets.json`, `assets/**`) builds the `base` pack; `seed/test/**` builds `test`; `seed/+seeder.ts` maps private bank trees for `fuselage seed` only. Never copy bank/customer rows into `seed/`.
+- `seed/public/**/<model>.json[.gz]` (+ `assets.json`, `assets/**`) builds the `base` pack; `seed/+seeder.ts` maps private bank trees for `fuselage seed` only. Never copy bank/customer rows into `seed/`.
 - Seeds restore without callbacks/approvals. Seed teams (`sys_team`: `id, name, parent, policies`), members (`team` is a seeded team's id) and business records; never seed policies, approval routes, envoys (`sys_envoy`, `sys_envoy_channel`), credentials or API keys. Unpaired `sys_integration` rows (`id, integration, name, owner, active, configuration`) are allowed.
 
 ## Migrations

@@ -2,7 +2,7 @@
 // One guarantee per test. Two cells, each shared by its suite in order: a test reads only the
 // rows it wrote, or compares a view with a fresh read.
 import { randomUUID } from 'node:crypto';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import { expect, layer } from '@effect/vitest';
 import {
 	Context,
@@ -158,18 +158,20 @@ const cellOf = (m: EngineManifest, source: string) =>
 					const seen: (readonly Readonly<Record<string, unknown>>[])[] = [],
 						answered = yield* Queue.unbounded<typeof BrowserPage.Type>();
 					let current: typeof BrowserPage.Type | undefined;
-					yield* fuselage.observe({ read: { m: 'view', a: [{ orders: {} }] } }, Schema.Unknown).pipe(
-						Stream.runForEach((answer) =>
-							Effect.gen(function* () {
-								const page = Predicate.hasProperty(answer, 'orders') ? answer.orders : undefined;
-								if (!Schema.is(BrowserPage)(page)) throw new Error('Invalid live order page');
-								current = page;
-								seen.push(page.rows);
-								yield* Queue.offer(answered, page);
-							})
-						),
-						Effect.forkScoped
-					);
+					yield* fuselage
+						.observe({ read: { m: 'view', a: [{ orders: {} }] } }, Schema.Unknown)
+						.pipe(
+							Stream.runForEach((answer) =>
+								Effect.gen(function* () {
+									const page = Predicate.hasProperty(answer, 'orders') ? answer.orders : undefined;
+									if (!Schema.is(BrowserPage)(page)) throw new Error('Invalid live order page');
+									current = page;
+									seen.push(page.rows);
+									yield* Queue.offer(answered, page);
+								})
+							),
+							Effect.forkScoped
+						);
 					yield* Queue.take(answered);
 					return {
 						seen,
@@ -236,16 +238,18 @@ const cellOf = (m: EngineManifest, source: string) =>
 			input: readonly Json[]
 		) =>
 			Effect.gen(function* () {
-				const result = yield* writes.acts(one_act({
-					model: 'orders',
-					verb,
-					input,
-					key: randomUUID(),
-					issuedAt: NOW,
-					authority,
-					bindings: bindings(),
-					invocationId: randomUUID()
-				}));
+				const result = yield* writes.acts(
+					one_act({
+						model: 'orders',
+						verb,
+						input,
+						key: randomUUID(),
+						issuedAt: NOW,
+						authority,
+						bindings: bindings(),
+						invocationId: randomUUID()
+					})
+				);
 				expect(result.outcome.kind).toBe('committed');
 				yield* settled;
 				if (result.outcome.kind !== 'committed') throw new Error(JSON.stringify(result.outcome));
@@ -254,7 +258,7 @@ const cellOf = (m: EngineManifest, source: string) =>
 		// another cell's writer: its commits never reach this cell's live lane on their own
 		const another = yield* Layer.build(
 			EngineLive(m).pipe(
-				Layer.provide(Layer.mergeAll(NodeCrypto.layer, Layer.succeedContext(context)))
+				Layer.provide(Layer.mergeAll(BunCrypto.layer, Layer.succeedContext(context)))
 			)
 		).pipe(Effect.map((context) => Context.get(context, Callables)));
 		const other = () => Effect.succeed(another);
@@ -289,8 +293,10 @@ class Cell extends Context.Service<Cell, Effect.Success<ReturnType<typeof cellOf
 ) {}
 const cell = Cell;
 const b = () => bindings();
-const titled = <R extends Readonly<Record<string, unknown>>>(rows: readonly R[], title: string): R =>
-	present(rows.find((r) => r['title'] === title));
+const titled = <R extends Readonly<Record<string, unknown>>>(
+	rows: readonly R[],
+	title: string
+): R => present(rows.find((r) => r['title'] === title));
 
 // rep's create check approves a row titled 'held'; the create transform refuses a blocked customer
 const check = 'create: { verdict: function* (changes, ctx) {';
@@ -301,26 +307,24 @@ const approving = guest.source.replace(
 layer(Layer.effect(Cell, cellOf(callbacks, approving)), {
 	excludeTestServices: true
 })('optimistic writes on PGlite', (it) => {
-	it.effect(
-		'a refused optimistic write painted while in flight and leaves no painted row',
-		() =>
-			Effect.scoped(
-				Effect.gen(function* () {
-					const { client } = yield* cell;
-					const { fuselage, orders } = yield* client;
-					const view = yield* orders();
-					const o = yield* fuselage
-						.act({ 'orders.create': [{ title: 'shady', region: 'north', customer: SHADY }] })
-						.pipe(Effect.flip);
-					expect(o).toMatchObject({
-						_tag: 'ActRefused',
-						message: 'Shady is blocked',
-						field: 'customer'
-					});
-					expect(view.seen.some((rows) => rows.some((r) => r['title'] === 'shady'))).toBe(true);
-					expect(view.rows()).toEqual([]);
-				})
-			)
+	it.effect('a refused optimistic write painted while in flight and leaves no painted row', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { client } = yield* cell;
+				const { fuselage, orders } = yield* client;
+				const view = yield* orders();
+				const o = yield* fuselage
+					.act({ 'orders.create': [{ title: 'shady', region: 'north', customer: SHADY }] })
+					.pipe(Effect.flip);
+				expect(o).toMatchObject({
+					_tag: 'ActRefused',
+					message: 'Shady is blocked',
+					field: 'customer'
+				});
+				expect(view.seen.some((rows) => rows.some((r) => r['title'] === 'shady'))).toBe(true);
+				expect(view.rows()).toEqual([]);
+			})
+		)
 	);
 
 	it.effect('a 202 puts the held row on the live read at once, carrying its `$approval`', () =>
@@ -330,7 +334,9 @@ layer(Layer.effect(Cell, cellOf(callbacks, approving)), {
 				const { fuselage, orders } = yield* client;
 				const view = yield* orders();
 				expect(
-					yield* fuselage.act({ 'orders.create': [{ title: 'held', region: 'north', customer: ACME }] })
+					yield* fuselage.act({
+						'orders.create': [{ title: 'held', region: 'north', customer: ACME }]
+					})
 				).toMatchObject({ kind: 'pending_approval', records: [{ model: 'orders' }] });
 				expect(view.rows()).toMatchObject([
 					{
@@ -366,18 +372,25 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 						const view = yield* orders();
 						expect(
 							kind(
-								yield* fuselage.act({ 'orders.create': [
-									{ title: 'desk', region: 'north', customer: ACME }
-								] })
+								yield* fuselage.act({
+									'orders.create': [{ title: 'desk', region: 'north', customer: ACME }]
+								})
 							)
 						).toBe('committed');
 						expect(view.rows().map((r) => r['title'])).toEqual(['desk']);
 						const id = String(present(view.rows()[0])['id']);
 						expect(id).not.toMatch(/^pending:/);
 						expect(
-							yield* fuselage.native_query({ m: 'view', a: [{ orders: { where: { id: { eq: id } } } }] }, Schema.Unknown)
+							yield* fuselage.native_query(
+								{ m: 'view', a: [{ orders: { where: { id: { eq: id } } } }] },
+								Schema.Unknown
+							)
 						).toMatchObject({ orders: { rows: [{ title: 'desk' }] } });
-						expect(yield* fuselage.native_query({ m: 'view', a: [{ nope: {} }] }, Schema.Unknown).pipe(Effect.flip)).toMatchObject({
+						expect(
+							yield* fuselage
+								.native_query({ m: 'view', a: [{ nope: {} }] }, Schema.Unknown)
+								.pipe(Effect.flip)
+						).toMatchObject({
 							code: expect.any(String)
 						});
 					})
@@ -392,19 +405,23 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 						const { client, rep, other } = yield* cell;
 						const { fuselage, orders } = yield* client;
 						const view = yield* orders();
-						yield* fuselage.act({ 'orders.create': [{ title: 'raced', region: 'north', customer: ACME }] });
+						yield* fuselage.act({
+							'orders.create': [{ title: 'raced', region: 'north', customer: ACME }]
+						});
 						const target = titled(view.rows(), 'raced');
 						const id = String(target['id']);
-						const moved = yield* (yield* other()).acts(one_act({
-							model: 'orders',
-							verb: 'update',
-							input: [{ target: id, set: { title: 'moved' } }],
-							key: randomUUID(),
-							issuedAt: NOW,
-							authority: rep,
-							bindings: bindings(),
-							invocationId: randomUUID()
-						}));
+						const moved = yield* (yield* other()).acts(
+							one_act({
+								model: 'orders',
+								verb: 'update',
+								input: [{ target: id, set: { title: 'moved' } }],
+								key: randomUUID(),
+								issuedAt: NOW,
+								authority: rep,
+								bindings: bindings(),
+								invocationId: randomUUID()
+							})
+						);
 						expect(kind(moved.outcome)).toBe('committed');
 						expect(
 							yield* fuselage
@@ -416,17 +433,19 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 				)
 		);
 
-		it.effect(
-			"a committed act reaches a view as a delta stamped with the act's sequence",
-			() =>
-				Effect.scoped(
-					Effect.gen(function* () {
-						const { t, rep, writes, watcher, register, settled } = yield* cell;
-						const w = yield* watcher(rep);
-						yield* register(w, 'orders', {
-							read: yield* lower_read(manifest, 'read', ['orders', { all: true, select: { title: true } }])
-						});
-						const r = yield* writes.acts(one_act({
+		it.effect("a committed act reaches a view as a delta stamped with the act's sequence", () =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { t, rep, writes, watcher, register, settled } = yield* cell;
+					const w = yield* watcher(rep);
+					yield* register(w, 'orders', {
+						read: yield* lower_read(manifest, 'read', [
+							'orders',
+							{ all: true, select: { title: true } }
+						])
+					});
+					const r = yield* writes.acts(
+						one_act({
 							model: 'orders',
 							verb: 'create',
 							input: [{ title: 'stamped', region: 'north', customer: ACME }],
@@ -435,20 +454,21 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 							authority: rep,
 							bindings: b(),
 							invocationId: randomUUID()
-						}));
-						expect(r.outcome.kind).toBe('committed');
-						yield* settled;
-						const last = w.frames.findLast((frame) => frame.t === 'delta');
-						if (last?.t !== 'delta') throw new Error('Missing committed delta');
-						expect(last.v).toBe(r.v);
-						expect(last.ops).toEqual([
-							expect.objectContaining({
-								op: 'upsert',
-								row: expect.objectContaining({ title: 'stamped' })
-							})
-						]);
-					})
-				)
+						})
+					);
+					expect(r.outcome.kind).toBe('committed');
+					yield* settled;
+					const last = w.frames.findLast((frame) => frame.t === 'delta');
+					if (last?.t !== 'delta') throw new Error('Missing committed delta');
+					expect(last.v).toBe(r.v);
+					expect(last.ops).toEqual([
+						expect.objectContaining({
+							op: 'upsert',
+							row: expect.objectContaining({ title: 'stamped' })
+						})
+					]);
+				})
+			)
 		);
 
 		it.effect(
@@ -505,16 +525,18 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 					]);
 					yield* register(w, 'simple', { read: simple });
 					// another cell's writer commits; its RETURNING set is then routed through this hub alone
-					const r = yield* (yield* other()).acts(one_act({
-						model: 'orders',
-						verb: 'create',
-						input: [{ title: 'simple', region: 'north', customer: ACME }],
-						key: randomUUID(),
-						issuedAt: NOW,
-						authority: rep,
-						bindings: b(),
-						invocationId: randomUUID()
-					}));
+					const r = yield* (yield* other()).acts(
+						one_act({
+							model: 'orders',
+							verb: 'create',
+							input: [{ title: 'simple', region: 'north', customer: ACME }],
+							key: randomUUID(),
+							issuedAt: NOW,
+							authority: rep,
+							bindings: b(),
+							invocationId: randomUUID()
+						})
+					);
 					count.reset();
 					live.publish(r.captured);
 					yield* settled;
@@ -539,26 +561,28 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 							{ select: { title: true, total: true }, all: true }
 						]);
 						yield* register(w, 'totals', { read: totals });
-						const r = yield* (yield* other()).acts(one_act({
-							model: 'orders',
-							verb: 'create',
-							input: [
-								{
-									title: 'decimal',
-									region: 'north',
-									customer: ACME,
-									lines: [
-										{ label: 'a', amount: '1.20' },
-										{ label: 'b', amount: '2.00' }
-									]
-								}
-							],
-							key: randomUUID(),
-							issuedAt: NOW,
-							authority: rep,
-							bindings: b(),
-							invocationId: randomUUID()
-						}));
+						const r = yield* (yield* other()).acts(
+							one_act({
+								model: 'orders',
+								verb: 'create',
+								input: [
+									{
+										title: 'decimal',
+										region: 'north',
+										customer: ACME,
+										lines: [
+											{ label: 'a', amount: '1.20' },
+											{ label: 'b', amount: '2.00' }
+										]
+									}
+								],
+								key: randomUUID(),
+								issuedAt: NOW,
+								authority: rep,
+								bindings: b(),
+								invocationId: randomUUID()
+							})
+						);
 						// both rows keep their scale; capture order between them is not part of the contract
 						expect(
 							r.captured
@@ -592,16 +616,18 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 						]);
 						const another = yield* other();
 						const write = (model: string, verb: 'create' | 'update', input: readonly Json[]) =>
-							another.acts(one_act({
-								model,
-								verb,
-								input,
-								key: randomUUID(),
-								issuedAt: NOW,
-								authority: rep,
-								bindings: b(),
-								invocationId: randomUUID()
-							}));
+							another.acts(
+								one_act({
+									model,
+									verb,
+									input,
+									key: randomUUID(),
+									issuedAt: NOW,
+									authority: rep,
+									bindings: b(),
+									invocationId: randomUUID()
+								})
+							);
 						const made = yield* write('orders', 'create', [
 							{
 								title: 'layered',
@@ -710,16 +736,25 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 			() =>
 				Effect.scoped(
 					Effect.gen(function* () {
-						const { rep, live, queries, count, watcher, register, settled, write, other } = yield* cell;
+						const { rep, live, queries, count, watcher, register, settled, write, other } =
+							yield* cell;
 						const note = randomUUID();
 						const ids = yield* write(
 							rep,
 							'create',
-							Array.from({ length: 7 }, (_, i) => ({ title: `row ${i}`, region: 'north', customer: ACME, note }))
+							Array.from({ length: 7 }, (_, i) => ({
+								title: `row ${i}`,
+								region: 'north',
+								customer: ACME,
+								note
+							}))
 						);
 						const w = yield* watcher(rep);
 						const roots = yield* lower_read(manifest, 'view', [
-							{ orders: { fields: ['title'], where: { note: { eq: note } } }, customers: { fields: ['name'] } }
+							{
+								orders: { fields: ['title'], where: { note: { eq: note } } },
+								customers: { fields: ['name'] }
+							}
 						]);
 						yield* register(w, 'roots', { read: roots });
 						expect(w.held.get('roots')).toMatchObject({ orders: { total: 7 } });
@@ -727,23 +762,26 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 						/** Another cell's writer commits; its RETURNING set is routed through this hub alone, with no read. */
 						const commit = (verb: 'create' | 'update' | 'delete', input: readonly Json[]) =>
 							Effect.gen(function* () {
-								const r = yield* another.acts(one_act({
-									model: 'orders',
-									verb,
-									input,
-									key: randomUUID(),
-									issuedAt: NOW,
-									authority: rep,
-									bindings: b(),
-									invocationId: randomUUID()
-								}));
+								const r = yield* another.acts(
+									one_act({
+										model: 'orders',
+										verb,
+										input,
+										key: randomUUID(),
+										issuedAt: NOW,
+										authority: rep,
+										bindings: b(),
+										invocationId: randomUUID()
+									})
+								);
 								if (r.outcome.kind !== 'committed') throw new Error(JSON.stringify(r.outcome));
 								count.reset();
 								live.publish(r.captured);
 								yield* settled;
 								expect(count.reads).toBe(0);
 								const frame = w.frames.at(-2);
-								if (frame?.t !== 'delta' || frame.view !== 'roots') throw new Error('Missing named-root delta');
+								if (frame?.t !== 'delta' || frame.view !== 'roots')
+									throw new Error('Missing named-root delta');
 								// the client's image, the old one with the delta applied, is a fresh read at the same state
 								expect(w.held.get('roots')).toEqual(
 									(yield* queries.run([roots], { as: 'caller', authority: rep }, b()))[0]
@@ -764,12 +802,17 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 						// the changed fields and bounded framing: no unchanged row, no other root
 						const text = JSON.stringify(edit.frame);
 						const edited = present(edit.frame.ops[0]);
-						const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
-						expect(bytes(edit.frame)).toBeLessThanOrEqual(bytes(edited.op === 'patch' ? edited.set : null) + 200);
+						const bytes = (value: unknown) =>
+							new TextEncoder().encode(JSON.stringify(value)).byteLength;
+						expect(bytes(edit.frame)).toBeLessThanOrEqual(
+							bytes(edited.op === 'patch' ? edited.set : null) + 200
+						);
 						for (const id of ids) if (id !== target) expect(text).not.toContain(id);
 						expect(text).not.toContain('Acme');
 
-						const added = yield* commit('create', [{ title: 'eighth', region: 'north', customer: ACME, note }]);
+						const added = yield* commit('create', [
+							{ title: 'eighth', region: 'north', customer: ACME, note }
+						]);
 						expect(added.frame.ops).toEqual([
 							{ op: 'meta', path: ['orders'], key: 'total', value: 8 },
 							{
@@ -811,14 +854,24 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 								.run([inbox], { as: 'caller', authority: rep }, b())
 								.pipe(Effect.map(([answer]) => answer));
 						expect(w.held.get('inbox')).toEqual({ rows: [], unread: 0 });
-						const i18n = {title: {key: 'Your change was refused'}, body: {key: 'sync.refusal.missing',values:{record:'A-17'}}};
+						const i18n = {
+							title: { key: 'Your change was refused' },
+							body: { key: 'sync.refusal.missing', values: { record: 'A-17' } }
+						};
 						// the one writer hands its inserted rows to the lane, as every writer's statement does
 						const c = new Chain();
 						noticeInsert(
 							c,
 							'n',
 							[
-								{ id: 'n1', to: [{ user: me }], title: 'To you', body: 'A-17: No match.', i18n, attachments: [] },
+								{
+									id: 'n1',
+									to: [{ user: me }],
+									title: 'To you',
+									body: 'A-17: No match.',
+									i18n,
+									attachments: []
+								},
 								{ id: 'n2', to: [{ team: 'nobody' }], title: 'Nobody', attachments: [] }
 							],
 							NOW,
@@ -840,13 +893,13 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 						expect(Schema.decodeUnknownSync(Rows)(w.held.get('inbox')).rows).toMatchObject([
 							{ id: `n1:${me}`, title: 'To you', i18n, read: false }
 						]);
-						expect(Schema.decodeUnknownSync(Rows)(w.held.get('inbox')).rows[0]).not.toHaveProperty('recipient');
+						expect(Schema.decodeUnknownSync(Rows)(w.held.get('inbox')).rows[0]).not.toHaveProperty(
+							'recipient'
+						);
 						expect(w.held.get('inbox')).toEqual(yield* fresh());
 						expect(w.held.get('inbox')).toMatchObject({ unread: 1 });
 						// markRead publishes the member's changed rows: `read` flips without a reload
-						expect(kind(yield* shell.mark_notices_read([`n1:${me}`]))).toBe(
-							'committed'
-						);
+						expect(kind(yield* shell.mark_notices_read([`n1:${me}`]))).toBe('committed');
 						yield* settled;
 						expect(Schema.decodeUnknownSync(Rows)(w.held.get('inbox')).rows).toMatchObject([
 							{ id: `n1:${me}`, read: true }
@@ -871,11 +924,17 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 					const runs: ReadIR = { kind: 'runs', model: 'sys_run', limit: 10, id: 'imaged' };
 					yield* register(w, 'runs', { read: runs });
 					const c = new Chain();
-					runPiece(c, 'started', `UPDATE sys_run SET state = 'running', attempts = 1, started_at = ${c.p(NOW)}::timestamptz WHERE id = 'imaged'`);
+					runPiece(
+						c,
+						'started',
+						`UPDATE sys_run SET state = 'running', attempts = 1, started_at = ${c.p(NOW)}::timestamptz WHERE id = 'imaged'`
+					);
 					const captured = yield* Schema.decodeUnknownEffect(Captures)(
 						(yield* t.db.write(c.sql(`${captureRows(c)} AS captured`))).rows[0]?.['captured']
 					);
-					expect(captured.map((x) => [x.old, x.new].map((image) => image !== null && 'input' in image))).toEqual([[false, false]]);
+					expect(
+						captured.map((x) => [x.old, x.new].map((image) => image !== null && 'input' in image))
+					).toEqual([[false, false]]);
 					live.publish(captured);
 					yield* settled;
 					expect(Schema.decodeUnknownSync(Rows)(w.held.get('runs')).rows).toMatchObject([
@@ -914,113 +973,132 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 				expect(yield* runs(admin, { input: { eq: { meeting: 'b' } } })).toEqual(['where-b']);
 				// an earlier run by id (RunStatus) is read as itself
 				expect(yield* runs(admin, { id: { eq: 'where-a' } })).toEqual(['where-a']);
-				expect(yield* runs(admin, { input: { eq: { meeting: 'b' } }, status: { eq: 'running' } }, 5)).toEqual([]);
+				expect(
+					yield* runs(admin, { input: { eq: { meeting: 'b' } }, status: { eq: 'running' } }, 5)
+				).toEqual([]);
 				// the member sees the run their write caused only in summary: an input condition never matches it
 				expect(yield* runs(rep, { id: { eq: 'where-rep' } })).toEqual(['where-rep']);
 				expect(yield* runs(rep, { input: { eq: { meeting: 'r' } } })).toEqual([]);
 				// a condition runs do not filter on is refused, never ignored
-				expect(yield* runs(admin, { automation: { eq: 'where_review' } }).pipe(Effect.flip)).toMatchObject({
+				expect(
+					yield* runs(admin, { automation: { eq: 'where_review' } }).pipe(Effect.flip)
+				).toMatchObject({
 					code: 'invalid'
 				});
 			})
 		);
 
-		it.effect('a runs view with `where` takes a newly queued matching run and leaves out one that does not match', () =>
-			Effect.scoped(
-				Effect.gen(function* () {
-					const { t, live, queries, watcher, register, settled } = yield* cell;
-					const admin = (yield* t.as(t.admin)).authority;
-					yield* t.db.write({
-						text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth) VALUES ('live-b', 'live_review', '{"meeting":"b"}', $1::timestamptz + interval '1 day', 'schedule', 0)`,
-						params: [NOW]
-					});
-					const w = yield* watcher(admin);
-					const runs: ReadIR = {
-						kind: 'runs',
-						model: 'sys_run',
-						limit: 1,
-						automation: 'live_review',
-						match: { input: { eq: { meeting: 'b' } } }
-					};
-					yield* register(w, 'runs', { read: runs });
-					const held = () => Schema.decodeUnknownSync(Rows)(w.held.get('runs')).rows.map((row) => row['id']);
-					expect(held()).toEqual(['live-b']);
-					const queue = (id: string, meeting: string, hours: number) =>
-						Effect.gen(function* () {
-							const c = new Chain();
-							runPiece(c, 'queued', `INSERT INTO sys_run (id, automation, input, due_at, cause, depth)
-								VALUES (${c.p(id)}, 'live_review', ${c.p(JSON.stringify({ meeting }))}::jsonb,
-								${c.p(NOW)}::timestamptz + interval '1 day' + make_interval(hours => ${c.p(hours)}::int), 'schedule', 0)`);
-							live.publish(
-								yield* Schema.decodeUnknownEffect(Captures)(
-									(yield* t.db.write(c.sql(`${captureRows(c)} AS captured`))).rows[0]?.['captured']
-								)
-							);
-							yield* settled;
-							const [fresh] = yield* queries.run([runs], { as: 'caller', authority: admin }, b());
-							expect(w.held.get('runs')).toEqual(fresh);
+		it.effect(
+			'a runs view with `where` takes a newly queued matching run and leaves out one that does not match',
+			() =>
+				Effect.scoped(
+					Effect.gen(function* () {
+						const { t, live, queries, watcher, register, settled } = yield* cell;
+						const admin = (yield* t.as(t.admin)).authority;
+						yield* t.db.write({
+							text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth) VALUES ('live-b', 'live_review', '{"meeting":"b"}', $1::timestamptz + interval '1 day', 'schedule', 0)`,
+							params: [NOW]
 						});
-					// a newer run of another input stays out of the page
-					yield* queue('live-e', 'e', 1);
-					expect(held()).toEqual(['live-b']);
-					// a newer matching run takes the page's one place
-					yield* queue('live-b2', 'b', 2);
-					expect(held()).toEqual(['live-b2']);
-				})
-			)
+						const w = yield* watcher(admin);
+						const runs: ReadIR = {
+							kind: 'runs',
+							model: 'sys_run',
+							limit: 1,
+							automation: 'live_review',
+							match: { input: { eq: { meeting: 'b' } } }
+						};
+						yield* register(w, 'runs', { read: runs });
+						const held = () =>
+							Schema.decodeUnknownSync(Rows)(w.held.get('runs')).rows.map((row) => row['id']);
+						expect(held()).toEqual(['live-b']);
+						const queue = (id: string, meeting: string, hours: number) =>
+							Effect.gen(function* () {
+								const c = new Chain();
+								runPiece(
+									c,
+									'queued',
+									`INSERT INTO sys_run (id, automation, input, due_at, cause, depth)
+								VALUES (${c.p(id)}, 'live_review', ${c.p(JSON.stringify({ meeting }))}::jsonb,
+								${c.p(NOW)}::timestamptz + interval '1 day' + make_interval(hours => ${c.p(hours)}::int), 'schedule', 0)`
+								);
+								live.publish(
+									yield* Schema.decodeUnknownEffect(Captures)(
+										(yield* t.db.write(c.sql(`${captureRows(c)} AS captured`))).rows[0]?.[
+											'captured'
+										]
+									)
+								);
+								yield* settled;
+								const [fresh] = yield* queries.run([runs], { as: 'caller', authority: admin }, b());
+								expect(w.held.get('runs')).toEqual(fresh);
+							});
+						// a newer run of another input stays out of the page
+						yield* queue('live-e', 'e', 1);
+						expect(held()).toEqual(['live-b']);
+						// a newer matching run takes the page's one place
+						yield* queue('live-b2', 'b', 2);
+						expect(held()).toEqual(['live-b2']);
+					})
+				)
 		);
 
-		it.effect("a runs read walks one automation's runs newest first and stops at `limit` (`by_automation_due`)", () =>
-			Effect.gen(function* () {
-				const { t, queries } = yield* cell;
-				const admin = (yield* t.as(t.admin)).authority;
-				// two automations' finished runs, each input one of eight meetings
-				yield* t.db.write({
-					text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth, state, finished_at)
+		it.effect(
+			"a runs read walks one automation's runs newest first and stops at `limit` (`by_automation_due`)",
+			() =>
+				Effect.gen(function* () {
+					const { t, queries } = yield* cell;
+					const admin = (yield* t.as(t.admin)).authority;
+					// two automations' finished runs, each input one of eight meetings
+					yield* t.db.write({
+						text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth, state, finished_at)
 						SELECT 'plan-' || n, CASE WHEN n % 2 = 0 THEN 'plan_review' ELSE 'plan_other' END,
 							jsonb_build_object('meeting', 'm' || n % 8), $1::timestamptz - make_interval(mins => n), 'schedule', 0,
 							'succeeded', $1::timestamptz
 						FROM generate_series(1, 4000) n`,
-					params: [NOW]
-				});
-				yield* t.db.write({ text: 'ANALYZE sys_run', params: [] });
-				const statements: Parameters<SqlReadCaptureService['read']>[0][number][] = [];
-				const capture: SqlReadCaptureService = {
-					read: (sql, execute) => {
-						statements.push(...sql);
-						return execute(sql);
-					}
-				};
-				const read: ReadIR = {
-					kind: 'runs',
-					model: 'sys_run',
-					limit: 1,
-					automation: 'plan_review',
-					match: { input: { eq: { meeting: 'm4' } } }
-				};
-				const [answer] = yield* queries
-					.run([read], { as: 'caller', authority: admin }, b())
-					.pipe(Effect.provideService(SqlReadCapture, capture));
-				expect(Schema.decodeUnknownSync(Rows)(answer).rows.map((row) => row['id'])).toEqual(['plan-4']);
-				const listed = present(statements.find((sql) => sql.text.includes('FROM sys_run')));
-				const [plan, index] = yield* t.db.read([
-					{ text: `EXPLAIN ${listed.text}`, params: listed.params },
-					{
-						text: `SELECT indexname FROM pg_indexes WHERE tablename = 'sys_run' AND indexdef LIKE '%(automation, due_at)'`,
-						params: []
-					}
-				]);
-				const lines = (plan?.rows ?? []).map((row) => String(row['QUERY PLAN'])).join('\n');
-				expect(lines).toMatch(/^Limit/);
-				expect(lines).toContain(`Index Scan Backward using ${String(index?.rows[0]?.['indexname'])} on sys_run`);
-			}).pipe(
-				Effect.ensuring(
-					Effect.gen(function* () {
-						const { t } = yield* cell;
-						yield* t.db.write({ text: `DELETE FROM sys_run WHERE id LIKE 'plan-%'`, params: [] });
-					}).pipe(Effect.orDie)
+						params: [NOW]
+					});
+					yield* t.db.write({ text: 'ANALYZE sys_run', params: [] });
+					const statements: Parameters<SqlReadCaptureService['read']>[0][number][] = [];
+					const capture: SqlReadCaptureService = {
+						read: (sql, execute) => {
+							statements.push(...sql);
+							return execute(sql);
+						}
+					};
+					const read: ReadIR = {
+						kind: 'runs',
+						model: 'sys_run',
+						limit: 1,
+						automation: 'plan_review',
+						match: { input: { eq: { meeting: 'm4' } } }
+					};
+					const [answer] = yield* queries
+						.run([read], { as: 'caller', authority: admin }, b())
+						.pipe(Effect.provideService(SqlReadCapture, capture));
+					expect(Schema.decodeUnknownSync(Rows)(answer).rows.map((row) => row['id'])).toEqual([
+						'plan-4'
+					]);
+					const listed = present(statements.find((sql) => sql.text.includes('FROM sys_run')));
+					const [plan, index] = yield* t.db.read([
+						{ text: `EXPLAIN ${listed.text}`, params: listed.params },
+						{
+							text: `SELECT indexname FROM pg_indexes WHERE tablename = 'sys_run' AND indexdef LIKE '%(automation, due_at)'`,
+							params: []
+						}
+					]);
+					const lines = (plan?.rows ?? []).map((row) => String(row['QUERY PLAN'])).join('\n');
+					expect(lines).toMatch(/^Limit/);
+					expect(lines).toContain(
+						`Index Scan Backward using ${String(index?.rows[0]?.['indexname'])} on sys_run`
+					);
+				}).pipe(
+					Effect.ensuring(
+						Effect.gen(function* () {
+							const { t } = yield* cell;
+							yield* t.db.write({ text: `DELETE FROM sys_run WHERE id LIKE 'plan-%'`, params: [] });
+						}).pipe(Effect.orDie)
+					)
 				)
-			)
 		);
 
 		it.effect(
@@ -1048,9 +1126,7 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 						expect(w.held.get('inbox')).toMatchObject({ unread: 201 });
 						expect(Schema.decodeUnknownSync(Rows)(w.held.get('inbox')).rows.length).toBe(200);
 						expect(w.frames.at(-1)).not.toHaveProperty('arrivals');
-						expect(kind(yield* shell.mark_all_notices_read())).toBe(
-							'committed'
-						);
+						expect(kind(yield* shell.mark_all_notices_read())).toBe('committed');
 						yield* settled;
 						expect(w.held.get('inbox')).toMatchObject({ unread: 0 });
 						const [other] = yield* t.db.read([
@@ -1085,7 +1161,9 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 					yield* settled;
 					expect(count.reads).toBe(0);
 					// Post + stop updated the live transcript with zero DB re-reads (min-bytes chose answer or delta)
-					const updates = w.frames.filter((frame) => (frame.t === 'delta' || frame.t === 'answer') && frame.view === 't');
+					const updates = w.frames.filter(
+						(frame) => (frame.t === 'delta' || frame.t === 'answer') && frame.view === 't'
+					);
 					expect(updates.length).toBeGreaterThanOrEqual(3);
 					expect(w.held.get('t')).toEqual({ status: 'stopped', rows: [], access: 'writable' });
 				})
@@ -1120,7 +1198,12 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 								from: seqA + 1
 							}
 						});
-						expect(w.held.get('w')).toEqual({ status: 'idle', rows: [], from: seqA + 1, access: 'writable' });
+						expect(w.held.get('w')).toEqual({
+							status: 'idle',
+							rows: [],
+							from: seqA + 1,
+							access: 'writable'
+						});
 						const second = yield* agents.post({
 							conversation: id,
 							as: { member: 'someone' },
@@ -1197,54 +1280,57 @@ export default {
 layer(Layer.effect(Cell, cellOf(autoManifest, autoGuest)), { excludeTestServices: true })(
 	'background automation live patches on PGlite',
 	(it) => {
-		it.effect('a by_id live query receives an automation update held for approval without re-reading', () =>
-			Effect.scoped(
-				Effect.gen(function* () {
-					const { t, rep, client } = yield* cell;
-					const { fuselage } = yield* client;
-					const created = yield* fuselage.act({
-						'orders.create': [{ title: 'uploaded', region: 'north', customer: ACME }]
-					});
-					expect(created.kind).toBe('committed');
-					if (created.kind !== 'committed') return;
-					const id = present(created.records[0]).id;
-					const q = yield* Queue.unbounded<Record<string, unknown>>();
-					yield* fuselage
-						.observe(
-							{ read: { m: 'view', a: [{ orders: { where: { id: { eq: id } }, limit: 1 } }] } },
-							Schema.Unknown
-						)
-						.pipe(
-							Stream.runForEach((answer) =>
-								Effect.gen(function* () {
-									const row = Predicate.hasProperty(answer, 'orders') &&
-										Predicate.isObject(answer.orders) &&
-										Array.isArray(answer.orders.rows)
-										? answer.orders.rows[0]
-										: undefined;
-									if (Predicate.isObject(row)) yield* Queue.offer(q, row);
-								})
-							),
-							Effect.forkScoped
-						);
-					expect(yield* Queue.take(q)).toMatchObject({ id, title: 'uploaded' });
-					const caller = yield* t.as(rep);
-					const runName: string = 'extract';
-					yield* caller.run(runName, { target: [id] }, Schema.Unknown);
-					yield* t.run_due();
-					let latest = yield* Queue.take(q);
-					while (latest['title'] !== 'held-by-run') latest = yield* Queue.take(q);
-					expect(latest).toMatchObject({
-						id,
-						title: 'held-by-run',
-						$approval: {
-							status: 'Pending',
-							step: 0,
-							steps: [{ name: 'Finance', teams: ['finance'], users: [] }]
-						}
-					});
-				})
-			)
+		it.effect(
+			'a by_id live query receives an automation update held for approval without re-reading',
+			() =>
+				Effect.scoped(
+					Effect.gen(function* () {
+						const { t, rep, client } = yield* cell;
+						const { fuselage } = yield* client;
+						const created = yield* fuselage.act({
+							'orders.create': [{ title: 'uploaded', region: 'north', customer: ACME }]
+						});
+						expect(created.kind).toBe('committed');
+						if (created.kind !== 'committed') return;
+						const id = present(created.records[0]).id;
+						const q = yield* Queue.unbounded<Record<string, unknown>>();
+						yield* fuselage
+							.observe(
+								{ read: { m: 'view', a: [{ orders: { where: { id: { eq: id } }, limit: 1 } }] } },
+								Schema.Unknown
+							)
+							.pipe(
+								Stream.runForEach((answer) =>
+									Effect.gen(function* () {
+										const row =
+											Predicate.hasProperty(answer, 'orders') &&
+											Predicate.isObject(answer.orders) &&
+											Array.isArray(answer.orders.rows)
+												? answer.orders.rows[0]
+												: undefined;
+										if (Predicate.isObject(row)) yield* Queue.offer(q, row);
+									})
+								),
+								Effect.forkScoped
+							);
+						expect(yield* Queue.take(q)).toMatchObject({ id, title: 'uploaded' });
+						const caller = yield* t.as(rep);
+						const runName: string = 'extract';
+						yield* caller.run(runName, { target: [id] }, Schema.Unknown);
+						yield* t.run_due();
+						let latest = yield* Queue.take(q);
+						while (latest['title'] !== 'held-by-run') latest = yield* Queue.take(q);
+						expect(latest).toMatchObject({
+							id,
+							title: 'held-by-run',
+							$approval: {
+								status: 'Pending',
+								step: 0,
+								steps: [{ name: 'Finance', teams: ['finance'], users: [] }]
+							}
+						});
+					})
+				)
 		);
 	}
 );

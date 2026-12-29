@@ -72,7 +72,10 @@ export type Out<T extends FormulaResult, M extends Mode> = T extends 'json'
 				? Num<M>
 				: string;
 
-type Reader<T extends FormulaResult, M extends Mode> = (v: unknown, bad: () => TypeError) => Out<T, M>;
+type Reader<T extends FormulaResult, M extends Mode> = (
+	v: unknown,
+	bad: () => TypeError
+) => Out<T, M>;
 type Readers<M extends Mode> = { readonly [T in FormulaResult]: Reader<T, M> };
 type Site<R extends Roots, M extends Mode> = {
 	readonly roots: R;
@@ -83,10 +86,7 @@ type Site<R extends Roots, M extends Mode> = {
 /**
  * A formula context from `context()`: the typed roots a formula reads, the numeric mode, its registered functions and an optional typed `derive` from rows to root values.
  */
-type FormulaContext<R extends Roots = Roots, M extends Mode = Mode, D = undefined> = Site<
-	R,
-	M
-> & {
+type FormulaContext<R extends Roots = Roots, M extends Mode = Mode, D = undefined> = Site<R, M> & {
 	/** The typed builder from the caller's rows to this context's values, when one was declared. */
 	readonly derive: D;
 };
@@ -113,7 +113,10 @@ class CelDecimal {
 const DIV_SCALE = 12; // ponytail: `/` on decimals rounds to 12 places half-up; a formula needing more calls round() itself
 const NUMERIC = new Set<string>(['int', 'decimal', 'money', 'number', 'count', 'sum']);
 const EXACT = new Set<string>(['decimal', 'money', 'sum']);
-const internals = new WeakMap<object, { env: Environment; cache: BoundedLru<string, ParseResult> }>();
+const internals = new WeakMap<
+	object,
+	{ env: Environment; cache: BoundedLru<string, ParseResult> }
+>();
 /** A null literal is a dyn value for checking, then evaluates to null; cel-js 8 rejects it beside a concrete branch. */
 const NULL_ROOT = '__cel_null';
 
@@ -183,15 +186,21 @@ function arithmetic(env: Environment, mode: Mode) {
 		['Decimal', 'double'],
 		['double', 'Decimal']
 	] as const) {
-		for (const op of ops) env.registerOperator(`${l} ${op} ${r}`, (a, b) => new CelDecimal(calc[op](d(a), d(b))));
+		for (const op of ops)
+			env.registerOperator(`${l} ${op} ${r}`, (a, b) => new CelDecimal(calc[op](d(a), d(b))));
 		for (const op of cmp)
 			if (op !== '==' || l === 'Decimal')
 				env.registerOperator(`${l} ${op} ${r}`, (a, b) => test[op](BigDecimal.Order(d(a), d(b)))); // == registers its mirror and !=
 	}
-	env.registerFunction('round(Decimal, int): Decimal', (a: CelDecimal, s: bigint) =>
-		new CelDecimal(BigDecimal.round(a.value, { scale: Number(s), mode: 'half-from-zero' }))
+	env.registerFunction(
+		'round(Decimal, int): Decimal',
+		(a: CelDecimal, s: bigint) =>
+			new CelDecimal(BigDecimal.round(a.value, { scale: Number(s), mode: 'half-from-zero' }))
 	);
-	env.registerFunction('decimal(string): Decimal', (s: string) => new CelDecimal(BigDecimal.fromStringUnsafe(s)));
+	env.registerFunction(
+		'decimal(string): Decimal',
+		(s: string) => new CelDecimal(BigDecimal.fromStringUnsafe(s))
+	);
 }
 
 /**
@@ -272,7 +281,8 @@ function rewriteNull(node: unknown, nullNode: ASTNode): unknown {
 	if (node == null || typeof node !== 'object') return node;
 	if ('op' in node && node.op === 'value' && 'args' in node && node.args === null) return nullNode;
 	for (const [key, value] of Object.entries(node))
-		if (value != null && typeof value === 'object') Reflect.set(node, key, rewriteNull(value, nullNode));
+		if (value != null && typeof value === 'object')
+			Reflect.set(node, key, rewriteNull(value, nullNode));
 	return node;
 }
 
@@ -336,7 +346,8 @@ function input(k: Kind, v: unknown, mode: Mode): unknown {
 	if (!NUMERIC.has(k.kind)) return v;
 	if (mode === 'float' || k.kind === 'number')
 		return BigDecimal.isBigDecimal(v) ? BigDecimal.toNumberUnsafe(v) : Number(v);
-	if (!EXACT.has(k.kind)) return BigInt(typeof v === 'bigint' || typeof v === 'string' ? v : Number(v));
+	if (!EXACT.has(k.kind))
+		return BigInt(typeof v === 'bigint' || typeof v === 'string' ? v : Number(v));
 	if (BigDecimal.isBigDecimal(v)) return new CelDecimal(v);
 	if (typeof v === 'number') return new CelDecimal(fromDouble(v));
 	if (typeof v === 'bigint') return new CelDecimal(BigDecimal.fromBigInt(v));
@@ -382,7 +393,10 @@ export function evaluate<R extends Roots, M extends Mode, T extends FormulaResul
 	const scope: Record<string, unknown> = { [NULL_ROOT]: null };
 	for (const [name, k] of Object.entries(ctx.roots)) scope[name] = input(k, given.get(name), mode);
 	const v: unknown = compiled.program(scope);
-	return ctx.read[result](v, () => new TypeError(`'${compiled.text}' produced ${String(v)}, not a ${result}`));
+	return ctx.read[result](
+		v,
+		() => new TypeError(`'${compiled.text}' produced ${String(v)}, not a ${result}`)
+	);
 }
 
 const asBool = (v: unknown, bad: () => TypeError): boolean => {

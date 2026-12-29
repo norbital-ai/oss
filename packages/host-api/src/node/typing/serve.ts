@@ -5,8 +5,8 @@
 import { linkSync, mkdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
-import * as NodeSocketServer from '@effect/platform-node/NodeSocketServer';
+import * as BunRuntime from '@effect/platform-bun/BunRuntime';
+import * as BunSocketServer from '@effect/platform-bun/BunSocketServer';
 import { Effect, Exit, Layer, Schedule } from 'effect';
 import { RpcServer } from 'effect/rpc';
 import { answers } from './process.ts';
@@ -22,12 +22,16 @@ const { socket, store, memory, idle } = parseArgs({
 	}
 }).values;
 if (socket === undefined || store === undefined)
-	throw new Error('usage: serve --socket=<path> --store=<folder> [--memory=<MiB>] [--idle=<minutes>]');
+	throw new Error(
+		'usage: serve --socket=<path> --store=<folder> [--memory=<MiB>] [--idle=<minutes>]'
+	);
 const idleMs = idle === undefined ? Infinity : Number(idle) * 60_000;
 /** Its own name for its socket, which is taken away with it: the known one may by then be another's. */
 const own = join(dirname(socket), String(process.pid));
 if (Buffer.byteLength(socket) > 100 || Buffer.byteLength(own) > 100)
-	throw new Error(`${socket} is too long for a socket's name: set NORBITAL_TYPES to a shorter folder.`);
+	throw new Error(
+		`${socket} is too long for a socket's name: set NORBITAL_TYPES to a shorter folder.`
+	);
 const fileAt = (path: string) => statSync(path, { throwIfNoEntry: false })?.ino;
 /** Whether the known name is ours now. Of several started at once one has it, and the others end. */
 const taken = Effect.gen(function* () {
@@ -50,7 +54,7 @@ Effect.gen(function* () {
 	yield* RpcServer.layer(Questions, { disableFatalDefects: true }).pipe(
 		Layer.provide(Questions.toLayer(questions)),
 		Layer.provide(RpcServer.layerProtocolSocketServer),
-		Layer.provide(NodeSocketServer.layer({ path: own })),
+		Layer.provide(BunSocketServer.layer({ path: own })),
 		Layer.provide(wire),
 		Layer.build
 	);
@@ -64,4 +68,4 @@ Effect.gen(function* () {
 	yield* Effect.sync(() => fileAt(socket) !== mine || idleFor() > idleMs).pipe(
 		Effect.repeat({ until: (over) => over, schedule: Schedule.spaced('5 seconds') })
 	);
-}).pipe(Effect.scoped, NodeRuntime.runMain);
+}).pipe(Effect.scoped, BunRuntime.runMain);

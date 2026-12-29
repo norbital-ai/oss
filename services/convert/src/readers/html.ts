@@ -4,13 +4,63 @@ import { escape, inline, type Block, type Cell, type Images } from '../blocks.ts
 
 type Node5 = DefaultTreeAdapterMap['childNode'];
 const DROP = new Set([
-	'script', 'style', 'template', 'noscript', 'head', 'iframe', 'object', 'embed', 'svg', 'math', 'canvas',
-	'button', 'input', 'select', 'textarea', 'option', 'video', 'audio', 'map'
+	'script',
+	'style',
+	'template',
+	'noscript',
+	'head',
+	'iframe',
+	'object',
+	'embed',
+	'svg',
+	'math',
+	'canvas',
+	'button',
+	'input',
+	'select',
+	'textarea',
+	'option',
+	'video',
+	'audio',
+	'map'
 ]);
 const INLINE: Record<string, 'strong' | 'em' | 'code' | 'time' | undefined> = {
-	strong: 'strong', b: 'strong', em: 'em', i: 'em', code: 'code', kbd: 'code', samp: 'code', tt: 'code', time: 'time'
+	strong: 'strong',
+	b: 'strong',
+	em: 'em',
+	i: 'em',
+	code: 'code',
+	kbd: 'code',
+	samp: 'code',
+	tt: 'code',
+	time: 'time'
 };
-const PHRASING = new Set(['a', 'span', 'abbr', 'cite', 'dfn', 'mark', 'q', 's', 'small', 'sub', 'sup', 'u', 'font', 'label', 'var', 'del', 'ins', 'bdi', 'bdo', 'data', 'nobr', 'wbr', 'big', 'strike']);
+const PHRASING = new Set([
+	'a',
+	'span',
+	'abbr',
+	'cite',
+	'dfn',
+	'mark',
+	'q',
+	's',
+	'small',
+	'sub',
+	'sup',
+	'u',
+	'font',
+	'label',
+	'var',
+	'del',
+	'ins',
+	'bdi',
+	'bdo',
+	'data',
+	'nobr',
+	'wbr',
+	'big',
+	'strike'
+]);
 const DATA_IMAGE = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=\s]+)$/i;
 const attr = (n: Node5, name: string) =>
 	'attrs' in n ? n.attrs.find((a) => a.name === name)?.value : undefined;
@@ -41,7 +91,10 @@ export function html(source: string, images: Images): Block[] {
 				: inline(inner, { strong: tag === 'strong', em: tag === 'em', code: tag === 'code' });
 		};
 		for (const n of nodes) {
-			if (n.nodeName === '#text' || ('tagName' in n && (n.tagName in INLINE || PHRASING.has(n.tagName) || n.tagName === 'br'))) {
+			if (
+				n.nodeName === '#text' ||
+				('tagName' in n && (n.tagName in INLINE || PHRASING.has(n.tagName) || n.tagName === 'br'))
+			) {
 				buffer += phrase(n);
 				continue;
 			}
@@ -108,6 +161,10 @@ export function html(source: string, images: Images): Block[] {
 		return out;
 	};
 	const text = (n: Node5): string =>
-		n.nodeName === '#text' && 'value' in n ? n.value : 'childNodes' in n ? n.childNodes.map(text).join('') : '';
+		n.nodeName === '#text' && 'value' in n
+			? n.value
+			: 'childNodes' in n
+				? n.childNodes.map(text).join('')
+				: '';
 	return flow(parse(source).childNodes);
 }

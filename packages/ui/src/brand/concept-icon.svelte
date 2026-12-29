@@ -30,5 +30,5 @@ brand accent. Set `--product-icon-accent` on an ancestor to repaint the accent (
 	data-concept-icon={name}
 >
 	{@html CONCEPT_ICONS[name].base}
-	<g style="stroke: var(--product-icon-accent, var(--color-brand))">{@html CONCEPT_ICONS[name].accent}</g>
+	<g style="stroke: var(--product-icon-accent, var(--brand))">{@html CONCEPT_ICONS[name].accent}</g>
 </svg>

@@ -22,6 +22,12 @@ import { decodeValue } from '../write/flatten.ts';
 import { k, readRows } from '../write/act.ts';
 import type { Write } from '../write/commit.ts';
 import { Checkpoint, rebasedRow } from './snapshot.ts';
+import {
+	classifyRollbackRecord,
+	decideRollbackFieldRestoration,
+	dedupeCheckpoints,
+	isRestorableCheckpointRevision
+} from '../write/prospective.kernel.ts';
 
 const Row = Schema.Record(Schema.String, Schema.Json);
 const Probe = Schema.Struct({ id: Schema.String, kept: Row, differs: Schema.Array(Schema.String) });
@@ -75,9 +81,8 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 	const cat = catalog_of(m);
 	// each wave of reads below crosses once: concurrent reads of the coalescing reader share one round trip
 	const own = yield* coalescing(db);
-	const first = new Map<string, Checkpoint>();
-	for (const r of records) if (!first.has(k(r.model, r.id))) first.set(k(r.model, r.id), r);
-	const held = [...first.values()];
+	const held = dedupeCheckpoints(records);
+	const first = new Map(held.map((r) => [k(r.model, r.id), r]));
 	// a model a release removed has no rows to restore: reported below, never fatal
 	const entries = held.filter((r) => cat.models.has(r.model));
 	const live = yield* readRows(
@@ -195,12 +200,7 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 			continue;
 		}
 		const raw = views.get(k(r.model, r.id));
-		if (
-			r.before === null ||
-			!Number.isSafeInteger(r.before) ||
-			r.before < 1 ||
-			r.before >= revisionOf(r)
-		)
+		if (!isRestorableCheckpointRevision(r.before, revisionOf(r)))
 			unreadable.set(
 				k(r.model, r.id),
 				`Revision ${r.before} is not a past revision of this record.`
@@ -271,14 +271,28 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 		targets.has(k(target, id)) || prospectiveTargets.has(k(target, id));
 	for (const r of held) {
 		const model = cat.models.get(r.model);
-		if (model === undefined) {
+		const now = live.get(k(r.model, r.id));
+		const snapshot = snapshots.get(k(r.model, r.id));
+		const probe = probes.get(k(r.model, r.id));
+		const recreation = recreations.get(k(r.model, r.id));
+		const recordAction = classifyRollbackRecord({
+			modelExists: model !== undefined,
+			before: r.before,
+			liveRevision: now === undefined ? null : Number(now['revision']),
+			rebased: isRebasedObject(r),
+			isUuidId: UUID_PATTERN.test(r.id),
+			hasHistorySnapshot: snapshot !== undefined,
+			hasProbe: probe !== undefined,
+			hasRecreationHistory: recreation !== undefined
+		});
+		if (recordAction === 'skip_model_removed' || model === undefined) {
 			skipped.push(modelRemoved(r));
 			continue;
 		}
-		const now = live.get(k(r.model, r.id));
-		if (r.before === null) {
-			// the request created it, and it is already gone
-			if (now === undefined) continue;
+		if (recordAction === 'noop_already_gone' || recordAction === 'noop_at_checkpoint') {
+			continue;
+		}
+		if (recordAction === 'delete_created' && now !== undefined) {
 			writes.push({
 				model: r.model,
 				id: r.id,
@@ -289,17 +303,19 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 			rolled_back.push({ model: r.model, id: r.id, action: 'removed' });
 			continue;
 		}
-		if (now !== undefined) {
-			// as its checkpoint left it (a sync-rebased row still checks its rebased `o` against live `t`)
-			if (!isRebasedObject(r) && revisionOf(r) === r.before) continue;
-			const snapshot = snapshots.get(k(r.model, r.id)),
-				probe = probes.get(k(r.model, r.id));
-			if (snapshot === undefined || probe === undefined) {
-				const reason =
-					unreadable.get(k(r.model, r.id)) ?? 'This record moved while the decision read it.';
-				skipped.push({ model: r.model, id: r.id, field: '*', reason });
-				continue;
-			}
+		if (recordAction === 'skip_unreadable') {
+			const reason =
+				unreadable.get(k(r.model, r.id)) ?? 'This record moved while the decision read it.';
+			skipped.push({ model: r.model, id: r.id, field: '*', reason });
+			continue;
+		}
+		if (
+			recordAction === 'restore_updated' &&
+			now !== undefined &&
+			snapshot !== undefined &&
+			probe !== undefined &&
+			r.before !== null
+		) {
 			const past = pastOf(r);
 			for (const field of snapshot.incompatible)
 				skipped.push({ model: r.model, id: r.id, field, reason: 'incompatible' });
@@ -309,31 +325,12 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 					skipped.push({ model: r.model, id: r.id, field: key, reason: 'definition_changed' });
 			const set: Record<string, Json> = {};
 			for (const [name, f] of model.fields) {
-				// the engine's rollback restores every own stored field, a `seq` number too: a reverted `per` change keeps its old number
-				if (
-					SYSTEM_COLUMN_SET.has(name) ||
-					f.computed ||
-					(f.derived && m.models[r.model]?.fields[name]?.kind !== 'seq') ||
-					name.includes('.')
-				)
-					continue;
 				const cols = f.arms === undefined ? [f.column] : f.arms.map((arm) => `${f.column}__${arm}`);
 				const present = cols.filter((col) => Object.hasOwn(past, col));
-				if (present.length === 0 || !cols.some((col) => Object.hasOwn(now, col))) continue; // not historied
-				const skip = (reason: string) =>
-					skipped.push({ model: r.model, id: r.id, field: name, reason });
-				if (present.some((col) => !Object.hasOwn(probe.kept, col))) {
-					skip('definition_changed');
-					continue;
-				}
-				if (!cols.some((col) => probe.differs.includes(col))) continue;
 				const value = snapshot.compatible[name] ?? null;
-				if (decodeValue(f, value, m.models[r.model]?.fields[name]) !== null) {
-					skip('definition_changed');
-					continue;
-				}
 				const relation = model.one.get(name),
 					target = relation?.targets[0];
+				let targetExists = true;
 				if (value !== null && relation !== undefined) {
 					const ref =
 						typeof value === 'string' && target !== undefined
@@ -343,10 +340,29 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 								  typeof value['id'] === 'string'
 								? ([value['model'], value['id']] as const)
 								: null;
-					if (ref === null || !exists(...ref)) {
-						skip('deleted_target');
-						continue;
-					}
+					targetExists = ref !== null && exists(...ref);
+				}
+				const fieldDecision = decideRollbackFieldRestoration({
+					isSystem: SYSTEM_COLUMN_SET.has(name),
+					isComputed: f.computed === true,
+					isDerivedNonSeq: f.derived === true && m.models[r.model]?.fields[name]?.kind !== 'seq',
+					isDotted: name.includes('.'),
+					presentInPast: present.length > 0,
+					presentInLive: cols.some((col) => Object.hasOwn(now, col)),
+					keptByProbe: present.every((col) => Object.hasOwn(probe.kept, col)),
+					differsFromLive: cols.some((col) => probe.differs.includes(col)),
+					valueValid: decodeValue(f, value, m.models[r.model]?.fields[name]) === null,
+					isRelation: value !== null && relation !== undefined,
+					targetExists
+				});
+				if (fieldDecision === 'ignore') continue;
+				if (fieldDecision === 'skip_definition_changed') {
+					skipped.push({ model: r.model, id: r.id, field: name, reason: 'definition_changed' });
+					continue;
+				}
+				if (fieldDecision === 'skip_deleted_target') {
+					skipped.push({ model: r.model, id: r.id, field: name, reason: 'deleted_target' });
+					continue;
 				}
 				set[name] = value;
 			}
@@ -363,8 +379,7 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 			continue;
 		}
 		// deleted inside the request: re-created at its next revision from its stored past
-		const recreation = recreations.get(k(r.model, r.id));
-		if (recreation === undefined) {
+		if (recordAction === 'skip_no_history' || recreation === undefined || r.before === null) {
 			skipped.push({ model: r.model, id: r.id, field: '*', reason: 'noHistory' });
 			continue;
 		}

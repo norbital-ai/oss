@@ -148,7 +148,9 @@ describe('Zernio', () => {
 			yield* platformApi(answer);
 			const h = yield* connected(zernio, settings),
 				body = received();
-			const refused = yield* required(h.link.webhook)(webhook(body, { 'x-zernio-signature': 'forged' }));
+			const refused = yield* required(h.link.webhook)(
+				webhook(body, { 'x-zernio-signature': 'forged' })
+			);
 			expect(refused.status).toBe(401);
 			expect(h.events).toEqual([]);
 		})

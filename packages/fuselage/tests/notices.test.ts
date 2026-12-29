@@ -22,12 +22,23 @@ describe('the bell’s lines', () => {
 	it('recovers only known old sync messages, preserving references and authored text', () => {
 		const messages = { 'sync.refusal.missing': '{record}: No match.' };
 		const read = syncNoticeReader(messages);
-		const old = notice('sync:1:member', { title: 'Your change was refused', body: 'A-17: No match.' });
+		const old = notice('sync:1:member', {
+			title: 'Your change was refused',
+			body: 'A-17: No match.'
+		});
 		const updated = read(old);
-		expect(renderNoticeForLocale({
-			workspace: { locale: 'en' }, messages,
-			locales: { zh: { 'sync.refusal.missing': '{record}：没有匹配项。' } }
-		}, 'zh-CN', updated, updated.i18n)).toEqual({ title: '您的修改被拒绝', body: 'A-17：没有匹配项。' });
+		expect(
+			renderNoticeForLocale(
+				{
+					workspace: { locale: 'en' },
+					messages,
+					locales: { zh: { 'sync.refusal.missing': '{record}：没有匹配项。' } }
+				},
+				'zh-CN',
+				updated,
+				updated.i18n
+			)
+		).toEqual({ title: '您的修改被拒绝', body: 'A-17：没有匹配项。' });
 		expect(read(updated)).toBe(updated);
 		const ordinary = { ...old, id: 'app:2' };
 		expect(read(ordinary)).toBe(ordinary);
@@ -78,11 +89,13 @@ describe('notice links and inline URL parsing', () => {
 		expect(notice_url('https://app.norbital.ai/acme', { path: '/?agent=conv-1' })).toBe(
 			'https://app.norbital.ai/acme/?agent=conv-1'
 		);
-		expect(notice_url('https://app.norbital.ai/acme', { url: 'https://status.norbital.ai/1' })).toBe(
-			'https://status.norbital.ai/1'
-		);
+		expect(
+			notice_url('https://app.norbital.ai/acme', { url: 'https://status.norbital.ai/1' })
+		).toBe('https://status.norbital.ai/1');
 		expect(notice_target({ url: 'javascript:alert(1)' })).toBeNull();
-		expect(notice_target({ path: '/workspace/organization/notifications', label: 'View notifications' })).toEqual({
+		expect(
+			notice_target({ path: '/workspace/organization/notifications', label: 'View notifications' })
+		).toEqual({
 			kind: 'path',
 			href: '/workspace/organization/notifications',
 			label: 'View notifications'

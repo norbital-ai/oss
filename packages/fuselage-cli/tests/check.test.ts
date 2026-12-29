@@ -3,7 +3,7 @@
 // sync/*, kiosk/embed, app/embed, notify/via, automation/cron, automation/write, and the source rules check/*. The full compile pipeline is not run
 // here: templates' `fuselage check` gate runs it.
 import { Effect, Result } from 'effect';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { describe, expect } from 'vitest';
 import { it } from '@effect/vitest';
 import { checkAdvice, checkRules } from '../src/compiler/check/rules.ts';
@@ -33,16 +33,27 @@ describe('fuselage check', () => {
 	it('validates staff membership sources, expiry fields and protected roots', () => {
 		const base: EngineManifest = {
 			...emptyManifest,
-			models: { grants: { description: 'Entitlements', fields: { until: { kind: 'date', optional: true } } } },
+			models: {
+				grants: { description: 'Entitlements', fields: { until: { kind: 'date', optional: true } } }
+			},
 			relationships: { 'grants.member': { to: 'sys_user' }, 'grants.team': { to: 'sys_team' } },
 			workspace: { ...emptyManifest.workspace, memberships: { model: 'grants' } }
 		};
-		const findings = (m: EngineManifest) => checkRules(m, { automations: [] }, (_role, name) => name)
-			.filter(f => f.code === 'workspace/memberships');
+		const findings = (m: EngineManifest) =>
+			checkRules(m, { automations: [] }, (_role, name) => name).filter(
+				(f) => f.code === 'workspace/memberships'
+			);
 		expect(findings(base)).toEqual([]);
 		expect(findings({ ...base, relationships: {} })).toHaveLength(1);
-		expect(findings({ ...base, relationships: { 'grants.member': { to: 'sys_user' } } })).toHaveLength(1);
-		expect(findings({ ...base, relationships: { ...base.relationships, 'grants.member': { to: 'sys_user', owned: true } } })).toHaveLength(1);
+		expect(
+			findings({ ...base, relationships: { 'grants.member': { to: 'sys_user' } } })
+		).toHaveLength(1);
+		expect(
+			findings({
+				...base,
+				relationships: { ...base.relationships, 'grants.member': { to: 'sys_user', owned: true } }
+			})
+		).toHaveLength(1);
 	});
 
 	it('every locale carries every base message and nothing else', () => {
@@ -125,14 +136,10 @@ describe('fuselage check', () => {
 
 		// Declaring ['en', 'zh'] with no +messages.ts and no +zh.messages.ts -> both reported
 		expect(
-			messageRules(
-				[{ role: 'workspace', name: '', path: 'src/+workspace.ts' }],
-				new Map(),
-				{
-					...emptyManifest,
-					workspace: { tz: 'UTC', locale: 'en', languages: ['en', 'zh'] }
-				}
-			).map((f) => `${f.code} ${f.path}`)
+			messageRules([{ role: 'workspace', name: '', path: 'src/+workspace.ts' }], new Map(), {
+				...emptyManifest,
+				workspace: { tz: 'UTC', locale: 'en', languages: ['en', 'zh'] }
+			}).map((f) => `${f.code} ${f.path}`)
 		).toEqual([
 			'check/messages-locale-missing src/i18n/+messages.ts',
 			'check/messages-locale-missing src/i18n/+zh.messages.ts'
@@ -140,14 +147,10 @@ describe('fuselage check', () => {
 
 		// English-only workspace without any i18n catalogs is valid
 		expect(
-			messageRules(
-				[{ role: 'workspace', name: '', path: 'src/+workspace.ts' }],
-				new Map(),
-				{
-					...emptyManifest,
-					workspace: { tz: 'UTC', locale: 'en', languages: ['en'] }
-				}
-			)
+			messageRules([{ role: 'workspace', name: '', path: 'src/+workspace.ts' }], new Map(), {
+				...emptyManifest,
+				workspace: { tz: 'UTC', locale: 'en', languages: ['en'] }
+			})
 		).toEqual([]);
 	});
 
@@ -210,9 +213,15 @@ describe('fuselage check', () => {
 			{ role: 'app', name: 'ops', path: appPath }
 		];
 		const sources = new Map<string, string>([
-			[basePath, "export default messages({ 'app.ops.title': 'Ops', 'app.ops.tab_home': 'Home' });"],
+			[
+				basePath,
+				"export default messages({ 'app.ops.title': 'Ops', 'app.ops.tab_home': 'Home' });"
+			],
 			[zhPath, "export default messages({ 'app.ops.title': '运营', 'app.ops.tab_home': '首页' });"],
-			[appPath, "export default app({ title: 'app.ops.title', description: 'Raw English', icon: 'lucide:box', pages: { home: { title: 'app.ops.tab_home' }, bad: { title: 'Work Orders' } } });"]
+			[
+				appPath,
+				"export default app({ title: 'app.ops.title', description: 'Raw English', icon: 'lucide:box', pages: { home: { title: 'app.ops.tab_home' }, bad: { title: 'Work Orders' } } });"
+			]
 		]);
 		const multi: EngineManifest = {
 			...emptyManifest,
@@ -246,10 +255,7 @@ describe('fuselage check', () => {
 			workspace: { tz: 'UTC', locale: 'en', languages: ['en', 'zh', 'ja'] }
 		};
 		const sources = new Map([
-			[
-				basePath,
-				`export default messages({ 'a.greeting': 'Hello {name}', 'a.empty': '   ' });`
-			],
+			[basePath, `export default messages({ 'a.greeting': 'Hello {name}', 'a.empty': '   ' });`],
 			[
 				zhPath,
 				// Allows framework overrides ('Save', 'ui.save'), catches mismatched placeholder and empty value
@@ -332,7 +338,11 @@ describe('fuselage check', () => {
 						{ model: 'sys_user', verbs: ['create', 'update'] },
 						{ model: 'sys_invitation', verbs: ['create'] },
 						// a computed field and a link are stored, so a write is judged by them too
-						{ model: 'sys_integration', where: { state: { eq: 'error' }, owner: { is_null: true } }, enters: true }
+						{
+							model: 'sys_integration',
+							where: { state: { eq: 'error' }, owner: { is_null: true } },
+							enters: true
+						}
 					]
 				},
 				lost: {
@@ -392,7 +402,7 @@ describe('fuselage check', () => {
 					expect.stringContaining("model/label lines: label 'order' is a foreign key"),
 					expect.stringContaining("model/label orders: label 'id' is the row id")
 				]);
-			}).pipe(Effect.provide(NodeServices.layer))
+			}).pipe(Effect.provide(BunServices.layer))
 	);
 	it('refuses a date or instant default that is neither a literal nor a clock { var } (model/default)', () => {
 		const m: EngineManifest = {
@@ -547,7 +557,7 @@ describe('fuselage check', () => {
 		expect(
 			checkRules(m, { automations: [] }, (_r, n) => n).map((f) => `${f.code} ${f.message}`)
 		).toEqual([
-			"sync/file customers.ofx: a file sync runs on upload and export; partitions, report_observation and batch are remote options",
+			'sync/file customers.ofx: a file sync runs on upload and export; partitions, report_observation and batch are remote options',
 			"sync/parser customers.ofx: 'numbers' is no built-in parser (xlsx, csv, tsv, json, ics, txt)",
 			"sync/parser customers.ofx: a custom parser lists its file extensions ('.ofx')",
 			"sync/with customers.erp: with 'erp' is 'file' or an integration definition",
@@ -784,7 +794,7 @@ describe('fuselage check', () => {
 				'@often'
 			])
 				expect(Result.isSuccess(parse_cron(bad))).toBe(false);
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 	it('refuses an automation holding a policy scoped by actor.* (check/actor-scoped-automation)', () => {
 		const scoped = (v: string) => ({
@@ -858,40 +868,53 @@ describe('fuselage check', () => {
 			]);
 		});
 		it('spots repeated Effect reads and commits and allows one bulk lookup and commit', () => {
-			expect(codes({
-				'src/lib/rates.ts': [
-					'export function* apply(rows, ctx) {',
-					'  yield* Effect.forEach(rows, row => ctx.query.rates({ name: "default", where: { id: row.id } }));',
-					'  yield* Effect.forEach(rows, row => ctx.update.o([row]));',
-					'  const rates = yield* ctx.query.rates({ name: "default", where: { id: { in: rows.map(r => r.id) } } });',
-					'  yield* Effect.forEach(rows, row => ctx.transaction([ctx.update.o([row]), ctx.update.p([row])]));',
-					'  return yield* ctx.transaction(rows.map(row => ctx.update.o([row])));',
-					'}'
-				].join('\n')
-			})).toEqual(['check/read-in-loop src/lib/rates.ts:2', 'check/write-in-loop src/lib/rates.ts:3', 'check/write-in-loop src/lib/rates.ts:5']);
+			expect(
+				codes({
+					'src/lib/rates.ts': [
+						'export function* apply(rows, ctx) {',
+						'  yield* Effect.forEach(rows, row => ctx.query.rates({ name: "default", where: { id: row.id } }));',
+						'  yield* Effect.forEach(rows, row => ctx.update.o([row]));',
+						'  const rates = yield* ctx.query.rates({ name: "default", where: { id: { in: rows.map(r => r.id) } } });',
+						'  yield* Effect.forEach(rows, row => ctx.transaction([ctx.update.o([row]), ctx.update.p([row])]));',
+						'  return yield* ctx.transaction(rows.map(row => ctx.update.o([row])));',
+						'}'
+					].join('\n')
+				})
+			).toEqual([
+				'check/read-in-loop src/lib/rates.ts:2',
+				'check/write-in-loop src/lib/rates.ts:3',
+				'check/write-in-loop src/lib/rates.ts:5'
+			]);
 		});
 		it('distinguishes a single Effect value from iteration in a pipeline', () => {
-			expect(codes({
-				'src/lib/effects.ts': [
-					'export function* apply(rows, ctx) {',
-					'  yield* ctx.query.rates({ name: "default" }).pipe(Effect.flatMap(result => ctx.update.o(result.rows)));',
-					'  yield* rows.pipe(Effect.forEach(row => ctx.update.o([row]), { concurrency: 2 }));',
-					'  yield* Effect.reduce(rows, 0, (total, row) => ctx.query.rates({ name: "default", where: { id: row.id } }));',
-					'}'
-				].join('\n')
-			})).toEqual(['check/read-in-loop src/lib/effects.ts:4', 'check/write-in-loop src/lib/effects.ts:3']);
+			expect(
+				codes({
+					'src/lib/effects.ts': [
+						'export function* apply(rows, ctx) {',
+						'  yield* ctx.query.rates({ name: "default" }).pipe(Effect.flatMap(result => ctx.update.o(result.rows)));',
+						'  yield* rows.pipe(Effect.forEach(row => ctx.update.o([row]), { concurrency: 2 }));',
+						'  yield* Effect.reduce(rows, 0, (total, row) => ctx.query.rates({ name: "default", where: { id: row.id } }));',
+						'}'
+					].join('\n')
+				})
+			).toEqual([
+				'check/read-in-loop src/lib/effects.ts:4',
+				'check/write-in-loop src/lib/effects.ts:3'
+			]);
 		});
 		it('distinguishes groups of keys from a point lookup disguised as a list', () => {
-			expect(codes({
-				'src/lib/groups.ts': [
-					'export function* apply(groups, ctx) {',
-					'  yield* Effect.forEach(groups, ids => ctx.query.rows({ name: "default", where: { id: { in: ids } } }));',
-					'  yield* Effect.forEach(groups, items => ctx.query.rows({ name: "default", where: { id: { in: items.map(x => x.id) } } }));',
-					'  yield* Effect.forEach(groups, row => ctx.query.rows({ name: "default", where: { id: { in: [row.id] } } }));',
-					'  yield* Effect.forEach(groups, items => ctx.query.rows({ name: "default", where: { or: items.map(x => ({id: x.id})) } }));',
-					'}'
-				].join('\n')
-			})).toEqual(['check/read-in-loop src/lib/groups.ts:4']);
+			expect(
+				codes({
+					'src/lib/groups.ts': [
+						'export function* apply(groups, ctx) {',
+						'  yield* Effect.forEach(groups, ids => ctx.query.rows({ name: "default", where: { id: { in: ids } } }));',
+						'  yield* Effect.forEach(groups, items => ctx.query.rows({ name: "default", where: { id: { in: items.map(x => x.id) } } }));',
+						'  yield* Effect.forEach(groups, row => ctx.query.rows({ name: "default", where: { id: { in: [row.id] } } }));',
+						'  yield* Effect.forEach(groups, items => ctx.query.rows({ name: "default", where: { or: items.map(x => ({id: x.id})) } }));',
+						'}'
+					].join('\n')
+				})
+			).toEqual(['check/read-in-loop src/lib/groups.ts:4']);
 		});
 		it('set ?? before (check/set-before)', () => {
 			expect(
@@ -1273,7 +1296,8 @@ describe('fuselage check', () => {
 						'</AppShell>'
 					].join('\n'),
 					'src/app/a/+good-default.page.svelte': '<AppShell><Table of="orders" /></AppShell>',
-					'src/app/a/+good-page.page.svelte': '<AppShell variant="page"><Table of="orders" /></AppShell>',
+					'src/app/a/+good-page.page.svelte':
+						'<AppShell variant="page"><Table of="orders" /></AppShell>',
 					'src/app/a/+good-bound.page.svelte':
 						'<AppShell variant="full"><Bound size="fill" inset><Table of="orders" /></Bound></AppShell>',
 					'src/app/a/+good-tabs.page.svelte': [
@@ -1355,7 +1379,7 @@ describe('fuselage check', () => {
 						'<Table of={rows} columns={cols} />'
 					].join('\n'),
 					'src/app/a/+good-model.page.svelte':
-						'<Table of="invoices" columns={[\'currency\', \'amount\', \'due_date\']} />',
+						"<Table of=\"invoices\" columns={['currency', 'amount', 'due_date']} />",
 					'src/app/a/+good-typed.page.svelte': [
 						'<Table',
 						'\tof={rows}',
@@ -1385,7 +1409,12 @@ describe('fuselage check', () => {
 		it('a host-only @norbital-ai/fuselage entry does not resolve for workspace code', () => {
 			expect(() => workspaceEntry('@norbital-ai/fuselage/engine')).toThrow(/no workspace entry/);
 			expect(() => workspaceEntry('@norbital-ai/fuselage/protocol')).toThrow(/no workspace entry/);
-			for (const id of ['@norbital-ai/fuselage', '@norbital-ai/fuselage/errors', '@norbital-ai/fuselage/page'])
+			for (const id of [
+				'@norbital-ai/fuselage',
+				'@norbital-ai/fuselage/errors',
+				'@norbital-ai/fuselage/page',
+				'@norbital-ai/fuselage/pure'
+			])
 				expect(() => workspaceEntry(id)).not.toThrow();
 		});
 	});
@@ -1427,7 +1456,9 @@ describe('fuselage check', () => {
 						description: 'Bad',
 						grants: {},
 						// a workspace integration is never a member's own: the built-in shared channels included
-						capabilities: { personal_connections: ['desk_mail', 'telegram', 'whatsapp', 'email', 'ghost'] }
+						capabilities: {
+							personal_connections: ['desk_mail', 'telegram', 'whatsapp', 'email', 'ghost']
+						}
 					}
 				}
 			}).map((f) => f.message)
@@ -1989,14 +2020,8 @@ describe('fuselage check', () => {
 			{ role: 'app', name: 'ops', path: 'src/app/ops/+app.ts' }
 		];
 		const sources = new Map<string, string>([
-			[
-				basePath,
-				`export default messages({ 'ok.key': 'OK', 'notice.ready': 'Ready {name}' });`
-			],
-			[
-				zhPath,
-				`export default messages({ 'ok.key': '正常', 'notice.ready': '就绪 {name}' });`
-			],
+			[basePath, `export default messages({ 'ok.key': 'OK', 'notice.ready': 'Ready {name}' });`],
+			[zhPath, `export default messages({ 'ok.key': '正常', 'notice.ready': '就绪 {name}' });`],
 			[
 				'src/automation/+sync.automation.ts',
 				`const n = msg('notice.ready', { name: 'A' }); const bad = msg('notice.missing');`
@@ -2123,10 +2148,10 @@ describe('fuselage check', () => {
 			'<p>{failure.message}</p>',
 			"<p>{row.code ?? '—'}</p>",
 			"<p>{`${ctx.t('ui.ok')} (${count})`}</p>",
-			"<p>{`${row.code} · ${row.name}`}</p>",
-			"<Table of=\"products\" icon=\"lucide:box\" class=\"text-sm\" columns={['external_code', { field: 'unit', label: ctx.t('ui.unit') }]} />",
+			'<p>{`${row.code} · ${row.name}`}</p>',
+			'<Table of="products" icon="lucide:box" class="text-sm" columns={[\'external_code\', { field: \'unit\', label: ctx.t(\'ui.unit\') }]} />',
 			'<Table of="products" columns={colsByTab[cond ? "open" : "closed"]} />',
-			'<Picker {ctx} of="sys_user" label={[\'name\', \'email\']} />',
+			"<Picker {ctx} of=\"sys_user\" label={['name', 'email']} />",
 			'<p>{typeof loadState === "object" ? loadState.error : ""}</p>'
 		].join('\n');
 		const auto = [
@@ -2283,10 +2308,22 @@ describe('fuselage check', () => {
 				}
 			},
 			automations: {
-				poll: { description: 'Poll', policies: ['desk'], on: [{ cron: '*/5 * * * *', rest: '24h' }] },
-				windowed: { description: 'Windowed', policies: ['desk'], on: [{ cron: '*/10 9 * * 1', rest: '24h' }] },
+				poll: {
+					description: 'Poll',
+					policies: ['desk'],
+					on: [{ cron: '*/5 * * * *', rest: '24h' }]
+				},
+				windowed: {
+					description: 'Windowed',
+					policies: ['desk'],
+					on: [{ cron: '*/10 9 * * 1', rest: '24h' }]
+				},
 				sweep: { description: 'Sweep', policies: ['desk'], on: [{ cron: '0 2 * * *' }] },
-				sweep_rest: { description: 'Rest', policies: ['desk'], on: [{ cron: '0 2 * * *', rest: '24h' }] },
+				sweep_rest: {
+					description: 'Rest',
+					policies: ['desk'],
+					on: [{ cron: '0 2 * * *', rest: '24h' }]
+				},
 				annual: { description: 'Annual', policies: ['desk'], on: [{ cron: '0 0 1 1 *' }] },
 				dynamic_zone: {
 					description: 'Zone',

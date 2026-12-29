@@ -200,8 +200,7 @@ function httpProvider(options: Pick<DriversOptions, 'fetch'> = {}): ProviderDef 
 							).pipe(Effect.as(Option.none()))
 						)
 					);
-					if (Option.isNone(result))
-						return page('The sign-in was refused; start it again.', false);
+					if (Option.isNone(result)) return page('The sign-in was refused; start it again.', false);
 					yield* hostCall('write HTTP token', () =>
 						ctx.credentials.write(new Map<string, Json>([['token', result.value]]))
 					);

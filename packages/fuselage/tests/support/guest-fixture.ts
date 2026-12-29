@@ -5,12 +5,7 @@ import type { GuestProgram } from '@norbital-ai/host-api';
 import { GuestConfig, GuestLive, type GuestOptions } from '../../src/engine/guest/runner.ts';
 import { GuestIsolates } from '../../src/engine/ports.ts';
 import { guests } from './guests.ts';
-import {
-	Activation,
-	Manifest,
-	Telemetry,
-	type TelemetryShape
-} from '../../src/engine/services.ts';
+import { Activation, Manifest, Telemetry, type TelemetryShape } from '../../src/engine/services.ts';
 
 export const fixture_manifest = Result.getOrThrow(
 	decode_projected_manifest({

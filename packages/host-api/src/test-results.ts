@@ -1,11 +1,10 @@
-// The line `fuselage test --results=<file>` appends as each test file finishes: what a host reads to run a long suite in
-// parts, and to keep the finished files of a run that was stopped.
+// The structured per-file result shape used by Foundry to display verification and platform test outcomes.
 import { Schema } from 'effect';
 
 const State = Schema.Literals(['passed', 'failed', 'skipped']);
-/** One finished test file. A named file without a line did not finish. */
+/** One finished verification or test file result. */
 export const TestFileResult = Schema.Struct({
-	/** Relative to the workspace, as `fuselage test --list` prints it. */
+	/** Relative path to the workspace spec or test file. */
 	path: Schema.String,
 	state: State,
 	/** What failed outside a test: the file did not load, or a hook of a suite threw. */

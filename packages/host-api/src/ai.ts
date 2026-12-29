@@ -5,11 +5,11 @@ import type { Json } from '@norbital-ai/store';
 
 /** Fields every AI provider receives; engine transcript metadata is not part of this contract. */
 export const AiToolCallSchema = Schema.Struct({
-		id: Schema.String,
-		name: Schema.String,
-		input: Schema.Json,
-		invalid: Schema.optionalKey(Schema.String)
-	});
+	id: Schema.String,
+	name: Schema.String,
+	input: Schema.Json,
+	invalid: Schema.optionalKey(Schema.String)
+});
 /** Assistant text, preserved reasoning and tool calls passed to the provider. */
 export const AiAssistantContent = Schema.Struct({
 	text: Schema.optionalKey(Schema.String),
@@ -21,7 +21,7 @@ export const AiToolResult = Schema.Struct({
 	id: Schema.String,
 	name: Schema.String,
 	result: Schema.optionalKey(Schema.Json)
-	});
+});
 /** Text projection shared by the producer and provider. */
 export const textOf = (content: Json): string => {
 	if (typeof content === 'string') return content;
@@ -48,7 +48,9 @@ export const AiPortResponseSchema = Schema.Struct({
 		provider: Schema.optionalKey(Schema.String),
 		cached: Schema.optionalKey(Schema.Number),
 		reasoning: Schema.optionalKey(Schema.Number),
-		prompt: Schema.optionalKey(Schema.Struct({ system: Schema.Number, messages: Schema.Number, tools: Schema.Number }))
+		prompt: Schema.optionalKey(
+			Schema.Struct({ system: Schema.Number, messages: Schema.Number, tools: Schema.Number })
+		)
 	})
 });
 /** The host's system-2 answer (`AiPortResponseSchema`): content, tool calls, how it finished and its usage. */
@@ -237,7 +239,10 @@ export type AiModel = typeof AiModelSchema.Type;
 /** A model's listed price in USD per million tokens: input, output and cached input. */
 export type AiPrice = NonNullable<AiModel['price']>;
 /** A provider's listing: its models and the one it uses unless told otherwise. */
-export const AiCatalogSchema = Schema.Struct({ models: Schema.Array(AiModelSchema), default: Schema.String });
+export const AiCatalogSchema = Schema.Struct({
+	models: Schema.Array(AiModelSchema),
+	default: Schema.String
+});
 /** Embeds text and files into vectors, one per input, with the model the caller names. */
 export interface EmbeddingsPort {
 	/** `dimensions`: the vector length the caller stores (a model that truncates, Matryoshka-style, answers at it). */

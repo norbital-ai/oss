@@ -42,7 +42,13 @@ describe('LINE', () => {
 			expect(h.events[0]).toMatchObject({
 				kind: 'messages',
 				messages: [
-					{ id: 'm1', thread: 'U1', text: 'こんにちは', from: { handle: 'U1' }, invocation: 'direct' }
+					{
+						id: 'm1',
+						thread: 'U1',
+						text: 'こんにちは',
+						from: { handle: 'U1' },
+						invocation: 'direct'
+					}
 				]
 			});
 		})
@@ -52,7 +58,9 @@ describe('LINE', () => {
 			yield* platformApi(answer);
 			const h = yield* connected(line, settings),
 				body = text();
-			const refused = yield* required(h.link.webhook)(webhook(body, { 'x-line-signature': 'forged' }));
+			const refused = yield* required(h.link.webhook)(
+				webhook(body, { 'x-line-signature': 'forged' })
+			);
 			expect(refused.status).toBe(401);
 			expect(h.events).toEqual([]);
 		})

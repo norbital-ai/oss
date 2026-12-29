@@ -144,7 +144,8 @@ const method = (owner: object, name: string): NativeMethod => {
 };
 const promised = async <A>(invoke: () => unknown, decode: (value: unknown) => A): Promise<A> => {
 	const result = invoke();
-	if (!(result instanceof Promise)) throw new TypeError('A native device method must return a Promise.');
+	if (!(result instanceof Promise))
+		throw new TypeError('A native device method must return a Promise.');
 	const value: unknown = await result;
 	return decode(value);
 };
@@ -179,8 +180,12 @@ const geolocation = (owner: object): Geolocation => {
 	const current = method(owner, 'getCurrentPosition');
 	const watch = method(owner, 'watchPosition');
 	const clear = method(owner, 'clearWatch');
-	const callbacks = (success: PositionCallback, error: PositionErrorCallback | null | undefined) => {
-		if (typeof success !== 'function') throw new TypeError('A location listener must be a function.');
+	const callbacks = (
+		success: PositionCallback,
+		error: PositionErrorCallback | null | undefined
+	) => {
+		if (typeof success !== 'function')
+			throw new TypeError('A location listener must be a function.');
 		if (error !== undefined && error !== null && typeof error !== 'function')
 			throw new TypeError('A location error listener must be a function.');
 		return {
@@ -262,7 +267,8 @@ const installedDevice = (): DeviceApi | undefined => {
 		if (native.platform !== undefined) device.platform = native.platform;
 		if (native.pinned !== undefined) device.pinned = native.pinned;
 		if (native.camera !== undefined) device.camera = permission(native.camera);
-		if (native.notifications !== undefined) device.notifications = notifications(native.notifications);
+		if (native.notifications !== undefined)
+			device.notifications = notifications(native.notifications);
 		if (native.geolocation !== undefined) {
 			const location = native.geolocation;
 			device.geolocation = { source: location.source, api: geolocation(location.api) };
@@ -279,12 +285,15 @@ const installedDevice = (): DeviceApi | undefined => {
 			const register = method(native.push, 'register');
 			device.push = {
 				register: () =>
-					promised(() => register(), (value) => {
-						const body = registration(value);
-						if ('remove' in body)
-							throw new TypeError('A native push registration cannot remove an endpoint.');
-						return body;
-					})
+					promised(
+						() => register(),
+						(value) => {
+							const body = registration(value);
+							if ('remove' in body)
+								throw new TypeError('A native push registration cannot remove an endpoint.');
+							return body;
+						}
+					)
 			};
 		}
 		if (native.notices !== undefined) {

@@ -94,10 +94,12 @@ export const discover = Effect.fn('fuselage.discover')(function* (
 				);
 			continue;
 		}
-		const hit = byFile.flatMap(({ r, fileName }) => {
-			const folder = match_dir(r.dir, segs);
-			return folder === undefined ? [] : [{ r, fileName, folder }];
-		}).at(0);
+		const hit = byFile
+			.flatMap(({ r, fileName }) => {
+				const folder = match_dir(r.dir, segs);
+				return folder === undefined ? [] : [{ r, fileName, folder }];
+			})
+			.at(0);
 		if (!hit) {
 			const plural = segs.find((s) => s.endsWith('s') && FOLDERS.has(s.slice(0, -1)));
 			const where = byFile
@@ -124,11 +126,19 @@ export const discover = Effect.fn('fuselage.discover')(function* (
 		const name =
 			r.role === 'page'
 				? `${folder}/${fileName}`
-				: r.role === 'sync' || r.role === 'integration_view'
-					? `${leaf}.${fileName}`
-					: r.role === 'model' || r.role === 'representation'
-						? leaf
-						: (fileName ?? folder);
+				: r.role === 'service'
+					? folder
+					: r.role === 'verify'
+						? folder === ''
+							? (fileName ?? '')
+							: fileName === undefined
+								? folder
+								: `${folder}/${fileName}`
+						: r.role === 'sync' || r.role === 'integration_view'
+							? `${leaf}.${fileName}`
+							: r.role === 'model' || r.role === 'representation'
+								? leaf
+								: (fileName ?? folder);
 		files.push({ role: r.role, name, path });
 	}
 
@@ -154,9 +164,7 @@ export const discover = Effect.fn('fuselage.discover')(function* (
 		if (
 			(f.role === 'representation' || f.role === 'sync') &&
 			!files.some(
-				(model) =>
-					model.role === 'model' &&
-					model.path === f.path.replace(/\+[^/]+$/, '+model.ts')
+				(model) => model.role === 'model' && model.path === f.path.replace(/\+[^/]+$/, '+model.ts')
 			)
 		)
 			fail(`${f.role}-without-model`, f.path, 'no +model.ts beside it');
@@ -216,6 +224,36 @@ export const discover = Effect.fn('fuselage.discover')(function* (
 			);
 		if (f.role === 'locale' && !has('messages', ''))
 			fail('messages-missing', f.path, 'src/i18n/ holds exactly one +messages.ts, the base locale');
+		if (f.role === 'service') {
+			const dirPrefix = f.path.slice(0, f.path.lastIndexOf('/') + 1);
+			const hasSiblingVerify = files.some(
+				(other) =>
+					other.role === 'verify' &&
+					other.path.slice(0, other.path.lastIndexOf('/') + 1) === dirPrefix
+			);
+			if (!hasSiblingVerify)
+				fail(
+					'service-without-verify',
+					f.path,
+					'every +service.ts requires at least one sibling +verify.tla.ts or +<name>.verify.tla.ts formal verification spec'
+				);
+		}
+		if (f.role === 'verify') {
+			const dirPrefix = f.path.slice(0, f.path.lastIndexOf('/') + 1);
+			if (dirPrefix !== 'src/service/') {
+				const hasSiblingService = files.some(
+					(other) =>
+						other.role === 'service' &&
+						other.path.slice(0, other.path.lastIndexOf('/') + 1) === dirPrefix
+				);
+				if (!hasSiblingService)
+					fail(
+						'verify-without-service',
+						f.path,
+						'no +service.ts beside this verification spec (cross-service specs live directly at src/service/+<name>.verify.tla.ts)'
+					);
+			}
+		}
 	}
 	// Models, automations and named integrations share one source namespace.
 	const spaced = ['model', 'automation', 'integration_definition'] as const;
@@ -224,15 +262,14 @@ export const discover = Effect.fn('fuselage.discover')(function* (
 		.filter((x) => spaced.some((role) => role === x.role))
 		.sort(
 			(a, b) =>
-				spaced.findIndex((role) => role === a.role) -
-				spaced.findIndex((role) => role === b.role)
+				spaced.findIndex((role) => role === a.role) - spaced.findIndex((role) => role === b.role)
 		)) {
 		const first = seen.get(f.name);
 		if (first) fail('name-clash', f.path, `'${f.name}' is already the ${first.role} ${first.path}`);
 		else seen.set(f.name, f);
 	}
 
-	// Seeds (see `seeder`): seed/+seeder.ts, and seed/public/** and seed/test/** rows (<model>.json[.gz]) beside
+	// Seeds (see `seeder`): seed/+seeder.ts and seed/public/** rows (<model>.json[.gz]) beside
 	// their assets.json and assets/**. Nothing else lives in seed/. A workspace seeds its own
 	// models and the exposed system models.
 	const models = new Set([
@@ -243,14 +280,14 @@ export const discover = Effect.fn('fuselage.discover')(function* (
 	if (!system)
 		for (const path of yield* walk(join(root, 'seed'))) {
 			if (path === 'seed/+seeder.ts') continue;
-			if (/^seed\/(?:public|test)\/assets(?:\.json$|\/)/.test(path)) continue;
-			const m = /^seed\/(?:public|test)\/(?:.+\/)?([^/]+)\.json(?:\.gz)?$/.exec(path);
+			if (/^seed\/public\/assets(?:\.json$|\/)/.test(path)) continue;
+			const m = /^seed\/public\/(?:.+\/)?([^/]+)\.json(?:\.gz)?$/.exec(path);
 			const model = m?.[1];
 			if (model === undefined)
 				fail(
 					'seed-layout',
 					path,
-					'seed/ holds +seeder.ts and public/** and test/** rows and their assets; private rows live in a bank tree'
+					'seed/ holds +seeder.ts and public/** rows and their assets; private rows live in a bank tree'
 				);
 			else if (!models.has(model)) fail('seed-unknown-model', path, `'${model}' names no model`);
 		}

@@ -144,7 +144,8 @@ function argText(cat: Catalog, model: string, r: Resolved | null, op: Op, arg: A
 }
 
 function partsOf(cat: Catalog, model: string, n: Node, w: Words): Part[] {
-	const joinWord = (j: 'and' | 'or') => (j === 'and' ? (w.text?.and ?? 'and') : (w.text?.or ?? 'or'));
+	const joinWord = (j: 'and' | 'or') =>
+		j === 'and' ? (w.text?.and ?? 'and') : (w.text?.or ?? 'or');
 	if (n.t === 'group') {
 		const inner = joined(
 			n.of.map((x) => partsOf(cat, model, x, w)),

@@ -27,7 +27,7 @@ const ENVIRONMENT = {
 	TOKIO_WORKER_THREADS: '1',
 	OPENSSL_CONF: '/dev/null'
 };
-const FLAGS = ['--max-old-space-size=48', '--max-semi-space-size=1'];
+const FLAGS = 'Bun' in globalThis ? [] : ['--max-old-space-size=48', '--max-semi-space-size=1'];
 const script = () =>
 	realpathSync(
 		fileURLToPath(

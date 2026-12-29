@@ -41,7 +41,9 @@ describe('AccessFrame language picker', () => {
 		});
 		try {
 			flushSync();
-			const trigger = target.querySelector<HTMLButtonElement>('[data-testid="access-language-trigger"]');
+			const trigger = target.querySelector<HTMLButtonElement>(
+				'[data-testid="access-language-trigger"]'
+			);
 			expect(trigger).not.toBeNull();
 			expect(trigger?.getAttribute('aria-label')).toBe('Switch language');
 			trigger?.click();

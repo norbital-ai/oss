@@ -72,7 +72,9 @@ describe('Kapso', () => {
 			yield* platformApi(answer);
 			const h = yield* connected(kapso, settings),
 				body = JSON.stringify(event());
-			expect((yield* required(h.link.webhook)(webhook(body, sign(body, 'forged')))).status).toBe(401);
+			expect((yield* required(h.link.webhook)(webhook(body, sign(body, 'forged')))).status).toBe(
+				401
+			);
 			expect((yield* required(h.link.webhook)(webhook(body, {}))).status).toBe(401);
 			expect(h.events).toEqual([]);
 		})
@@ -104,27 +106,33 @@ describe('Kapso', () => {
 			});
 		})
 	);
-	it.live('stores outbound messages with direction outbound and ignores reactions, other numbers, and other events', () =>
-		Effect.gen(function* () {
-			yield* platformApi(answer);
-			const h = yield* connected(kapso, settings);
-			const outboundBody = JSON.stringify(event({ id: 'wamid.out', kapso: { direction: 'outbound' } }));
-			expect((yield* required(h.link.webhook)(webhook(outboundBody, sign(outboundBody)))).status).toBe(200);
-			expect(h.events).toHaveLength(1);
-			expect(h.events[0]).toMatchObject({
-				messages: [{ id: 'wamid.out', direction: 'outbound' }]
-			});
-			for (const body of [
-				JSON.stringify(event({ type: 'reaction' })),
-				JSON.stringify({ ...event(), phone_number_id: '2002' })
-			])
-				expect((yield* required(h.link.webhook)(webhook(body, sign(body)))).status).toBe(200);
-			const sent = JSON.stringify(event());
-			yield* required(h.link.webhook)(
-				webhook(sent, { ...sign(sent), 'x-webhook-event': 'whatsapp.message.sent' })
-			);
-			expect(h.events).toHaveLength(1);
-		})
+	it.live(
+		'stores outbound messages with direction outbound and ignores reactions, other numbers, and other events',
+		() =>
+			Effect.gen(function* () {
+				yield* platformApi(answer);
+				const h = yield* connected(kapso, settings);
+				const outboundBody = JSON.stringify(
+					event({ id: 'wamid.out', kapso: { direction: 'outbound' } })
+				);
+				expect(
+					(yield* required(h.link.webhook)(webhook(outboundBody, sign(outboundBody)))).status
+				).toBe(200);
+				expect(h.events).toHaveLength(1);
+				expect(h.events[0]).toMatchObject({
+					messages: [{ id: 'wamid.out', direction: 'outbound' }]
+				});
+				for (const body of [
+					JSON.stringify(event({ type: 'reaction' })),
+					JSON.stringify({ ...event(), phone_number_id: '2002' })
+				])
+					expect((yield* required(h.link.webhook)(webhook(body, sign(body)))).status).toBe(200);
+				const sent = JSON.stringify(event());
+				yield* required(h.link.webhook)(
+					webhook(sent, { ...sign(sent), 'x-webhook-event': 'whatsapp.message.sent' })
+				);
+				expect(h.events).toHaveLength(1);
+			})
 	);
 	it.live('reads a caption, a location and a button as its text', () =>
 		Effect.gen(function* () {

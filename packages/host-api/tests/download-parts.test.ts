@@ -48,22 +48,28 @@ describe('store_media data files', () => {
 		abort: () => Effect.void
 	};
 	const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
-	it.effect('keeps a spreadsheet, a zip and a csv as data; refuses unnamed text and an executable', () =>
-		Effect.gen(function* () {
-			const mime = (name: string, bytes: Uint8Array) =>
-				store_media(name, once(bytes), sink).pipe(
-					Effect.map((file) => file.mime),
-					Effect.catch((failure) => Effect.succeed(`refused: ${failure.message}`))
+	it.effect(
+		'keeps a spreadsheet, a zip and a csv as data; refuses unnamed text and an executable',
+		() =>
+			Effect.gen(function* () {
+				const mime = (name: string, bytes: Uint8Array) =>
+					store_media(name, once(bytes), sink).pipe(
+						Effect.map((file) => file.mime),
+						Effect.catch((failure) => Effect.succeed(`refused: ${failure.message}`))
+					);
+				expect(yield* mime('rates.xlsx', zip)).toBe(
+					'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 				);
-			expect(yield* mime('rates.xlsx', zip)).toBe(
-				'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-			);
-			expect(yield* mime('bundle.zip', zip)).toBe('application/zip');
-			expect(yield* mime('rates.csv', new TextEncoder().encode('item,rate\nA,1\n'))).toBe('text/csv');
-			expect(yield* mime('rates', new TextEncoder().encode('item,rate\nA,1\n'))).toMatch(/^refused: /);
-			expect(yield* mime('tool.exe', new Uint8Array([0x4d, 0x5a, 0x90, 0x00]))).toMatch(
-				/^refused: The file is neither media/
-			);
-		})
+				expect(yield* mime('bundle.zip', zip)).toBe('application/zip');
+				expect(yield* mime('rates.csv', new TextEncoder().encode('item,rate\nA,1\n'))).toBe(
+					'text/csv'
+				);
+				expect(yield* mime('rates', new TextEncoder().encode('item,rate\nA,1\n'))).toMatch(
+					/^refused: /
+				);
+				expect(yield* mime('tool.exe', new Uint8Array([0x4d, 0x5a, 0x90, 0x00]))).toMatch(
+					/^refused: The file is neither media/
+				);
+			})
 	);
 });

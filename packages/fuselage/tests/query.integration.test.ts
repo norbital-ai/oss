@@ -109,7 +109,10 @@ const LINES = Array.from({ length: 60 }, (_, i) => ({
 	slot:
 		i % 5 === 0
 			? null
-			: { start: SLOT_AT(i), end: i % 5 === 1 ? null : new Date(Date.parse(SLOT_AT(i)) + 7_200_000).toISOString() }
+			: {
+					start: SLOT_AT(i),
+					end: i % 5 === 1 ? null : new Date(Date.parse(SLOT_AT(i)) + 7_200_000).toISOString()
+				}
 }));
 const NOTES = Array.from({ length: 20 }, (_, i) => ({
 	id: id(4, i),
@@ -183,15 +186,11 @@ const fill = Effect.fnUntraced(function* (fresh: PGlite) {
 			]
 		);
 	for (const l of LINES)
-		yield* query(`insert into lines (id, "order", sku, amount, slot)
-			values ($1, $2, $3, $4, case when $5::text is null then null else tstzrange($5::timestamptz, $6::timestamptz, '[)') end)`, [
-			l.id,
-			l.order,
-			l.sku,
-			l.amount,
-			l.slot?.start ?? null,
-			l.slot?.end ?? null
-		]);
+		yield* query(
+			`insert into lines (id, "order", sku, amount, slot)
+			values ($1, $2, $3, $4, case when $5::text is null then null else tstzrange($5::timestamptz, $6::timestamptz, '[)') end)`,
+			[l.id, l.order, l.sku, l.amount, l.slot?.start ?? null, l.slot?.end ?? null]
+		);
 	for (const n of NOTES)
 		yield* query(
 			'insert into notes (id, about__accounts, about__orders, body) values ($1, $2, $3, $4)',
@@ -270,7 +269,11 @@ describe('next query engine (PGlite)', () => {
 				expect(answers).toHaveLength(4);
 				expect(answers[1]).toEqual({
 					ok: false,
-					error: { kind: 'fuselage', code: 'unsupported', message: 'a write callback cannot notify' }
+					error: {
+						kind: 'fuselage',
+						code: 'unsupported',
+						message: 'a write callback cannot notify'
+					}
 				});
 				const page = Schema.Struct({
 					rows: Schema.Array(Schema.Struct({ id: Schema.String })),
@@ -748,7 +751,12 @@ describe('next query engine (PGlite)', () => {
 					const env = { cat, bindings, authority };
 					// the reader's scope may be relational, which only SQL decides: the rows an always-true read admits
 					const [all] = yield* db.read([
-						yield* where_sql(cat, 'orders', { t: 'const', value: true }, readOptions(reader, bindings))
+						yield* where_sql(
+							cat,
+							'orders',
+							{ t: 'const', value: true },
+							readOptions(reader, bindings)
+						)
 					]);
 					const admitted = new Set(present(all).rows.map((r) => r.id));
 					const inScope = (r: RowData) => admitted.has(r.id);
@@ -825,9 +833,7 @@ describe('next query engine (PGlite)', () => {
 						})
 					))[0]
 				).rows;
-				const totals = byTotal.map((r) =>
-					Number(Schema.decodeUnknownSync(Schema.String)(r.total))
-				);
+				const totals = byTotal.map((r) => Number(Schema.decodeUnknownSync(Schema.String)(r.total)));
 				expect(totals).toEqual([...totals].sort((a, b) => b - a));
 				const first = Schema.decodeUnknownSync(Page)(
 					(yield* run(workspace, yield* read(cat, 'orders', { limit: 3 })))[0]
@@ -848,11 +854,18 @@ describe('next query engine (PGlite)', () => {
 				const further = Schema.decodeUnknownSync(Page)(
 					(yield* run(
 						workspace,
-						yield* read(cat, 'orders', { limit: 3, after: present(first.next), select: { id: true } })
+						yield* read(cat, 'orders', {
+							limit: 3,
+							after: present(first.next),
+							select: { id: true }
+						})
 					))[0]
 				);
 				const second = Schema.decodeUnknownSync(Page)(
-					(yield* run(workspace, yield* read(cat, 'orders', { limit: 3, after: present(first.next) })))[0]
+					(yield* run(
+						workspace,
+						yield* read(cat, 'orders', { limit: 3, after: present(first.next) })
+					))[0]
 				);
 				expect(further.rows.map(({ id }) => id)).toEqual(second.rows.map(({ id }) => id));
 				expect((yield* run(workspace, yield* read(cat, 'orders', { limit: 0 })))[0]).toEqual({
@@ -1150,7 +1163,8 @@ describe('next query engine (PGlite)', () => {
 	);
 	/** A list or aggregate read of the `brief` query. */
 	const as_brief = (read: ReadIR): ReadIR => {
-		if (read.kind !== 'read' && read.kind !== 'aggregate') throw new Error('Only a list or aggregate names one query');
+		if (read.kind !== 'read' && read.kind !== 'aggregate')
+			throw new Error('Only a list or aggregate names one query');
 		return { ...read, query: 'brief' };
 	};
 	/** A batch read labelled as a keyed query's member. */
@@ -1421,46 +1435,61 @@ describe('next query engine (PGlite)', () => {
 				).toMatchObject({ code: 'forbidden' });
 			})
 	);
-	it.effect('a read of a query its caller does not hold logs one warn line naming the asked and held queries', () =>
-		Effect.gen(function* () {
-			const lines: LogEvent[] = [];
-			const logged = read_engine({
-				db,
-				manifest,
-				logs: Context.get(
-					yield* Layer.build(Logs.fromAbi({ write: (event) => void lines.push(event), query: async () => [] })),
-					Logs
-				)
-			});
-			const clerkReads: Reader = { as: 'caller', authority: clerk };
-			expect(
-				yield* Effect.flip(logged.run([yield* read(cat, 'orders', { all: true })], clerkReads, bindings))
-			).toMatchObject({
-				code: 'forbidden',
-				message: "no held policy grants reading 'orders' as its 'default' query; the caller holds 'brief'"
-			});
-			expect(lines).toMatchObject([
-				{
-					severity: 'warn',
-					event: 'read.refused',
-					run: null,
-					attributes: { by: 'person', person: 'u1', model: 'orders', output: 'default', holds: ['brief'] }
-				}
-			]);
-		})
+	it.effect(
+		'a read of a query its caller does not hold logs one warn line naming the asked and held queries',
+		() =>
+			Effect.gen(function* () {
+				const lines: LogEvent[] = [];
+				const logged = read_engine({
+					db,
+					manifest,
+					logs: Context.get(
+						yield* Layer.build(
+							Logs.fromAbi({ write: (event) => void lines.push(event), query: async () => [] })
+						),
+						Logs
+					)
+				});
+				const clerkReads: Reader = { as: 'caller', authority: clerk };
+				expect(
+					yield* Effect.flip(
+						logged.run([yield* read(cat, 'orders', { all: true })], clerkReads, bindings)
+					)
+				).toMatchObject({
+					code: 'forbidden',
+					message:
+						"no held policy grants reading 'orders' as its 'default' query; the caller holds 'brief'"
+				});
+				expect(lines).toMatchObject([
+					{
+						severity: 'warn',
+						event: 'read.refused',
+						run: null,
+						attributes: {
+							by: 'person',
+							person: 'u1',
+							model: 'orders',
+							output: 'default',
+							holds: ['brief']
+						}
+					}
+				]);
+			})
 	);
-	it.live('concurrent gets keep the query they name: a caller holding only that query is answered', () =>
-		Effect.gen(function* () {
-			// its own database: one a finished test released may be closed or handed on by the pool
-			yield* setup();
-			const brief = (id: string) =>
-				get(cat, 'orders', id).pipe(
-					Effect.map((ir): ReadIR => (ir.kind === 'get' ? { ...ir, query: 'brief' } : ir))
-				);
-			const gets = [yield* brief(present(ORDERS[0]).id), yield* brief(present(ORDERS[1]).id)];
-			const answers = yield* run({ as: 'caller', authority: clerk }, ...gets);
-			expect(answers).toHaveLength(2);
-		})
+	it.live(
+		'concurrent gets keep the query they name: a caller holding only that query is answered',
+		() =>
+			Effect.gen(function* () {
+				// its own database: one a finished test released may be closed or handed on by the pool
+				yield* setup();
+				const brief = (id: string) =>
+					get(cat, 'orders', id).pipe(
+						Effect.map((ir): ReadIR => (ir.kind === 'get' ? { ...ir, query: 'brief' } : ir))
+					);
+				const gets = [yield* brief(present(ORDERS[0]).id), yield* brief(present(ORDERS[1]).id)];
+				const answers = yield* run({ as: 'caller', authority: clerk }, ...gets);
+				expect(answers).toHaveLength(2);
+			})
 	);
 	it.live(
 		'a workspace row is its stored and computed fields; a caller default row omits json; an explicit select returns it',
@@ -1478,7 +1507,12 @@ describe('next query engine (PGlite)', () => {
 						{ concurrency: 'unbounded' }
 					)
 				);
-				expect(ws[0]).toMatchObject({ name: 'alpha acme', secret: 'shh', revision: 1, shout: 'ALPHA ACME' });
+				expect(ws[0]).toMatchObject({
+					name: 'alpha acme',
+					secret: 'shh',
+					revision: 1,
+					shout: 'ALPHA ACME'
+				});
 				expect(call[0]).toMatchObject({ shout: 'ALPHA ACME', secret: 'shh' });
 				const [dflt, explicit] = Schema.decodeUnknownSync(Schema.Tuple([Page, Page]))(
 					yield* run(
@@ -1600,7 +1634,9 @@ describe('next query engine (PGlite)', () => {
 					(o) => region(o) === key['account.region'] && key.placed === '2026-09-01'
 				);
 				expect(g.count).toBe(members.length);
-				const total = Schema.decodeUnknownSync(Schema.Struct({ total: Schema.String }))(g.sum).total;
+				const total = Schema.decodeUnknownSync(Schema.Struct({ total: Schema.String }))(
+					g.sum
+				).total;
 				expect(Math.round(Number(total) * 100)).toBe(
 					members.reduce((s, o) => s + Math.round(Number(o.total) * 100), 0)
 				);
@@ -1670,21 +1706,38 @@ describe('next query engine (PGlite)', () => {
 				const account = present(ACCOUNTS[0]).id;
 				const ask = (orders: { limit?: number }) =>
 					lower_read(manifest, 'view', [
-						{ accounts: { where: { id: { eq: account } }, fields: ['name'], orders: { fields: ['status'], ...orders } } }
+						{
+							accounts: {
+								where: { id: { eq: account } },
+								fields: ['name'],
+								orders: { fields: ['status'], ...orders }
+							}
+						}
 					]);
 				const held = Effect.fnUntraced(function* (orders: { limit?: number }) {
 					const [answer] = yield* run(workspace, yield* ask(orders));
 					return Schema.decodeUnknownSync(
-						Schema.Struct({ accounts: Schema.Struct({ rows: Schema.Tuple([Schema.Struct({ orders: Schema.Array(JsonRow) })]) }) })
+						Schema.Struct({
+							accounts: Schema.Struct({
+								rows: Schema.Tuple([Schema.Struct({ orders: Schema.Array(JsonRow) })])
+							})
+						})
 					)(answer).accounts.rows[0].orders.length;
 				});
 				expect(yield* held({})).toBe(ORDERS.filter((o) => o.account === account).length);
 				expect(yield* held({ limit: 2 })).toBe(2);
 				// the database answers a layer with no limit one row past the cap; that answer is made up here, not stored
-				const over = JSON.stringify({ id: account, orders: Array.from({ length: LIMITS.page.relationArm + 1 }, () => ({})) });
+				const over = JSON.stringify({
+					id: account,
+					orders: Array.from({ length: LIMITS.page.relationArm + 1 }, () => ({}))
+				});
 				const past = read_engine({
 					manifest,
-					db: TenantDb.typed({ ...db, read: (statements) => Effect.succeed(statements.map(() => ({ rows: [{ j: over }], affected: 0 }))) })
+					db: TenantDb.typed({
+						...db,
+						read: (statements) =>
+							Effect.succeed(statements.map(() => ({ rows: [{ j: over }], affected: 0 })))
+					})
 				});
 				expect(yield* Effect.flip(past.run([yield* ask({})], workspace, bindings))).toMatchObject({
 					code: 'too_large',

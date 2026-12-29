@@ -99,7 +99,12 @@ export const WorkspaceNoticesLive = Layer.effect(
 	Effect.gen(function* () {
 		// whoever works on a preview watches it: what happens there is no news of the workspace
 		if ((yield* Activation).preview === true)
-			return { tell: () => Effect.void, failed: () => Effect.void, paced: () => Effect.void, spending: Effect.void };
+			return {
+				tell: () => Effect.void,
+				failed: () => Effect.void,
+				paced: () => Effect.void,
+				spending: Effect.void
+			};
 		const db = yield* TenantDb,
 			live = yield* Live,
 			wake = yield* Wake,

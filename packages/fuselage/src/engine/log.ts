@@ -61,7 +61,12 @@ export const originOf = (actor: EngineActor): Origin => {
 			return 'automation' in actor.by
 				? { by: 'automation', automation: actor.by.automation, run: actor.run }
 				: 'sync' in actor.by
-					? { by: 'connection', connection: { id: actor.by.instance }, automation: actor.by.sync, run: actor.run }
+					? {
+							by: 'connection',
+							connection: { id: actor.by.instance },
+							automation: actor.by.sync,
+							run: actor.run
+						}
 					: { by: 'workspace', run: actor.run };
 	}
 };
@@ -124,7 +129,12 @@ export type WrittenLine = {
 	readonly attributes?: { readonly [key: string]: Json };
 };
 /** The event the host is handed: the writer's values under the origin's stamp. */
-export const stamped = (line: WrittenLine, origin: Origin, at: string, invocation: string): LogEvent => ({
+export const stamped = (
+	line: WrittenLine,
+	origin: Origin,
+	at: string,
+	invocation: string
+): LogEvent => ({
 	at,
 	severity: line.severity ?? 'info',
 	event: line.event,
@@ -142,7 +152,9 @@ export const stamped = (line: WrittenLine, origin: Origin, at: string, invocatio
 			? {}
 			: {
 					connection: origin.connection.id,
-					...(origin.connection.name === undefined ? {} : { connection_name: origin.connection.name }),
+					...(origin.connection.name === undefined
+						? {}
+						: { connection_name: origin.connection.name }),
 					...(origin.connection.integration === undefined
 						? {}
 						: { integration: origin.connection.integration })

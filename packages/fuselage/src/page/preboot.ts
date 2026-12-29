@@ -37,7 +37,10 @@ const decodeBoot = Schema.decodeUnknownOption(Boot);
 const decodeLive = Schema.decodeUnknownOption(Live);
 
 /** What the script left on the document for `key`, which leaves it: each is taken once. */
-const claim = <A>(key: 'boot' | 'live', decode: (u: unknown) => Option.Option<A>): Option.Option<A> => {
+const claim = <A>(
+	key: 'boot' | 'live',
+	decode: (u: unknown) => Option.Option<A>
+): Option.Option<A> => {
 	if (typeof window === 'undefined') return Option.none();
 	const started: unknown = Reflect.get(window, GLOBAL);
 	if (!Predicate.isObject(started)) return Option.none();

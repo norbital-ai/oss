@@ -42,7 +42,10 @@ export const TECHNICAL_EVENTS = [
 ] as const;
 const TECHNICAL = new Set<string>(TECHNICAL_EVENTS);
 
-export function say(row: LogLine, { t, when }: { readonly t: T; readonly when: (at: string) => string }): Said {
+export function say(
+	row: LogLine,
+	{ t, when }: { readonly t: T; readonly when: (at: string) => string }
+): Said {
 	const a = row.attributes;
 	const text = (name: string): string => {
 		const value: Json | undefined = a[name];
@@ -51,9 +54,16 @@ export function say(row: LogLine, { t, when }: { readonly t: T; readonly when: (
 	const number = (name: string): number => (typeof a[name] === 'number' ? a[name] : 0);
 	const named = (model: string) => label({ t }, model);
 	const fill = (key: string, values: { readonly [name: string]: string | number } = {}) =>
-		Object.entries(values).reduce((s, [name, value]) => s.replace(`{${name}}`, String(value)), t(key));
-	const counted = (one: string, many: string, count: number, values: { readonly [name: string]: string }) =>
-		fill(count === 1 ? one : many, { ...values, count });
+		Object.entries(values).reduce(
+			(s, [name, value]) => s.replace(`{${name}}`, String(value)),
+			t(key)
+		);
+	const counted = (
+		one: string,
+		many: string,
+		count: number,
+		values: { readonly [name: string]: string }
+	) => fill(count === 1 ? one : many, { ...values, count });
 
 	const person = text('person_name'),
 		automation = row.automation ?? '',
@@ -87,18 +97,31 @@ export function say(row: LogLine, { t, when }: { readonly t: T; readonly when: (
 	};
 	const message = text('message') || text('error');
 	const model = named(text('model'));
-	const retry = text('retry_at') === '' ? null : fill('Tries again {when}', { when: when(text('retry_at')) });
-	const because = [message, retry].filter((part) => part !== null && part !== '').join(' · ') || null;
+	const retry =
+		text('retry_at') === '' ? null : fill('Tries again {when}', { when: when(text('retry_at')) });
+	const because =
+		[message, retry].filter((part) => part !== null && part !== '').join(' · ') || null;
 
-	const event = (): { readonly text: string; readonly detail?: string | null; readonly good?: true } => {
+	const event = (): {
+		readonly text: string;
+		readonly detail?: string | null;
+		readonly good?: true;
+	} => {
 		switch (row.event) {
 			case 'connection.read': {
 				if (a['recovered'] === true && number('changed') + number('removed') === 0)
 					return { text: fill('{model} can be read again', { model }), good: true };
 				const changed = number('changed'),
 					removed = number('removed');
-				const brought = counted('Brought in 1 change to {model}', 'Brought in {count} changes to {model}', changed, { model });
-				const took = counted('Removed 1 from {model}', 'Removed {count} from {model}', removed, { model });
+				const brought = counted(
+					'Brought in 1 change to {model}',
+					'Brought in {count} changes to {model}',
+					changed,
+					{ model }
+				);
+				const took = counted('Removed 1 from {model}', 'Removed {count} from {model}', removed, {
+					model
+				});
 				return { text: removed === 0 ? brought : changed === 0 ? took : `${brought} · ${took}` };
 			}
 			case 'connection.read_failed':
@@ -169,7 +192,10 @@ export function say(row: LogLine, { t, when }: { readonly t: T; readonly when: (
 					? { text: t('Added this connection') }
 					: a['change'] === 'removed'
 						? { text: t('Removed this connection') }
-						: { text: t('Changed the settings'), detail: fields.map((field) => words(field)).join(', ') || null };
+						: {
+								text: t('Changed the settings'),
+								detail: fields.map((field) => words(field)).join(', ') || null
+							};
 			}
 			case 'act.settled':
 				return { text: phrase(t, text('callable')) };
@@ -185,27 +211,43 @@ export function say(row: LogLine, { t, when }: { readonly t: T; readonly when: (
 			case 'read.failed':
 				return { text: fill('Failed reading {model}', { model }), detail: because };
 			case 'run.finished':
-				return { text: t('Finished'), detail: fill('Took {seconds} s', { seconds: (number('ms') / 1000).toFixed(1) }) };
+				return {
+					text: t('Finished'),
+					detail: fill('Took {seconds} s', { seconds: (number('ms') / 1000).toFixed(1) })
+				};
 			case 'run.failed':
 				return { text: t('Failed'), detail: because };
 			case 'call.failed':
-				return { text: fill('Failed: {what}', { what: automation_name(t, automation) }), detail: because };
+				return {
+					text: fill('Failed: {what}', { what: automation_name(t, automation) }),
+					detail: because
+				};
 			case 'page.failed':
 				return { text: fill('The page {page} failed', { page: text('route') }), detail: because };
 			case 'run.retried':
 				return { text: t('Failed, and will run again'), detail: because };
 			case 'schedule.spin':
-				return { text: fill('Keeps starting itself; slowed to once every {seconds} s', { seconds: number('seconds') }) };
+				return {
+					text: fill('Keeps starting itself; slowed to once every {seconds} s', {
+						seconds: number('seconds')
+					})
+				};
 			case 'console':
 				return { text: text('line') };
 			case 'facility.failed':
-				return { text: fill('{what} failed', { what: words(`${text('facility')} ${text('method')}`) }), detail: message || null };
+				return {
+					text: fill('{what} failed', { what: words(`${text('facility')} ${text('method')}`) }),
+					detail: message || null
+				};
 			case 'agent.turn':
 				return { text: t(a['stopped'] === 'question' ? 'Asked a question' : 'Answered') };
 			case 'agent.failed':
 				return { text: t('Could not answer'), detail: because };
 			case 'infer.tool':
-				return { text: fill('Looked up {what}', { what: words(text('tool')) }), detail: text('error') || null };
+				return {
+					text: fill('Looked up {what}', { what: words(text('tool')) }),
+					detail: text('error') || null
+				};
 			case 'ingest.convert':
 				return { text: t('Read a file') };
 			case 'ingest.failed':
@@ -215,7 +257,10 @@ export function say(row: LogLine, { t, when }: { readonly t: T; readonly when: (
 			case 'conversation.malformed':
 				return { text: t('A message arrived that could not be read'), detail: message || null };
 			default:
-				return { text: words(row.event).replace(/^./, (c) => c.toUpperCase()), detail: message || null };
+				return {
+					text: words(row.event).replace(/^./, (c) => c.toUpperCase()),
+					detail: message || null
+				};
 		}
 	};
 	const { text: what, detail = null, good } = event();
@@ -226,6 +271,9 @@ export function say(row: LogLine, { t, when }: { readonly t: T; readonly when: (
 		detail,
 		tone: row.level === 'info' ? (good ? 'good' : 'plain') : row.level,
 		technical: TECHNICAL.has(row.event),
-		record: text('record') === '' || text('model') === '' ? null : { model: text('model'), id: text('record') }
+		record:
+			text('record') === '' || text('model') === ''
+				? null
+				: { model: text('model'), id: text('record') }
 	};
 }

@@ -23,15 +23,11 @@
 	} = $props();
 	// svelte-ignore state_referenced_locally -- each mounted cell belongs to one native row controller.
 	provideForm(form);
-	provide_model(() =>
-		form.spec.target.of === 'model' ? form.spec.target.model : ''
-	);
+	provide_model(() => (form.spec.target.of === 'model' ? form.spec.target.model : ''));
 	const fuselage = $derived(fuselage_of(ctx));
 </script>
 
-{#if pending_permissions}<span
-		role="status"
-		aria-label={msg(fuselage, 'child.loadingPermissions')}
+{#if pending_permissions}<span role="status" aria-label={msg(fuselage, 'child.loadingPermissions')}
 		><Spinner class="size-4" /></span
 	>
 {:else}<Field {ctx} {name} {readonly} {disabled} dense />{/if}

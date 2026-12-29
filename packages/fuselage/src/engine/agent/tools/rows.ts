@@ -39,7 +39,10 @@ const ROW_TYPE_NAMES = [...Object.keys(ROW_TYPES), 'Json', 'Id', 'InstanceId'];
 export const rowTypesOf = (lines: readonly string[]): string =>
 	Object.entries(ROW_TYPES)
 		.reduce<readonly string[]>(
-			(told, [name, type]) => ([...lines, ...told].some((text) => new RegExp(`\\b${name}\\b`).test(text)) ? [...told, `${name} = ${type}`] : told),
+			(told, [name, type]) =>
+				[...lines, ...told].some((text) => new RegExp(`\\b${name}\\b`).test(text))
+					? [...told, `${name} = ${type}`]
+					: told,
 			[]
 		)
 		.join(', ');
@@ -67,7 +70,10 @@ const instancesOf = ({ where }: Extract<Kind, { kind: 'ref' }>): string | undefi
 const membersOf = (fields: { readonly [name: string]: Kind }, writing: Writing) =>
 	Object.entries(fields).map(
 		([name, kind]) =>
-			[`${keyText(name)}${kind.optional === true || kind.default !== undefined ? '?' : ''}`, kindText(kind, writing)] as const
+			[
+				`${keyText(name)}${kind.optional === true || kind.default !== undefined ? '?' : ''}`,
+				kindText(kind, writing)
+			] as const
 	);
 /** The type of each kind that has one, whatever its options. */
 const PLAIN = {
@@ -109,7 +115,9 @@ const oneText = (kind: Kind, writing: Writing): string => {
 			if (definition !== undefined) return `InstanceId<${JSON.stringify(definition)}>`;
 			return typeof kind.to === 'string'
 				? `Id<${JSON.stringify(kind.to)}>`
-				: kind.to.map((to) => `{ model: ${JSON.stringify(to)}; id: Id<${JSON.stringify(to)}> }`).join(' | ');
+				: kind.to
+						.map((to) => `{ model: ${JSON.stringify(to)}; id: Id<${JSON.stringify(to)}> }`)
+						.join(' | ');
 		}
 		case 'record':
 			return `{ [key: string]: ${kindText(kind.of, writing)} }`;
@@ -123,7 +131,9 @@ const oneText = (kind: Kind, writing: Writing): string => {
 			return 'of' in kind
 				? kind.of.map((arm) => kindText(arm, writing)).join(' | ')
 				: Object.entries(kind.arms)
-						.map(([tag, fields]) => objectText([[keyText(kind.by), JSON.stringify(tag)], ...membersOf(fields, writing)]))
+						.map(([tag, fields]) =>
+							objectText([[keyText(kind.by), JSON.stringify(tag)], ...membersOf(fields, writing)])
+						)
 						.join(' | ');
 		default:
 			return PLAIN[kind.kind];
@@ -133,7 +143,12 @@ const oneText = (kind: Kind, writing: Writing): string => {
 const isWhole = (type: string): boolean => {
 	if (!/[ |&]/.test(type)) return true;
 	let depth = 0;
-	return type.startsWith('{') && [...type].every((at, i) => (depth += at === '{' ? 1 : at === '}' ? -1 : 0) > 0 || i === type.length - 1);
+	return (
+		type.startsWith('{') &&
+		[...type].every(
+			(at, i) => (depth += at === '{' ? 1 : at === '}' ? -1 : 0) > 0 || i === type.length - 1
+		)
+	);
 };
 const listOf = (type: string): string => (isWhole(type) ? `${type}[]` : `(${type})[]`);
 /** A kind's value as TypeScript writes its type. */
@@ -144,9 +159,17 @@ const kindText = (kind: Kind, writing: Writing): string => {
 };
 
 /** What the SDK types a connection's own columns as, beyond their kinds. */
-const CONNECTION: { readonly [column: string]: string } = { integration: 'IntegrationName', status: 'ConnectionStatus | null' };
+const CONNECTION: { readonly [column: string]: string } = {
+	integration: 'IntegrationName',
+	status: 'ConnectionStatus | null'
+};
 /** A model's own column as its type: a stored field, a computed one, a link, or who made and last changed the row, and when. */
-const columnText = (m: EngineManifest, model: string, field: string, writing: Writing): string | undefined => {
+const columnText = (
+	m: EngineManifest,
+	model: string,
+	field: string,
+	writing: Writing
+): string | undefined => {
 	const all = layered(m),
 		link = all.relationships[`${model}.${field}`],
 		spec = all.models[model],
@@ -155,7 +178,8 @@ const columnText = (m: EngineManifest, model: string, field: string, writing: Wr
 	if (link !== undefined) return kindText({ kind: 'ref', ...link }, writing);
 	if (model === 'sys_integration' && CONNECTION[field] !== undefined) return CONNECTION[field];
 	if (stored !== undefined) return kindText(stored, writing);
-	if (spec !== undefined && computed !== undefined) return kindText(computed_kind(computed, spec), writing);
+	if (spec !== undefined && computed !== undefined)
+		return kindText(computed_kind(computed, spec), writing);
 	if (field === 'id') return `Id<${JSON.stringify(model)}>`;
 	if (field === 'created_at' || field === 'updated_at') return 'Instant';
 	return field === 'created_by' || field === 'updated_by' ? 'Id<"sys_user"> | null' : undefined;
@@ -164,7 +188,11 @@ const columnText = (m: EngineManifest, model: string, field: string, writing: Wr
 /** A query of a model. */
 type Read = { readonly model: string; readonly query: string };
 /** The row `query` of `model` answers: its fields, and each relation it joins as the row or rows there. */
-function rowText(m: EngineManifest, { model, query }: Read, noted: (about: string, text: string) => string): string {
+function rowText(
+	m: EngineManifest,
+	{ model, query }: Read,
+	noted: (about: string, text: string) => string
+): string {
 	const read = query_of(catalog_of(m), model, query),
 		paths = Object.keys(queryLayers(m, model, query)),
 		models = layers(m)[model] ?? {},
@@ -173,7 +201,8 @@ function rowText(m: EngineManifest, { model, query }: Read, noted: (about: strin
 		const level = path === model ? read?.root : read?.layers.get(path),
 			of = path === model ? model : (models[path] ?? ''),
 			joins = relationsBelow(paths, path),
-			held = level === undefined ? [] : query_fields(level).filter((field) => !joins.includes(field)),
+			held =
+				level === undefined ? [] : query_fields(level).filter((field) => !joins.includes(field)),
 			kept = KEPT.every((field) => held.includes(field)),
 			// (a joined connection is not told apart by its integration)
 			configured = path === 'sys_integration' && CONFIGURED.every((field) => held.includes(field)),
@@ -193,10 +222,16 @@ function rowText(m: EngineManifest, { model, query }: Read, noted: (about: strin
 			}),
 			joined = joins.map((relation) => {
 				const row = at(`${path}.${relation}`);
-				return [keyText(relation), relationships[`${of}.${relation}`] === undefined ? listOf(row) : `${row} | null`] as const;
+				return [
+					keyText(relation),
+					relationships[`${of}.${relation}`] === undefined ? listOf(row) : `${row} | null`
+				] as const;
 			});
 		// a joined row has fewer fields than its model's own: its name says so
-		return noted(path === model ? of : `joined_${of}`, `${kept ? 'Kept & ' : ''}${configured ? 'Configured & ' : ''}${objectText([...own, ...joined])}`);
+		return noted(
+			path === model ? of : `joined_${of}`,
+			`${kept ? 'Kept & ' : ''}${configured ? 'Configured & ' : ''}${objectText([...own, ...joined])}`
+		);
 	};
 	return at(model);
 }
@@ -205,10 +240,15 @@ export const rowKey = (model: string, query: string) => `${model}.${query}`;
 /** A shape shorter than this is written where it stands, however often. */
 const NAMED_FROM = 60;
 /** What a type is called after `sites_house_type`: `SitesHouseType`, like no field, model or value. */
-const typeName = (of: string): string => of.split('_').map((word) => word.slice(0, 1).toUpperCase() + word.slice(1)).join('');
+const typeName = (of: string): string =>
+	of
+		.split('_')
+		.map((word) => word.slice(0, 1).toUpperCase() + word.slice(1))
+		.join('');
 type Texts = readonly (readonly [name: string, text: string])[];
 /** How often `text` stands in these. */
-const standsIn = (all: Texts, text: string): number => all.reduce((sum, [, one]) => sum + one.split(text).length - 1, 0);
+const standsIn = (all: Texts, text: string): number =>
+	all.reduce((sum, [, one]) => sum + one.split(text).length - 1, 0);
 /** The rows of `reads` by `rowKey`, and the shapes they share: one that stands more than once is written once, by a name. */
 export function rowTexts(
 	m: EngineManifest,
@@ -223,13 +263,19 @@ export function rowTexts(
 		shared: Texts = [];
 	// from the innermost out: a shape is counted, and measured, with what it holds already named
 	for (const [whole, of] of [...about].toSorted(([a], [b]) => a.length - b.length)) {
-		const text = shared.reduce((one, [name, inner]) => one.replaceAll(`(${inner})`, name).replaceAll(inner, name), whole);
+		const text = shared.reduce(
+			(one, [name, inner]) => one.replaceAll(`(${inner})`, name).replaceAll(inner, name),
+			whole
+		);
 		if (text.length < NAMED_FROM || standsIn([...rows, ...shared], text) < 2) continue;
 		const base = typeName(of),
 			taken = new Set([...shared.map(([name]) => name), ...ROW_TYPE_NAMES]);
 		let name = base;
 		for (let at = 2; taken.has(name); at++) name = `${base}${at}`;
-		const named: (one: Texts[number]) => Texts[number] = ([key, one]) => [key, one.replaceAll(`(${text})`, name).replaceAll(text, name)];
+		const named: (one: Texts[number]) => Texts[number] = ([key, one]) => [
+			key,
+			one.replaceAll(`(${text})`, name).replaceAll(text, name)
+		];
 		rows = rows.map(named);
 		shared = [...shared.map(named), [name, text]];
 	}
@@ -237,8 +283,12 @@ export function rowTexts(
 	for (const [name, text] of shared.toReversed()) {
 		const others = shared.filter(([other]) => other !== name),
 			word = new RegExp(`\\b${name}\\b(\\[\\])?`, 'g');
-		if ([...rows, ...others].reduce((sum, [, one]) => sum + [...one.matchAll(word)].length, 0) > 1) continue;
-		const back: (one: Texts[number]) => Texts[number] = ([key, one]) => [key, one.replace(word, (_, list) => (list === undefined ? text : listOf(text)))];
+		if ([...rows, ...others].reduce((sum, [, one]) => sum + [...one.matchAll(word)].length, 0) > 1)
+			continue;
+		const back: (one: Texts[number]) => Texts[number] = ([key, one]) => [
+			key,
+			one.replace(word, (_, list) => (list === undefined ? text : listOf(text)))
+		];
 		rows = rows.map(back);
 		shared = others.map(back);
 	}

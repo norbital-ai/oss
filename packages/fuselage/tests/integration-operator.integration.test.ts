@@ -3,7 +3,7 @@
 // and the envoy rules, and restore credentials pausing the instance first, rotating its epoch, keeping it paused when
 // interrupted or fenced, and naming no value. Each committed change is published on its branch's epoch, as a generation
 // publishes its own commits.
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import { randomBytes } from 'node:crypto';
 import { Context, Deferred, Effect, Fiber, Layer, Option, Redacted, Schema } from 'effect';
 import { branch_storage, Fenced } from '@norbital-ai/host-api';
@@ -54,10 +54,9 @@ const Row = Schema.Struct({
 	status: Schema.NullOr(Schema.Json)
 });
 
-class Fixture extends Context.Service<
-	Fixture,
-	{ readonly t: Kit; readonly store: Credentials }
->()('test/IntegrationOperator') {}
+class Fixture extends Context.Service<Fixture, { readonly t: Kit; readonly store: Credentials }>()(
+	'test/IntegrationOperator'
+) {}
 const fixture = Layer.effect(
 	Fixture,
 	Effect.gen(function* () {
@@ -74,11 +73,9 @@ const fixture = Layer.effect(
 			{ id: RETIRED, name: 'Retired', policies: [], active: false }
 		]);
 		return { t, store };
-	}).pipe(Effect.provide(NodeCrypto.layer))
+	}).pipe(Effect.provide(BunCrypto.layer))
 ).pipe(
-	Layer.provideMerge(
-		TestWorkspace.layer({ manifest, secrets_key: Redacted.make(randomBytes(32)) })
-	)
+	Layer.provideMerge(TestWorkspace.layer({ manifest, secrets_key: Redacted.make(randomBytes(32)) }))
 );
 /** Every publication a branch change makes: its captured images. */
 const recorder = () => {
@@ -98,65 +95,71 @@ const row = (instance: string) =>
 	).pipe(Effect.map(Option.getOrThrow));
 
 layer(fixture, { excludeTestServices: true })('operator instance operations', (it) => {
-	it.effect("keeps the recovery storage contract: a host reads this schema's people without the release", () =>
-		Effect.gen(function* () {
-			const { t } = yield* Fixture;
-			yield* t.db.write({
-				text: `INSERT INTO sys_user (id, name, email, phone, active, admin)
-					VALUES ('op-admin', 'Operator', 'Op@example.test', '+65 9000 0001', true, true)`,
-				params: []
-			});
-			const storage = branch_storage(t.db);
-			expect((yield* storage.member({ email: null, phone: '65-9000-0001' }))?.id).toBe('op-admin');
-			expect((yield* storage.administered('op@example.test'))?.map((user) => user.id)).toContain(
-				'op-admin'
-			);
-			expect(yield* storage.paired).toBe(false);
-		})
-	);
-	describe('configure', () => {
-		it.effect('pauses an instance under the revision its status read, publishes the change, and refuses a stale one', () =>
+	it.effect(
+		"keeps the recovery storage contract: a host reads this schema's people without the release",
+		() =>
 			Effect.gen(function* () {
 				const { t } = yield* Fixture;
-				const { seen, publish } = recorder();
-				const status = yield* instance_admin(t.db, 'wa');
-				expect(status).toEqual({
-					instance: 'wa',
-					active: true,
-					envoys: [],
-					state: null,
-					stored: false,
-					revision: 1
+				yield* t.db.write({
+					text: `INSERT INTO sys_user (id, name, email, phone, active, admin)
+					VALUES ('op-admin', 'Operator', 'Op@example.test', '+65 9000 0001', true, true)`,
+					params: []
 				});
-				expect(
-					yield* configure_instance(
-						t.db,
-						manifest,
-						'wa',
-						{ active: false, revision: status.revision },
-						publish
-					)
-				).toEqual({ ...status, active: false, revision: 2 });
-				// the committed images: what a generation's open pages patch from
-				expect(seen).toEqual([
-					[
-						expect.objectContaining({
-							model: 'sys_integration',
-							id: 'wa',
-							op: 'update',
-							revision: 2,
-							old: expect.objectContaining({ active: true }),
-							new: expect.objectContaining({ active: false })
-						})
-					]
-				]);
-				const stale = yield* Effect.flip(
-					configure_instance(t.db, manifest, 'wa', { active: true, revision: 1 }, publish)
+				const storage = branch_storage(t.db);
+				expect((yield* storage.member({ email: null, phone: '65-9000-0001' }))?.id).toBe(
+					'op-admin'
 				);
-				expect(stale).toMatchObject({ _tag: 'FuselageError', code: 'conflict' });
-				expect(seen.flat()).toHaveLength(1);
-				expect(yield* row('wa')).toMatchObject({ active: false, revision: 2 });
+				expect((yield* storage.administered('op@example.test'))?.map((user) => user.id)).toContain(
+					'op-admin'
+				);
+				expect(yield* storage.paired).toBe(false);
 			})
+	);
+	describe('configure', () => {
+		it.effect(
+			'pauses an instance under the revision its status read, publishes the change, and refuses a stale one',
+			() =>
+				Effect.gen(function* () {
+					const { t } = yield* Fixture;
+					const { seen, publish } = recorder();
+					const status = yield* instance_admin(t.db, 'wa');
+					expect(status).toEqual({
+						instance: 'wa',
+						active: true,
+						envoys: [],
+						state: null,
+						stored: false,
+						revision: 1
+					});
+					expect(
+						yield* configure_instance(
+							t.db,
+							manifest,
+							'wa',
+							{ active: false, revision: status.revision },
+							publish
+						)
+					).toEqual({ ...status, active: false, revision: 2 });
+					// the committed images: what a generation's open pages patch from
+					expect(seen).toEqual([
+						[
+							expect.objectContaining({
+								model: 'sys_integration',
+								id: 'wa',
+								op: 'update',
+								revision: 2,
+								old: expect.objectContaining({ active: true }),
+								new: expect.objectContaining({ active: false })
+							})
+						]
+					]);
+					const stale = yield* Effect.flip(
+						configure_instance(t.db, manifest, 'wa', { active: true, revision: 1 }, publish)
+					);
+					expect(stale).toMatchObject({ _tag: 'FuselageError', code: 'conflict' });
+					expect(seen.flat()).toHaveLength(1);
+					expect(yield* row('wa')).toMatchObject({ active: false, revision: 2 });
+				})
 		);
 		it.effect('reports bound active envoys and refuses configuring a missing instance', () =>
 			Effect.gen(function* () {
@@ -180,35 +183,39 @@ layer(fixture, { excludeTestServices: true })('operator instance operations', (i
 		);
 	});
 	describe('restore', () => {
-		it.effect('replaces every sealed value under a rotated epoch, reads unpaired and publishes the pause and the restore', () =>
-			Effect.gen(function* () {
-				const { t, store } = yield* Fixture;
-				const { seen, publish } = recorder();
-				yield* store.write('wa', null, new Map([['stale', { token: 'old' }]]));
-				const before = yield* row('wa');
-				const values = { provider: 'baileys', creds: { token: 'synthetic-private-pairing' } };
-				yield* restore_instance(t.db, store, 'wa', values, true, publish);
-				const sealed = yield* store.read('wa');
-				expect(Object.fromEntries(sealed.values)).toEqual(values);
-				expect(sealed.epoch).not.toBe(before.epoch);
-				expect(yield* row('wa')).toMatchObject({
-					active: true,
-					revision: before.revision + 2,
-					status: { state: 'unpaired', account: null }
-				});
-				expect(yield* instance_admin(t.db, 'wa')).toMatchObject({ state: 'unpaired', stored: true });
-				expect(
-					seen.map((captured) => captured.map((image) => [image.id, image.new?.['active'], image.revision]))
-				).toEqual([
-					[['wa', false, before.revision + 1]],
-					[['wa', true, before.revision + 2]]
-				]);
-				// the images carry what a page reads, never a sealed value
-				expect(JSON.stringify(seen)).not.toContain('synthetic-private-pairing');
-				expect(
-					yield* Effect.flip(restore_instance(t.db, store, 'none', values, true, ignored))
-				).toMatchObject({ _tag: 'FuselageError', code: 'not_found' });
-			})
+		it.effect(
+			'replaces every sealed value under a rotated epoch, reads unpaired and publishes the pause and the restore',
+			() =>
+				Effect.gen(function* () {
+					const { t, store } = yield* Fixture;
+					const { seen, publish } = recorder();
+					yield* store.write('wa', null, new Map([['stale', { token: 'old' }]]));
+					const before = yield* row('wa');
+					const values = { provider: 'baileys', creds: { token: 'synthetic-private-pairing' } };
+					yield* restore_instance(t.db, store, 'wa', values, true, publish);
+					const sealed = yield* store.read('wa');
+					expect(Object.fromEntries(sealed.values)).toEqual(values);
+					expect(sealed.epoch).not.toBe(before.epoch);
+					expect(yield* row('wa')).toMatchObject({
+						active: true,
+						revision: before.revision + 2,
+						status: { state: 'unpaired', account: null }
+					});
+					expect(yield* instance_admin(t.db, 'wa')).toMatchObject({
+						state: 'unpaired',
+						stored: true
+					});
+					expect(
+						seen.map((captured) =>
+							captured.map((image) => [image.id, image.new?.['active'], image.revision])
+						)
+					).toEqual([[['wa', false, before.revision + 1]], [['wa', true, before.revision + 2]]]);
+					// the images carry what a page reads, never a sealed value
+					expect(JSON.stringify(seen)).not.toContain('synthetic-private-pairing');
+					expect(
+						yield* Effect.flip(restore_instance(t.db, store, 'none', values, true, ignored))
+					).toMatchObject({ _tag: 'FuselageError', code: 'not_found' });
+				})
 		);
 		it.effect('stays paused, its credentials untouched, when interrupted before they change', () =>
 			Effect.gen(function* () {
@@ -232,10 +239,18 @@ layer(fixture, { excludeTestServices: true })('operator instance operations', (i
 				const { t, store } = yield* Fixture;
 				const moved: Credentials = {
 					...store,
-					write: (instance) => Effect.fail(new Fenced({ instance, message: 'another link took it' }))
+					write: (instance) =>
+						Effect.fail(new Fenced({ instance, message: 'another link took it' }))
 				};
 				const failure = yield* Effect.flip(
-					restore_instance(t.db, moved, 'fenced', { creds: 'synthetic-private-pairing' }, true, ignored)
+					restore_instance(
+						t.db,
+						moved,
+						'fenced',
+						{ creds: 'synthetic-private-pairing' },
+						true,
+						ignored
+					)
 				);
 				expect(failure).toMatchObject({ _tag: 'FuselageError', code: 'conflict' });
 				expect(failure.message).not.toContain('synthetic-private-pairing');

@@ -48,7 +48,11 @@ describe('triage media evidence', () => {
 			)).get('m0');
 			expect(got?.unread).toBe(false);
 			expect(got?.attachments).toEqual([
-				expect.objectContaining({ name: 'pump.png', mime: 'image/png', image: 'message-m0-image-1' })
+				expect.objectContaining({
+					name: 'pump.png',
+					mime: 'image/png',
+					image: 'message-m0-image-1'
+				})
 			]);
 			expect(JSON.stringify(got?.parts)).toContain('data:image/jpeg;base64,');
 		})

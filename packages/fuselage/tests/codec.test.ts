@@ -45,29 +45,28 @@ describe('codec: guest reads hand plain JSON values', () => {
 				};
 				const bridge: Bridge = {
 					cross: (calls) =>
-						Effect.succeed(
-							calls.map(() => ({ ok: true, value: { rows: [row], next: null } }))
-						)
+						Effect.succeed(calls.map(() => ({ ok: true, value: { rows: [row], next: null } })))
 				};
 				const guest = yield* program(source);
 				const o = yield* Guest.pipe(
 					Effect.flatMap((service) => service.invoke(invocation({ due: '2026-03-01' }), bridge)),
 					Effect.provide(
 						guest_layer(guest, {
-							lower_read: () => Effect.succeed({
-								kind: 'request',
-								roots: [
-									{
-										root: 't',
-										read: {
-											kind: 'get',
-											model: 't',
-											id: 'x',
-											select: { fields: null, relations: {} }
+							lower_read: () =>
+								Effect.succeed({
+									kind: 'request',
+									roots: [
+										{
+											root: 't',
+											read: {
+												kind: 'get',
+												model: 't',
+												id: 'x',
+												select: { fields: null, relations: {} }
+											}
 										}
-									}
-								]
-							}),
+									]
+								}),
 							console: () => {}
 						})
 					)
@@ -115,18 +114,23 @@ describe('codec: $fuselage reads hand pages real values', () => {
 				open_stream: () => ({ onmessage: null, onerror: null, close() {} })
 			});
 			const decimal = input_schema({ kind: 'decimal', scale: 2 });
-			const { t: page } = yield* fuselage.native_query({ m: 'view', a: [{ t: { limit: 1 } }] }, Schema.Struct({
-				t: Schema.Struct({
-					rows: Schema.Array(Schema.Struct({
-						id: Schema.String,
-						amount: decimal,
-						day: Schema.String,
-						span: Schema.Struct({ start: Schema.String, end: Schema.NullOr(Schema.String) }),
-						lines: Schema.Array(Schema.Struct({ price: decimal }))
-					})),
-					next: Schema.NullOr(Schema.String)
+			const { t: page } = yield* fuselage.native_query(
+				{ m: 'view', a: [{ t: { limit: 1 } }] },
+				Schema.Struct({
+					t: Schema.Struct({
+						rows: Schema.Array(
+							Schema.Struct({
+								id: Schema.String,
+								amount: decimal,
+								day: Schema.String,
+								span: Schema.Struct({ start: Schema.String, end: Schema.NullOr(Schema.String) }),
+								lines: Schema.Array(Schema.Struct({ price: decimal }))
+							})
+						),
+						next: Schema.NullOr(Schema.String)
+					})
 				})
-			}));
+			);
 			const row = page.rows[0];
 			if (row === undefined) throw new Error('The fixture page returned no row');
 			expect(row.amount).toBe('1.50');

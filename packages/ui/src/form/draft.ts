@@ -168,7 +168,9 @@ export function payload(spec: FormSpec, base: Row, draft: Row, revision?: number
 				spec.fields.some((f) => f.name === name && !f.readonly)
 			)
 		);
-		return Object.keys(set).length === 0 ? null : { target: { id: t.id ?? null, ...(revision === undefined ? {} : { revision }) }, set };
+		return Object.keys(set).length === 0
+			? null
+			: { target: { id: t.id ?? null, ...(revision === undefined ? {} : { revision }) }, set };
 	}
 	return present(draft);
 }

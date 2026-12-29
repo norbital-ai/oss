@@ -204,7 +204,9 @@
 											? automationName(trigger.by.automation)
 											: t('Norbius')
 									: trigger.cause === 'write'
-										? [...new Set(trigger.changes.map(({ model, verb }) => `${model}.${verb}`))].join(', ') || words('write')
+										? [
+												...new Set(trigger.changes.map(({ model, verb }) => `${model}.${verb}`))
+											].join(', ') || words('write')
 										: words(trigger.cause)
 					}`;
 
@@ -290,9 +292,7 @@
 		if (scope === 'all') return true;
 		if (scope === 'ai')
 			return (
-				node.kind === 'conversation' ||
-				node.category === 'agent' ||
-				node.category === 'envoys'
+				node.kind === 'conversation' || node.category === 'agent' || node.category === 'envoys'
 			);
 		if (scope === 'automations')
 			return node.kind === 'run' && (node.category === 'automation' || node.category === 'effect');
@@ -402,16 +402,15 @@
 				caller: callerOf(root),
 				cause: causeOf(root),
 				at: root.latestAt,
-				descendants: matchingDescendants.length > 0 ? matchingDescendants : collectDescendants(root),
+				descendants:
+					matchingDescendants.length > 0 ? matchingDescendants : collectDescendants(root),
 				autoExpand: matchingDescendants.length > 0
 			});
 		}
 		return rows;
 	});
 
-	const totalStepCount = $derived(
-		queueRows.reduce((sum, r) => sum + 1 + r.descendants.length, 0)
-	);
+	const totalStepCount = $derived(queueRows.reduce((sum, r) => sum + 1 + r.descendants.length, 0));
 
 	function openNode(node: QueueNode): void {
 		if (node.kind === 'run') on_run(node.id);
@@ -424,22 +423,24 @@
 		one === null ? [] : (tree.byKey.get(runKey(one.id))?.children ?? [])
 	);
 	/** Fallback direct caller link when the parent fell outside the loaded window. */
-	const oneFallbackCaller = $derived.by((): { kind: 'conversation' | 'run'; id: string; label: string } | null => {
-		if (one === null || oneAncestors.length > 0 || one.trigger === null) return null;
-		if (one.trigger.kind === 'person' && one.trigger.agent !== undefined)
-			return { kind: 'conversation', id: one.trigger.agent.conversation, label: t('Norbius') };
-		if (one.trigger.kind === 'system' && 'by' in one.trigger && one.trigger.by !== undefined) {
-			if ('conversation' in one.trigger.by)
-				return { kind: 'conversation', id: one.trigger.by.conversation, label: t('Norbius') };
-			if ('run' in one.trigger.by)
-				return {
-					kind: 'run',
-					id: one.trigger.by.run,
-					label: automationName(one.trigger.by.automation)
-				};
+	const oneFallbackCaller = $derived.by(
+		(): { kind: 'conversation' | 'run'; id: string; label: string } | null => {
+			if (one === null || oneAncestors.length > 0 || one.trigger === null) return null;
+			if (one.trigger.kind === 'person' && one.trigger.agent !== undefined)
+				return { kind: 'conversation', id: one.trigger.agent.conversation, label: t('Norbius') };
+			if (one.trigger.kind === 'system' && 'by' in one.trigger && one.trigger.by !== undefined) {
+				if ('conversation' in one.trigger.by)
+					return { kind: 'conversation', id: one.trigger.by.conversation, label: t('Norbius') };
+				if ('run' in one.trigger.by)
+					return {
+						kind: 'run',
+						id: one.trigger.by.run,
+						label: automationName(one.trigger.by.automation)
+					};
+			}
+			return null;
 		}
-		return null;
-	});
+	);
 
 	let mutationError = $state<string | null>(null);
 	const error = $derived(
@@ -618,9 +619,7 @@
 			name: automationName(item.name),
 			handle: item.name,
 			triggers:
-				item.triggers.length === 0
-					? t('Manual')
-					: item.triggers.map(formatTrigger).join(' · '),
+				item.triggers.length === 0 ? t('Manual') : item.triggers.map(formatTrigger).join(' · '),
 			last_run: item.last_run,
 			enabled: item.enabled,
 			can_toggle: item.can_toggle,
@@ -649,19 +648,14 @@
 			if (!confirmed) return;
 		}
 		const needsInput =
-			job?.needs_input ??
-			startable.find((a) => a.name === automationNameKey)?.needs_input === true;
+			job?.needs_input ?? startable.find((a) => a.name === automationNameKey)?.needs_input === true;
 		if (needsInput) {
 			entering = { name: automationNameKey, allow_disabled: isDisabled };
 			return;
 		}
 		const o = yield* Effect.result(
 			automation_outcome(
-				fuselage.run(
-					automationNameKey,
-					{},
-					isDisabled ? { allow_disabled: true } : undefined
-				)
+				fuselage.run(automationNameKey, {}, isDisabled ? { allow_disabled: true } : undefined)
 			)
 		);
 		if (o._tag === 'Failure') mutationError = o.failure.message;
@@ -677,7 +671,13 @@
 		r.detail === 'full' ? r.attempts.flatMap((attempt) => attempt.warnings ?? []) : [];
 
 	const nestedColumns = $derived<readonly NestedTableColumn<NestedStepRow>[]>([
-		{ key: 'activity', label: t('Activity'), min_width: 240, max_width: 520, cell: nestedActivityCell },
+		{
+			key: 'activity',
+			label: t('Activity'),
+			min_width: 240,
+			max_width: 520,
+			cell: nestedActivityCell
+		},
 		{ key: 'status', label: t('Status'), width: 155, cell: nestedStatusCell },
 		{ key: 'caller', label: t('Triggered by'), width: 200, cell: nestedCallerCell },
 		{ key: 'cause', label: t('Cause'), width: 105, cell: nestedCauseCell },
@@ -781,7 +781,12 @@
 	{@render nodeActions(row.node)}
 {/snippet}
 
-{#snippet nestedActivityCell({ row: step }: { readonly row: NestedStepRow; readonly index: number })}
+{#snippet nestedActivityCell({
+	row: step
+}: {
+	readonly row: NestedStepRow;
+	readonly index: number;
+})}
 	{@const node = step.node}
 	{@const isBrand = node.category === 'norbius' || node.category === 'automation'}
 	<span
@@ -840,17 +845,20 @@
 {/snippet}
 
 {#snippet runsHeader()}
-	<div class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-card px-2 py-1.5">
+	<div
+		class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-card px-2 py-1.5"
+	>
 		<div
 			class="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-sm bg-surface-track p-0.5 text-xs"
 			role="group"
 			aria-label={t('Filter queue')}
 		>
-			{#each (['all', 'ai', 'automations', 'system'] as const) as item (item)}
+			{#each ['all', 'ai', 'automations', 'system'] as const as item (item)}
 				<button
 					type="button"
 					aria-pressed={scope === item}
-					class="inline-flex h-full items-center rounded-[3px] px-2 font-medium transition-colors {scope === item
+					class="inline-flex h-full items-center rounded-[3px] px-2 font-medium transition-colors {scope ===
+					item
 						? 'bg-surface-active text-foreground inset-ring-1 inset-ring-border-active shadow-active'
 						: 'text-content-secondary hover:text-foreground'}"
 					onclick={() => (scope = item)}
@@ -915,7 +923,9 @@
 {/snippet}
 
 {#snippet runsFooter()}
-	<div class="flex w-full items-center justify-between gap-2 text-micro text-muted-foreground tabular-nums">
+	<div
+		class="flex w-full items-center justify-between gap-2 text-micro text-muted-foreground tabular-nums"
+	>
 		<span>
 			{queueRows.length}
 			{queueRows.length === 1 ? t('root') : t('roots')}
@@ -963,7 +973,14 @@
 					{ field: 'caller', label: t('Triggered by'), cell: queueCallerCell, width: 200 },
 					{ field: 'cause', label: t('Cause'), cell: queueCauseCell, width: 105 },
 					{ field: 'at', label: t('Activity at'), cell: queueAtCell, width: 215 },
-					{ field: 'id', label: t('Actions'), align: 'end', hide: 'narrow', cell: queueActionsCell, width: 88 }
+					{
+						field: 'id',
+						label: t('Actions'),
+						align: 'end',
+						hide: 'narrow',
+						cell: queueActionsCell,
+						width: 88
+					}
 				]}
 			>
 				{#snippet empty()}
@@ -971,7 +988,9 @@
 						variant="inset"
 						icon="play"
 						title={t('No queue activity yet.')}
-						hint={t('Automation runs, Norbius sessions, envoy threads and inference transcripts appear here.')}
+						hint={t(
+							'Automation runs, Norbius sessions, envoy threads and inference transcripts appear here.'
+						)}
 					/>
 				{/snippet}
 			</Table>
@@ -1146,7 +1165,7 @@
 		<Tabs
 			level={2}
 			value={tab}
-			{...(disabledCount > 0 ? { trailing: disabledPill } : {})}
+			{...disabledCount > 0 ? { trailing: disabledPill } : {}}
 			on_value_change={(next) => {
 				if (next === 'runs' || next === 'automations') on_tab(next);
 			}}
@@ -1172,7 +1191,9 @@
 {#if run !== null && one !== null}
 	{@const w = warnings(one)}
 	{@const input = fuselage.automations?.[one.automation]?.input}
-	<DetailSheet {ctx} memory="run"
+	<DetailSheet
+		{ctx}
+		memory="run"
 		title={`${automationName(one.automation)} · ${words(one.status)}`}
 		acts={acts(one)}
 		on_close={() => on_run(null)}
@@ -1181,7 +1202,10 @@
 			{ label: t('Cause'), value: causeWord(one.cause) },
 			{ label: t('Status'), value: words(one.status) },
 			{ label: t('Due'), value: when(one.due_at) },
-			{ label: t('Last seen running'), value: one.alive_at === null ? undefined : when(one.alive_at) },
+			{
+				label: t('Last seen running'),
+				value: one.alive_at === null ? undefined : when(one.alive_at)
+			},
 			{ label: t('Attempts'), value: one.attempt_count },
 			{
 				label: t('Error'),
@@ -1267,7 +1291,8 @@
 			{#if one?.files?.length}
 				<div class="grid gap-2" data-run-output-files>
 					<p class="text-meta">{t('Files')}</p>
-					<Show {ctx}
+					<Show
+						{ctx}
 						kind={{ kind: 'file', accept: ['*/*'], max: '1024GiB', many: true }}
 						value={one.files}
 						readonly
@@ -1295,7 +1320,7 @@
 							local: true
 						}}
 						histogram={false}
-						{...(one.status === 'running' ? { live: true } : {})}
+						{...one.status === 'running' ? { live: true } : {}}
 						on_pivot={(pivot) => applyPivotFilter(runLogView, pivot)}
 						export_name={`run-${one.id}`}
 						class="max-h-96"
@@ -1370,7 +1395,9 @@
 				>
 					<Icon name="lucide:pause-circle" class="mt-0.5 size-4 shrink-0" />
 					<span>
-						{t('This automation is turned off. Scheduled runs, timers, and record triggers will not pick it up.')}
+						{t(
+							'This automation is turned off. Scheduled runs, timers, and record triggers will not pick it up.'
+						)}
 					</span>
 				</div>
 			{/if}

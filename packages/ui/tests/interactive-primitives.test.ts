@@ -38,169 +38,190 @@ afterEach(async () => {
 	vi.restoreAllMocks();
 });
 
-it.live('Table: inline_edit enforces grants.moves, red validation, staged fill, and click-outside dismissal', () =>
-	Effect.gen(function* () {
-		const acts: ReturnType<typeof single_act>[] = [];
-		const cat: NonNullable<KindsHost['catalog']> = {
-			deals: {
-				label: ['name'],
-				record_label: 'record.name',
-				fields: {
-					name: { kind: 'text', label: 'Deal' },
-					stage: {
-						kind: 'state',
-						label: 'Stage',
-						initial: 'lead',
-						states: {
-							lead: { to: ['qualified', 'won', 'lost'] },
-							qualified: { to: ['won', 'lost'] },
-							won: { to: [] },
-							lost: { to: ['lead'] }
-						}
+it.live(
+	'Table: inline_edit enforces grants.moves, red validation, staged fill, and click-outside dismissal',
+	() =>
+		Effect.gen(function* () {
+			const acts: ReturnType<typeof single_act>[] = [];
+			const cat: NonNullable<KindsHost['catalog']> = {
+				deals: {
+					label: ['name'],
+					record_label: 'record.name',
+					fields: {
+						name: { kind: 'text', label: 'Deal' },
+						stage: {
+							kind: 'state',
+							label: 'Stage',
+							initial: 'lead',
+							states: {
+								lead: { to: ['qualified', 'won', 'lost'] },
+								qualified: { to: ['won', 'lost'] },
+								won: { to: [] },
+								lost: { to: ['lead'] }
+							}
+						},
+						days: { kind: 'int', min: 1, max: 30, label: 'Days' }
 					},
-					days: { kind: 'int', min: 1, max: 30, label: 'Days' }
-				},
-				create: { columns: ['name', 'stage', 'days'] },
-				update: { columns: ['name', 'stage', 'days'] },
-				delete: true,
-				grants: {
-					create: 'allow',
-					update: 'allow',
-					delete: 'allow',
-					moves: { stage: ['lead->qualified', 'lead->lost'] }
+					create: { columns: ['name', 'stage', 'days'] },
+					update: { columns: ['name', 'stage', 'days'] },
+					delete: true,
+					grants: {
+						create: 'allow',
+						update: 'allow',
+						delete: 'allow',
+						moves: { stage: ['lead->qualified', 'lead->lost'] }
+					}
 				}
-			}
-		};
-		const { fuselage } = yield* browser(() =>
-			viewFixture({
-				catalog: cat,
-				read: () => ({
-					rows: [
-						{ id: 'd1', revision: 1, name: 'Alpha', stage: 'lead', days: 5 },
-						{ id: 'd2', revision: 1, name: 'Beta', stage: 'lead', days: 10 }
-					],
-					next: null
-				}),
-				act: (a) => {
-					acts.push(single_act(a));
-					return committed(a);
-				}
-			})
-		);
-		const target = document.body.appendChild(document.createElement('div'));
-		const app = mount(Harness, {
-			target,
-			props: {
-				fuselage,
-				catalog: cat,
-				part: 'table',
-				view: Table,
+			};
+			const { fuselage } = yield* browser(() =>
+				viewFixture({
+					catalog: cat,
+					read: () => ({
+						rows: [
+							{ id: 'd1', revision: 1, name: 'Alpha', stage: 'lead', days: 5 },
+							{ id: 'd2', revision: 1, name: 'Beta', stage: 'lead', days: 10 }
+						],
+						next: null
+					}),
+					act: (a) => {
+						acts.push(single_act(a));
+						return committed(a);
+					}
+				})
+			);
+			const target = document.body.appendChild(document.createElement('div'));
+			const app = mount(Harness, {
+				target,
 				props: {
-					of: 'deals',
-					inline_edit: true,
-					columns: ['name', 'stage', 'days']
+					fuselage,
+					catalog: cat,
+					part: 'table',
+					view: Table,
+					props: {
+						of: 'deals',
+						inline_edit: true,
+						columns: ['name', 'stage', 'days']
+					}
 				}
-			}
-		});
-		mounted.push(async () => {
-			await unmount(app);
-			target.remove();
-		});
-		yield* browser(settle);
+			});
+			mounted.push(async () => {
+				await unmount(app);
+				target.remove();
+			});
+			yield* browser(settle);
 
-		// Stage combobox filters outgoing edges through grants.moves (won is blocked even though declared!)
-		const r0Stage = element<HTMLTableCellElement>(target, 'tbody tr:first-child td[data-column-cell="stage"]');
-		r0Stage.click();
-		yield* browser(settle);
-		element<HTMLElement>(target, '[data-table-wide]').dispatchEvent(
-			new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
-		);
-		yield* browser(settle);
-		assert.ok(document.querySelector('[data-cell-option="qualified"]'), 'allowed grant edge must appear');
-		assert.equal(document.querySelector('[data-cell-option="won"]'), null, 'ungranted edge must be hidden');
-		element<HTMLButtonElement>(document, '[data-cell-option="qualified"]').click();
-		yield* browser(settle);
-		assert.equal(r0Stage.dataset.cellDirty, 'true');
+			// Stage combobox filters outgoing edges through grants.moves (won is blocked even though declared!)
+			const r0Stage = element<HTMLTableCellElement>(
+				target,
+				'tbody tr:first-child td[data-column-cell="stage"]'
+			);
+			r0Stage.click();
+			yield* browser(settle);
+			element<HTMLElement>(target, '[data-table-wide]').dispatchEvent(
+				new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+			);
+			yield* browser(settle);
+			assert.ok(
+				document.querySelector('[data-cell-option="qualified"]'),
+				'allowed grant edge must appear'
+			);
+			assert.equal(
+				document.querySelector('[data-cell-option="won"]'),
+				null,
+				'ungranted edge must be hidden'
+			);
+			element<HTMLButtonElement>(document, '[data-cell-option="qualified"]').click();
+			yield* browser(settle);
+			assert.equal(r0Stage.dataset.cellDirty, 'true');
 
-		// Invalid paste into `days` marks red error and blocks Cmd+S / Save
-		const r0Days = element<HTMLTableCellElement>(target, 'tbody tr:first-child td[data-column-cell="days"]');
-		r0Days.click();
-		yield* browser(settle);
-		const dtBad = new DataTransfer();
-		dtBad.setData('text/plain', '999');
-		r0Days.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dtBad, bubbles: true, cancelable: true }));
-		yield* browser(settle);
-		assert.equal(target.querySelectorAll('td[data-cell-error]').length, 1);
-		element<HTMLElement>(target, '[data-table-wide]').dispatchEvent(
-			new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true })
-		);
-		yield* browser(settle);
-		assert.equal(acts.length, 0, 'Cmd+S must not commit while invalid cells exist');
-		const dtGood = new DataTransfer();
-		dtGood.setData('text/plain', '12');
-		r0Days.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dtGood, bubbles: true, cancelable: true }));
-		yield* browser(settle);
-		assert.equal(target.querySelectorAll('td[data-cell-error]').length, 0);
-		// the unsaved cell keeps the saved value, struck through, above what it will hold
-		assert.equal(textOf(element<HTMLElement>(r0Days, '[data-before]')).trim(), '5');
-		assert.equal(textOf(element<HTMLElement>(r0Days, '[data-after]')).trim(), '12');
+			// Invalid paste into `days` marks red error and blocks Cmd+S / Save
+			const r0Days = element<HTMLTableCellElement>(
+				target,
+				'tbody tr:first-child td[data-column-cell="days"]'
+			);
+			r0Days.click();
+			yield* browser(settle);
+			const dtBad = new DataTransfer();
+			dtBad.setData('text/plain', '999');
+			r0Days.dispatchEvent(
+				new ClipboardEvent('paste', { clipboardData: dtBad, bubbles: true, cancelable: true })
+			);
+			yield* browser(settle);
+			assert.equal(target.querySelectorAll('td[data-cell-error]').length, 1);
+			element<HTMLElement>(target, '[data-table-wide]').dispatchEvent(
+				new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true })
+			);
+			yield* browser(settle);
+			assert.equal(acts.length, 0, 'Cmd+S must not commit while invalid cells exist');
+			const dtGood = new DataTransfer();
+			dtGood.setData('text/plain', '12');
+			r0Days.dispatchEvent(
+				new ClipboardEvent('paste', { clipboardData: dtGood, bubbles: true, cancelable: true })
+			);
+			yield* browser(settle);
+			assert.equal(target.querySelectorAll('td[data-cell-error]').length, 0);
+			// the unsaved cell keeps the saved value, struck through, above what it will hold
+			assert.equal(textOf(element<HTMLElement>(r0Days, '[data-before]')).trim(), '5');
+			assert.equal(textOf(element<HTMLElement>(r0Days, '[data-after]')).trim(), '12');
 
-		// Save commits atomic update
-		element<HTMLButtonElement>(target, '[data-dirty-save]').click();
-		yield* browser(settle);
-		assert.equal(acts.length, 1);
-		assert.equal(acts[0]?.callable, 'deals.update');
+			// Save commits atomic update
+			element<HTMLButtonElement>(target, '[data-dirty-save]').click();
+			yield* browser(settle);
+			assert.equal(acts.length, 1);
+			assert.equal(acts[0]?.callable, 'deals.update');
 
-		// Clicking outside table clears active cell selection
-		r0Stage.click();
-		yield* browser(settle);
-		assert.equal(r0Stage.dataset.cellFocused, 'true');
-		window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-		yield* browser(settle);
-		assert.equal(r0Stage.dataset.cellFocused, undefined);
-	})
+			// Clicking outside table clears active cell selection
+			r0Stage.click();
+			yield* browser(settle);
+			assert.equal(r0Stage.dataset.cellFocused, 'true');
+			window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+			yield* browser(settle);
+			assert.equal(r0Stage.dataset.cellFocused, undefined);
+		})
 );
 
-it.live('Table: read-only unsupported model renders single toolbar lock badge and hides create/selection widgets', () =>
-	Effect.gen(function* () {
-		const cat: NonNullable<KindsHost['catalog']> = {
-			payslips: {
-				label: ['code'],
-				record_label: 'record.code',
-				fields: { code: { kind: 'text', label: 'Code' } },
-				grants: { create: 'unsupported', update: 'unsupported', delete: 'unsupported' }
-			}
-		};
-		const { fuselage } = yield* browser(() =>
-			viewFixture({
-				catalog: cat,
-				read: () => ({ rows: [{ id: 'p1', revision: 1, code: 'PAY-001' }], next: null })
-			})
-		);
-		const target = document.body.appendChild(document.createElement('div'));
-		const app = mount(Harness, {
-			target,
-			props: {
-				fuselage,
-				catalog: cat,
-				part: 'table',
-				view: Table,
-				props: {
-					of: 'payslips',
-					columns: ['code'],
-					toolbar: { title: 'Payslips', new: () => {} }
+it.live(
+	'Table: read-only unsupported model renders single toolbar lock badge and hides create/selection widgets',
+	() =>
+		Effect.gen(function* () {
+			const cat: NonNullable<KindsHost['catalog']> = {
+				payslips: {
+					label: ['code'],
+					record_label: 'record.code',
+					fields: { code: { kind: 'text', label: 'Code' } },
+					grants: { create: 'unsupported', update: 'unsupported', delete: 'unsupported' }
 				}
-			}
-		});
-		mounted.push(async () => {
-			await unmount(app);
-			target.remove();
-		});
-		yield* browser(settle);
-		assert.equal(target.querySelectorAll('[data-view-locked]').length, 1);
-		assert.equal(target.querySelectorAll('[data-view-new]').length, 0);
-		assert.equal(target.querySelectorAll('tbody input[type="checkbox"]').length, 0);
-	})
+			};
+			const { fuselage } = yield* browser(() =>
+				viewFixture({
+					catalog: cat,
+					read: () => ({ rows: [{ id: 'p1', revision: 1, code: 'PAY-001' }], next: null })
+				})
+			);
+			const target = document.body.appendChild(document.createElement('div'));
+			const app = mount(Harness, {
+				target,
+				props: {
+					fuselage,
+					catalog: cat,
+					part: 'table',
+					view: Table,
+					props: {
+						of: 'payslips',
+						columns: ['code'],
+						toolbar: { title: 'Payslips', new: () => {} }
+					}
+				}
+			});
+			mounted.push(async () => {
+				await unmount(app);
+				target.remove();
+			});
+			yield* browser(settle);
+			assert.equal(target.querySelectorAll('[data-view-locked]').length, 1);
+			assert.equal(target.querySelectorAll('[data-view-new]').length, 0);
+			assert.equal(target.querySelectorAll('tbody input[type="checkbox"]').length, 0);
+		})
 );
 
 it.live('Board: Shift+ArrowRight moves selected cards atomically and respects grants.moves', () =>
@@ -295,62 +316,71 @@ it.live('Board: Shift+ArrowRight moves selected cards atomically and respects gr
 	})
 );
 
-it.live('DateMatrix: stages valid edits, flags invalid values red, fills compatible cells, and commits on Save', () =>
-	Effect.gen(function* () {
-		const disposeEdge = mount_edge(ManagedRuntime.make(Layer.empty));
-		mounted.push(disposeEdge);
-		const saved: { row: string; column: string; value: string }[][] = [];
-		const target = document.body.appendChild(document.createElement('div'));
-		const app = mount(DateMatrix, {
-			target,
-			props: {
-				title: 'Pricing Matrix',
-				numeric: true,
-				rows: [
-					{ id: 'r1', label: 'SKU-1' },
-					{ id: 'r2', label: 'SKU-2' }
-				],
-				columns: [
-					{ id: 'd1', label: '1', locked: true },
-					{ id: 'd2', label: '2' }
-				],
-				value: () => '100',
-				validate: (_r, _c, raw) => (/^\d+$/.test(raw) ? null : 'Digits only'),
-				on_save: (changes) => {
-					saved.push([...changes]);
+it.live(
+	'DateMatrix: stages valid edits, flags invalid values red, fills compatible cells, and commits on Save',
+	() =>
+		Effect.gen(function* () {
+			const disposeEdge = mount_edge(ManagedRuntime.make(Layer.empty));
+			mounted.push(disposeEdge);
+			const saved: { row: string; column: string; value: string }[][] = [];
+			const target = document.body.appendChild(document.createElement('div'));
+			const app = mount(DateMatrix, {
+				target,
+				props: {
+					title: 'Pricing Matrix',
+					numeric: true,
+					rows: [
+						{ id: 'r1', label: 'SKU-1' },
+						{ id: 'r2', label: 'SKU-2' }
+					],
+					columns: [
+						{ id: 'd1', label: '1', locked: true },
+						{ id: 'd2', label: '2' }
+					],
+					value: () => '100',
+					validate: (_r, _c, raw) => (/^\d+$/.test(raw) ? null : 'Digits only'),
+					on_save: (changes) => {
+						saved.push([...changes]);
+					}
 				}
-			}
-		});
-		mounted.push(async () => {
-			await unmount(app);
-			target.remove();
-		});
-		yield* browser(settle);
+			});
+			mounted.push(async () => {
+				await unmount(app);
+				target.remove();
+			});
+			yield* browser(settle);
 
-		const editableCell = element<HTMLTableCellElement>(target, 'td[data-cell-row="0"][data-cell-col="1"]');
-		editableCell.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
-		window.dispatchEvent(new PointerEvent('pointerup', { button: 0, bubbles: true }));
-		yield* browser(settle);
-		// Invalid paste marks red error and disables Save
-		const dtBad = new DataTransfer();
-		dtBad.setData('text/plain', 'not-a-number');
-		editableCell.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dtBad, bubbles: true, cancelable: true }));
-		yield* browser(settle);
-		assert.equal(target.querySelectorAll('td[data-cell-error]').length, 1);
+			const editableCell = element<HTMLTableCellElement>(
+				target,
+				'td[data-cell-row="0"][data-cell-col="1"]'
+			);
+			editableCell.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+			window.dispatchEvent(new PointerEvent('pointerup', { button: 0, bubbles: true }));
+			yield* browser(settle);
+			// Invalid paste marks red error and disables Save
+			const dtBad = new DataTransfer();
+			dtBad.setData('text/plain', 'not-a-number');
+			editableCell.dispatchEvent(
+				new ClipboardEvent('paste', { clipboardData: dtBad, bubbles: true, cancelable: true })
+			);
+			yield* browser(settle);
+			assert.equal(target.querySelectorAll('td[data-cell-error]').length, 1);
 
-		// Valid paste clears error and stages dirty change; Cmd+A + Cmd+D fills unlocked cell only
-		const dtGood = new DataTransfer();
-		dtGood.setData('text/plain', '250');
-		editableCell.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dtGood, bubbles: true, cancelable: true }));
-		yield* browser(settle);
-		assert.equal(target.querySelectorAll('td[data-cell-error]').length, 0);
-		assert.equal(target.querySelectorAll('td[data-cell-dirty]').length, 1);
+			// Valid paste clears error and stages dirty change; Cmd+A + Cmd+D fills unlocked cell only
+			const dtGood = new DataTransfer();
+			dtGood.setData('text/plain', '250');
+			editableCell.dispatchEvent(
+				new ClipboardEvent('paste', { clipboardData: dtGood, bubbles: true, cancelable: true })
+			);
+			yield* browser(settle);
+			assert.equal(target.querySelectorAll('td[data-cell-error]').length, 0);
+			assert.equal(target.querySelectorAll('td[data-cell-dirty]').length, 1);
 
-		element<HTMLButtonElement>(target, '[data-dirty-save]').click();
-		yield* browser(settle);
-		assert.equal(saved.length, 1);
-		assert.deepEqual(saved[0], [{ row: 'r1', column: 'd2', value: '250' }]);
-	})
+			element<HTMLButtonElement>(target, '[data-dirty-save]').click();
+			yield* browser(settle);
+			assert.equal(saved.length, 1);
+			assert.deepEqual(saved[0], [{ row: 'r1', column: 'd2', value: '250' }]);
+		})
 );
 
 it('EventCalendar timeline view & Timeline j/k keyboard navigation work cleanly', async () => {
@@ -393,8 +423,18 @@ it('EventCalendar timeline view & Timeline j/k keyboard navigation work cleanly'
 		target: tTarget,
 		props: {
 			entries: [
-				{ key: '1', action: 'create', line: ['First'], interaction: { kind: 'pick', onpick: () => {} } },
-				{ key: '2', action: 'update', line: ['Second'], interaction: { kind: 'pick', onpick: () => {} } }
+				{
+					key: '1',
+					action: 'create',
+					line: ['First'],
+					interaction: { kind: 'pick', onpick: () => {} }
+				},
+				{
+					key: '2',
+					action: 'update',
+					line: ['Second'],
+					interaction: { kind: 'pick', onpick: () => {} }
+				}
 			]
 		}
 	});

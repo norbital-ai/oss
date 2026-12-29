@@ -31,7 +31,7 @@ import {
 } from '../src/shell/agent/view.ts';
 import type { StudioChangeSet, ToolBehavior } from '@norbital-ai/host-api';
 import { NUDGE } from '../src/engine/agent/replies.ts';
-import { checkRounds } from '../src/engine/agent/turn-guard.ts';
+import { checkRounds } from '../src/engine/agent/turn-guard.kernel.ts';
 
 const row = (seq: number, o: Partial<AgentRow> = {}): AgentRow => ({
 	id: `m${seq}`,
@@ -100,13 +100,25 @@ describe('script downloads', () => {
 	const file = { ...ref, size: 123 };
 	const project = (result: Json, name = 'run_js', made: Json = []) =>
 		Effect.gen(function* () {
-			const [message] = yield* rowsOf([{
-				r: {
-					id: 'step', conversation: 'c', seq: 1, role: 'tool',
-					content: { id: 'call', assistant: 'a1', name, made, result: JSON.stringify(result) },
-					text: null, state: null, mode: null, as: null, author: null, meta: null, supersedes: null, turn: 't'
+			const [message] = yield* rowsOf([
+				{
+					r: {
+						id: 'step',
+						conversation: 'c',
+						seq: 1,
+						role: 'tool',
+						content: { id: 'call', assistant: 'a1', name, made, result: JSON.stringify(result) },
+						text: null,
+						state: null,
+						mode: null,
+						as: null,
+						author: null,
+						meta: null,
+						supersedes: null,
+						turn: 't'
+					}
 				}
-			}]);
+			]);
 			if (!message) throw new Error('missing tool step');
 			return transcriptRow(message, true, false);
 		});
@@ -139,9 +151,9 @@ describe('script downloads', () => {
 			);
 			expect(row?.files).toEqual([chart, { ...shot, seen: true }, ref]);
 			// a script that answers nothing of the picture it took still shows it
-			expect((yield* project({ clicked: true }, 'run_js', [{ ...shot, size: 9, seen: true }]))?.files).toEqual([
-				{ ...shot, seen: true }
-			]);
+			expect(
+				(yield* project({ clicked: true }, 'run_js', [{ ...shot, size: 9, seen: true }]))?.files
+			).toEqual([{ ...shot, seen: true }]);
 		})
 	);
 });
@@ -261,13 +273,24 @@ describe('source edits on the panel', () => {
 		});
 	});
 	it('names what a memory lookup looked for: its question, else its dates', () => {
-		expect(stepView('request', { to: 'notes', op: { tool: 'archive_note', input: { id: 1 } } })).toMatchObject({ verb: 'Archive note' });
-		expect(stepView('request', { to: 'erp', op: { method: 'POST', path: '/orders' } })).toMatchObject({ verb: 'Sent a request', target: '/orders' });
-		expect(stepView('memory', { search: 'payment terms' })).toMatchObject({ verb: 'Looked in memory for', target: 'payment terms' });
-		expect(stepView('memory', { updated: { from: '2026-12-01', to: '2026-12-07' } })).toMatchObject({
-			target: '2026-12-01 – 2026-12-07'
+		expect(
+			stepView('request', { to: 'notes', op: { tool: 'archive_note', input: { id: 1 } } })
+		).toMatchObject({ verb: 'Archive note' });
+		expect(
+			stepView('request', { to: 'erp', op: { method: 'POST', path: '/orders' } })
+		).toMatchObject({ verb: 'Sent a request', target: '/orders' });
+		expect(stepView('memory', { search: 'payment terms' })).toMatchObject({
+			verb: 'Looked in memory for',
+			target: 'payment terms'
 		});
-		expect(stepView('memory', { created: { from: '2026-12-01' } })).toMatchObject({ target: '2026-12-01' });
+		expect(stepView('memory', { updated: { from: '2026-12-01', to: '2026-12-07' } })).toMatchObject(
+			{
+				target: '2026-12-01 – 2026-12-07'
+			}
+		);
+		expect(stepView('memory', { created: { from: '2026-12-01' } })).toMatchObject({
+			target: '2026-12-01'
+		});
 	});
 	it("reads a host tool's step by the view it declared, never by its name", () => {
 		const view = {
@@ -324,7 +347,9 @@ describe('source edits on the panel', () => {
 		);
 		expect(stepView('task', { action: 'read', task_id: 'c' }).verb).toBe('Checked a subagent');
 		expect(stepView('task', { action: 'stop', task_id: 'c' }).verb).toBe('Stopped a subagent');
-		expect(stepView('query', { model: 'sys_user', read: { name: 'default', limit: 5 } }).target).toBe('sys user');
+		expect(
+			stepView('query', { model: 'sys_user', read: { name: 'default', limit: 5 } }).target
+		).toBe('sys user');
 	});
 });
 
@@ -480,12 +505,17 @@ describe('a sub-agent chip', () => {
 			childStatus([row(1), row(2, { role: 'assistant', tag: 'reply', asked: true })], 'idle')
 		).toBe('asking');
 		expect(childStatus([row(1), reply(2, undefined, 'failed')], 'idle')).toBe('failed');
-		expect(childStatus([row(1), step, row(3, { role: 'tool', state: 'confirm' })], 'idle')).toBe('waiting');
+		expect(childStatus([row(1), step, row(3, { role: 'tool', state: 'confirm' })], 'idle')).toBe(
+			'waiting'
+		);
 	});
 	it('brings its card to the person while its latest report says it waits for them', () => {
 		const report = (seq: number, conversation: string, held?: true) =>
 			row(seq, { report: { conversation, ...(held && { held }) } });
-		expect(held_agents([report(1, 'a', true), report(2, 'b', true), report(3, 'c')])).toEqual(['a', 'b']);
+		expect(held_agents([report(1, 'a', true), report(2, 'b', true), report(3, 'c')])).toEqual([
+			'a',
+			'b'
+		]);
 		expect(held_agents([report(1, 'a', true), report(2, 'a')])).toEqual([]);
 	});
 });
@@ -548,7 +578,11 @@ describe('Studio outcomes outside the folded steps', () => {
 		expect(
 			failedVerbs([
 				row(1, { role: 'tool', tool: tool('read', '{}') }),
-				failed('browser', '{"member":"browser.download","args":["https://a.test/x"]}', '{"error":"404"}')
+				failed(
+					'browser',
+					'{"member":"browser.download","args":["https://a.test/x"]}',
+					'{"error":"404"}'
+				)
 			])
 		).toEqual(['Downloaded']);
 		// a failed call that succeeded on retry in the same group stays quiet
@@ -556,7 +590,11 @@ describe('Studio outcomes outside the folded steps', () => {
 			failedVerbs([
 				failed('run', '{"automation":"automation.daily"}', '{"error":"denied"}'),
 				row(2, { role: 'tool', tool: tool('run', '{"automation":"daily"}') }),
-				failed('browser', '{"member":"browser.download","args":["https://a.test/x"]}', '{"error":"404"}')
+				failed(
+					'browser',
+					'{"member":"browser.download","args":["https://a.test/x"]}',
+					'{"error":"404"}'
+				)
 			])
 		).toEqual(['Downloaded']);
 	});
@@ -703,8 +741,11 @@ describe('Studio outcomes outside the folded steps', () => {
 });
 
 it('names every operation in a shared approval without internal model prefixes', () => {
-	expect(stepView('act', { acts: { 'sys_envoy.create': [], 'sys_envoy_channel.create': [], 'jobs.update': [] } }).verb)
-		.toBe('Create envoy, Create envoy channel, Update jobs');
+	expect(
+		stepView('act', {
+			acts: { 'sys_envoy.create': [], 'sys_envoy_channel.create': [], 'jobs.update': [] }
+		}).verb
+	).toBe('Create envoy, Create envoy channel, Update jobs');
 });
 
 it('a clipped atomic act still names its first write', () => {
@@ -719,7 +760,10 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 			...Array.from({ length: 12 }, (_, i) => ({
 				seq: i + 1,
 				tool: 'query',
-				args: JSON.stringify({ model: 'contacts', read: { name: 'default', limit: 4, after: `c${i}` } }),
+				args: JSON.stringify({
+					model: 'contacts',
+					read: { name: 'default', limit: 4, after: `c${i}` }
+				}),
 				ms: 5,
 				ok: true,
 				summary: 'contacts: 4 rows'
@@ -779,13 +823,62 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 
 	it('detects interleaved multi-tool loops (A, B, A, B, A, B) losslessly in compressTraceFlow', () => {
 		const interleaved = [
-			{ seq: 1, tool: 'query', args: '{"model":"companies","read":{"name":"default"}}', ms: 5, ok: true, summary: 'companies: 3 rows' },
-			{ seq: 2, tool: 'query', args: '{"model":"contacts","read":{"name":"default","where":{"company":"c1"}}}', ms: 3, ok: true, summary: 'contacts: 1 row' },
-			{ seq: 3, tool: 'query', args: '{"model":"projects","read":{"name":"default","where":{"company":"c1"}}}', ms: 4, ok: true, summary: 'projects: 2 rows' },
-			{ seq: 4, tool: 'query', args: '{"model":"contacts","read":{"name":"default","where":{"company":"c2"}}}', ms: 3, ok: true, summary: 'contacts: 2 rows' },
-			{ seq: 5, tool: 'query', args: '{"model":"projects","read":{"name":"default","where":{"company":"c2"}}}', ms: 4, ok: true, summary: 'projects: 1 row' },
-			{ seq: 6, tool: 'query', args: '{"model":"contacts","read":{"name":"default","where":{"company":"c3"}}}', ms: 2, ok: false, summary: 'timeout' },
-			{ seq: 7, tool: 'query', args: '{"model":"projects","read":{"name":"default","where":{"company":"c3"}}}', ms: 3, ok: true, summary: 'projects: 0 rows' }
+			{
+				seq: 1,
+				tool: 'query',
+				args: '{"model":"companies","read":{"name":"default"}}',
+				ms: 5,
+				ok: true,
+				summary: 'companies: 3 rows'
+			},
+			{
+				seq: 2,
+				tool: 'query',
+				args: '{"model":"contacts","read":{"name":"default","where":{"company":"c1"}}}',
+				ms: 3,
+				ok: true,
+				summary: 'contacts: 1 row'
+			},
+			{
+				seq: 3,
+				tool: 'query',
+				args: '{"model":"projects","read":{"name":"default","where":{"company":"c1"}}}',
+				ms: 4,
+				ok: true,
+				summary: 'projects: 2 rows'
+			},
+			{
+				seq: 4,
+				tool: 'query',
+				args: '{"model":"contacts","read":{"name":"default","where":{"company":"c2"}}}',
+				ms: 3,
+				ok: true,
+				summary: 'contacts: 2 rows'
+			},
+			{
+				seq: 5,
+				tool: 'query',
+				args: '{"model":"projects","read":{"name":"default","where":{"company":"c2"}}}',
+				ms: 4,
+				ok: true,
+				summary: 'projects: 1 row'
+			},
+			{
+				seq: 6,
+				tool: 'query',
+				args: '{"model":"contacts","read":{"name":"default","where":{"company":"c3"}}}',
+				ms: 2,
+				ok: false,
+				summary: 'timeout'
+			},
+			{
+				seq: 7,
+				tool: 'query',
+				args: '{"model":"projects","read":{"name":"default","where":{"company":"c3"}}}',
+				ms: 3,
+				ok: true,
+				summary: 'projects: 0 rows'
+			}
 		];
 		const flow = compressTraceFlow(interleaved);
 		expect(flow).toHaveLength(2);
@@ -811,14 +904,40 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 			'{"broken json'
 		] as const;
 		const loopedWithFailure = [
-			{ seq: 1, tool: 'query', args: '{"model":"items","read":{"name":"default"}}', ms: 10, ok: true, summary: 'items: 2 rows' },
-			{ seq: 2, tool: 'query', args: '{"model":"items","read":{"name":"default"}}', ms: 12, ok: false, summary: longA },
-			{ seq: 3, tool: 'query', args: '{"model":"items","read":{"name":"default"}}', ms: 8, ok: true, summary: 'items: 3 rows' },
+			{
+				seq: 1,
+				tool: 'query',
+				args: '{"model":"items","read":{"name":"default"}}',
+				ms: 10,
+				ok: true,
+				summary: 'items: 2 rows'
+			},
+			{
+				seq: 2,
+				tool: 'query',
+				args: '{"model":"items","read":{"name":"default"}}',
+				ms: 12,
+				ok: false,
+				summary: longA
+			},
+			{
+				seq: 3,
+				tool: 'query',
+				args: '{"model":"items","read":{"name":"default"}}',
+				ms: 8,
+				ok: true,
+				summary: 'items: 3 rows'
+			},
 			{ seq: 4, tool: 'query', args: brokenJson, ms: 3, ok: false, summary: xss },
 			{ seq: 5, tool: 'http', args: JSON.stringify({ url: bidi }), ms: 9, ok: true, summary: bidi }
 		];
 		const rail = collapseScriptTrace(loopedWithFailure);
-		expect(rail[0]).toMatchObject({ count: 3, ok: false, failedCount: 1, summary: '2 ok, 1 failed' });
+		expect(rail[0]).toMatchObject({
+			count: 3,
+			ok: false,
+			failedCount: 1,
+			summary: '2 ok, 1 failed'
+		});
 		expect(rail.length).toBe(3);
 		expect(() => stepView('run_js', { code: longA }, undefined, loopedWithFailure)).not.toThrow();
 	});

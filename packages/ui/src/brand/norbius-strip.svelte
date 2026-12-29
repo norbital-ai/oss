@@ -66,13 +66,13 @@ Norbius's mark: a band of dots that moves with the agent's state.
 
 <style>
 	.norbital-norbius-strip {
-		--strip-accent: var(--product-icon-accent, var(--color-brand));
+		--strip-accent: var(--product-icon-accent, var(--brand));
 		color: currentColor;
 		contain: strict;
 	}
 	.norbital-norbius-strip[data-state='error'] {
-		color: var(--color-destructive);
-		--strip-accent: var(--color-destructive);
+		color: var(--destructive);
+		--strip-accent: var(--destructive);
 	}
 	[data-swatch] {
 		position: absolute;

@@ -21,7 +21,9 @@ export function bindLedgers(x: ToolContext, add: AddTool): void {
 			const card = consentOf(x).ask(stopRunTool.name, { id }, 'stop a run');
 			if (card !== undefined) return card;
 			const run = yield* stopRun(x.authority, id);
-			return Option.isNone(run) ? err(`You see no run ${id} in full, so you cannot stop it.`) : ok(run.value);
+			return Option.isNone(run)
+				? err(`You see no run ${id} in full, so you cannot stop it.`)
+				: ok(run.value);
 		});
 	add(logsTool, function* (read) {
 		return ok(yield* logPage({ logs: x.logs, db }, x.authority, read));

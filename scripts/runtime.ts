@@ -1,4 +1,4 @@
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { ConfigProvider, Context, Layer } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 export const ProcessEnvironment = Context.Service<Readonly<Record<string, string | undefined>>>(
@@ -6,7 +6,7 @@ export const ProcessEnvironment = Context.Service<Readonly<Record<string, string
 );
 /** The script's single Node/config boundary; children receive their environment explicitly. */
 export const ScriptLive = Layer.mergeAll(
-	NodeServices.layer,
+	BunServices.layer,
 	FetchHttpClient.layer,
 	ConfigProvider.layer(ConfigProvider.fromEnv()),
 	Layer.succeed(ProcessEnvironment, { ...process.env })

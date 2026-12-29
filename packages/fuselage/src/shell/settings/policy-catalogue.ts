@@ -5,7 +5,11 @@
 import { Option, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import type { EngineManifest, GrantData, LimitData } from '../../engine/manifest.ts';
-import type { PolicyGrantView, PolicyLimitView, PolicySummary } from '../../protocol/shell-schemas.ts';
+import type {
+	PolicyGrantView,
+	PolicyLimitView,
+	PolicySummary
+} from '../../protocol/shell-schemas.ts';
 
 /** Engine member defaults (`engine/access/authority.ts` `DEFAULTS`). */
 export const MEMBER_RATE_DEFAULTS: readonly Omit<PolicyLimitView, 'source'>[] = [
@@ -82,7 +86,11 @@ const projectMoves = (
 	return entries.length === 0 ? null : Object.fromEntries(entries);
 };
 
-const projectGrant = (manifest: EngineManifest, model: string, grant: GrantData): PolicyGrantView => ({
+const projectGrant = (
+	manifest: EngineManifest,
+	model: string,
+	grant: GrantData
+): PolicyGrantView => ({
 	model,
 	queries: Object.entries(grant.queries ?? {})
 		.sort(([a], [b]) => a.localeCompare(b))
@@ -128,7 +136,11 @@ const declaredLimitRules = (
 	envoyOnly: boolean
 ): PolicyLimitView[] => {
 	const one = (item: LimitData): PolicyLimitView => {
-		const raw: { readonly key: string; readonly rate: string; readonly per: PolicyLimitView['per'] } =
+		const raw: {
+			readonly key: string;
+			readonly rate: string;
+			readonly per: PolicyLimitView['per'];
+		} =
 			typeof item === 'string'
 				? { key, rate: item, per: key.startsWith('envoys.') ? 'sender' : 'actor' }
 				: { key, rate: item.rate, per: item.per };
@@ -259,8 +271,7 @@ export function policyCatalogue(
 					source: 'default' as const
 				}));
 			const capAutomations = [...(spec.capabilities?.automations ?? [])];
-			const platformLimits: PolicyLimitView[] =
-				capAutomations.length > 0 ? [START_RATE_LIMIT] : [];
+			const platformLimits: PolicyLimitView[] = capAutomations.length > 0 ? [START_RATE_LIMIT] : [];
 
 			return {
 				name,

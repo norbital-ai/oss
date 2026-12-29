@@ -1,7 +1,7 @@
 import type { AgentRow } from '../../protocol/wire.ts';
 
 export function context_meter(rows: readonly AgentRow[]) {
-	const usages = rows.flatMap((row) => row.usage === undefined ? [] : [row.usage]);
+	const usages = rows.flatMap((row) => (row.usage === undefined ? [] : [row.usage]));
 	const last = usages.findLast((u) => u.context !== undefined && u.window !== undefined);
 	const costs = usages.filter((u) => typeof u.cost === 'number');
 	return {

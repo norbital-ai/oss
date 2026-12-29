@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { afterAll } from 'vitest';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, FileSystem, Schema } from 'effect';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { artifact_hash, CONTRACT, read_artifact } from '../src/engine/artifact/read.ts';
 import { tree_hash } from '@norbital-ai/host-api';
 import { prepare_migrations } from '../../fuselage-cli/src/compiler/migrations.ts';
@@ -102,7 +102,9 @@ describe('the wire Schemas', () => {
 			add: [{ view: 'v', read }],
 			drop: ['w']
 		});
-		trip(LiveReply, { errors: [{ view: 'v', code: 'too_many_subscriptions', message: 'too many' }] });
+		trip(LiveReply, {
+			errors: [{ view: 'v', code: 'too_many_subscriptions', message: 'too many' }]
+		});
 		for (const frame of [
 			{ t: 'hello', conn: 'c', v: 0 },
 			{ t: 'answer', view: 'v', v: 1, value: [], arrivals: [{ id: 'o1' }] },
@@ -148,7 +150,14 @@ describe('the wire Schemas', () => {
 			tag: null,
 			author: null,
 			files: [{ id: 'f1', name: 'a.png', mime: 'image/png' }],
-			tool: { name: 'read', behavior: { data: true }, failed: false, running: true, args: '{}', ms: 3 },
+			tool: {
+				name: 'read',
+				behavior: { data: true },
+				failed: false,
+				running: true,
+				args: '{}',
+				ms: 3
+			},
 			compact: { cutoff: 4, keep: ['m0'], origin: 'manual' }
 		});
 		trip(AgentRow, {
@@ -265,7 +274,9 @@ describe('the status map', () => {
 			status: 404,
 			body: { error: { code: 'unknown_callable', message: "there is no callable 'x'" } }
 		});
-		expect(wire_error(FuselageError.make('invalid', 'decode', 'the body is not JSON')).status).toBe(400);
+		expect(wire_error(FuselageError.make('invalid', 'decode', 'the body is not JSON')).status).toBe(
+			400
+		);
 		expect(wire_error(new Error('secret detail'))).toEqual({
 			status: 500,
 			body: { error: { code: 'internal', message: 'The request failed.' } }
@@ -289,7 +300,9 @@ describe('the own callables', () => {
 			'None'
 		);
 		expect(decode({ callable: 'run', input: { automation: 'nightly' } })._tag).toBe('Some');
-		expect(decode({ callable: 'start', input: { automation: 'nightly', id: 'r1' } })._tag).toBe('None');
+		expect(decode({ callable: 'start', input: { automation: 'nightly', id: 'r1' } })._tag).toBe(
+			'None'
+		);
 		expect(
 			decode({
 				callable: 'approvals.decide',
@@ -299,12 +312,27 @@ describe('the own callables', () => {
 			value: { input: { request_id: 'r', revision: 3, decision: 'approve', reason: 'Reviewed.' } }
 		});
 		expect(
-			decode({ callable: 'approvals.decide', input: { request_id: 'r', revision: 1, decision: 'maybe' } })._tag
+			decode({
+				callable: 'approvals.decide',
+				input: { request_id: 'r', revision: 1, decision: 'maybe' }
+			})._tag
 		).toBe('None');
-		expect(decode({ callable: 'approvals.decide', input: { request_id: 'r', revision: 2, decision: 'request_changes' } })._tag).toBe('Some');
-		expect(decode({ callable: 'approvals.decide', input: { requestId: 'r', decision: 'approve' } })._tag).toBe('None');
+		expect(
+			decode({
+				callable: 'approvals.decide',
+				input: { request_id: 'r', revision: 2, decision: 'request_changes' }
+			})._tag
+		).toBe('Some');
+		expect(
+			decode({ callable: 'approvals.decide', input: { requestId: 'r', decision: 'approve' } })._tag
+		).toBe('None');
 		for (const revision of [undefined, '1', 1.5, null])
-			expect(decode({ callable: 'approvals.decide', input: { request_id: 'r', revision, decision: 'approve' } })._tag).toBe('None');
+			expect(
+				decode({
+					callable: 'approvals.decide',
+					input: { request_id: 'r', revision, decision: 'approve' }
+				})._tag
+			).toBe('None');
 		expect(decode({ callable: 'sys_notification.mark_read', input: { all: true } })._tag).toBe(
 			'Some'
 		);
@@ -408,7 +436,7 @@ const migrations = await Effect.runPromise(
 		const dir = yield* fs.makeTempDirectory({ prefix: 'fuselage-artifact-migrations-' });
 		yield* prepare_migrations(dir, workspace, { kind: 'generate' });
 		return join(dir, 'migrations');
-	}).pipe(Effect.provide(Pristine.layer), Effect.provide(NodeServices.layer))
+	}).pipe(Effect.provide(Pristine.layer), Effect.provide(BunServices.layer))
 );
 afterAll(() => rmSync(dirname(migrations), { recursive: true, force: true }));
 /** A minimal built artifact: the manifest, a guest, one client document and one asset, digests recorded. */
@@ -456,18 +484,25 @@ describe('the artifact a host reads', () => {
 			expect((yield* read_artifact(dir)).manifest.workspace.tz).toBe('Asia/Singapore');
 			expect((yield* read_artifact(dir)).artifact.handle).toBe('norbital-test');
 			expect((yield* read_artifact(dir)).dir).toBe(dir);
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
-	it.effect('keeps guest source maps under their current public key without changing the verified code', () =>
-		Effect.gen(function* () {
-			const dir = yield* built;
-			const map = JSON.stringify({ version: 3, sources: ['workspace.ts'], names: [], mappings: '' });
-			const fs = yield* FileSystem.FileSystem;
-			yield* fs.writeFileString(join(dir, 'guest.mjs.map'), map);
-			const artifact = yield* read_artifact(dir);
-			expect(artifact.guest.source_map).toBe(map);
-			expect(artifact.guest).not.toHaveProperty('sourceMap');
-		}).pipe(Effect.provide(NodeServices.layer))
+	it.effect(
+		'keeps guest source maps under their current public key without changing the verified code',
+		() =>
+			Effect.gen(function* () {
+				const dir = yield* built;
+				const map = JSON.stringify({
+					version: 3,
+					sources: ['workspace.ts'],
+					names: [],
+					mappings: ''
+				});
+				const fs = yield* FileSystem.FileSystem;
+				yield* fs.writeFileString(join(dir, 'guest.mjs.map'), map);
+				const artifact = yield* read_artifact(dir);
+				expect(artifact.guest.source_map).toBe(map);
+				expect(artifact.guest).not.toHaveProperty('sourceMap');
+			}).pipe(Effect.provide(BunServices.layer))
 	);
 
 	it.effect('refuses tampered code and every tree covered by the whole artifact digest', () =>
@@ -487,7 +522,7 @@ describe('the artifact a host reads', () => {
 				yield* fs.writeFileString(file, 'changed after the artifact was sealed');
 				expect(yield* Effect.flip(read_artifact(dir))).toMatchObject({ code: 'artifact_digest' });
 			}
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 
 	it.effect(
@@ -506,7 +541,7 @@ describe('the artifact a host reads', () => {
 				expect(yield* Effect.flip(read_artifact(join(other, 'nowhere')))).toMatchObject({
 					message: expect.stringMatching(/holds no artifact.json/)
 				});
-			}).pipe(Effect.provide(NodeServices.layer))
+			}).pipe(Effect.provide(BunServices.layer))
 	);
 });
 
@@ -542,56 +577,59 @@ describe("a workspace's pages", () => {
 						'cache-control': 'public, max-age=31536000, immutable'
 					}
 				});
-			}).pipe(Effect.provide(NodeServices.layer))
+			}).pipe(Effect.provide(BunServices.layer))
 	);
-	it.effect(
-		'serve the client build, then the workspace assets, then the document',
-		() =>
-			Effect.gen(function* () {
-				const dir = yield* built;
-				expect(yield* client_page(dir, '/app.js')).toEqual({
-					file: join(dir, 'client', 'app.js'),
-					document: false,
-					headers: { 'content-type': 'text/javascript', 'cache-control': 'no-cache' }
-				});
-				expect((yield* client_page(dir, '/assets/logo.png'))?.headers).toEqual({
-					'content-type': 'image/png',
-					'cache-control': 'public, max-age=31536000, immutable'
-				});
-				expect(yield* client_page(dir, '/__fuselage')).toBeUndefined();
-				expect(yield* client_page(dir, '/__fuselage/nope')).toBeUndefined();
-				expect(yield* client_page(dir, '/orders/o1')).toEqual({
-					file: join(dir, 'client', 'index.html'),
-					document: true,
-					headers: {
-						'content-type': 'text/html; charset=utf-8',
-						'cache-control': 'no-cache'
-					}
-				});
-				// never a file outside the build or the assets
-				expect((yield* client_page(dir, '/../manifest.json'))?.document).toBe(true);
-				expect((yield* client_page(dir, '/manifest.json'))?.document).toBe(true);
-				const fs = yield* FileSystem.FileSystem;
-				expect(
-					yield* client_page(
-						yield* fs.makeTempDirectoryScoped({ prefix: 'fuselage-empty-' }),
-						'/'
-					)
-				).toBeUndefined();
-			}).pipe(Effect.provide(NodeServices.layer))
+	it.effect('serve the client build, then the workspace assets, then the document', () =>
+		Effect.gen(function* () {
+			const dir = yield* built;
+			expect(yield* client_page(dir, '/app.js')).toEqual({
+				file: join(dir, 'client', 'app.js'),
+				document: false,
+				headers: { 'content-type': 'text/javascript', 'cache-control': 'no-cache' }
+			});
+			expect((yield* client_page(dir, '/assets/logo.png'))?.headers).toEqual({
+				'content-type': 'image/png',
+				'cache-control': 'public, max-age=31536000, immutable'
+			});
+			expect(yield* client_page(dir, '/__fuselage')).toBeUndefined();
+			expect(yield* client_page(dir, '/__fuselage/nope')).toBeUndefined();
+			expect(yield* client_page(dir, '/orders/o1')).toEqual({
+				file: join(dir, 'client', 'index.html'),
+				document: true,
+				headers: {
+					'content-type': 'text/html; charset=utf-8',
+					'cache-control': 'no-cache'
+				}
+			});
+			// never a file outside the build or the assets
+			expect((yield* client_page(dir, '/../manifest.json'))?.document).toBe(true);
+			expect((yield* client_page(dir, '/manifest.json'))?.document).toBe(true);
+			const fs = yield* FileSystem.FileSystem;
+			expect(
+				yield* client_page(yield* fs.makeTempDirectoryScoped({ prefix: 'fuselage-empty-' }), '/')
+			).toBeUndefined();
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 });
 
 it('normalizes stored questions and rejects contradictory or unusable choices', () => {
 	const question = 'Where?';
-	expect(trip(AgentQuestion, {question, options: ['A, B','C'], multiple: true})).toEqual({
-		question, items: [{prompt: question, kind: 'multiple', options: ['A, B','C']}]
+	expect(trip(AgentQuestion, { question, options: ['A, B', 'C'], multiple: true })).toEqual({
+		question,
+		items: [{ prompt: question, kind: 'multiple', options: ['A, B', 'C'] }]
 	});
 	for (const item of [
-		{ kind: 'single' }, { kind: 'multiple', options: [] },
-		{ kind: 'multiple', options: [' '] }, { kind: 'single', options: ['A','A'] },
+		{ kind: 'single' },
+		{ kind: 'multiple', options: [] },
+		{ kind: 'multiple', options: [' '] },
+		{ kind: 'single', options: ['A', 'A'] },
 		{ kind: 'text', options: ['A'] }
 	]) {
-		expect(Schema.decodeUnknownOption(AgentQuestion)({question, items: [{prompt: question, ...item}]})._tag).toBe('None');
+		expect(
+			Schema.decodeUnknownOption(AgentQuestion)({
+				question,
+				items: [{ prompt: question, ...item }]
+			})._tag
+		).toBe('None');
 	}
 });

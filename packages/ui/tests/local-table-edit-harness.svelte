@@ -40,7 +40,8 @@
 	const ctx: UiContext = { ui: { fuselage: client, kinds: {} } };
 </script>
 
-<Table {ctx}
+<Table
+	{ctx}
 	of={rows}
 	key="local-edit"
 	columns={[

@@ -3,7 +3,7 @@ import { required } from './kit.ts';
 // file in the multimodal shape, vectors in input order, a rate limit retried after `retry-after`, the provider's charge
 // metered; a model that does not take images refused unless its listing did not answer and the host tolerates that.
 import { describe, expect, it } from '@effect/vitest';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import { Effect, Fiber, Layer, Stream, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { HttpClient, HttpClientResponse } from 'effect/http';
@@ -31,7 +31,7 @@ const fake = (answer: (seen: Seen, n: number) => Response) => {
 		client,
 		seen,
 		provide: Effect.provide(
-			Layer.merge(NodeCrypto.layer, Layer.succeed(HttpClient.HttpClient, client))
+			Layer.merge(BunCrypto.layer, Layer.succeed(HttpClient.HttpClient, client))
 		)
 	};
 };
@@ -80,7 +80,9 @@ describe('open_ai_embeddings', () => {
 				const metered: [number, string][] = [];
 				const reads: [string, number][] = [];
 				const http = fake((s) => {
-					const input = Schema.decodeUnknownSync(Schema.Struct({ input: Schema.Array(Schema.Unknown) }))(s.body).input;
+					const input = Schema.decodeUnknownSync(
+						Schema.Struct({ input: Schema.Array(Schema.Unknown) })
+					)(s.body).input;
 					// out of order: the vectors follow `index`
 					return json({
 						id: `call-${input.length}`,
@@ -214,7 +216,7 @@ describe('open_ai_embeddings', () => {
 					})
 			});
 			const call = () =>
-				embed(['a'], 'default').pipe(Effect.provide(NodeCrypto.layerSecureRandom), http.provide);
+				embed(['a'], 'default').pipe(Effect.provide(BunCrypto.layerSecureRandom), http.provide);
 			expect(yield* call()).toEqual([[1]]);
 			expect(metered[0]).toMatch(/^embed:[0-9a-f-]{36}$/);
 			id = 'provider-id';
@@ -331,7 +333,9 @@ it.effect(
 					return json({ error: 'unexpected' }, 503);
 				});
 			const endpoint = { base_url: 'https://openrouter.ai/api/v1' };
-			const http = reading(() => new Response(page, { headers: { 'content-type': 'text/markdown' } }));
+			const http = reading(
+				() => new Response(page, { headers: { 'content-type': 'text/markdown' } })
+			);
 			const catalogue = yield* models(endpoint).pipe(http.provide);
 			expect(catalogue.cancellable).toEqual(['openai', 'deepinfra', 'aion-labs']);
 			expect([...catalogue.stoppable]).toEqual(['v/cancels', 'v/finishes', 'v/unread']);
@@ -345,7 +349,9 @@ it.effect(
 			expect(http.seen.some((s) => s.url.includes('/endpoints'))).toBe(false);
 			expect(http.seen).toHaveLength(4);
 			// an unreadable page cancels nothing: no model is stoppable and the listing is retried as unread
-			const down = yield* models(endpoint).pipe(reading(() => new Response('gone', { status: 404 })).provide);
+			const down = yield* models(endpoint).pipe(
+				reading(() => new Response('gone', { status: 404 })).provide
+			);
 			expect(down.cancellable).toEqual([]);
 			expect(down.stoppable.size).toBe(0);
 			expect(down.unread).toBe(true);
@@ -353,9 +359,9 @@ it.effect(
 			const other = fake((s) =>
 				json({ data: s.url.endsWith('/embeddings/models') ? [] : [agent('v/local')] })
 			);
-			expect([...(yield* models({ base_url: 'https://ai.example/v1' }).pipe(other.provide)).stoppable]).toEqual([
-				'v/local'
-			]);
+			expect([
+				...(yield* models({ base_url: 'https://ai.example/v1' }).pipe(other.provide)).stoppable
+			]).toEqual(['v/local']);
 			expect(other.seen).toHaveLength(2);
 		})
 );

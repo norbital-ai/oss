@@ -5,7 +5,13 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 <script lang="ts" module>
 	import type { Json, UiContext } from '../client/contract.js';
 	import type { Snippet } from 'svelte';
-	import type { CalendarEvent, CalendarResource, CalendarView, CreateSlot, EventRenderContext } from './calendar.js';
+	import type {
+		CalendarEvent,
+		CalendarResource,
+		CalendarView,
+		CreateSlot,
+		EventRenderContext
+	} from './calendar.js';
 	import type { ActionGrant } from '../kinds/context.js';
 
 	type EventCalendarSharedProps = {
@@ -310,80 +316,86 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		readonly endRaw: Value;
 		readonly resourceRaw: Value;
 	};
-	const projectedModel = $derived.by((): {
-		readonly events: readonly CalendarEvent[];
-		readonly resources: readonly CalendarResource[];
-		readonly rowsById: ReadonlyMap<string, ProjectedRow>;
-	} => {
-		if (modelProps === null || modelQuery === null || modelQuery.kind !== 'ready') {
-			return { events: [], resources: [], rowsById: new Map() };
-		}
-		const outEvents: CalendarEvent[] = [];
-		const seenResources = new Map<string, CalendarResource>();
-		const rowsById = new Map<string, ProjectedRow>();
-		for (const source of modelQuery.value.rows) {
-			const row = unref(catalog, modelProps.of, shownFields, [source])[0] ?? source;
-			const startRaw = row[modelProps.start] ?? null;
-			const endRaw = row[modelProps.end] ?? null;
-			if (typeof startRaw !== 'string' || typeof endRaw !== 'string') continue;
-			const startAt = dateValue(storedAs(startKind), startRaw, zone);
-			const endAt = dateValue(storedAs(endKind), endRaw, zone);
-			if (startAt === undefined || endAt === undefined) continue;
-
-			const rawTitle = modelProps.title !== undefined ? row[modelProps.title] : undefined;
-			const explicitTitle = typeof rawTitle === 'string' ? rawTitle : '';
-			const evTitle = explicitTitle || recordText(exposure, row) || source.id;
-
-			const resRaw = resourceField !== undefined ? (row[resourceField] ?? null) : null;
-			const resId = typeof resRaw === 'string' && resRaw !== '' ? resRaw : undefined;
-			if (resId !== undefined && !seenResources.has(resId)) {
-				const resLabel =
-					resourceField !== undefined ? (refOf(row, resourceField)?.text ?? resId) : resId;
-				seenResources.set(resId, { id: resId, label: resLabel });
+	const projectedModel = $derived.by(
+		(): {
+			readonly events: readonly CalendarEvent[];
+			readonly resources: readonly CalendarResource[];
+			readonly rowsById: ReadonlyMap<string, ProjectedRow>;
+		} => {
+			if (modelProps === null || modelQuery === null || modelQuery.kind !== 'ready') {
+				return { events: [], resources: [], rowsById: new Map() };
 			}
+			const outEvents: CalendarEvent[] = [];
+			const seenResources = new Map<string, CalendarResource>();
+			const rowsById = new Map<string, ProjectedRow>();
+			for (const source of modelQuery.value.rows) {
+				const row = unref(catalog, modelProps.of, shownFields, [source])[0] ?? source;
+				const startRaw = row[modelProps.start] ?? null;
+				const endRaw = row[modelProps.end] ?? null;
+				if (typeof startRaw !== 'string' || typeof endRaw !== 'string') continue;
+				const startAt = dateValue(storedAs(startKind), startRaw, zone);
+				const endAt = dateValue(storedAs(endKind), endRaw, zone);
+				if (startAt === undefined || endAt === undefined) continue;
 
-			let editable = canMoveEvents;
-			let lockedReason: string | undefined = editable
-				? undefined
-				: updateGrant === 'denied'
-					? t('calendarNoEditPermission')
-					: t('readOnly');
-			if (editable && exposure?.locks !== undefined) {
-				for (const lock of exposure.locks) {
-					if (
-						matchesLock(source, lock.where) &&
-						(!(lock.except?.includes(modelProps.start) ?? false) ||
-							!(lock.except?.includes(modelProps.end) ?? false))
-					) {
-						editable = false;
-						lockedReason = t('calendarLockedRecord');
-						break;
+				const rawTitle = modelProps.title !== undefined ? row[modelProps.title] : undefined;
+				const explicitTitle = typeof rawTitle === 'string' ? rawTitle : '';
+				const evTitle = explicitTitle || recordText(exposure, row) || source.id;
+
+				const resRaw = resourceField !== undefined ? (row[resourceField] ?? null) : null;
+				const resId = typeof resRaw === 'string' && resRaw !== '' ? resRaw : undefined;
+				if (resId !== undefined && !seenResources.has(resId)) {
+					const resLabel =
+						resourceField !== undefined ? (refOf(row, resourceField)?.text ?? resId) : resId;
+					seenResources.set(resId, { id: resId, label: resLabel });
+				}
+
+				let editable = canMoveEvents;
+				let lockedReason: string | undefined = editable
+					? undefined
+					: updateGrant === 'denied'
+						? t('calendarNoEditPermission')
+						: t('readOnly');
+				if (editable && exposure?.locks !== undefined) {
+					for (const lock of exposure.locks) {
+						if (
+							matchesLock(source, lock.where) &&
+							(!(lock.except?.includes(modelProps.start) ?? false) ||
+								!(lock.except?.includes(modelProps.end) ?? false))
+						) {
+							editable = false;
+							lockedReason = t('calendarLockedRecord');
+							break;
+						}
 					}
 				}
-			}
-			const held = approvalOf(source);
-			if (editable && held !== null && (held.pending_delete === true || held.status === 'Pending')) {
-				editable = false;
-				lockedReason =
-					fuselage !== undefined ? lockText(fuselage, held) : t('calendarHeldForApproval');
-			}
+				const held = approvalOf(source);
+				if (
+					editable &&
+					held !== null &&
+					(held.pending_delete === true || held.status === 'Pending')
+				) {
+					editable = false;
+					lockedReason =
+						fuselage !== undefined ? lockText(fuselage, held) : t('calendarHeldForApproval');
+				}
 
-			const allDay = allDayField !== undefined ? row[allDayField] === true : isDateOnly;
-			const edge = (v: DateValue) => (allDay ? localDate(v) : v.toDate(zone));
-			rowsById.set(source.id, { source, row, startRaw, endRaw, resourceRaw: resRaw });
-			outEvents.push({
-				id: source.id,
-				start: edge(startAt),
-				end: edge(endAt),
-				title: evTitle,
-				...(resId === undefined ? {} : { resource: resId }),
-				...(allDay ? { all_day: true } : {}),
-				editable,
-				...(lockedReason === undefined ? {} : { locked_reason: lockedReason })
-			});
+				const allDay = allDayField !== undefined ? row[allDayField] === true : isDateOnly;
+				const edge = (v: DateValue) => (allDay ? localDate(v) : v.toDate(zone));
+				rowsById.set(source.id, { source, row, startRaw, endRaw, resourceRaw: resRaw });
+				outEvents.push({
+					id: source.id,
+					start: edge(startAt),
+					end: edge(endAt),
+					title: evTitle,
+					...(resId === undefined ? {} : { resource: resId }),
+					...(allDay ? { all_day: true } : {}),
+					editable,
+					...(lockedReason === undefined ? {} : { locked_reason: lockedReason })
+				});
+			}
+			return { events: outEvents, resources: [...seenResources.values()], rowsById };
 		}
-		return { events: outEvents, resources: [...seenResources.values()], rowsById };
-	});
+	);
 
 	const events = $derived<readonly CalendarEvent[]>(
 		callbackProps !== null ? callbackProps.events : projectedModel.events
@@ -612,7 +624,11 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 							if (outcome.kind === 'committed' || outcome.kind === 'pending_approval') {
 								eventDialog = { _tag: 'closed' };
 							} else if (eventDialog._tag === 'edit') {
-								eventDialog = { ...eventDialog, phase: 'idle', error: outcomeText(fuselage, outcome) };
+								eventDialog = {
+									...eventDialog,
+									phase: 'idle',
+									error: outcomeText(fuselage, outcome)
+								};
 							}
 						})
 					)
@@ -653,7 +669,11 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 						if (outcome.kind === 'committed' || outcome.kind === 'pending_approval') {
 							eventDialog = { _tag: 'closed' };
 						} else if (eventDialog._tag === 'create') {
-							eventDialog = { ...eventDialog, phase: 'idle', error: outcomeText(fuselage, outcome) };
+							eventDialog = {
+								...eventDialog,
+								phase: 'idle',
+								error: outcomeText(fuselage, outcome)
+							};
 						}
 					})
 				)
@@ -668,10 +688,14 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		);
 	}
 
-	register_shortcut_scope('event-calendar', () => t('calendarShortcuts'), () => [
-		{ keys: 'Enter', label: t('calendarKeyOpen') },
-		{ keys: 'Escape', label: t('calendarKeyClose') }
-	]);
+	register_shortcut_scope(
+		'event-calendar',
+		() => t('calendarShortcuts'),
+		() => [
+			{ keys: 'Enter', label: t('calendarKeyOpen') },
+			{ keys: 'Escape', label: t('calendarKeyClose') }
+		]
+	);
 
 	// the calendar reflows by its own width, not the screen's: a narrow pane is a phone to it
 	let width = $state(Number.POSITIVE_INFINITY);
@@ -794,7 +818,8 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 				const element = grid;
 				if (element === null) return false;
 				const p = point(down, element);
-				const col = moved === undefined ? p.col : days.findIndex((day) => isSameDay(day, moved.start));
+				const col =
+					moved === undefined ? p.col : days.findIndex((day) => isSameDay(day, moved.start));
 				const day = days[col];
 				if (day === undefined) return false;
 				const top = moved === undefined ? snap(p.y) : px(moved.start);
@@ -841,7 +866,8 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 	/** Under touch a tap on an empty slot creates an hour there. */
 	function tapSlot(e: MouseEvent & { currentTarget: EventTarget & HTMLElement }) {
 		const element = grid;
-		if (!touch.current || !canCreateSlots || e.target !== e.currentTarget || element === null) return;
+		if (!touch.current || !canCreateSlots || e.target !== e.currentTarget || element === null)
+			return;
 		const { col, y } = point(e, element);
 		const day = days[col];
 		if (day === undefined) return;
@@ -860,7 +886,9 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 	}
 	const preview = $derived(
 		drag !== null &&
-			(drag.mode === 'create' ? canCreateSlots : canMoveEvents && drag.placed.event.editable !== false)
+			(drag.mode === 'create'
+				? canCreateSlots
+				: canMoveEvents && drag.placed.event.editable !== false)
 			? rect(drag)
 			: null
 	);
@@ -969,7 +997,10 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 				class="w-auto max-w-full self-end border-b-0"
 				label={t('calendarView')}
 				value={shown}
-				items={views.map((v) => ({ name: v, title: v === 'timeline' ? t('calendarTimeline') : t(v) }))}
+				items={views.map((v) => ({
+					name: v,
+					title: v === 'timeline' ? t('calendarTimeline') : t(v)
+				}))}
 				on_value_change={(v) => {
 					const next = views.find((x) => x === v);
 					if (next !== undefined) pick(next);
@@ -984,7 +1015,9 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		{@const weekSpanMs = 7 * 86_400_000}
 		<div class="min-h-0 flex-1 overflow-auto" data-calendar-timeline>
 			<div class="min-w-[680px]">
-				<div class="bg-surface-table-header border-border sticky top-0 z-20 grid grid-cols-[11rem_1fr] border-b text-xs font-medium text-muted-foreground">
+				<div
+					class="bg-surface-table-header border-border sticky top-0 z-20 grid grid-cols-[11rem_1fr] border-b text-xs font-medium text-muted-foreground"
+				>
 					<div class="border-border border-r px-3 py-2">{t('calendarResource')}</div>
 					<div class="grid grid-cols-7">
 						{#each week as d (d.toString())}
@@ -1007,7 +1040,10 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 							p.end.compare(week_start) > 0 &&
 							p.start.compare(weekEnd) < 0
 					)}
-					<div class="border-border grid grid-cols-[11rem_1fr] border-b last:border-b-0" data-timeline-row={res.id}>
+					<div
+						class="border-border grid grid-cols-[11rem_1fr] border-b last:border-b-0"
+						data-timeline-row={res.id}
+					>
 						<div class="border-border flex flex-col justify-center border-r px-3 py-2">
 							<span class="truncate text-xs font-medium">{res.label}</span>
 							{#if res.sublabel}
@@ -1029,8 +1065,14 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 							<div class="relative flex flex-col gap-1 py-1.5">
 								{#each rowEvents as p (p.event.id)}
 									{@const e = p.event}
-									{@const leftPct = Math.max(0, ((p.start.toDate('UTC').getTime() - weekStartMs) / weekSpanMs) * 100)}
-									{@const rightPct = Math.min(100, ((p.end.toDate('UTC').getTime() - weekStartMs) / weekSpanMs) * 100)}
+									{@const leftPct = Math.max(
+										0,
+										((p.start.toDate('UTC').getTime() - weekStartMs) / weekSpanMs) * 100
+									)}
+									{@const rightPct = Math.min(
+										100,
+										((p.end.toDate('UTC').getTime() - weekStartMs) / weekSpanMs) * 100
+									)}
 									{@const widthPct = Math.max(4, rightPct - leftPct)}
 									{@const editable = canMoveEvents && e.editable !== false}
 									<div class="relative h-6">
@@ -1064,7 +1106,10 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 			</div>
 		</div>
 	{:else if shown === 'month' && compact}
-		<div class="min-h-0 flex-1 overflow-auto overscroll-contain [overflow-anchor:none]" data-calendar-compact>
+		<div
+			class="min-h-0 flex-1 overflow-auto overscroll-contain [overflow-anchor:none]"
+			data-calendar-compact
+		>
 			<div
 				class="grid grid-cols-7 px-2 pt-1 text-center"
 				{...compactMonthRadio.root_attrs()}
@@ -1103,7 +1148,12 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 			</div>
 			<ul class="mt-1 divide-y border-t" data-calendar-agenda>
 				{#if agendaWin.on}
-					<li aria-hidden="true" class="border-0" {@attach agendaWin.anchor} style:height="{agendaWin.before}px"></li>
+					<li
+						aria-hidden="true"
+						class="border-0"
+						{@attach agendaWin.anchor}
+						style:height="{agendaWin.before}px"
+					></li>
 				{/if}
 				{#each agendaWin.slice(agendaEvents) as p (p.event.id)}
 					{@const e = p.event}
@@ -1204,9 +1254,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 						)}
 						aria-pressed={isSameDay(d, at)}
 					>
-						<span class="text-tiny text-muted-foreground"
-							>{dayText(d, { weekday: 'short' })}</span
-						>
+						<span class="text-tiny text-muted-foreground">{dayText(d, { weekday: 'short' })}</span>
 						<span
 							class={cn(
 								'grid size-6 place-items-center rounded-full text-xs font-semibold',
@@ -1219,7 +1267,10 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		{/if}
 		<div
 			bind:this={scroller}
-			class={cn('min-h-0 flex-1 overflow-auto overscroll-contain [overflow-anchor:none]', !compact && 'mx-4 mb-4')}
+			class={cn(
+				'min-h-0 flex-1 overflow-auto overscroll-contain [overflow-anchor:none]',
+				!compact && 'mx-4 mb-4'
+			)}
 			data-calendar-scroll
 		>
 			<div class="relative" style:min-width="calc(3.5rem + {n * col_width}px)">
@@ -1258,11 +1309,14 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 									type="button"
 									class={cn(
 										'absolute flex h-5 items-center gap-1 rounded-full bg-surface-event-chip px-2 text-left text-foreground',
-										!barEditable && 'border border-dashed border-muted-foreground/45 text-muted-foreground'
+										!barEditable &&
+											'border border-dashed border-muted-foreground/45 text-muted-foreground'
 									)}
 									data-event={e.id}
 									data-event-locked={!barEditable || undefined}
-									title={barEditable ? undefined : (e.locked_reason ?? t('calendarLockedCannotEdit'))}
+									title={barEditable
+										? undefined
+										: (e.locked_reason ?? t('calendarLockedCannotEdit'))}
 									style:left="calc({b.from} * 100% / {n} + 2px)"
 									style:width="calc({b.span} * 100% / {n} - 4px)"
 									style:top="{b.row * 22 + 2}px"
@@ -1334,7 +1388,10 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 										editable
 											? 'cursor-grab active:cursor-grabbing'
 											: 'border-muted-foreground/35 bg-muted/25 text-muted-foreground cursor-default border-dashed',
-										drag !== null && drag.mode !== 'create' && drag.placed.event.id === e.id && 'opacity-40'
+										drag !== null &&
+											drag.mode !== 'create' &&
+											drag.placed.event.id === e.id &&
+											'opacity-40'
 									)}
 									style:top="{top}px"
 									style:height="{Math.max(12, px(p.end) - top)}px"
@@ -1357,7 +1414,9 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 									}}
 								>
 									<div class="h-0.75" style:background={e.color ?? 'var(--color-brand)'}></div>
-									<div class={cn('min-w-0 px-1.5 py-1', !editable && 'pr-5')}>{@render body(p, 'box')}</div>
+									<div class={cn('min-w-0 px-1.5 py-1', !editable && 'pr-5')}>
+										{@render body(p, 'box')}
+									</div>
 									{#if !editable}
 										<Icon
 											icon="lucide:lock"
@@ -1438,7 +1497,10 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 				</div>
 
 				{#if dialog._tag === 'edit' && !dialog.editable && dialog.locked_reason !== null}
-					<p class="text-muted-foreground flex items-center gap-1 text-micro" data-event-popover-locked>
+					<p
+						class="text-muted-foreground flex items-center gap-1 text-micro"
+						data-event-popover-locked
+					>
 						<Icon icon="lucide:lock" class="size-3 shrink-0" />
 						<span>{dialog.locked_reason}</span>
 					</p>
@@ -1450,7 +1512,9 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 						<input
 							type="text"
 							value={dialog.title}
-							disabled={!canSubmit || !canWriteField(titleField, dialog._tag) || dialog.phase === 'saving'}
+							disabled={!canSubmit ||
+								!canWriteField(titleField, dialog._tag) ||
+								dialog.phase === 'saving'}
 							oninput={(e) => {
 								if (eventDialog._tag !== 'closed') {
 									eventDialog = { ...eventDialog, title: e.currentTarget.value };
@@ -1501,7 +1565,9 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 						{#if timelineResources.length > 0}
 							<select
 								value={dialog.resource}
-								disabled={!canSubmit || !canWriteField(resourceField, dialog._tag) || dialog.phase === 'saving'}
+								disabled={!canSubmit ||
+									!canWriteField(resourceField, dialog._tag) ||
+									dialog.phase === 'saving'}
 								onchange={(e) => {
 									if (eventDialog._tag !== 'closed') {
 										eventDialog = { ...eventDialog, resource: e.currentTarget.value };
@@ -1519,7 +1585,9 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 							<input
 								type="text"
 								value={dialog.resource}
-								disabled={!canSubmit || !canWriteField(resourceField, dialog._tag) || dialog.phase === 'saving'}
+								disabled={!canSubmit ||
+									!canWriteField(resourceField, dialog._tag) ||
+									dialog.phase === 'saving'}
 								oninput={(e) => {
 									if (eventDialog._tag !== 'closed') {
 										eventDialog = { ...eventDialog, resource: e.currentTarget.value };

@@ -18,10 +18,7 @@ export type MatrixAggregationMetric = {
 
 /** One or more metrics (or null/undefined to omit) produced by a column's matrix aggregator. */
 export type MatrixAggregationResult =
-	| MatrixAggregationMetric
-	| readonly MatrixAggregationMetric[]
-	| null
-	| undefined;
+	MatrixAggregationMetric | readonly MatrixAggregationMetric[] | null | undefined;
 
 /** A selected cell handed to a column's matrix aggregator. */
 export type MatrixAggregationCell<R, V> = {

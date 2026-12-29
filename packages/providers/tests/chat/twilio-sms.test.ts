@@ -169,9 +169,7 @@ describe('SMS (Twilio)', () => {
 			).toMatchObject({ provider_id: 'SMout' });
 			const call = api.calls.at(-1),
 				form = new URLSearchParams(call?.body);
-			expect(call?.url).toBe(
-				`https://api.twilio.com/2010-04-01/Accounts/${SID}/Messages.json`
-			);
+			expect(call?.url).toBe(`https://api.twilio.com/2010-04-01/Accounts/${SID}/Messages.json`);
 			expect(Object.fromEntries(form)).toEqual({
 				To: '+15551234567',
 				Body: 'Hello',

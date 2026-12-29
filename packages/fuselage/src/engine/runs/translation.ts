@@ -11,7 +11,8 @@ export const TRANSLATE = 'fuselage.translate';
 /** The marks and languages each model's kept translations were made for (`marksOf`), in `sys_config`. */
 export const MARKS_KEY = 'translate.marks';
 
-export const languagesOf = (m: EngineManifest): readonly string[] => m.workspace.languages ?? ['en'];
+export const languagesOf = (m: EngineManifest): readonly string[] =>
+	m.workspace.languages ?? ['en'];
 /** Each model with `translate` fields, and those fields. */
 export const translatedModels = (m: EngineManifest): ReadonlyMap<string, readonly string[]> =>
 	new Map(

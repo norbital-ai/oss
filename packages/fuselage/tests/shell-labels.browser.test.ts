@@ -78,7 +78,13 @@ async function show(
 	document.body.replaceChildren(target);
 	const mounted = mount(ShellView, {
 		target,
-		props: { api: { ...nativeApi, ...api }, fuselage, t, view, ...(on_request === undefined ? {} : { on_request }) }
+		props: {
+			api: { ...nativeApi, ...api },
+			fuselage,
+			t,
+			view,
+			...(on_request === undefined ? {} : { on_request })
+		}
 	});
 	close = async () => {
 		await unmount(mounted);
@@ -89,7 +95,9 @@ async function show(
 	return target;
 }
 const cells = (target: HTMLElement) =>
-	[...target.querySelectorAll('tbody td')].map((cell) => cell.textContent?.replace(/\s+/g, ' ').trim() ?? '');
+	[...target.querySelectorAll('tbody td')].map(
+		(cell) => cell.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+	);
 
 it('the queue names an automation, its state and its cause in words', async () => {
 	const target = await show('runs', {
@@ -158,7 +166,9 @@ it('an audited write is named after its writes, in the catalog’s words', async
 			}
 		}
 	);
-	await expect.element(page.getByText('Updated Sales orders', { exact: true }).first()).toBeVisible();
+	await expect
+		.element(page.getByText('Updated Sales orders', { exact: true }).first())
+		.toBeVisible();
 	const rows = [...target.querySelectorAll('tbody tr')].map(
 		(row) => row.textContent?.replace(/\s+/g, ' ') ?? ''
 	);
@@ -182,7 +192,8 @@ it('the approvals table heads its record kind in words and shows the model’s l
 				record: 'o1',
 				action: 'update',
 				rows: 1,
-				requester: 'member:u1', revision: 1,
+				requester: 'member:u1',
+				revision: 1,
 				step: 0,
 				at: '2026-11-13T00:00:00Z',
 				by: 'Ada',
@@ -230,7 +241,8 @@ it('the approvals inbox keeps open requests under Ongoing and decided ones under
 		unread: 0,
 		requests: [request('r1', 'TR-1', 'Pending'), request('r2', 'TR-2', 'Approved')]
 	});
-	const heads = () => [...target.querySelectorAll('thead th')].map((th) => th.textContent?.trim() ?? '');
+	const heads = () =>
+		[...target.querySelectorAll('thead th')].map((th) => th.textContent?.trim() ?? '');
 	await expect.element(page.getByText('TR-1', { exact: true }).first()).toBeVisible();
 	expect(cells(target)).not.toContain('TR-2');
 	expect(heads()).toContain('Actions');
@@ -257,7 +269,8 @@ it('a request holding many rows is listed as its verb and count, and opens as it
 					record: 'o1',
 					action: 'import',
 					rows: 60,
-					requester: 'member:u1', revision: 1,
+					requester: 'member:u1',
+					revision: 1,
 					step: 0,
 					at: '2026-11-13T00:00:00Z',
 					by: 'Ada',
@@ -274,7 +287,9 @@ it('a request holding many rows is listed as its verb and count, and opens as it
 		{},
 		(id) => opened.push(id)
 	);
-	await expect.element(page.getByText('Import · 60 Sales orders', { exact: true }).first()).toBeVisible();
+	await expect
+		.element(page.getByText('Import · 60 Sales orders', { exact: true }).first())
+		.toBeVisible();
 	expect(cells(target)).not.toContain('TR-1');
 	await page.getByText('Import · 60 Sales orders', { exact: true }).first().click();
 	expect(opened).toEqual(['r2']);
@@ -291,7 +306,8 @@ it('a multi-row request with a subject summary shows who it is for alongside its
 				record: 'o1',
 				action: 'import',
 				rows: 30,
-				requester: 'member:u1', revision: 1,
+				requester: 'member:u1',
+				revision: 1,
 				step: 0,
 				at: '2026-11-13T00:00:00Z',
 				by: 'Ada',
@@ -315,7 +331,10 @@ it('the approvals table dates a request in the workspace’s time zone, not the 
 	// near midnight UTC; the two zones are 25 hours apart, so one of them dates it differently from the browser
 	const at = '2026-12-08T23:59:00Z';
 	const day = (timeZone?: string) =>
-		new Date(at).toLocaleDateString('en', { dateStyle: 'medium', ...(timeZone === undefined ? {} : { timeZone }) });
+		new Date(at).toLocaleDateString('en', {
+			dateStyle: 'medium',
+			...(timeZone === undefined ? {} : { timeZone })
+		});
 	const tz = day('Pacific/Kiritimati') === day() ? 'Pacific/Pago_Pago' : 'Pacific/Kiritimati';
 	const target = await show(
 		'inbox',
@@ -329,7 +348,8 @@ it('the approvals table dates a request in the workspace’s time zone, not the 
 					record: 'o1',
 					action: 'update',
 					rows: 1,
-					requester: 'member:u1', revision: 1,
+					requester: 'member:u1',
+					revision: 1,
 					step: 0,
 					at,
 					by: 'Ada',

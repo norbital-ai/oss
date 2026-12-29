@@ -512,42 +512,50 @@ describe('workspace_lang', () => {
 	);
 });
 describe('workspace_lang over a real compiler', () => {
-	it.live("answers a guessed module and a file that is not there from the workspace's own packages", () =>
-		Effect.gen(function* () {
-			const packages = yield* modules({
-				...fuselage('1'),
-				'@acme/kit/package.json': JSON.stringify({
-					name: '@acme/kit',
-					version: '1.0.0',
-					exports: {
-						'.': './index.d.ts',
-						'./table': './table.d.ts',
-						'./theme.css': './theme.css',
-						'./icons/*': './icons/*.d.ts'
+	it.live(
+		"answers a guessed module and a file that is not there from the workspace's own packages",
+		() =>
+			Effect.gen(function* () {
+				const packages = yield* modules({
+					...fuselage('1'),
+					'@acme/kit/package.json': JSON.stringify({
+						name: '@acme/kit',
+						version: '1.0.0',
+						exports: {
+							'.': './index.d.ts',
+							'./table': './table.d.ts',
+							'./theme.css': './theme.css',
+							'./icons/*': './icons/*.d.ts'
+						}
+					}),
+					'@acme/kit/index.d.ts': 'export type Kit = 1;',
+					'@acme/kit/table.d.ts': 'export type Table = 1;'
+				});
+				const files = new Map([
+					['tsconfig.json', JSON.stringify(TSCONFIG)],
+					['src/a.ts', "import type { Kit } from '@acme/kit';\nexport const kit: Kit = 2;\n"]
+				]);
+				const types = yield* typesClient(),
+					source = Effect.map(installed(packages), (set) =>
+						folderSources()('lang-tool', files, set)
+					);
+				const admin = member(true),
+					call = asker(lang_tool(types, source, admin), admin);
+				expect(
+					yield* call({ op: 'type', type: ["import('@acme/kit/tables').Table"] })
+				).toMatchObject(
+					answered({
+						hint: 'No such module. @acme/kit exports exactly: @acme/kit, @acme/kit/table.'
+					})
+				);
+				expect(yield* call({ op: 'diagnostics', path: ['src/a.ts', 'src/none.ts'] })).toMatchObject(
+					{
+						answers: [
+							{ answer: { diagnostics: [{ path: 'src/a.ts', line: 2, code: 2322 }] } },
+							{ answer: { error: 'src/none.ts is not a file of this workspace' } }
+						]
 					}
-				}),
-				'@acme/kit/index.d.ts': 'export type Kit = 1;',
-				'@acme/kit/table.d.ts': 'export type Table = 1;'
-			});
-			const files = new Map([
-				['tsconfig.json', JSON.stringify(TSCONFIG)],
-				['src/a.ts', "import type { Kit } from '@acme/kit';\nexport const kit: Kit = 2;\n"]
-			]);
-			const types = yield* typesClient(),
-				source = Effect.map(installed(packages), (set) => folderSources()('lang-tool', files, set));
-			const admin = member(true),
-				call = asker(lang_tool(types, source, admin), admin);
-			expect(
-				yield* call({ op: 'type', type: ["import('@acme/kit/tables').Table"] })
-			).toMatchObject(
-				answered({ hint: 'No such module. @acme/kit exports exactly: @acme/kit, @acme/kit/table.' })
-			);
-			expect(yield* call({ op: 'diagnostics', path: ['src/a.ts', 'src/none.ts'] })).toMatchObject({
-				answers: [
-					{ answer: { diagnostics: [{ path: 'src/a.ts', line: 2, code: 2322 }] } },
-					{ answer: { error: 'src/none.ts is not a file of this workspace' } }
-				]
-			});
-		})
+				);
+			})
 	);
 });

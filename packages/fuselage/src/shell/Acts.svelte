@@ -34,7 +34,11 @@
 	<!-- one line in a table row: the first action as a button, the others behind "…" -->
 {:else if first !== undefined}
 	<span class="flex flex-nowrap items-center gap-1 whitespace-nowrap">
-		<Button variant={first.variant ?? 'ghost'} class="h-6 px-2 font-sans text-xs" onclick={run(first)}>{first.label}</Button>
+		<Button
+			variant={first.variant ?? 'ghost'}
+			class="h-6 px-2 font-sans text-xs"
+			onclick={run(first)}>{first.label}</Button
+		>
 		{#if rest.length > 0}
 			<Popover.Root bind:open>
 				<Popover.Trigger

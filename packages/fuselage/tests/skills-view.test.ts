@@ -128,7 +128,11 @@ function show(given: {
 				custom: []
 			}),
 		skill_file: (_query) =>
-			Effect.succeed({ path: 'SKILL.md', content: '---\ndescription: Test\n---\n', editable: false }),
+			Effect.succeed({
+				path: 'SKILL.md',
+				content: '---\ndescription: Test\n---\n',
+				editable: false
+			}),
 		review_skills: (source) =>
 			hears('review', source).pipe(Effect.as((given.reviews ?? (() => review()))(source))),
 		check_skill: (name) => hears('check', name).pipe(Effect.as(given.check ?? review())),

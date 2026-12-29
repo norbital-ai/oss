@@ -17,7 +17,13 @@ const anyString = (names: unknown) =>
  */
 const compact = (node: unknown): Json => {
 	if (Array.isArray(node)) return node.map(compact);
-	if (node === null || typeof node === 'string' || typeof node === 'number' || typeof node === 'boolean') return node;
+	if (
+		node === null ||
+		typeof node === 'string' ||
+		typeof node === 'number' ||
+		typeof node === 'boolean'
+	)
+		return node;
 	if (typeof node !== 'object') return null;
 	const out: { [key: string]: Json } = {};
 	for (const [key, value] of Object.entries(node))

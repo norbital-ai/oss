@@ -36,7 +36,9 @@ export type NodePorts = {
 };
 
 export const node_ports = (options: NodePortsOptions = {}): NodePorts => ({
-	...(options.release === undefined ? {} : { artifact: artifact_port(options.release, fileURLToPath(DOCS_DIR)) }),
+	...(options.release === undefined
+		? {}
+		: { artifact: artifact_port(options.release, fileURLToPath(DOCS_DIR)) }),
 	...(options.secrets_key === undefined ? {} : { keys: keys_port(options.secrets_key) }),
 	...(options.database === undefined ? {} : { database: tenant_db_port(options.database) }),
 	http: http_port,

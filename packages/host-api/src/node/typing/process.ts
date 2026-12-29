@@ -251,7 +251,10 @@ export const startEngine = Effect.fn('hostApi.types.start')(function* () {
 					gone
 				),
 			// none where the system no longer knows the process: it ended
-			usage: Effect.map(Effect.option(Effect.tryPromise(() => usageOf(pid))), Option.getOrUndefined),
+			usage: Effect.map(
+				Effect.option(Effect.tryPromise(() => usageOf(pid))),
+				Option.getOrUndefined
+			),
 			stop: Effect.gen(function* () {
 				child.kill('SIGKILL');
 				yield* Deferred.await(ended);

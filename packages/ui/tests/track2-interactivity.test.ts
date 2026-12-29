@@ -379,7 +379,13 @@ describe('Map lasso multi-select & draggable pins', () => {
 					await unmount(app);
 					target.remove();
 				});
-				yield* browser(settle);
+				yield* browser(async () => {
+					await vi.waitFor(async () => {
+						flushSync();
+						await tick();
+						expect(target.querySelector('[data-map-point="a"]')).not.toBeNull();
+					});
+				});
 
 				// Shortcut scope registered
 				expect(active_shortcut_scopes().map((s) => s.id)).toContain('map');

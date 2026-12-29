@@ -71,7 +71,16 @@ const boot: ShellBoot = {
 	push: null,
 	visitor: null,
 	automations: {},
-	read_catalog: { models: { orders: { fields: { id: { kind: 'text' }, title: { kind: 'text' }, amount: { kind: 'int' } }, always: [], heavy: [] } }, queries: { orders: { default: { orders: { model: 'orders', fields: 'all' } } } } },
+	read_catalog: {
+		models: {
+			orders: {
+				fields: { id: { kind: 'text' }, title: { kind: 'text' }, amount: { kind: 'int' } },
+				always: [],
+				heavy: []
+			}
+		},
+		queries: { orders: { default: { orders: { model: 'orders', fields: 'all' } } } }
+	},
 	operation_outputs: { automations: {} },
 	surfaces: { inbox: true, runs: true, settings: true, agent: true, studio: true },
 	catalog: {
@@ -162,7 +171,8 @@ const host = () => {
 			const source = opened.find((item) => `c${opened.indexOf(item) + 1}` === body.conn);
 			for (const { view, read } of body.add ?? []) {
 				const value = answer(read);
-				if (value !== undefined) queueMicrotask(() => source?.push({ t: 'answer', view, v: 1, value }));
+				if (value !== undefined)
+					queueMicrotask(() => source?.push({ t: 'answer', view, v: 1, value }));
 			}
 			return Response.json({ errors: [] });
 		}
@@ -178,7 +188,10 @@ beforeEach(() => {
 	adopted = Promise.withResolvers<void>();
 	original.url = `${location.pathname}${location.search}${location.hash}`;
 	swap('EventSource', FakeSource);
-	const meta = Object.assign(document.createElement('meta'), { name: 'fuselage-base', content: BASE });
+	const meta = Object.assign(document.createElement('meta'), {
+		name: 'fuselage-base',
+		content: BASE
+	});
 	document.head.prepend(meta);
 });
 afterEach(async () => {
@@ -208,7 +221,8 @@ it('the shell takes the boot and stream the document started, and registers the 
 			'sales/orders': async () => {
 				order.push('chunk');
 				await adopted.promise;
-				for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+				for (let turn = 0; turn < 10; turn++)
+					await new Promise((resolve) => setTimeout(resolve, 0));
 				return { default: PerfOrdersPage };
 			}
 		}
@@ -236,42 +250,42 @@ it('the shell takes the boot and stream the document started, and registers the 
 	expect(h.posts.flatMap(kinds).filter((kind) => kind === 'orders')).toEqual(['orders']);
 });
 
-it.live('tabs share a view by a native digest of the boot, never by hashing its catalogs in script', () =>
-	Effect.gen(function* () {
-		const h = host();
-		const config = {
-			actor,
-			policies: [],
-			locale: 'en',
-			base: BASE,
-			fetch: h.fetch,
-			contract: boot.contract,
-			catalog: boot.catalog,
-			read_catalog: boot.read_catalog,
-			operation_outputs: boot.operation_outputs
-		};
-		const fuselage = yield* create_fuselage(config);
-		const read: WireRead = { m: 'query', a: ['orders', { name: 'default' }] };
-		yield* fuselage.observe({ read }, Schema.Unknown).pipe(
-			Stream.take(1),
-			Stream.runDrain,
-			Effect.timeout('5 seconds')
-		);
-		const digest = yield* Effect.promise(() =>
-			crypto.subtle.digest(
-				'SHA-256',
-				new TextEncoder().encode(
-					JSON.stringify([
-						config.contract,
-						config.actor,
-						config.catalog,
-						config.read_catalog,
-						config.operation_outputs
-					])
+it.live(
+	'tabs share a view by a native digest of the boot, never by hashing its catalogs in script',
+	() =>
+		Effect.gen(function* () {
+			const h = host();
+			const config = {
+				actor,
+				policies: [],
+				locale: 'en',
+				base: BASE,
+				fetch: h.fetch,
+				contract: boot.contract,
+				catalog: boot.catalog,
+				read_catalog: boot.read_catalog,
+				operation_outputs: boot.operation_outputs
+			};
+			const fuselage = yield* create_fuselage(config);
+			const read: WireRead = { m: 'query', a: ['orders', { name: 'default' }] };
+			yield* fuselage
+				.observe({ read }, Schema.Unknown)
+				.pipe(Stream.take(1), Stream.runDrain, Effect.timeout('5 seconds'));
+			const digest = yield* Effect.promise(() =>
+				crypto.subtle.digest(
+					'SHA-256',
+					new TextEncoder().encode(
+						JSON.stringify([
+							config.contract,
+							config.actor,
+							config.catalog,
+							config.read_catalog,
+							config.operation_outputs
+						])
+					)
 				)
-			)
-		);
-		const group = to_hex(new Uint8Array(digest));
-		expect(h.posts[0]?.add?.[0]?.view).toBe(`s${sha256_hex(`${group}${canonical(read)}`)}`);
-	}).pipe(Effect.scoped)
+			);
+			const group = to_hex(new Uint8Array(digest));
+			expect(h.posts[0]?.add?.[0]?.view).toBe(`s${sha256_hex(`${group}${canonical(read)}`)}`);
+		}).pipe(Effect.scoped)
 );

@@ -77,7 +77,10 @@ export type DescribedType = typeof DescribedType.Type;
  * backs it with its type service (`typesClient` of `@norbital-ai/host-api/node`).
  */
 export type TypingPort = {
-	readonly check_script: (input: ScriptCheckInput, signal?: AbortSignal) => Promise<ScriptCheckResult>;
+	readonly check_script: (
+		input: ScriptCheckInput,
+		signal?: AbortSignal
+	) => Promise<ScriptCheckResult>;
 	readonly describe_types: (
 		input: TypeDescribeInput,
 		signal?: AbortSignal

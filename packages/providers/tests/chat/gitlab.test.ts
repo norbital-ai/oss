@@ -52,13 +52,15 @@ const listing = (rows: object[], next = '') =>
 	});
 const history = (thread: string, since: string) =>
 	Effect.promise(async () =>
-		required((
-			await gitlab.connect(settings, {
-				fetch,
-				webhook_url: 'https://hook.test/',
-				receive: async () => {}
-			} satisfies ChatHost)
-		).history)(thread, since)
+		required(
+			(
+				await gitlab.connect(settings, {
+					fetch,
+					webhook_url: 'https://hook.test/',
+					receive: async () => {}
+				} satisfies ChatHost)
+			).history
+		)(thread, since)
 	);
 const notes =
 	(rows: Response) =>
@@ -128,7 +130,9 @@ describe('GitLab', () => {
 					)
 				)
 			);
-			yield* required(h.link.webhook)(delivery(hook({ id: 102, note: 'ping @norxbius or `@nor.bius`' })));
+			yield* required(h.link.webhook)(
+				delivery(hook({ id: 102, note: 'ping @norxbius or `@nor.bius`' }))
+			);
 			expect(h.events[0]).toMatchObject({
 				messages: [{ id: '100', text: 'hi', version: '2026-11-01T11:00:00.000Z' }]
 			});
@@ -172,7 +176,9 @@ describe('GitLab', () => {
 			const api = yield* platformApi(answer);
 			const h = yield* connected(gitlab, settings);
 			const made = api.calls.length;
-			const wrong = yield* Effect.flip(required(h.link.send)({ to: '42/../../users', text: 'x' }, []));
+			const wrong = yield* Effect.flip(
+				required(h.link.send)({ to: '42/../../users', text: 'x' }, [])
+			);
 			expect(wrong).toMatchObject({ _tag: 'ProviderRefused', permanent: true });
 			expect(api.calls).toHaveLength(made);
 		})
@@ -194,7 +200,9 @@ describe('GitLab', () => {
 			yield* platformApi(() => json({ message: '401 Unauthorized' }, 401));
 			const h = yield* host(chatProvider(gitlab), fetch);
 			yield* Effect.flip(required(h.link.pair)(settings));
-			yield* Effect.flip(required(h.link.pair)({ ...settings, webhookSigningToken: 'whsec_short' }));
+			yield* Effect.flip(
+				required(h.link.pair)({ ...settings, webhookSigningToken: 'whsec_short' })
+			);
 			expect(h.values.size).toBe(0);
 		})
 	);

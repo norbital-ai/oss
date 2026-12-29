@@ -74,7 +74,9 @@ A paged view's pager: the page size, previous and next, and "Page X of Y" (`page
 			value={String(size)}
 			on_change={(v) => v !== null && on_size(Number(v))}
 		/>
-		<span class="min-w-0 flex-1 text-center text-xs leading-tight tabular-nums wrap-anywhere" data-page
+		<span
+			class="min-w-0 flex-1 text-center text-xs leading-tight tabular-nums wrap-anywhere"
+			data-page
 			>{pager.pages === null
 				? msg(text, 'table.page', { page: pager.page })
 				: msg(text, 'table.pageOf', { page: pager.page, pages: pager.pages })}</span

@@ -10,8 +10,8 @@ describe('a conversation keeps one provider', () => {
 		expect(
 			session_of({ system, messages: [first, { role: 'assistant', content: 'On it' }, first] })
 		).toBe(at);
-		expect(session_of({ system, messages: [{ role: 'user', content: 'Something else' }] })).not.toBe(
-			at
-		);
+		expect(
+			session_of({ system, messages: [{ role: 'user', content: 'Something else' }] })
+		).not.toBe(at);
 	});
 });

@@ -11,7 +11,10 @@ const k = await import('../src/kinds/kind.ts');
 test('native values keep exact decimals, native ISO dates and nested values', () => {
 	const amount = '12345678901234567.89';
 	assert.equal(k.format({ kind: 'decimal', scale: 2 }, amount), '12,345,678,901,234,567.89');
-	assert.equal(k.format({ kind: 'decimal', scale: 2 }, amount, { locale: 'de-DE' }), '12.345.678.901.234.567,89');
+	assert.equal(
+		k.format({ kind: 'decimal', scale: 2 }, amount, { locale: 'de-DE' }),
+		'12.345.678.901.234.567,89'
+	);
 	// without its kind, decimal text is text
 	assert.equal(k.format_value(amount), amount);
 	assert.equal(k.format_value('2026-09-25'), '2026-09-25');
@@ -253,7 +256,10 @@ test('a picker searches on the server, patterned seq labels included, and sorts 
 		search: 'acme'
 	});
 	assert.deepEqual(k.picker_read(indexed, ['name'], { limit: 20 }, '').order_by, { name: 'asc' });
-	assert.equal(k.picker_read(indexed, ['name'], { limit: 20, as_of: 'approved' }, 'acme').as_of, 'approved');
+	assert.equal(
+		k.picker_read(indexed, ['name'], { limit: 20, as_of: 'approved' }, 'acme').as_of,
+		'approved'
+	);
 });
 
 test('precision: a year, month or week snaps to its first day (weeks from Monday); a period end to its last', async () => {
@@ -322,9 +328,9 @@ test('instant and time display honor precision and the workspace zone', () => {
 	assert.equal(k.format({ kind: 'instant', precision: 'month' }, value, options), 'October 2026');
 	assert.equal(k.format({ kind: 'instant', precision: 'year' }, value, options), '2026');
 	assert.equal(k.format({ kind: 'instant', precision: 'day' }, value, options), 'Oct 1, 2026');
-	assert.equal(
+	assert.match(
 		k.format({ kind: 'instant', precision: 'hour' }, value, options),
-		'Oct 1, 2026, 12 AM'
+		/^Oct 1, 2026(?:,| at) 12 AM$/
 	);
 	assert.equal(k.format({ kind: 'time', precision: 'hour' }, '09:41'), '09');
 	assert.equal(k.format({ kind: 'time', precision: 'minute' }, '09:41'), '09:41');

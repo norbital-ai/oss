@@ -6,7 +6,9 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount_edge } from '../src/effect/index.ts';
-import EventCalendar, { type EventCalendarProps } from '../src/event-calendar/event-calendar.svelte';
+import EventCalendar, {
+	type EventCalendarProps
+} from '../src/event-calendar/event-calendar.svelte';
 import type { KindsHost } from '../src/kinds/context.ts';
 import DateInput, { type DateInputProps } from '../src/kinds/date-input.svelte';
 import type { Value } from '../src/kinds/kind.ts';
@@ -127,9 +129,16 @@ it('the days, and the edges of what spans them, are the workspace days', async (
 	expect(element<HTMLElement>(week, '[data-event="night"]').style.left).toContain('1 * 100% / 7');
 	expect(element<HTMLElement>(week, '[data-event="holiday"]').style.left).toContain('2 * 100% / 7');
 
-	const timeline = calendar({ ctx, events: [standup], view: 'timeline', date: new Date(2026, 6, 1) });
+	const timeline = calendar({
+		ctx,
+		events: [standup],
+		view: 'timeline',
+		date: new Date(2026, 6, 1)
+	});
 	// two days and nine hours into the week
-	expect(Number.parseFloat(element<HTMLElement>(timeline, '[data-event="standup"]').style.left)).toBeCloseTo((57 / 168) * 100);
+	expect(
+		Number.parseFloat(element<HTMLElement>(timeline, '[data-event="standup"]').style.left)
+	).toBeCloseTo((57 / 168) * 100);
 });
 
 it('opens on the workspace today, with its hour, and Today returns there', () => {
@@ -263,7 +272,9 @@ it('a model calendar reads, edits and creates in the workspace zone', async () =
 	await settle();
 	drag(day(target), 12, 13);
 	await settle();
-	expect(element<HTMLInputElement>(target, '[data-event-popover-start]').value).toBe('2026-07-01T12:00');
+	expect(element<HTMLInputElement>(target, '[data-event-popover-start]').value).toBe(
+		'2026-07-01T12:00'
+	);
 	element(target, '[data-event-popover-save]').click();
 	await settle();
 	expect(acts.at(-1)).toMatchObject({
@@ -280,7 +291,10 @@ it("a date picker's calendars mark the workspace today", async () => {
 		flushSync();
 		element(target, of === 'date' ? '[data-segment="trigger"]' : '[data-unit-picker]').click();
 		await settle();
-		const today = element<HTMLElement>(document, of === 'date' ? '[data-today]' : '[data-unit].font-semibold');
+		const today = element<HTMLElement>(
+			document,
+			of === 'date' ? '[data-today]' : '[data-unit].font-semibold'
+		);
 		expect(today.dataset['value'] ?? today.dataset['unit']).toBe('2026-07-01');
 		await unmount(view);
 	}
@@ -324,8 +338,9 @@ function period(value: Value = null) {
 	flushSync();
 	return { target, value: () => saved.get('value') };
 }
-const segments = (target: HTMLElement, part: string) =>
-	[...target.querySelectorAll<HTMLElement>(`[data-segment="${part}"]`)];
+const segments = (target: HTMLElement, part: string) => [
+	...target.querySelectorAll<HTMLElement>(`[data-segment="${part}"]`)
+];
 const press = (segment: HTMLElement | undefined, keys: readonly string[]) => {
 	for (const key of keys) {
 		segment?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
@@ -398,7 +413,7 @@ it('a day picked on the calendar is the workspace day, at the time already typed
 	expect(value()).toBe('2026-07-02T01:00:00.000Z');
 });
 
-it("each end of a period is typed in the workspace zone, in either order", () => {
+it('each end of a period is typed in the workspace zone, in either order', () => {
 	const first = period();
 	type(first.target, '09:00', 0);
 	expect(first.value()).toEqual({ start: '2026-07-01T01:00:00.000Z', end: null });
@@ -442,7 +457,10 @@ it("a period's time wheels rest on the workspace hour and pick in its zone", asy
 		['start', '9'],
 		['end', '17']
 	] as const) {
-		element(document, `[data-period-end="${which}"] [data-wheel="hour"] [data-value="${hour}"]`).click();
+		element(
+			document,
+			`[data-period-end="${which}"] [data-wheel="hour"] [data-value="${hour}"]`
+		).click();
 		await settle();
 	}
 	expect(value()).toEqual({ start: '2026-07-01T01:00:00.000Z', end: '2026-07-01T09:00:00.000Z' });

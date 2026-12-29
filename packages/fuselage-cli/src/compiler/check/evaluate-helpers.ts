@@ -74,7 +74,8 @@ const hasBody = (value: unknown): boolean =>
  * declare runtime bodies. Validates that every ctx-bearing body is a generator function.
  */
 export function serializeDeclarations(namespace: unknown): string {
-	const d = isRecord(namespace) && isRecord(namespace['default']) ? namespace['default'] : undefined;
+	const d =
+		isRecord(namespace) && isRecord(namespace['default']) ? namespace['default'] : undefined;
 	if (d === undefined) throw new Error('guest bundle did not export a default declarations map');
 	const bodies: { transforms: string[]; automations: string[]; models: string[] } = {
 		transforms: [],
@@ -125,7 +126,9 @@ export function serializeDeclarations(namespace: unknown): string {
 		}
 	}
 
-	const integrations = isRecord(d['integration_definition']) ? d['integration_definition'] : undefined;
+	const integrations = isRecord(d['integration_definition'])
+		? d['integration_definition']
+		: undefined;
 	if (integrations !== undefined) {
 		for (const rawInt of Object.values(integrations)) {
 			if (!isRecord(rawInt)) continue;

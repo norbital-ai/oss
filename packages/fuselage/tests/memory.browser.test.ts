@@ -6,10 +6,21 @@ import { Layer, ManagedRuntime } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import Memory from './support/memory.svelte';
 import MemoryCenter from './support/memory-center.svelte';
-import type { MemoryNote, MemoryScope, MemoryUpkeep, SaveMemory } from '../src/protocol/shell-schemas.ts';
+import type {
+	MemoryNote,
+	MemoryScope,
+	MemoryUpkeep,
+	SaveMemory
+} from '../src/protocol/shell-schemas.ts';
 import './support/shell.css';
 
-const note = (id: string, scope: MemoryScope, title: string, text: string, retired?: Pick<MemoryNote, 'status' | 'superseded_by'>): MemoryNote => ({
+const note = (
+	id: string,
+	scope: MemoryScope,
+	title: string,
+	text: string,
+	retired?: Pick<MemoryNote, 'status' | 'superseded_by'>
+): MemoryNote => ({
 	id,
 	scope,
 	title,
@@ -22,7 +33,11 @@ const note = (id: string, scope: MemoryScope, title: string, text: string, retir
 	status: retired?.status ?? 'current',
 	superseded_by: retired?.superseded_by ?? null
 });
-const open = (create: MemoryScope | null, notes: readonly MemoryNote[], refuse: string | null = null) => {
+const open = (
+	create: MemoryScope | null,
+	notes: readonly MemoryNote[],
+	refuse: string | null = null
+) => {
 	let kept = notes;
 	const saved: SaveMemory[] = [],
 		restored: string[] = [];
@@ -37,14 +52,19 @@ const open = (create: MemoryScope | null, notes: readonly MemoryNote[], refuse: 
 			save: (input: SaveMemory) => {
 				saved.push(input);
 				if (refuse !== null) return refuse;
-				kept = 'scope' in input
-					? [note('new', input.scope, input.title, input.text), ...kept]
-					: kept.map((one) => (one.id === input.id ? { ...one, title: input.title, text: input.text } : one));
+				kept =
+					'scope' in input
+						? [note('new', input.scope, input.title, input.text), ...kept]
+						: kept.map((one) =>
+								one.id === input.id ? { ...one, title: input.title, text: input.text } : one
+							);
 				return null;
 			},
 			restore: (id: string) => {
 				restored.push(id);
-				kept = kept.map((one) => (one.id === id ? { ...one, status: 'current', superseded_by: null } : one));
+				kept = kept.map((one) =>
+					one.id === id ? { ...one, status: 'current', superseded_by: null } : one
+				);
 			},
 			forget: (id: string) => {
 				kept = kept.filter((one) => one.id !== id);
@@ -76,7 +96,9 @@ for (const width of [1200, 390])
 			await page.getByRole('searchbox', { name: 'Find a note' }).fill('invoice');
 			await expect.poll(() => page.getByText('Backorder').elements().length).toBe(0);
 			await page.getByText('Net 30', { exact: true }).click();
-			await page.getByLabelText('What Norbius should know').fill('Paid within 30 days of delivery.');
+			await page
+				.getByLabelText('What Norbius should know')
+				.fill('Paid within 30 days of delivery.');
 			await page.screenshot({ path: `../../../.vitest/memory-edit-${width}.png` });
 			await page.getByRole('button', { name: 'Save' }).click();
 			await page.getByRole('searchbox', { name: 'Find a note' }).fill('');
@@ -114,10 +136,16 @@ it('a retired note says what replaced it, and is restored into use', async () =>
 		expect(page.getByRole('button', { name: 'Add a note' }).elements()).toHaveLength(0);
 		await expect.element(page.getByText('Superseded', { exact: true })).toBeVisible();
 		await page.getByText('Acme payment terms', { exact: true }).click();
-		await expect.element(page.getByText('Superseded by “Acme terms”: Norbius no longer uses it.')).toBeVisible();
-		await expect.element(page.getByRole('dialog').last().getByText('payment terms', { exact: true })).toBeVisible();
+		await expect
+			.element(page.getByText('Superseded by “Acme terms”: Norbius no longer uses it.'))
+			.toBeVisible();
+		await expect
+			.element(page.getByRole('dialog').last().getByText('payment terms', { exact: true }))
+			.toBeVisible();
 		await page.getByRole('button', { name: 'Restore' }).click();
-		await expect.poll(() => page.getByText('Superseded', { exact: true }).elements().length).toBe(0);
+		await expect
+			.poll(() => page.getByText('Superseded', { exact: true }).elements().length)
+			.toBe(0);
 		expect(view.restored).toEqual(['d']);
 	} finally {
 		await view.close();
@@ -133,7 +161,9 @@ it('a refused save says why and keeps what was typed', async () => {
 		await page.getByLabelText('What Norbius should know').fill('One sentence.');
 		await page.getByRole('button', { name: 'Save' }).click();
 		await expect.element(page.getByRole('alert')).toHaveTextContent(REFUSED);
-		await expect.element(page.getByLabelText('What Norbius should know')).toHaveValue('One sentence.');
+		await expect
+			.element(page.getByLabelText('What Norbius should know'))
+			.toHaveValue('One sentence.');
 	} finally {
 		await view.close();
 	}
@@ -143,7 +173,10 @@ for (const width of [1200, 390])
 	it(`the command center opens the workspace's notes, then a member's, and turns upkeep off (${width})`, async () => {
 		await page.viewport(width, 900);
 		const upkeep: { current: MemoryUpkeep; turned: boolean[] } = {
-			current: { on: true, last: { at: '2026-12-21T03:00:00.000Z', reviewed: 7, merged: 1, superseded: 1, obsolete: 1 } },
+			current: {
+				on: true,
+				last: { at: '2026-12-21T03:00:00.000Z', reviewed: 7, merged: 1, superseded: 1, obsolete: 1 }
+			},
 			turned: []
 		};
 		const dispose = mount_edge(ManagedRuntime.make(Layer.empty));

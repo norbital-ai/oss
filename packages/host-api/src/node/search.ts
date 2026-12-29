@@ -143,7 +143,9 @@ const words_within = (query: string, room: number): string => {
  * Formats a {@link SearchInput} into the DeepSeek query string: its words, as many as fit, then its `site:`, `after:` and
  * `before:` operators.
  */
-export const format_search_query = (input: SearchInput): { readonly words: string; readonly query: string } => {
+export const format_search_query = (
+	input: SearchInput
+): { readonly words: string; readonly query: string } => {
 	const operators = [
 			...(input.sites ?? []).map((site) => ` site:${site}`),
 			...(input.after === undefined ? [] : [` after:${input.after}`]),
@@ -191,15 +193,18 @@ export const deepseek_search = (
 				body
 			).pipe(
 				Effect.mapError(
-					(cause) => new SearchFailure({ message: `search failed: ${cause.message}`, retryable: false })
+					(cause) =>
+						new SearchFailure({ message: `search failed: ${cause.message}`, retryable: false })
 				),
 				Effect.flatMap((request) =>
-					client.execute(request).pipe(
-						Effect.mapError(
-							(cause) =>
-								new SearchFailure({ message: `search failed: ${cause.message}`, retryable: true })
+					client
+						.execute(request)
+						.pipe(
+							Effect.mapError(
+								(cause) =>
+									new SearchFailure({ message: `search failed: ${cause.message}`, retryable: true })
+							)
 						)
-					)
 				),
 				Effect.map((response) => ({
 					status: response.status,
@@ -226,7 +231,8 @@ export const deepseek_search = (
 					body: JSON.stringify(body),
 					signal
 				}),
-			catch: (cause) => new SearchFailure({ message: `search failed: ${String(cause)}`, retryable: true })
+			catch: (cause) =>
+				new SearchFailure({ message: `search failed: ${String(cause)}`, retryable: true })
 		}).pipe(
 			Effect.map((response) => ({
 				status: response.status,

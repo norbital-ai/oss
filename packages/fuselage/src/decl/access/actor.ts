@@ -38,10 +38,7 @@ export type Actor =
 			envoy: Id<'sys_envoy'>;
 			instance: Id<'sys_integration'>;
 			sender: Handle;
-	  } & (
-			| { member: null; linked?: never }
-			| { member: Id<'sys_user'>; linked?: Member }
-	  )) // the linked sender, either audience
+	  } & ({ member: null; linked?: never } | { member: Id<'sys_user'>; linked?: Member })) // the linked sender, either audience
 	| { kind: 'visitor'; app: AppName; visitor: string; anonymous?: true }
 	| { kind: 'api_key'; key: Id<'sys_api_key'> }
 	| {

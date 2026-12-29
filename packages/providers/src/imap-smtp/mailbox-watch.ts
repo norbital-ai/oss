@@ -226,9 +226,7 @@ export const mailboxWatch = Effect.fn('Mailbox.watch')(function* (options: Watch
 						return yield* Effect.fail(
 							new ProviderUnavailable({ message: 'the mail server refused the message search' })
 						);
-					const ids = found
-						.filter((uid) => uid > from.uid)
-						.sort((left, right) => left - right);
+					const ids = found.filter((uid) => uid > from.uid).sort((left, right) => left - right);
 					const recent = options.personal ? ids.slice(-25) : ids.slice(0, 25);
 					// A skipped interval remains durable while current mail moves the high watermark forward.
 					const backfill =

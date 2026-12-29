@@ -145,7 +145,11 @@
 	});
 	const key = $derived(JSON.stringify(query));
 
-	type Held = { readonly key: string; readonly rows: readonly LogLine[]; readonly next: string | null };
+	type Held = {
+		readonly key: string;
+		readonly rows: readonly LogLine[];
+		readonly next: string | null;
+	};
 	let held = $state.raw<Held | null>(null);
 	let older = $state.raw<{ readonly key: string; readonly after: string } | null>(null);
 
@@ -258,7 +262,9 @@
 				title={narrowed ? t('No lines match') : t('Nothing yet')}
 				hint={narrowed
 					? t('Try other filters or other words.')
-					: t('What people, automations, connections and Norbius do is written here as it happens.')}
+					: t(
+							'What people, automations, connections and Norbius do is written here as it happens.'
+						)}
 			/>
 		{/snippet}
 	</LogViewer>

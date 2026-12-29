@@ -52,8 +52,10 @@ const answer = ({ url, body }: Call) => {
 	if (url.endsWith('/files/f1')) return new Response(new Uint8Array([7, 8]));
 	return json({});
 };
-const fetched = (call: (url: string, body: string) => Response): typeof fetch =>
-	async (input, init) => call(String(input), typeof init?.body === 'string' ? init.body : '');
+const fetched =
+	(call: (url: string, body: string) => Response): typeof fetch =>
+	async (input, init) =>
+		call(String(input), typeof init?.body === 'string' ? init.body : '');
 const hostOf = (
 	receive: ChatHost['receive'],
 	fetch: typeof globalThis.fetch = fetched((url, body) =>
@@ -157,7 +159,9 @@ describe('Mattermost', () => {
 		Effect.gen(function* () {
 			const api = yield* platformApi(answer);
 			const h = yield* connected(mattermost, settings);
-			expect(yield* required(h.link.send)({ id: 'k', to: 'c1:r1', text: 'Hello' }, [])).toMatchObject({
+			expect(
+				yield* required(h.link.send)({ id: 'k', to: 'c1:r1', text: 'Hello' }, [])
+			).toMatchObject({
 				provider_id: 'out1'
 			});
 			expect(api.calls.at(-1)?.url).toBe('https://mm.test/api/v4/posts');

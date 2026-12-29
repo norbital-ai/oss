@@ -23,12 +23,12 @@ Composition and scroll ownership. Spacing: `references/padding-and-spacing.md`. 
 
 ## Primitives & banned classes
 
-| Primitive | Job |
-| --- | --- |
-| `Stack` / `Inline` / `Cluster` | vertical rhythm (`divided`, `reverse`) / single row / wrapping row |
-| `Center` / `Cover` / `Bound` / `Frame` | measure / chrome+body+chrome (`center`) / height+`inset`+`pad`+`clip` / aspect ratio |
-| `Grid` / `Columns`+`Column` / `Split` | auto-fit or `tracks` / exact spans / two panes |
-| `Scroll` / `Imposter` | named scrollport (`axis`, `max`, `snap`, `inset`) / sanctioned overlap in `relative` parent |
+| Primitive                              | Job                                                                                         |
+| -------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `Stack` / `Inline` / `Cluster`         | vertical rhythm (`divided`, `reverse`) / single row / wrapping row                          |
+| `Center` / `Cover` / `Bound` / `Frame` | measure / chrome+body+chrome (`center`) / height+`inset`+`pad`+`clip` / aspect ratio        |
+| `Grid` / `Columns`+`Column` / `Split`  | auto-fit or `tracks` / exact spans / two panes                                              |
+| `Scroll` / `Imposter`                  | named scrollport (`axis`, `max`, `snap`, `inset`) / sanctioned overlap in `relative` parent |
 
 - Layout is props only (`align`, `justify`, `size="fill"`, `gap`, `inset`); every primitive supports `bind:ref` and `as="button" | "a" | "label"`.
 - **Banned on primitives** (including in `cn(...)` or responsive prefixes): `flex`, `grid`, `gap-*`, `items-*`, `justify-*`, `self-*`, `place-*`, `flex-1`, `grow`, `shrink-0`, `h-full`, `h-screen`, `h-dvh`, `flex-col`, `grid-cols-*`, `divide-*`, `space-*`, `overflow-*`, `absolute`/`fixed`/`sticky`, `mx-auto`+`max-w-*`, and arbitrary `h-[...]`/`w-[...]`. Never build Tailwind classes dynamically at runtime (use `style` or literal variants). Keep stepper `Field`s mounted and hidden.

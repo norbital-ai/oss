@@ -36,10 +36,11 @@ describe('the scoped deadlines port', () => {
 			const wakes: string[] = [];
 			let port: DeadlinePort['Service'];
 			const layer = scoped_deadlines<PortFailure, never>({
-				wake: (scope) => Effect.gen(function* () {
-					wakes.push(`${scope}@${new Date(yield* Clock.currentTimeMillis).toISOString()}`);
-					yield* port.settle(scope, wakes.length === 1 ? '2026-09-25T02:00:00.000Z' : null);
-				}),
+				wake: (scope) =>
+					Effect.gen(function* () {
+						wakes.push(`${scope}@${new Date(yield* Clock.currentTimeMillis).toISOString()}`);
+						yield* port.settle(scope, wakes.length === 1 ? '2026-09-25T02:00:00.000Z' : null);
+					}),
 				pulse: () => Effect.succeed(false)
 			});
 			return Effect.scoped(
@@ -81,11 +82,12 @@ describe('the scoped deadlines port', () => {
 		const wakes: string[] = [];
 		let port: DeadlinePort['Service'];
 		const layer = scoped_deadlines<PortFailure, never>({
-			wake: (scope) => Effect.gen(function* () {
-				wakes.push(new Date(yield* Clock.currentTimeMillis).toISOString());
-				if (wakes.length === 1) yield* port.announce(scope, '2026-09-25T00:10:00.000Z');
-				yield* port.settle(scope, wakes.length === 1 ? '2026-09-25T05:00:00.000Z' : null);
-			}),
+			wake: (scope) =>
+				Effect.gen(function* () {
+					wakes.push(new Date(yield* Clock.currentTimeMillis).toISOString());
+					if (wakes.length === 1) yield* port.announce(scope, '2026-09-25T00:10:00.000Z');
+					yield* port.settle(scope, wakes.length === 1 ? '2026-09-25T05:00:00.000Z' : null);
+				}),
 			pulse: () => Effect.succeed(false)
 		});
 		return Effect.scoped(
@@ -99,78 +101,90 @@ describe('the scoped deadlines port', () => {
 		);
 	});
 	it.effect('the host ABI awaits announce, settle and teardown completion', () =>
-		Effect.scoped(Effect.gen(function* () {
-			let pending = Promise.withResolvers<void>();
-			let entered = yield* Deferred.make<void>();
-			const calls: string[] = [];
-			const record = (call: string) => {
-				calls.push(call);
-				Deferred.doneUnsafe(entered, Effect.void);
-				return pending.promise;
-			};
-			const port = Context.get(yield* Layer.build(DeadlinePort.fromAbi({
-				announce: (scope, at) => record(`announce:${scope}:${at}`),
-				settle: (scope, at) => record(`settle:${scope}:${at}`),
-				teardown: (scope) => record(`teardown:${scope}`)
-			})), DeadlinePort);
-			const operations = [
-				{ expected: 'announce:ws:2026-09-25T01:00:00.000Z', effect: port.announce('ws', '2026-09-25T01:00:00.000Z') },
-				{ expected: 'settle:ws:null', effect: port.settle('ws', null) },
-				{ expected: 'teardown:ws', effect: port.teardown('ws') }
-			];
-			for (const operation of operations) {
-				pending = Promise.withResolvers<void>();
-				entered = yield* Deferred.make<void>();
-				let finished = false;
-				const fiber = yield* operation.effect.pipe(
-					Effect.tap(() => Effect.sync(() => { finished = true; })),
-					Effect.forkChild
-				);
-				yield* Deferred.await(entered);
-				expect(calls.at(-1)).toBe(operation.expected);
-				expect(finished).toBe(false);
-				pending.resolve();
-				yield* Fiber.join(fiber);
-				expect(finished).toBe(true);
-			}
-			expect(calls).toEqual(operations.map((operation) => operation.expected));
-		}))
-	);
-	it.effect(
-		'stays silent about a wake that a stop interrupted, and never wakes again',
-		() =>
+		Effect.scoped(
 			Effect.gen(function* () {
-				const errors = vi.spyOn(console, 'error');
-				yield* Effect.addFinalizer(() => Effect.sync(() => errors.mockRestore()));
-				let calls = 0,
-					released = false;
-				const scope = yield* Scope.make();
-				yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
-				const context = yield* Layer.build(
-					scoped_deadlines({
-						wake: () =>
+				let pending = Promise.withResolvers<void>();
+				let entered = yield* Deferred.make<void>();
+				const calls: string[] = [];
+				const record = (call: string) => {
+					calls.push(call);
+					Deferred.doneUnsafe(entered, Effect.void);
+					return pending.promise;
+				};
+				const port = Context.get(
+					yield* Layer.build(
+						DeadlinePort.fromAbi({
+							announce: (scope, at) => record(`announce:${scope}:${at}`),
+							settle: (scope, at) => record(`settle:${scope}:${at}`),
+							teardown: (scope) => record(`teardown:${scope}`)
+						})
+					),
+					DeadlinePort
+				);
+				const operations = [
+					{
+						expected: 'announce:ws:2026-09-25T01:00:00.000Z',
+						effect: port.announce('ws', '2026-09-25T01:00:00.000Z')
+					},
+					{ expected: 'settle:ws:null', effect: port.settle('ws', null) },
+					{ expected: 'teardown:ws', effect: port.teardown('ws') }
+				];
+				for (const operation of operations) {
+					pending = Promise.withResolvers<void>();
+					entered = yield* Deferred.make<void>();
+					let finished = false;
+					const fiber = yield* operation.effect.pipe(
+						Effect.tap(() =>
 							Effect.sync(() => {
-								calls++;
-							}).pipe(
-								Effect.andThen(Effect.never),
-								Effect.ensuring(
-									Effect.sync(() => {
-										released = true;
-									})
-								)
-							),
-						pulse: () => Effect.succeed(true)
-					})
-				).pipe(Scope.provide(scope));
-				const dk = Context.get(context, DeadlinePort);
-				yield* dk.announce('ws', new Date(1).toISOString());
-				yield* TestClock.adjust('1 millis');
-				expect(calls).toBe(1);
-				yield* Scope.close(scope, Exit.void);
-				yield* TestClock.adjust('1 second');
-				expect([calls, released]).toEqual([1, true]);
-				expect(errors).not.toHaveBeenCalled();
+								finished = true;
+							})
+						),
+						Effect.forkChild
+					);
+					yield* Deferred.await(entered);
+					expect(calls.at(-1)).toBe(operation.expected);
+					expect(finished).toBe(false);
+					pending.resolve();
+					yield* Fiber.join(fiber);
+					expect(finished).toBe(true);
+				}
+				expect(calls).toEqual(operations.map((operation) => operation.expected));
 			})
+		)
+	);
+	it.effect('stays silent about a wake that a stop interrupted, and never wakes again', () =>
+		Effect.gen(function* () {
+			const errors = vi.spyOn(console, 'error');
+			yield* Effect.addFinalizer(() => Effect.sync(() => errors.mockRestore()));
+			let calls = 0,
+				released = false;
+			const scope = yield* Scope.make();
+			yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+			const context = yield* Layer.build(
+				scoped_deadlines({
+					wake: () =>
+						Effect.sync(() => {
+							calls++;
+						}).pipe(
+							Effect.andThen(Effect.never),
+							Effect.ensuring(
+								Effect.sync(() => {
+									released = true;
+								})
+							)
+						),
+					pulse: () => Effect.succeed(true)
+				})
+			).pipe(Scope.provide(scope));
+			const dk = Context.get(context, DeadlinePort);
+			yield* dk.announce('ws', new Date(1).toISOString());
+			yield* TestClock.adjust('1 millis');
+			expect(calls).toBe(1);
+			yield* Scope.close(scope, Exit.void);
+			yield* TestClock.adjust('1 second');
+			expect([calls, released]).toEqual([1, true]);
+			expect(errors).not.toHaveBeenCalled();
+		})
 	);
 	it.effect('a slow deadline cannot starve another scope or overlap itself', () =>
 		Effect.gen(function* () {

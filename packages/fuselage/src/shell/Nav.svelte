@@ -53,6 +53,7 @@
 		on_connections,
 		tourMenu = null,
 		on_settings,
+		on_install_phone,
 		on_feedback,
 		sync = 'idle',
 		previewing = false,
@@ -88,6 +89,8 @@
 		on_connections?: () => void;
 		/** Opens `/personal/settings`. */
 		on_settings?: () => void;
+		/** Opens the Install on phone QR dialog. */
+		on_install_phone?: () => void;
 		/** The host takes feedback: the menu offers its dialog. */
 		on_feedback?: () => void;
 		sync?: SyncStatus;
@@ -115,9 +118,7 @@
 		if (exact !== undefined) return exact;
 		const primary = norm.split('-')[0] ?? norm;
 		return (
-			availableLanguages.find((l) => l.toLowerCase() === primary) ??
-			availableLanguages[0] ??
-			'en'
+			availableLanguages.find((l) => l.toLowerCase() === primary) ?? availableLanguages[0] ?? 'en'
 		);
 	});
 	const langRadio = create_radio_group({
@@ -188,12 +189,9 @@
 	let open = $state<{ [key: string]: boolean }>(
 		Object.fromEntries(untrack(holdingPage).map((key) => [key, true]))
 	);
-	watch(
-		holdingPage,
-		(keys) => {
-			for (const k of keys) open[k] = true;
-		}
-	);
+	watch(holdingPage, (keys) => {
+		for (const k of keys) open[k] = true;
+	});
 
 	type NavPopover =
 		| { readonly _tag: 'closed' }
@@ -204,8 +202,12 @@
 	const switchHref = $derived.by(() => {
 		const raw = model.workspace.switch;
 		if (raw === null) return null;
-		const parsed = URL.parse(raw, typeof location === 'undefined' ? 'http://localhost' : location.href);
-		if (parsed === null || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) return null;
+		const parsed = URL.parse(
+			raw,
+			typeof location === 'undefined' ? 'http://localhost' : location.href
+		);
+		if (parsed === null || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:'))
+			return null;
 		return parsed.toString();
 	});
 	let teams = $state<Promise<readonly { id: string; name: string }[]> | null>(null);
@@ -267,7 +269,8 @@
 			data-testid="nav-count-badge"
 			class={cn('pointer-events-none', inset ? 'top-0.5 right-0.5' : '-top-1 -right-1', PILL)}
 			aria-hidden="true">{shown}</Imposter
-		>{:else}<span data-testid="nav-count-badge" class={cn('ml-auto shrink-0', PILL)}>{shown}</span>{/if}
+		>{:else}<span data-testid="nav-count-badge" class={cn('ml-auto shrink-0', PILL)}>{shown}</span
+		>{/if}
 {/snippet}
 
 {#snippet tile(item: NavItem)}
@@ -276,10 +279,7 @@
 	<span class="relative inline-flex shrink-0">
 		<Frame
 			ratio="square"
-			class={cn(
-				'size-6 rounded-md',
-				color?.iconWrapperClass ?? 'bg-transparent text-foreground'
-			)}
+			class={cn('size-6 rounded-md', color?.iconWrapperClass ?? 'bg-transparent text-foreground')}
 		>
 			{#if item.href === NORBIUS}<span class="relative inline-flex"
 					><NorbiusStrip size={20} /><Awaiting kind={awaiting} {t} /></span
@@ -333,7 +333,10 @@
 			></span>{/if}
 		{#if nested}
 			<Frame as="span" ratio="square" class="size-6"
-				><Icon name={item.icon ?? (disclosure ? 'lucide:folder' : 'lucide:file')} class="size-3.5" /></Frame
+				><Icon
+					name={item.icon ?? (disclosure ? 'lucide:folder' : 'lucide:file')}
+					class="size-3.5"
+				/></Frame
 			>
 		{:else}{@render tile(item)}{/if}
 		{#if nested || expanded}
@@ -376,9 +379,13 @@
 		{/if}
 		{#if (nested || expanded) && item.children !== undefined && open[item.key]}
 			<div transition:disclosure_slide>
-				<Stack as="ul" gap="xs" class={nested
-					? 'mr-0 ml-4 border-l border-sidebar-border py-0.5 pr-0 pl-2'
-					: 'mr-0 ml-5 border-l border-sidebar-border py-0.5 pr-0 pl-2'}>
+				<Stack
+					as="ul"
+					gap="xs"
+					class={nested
+						? 'mr-0 ml-4 border-l border-sidebar-border py-0.5 pr-0 pl-2'
+						: 'mr-0 ml-5 border-l border-sidebar-border py-0.5 pr-0 pl-2'}
+				>
 					{#each item.children as child (child.key)}{@render branch(child, true, utility)}{/each}
 				</Stack>
 			</div>
@@ -524,7 +531,9 @@
 					</p>
 					<!-- a phone's top bar carries Norbius; the drawer does not repeat it -->
 					<Stack as="ul" gap="xs" class="w-full"
-						>{#each section.items.filter((i) => !(mobile && i.href === NORBIUS)) as item (item.key)}{@render branch(item)}{/each}</Stack
+						>{#each section.items.filter((i) => !(mobile && i.href === NORBIUS)) as item (item.key)}{@render branch(
+								item
+							)}{/each}</Stack
 					>
 				</Stack>
 			{/if}
@@ -532,81 +541,81 @@
 	</div>
 
 	{#if !app_only}<Stack
-		gap="sm"
-		class="shrink-0 border-t border-border bg-muted/30 px-2 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]"
-	>
-		{#if notice?.rename !== undefined}
-			{@const rename = notice.rename}
-			{@const preference = member && `fuselage.rename:${model.workspace.handle}:${member}`}
-			{#key JSON.stringify([preference, rename])}
-				<RenameNotice {rename} {preference} {expanded} {t} />
-			{/key}
-		{:else if notice !== undefined}
-			<a
-				href={notice.link === undefined ? undefined : based(notice.link.href)}
-				target="_self"
-				title={expanded ? undefined : notice.text}
-				aria-label={expanded ? undefined : notice.text}
-				data-shell-notice
-				class={cn(
-					'flex items-center gap-2 rounded-md px-2 py-1.5 text-xs',
-					notice.tone === 'warning' ? 'bg-warning/15' : 'bg-muted',
-					!expanded && 'mx-auto size-8 justify-center p-0'
-				)}
-			>
-				<Icon name="lucide:circle-alert" class="size-3.5 shrink-0" />
-				{#if expanded}<span class="min-w-0 flex-1 wrap-anywhere">{notice.text}</span
-					>{#if notice.link !== undefined}<span class="shrink-0 font-medium underline"
-							>{notice.link.action ?? t('Open')}</span
-						>{/if}{/if}
-			</a>
-		{/if}
-		{#if expanded}
-			<Inline justify="between" align="center" gap="xs" class="h-8 px-1">
-				<Inline gap="xs">
-					<p class="text-overline">{t('Account')}</p>
+			gap="sm"
+			class="shrink-0 border-t border-border bg-muted/30 px-2 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]"
+		>
+			{#if notice?.rename !== undefined}
+				{@const rename = notice.rename}
+				{@const preference = member && `fuselage.rename:${model.workspace.handle}:${member}`}
+				{#key JSON.stringify([preference, rename])}
+					<RenameNotice {rename} {preference} {expanded} {t} />
+				{/key}
+			{:else if notice !== undefined}
+				<a
+					href={notice.link === undefined ? undefined : based(notice.link.href)}
+					target="_self"
+					title={expanded ? undefined : notice.text}
+					aria-label={expanded ? undefined : notice.text}
+					data-shell-notice
+					class={cn(
+						'flex items-center gap-2 rounded-md px-2 py-1.5 text-xs',
+						notice.tone === 'warning' ? 'bg-warning/15' : 'bg-muted',
+						!expanded && 'mx-auto size-8 justify-center p-0'
+					)}
+				>
+					<Icon name="lucide:circle-alert" class="size-3.5 shrink-0" />
+					{#if expanded}<span class="min-w-0 flex-1 wrap-anywhere">{notice.text}</span
+						>{#if notice.link !== undefined}<span class="shrink-0 font-medium underline"
+								>{notice.link.action ?? t('Open')}</span
+							>{/if}{/if}
+				</a>
+			{/if}
+			{#if expanded}
+				<Inline justify="between" align="center" gap="xs" class="h-8 px-1">
+					<Inline gap="xs">
+						<p class="text-overline">{t('Account')}</p>
+						{#if environment !== null}
+							<Badge
+								variant={environment === 'staging' ? 'warning' : 'outline'}
+								class="shrink-0 px-1.5 py-0 text-tiny leading-4 font-semibold"
+								role="status"
+								data-testid="environment-badge">{t(environment)}</Badge
+							>
+						{/if}
+						<span
+							class={cn('size-1.5 shrink-0 rounded-full', SYNC[sync].dot)}
+							title={t(SYNC[sync].label)}
+							role="img"
+							aria-label={t(SYNC[sync].label)}
+							data-sync={sync}
+						></span>
+					</Inline>
+					<Inline gap="xs" align="center" class="-mr-1">
+						{@render bell?.(true)}
+						{@render more()}
+					</Inline>
+				</Inline>
+			{:else}
+				<Stack gap="xs" align="center">
 					{#if environment !== null}
-						<Badge
-							variant={environment === 'staging' ? 'warning' : 'outline'}
-							class="shrink-0 px-1.5 py-0 text-tiny leading-4 font-semibold"
-							role="status"
-							data-testid="environment-badge">{t(environment)}</Badge
-						>
+						<span
+							class={cn(
+								'size-2 rounded-full',
+								environment === 'staging' ? 'bg-warning' : 'bg-muted-foreground/50'
+							)}
+							title={t(environment)}
+							role="img"
+							aria-label={t(environment)}
+							data-testid="environment-badge"
+						></span>
 					{/if}
-					<span
-						class={cn('size-1.5 shrink-0 rounded-full', SYNC[sync].dot)}
-						title={t(SYNC[sync].label)}
-						role="img"
-						aria-label={t(SYNC[sync].label)}
-						data-sync={sync}
-					></span>
-				</Inline>
-				<Inline gap="xs" align="center" class="-mr-1">
-					{@render bell?.(true)}
+					{@render bell?.(false)}
 					{@render more()}
-				</Inline>
-			</Inline>
-		{:else}
-			<Stack gap="xs" align="center">
-				{#if environment !== null}
-					<span
-						class={cn(
-							'size-2 rounded-full',
-							environment === 'staging' ? 'bg-warning' : 'bg-muted-foreground/50'
-						)}
-						title={t(environment)}
-						role="img"
-						aria-label={t(environment)}
-						data-testid="environment-badge"
-					></span>
-				{/if}
-				{@render bell?.(false)}
-				{@render more()}
-			</Stack>
-		{/if}
-		{@render account()}
-		{#if !expanded}<div class="mx-auto">{@render searchButton('')}</div>{/if}
-	</Stack>{/if}
+				</Stack>
+			{/if}
+			{@render account()}
+			{#if !expanded}<div class="mx-auto">{@render searchButton('')}</div>{/if}
+		</Stack>{/if}
 </nav>
 
 {#snippet more()}
@@ -628,7 +637,10 @@
 						{@attach tourAnchor('more')}
 						aria-label={t('More')}
 						data-active={model.utilities.some((u) => u.active) ? 'true' : undefined}
-						class={cn(TOOL, 'relative grid place-items-center data-[active=true]:bg-sidebar-accent')}
+						class={cn(
+							TOOL,
+							'relative grid place-items-center data-[active=true]:bg-sidebar-accent'
+						)}
 					>
 						<Icon name="lucide:ellipsis" class="size-3.5" />
 						{#if waiting > 0}{@render pill(waiting, true, true)}{/if}
@@ -713,14 +725,16 @@
 		>
 			<div class="px-2 py-1.5">
 				<p class="text-xs font-medium wrap-anywhere">{model.user.name}</p>
-				{#if model.user.email}<p class="text-tiny text-muted-foreground wrap-anywhere">{model.user.email}</p>{/if}
+				{#if model.user.email}<p class="text-tiny text-muted-foreground wrap-anywhere">
+						{model.user.email}
+					</p>{/if}
 				<p class="text-tiny text-muted-foreground wrap-anywhere">
 					{t('Role: {role}').replace('{role}', model.user.role)}
 				</p>
 				{#if build !== null}<p
 						class="text-tiny text-muted-foreground"
 						data-build
-						title={`${build.local ? `Fuselage ${build.fuselage} · ` : ''}Node ${build.node}`}
+						title={`${build.local ? `Fuselage ${build.fuselage} · ` : ''}Bun ${build.bun}`}
 					>
 						{build.workspace === null ? '' : `${t('Workspace')} ${build.workspace} · `}Fuselage {build.local
 							? t('local build')
@@ -835,7 +849,24 @@
 						on_settings();
 					}}
 				>
-					<Icon name="lucide:sliders-horizontal" class="size-3.5" /><span>{t('Personal settings')}</span>
+					<Icon name="lucide:sliders-horizontal" class="size-3.5" /><span
+						>{t('Personal settings')}</span
+					>
+				</Button>
+			{/if}
+			{#if on_install_phone !== undefined}
+				<Button
+					type="button"
+					variant="ghost"
+					class="h-9 w-full justify-start px-2 text-xs font-normal"
+					aria-label={t('Install on phone')}
+					data-testid="workspace-install-phone"
+					onclick={() => {
+						popover = { _tag: 'closed' };
+						on_install_phone();
+					}}
+				>
+					<Icon name="lucide:smartphone" class="size-3.5" /><span>{t('Install on phone')}</span>
 				</Button>
 			{/if}
 			{#if on_feedback !== undefined}

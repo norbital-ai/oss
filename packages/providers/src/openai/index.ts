@@ -109,7 +109,8 @@ const applyAnthropicCaching = (messages: Wire[], tools: Wire[] | undefined): voi
 	if (first !== undefined && first['role'] === 'system') markMessageCache(first);
 	if (tools !== undefined && tools.length > 0) {
 		const lastTool = tools[tools.length - 1];
-		if (lastTool !== undefined) tools[tools.length - 1] = { ...lastTool, cache_control: CACHE_CONTROL };
+		if (lastTool !== undefined)
+			tools[tools.length - 1] = { ...lastTool, cache_control: CACHE_CONTROL };
 	}
 	const start = first !== undefined && first['role'] === 'system' ? 1 : 0;
 	if (messages.length - start >= 2) {
@@ -166,7 +167,8 @@ function messagesOf(r: AiRequest): Wire[] {
 					role: 'tool',
 					tool_call_id: id,
 					// text goes as text: a string encoded again reached the model as one line of \" and \n
-					content: typeof step?.result === 'string' ? step.result : JSON.stringify(step?.result ?? null)
+					content:
+						typeof step?.result === 'string' ? step.result : JSON.stringify(step?.result ?? null)
 				});
 		} else if (m.role === 'assistant') {
 			const said = Option.getOrUndefined(saidOf(m.content)),
@@ -361,7 +363,7 @@ export function open_ai_chat(config: OpenAiChatConfig, options: HttpOptions = {}
 						usage.cost ??
 						(price === undefined
 							? undefined
-							: ((Math.max(0, input - cached)) * price.input +
+							: (Math.max(0, input - cached) * price.input +
 									cached * (price.cached ?? price.input) +
 									output * price.output) /
 								1_000_000);
@@ -372,7 +374,12 @@ export function open_ai_chat(config: OpenAiChatConfig, options: HttpOptions = {}
 						if (metered || config.meter === undefined) return;
 						let { cost } = computeCost(aborted);
 						const meterId = id !== '' ? id : aborted ? fallbackId : '';
-						if (aborted && usage.cost === undefined && config.reconcileCost !== undefined && id !== '') {
+						if (
+							aborted &&
+							usage.cost === undefined &&
+							config.reconcileCost !== undefined &&
+							id !== ''
+						) {
 							const exact = yield* config.reconcileCost(id);
 							if (exact !== undefined) cost = exact;
 						}
@@ -381,7 +388,9 @@ export function open_ai_chat(config: OpenAiChatConfig, options: HttpOptions = {}
 						const report = Port.attempt('ai.meter', () =>
 							Promise.resolve(config.meter?.(cost, meterId))
 						).pipe(Port.call('ai.meter', HOST_LIMITS.callMs.ai));
-						yield* aborted ? report.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore) : report;
+						yield* aborted
+							? report.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
+							: report;
 					});
 				const res = yield* HttpClient.execute(req).pipe(
 					Effect.mapError(Port.failure('ai')),

@@ -2,7 +2,12 @@
 // change audited without a zip's bytes; none in a preview, and none where the host keeps no skills.
 import { describe, expect, it, layer } from '@effect/vitest';
 import { Context, Effect, FiberSet, Layer, Result } from 'effect';
-import { type InstalledSkill, SKIP_REASONS, type SkillReview, type SkillsPort } from '@norbital-ai/host-api';
+import {
+	type InstalledSkill,
+	SKIP_REASONS,
+	type SkillReview,
+	type SkillsPort
+} from '@norbital-ai/host-api';
 import { decode_projected_manifest } from '../src/engine/manifest.ts';
 import { Audit } from '../src/engine/audit.ts';
 import { founder_bootstrap } from '../src/engine/identity/session.ts';
@@ -181,18 +186,20 @@ layer(workspace({ skills, live: 'https://live.acme.example' }))('a preview', (it
 	);
 });
 layer(workspace({}))('a host that keeps no skills', (it) => {
-	it.effect('serves system skills on read, omits boot skills flag, and refuses external mutations', () =>
-		Effect.gen(function* () {
-			const api = yield* signedIn('boss@acme.example');
-			expect((yield* api.boot()).workspace.skills).toBeUndefined();
-			const listed = yield* api.skills();
-			expect(listed.external).toEqual([]);
-			expect(listed.system.some(({ name }) => name === 'records')).toBe(true);
-			expect(yield* Effect.flip(api.remove_skill('pdf'))).toMatchObject({
-				code: 'unavailable',
-				status: 503
-			});
-		})
+	it.effect(
+		'serves system skills on read, omits boot skills flag, and refuses external mutations',
+		() =>
+			Effect.gen(function* () {
+				const api = yield* signedIn('boss@acme.example');
+				expect((yield* api.boot()).workspace.skills).toBeUndefined();
+				const listed = yield* api.skills();
+				expect(listed.external).toEqual([]);
+				expect(listed.system.some(({ name }) => name === 'records')).toBe(true);
+				expect(yield* Effect.flip(api.remove_skill('pdf'))).toMatchObject({
+					code: 'unavailable',
+					status: 503
+				});
+			})
 	);
 });
 describe('why a part is left out', () => {

@@ -271,8 +271,14 @@ const platform: ChatPlatform<'history'> = {
 						const media =
 							Number(row.num_media) === 0
 								? []
-								: (await apiCall(host, authorization, MediaList, `${base}/Messages/${row.sid}/Media.json`))
-										.media_list;
+								: (
+										await apiCall(
+											host,
+											authorization,
+											MediaList,
+											`${base}/Messages/${row.sid}/Media.json`
+										)
+									).media_list;
 						messages.push({
 							id: row.sid,
 							thread,

@@ -50,7 +50,10 @@ it('switches delivery channel between Email and SMS and toggles approval and wor
 	const target = document.createElement('div');
 	document.body.append(target);
 	const changes: Array<{ channel?: 'email' | 'sms'; approvals?: boolean; alerts?: boolean }> = [];
-	const state: { channel: 'email' | 'sms'; approvals: boolean } = { channel: 'email', approvals: false };
+	const state: { channel: 'email' | 'sms'; approvals: boolean } = {
+		channel: 'email',
+		approvals: false
+	};
 	const app = mount(SoundSettings, {
 		target,
 		props: {

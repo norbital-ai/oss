@@ -6,11 +6,7 @@ A card's description across its grouped reports (never hiding newly arrived repo
 	import { Icon } from '@norbital-ai/ui';
 	import { watch } from '@norbital-ai/ui/behaviors';
 	import { Stack } from '@norbital-ai/ui/layout';
-	import type {
-		ImprovementReport,
-		ThreadSummary,
-		TicketLink
-	} from '../../protocol/bulletin.ts';
+	import type { ImprovementReport, ThreadSummary, TicketLink } from '../../protocol/bulletin.ts';
 	import LinkedTickets from './LinkedTickets.svelte';
 	import { age } from './labels.ts';
 
@@ -72,8 +68,7 @@ A card's description across its grouped reports (never hiding newly arrived repo
 							<li class="flex flex-col gap-0.5 text-xs text-muted-foreground">
 								<span class="font-medium text-foreground">
 									{extra.by ?? t('System')}
-									<span class="font-normal text-muted-foreground"
-										>· {age(extra.created_at, t)}</span
+									<span class="font-normal text-muted-foreground">· {age(extra.created_at, t)}</span
 									>
 								</span>
 								<p class={['break-words whitespace-pre-wrap', !whole && 'line-clamp-2']}>

@@ -8,10 +8,19 @@ import type { EngineManifest } from '../src/engine/manifest.ts';
 
 const manifest = {
 	workspace: { tz: 'UTC', locale: 'en' },
-	models: { logs: { description: 'A log line', record_label: 'record.note', fields: { note: { kind: 'text' } } } },
+	models: {
+		logs: {
+			description: 'A log line',
+			record_label: 'record.note',
+			fields: { note: { kind: 'text' } }
+		}
+	},
 	relationships: {},
 	exposures: {
-		logs: { queries: { default: { logs: { fields: 'all' } } }, create: { columns: { logs: ['note'] } } }
+		logs: {
+			queries: { default: { logs: { fields: 'all' } } },
+			create: { columns: { logs: ['note'] } }
+		}
 	},
 	policies: {
 		ops: {
@@ -50,7 +59,11 @@ describe('an automation file input', () => {
 			Effect.gen(function* () {
 				const t = Context.get(
 					yield* Layer.build(
-						TestWorkspace.layer({ manifest, guest: yield* program(guestSource), now: '2026-09-25T10:00:00.000Z' })
+						TestWorkspace.layer({
+							manifest,
+							guest: yield* program(guestSource),
+							now: '2026-09-25T10:00:00.000Z'
+						})
 					),
 					TestWorkspace
 				);
@@ -69,10 +82,15 @@ describe('an automation file input', () => {
 				expect(started.kind).toBe('committed');
 				yield* t.run_due();
 				expect(
-					yield* t.db.rows(Schema.Struct({ note: Schema.String }), { text: 'SELECT note FROM logs', params: [] })
+					yield* t.db.rows(Schema.Struct({ note: Schema.String }), {
+						text: 'SELECT note FROM logs',
+						params: []
+					})
 				).toEqual([{ note: 'a,b' }]);
 				const viewer = yield* t.as(t.member(['viewer']));
-				expect(yield* Effect.flip(viewer.upload('ingest.$input.file', csv))).toMatchObject({ code: 'forbidden' });
+				expect(yield* Effect.flip(viewer.upload('ingest.$input.file', csv))).toMatchObject({
+					code: 'forbidden'
+				});
 				expect(
 					yield* Effect.flip(ops.upload('ingest.$input.file', { ...csv, mime: 'image/png' }))
 				).toMatchObject({ code: 'invalid_input' });

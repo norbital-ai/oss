@@ -80,7 +80,8 @@ copyable text, no field chrome; `disabled` (or an enclosing disabled form) keeps
 			></span
 		>
 	{:then { default: CopyText }}
-		<CopyText tap_to_copy
+		<CopyText
+			tap_to_copy
 			id={id ?? undefined}
 			text={value === undefined || value === null || value === '' ? '' : String(value)}
 			class={cn('tabular-nums', className)}

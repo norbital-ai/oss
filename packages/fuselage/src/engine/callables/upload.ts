@@ -83,10 +83,15 @@ const accepts = (patterns: readonly string[], mime: string) =>
 function admits(m: EngineManifest, auth: Authority, c: string, field: string): boolean {
 	const models = layers(m);
 	for (const [root, spec] of Object.entries(layered(m).exposures))
-		for (const verb of auth.actor.kind === 'visitor' ? ['create'] as const : ['create', 'update'] as const)
+		for (const verb of auth.actor.kind === 'visitor'
+			? (['create'] as const)
+			: (['create', 'update'] as const))
 			for (const [path, fields] of Object.entries(spec[verb]?.columns ?? {})) {
 				if (models[root]?.[path] !== c || !fields.includes(field)) continue;
-				if (auth.admin || auth.models[root]?.[verb].some((arm) => arm.columns[path]?.includes(field)))
+				if (
+					auth.admin ||
+					auth.models[root]?.[verb].some((arm) => arm.columns[path]?.includes(field))
+				)
 					return true;
 			}
 	return false;
@@ -125,11 +130,11 @@ export const upload = Effect.fn('Callables.upload')(function* (u: Upload) {
 			? u.authority.actor.kind === 'member' &&
 				(u.authority.admin || u.authority.automations.includes(u.model))
 			: parsers !== null
-			? u.authority.actor.kind === 'member' &&
-				(u.authority.admin ||
-					(u.authority.models[u.model]?.create.length ?? 0) > 0 ||
-					(u.authority.models[u.model]?.update.length ?? 0) > 0)
-			: admits(manifest, u.authority, u.model, u.field);
+				? u.authority.actor.kind === 'member' &&
+					(u.authority.admin ||
+						(u.authority.models[u.model]?.create.length ?? 0) > 0 ||
+						(u.authority.models[u.model]?.update.length ?? 0) > 0)
+				: admits(manifest, u.authority, u.model, u.field);
 	if (kind?.kind !== 'file' || !allowed)
 		return refuse('forbidden', `You may not upload to ${u.model}.${u.field}.`);
 	if (!UUID_PATTERN.test(u.id))
@@ -168,7 +173,9 @@ export const upload = Effect.fn('Callables.upload')(function* (u: Upload) {
 		u.stored ??
 		(yield* files
 			.put(u.bytes, { name: u.name, mime: u.mime })
-			.pipe(Effect.mapError((error) => FuselageError.make('upload', 'facility', error.message, error))));
+			.pipe(
+				Effect.mapError((error) => FuselageError.make('upload', 'facility', error.message, error))
+			));
 	const sha256 = u.stored?.sha256 ?? to_hex(sha256Of(u.bytes));
 	const field = input === undefined ? `${u.model}.${u.field}` : u.model;
 	const actor = actor_ref(u.authority.actor);
@@ -186,17 +193,32 @@ export const upload = Effect.fn('Callables.upload')(function* (u: Upload) {
 	ON CONFLICT (id) DO UPDATE SET id = excluded.id RETURNING id, name, mime, size, sha256`
 	);
 	rate(c, u.rate ?? []);
-	const result = yield* db.returning(
-		Schema.Struct({ outcome: Schema.NullOr(WriteOutcome) }),
-		c.sql(answer(c, key, digest, `(SELECT jsonb_build_object('kind', 'committed', 'records', '[]'::jsonb,
-			'output', jsonb_build_object('id', id, 'name', name, 'mime', mime, 'bytes', size, 'sha256', sha256)) FROM uploaded)`))
-	).pipe(Effect.catchTag('DbError', (error) =>
+	const result = yield* db
+		.returning(
+			Schema.Struct({ outcome: Schema.NullOr(WriteOutcome) }),
+			c.sql(
+				answer(
+					c,
+					key,
+					digest,
+					`(SELECT jsonb_build_object('kind', 'committed', 'records', '[]'::jsonb,
+			'output', jsonb_build_object('id', id, 'name', name, 'mime', mime, 'bytes', size, 'sha256', sha256)) FROM uploaded)`
+				)
+			)
+		)
+		.pipe(
+			Effect.catchTag('DbError', (error) =>
 				error.sqlstate === 'BA001' ? Effect.succeed([]) : Effect.fail(error)
-			));
+			)
+		);
 	const row = result[0];
 	if (row === undefined) return refuse('rate_limited', RATE_LIMITED);
 	// A concurrent retry may have waited for the gate after this statement's snapshot was taken.
-	return row.outcome ?? (yield* db.value(WriteOutcome, {
-		text: `SELECT ${storedOutcome('$1', '$2')} AS outcome`, params: [key, digest]
-	}));
+	return (
+		row.outcome ??
+		(yield* db.value(WriteOutcome, {
+			text: `SELECT ${storedOutcome('$1', '$2')} AS outcome`,
+			params: [key, digest]
+		}))
+	);
 });

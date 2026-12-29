@@ -28,6 +28,11 @@ import { withDefaults, type Item } from './flatten.ts';
 import { database_value } from '@norbital-ai/store';
 import { k, type ActRows, type WriteEngine } from './shared.ts';
 import { isObj } from '../agent/json.ts';
+import {
+	checkProspectiveDependencies,
+	partitionCrossRoots,
+	resolveProspectiveOverlayRow
+} from './prospective.kernel.ts';
 
 /**
  * A write callback's bridge: an `as_of: 'write'` root overlays `act` on stored rows: the calling key's rows as they stand
@@ -57,14 +62,22 @@ export function prospectiveBridge(
 				);
 			const first = baseline[0];
 			if (first === undefined)
-				return yield* FuselageError.make('prepared_read', 'guest', 'The prospective read has no baseline answer.');
+				return yield* FuselageError.make(
+					'prepared_read',
+					'guest',
+					'The prospective read has no baseline answer.'
+				);
 			if (first.ok !== true) return first;
 			const groups = new Map<string, { item: Item; pre: ActRows['pre'] }[]>();
 			for (const { items, pre } of act)
 				for (const item of items) {
 					const source = cat.exposures.get(item.change.model);
 					if (source === undefined)
-						return yield* FuselageError.make('prepared_read', 'guest', 'A prospective source has no declared model.');
+						return yield* FuselageError.make(
+							'prepared_read',
+							'guest',
+							'A prospective source has no declared model.'
+						);
 					const rows = groups.get(source.model.name) ?? [];
 					rows.push({ item, pre });
 					groups.set(source.model.name, rows);
@@ -77,7 +90,12 @@ export function prospectiveBridge(
 				nativeRead,
 				readOptions({ as: 'workspace' }, b, { sources })
 			).pipe(Effect.mapError(from_store));
-			if (!compiled.dependencies.complete)
+			const depBase = checkProspectiveDependencies({
+				dependenciesComplete: compiled.dependencies.complete,
+				readFields: [],
+				generatedFields: new Set()
+			});
+			if (depBase === 'incomplete_dependencies')
 				return yield* Effect.fail(
 					FuselageError.make(
 						'prepared_read',
@@ -95,7 +113,11 @@ export function prospectiveBridge(
 				}
 				const spec = m.models[model];
 				if (spec === undefined)
-					return yield* FuselageError.make('prepared_read', 'guest', 'A prospective source has no storage declaration.');
+					return yield* FuselageError.make(
+						'prepared_read',
+						'guest',
+						'A prospective source has no storage declaration.'
+					);
 				const generated = new Set([
 					...Object.keys(spec.computed ?? {}),
 					...Object.entries(spec.fields).flatMap(([field, definition]) =>
@@ -107,7 +129,13 @@ export function prospectiveBridge(
 					I18N_COLUMN,
 					...Object.keys(cat.models.get(model)?.indexes ?? {}).map(index_column)
 				]);
-				if ([...fields].some((field) => generated.has(field)))
+				if (
+					checkProspectiveDependencies({
+						dependenciesComplete: compiled.dependencies.complete,
+						readFields: [...fields],
+						generatedFields: generated
+					}) === 'generated_field_unmaterialized'
+				)
 					return yield* Effect.fail(
 						FuselageError.make(
 							'prepared_computed',
@@ -117,33 +145,32 @@ export function prospectiveBridge(
 					);
 				const rows: RowData[] = [];
 				for (const { item, pre } of group) {
-					if (item.change.op === 'delete') continue;
-					if (item.change.op !== 'create' && item.change.op !== 'update')
-						return yield* Effect.fail(
-							FuselageError.make(
-								'prepared_upsert',
-								'guest',
-								'prospective sources require resolved native row identities'
-							)
-						);
 					const old =
-						item.change.op === 'update'
-							? pre.get(k(item.change.model, item.change.id))
-							: undefined;
-					if (item.change.op === 'update' && old === undefined)
+						item.change.op === 'update' ? pre.get(k(item.change.model, item.change.id)) : undefined;
+					const resolved = resolveProspectiveOverlayRow({
+						op: item.change.op,
+						storedPreImage: old,
+						patchValues:
+							item.change.op === 'create'
+								? item.change.values
+								: item.change.op === 'update'
+									? item.change.set
+									: undefined
+					});
+					if (resolved.kind === 'omit_deleted') continue;
+					if (resolved.kind === 'error')
 						return yield* Effect.fail(
 							FuselageError.make(
-								'prepared_previous',
+								resolved.code,
 								'guest',
-								'a prospective update requires its actual stored pre-image'
+								resolved.code === 'prepared_upsert'
+									? 'prospective sources require resolved native row identities'
+									: 'a prospective update requires its actual stored pre-image'
 							)
 						);
-					const values = {
-						...old,
-						...(item.change.op === 'create' ? item.change.values : item.change.set)
-					};
+					const values = resolved.merged;
 					// defaults land as the commit will write them; the required check is the commit's own
-					if (item.change.op === 'create') withDefaults(m, cat, model, values, actor, b);
+					if (resolved.applyDefaults) withDefaults(m, cat, model, values, actor, b);
 					rows.push({
 						id: item.change.id,
 						...Object.fromEntries(
@@ -159,9 +186,14 @@ export function prospectiveBridge(
 			const withSources = (statement: Sql): Sql => {
 				const params = [...statement.params];
 				const ctes = [...nativeRows].map(([model, rows]) => {
-					const group = groups.get(model), source = sources.get(model);
+					const group = groups.get(model),
+						source = sources.get(model);
 					if (group === undefined || source === undefined)
-						throw FuselageError.make('prepared_read', 'guest', 'A prospective source lost its row identities.');
+						throw FuselageError.make(
+							'prepared_read',
+							'guest',
+							'A prospective source lost its row identities.'
+						);
 					params.push(JSON.stringify(rows));
 					const argument = `$${params.length}::jsonb`;
 					params.push(JSON.stringify(group.map(({ item }) => item.change.id)));
@@ -169,9 +201,7 @@ export function prospectiveBridge(
 					// inlined where the read names it, so its filters reach the stored table: materialized, it copies the table
 					return `${q(source)} AS NOT MATERIALIZED (SELECT original.* FROM ${q(model)} original WHERE NOT (original.id::text IN (SELECT jsonb_array_elements_text(${identities}))) UNION ALL SELECT * FROM jsonb_populate_recordset(${null_row_sql(model, cat.models.get(model)?.fields.keys() ?? [])},${argument}))`;
 				});
-				const body = statement.text.startsWith('WITH ')
-					? statement.text.slice(5)
-					: statement.text;
+				const body = statement.text.startsWith('WITH ') ? statement.text.slice(5) : statement.text;
 				const text = ctes.length
 					? `WITH ${ctes.join(', ')}${statement.text.startsWith('WITH ') ? ', ' : ' '}${body}`
 					: statement.text;
@@ -246,13 +276,23 @@ export function prospectiveBridge(
 				// a read request's `as_of: 'write'` roots are answered here; every other root and read crosses as it was
 				const forwarded = calls.flatMap((call): CrossCall[] => {
 					if (call._tag !== 'read' || call.read.kind !== 'request') return [call];
-					const roots = call.read.roots.filter((root) => !('read' in root && root.prospective === true));
+					const roots = call.read.roots.filter(
+						(root) => !('read' in root && root.prospective === true)
+					);
 					return roots.length === 0 ? [] : [{ ...call, read: { ...call.read, roots } }];
 				});
 				const readAnswers = forwarded.length ? yield* originalBridge.cross(forwarded) : [];
 				let forwardedIndex = 0;
 				const answers: CrossAnswer[] = [];
 				for (const call of calls) {
+					const partition =
+						call._tag === 'read' && call.read.kind === 'request'
+							? partitionCrossRoots(
+									call.read.roots.map((root) => ({
+										prospective: 'read' in root && root.prospective === true
+									}))
+								)
+							: undefined;
 					const prospective =
 						call._tag === 'read' && call.read.kind === 'request'
 							? call.read.roots.flatMap((root) =>
@@ -260,14 +300,15 @@ export function prospectiveBridge(
 								)
 							: [];
 					const stored =
-						prospective.length > 0 &&
-						call._tag === 'read' &&
-						call.read.kind === 'request' &&
-						call.read.roots.length === prospective.length
+						partition?.allProspective === true
 							? { ok: true as const, value: {} }
 							: readAnswers[forwardedIndex++];
 					if (stored === undefined)
-						return yield* FuselageError.make('prepared_read', 'guest', 'The write callback received fewer answers than its reads.');
+						return yield* FuselageError.make(
+							'prepared_read',
+							'guest',
+							'The write callback received fewer answers than its reads.'
+						);
 					if (prospective.length === 0 || !stored.ok) {
 						answers.push(stored);
 						continue;
@@ -276,7 +317,11 @@ export function prospectiveBridge(
 					let failed: CrossAnswer | undefined;
 					for (const root of prospective) {
 						if (root.read.kind !== 'read')
-							return yield* FuselageError.make('prepared_read', 'guest', `'${root.root}': as_of 'write' reads a page of rows.`);
+							return yield* FuselageError.make(
+								'prepared_read',
+								'guest',
+								`'${root.root}': as_of 'write' reads a page of rows.`
+							);
 						const answer = yield* overlay(root.read);
 						if (!answer.ok) {
 							failed = answer;
@@ -285,7 +330,13 @@ export function prospectiveBridge(
 						value[root.root] = answer.value;
 					}
 					const [first] = prospective;
-					const only = call._tag === 'read' && call.read.kind === 'request' && call.read.one === true && first !== undefined ? value[first.root] : undefined;
+					const only =
+						call._tag === 'read' &&
+						call.read.kind === 'request' &&
+						call.read.one === true &&
+						first !== undefined
+							? value[first.root]
+							: undefined;
 					answers.push(failed ?? { ok: true, value: only ?? value });
 				}
 				return answers;

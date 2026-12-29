@@ -10,11 +10,11 @@ metadata:
 
 A verdict applies to one sub-function, never a whole request.
 
-| Verdict | Meaning | Promise |
-| --- | --- | --- |
-| native | built from Fuselage primitives, no third party | buildable in the workspace |
-| mediated | part belongs to a third party | Fuselage builds its side; the integration is in the plan |
-| not-appropriate | outside the platform contract | say what can run instead |
+| Verdict         | Meaning                                        | Promise                                                  |
+| --------------- | ---------------------------------------------- | -------------------------------------------------------- |
+| native          | built from Fuselage primitives, no third party | buildable in the workspace                               |
+| mediated        | part belongs to a third party                  | Fuselage builds its side; the integration is in the plan |
+| not-appropriate | outside the platform contract                  | say what can run instead                                 |
 
 `certified` qualifies a native or mediated row: the workspace implements the process, but the output is valid only through a provider or regulator.
 
@@ -29,10 +29,10 @@ A verdict applies to one sub-function, never a whole request.
 
 ## Routing
 
-| Need | Reference |
-| --- | --- |
-| Decision tree, probe questions | `references/classification-rules.md` |
-| What a workspace does natively | `references/capability-inventory.md` |
+| Need                                           | Reference                             |
+| ---------------------------------------------- | ------------------------------------- |
+| Decision tree, probe questions                 | `references/classification-rules.md`  |
+| What a workspace does natively                 | `references/capability-inventory.md`  |
 | What is not-appropriate, certification catalog | `references/limits-and-boundaries.md` |
 
 Runtime behaviour: `norbital-platform`. A build plan: `fuselage-requirements`.

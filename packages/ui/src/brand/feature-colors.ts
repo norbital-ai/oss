@@ -90,7 +90,8 @@ export const FEATURE_COLORS: { readonly [K in FeatureColorKey]: FeatureColorStyl
 	},
 	tasks: {
 		icon: m.tasks,
-		iconWrapperClass: 'border-feature-emerald-border bg-feature-emerald-bg text-feature-emerald-text',
+		iconWrapperClass:
+			'border-feature-emerald-border bg-feature-emerald-bg text-feature-emerald-text',
 		icon_class: 'text-feature-emerald-text',
 		accentClass: 'bg-feature-emerald-bg text-feature-emerald-text ring-feature-emerald-border'
 	}

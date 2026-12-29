@@ -25,9 +25,8 @@ import { Effect, Exit, Layer, ManagedRuntime, Option, Schema, Scope } from 'effe
 import { FetchHttpClient } from 'effect/http';
 import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
 import * as NodeServices from '@effect/platform-node/NodeServices';
-import pg from 'pg';
 import type { Facilities, Serving } from '@norbital-ai/host-api';
-import { PgliteDb, PostgresDb, Pristine, tenant_db_port } from '@norbital-ai/host-api/node';
+import { BunSqlDb, PgliteDb, Pristine, tenant_db_port } from '@norbital-ai/host-api/node';
 import { host, type HostSettings } from '@norbital-ai/fuselage-server/host';
 
 const env = (name: string): string | undefined => {
@@ -122,8 +121,7 @@ const convert = (() => {
 const web = (() => {
 	const provider = env('FUSELAGE_WEB_PROVIDER');
 	if (provider === undefined) return undefined;
-	if (provider !== 'public')
-		throw new Error(`FUSELAGE_WEB_PROVIDER is public, not '${provider}'`);
+	if (provider !== 'public') throw new Error(`FUSELAGE_WEB_PROVIDER is public, not '${provider}'`);
 	return { provider } as const;
 })();
 const search = (() => {
@@ -188,7 +186,9 @@ const transactional: HostSettings['transactional'] = {
 							auth_token: required('FUSELAGE_TWILIO_AUTH_TOKEN')
 						}
 					: (() => {
-							throw new Error(`FUSELAGE_TRANSACTIONAL_PHONE is twilio, log or none, not '${phone}'`);
+							throw new Error(
+								`FUSELAGE_TRANSACTIONAL_PHONE is twilio, log or none, not '${phone}'`
+							);
 						})()
 };
 
@@ -207,7 +207,11 @@ const settings: HostSettings = {
 	providers,
 	ai: {
 		sys1: env('FUSELAGE_AI_SYS_1_MODEL') ?? null,
-		sys2: json('FUSELAGE_AI_SYS_2_MODELS', Schema.Record(Schema.String, Schema.NonEmptyString), '{}'),
+		sys2: json(
+			'FUSELAGE_AI_SYS_2_MODELS',
+			Schema.Record(Schema.String, Schema.NonEmptyString),
+			'{}'
+		),
 		embed: json(
 			'FUSELAGE_AI_EMBED_MODELS',
 			Schema.Record(
@@ -235,38 +239,52 @@ const settings: HostSettings = {
 	),
 	turnstile: turnstile === null ? null : { site_key: turnstile[0], secret: turnstile[1] },
 	environment: env('FUSELAGE_ENVIRONMENT') ?? null,
-	render: ((value) =>
-		value === undefined ? null : { cdp: value === 'chromium' ? null : value })(env('FUSELAGE_RENDER'))
+	render: ((value) => (value === undefined ? null : { cdp: value === 'chromium' ? null : value }))(
+		env('FUSELAGE_RENDER')
+	)
 };
 
 const databaseUrl = env('FUSELAGE_DATABASE_URL'),
 	pglite = env('FUSELAGE_PGLITE_DIR');
 if ((databaseUrl === undefined) === (pglite === undefined))
 	throw new Error('set exactly one of FUSELAGE_DATABASE_URL and FUSELAGE_PGLITE_DIR');
+if (databaseUrl !== undefined && !('Bun' in globalThis))
+	throw new Error(
+		'FUSELAGE_DATABASE_URL in the example host uses Bun.SQL, which requires Bun. ' +
+			'On Node/Deno, pass any Postgres RawDb adapter (e.g. pg or postgres.js) to tenant_db_port(rawDb), ' +
+			'set FUSELAGE_PGLITE_DIR for embedded PGlite, or run under Bun 1.5+.'
+	);
 
 const pool = (url: string) =>
 	Effect.acquireRelease(
 		Effect.sync(
 			() =>
-				new pg.Pool({
-					connectionString: url,
-					...(new URL(url).searchParams.has('sslmode') ? {} : { ssl: true }),
+				new Bun.SQL({
+					url,
+					adapter: 'postgres',
+					bigint: true,
+					...(new URL(url).searchParams.has('sslmode') ? {} : { tls: true }),
 					max: 10
 				})
 		),
-		(pool) => Effect.promise(() => pool.end())
+		(client) => Effect.promise(() => client.close())
 	);
 
 // the host's resources live until fuselage-server or `fuselage dev` stops and calls `serving.close`
 const runtime = ManagedRuntime.make(
-	Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom, FetchHttpClient.layer, Pristine.layer)
+	Layer.mergeAll(
+		NodeServices.layer,
+		NodeCrypto.layerSecureRandom,
+		FetchHttpClient.layer,
+		Pristine.layer
+	)
 );
 const scope = await runtime.runPromise(Scope.make());
 const served = await runtime.runPromise(
 	Effect.gen(function* () {
 		const database =
 			pglite === undefined
-				? PostgresDb.make(yield* pool(required('FUSELAGE_DATABASE_URL')))
+				? BunSqlDb.make(yield* pool(required('FUSELAGE_DATABASE_URL')))
 				: PgliteDb.make(yield* PgliteDb.open(pglite));
 		return yield* host(settings, tenant_db_port(database), {
 			...(pglite === undefined ? {} : { pglite }),

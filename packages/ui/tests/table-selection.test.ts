@@ -227,7 +227,15 @@ it.live('a phone card is its title and three fields; the row opens the rest', ()
 						tax: '0.72'
 					}
 				],
-				['name', 'reference', { field: 'date', label: 'Delivery date', card_label: 'Due' }, 'partner', 'sku', 'net', 'tax'],
+				[
+					'name',
+					'reference',
+					{ field: 'date', label: 'Delivery date', card_label: 'Due' },
+					'partner',
+					'sku',
+					'net',
+					'tax'
+				],
 				(row) => opened.push(row)
 			)
 		);
@@ -257,40 +265,46 @@ it.live('a phone card is its title and three fields; the row opens the rest', ()
 	})
 );
 
-it.live('a phone card carries its own tick box, and once one is ticked a tap on a card selects it', () =>
-	Effect.gen(function* () {
-		phoneWidth();
-		const opened: Value[] = [];
-		const { target } = yield* browser(() =>
-			show(
-				[
-					{ id: 'a', name: 'Resin A' },
-					{ id: 'b', name: 'Resin B' }
-				],
-				['name'],
-				(row) => opened.push(row)
-			)
-		);
-		const boxes = () => [
-			...target.querySelectorAll<HTMLInputElement>('[data-table-list] [data-row-select] input')
-		];
-		const cards = [...target.querySelectorAll<HTMLElement>('[data-table-list] [data-row-card]')];
-		const ticked = () => boxes().map((box) => box.checked);
-		assert.deepEqual(ticked(), [false, false], 'every card shows its box before anything is selected');
-		required(boxes()[1]).click();
-		yield* browser(settle);
-		assert.deepEqual(ticked(), [false, true]);
-		assert.equal(textOf(element(target, '[data-selected-count]')), '1 selected');
-		required(cards[0]).click();
-		yield* browser(settle);
-		assert.deepEqual(ticked(), [true, true]);
-		assert.equal(opened.length, 0, 'neither tap opened a record');
-		for (const card of cards) card.click();
-		yield* browser(settle);
-		assert.equal(target.querySelector('[data-selected-count]'), null);
-		required(cards[0]).click();
-		assert.equal(opened.length, 1, 'with nothing selected a card opens again');
-	})
+it.live(
+	'a phone card carries its own tick box, and once one is ticked a tap on a card selects it',
+	() =>
+		Effect.gen(function* () {
+			phoneWidth();
+			const opened: Value[] = [];
+			const { target } = yield* browser(() =>
+				show(
+					[
+						{ id: 'a', name: 'Resin A' },
+						{ id: 'b', name: 'Resin B' }
+					],
+					['name'],
+					(row) => opened.push(row)
+				)
+			);
+			const boxes = () => [
+				...target.querySelectorAll<HTMLInputElement>('[data-table-list] [data-row-select] input')
+			];
+			const cards = [...target.querySelectorAll<HTMLElement>('[data-table-list] [data-row-card]')];
+			const ticked = () => boxes().map((box) => box.checked);
+			assert.deepEqual(
+				ticked(),
+				[false, false],
+				'every card shows its box before anything is selected'
+			);
+			required(boxes()[1]).click();
+			yield* browser(settle);
+			assert.deepEqual(ticked(), [false, true]);
+			assert.equal(textOf(element(target, '[data-selected-count]')), '1 selected');
+			required(cards[0]).click();
+			yield* browser(settle);
+			assert.deepEqual(ticked(), [true, true]);
+			assert.equal(opened.length, 0, 'neither tap opened a record');
+			for (const card of cards) card.click();
+			yield* browser(settle);
+			assert.equal(target.querySelector('[data-selected-count]'), null);
+			required(cards[0]).click();
+			assert.equal(opened.length, 1, 'with nothing selected a card opens again');
+		})
 );
 
 it.live('an author scope changed in place clears the selection its toolbar actions run over', () =>
@@ -367,7 +381,9 @@ it.live('clicking a sortable header cycles sort and persists it in the URL', () 
 		);
 		const nameTh = element<HTMLElement>(target, 'thead th[data-column="name"]');
 		const rowNames = () =>
-			[...target.querySelectorAll('tbody td[data-column-cell="name"]')].map((td) => textOf(td).trim());
+			[...target.querySelectorAll('tbody td[data-column-cell="name"]')].map((td) =>
+				textOf(td).trim()
+			);
 		assert.deepEqual(rowNames(), ['Beta', 'Alpha']);
 		nameTh.click();
 		yield* browser(() => settle());
@@ -423,7 +439,9 @@ it.live('whole-column pointer drag marks body slot cells and swaps live across c
 			2
 		);
 		assert.deepEqual(
-			[...target.querySelectorAll<HTMLElement>('thead th[data-column]')].map((th) => th.dataset.column),
+			[...target.querySelectorAll<HTMLElement>('thead th[data-column]')].map(
+				(th) => th.dataset.column
+			),
 			['code', 'name']
 		);
 		window.dispatchEvent(
@@ -437,7 +455,9 @@ it.live('whole-column pointer drag marks body slot cells and swaps live across c
 		yield* browser(() => settle());
 		assert.equal(target.querySelectorAll('[data-column-slot]').length, 0);
 		assert.deepEqual(
-			[...target.querySelectorAll<HTMLElement>('thead th[data-column]')].map((th) => th.dataset.column),
+			[...target.querySelectorAll<HTMLElement>('thead th[data-column]')].map(
+				(th) => th.dataset.column
+			),
 			['code', 'name']
 		);
 	})
@@ -462,161 +482,177 @@ it.live('selected rows swap --row-bg classes cleanly without conflicting default
 		assert.equal(element<HTMLTableElement>(target, 'table').getAttribute('data-selecting'), 'true');
 		assert.ok(first.className.includes('[--row-bg:color-mix(in_oklab,var(--color-brand)_9%'));
 		assert.ok(!first.className.includes('[--row-bg:var(--color-card)]'));
-		assert.ok(!first.className.includes('hover:[--row-bg:color-mix(in_oklab,var(--color-muted)_45%'));
+		assert.ok(
+			!first.className.includes('hover:[--row-bg:color-mix(in_oklab,var(--color-muted)_45%')
+		);
 		assert.ok(second.className.includes('[--row-bg:var(--color-card)]'));
 	})
 );
 
-it.live('row selector uses pure hover/selecting classes (never focus-within), footer unhides columns, and cell selection + keyboard copy work', () =>
-	Effect.gen(function* () {
-		let copied = '';
-		const prevClipboard = navigator.clipboard;
-		Object.defineProperty(navigator, 'clipboard', {
-			configurable: true,
-			value: {
-				writeText: async (text: string) => {
-					copied = text;
+it.live(
+	'row selector uses pure hover/selecting classes (never focus-within), footer unhides columns, and cell selection + keyboard copy work',
+	() =>
+		Effect.gen(function* () {
+			let copied = '';
+			const prevClipboard = navigator.clipboard;
+			Object.defineProperty(navigator, 'clipboard', {
+				configurable: true,
+				value: {
+					writeText: async (text: string) => {
+						copied = text;
+					}
 				}
+			});
+			try {
+				const { target } = yield* browser(() =>
+					show(
+						[
+							{ id: 'run-a', name: 'January', code: 'M1' },
+							{ id: 'run-b', name: 'February', code: 'M2' }
+						],
+						['name', 'code']
+					)
+				);
+				const table = element<HTMLTableElement>(target, 'table');
+				const firstRow = required(target.querySelectorAll<HTMLTableRowElement>('tbody tr')[0]);
+				const firstSelect = element<HTMLElement>(firstRow, '[data-row-select]');
+				assert.ok(firstSelect.className.includes('group-hover/row:opacity-100'));
+				assert.ok(!firstSelect.className.includes('group-focus-within'));
+
+				// Clicking a non-lead cell focuses/selects it and Cmd+C copies cell text
+				const codeCell = element<HTMLTableCellElement>(firstRow, 'td[data-column-cell="code"]');
+				codeCell.click();
+				yield* browser(settle);
+				assert.equal(codeCell.dataset.cellFocused, 'true');
+				const wide = element<HTMLElement>(target, '[data-table-wide]');
+				wide.dispatchEvent(
+					new KeyboardEvent('keydown', { key: 'c', metaKey: true, bubbles: true })
+				);
+				yield* browser(settle);
+				assert.equal(copied, 'M1');
+				wide.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+				yield* browser(settle);
+				assert.equal(codeCell.dataset.cellFocused, undefined);
+
+				// Hide a column and verify footer unhide control restores it
+				element<HTMLButtonElement>(target, '[data-column-menu="code"]').click();
+				yield* browser(settle);
+				const hideItem = [
+					...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+				].find((el) => textOf(el).includes('Hide'));
+				required(hideItem).click();
+				yield* browser(settle);
+				assert.equal(target.querySelector('[data-column="code"]'), null);
+				element<HTMLButtonElement>(target, '[data-hidden-columns-trigger]').click();
+				yield* browser(settle);
+				element<HTMLButtonElement>(document, '[data-unhide-column="code"]').click();
+				yield* browser(settle);
+				assert.ok(target.querySelector('[data-column="code"]'));
+
+				// Keyboard Cmd/Ctrl+A selects all rows and Cmd/Ctrl+C copies TSV to clipboard
+				wide.dispatchEvent(
+					new KeyboardEvent('keydown', { key: 'a', metaKey: true, bubbles: true })
+				);
+				yield* browser(settle);
+				assert.equal(table.getAttribute('data-selecting'), 'true');
+				wide.dispatchEvent(
+					new KeyboardEvent('keydown', { key: 'c', metaKey: true, bubbles: true })
+				);
+				yield* browser(settle);
+				assert.equal(copied, 'Name\tCode\nJanuary\tM1\nFebruary\tM2');
+			} finally {
+				Object.defineProperty(navigator, 'clipboard', { configurable: true, value: prevClipboard });
 			}
-		});
-		try {
-			const { target } = yield* browser(() =>
-				show(
-					[
-						{ id: 'run-a', name: 'January', code: 'M1' },
-						{ id: 'run-b', name: 'February', code: 'M2' }
-					],
-					['name', 'code']
-				)
-			);
-			const table = element<HTMLTableElement>(target, 'table');
-			const firstRow = required(target.querySelectorAll<HTMLTableRowElement>('tbody tr')[0]);
-			const firstSelect = element<HTMLElement>(firstRow, '[data-row-select]');
-			assert.ok(firstSelect.className.includes('group-hover/row:opacity-100'));
-			assert.ok(!firstSelect.className.includes('group-focus-within'));
-
-			// Clicking a non-lead cell focuses/selects it and Cmd+C copies cell text
-			const codeCell = element<HTMLTableCellElement>(firstRow, 'td[data-column-cell="code"]');
-			codeCell.click();
-			yield* browser(settle);
-			assert.equal(codeCell.dataset.cellFocused, 'true');
-			const wide = element<HTMLElement>(target, '[data-table-wide]');
-			wide.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', metaKey: true, bubbles: true }));
-			yield* browser(settle);
-			assert.equal(copied, 'M1');
-			wide.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-			yield* browser(settle);
-			assert.equal(codeCell.dataset.cellFocused, undefined);
-
-			// Hide a column and verify footer unhide control restores it
-			element<HTMLButtonElement>(target, '[data-column-menu="code"]').click();
-			yield* browser(settle);
-			const hideItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((el) =>
-				textOf(el).includes('Hide')
-			);
-			required(hideItem).click();
-			yield* browser(settle);
-			assert.equal(target.querySelector('[data-column="code"]'), null);
-			element<HTMLButtonElement>(target, '[data-hidden-columns-trigger]').click();
-			yield* browser(settle);
-			element<HTMLButtonElement>(document, '[data-unhide-column="code"]').click();
-			yield* browser(settle);
-			assert.ok(target.querySelector('[data-column="code"]'));
-
-			// Keyboard Cmd/Ctrl+A selects all rows and Cmd/Ctrl+C copies TSV to clipboard
-			wide.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', metaKey: true, bubbles: true }));
-			yield* browser(settle);
-			assert.equal(table.getAttribute('data-selecting'), 'true');
-			wide.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', metaKey: true, bubbles: true }));
-			yield* browser(settle);
-			assert.equal(copied, 'Name\tCode\nJanuary\tM1\nFebruary\tM2');
-		} finally {
-			Object.defineProperty(navigator, 'clipboard', { configurable: true, value: prevClipboard });
-		}
-	})
+		})
 );
 
-it.live('Table SelectionBar forwards Ask Norbius for row & cell-range selection and registers table shortcut scope', () =>
-	Effect.gen(function* () {
-		const asked: AgentSelection[] = [];
-		const catalog: NonNullable<KindsHost['catalog']> = {
-			orders: {
-				record_label: 'record.code',
-				label: ['code'],
-				fields: {
-					code: { kind: 'text' },
-					notes: { kind: 'text' }
-				},
-				update: { columns: ['code', 'notes'] },
-				grants: { create: 'allow', update: 'allow', delete: 'allow' }
-			}
-		};
-		const { fuselage } = yield* browser(() =>
-			viewFixture({
-				catalog,
-				read: () => ({
-					rows: [
-						{ id: 'o1', revision: 1, code: 'ORD-1', notes: 'First' },
-						{ id: 'o2', revision: 1, code: 'ORD-2', notes: 'Second' }
-					],
-					next: null,
-					total: 2
-				})
-			})
-		);
-		const target = document.body.appendChild(document.createElement('div'));
-		const app = mount(Harness, {
-			target,
-			props: {
-				fuselage,
-				catalog,
-				ask_agent: (selection) => {
-					asked.push(selection);
-				},
-				part: 'table',
-				view: Table,
-				props: {
-					of: 'orders',
-					columns: ['code', 'notes'],
-					inline_edit: true,
-					toolbar: { title: false, search: false, filter: false, export: false, new: false }
+it.live(
+	'Table SelectionBar forwards Ask Norbius for row & cell-range selection and registers table shortcut scope',
+	() =>
+		Effect.gen(function* () {
+			const asked: AgentSelection[] = [];
+			const catalog: NonNullable<KindsHost['catalog']> = {
+				orders: {
+					record_label: 'record.code',
+					label: ['code'],
+					fields: {
+						code: { kind: 'text' },
+						notes: { kind: 'text' }
+					},
+					update: { columns: ['code', 'notes'] },
+					grants: { create: 'allow', update: 'allow', delete: 'allow' }
 				}
-			}
-		});
-		mounted.push(async () => {
-			await unmount(app);
-			target.remove();
-		});
-		yield* browser(() =>
-			vi.waitFor(async () => {
-				await settle();
-				assert.equal(target.querySelectorAll('tbody tr').length, 2);
-			})
-		);
+			};
+			const { fuselage } = yield* browser(() =>
+				viewFixture({
+					catalog,
+					read: () => ({
+						rows: [
+							{ id: 'o1', revision: 1, code: 'ORD-1', notes: 'First' },
+							{ id: 'o2', revision: 1, code: 'ORD-2', notes: 'Second' }
+						],
+						next: null,
+						total: 2
+					})
+				})
+			);
+			const target = document.body.appendChild(document.createElement('div'));
+			const app = mount(Harness, {
+				target,
+				props: {
+					fuselage,
+					catalog,
+					ask_agent: (selection) => {
+						asked.push(selection);
+					},
+					part: 'table',
+					view: Table,
+					props: {
+						of: 'orders',
+						columns: ['code', 'notes'],
+						inline_edit: true,
+						toolbar: { title: false, search: false, filter: false, export: false, new: false }
+					}
+				}
+			});
+			mounted.push(async () => {
+				await unmount(app);
+				target.remove();
+			});
+			yield* browser(() =>
+				vi.waitFor(async () => {
+					await settle();
+					assert.equal(target.querySelectorAll('tbody tr').length, 2);
+				})
+			);
 
-		// Shortcut scope registered while Table is mounted
-		const scopes = active_shortcut_scopes();
-		const tableScope = scopes.find((s) => s.id === 'table');
-		assert.ok(tableScope !== undefined);
-		assert.ok(tableScope.entries.some((entry) => entry.keys === 'mod+c'));
+			// Shortcut scope registered while Table is mounted
+			const scopes = active_shortcut_scopes();
+			const tableScope = scopes.find((s) => s.id === 'table');
+			assert.ok(tableScope !== undefined);
+			assert.ok(tableScope.entries.some((entry) => entry.keys === 'mod+c'));
 
-		// Row selection Ask Norbius
-		required(target.querySelectorAll<HTMLInputElement>('tbody input[type=checkbox]')[0]).click();
-		yield* browser(settle);
-		element<HTMLButtonElement>(target, '[data-selection] [data-ask-norbius]').click();
-		assert.deepEqual(asked, [{ model: 'orders', ids: ['o1'] }]);
+			// Row selection Ask Norbius
+			required(target.querySelectorAll<HTMLInputElement>('tbody input[type=checkbox]')[0]).click();
+			yield* browser(settle);
+			element<HTMLButtonElement>(target, '[data-selection] [data-ask-norbius]').click();
+			assert.deepEqual(asked, [{ model: 'orders', ids: ['o1'] }]);
 
-		// Clear row selection and select a 2x2 cell range -> matrix stays selected with no Ask Norbius clutter
-		element<HTMLButtonElement>(target, '[data-select-clear]').click();
-		yield* browser(settle);
-		const firstCell = required(target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="code"]')[0]);
-		const lastCell = required(target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="notes"]')[1]);
-		firstCell.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
-		lastCell.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
-		window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
-		yield* browser(settle);
+			// Clear row selection and select a 2x2 cell range -> matrix stays selected with no Ask Norbius clutter
+			element<HTMLButtonElement>(target, '[data-select-clear]').click();
+			yield* browser(settle);
+			const firstCell = required(
+				target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="code"]')[0]
+			);
+			const lastCell = required(
+				target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="notes"]')[1]
+			);
+			firstCell.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+			lastCell.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
+			window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+			yield* browser(settle);
 
-		assert.equal(target.querySelector('[data-cell-range-bar] [data-ask-norbius]'), null);
-		assert.equal(target.querySelectorAll('tbody td[data-cell-selected]').length, 4);
-	})
+			assert.equal(target.querySelector('[data-cell-range-bar] [data-ask-norbius]'), null);
+			assert.equal(target.querySelectorAll('tbody td[data-cell-selected]').length, 4);
+		})
 );

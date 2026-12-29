@@ -45,9 +45,12 @@ const StoredQuestion = Schema.Struct({
 	options: Schema.optionalKey(Schema.Array(QuestionText).check(Schema.isUnique())),
 	multiple: Schema.optionalKey(Schema.Boolean),
 	items: Schema.optionalKey(Items)
-}).check(Schema.makeFilter((q) =>
-	q.items !== undefined || (q.options !== undefined && (!q.multiple || q.options.length > 0))
-));
+}).check(
+	Schema.makeFilter(
+		(q) =>
+			q.items !== undefined || (q.options !== undefined && (!q.multiple || q.options.length > 0))
+	)
+);
 export const AgentQuestion = StoredQuestion.pipe(
 	Schema.decodeTo(
 		StructuredQuestion,
@@ -57,9 +60,15 @@ export const AgentQuestion = StoredQuestion.pipe(
 				const [first, ...rest] = options ?? [];
 				return {
 					question,
-					items: [first === undefined
-						? { prompt: question, kind: 'text' }
-						: { prompt: question, kind: multiple ? 'multiple' : 'single', options: [first, ...rest] }]
+					items: [
+						first === undefined
+							? { prompt: question, kind: 'text' }
+							: {
+									prompt: question,
+									kind: multiple ? 'multiple' : 'single',
+									options: [first, ...rest]
+								}
+					]
 				};
 			},
 			encode: (value) => value
@@ -185,7 +194,9 @@ export const RunTriggerViewSchema = Schema.Union([
 	EffectTrigger.mapFields(Struct.assign({ records: RecordsShown })),
 	WriteTrigger.mapFields(
 		Struct.assign({
-			changes: Schema.Array(Change.mapFields(Struct.assign({ id: Schema.optionalKey(Schema.String) })))
+			changes: Schema.Array(
+				Change.mapFields(Struct.assign({ id: Schema.optionalKey(Schema.String) }))
+			)
 		})
 	),
 	TimeTrigger.mapFields(Struct.assign({ records: RecordsShown })),
@@ -247,7 +258,9 @@ export const named_model = (read: Pick<WireRead, 'm' | 'a'>): string | undefined
 const Q_MAX_READS = 200;
 export const QBody = Schema.Struct({
 	reads: Schema.Array(WireRead).check(
-		Schema.makeFilter((reads) => reads.length <= Q_MAX_READS || `at most ${Q_MAX_READS} reads in one request`)
+		Schema.makeFilter(
+			(reads) => reads.length <= Q_MAX_READS || `at most ${Q_MAX_READS} reads in one request`
+		)
 	)
 });
 export type QBody = typeof QBody.Type;
@@ -532,7 +545,9 @@ export type NoticeLink = typeof NoticeLink.Type;
 /** A parameterized catalogue message payload (`{ key, values? }`), resolved per viewer/recipient locale. */
 export const LocalizedMessagePayload = Schema.Struct({
 	key: Schema.NonEmptyString,
-	values: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]))),
+	values: Schema.optionalKey(
+		Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]))
+	),
 	keys: Schema.optionalKey(Schema.Array(Schema.NonEmptyString))
 });
 export type LocalizedMessagePayload = typeof LocalizedMessagePayload.Type;
@@ -611,7 +626,14 @@ export const ScriptTraceEntry = Schema.Struct({
 });
 export type ScriptTraceEntry = typeof ScriptTraceEntry.Type;
 /** The built-in models whose writes set the workspace up: a card for one is never allowed for the session. */
-const SETUP_MODELS = ['sys_user', 'sys_team', 'sys_envoy', 'sys_envoy_channel', 'sys_integration', 'sys_workspace'];
+const SETUP_MODELS = [
+	'sys_user',
+	'sys_team',
+	'sys_envoy',
+	'sys_envoy_channel',
+	'sys_integration',
+	'sys_workspace'
+];
 /**
  * Whether a card's "Allow similar" may grant its permission scope (`act:a.create,b.update`, `run:…`, `settings:…`) for
  * the rest of the session: never a request through a connection, a file that sends, a note Norbius is to keep (every later chat reads it), a host system task write (`task:…`), an automation start, an administrator's settings
@@ -800,7 +822,11 @@ export const AgentConversation = Schema.Struct({
 	/** The automation run whose inference this transcript records: read-only, an administrator's to read. */
 	run: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	/** The automation run that started a system agent `task` conversation, when started by `ctx.ai.sys_2.task`. */
-	task_run: Schema.optionalKey(Schema.NullOr(Schema.String))
+	task_run: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	/** Latest turn indicator when not running: unanswered question, held confirmation, completed reply, or failed turn. */
+	indicator: Schema.optionalKey(
+		Schema.NullOr(Schema.Literals(['question', 'approval', 'done', 'error']))
+	)
 });
 export type AgentConversation = typeof AgentConversation.Type;
 
@@ -916,7 +942,9 @@ export const OwnCall = Schema.Union([
 	own('history.restore', RestoreTarget)
 ]);
 /** The names `OwnCall` decodes. */
-export const OWN_CALLS: ReadonlySet<string> = new Set(OwnCall.members.map((call) => call.fields.callable.literal));
+export const OWN_CALLS: ReadonlySet<string> = new Set(
+	OwnCall.members.map((call) => call.fields.callable.literal)
+);
 export type OwnCall = typeof OwnCall.Type;
 
 // ── integration offers: a definition's providers as the shell offers them ──

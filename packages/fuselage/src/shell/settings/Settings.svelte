@@ -20,11 +20,7 @@
 	import type { WorkspaceThemeDataType } from '../../decl/theme.ts';
 	import type { Json } from '../../decl/values.ts';
 	import { read_answer } from '../../protocol/read-answer.ts';
-	import type {
-		WorkspaceRoute,
-		ShellBoot,
-		ShellManifest
-	} from '../nav.ts';
+	import type { WorkspaceRoute, ShellBoot, ShellManifest } from '../nav.ts';
 	import type { ShellFuselage } from '../runtime.ts';
 	import type { ShellApi } from '../api-types.ts';
 	import type { Act } from '../Acts.svelte';
@@ -107,8 +103,10 @@
 		secrets: 'lucide:key-round'
 	};
 	const DESCRIPTIONS: { readonly [k in SettingsModule]: string } = {
-		organization: 'Workspace identity, branding, access, retention, policies and assistant controls.',
-		connection: 'External tools, messaging channels, skills, envoys, and API keys for this workspace.',
+		organization:
+			'Workspace identity, branding, access, retention, policies and assistant controls.',
+		connection:
+			'External tools, messaging channels, skills, envoys, and API keys for this workspace.',
 		secrets: 'Write-only values the workspace source reads by name.'
 	};
 	const BANNERS: { readonly [k in SettingsModule]: string } = {
@@ -389,14 +387,7 @@
 		{@const orgSub = route.sub}
 		{@const orgTab = orgSub?.kind ?? 'general'}
 		{#snippet generalTab()}
-			<GeneralSettings
-				{api}
-				{fuselage}
-				{t}
-				{workspace}
-				{manifest_workspace}
-				{on_logo_change}
-			/>
+			<GeneralSettings {api} {fuselage} {t} {workspace} {manifest_workspace} {on_logo_change} />
 		{/snippet}
 		{#snippet appearanceTab()}
 			<ThemeSettings
@@ -488,14 +479,29 @@
 				on_value_change={(next) => on_navigate(`/workspace/organization/${next}`)}
 				tabs={[
 					{ name: 'general', title: t('General'), icon: 'concept:workspace', body: generalTab },
-					{ name: 'appearance', title: t('Appearance'), icon: 'lucide:palette', body: appearanceTab },
+					{
+						name: 'appearance',
+						title: t('Appearance'),
+						icon: 'lucide:palette',
+						body: appearanceTab
+					},
 					...(workspace.billing !== undefined
 						? [{ name: 'billing', title: t('Billing'), icon: 'lucide:receipt', body: billingTab }]
 						: []),
 					{ name: 'assistant', title: t('Assistant'), icon: 'concept:agents', body: assistantTab },
-					{ name: 'notifications', title: t('Notifications'), icon: 'lucide:bell-ring', body: notificationsTab },
+					{
+						name: 'notifications',
+						title: t('Notifications'),
+						icon: 'lucide:bell-ring',
+						body: notificationsTab
+					},
 					{ name: 'access', title: t('Access'), icon: 'lucide:shield-check', body: accessTab },
-					{ name: 'retention', title: t('Data retention'), icon: 'lucide:history', body: retentionTab },
+					{
+						name: 'retention',
+						title: t('Data retention'),
+						icon: 'lucide:history',
+						body: retentionTab
+					},
 					{ name: 'teams', title: t('Teams'), icon: 'lucide:users', body: teamsTab },
 					{ name: 'policies', title: t('Policies'), icon: 'lucide:shield', body: policiesTab }
 				]}
@@ -605,7 +611,9 @@
 				value={activeConnTab}
 				on_value_change={(value) =>
 					on_navigate(
-						value === 'skills' ? '/workspace/connection/skills/system' : `/workspace/connection/${value}`
+						value === 'skills'
+							? '/workspace/connection/skills/system'
+							: `/workspace/connection/${value}`
 					)}
 				orientation="horizontal"
 				tabs={[

@@ -6,12 +6,16 @@ Norbital's platform to serve.
 
 ## Run it
 
-1. Beside the workspace, install `@norbital-ai/fuselage-server`, `@norbital-ai/host-api`, `@effect/platform-node`, `effect`
-   and `pg`.
+1. Beside the workspace, install `@norbital-ai/fuselage-server`, `@norbital-ai/host-api`, `@effect/platform-node`, and
+   `effect` on Node 26+ or Bun 1.5+. At boot, `fuselage-server` automatically binds native `Bun.serve` on Bun and
+   `node:http` (`@effect/platform-node/NodeHttpServer`) on Node/Deno with zero per-request overhead (or pass a custom
+   `httpServer` layer to `ServerLive`). `FUSELAGE_PGLITE_DIR` works identically on Node 26 and Bun 1.5; for external
+   PostgreSQL (`FUSELAGE_DATABASE_URL`), the example host uses built-in `Bun.SQL` on Bun, and on Node/Deno you can pass
+   any Postgres `RawDb` adapter to `tenant_db_port(rawDb)`.
 2. Copy [`example/norbital.host.ts`](example/norbital.host.ts) to the workspace root and set the `FUSELAGE_*` variables its
    header lists. They belong to that file: Fuselage and this package read none of them, except `FUSELAGE_DRAFT_DIR`, a draft
    workspace directory to expose.
-3. `bunx fuselage build`, then `bunx fuselage-server`.
+3. Run `fuselage build`, then `fuselage-server` (via `bunx`, `pnpm exec`, `npx`, or `yarn`).
 
 `fuselage-server [workspace]` serves `<workspace>/.norbital/bundle` with `<workspace>/norbital.host.ts`:
 

@@ -1,8 +1,8 @@
 /** --prepare writes initial source only; --write independently replays and records native proofs. */
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunRuntime from '@effect/platform-bun/BunRuntime';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { Console, Effect, FileSystem } from 'effect';
 import { StoreError, checksum_of, read_lock } from '@norbital-ai/store';
 import { log_ddl } from '../src/audit/log/ddl.ts';
@@ -85,5 +85,5 @@ const program = Effect.gen(function* () {
 			? 'Audit migration source prepared; no verification or database work executed.'
 			: 'Both audit log declarations and native migration prefixes verified.'
 	);
-}).pipe(Effect.provide(NodeServices.layer));
-NodeRuntime.runMain(program);
+}).pipe(Effect.provide(BunServices.layer));
+BunRuntime.runMain(program);

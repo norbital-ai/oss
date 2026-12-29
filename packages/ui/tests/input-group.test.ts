@@ -60,7 +60,10 @@ it('renders leading prefix and trailing suffix addons around the control and pro
 
 it('a label between two controls names the one after it', () => {
 	const target = document.body.appendChild(document.createElement('div'));
-	const view = mount(InputGroupLabel, { target, props: { for: 'on', children: child('<span>Order date</span>') } });
+	const view = mount(InputGroupLabel, {
+		target,
+		props: { for: 'on', children: child('<span>Order date</span>') }
+	});
 	try {
 		flushSync();
 		const label = target.querySelector<HTMLLabelElement>('label[data-slot="input-group-addon"]');

@@ -30,14 +30,24 @@ it('validates foreign prelude callbacks and their returned turn tuples', async (
 	const port = node_guests();
 	const signal = new AbortController().signal;
 	const options = { seed: 'foreign-prelude', memory_mib: 64 };
-	await expect(port.open({ source: 'export default {};' }, {
-		...options,
-		prelude: 'return { start: 7, take() { return [null, [], [], false]; }, give() {} };'
-	}, signal)).rejects.toThrow();
-	const session = await port.open({ source: 'export default {};' }, {
-		...options,
-		prelude: 'return { start() {}, take() { return [["ok", 7], [], [], false]; }, give() {} };'
-	}, signal);
+	await expect(
+		port.open(
+			{ source: 'export default {};' },
+			{
+				...options,
+				prelude: 'return { start: 7, take() { return [null, [], [], false]; }, give() {} };'
+			},
+			signal
+		)
+	).rejects.toThrow();
+	const session = await port.open(
+		{ source: 'export default {};' },
+		{
+			...options,
+			prelude: 'return { start() {}, take() { return [["ok", 7], [], [], false]; }, give() {} };'
+		},
+		signal
+	);
 	try {
 		await expect(port.take(session, signal)).rejects.toThrow();
 		await expect(port.take(session, signal)).rejects.toThrow('the guest session is closed');
@@ -102,33 +112,48 @@ it.live('copies facility failure kind onto the guest error cause', () =>
 );
 it.live('identifies an oversized atomic write-map response through its current operation', () =>
 	Effect.gen(function* () {
-		const context = yield* Layer.build(guest_layer({
-			source: `export default { automation: { a: { body: async () => globalThis[Symbol.for('norbital.fuselage.call')]('act', [{ 'a.create': [] }]) } } };`
-		}).pipe(Layer.provide(Layer.succeed(GuestLimits, {
-			memory_mib: LIMITS.guestMemoryMiB,
-			crossings: LIMITS.crossings,
-			read_bytes: LIMITS.readBytes,
-			crossing_bytes: 64,
-			args_bytes: 1024,
-			change_set_bytes: 1024
-		}))));
+		const context = yield* Layer.build(
+			guest_layer({
+				source: `export default { automation: { a: { body: async () => globalThis[Symbol.for('norbital.fuselage.call')]('act', [{ 'a.create': [] }]) } } };`
+			}).pipe(
+				Layer.provide(
+					Layer.succeed(GuestLimits, {
+						memory_mib: LIMITS.guestMemoryMiB,
+						crossings: LIMITS.crossings,
+						read_bytes: LIMITS.readBytes,
+						crossing_bytes: 64,
+						args_bytes: 1024,
+						change_set_bytes: 1024
+					})
+				)
+			)
+		);
 		const calls: CrossCall[] = [];
 		const bridge: Bridge = {
-			cross: (batch) => Effect.sync(() => {
-				calls.push(...batch);
-				return batch.map((): CrossAnswer => ({
-					ok: true,
-					value: { kind: 'committed', output: { 'a.create': 'x'.repeat(256) }, records: [] }
-				}));
-			})
+			cross: (batch) =>
+				Effect.sync(() => {
+					calls.push(...batch);
+					return batch.map((): CrossAnswer => ({
+						ok: true,
+						value: { kind: 'committed', output: { 'a.create': 'x'.repeat(256) }, records: [] }
+					}));
+				})
 		};
 		const outcome = yield* Context.get(context, Guest).invoke(invocation, bridge);
-		expect(calls).toMatchObject([{
-			_tag: 'act', acts: [{ model: 'a', verb: 'create', input: [] }], outputs: ['a.create']
-		}]);
-		expect(outcome).toMatchObject({ kind: 'failed', error: {
-			code: 'too_large', message: expect.stringContaining('Could not complete the write:')
-		} });
+		expect(calls).toMatchObject([
+			{
+				_tag: 'act',
+				acts: [{ model: 'a', verb: 'create', input: [] }],
+				outputs: ['a.create']
+			}
+		]);
+		expect(outcome).toMatchObject({
+			kind: 'failed',
+			error: {
+				code: 'too_large',
+				message: expect.stringContaining('Could not complete the write:')
+			}
+		});
 	})
 );
 it.live('maps a guest error to its authored location', () =>
@@ -162,7 +187,10 @@ let c = 1; export { c, f as "g" }; function f() { c++; return typeof b; }
 export const meta = import.meta.url;
 export default class {}`;
 	const ns: unknown = new vm.Script(
-		module_script(source, (node) => `const ${node.specifiers.map((s) => s.local.name).join()} = 2;`),
+		module_script(
+			source,
+			(node) => `const ${node.specifiers.map((s) => s.local.name).join()} = 2;`
+		),
 		{ lineOffset: -1 }
 	).runInContext(vm.createContext());
 	expect(ns).toMatchObject({ c: 1, meta: undefined, default: expect.any(Function) });

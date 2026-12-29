@@ -6,7 +6,12 @@ import { flushSync, mount, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import NavigationTour from './support/tour-navigation.svelte';
 import type { SyncStatus } from '../src/page/fuselage.ts';
-import { TourSessions, type TourPlan, type TourPlanStep, type TourTarget } from '../src/shell/tour.ts';
+import {
+	TourSessions,
+	type TourPlan,
+	type TourPlanStep,
+	type TourTarget
+} from '../src/shell/tour.ts';
 import Tour from '../src/shell/Tour.svelte';
 import { primaryTabAnchor, resolveLandmark, tourAnchor } from '../src/shell/tour-dom.ts';
 import { shell_api } from '../src/shell/runtime.ts';
@@ -48,10 +53,7 @@ it('points at what a hidden landmark folded into, and at the landmark itself whe
 		if (found === null) throw new Error(selector);
 		return found;
 	};
-	const ends = [
-		tourAnchor('picker')(find('[data-picker]')),
-		tourAnchor('own')(find('[data-own]'))
-	];
+	const ends = [tourAnchor('picker')(find('[data-picker]')), tourAnchor('own')(find('[data-own]'))];
 	try {
 		// a fold in a fold: the outer control is the one on screen
 		expect(resolveLandmark('picker')?.id).toBe('scope');
@@ -63,7 +65,8 @@ it('points at what a hidden landmark folded into, and at the landmark itself whe
 		expect(resolveLandmark('picker')).toBe(second);
 		second.hidden = true;
 		expect(resolveLandmark('picker')?.id).toBe('scope');
-		for (const fold of root.querySelectorAll<HTMLElement>('[data-folded-into]')) fold.hidden = false;
+		for (const fold of root.querySelectorAll<HTMLElement>('[data-folded-into]'))
+			fold.hidden = false;
 		expect(resolveLandmark('picker')).toBe(find('[data-picker]'));
 	} finally {
 		for (const end of ends) end?.();
@@ -78,7 +81,11 @@ type Plan =
 async function setup(
 	mounted: boolean,
 	plan: Plan = { outcome: 'route' },
-	member: { admin?: boolean; on_build?: (goal: string) => void; on_feedback?: (draft: string) => void } = {}
+	member: {
+		admin?: boolean;
+		on_build?: (goal: string) => void;
+		on_feedback?: (draft: string) => void;
+	} = {}
 ) {
 	await page.viewport(1100, 780);
 	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
@@ -274,14 +281,18 @@ it('opens at the question and, once planned, shows the route instead of asking a
 	const f = await setup(true);
 	try {
 		f.start();
-		await expect.element(page.getByRole('textbox', { name: 'What would you like to do?' })).toBeVisible();
+		await expect
+			.element(page.getByRole('textbox', { name: 'What would you like to do?' }))
+			.toBeVisible();
 		await expect.element(page.getByRole('button', { name: 'Start' })).not.toBeInTheDocument();
 		await f.ask('Show me the organization settings');
 		await expect.element(page.getByText('Goal: Show me the organization settings')).toBeVisible();
 		await expect.element(page.getByRole('list', { name: 'Route' })).toBeVisible();
 		await expect.element(page.getByRole('textbox')).not.toBeInTheDocument();
 		await page.getByRole('button', { name: 'Ask something else' }).click();
-		await expect.element(page.getByRole('textbox', { name: 'What would you like to do?' })).toHaveValue('');
+		await expect
+			.element(page.getByRole('textbox', { name: 'What would you like to do?' }))
+			.toHaveValue('');
 	} finally {
 		await f.cleanup();
 	}
@@ -296,7 +307,10 @@ it('says plainly that there is no direct way only for workaround outcomes, never
 	} finally {
 		await direct.cleanup();
 	}
-	const f = await setup(true, { outcome: 'workaround', note: 'Open More and use Organization instead.' });
+	const f = await setup(true, {
+		outcome: 'workaround',
+		note: 'Open More and use Organization instead.'
+	});
 	try {
 		await f.ask('Rename the workspace from the dashboard');
 		await expect.element(page.getByText('There’s no direct way to do this here.')).toBeVisible();
@@ -312,27 +326,39 @@ it('says plainly that there is no direct way only for workaround outcomes, never
 it('hands a missing capability to an administrator to build and to a member as feedback', async () => {
 	const built: string[] = [],
 		asked: string[] = [];
-	const admin = await setup(true, { outcome: 'missing', message: 'There is no inventory yet.' }, {
-		admin: true,
-		on_build: (goal) => built.push(goal),
-		on_feedback: (draft) => asked.push(draft)
-	});
+	const admin = await setup(
+		true,
+		{ outcome: 'missing', message: 'There is no inventory yet.' },
+		{
+			admin: true,
+			on_build: (goal) => built.push(goal),
+			on_feedback: (draft) => asked.push(draft)
+		}
+	);
 	try {
 		await admin.ask('Track stock levels');
 		await expect.element(page.getByText('This workspace can’t do that yet.')).toBeVisible();
 		await page.getByRole('button', { name: 'Build it with Norbius' }).click();
 		expect(built).toEqual(['Track stock levels']);
-		await expect.element(page.getByRole('dialog', { name: 'Norbius walkthrough' })).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('dialog', { name: 'Norbius walkthrough' }))
+			.not.toBeInTheDocument();
 	} finally {
 		await admin.cleanup();
 	}
-	const member = await setup(true, { outcome: 'missing', message: 'There is no inventory yet.' }, {
-		on_build: (goal) => built.push(goal),
-		on_feedback: (draft) => asked.push(draft)
-	});
+	const member = await setup(
+		true,
+		{ outcome: 'missing', message: 'There is no inventory yet.' },
+		{
+			on_build: (goal) => built.push(goal),
+			on_feedback: (draft) => asked.push(draft)
+		}
+	);
 	try {
 		await member.ask('Track stock levels');
-		await expect.element(page.getByRole('button', { name: 'Build it with Norbius' })).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: 'Build it with Norbius' }))
+			.not.toBeInTheDocument();
 		await page.getByRole('button', { name: 'Ask your administrator' }).click();
 		expect(asked).toEqual(['Track stock levels']);
 	} finally {
@@ -341,18 +367,26 @@ it('hands a missing capability to an administrator to build and to a member as f
 });
 
 it('offers nothing but its reason for gibberish', async () => {
-	const f = await setup(true, { outcome: 'gibberish', message: 'That is not a request.' }, {
-		admin: true,
-		on_build: () => {},
-		on_feedback: () => {}
-	});
+	const f = await setup(
+		true,
+		{ outcome: 'gibberish', message: 'That is not a request.' },
+		{
+			admin: true,
+			on_build: () => {},
+			on_feedback: () => {}
+		}
+	);
 	try {
 		await f.ask('asdf qwer zxcv');
 		await expect.element(page.getByText('Norbius can’t help with that.')).toBeVisible();
 		await expect.element(page.getByText('That is not a request.')).toBeVisible();
 		await expect.element(page.getByRole('button', { name: 'Start' })).not.toBeInTheDocument();
-		await expect.element(page.getByRole('button', { name: 'Build it with Norbius' })).not.toBeInTheDocument();
-		await expect.element(page.getByRole('button', { name: 'Send feedback' })).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: 'Build it with Norbius' }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: 'Send feedback' }))
+			.not.toBeInTheDocument();
 		expect(f.moves).toEqual([]);
 	} finally {
 		await f.cleanup();
@@ -435,7 +469,9 @@ it('streams live planning steps while Norbius prepares a route and collapses the
 		await expect.element(page.getByText('Planning a route…')).toBeVisible();
 		const panelBox = () => {
 			const rect = document.querySelector('[data-tour-overlay] .panel')?.getBoundingClientRect();
-			return rect ? { top: rect.top, left: rect.left, width: rect.width, height: rect.height } : null;
+			return rect
+				? { top: rect.top, left: rect.left, width: rect.width, height: rect.height }
+				: null;
 		};
 		const initialBox = panelBox();
 		expect(initialBox).not.toBeNull();
@@ -487,7 +523,13 @@ it('repeats from the original page, restores previous pages on Back, and stays a
 	const removeEnvoys = tourAnchor('envoys')(settingsHeading);
 	const targets: TourTarget[] = [
 		{ id: 'more', label: 'More' },
-		{ id: 'envoys', label: 'Envoys', parent: 'more', path: '/settings/integrations', panel: 'envoys' }
+		{
+			id: 'envoys',
+			label: 'Envoys',
+			parent: 'more',
+			path: '/settings/integrations',
+			panel: 'envoys'
+		}
 	];
 	const sessions = new TourSessions();
 	const routeState = new SvelteMap<string, string>([['path', '/app/dashboard?tab=sales']]);
@@ -541,7 +583,9 @@ it('repeats from the original page, restores previous pages on Back, and stays a
 		await expect.element(page.getByRole('button', { name: 'Start' })).toBeVisible();
 		const panelBox = () => {
 			const rect = document.querySelector('[data-tour-overlay] .panel')?.getBoundingClientRect();
-			return rect ? { top: rect.top, left: rect.left, width: rect.width, height: rect.height } : null;
+			return rect
+				? { top: rect.top, left: rect.left, width: rect.width, height: rect.height }
+				: null;
 		};
 		const previewBox = panelBox();
 		expect(previewBox).not.toBeNull();
@@ -594,7 +638,13 @@ it('stays at bottom-right for non-colliding bottom-left targets and auto-avoids 
 		el.textContent = id;
 		el.style.cssText = `position:fixed;${style}`;
 		const remove = tourAnchor(id)(el);
-		return { el, cleanup: () => { remove?.(); el.remove(); } };
+		return {
+			el,
+			cleanup: () => {
+				remove?.();
+				el.remove();
+			}
+		};
 	};
 	const bottomLeft = makeEl('bl', 'left:16px;bottom:16px;width:120px;height:40px;');
 	const bottomRight = makeEl('br', 'right:24px;bottom:24px;width:160px;height:60px;');
@@ -624,7 +674,8 @@ it('stays at bottom-right for non-colliding bottom-left targets and auto-avoids 
 					Effect.succeed({ outcome: 'route' as const, session: 'col', checks: [], steps }),
 				tourMove: (input: { readonly direction: string }) => {
 					if (input.direction === 'next') index++;
-					if (input.direction === 'end') return Effect.succeed({ index: -1, revision, target: null });
+					if (input.direction === 'end')
+						return Effect.succeed({ index: -1, revision, target: null });
 					revision++;
 					return Effect.succeed({ index, revision, target: targets[index] ?? null });
 				}
@@ -728,14 +779,20 @@ it('minimizes without ending, preserves state across unmount/reload, and clears 
 	let view = mountTour();
 	try {
 		view.start();
-		await page.getByRole('textbox', { name: 'What would you like to do?' }).fill('Show me organization');
+		await page
+			.getByRole('textbox', { name: 'What would you like to do?' })
+			.fill('Show me organization');
 		await page.getByRole('button', { name: 'Plan' }).click();
 		await page.getByRole('button', { name: 'Start' }).click();
 		await expect.element(page.getByText('Step 1 of 2')).toBeVisible();
 		// Minimize collapses overlay into non-blocking pill without ending session
 		await page.getByRole('button', { name: 'Minimize' }).click();
-		await expect.element(page.getByRole('dialog', { name: 'Norbius walkthrough' })).not.toBeInTheDocument();
-		await expect.element(page.getByRole('region', { name: 'Minimized Norbius walkthrough' })).toBeVisible();
+		await expect
+			.element(page.getByRole('dialog', { name: 'Norbius walkthrough' }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('region', { name: 'Minimized Norbius walkthrough' }))
+			.toBeVisible();
 		expect(moves).not.toContain('end');
 		// Clicking launcher (start()) restores the minimized tour instead of wiping it
 		view.start();
@@ -754,7 +811,9 @@ it('minimizes without ending, preserves state across unmount/reload, and clears 
 		await expect.element(page.getByText('Step 2 of 2')).toBeVisible();
 		// Clicking End terminates the session and clears persisted state
 		await page.getByRole('button', { name: 'End' }).click();
-		await expect.element(page.getByRole('dialog', { name: 'Norbius walkthrough' })).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('dialog', { name: 'Norbius walkthrough' }))
+			.not.toBeInTheDocument();
 		expect(localStorage.getItem(storageKey)).toBeNull();
 		expect(moves).toContain('end');
 	} finally {
@@ -829,7 +888,9 @@ it('auto-scrolls the steps list as Next and Back advance through a long tour', a
 		await expect
 			.poll(() => {
 				const el = scroller();
-				const active = el?.querySelector<HTMLElement>('[data-timeline-entry][data-status="active"]');
+				const active = el?.querySelector<HTMLElement>(
+					'[data-timeline-entry][data-status="active"]'
+				);
 				if (!el || !active) return false;
 				const c = el.getBoundingClientRect();
 				const a = active.getBoundingClientRect();
@@ -881,7 +942,8 @@ async function walk(props: { planner?: boolean; on_open?: () => void } = {}) {
 					});
 				},
 				tourMove: (move: typeof TourMove.Type) => {
-					if (move.direction === 'end') return Effect.succeed({ index: -1, revision, target: null });
+					if (move.direction === 'end')
+						return Effect.succeed({ index: -1, revision, target: null });
 					revision++;
 					return Effect.succeed({ index: 0, revision, target: { id: 'target', label: 'Target' } });
 				}
@@ -905,7 +967,8 @@ async function walk(props: { planner?: boolean; on_open?: () => void } = {}) {
 }
 const frames = (n: number) =>
 	new Promise<void>((resolve) => {
-		const next = (left: number) => (left === 0 ? resolve() : requestAnimationFrame(() => next(left - 1)));
+		const next = (left: number) =>
+			left === 0 ? resolve() : requestAnimationFrame(() => next(left - 1));
 		next(n);
 	});
 
@@ -952,7 +1015,9 @@ it('without a planner the launcher walks the overview at once, its goal empty', 
 		await expect.element(page.getByRole('button', { name: 'Start' })).toBeVisible();
 		expect(w.goals).toEqual(['']);
 		await expect.element(page.getByRole('textbox')).not.toBeInTheDocument();
-		await expect.element(page.getByRole('button', { name: 'Ask something else' })).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: 'Ask something else' }))
+			.not.toBeInTheDocument();
 		await expect.element(page.getByText('Goal:', { exact: false })).not.toBeInTheDocument();
 	} finally {
 		await w.cleanup();

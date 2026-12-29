@@ -64,7 +64,9 @@ type AstBindingPattern = Extract<
 type AstPattern = NonNullable<
 	Extract<AstBindingPattern, { readonly type: 'ArrayPattern' }>['elements'][number]
 >;
-type AstNameNode = { readonly type: 'Identifier'; readonly name: string } | { readonly type: 'Literal'; readonly value: unknown };
+type AstNameNode =
+	| { readonly type: 'Identifier'; readonly name: string }
+	| { readonly type: 'Literal'; readonly value: unknown };
 
 const astName = (node: AstNameNode): string =>
 	node.type === 'Identifier' ? node.name : String(node.value);
@@ -81,8 +83,7 @@ const collectBoundNames = (pattern: AstPattern, out: Set<string>): void => {
 			collectBoundNames(pattern.argument, out);
 			return;
 		case 'ArrayPattern':
-			for (const element of pattern.elements)
-				if (element !== null) collectBoundNames(element, out);
+			for (const element of pattern.elements) if (element !== null) collectBoundNames(element, out);
 			return;
 		case 'ObjectPattern':
 			for (const prop of pattern.properties)
@@ -106,8 +107,7 @@ const reexports = (file: string) => {
 			const from = node.source.value;
 			if (!from.startsWith('.')) continue;
 			const resolved = join(dirname(file), from);
-			if (node.exported !== null)
-				names.set(astName(node.exported), { from: resolved, name: '*' });
+			if (node.exported !== null) names.set(astName(node.exported), { from: resolved, name: '*' });
 			else stars.push(resolved);
 		} else if (node.type === 'ExportNamedDeclaration') {
 			if (node.source !== null) {
@@ -119,8 +119,7 @@ const reexports = (file: string) => {
 			} else {
 				if (node.declaration !== null) {
 					if (node.declaration.type === 'VariableDeclaration') {
-						for (const decl of node.declaration.declarations)
-							collectBoundNames(decl.id, declared);
+						for (const decl of node.declaration.declarations) collectBoundNames(decl.id, declared);
 					} else if (
 						(node.declaration.type === 'FunctionDeclaration' ||
 							node.declaration.type === 'ClassDeclaration') &&
@@ -164,7 +163,11 @@ export const barrelOrigin = (
 	seen: Seen = new Map()
 ): Readonly<{ file: string; name: string }> => origin(file, name, seen) ?? { file, name };
 /** Every concrete defining module re-exported by a barrel `.js` file (used to emit granular `@norbital-ai/ui` chunks). */
-const barrelLeaves = (file: string, seen: Seen = new Map(), visited = new Set<string>()): string[] => {
+const barrelLeaves = (
+	file: string,
+	seen: Seen = new Map(),
+	visited = new Set<string>()
+): string[] => {
 	if (!file.endsWith('.js') || !existsSync(file) || visited.has(file)) return [];
 	visited.add(file);
 	let module = seen.get(file);
@@ -216,7 +219,11 @@ export const directImports = (allowed?: ReadonlyMap<string, string>): Plugin => 
 				// Non-JS modules (CSS, JSON, assets) reach post-transform; leave them untouched.
 				return null;
 			}
-			const edits: { readonly start: number; readonly end: number; readonly replacement: string }[] = [];
+			const edits: {
+				readonly start: number;
+				readonly end: number;
+				readonly replacement: string;
+			}[] = [];
 			for (const node of ast.body) {
 				if (node.type !== 'ImportDeclaration') continue;
 				const specifier = node.source.value;

@@ -356,7 +356,7 @@ it('tells the CPU of an ingest once, one that failed included', async () => {
 	expect(told).toEqual([1500, 1500]);
 });
 
-it("says what the converter said was wrong with a request, not its status alone", async () => {
+it('says what the converter said was wrong with a request, not its status alone', async () => {
 	const refusing = async (body: string) => {
 		const { convert } = document_converter({
 			url,
@@ -365,7 +365,9 @@ it("says what the converter said was wrong with a request, not its status alone"
 		});
 		return Effect.runPromise(Effect.flip(convert({ markdown: '# A' }, 'docx', {})));
 	};
-	expect(await refusing('{"error":"page is a pdf\'s."}')).toMatchObject({ message: "page is a pdf's." });
+	expect(await refusing('{"error":"page is a pdf\'s."}')).toMatchObject({
+		message: "page is a pdf's."
+	});
 	expect(await refusing('<html>')).toMatchObject({ message: 'the converter answered 400' });
 });
 

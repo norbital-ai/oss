@@ -4,7 +4,7 @@
 // Effect workflow guardrails, with reasoned allow-comment support:
 // `// fuselage-check:allow <rule> -- <reason>` or `// repository-health:allow <rule> -- <reason>`.
 import type { ESTree, ParseResult } from 'vite';
-import { read } from '../compiler/check/syntax.ts';
+import { dotted as syntaxDotted, parseAllowDirectives, read } from '../compiler/check/syntax.ts';
 
 /** Each rule and what its finding says. */
 const MESSAGES = {
@@ -32,9 +32,6 @@ const MESSAGES = {
 type Rule = keyof typeof MESSAGES;
 
 const TEST_PATH = /(^|\/)tests\/|\.(test|spec)\.[cm]?[jt]s$/;
-/** One directive a line: the rule and its reason, which may not wrap. */
-const ALLOW_DIRECTIVE =
-	/(?<![\w-])(?:fuselage-check|repository-health):allow[^\S\n]+([a-z][a-z0-9-]*)[^\S\n]+--[^\S\n]+\S.*/g;
 const EFFECT_MODULE = /^effect(\/|$)/;
 const COUPLED_STATE_NAME =
 	/^(?:is|has)?(?:loading|busy|saving|submitting|sending|pending|error|failed|err|open|sent|loaded|ready|editing|previewing|deleting|uploading|streaming)$/i;
@@ -105,12 +102,7 @@ const unwrapType = (type: ESTree.TSType): ESTree.TSType =>
 
 /** `Effect.gen` for a plain `object.member` of that name, `''` for any other node. */
 const dotted = (node: ESTree.Node): string =>
-	node.type === 'MemberExpression' &&
-	!node.computed &&
-	node.object.type === 'Identifier' &&
-	node.property.type === 'Identifier'
-		? `${node.object.name}.${node.property.name}`
-		: '';
+	node.type === 'MemberExpression' ? (syntaxDotted(node) ?? '') : '';
 
 /** Whether `fn` is a body Effect runs: `Effect.gen(fn)`, `Effect.gen(self, fn)`, `Effect.fn(fn)`, `Effect.fn('span')(fn)`. */
 const isWorkflow = (fn: ESTree.Node): boolean => {
@@ -370,9 +362,6 @@ const brokenInSource = (node: ESTree.Node, usesEffect: boolean): Rule | undefine
 	}
 };
 
-const rulesAllowed = (comment: string): readonly string[] =>
-	[...comment.matchAll(ALLOW_DIRECTIVE)].map((match) => match[1] ?? '');
-
 /** Whether a comment allows a rule at an offset: on its line, in the comment-only lines right above it, or in `block`. */
 const allowances = (
 	code: string,
@@ -391,9 +380,8 @@ const allowances = (
 		pass(code.slice(bare.length, start));
 		const first = line;
 		pass(code.slice(start, end).replace(/[^\n]/g, ' '));
-		const rules = rulesAllowed(value);
-		for (let at = first; at <= line; at++)
-			allowed.set(at, [...(allowed.get(at) ?? []), ...rules]);
+		const rules = parseAllowDirectives(value);
+		for (let at = first; at <= line; at++) allowed.set(at, [...(allowed.get(at) ?? []), ...rules]);
 	}
 	const lines = (bare + code.slice(bare.length)).split('\n');
 	return (rule: Rule, at: number, block?: ESTree.Span): boolean => {
@@ -403,7 +391,7 @@ const allowances = (
 			block !== undefined &&
 			comments.some(
 				({ start, end, value }) =>
-					start >= block.start && end <= block.end && rulesAllowed(value).includes(rule)
+					start >= block.start && end <= block.end && parseAllowDirectives(value).includes(rule)
 			)
 		)
 			return true;
@@ -438,11 +426,7 @@ export const lintAssertions = (
 		};
 		visit(program);
 		if (broken.length === 0) return [];
-		const isAllowed = allowances(
-			code,
-			comments,
-			(at) => lineOf(offset + at) - lineOf(offset) + 1
-		);
+		const isAllowed = allowances(code, comments, (at) => lineOf(offset + at) - lineOf(offset) + 1);
 		return broken
 			.filter(
 				({ node, rule }) =>

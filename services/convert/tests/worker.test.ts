@@ -1,6 +1,6 @@
 import { expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
-import { spawned } from '../src/job.ts';
+import { spawned, workerCommand } from '../src/job.ts';
 import { ProcessFailed, runProcess, SpentCpu } from '../src/process.ts';
 
 /** A program's outcome and the CPU told for it, in ms. */
@@ -32,9 +32,15 @@ it.effect('the job keeps the deadline and the failure category supplied by its w
 			const read = spawned(2000, (_, args, options) => {
 				expect(options).toEqual({ timeoutMs: 2000, detached: true });
 				expect(args.at(-1)).toBe(JSON.stringify(job));
-				return Effect.fail(new ProcessFailed({
-					kind, signal, message, code: null, stderr: kind === 'exit' ? 'missing page 7' : ''
-				}));
+				return Effect.fail(
+					new ProcessFailed({
+						kind,
+						signal,
+						message,
+						code: null,
+						stderr: kind === 'exit' ? 'missing page 7' : ''
+					})
+				);
 			});
 			expect((yield* Effect.flip(read(job))).message).toContain(message);
 		}
@@ -81,3 +87,27 @@ it.live('a missing program is identified without depending on the host search pa
 		expect(failure.message).toBe('Required program unavailable: /fixture/not-installed/reader');
 	})
 );
+
+it('workerCommand uses worker.aot under AOT and falls back to src/worker.ts in dev/tests', () => {
+	expect(workerCommand([], false, () => true)[0]).toMatch(/src\/worker\.ts$/);
+	expect(workerCommand([], true, () => true)[0]).toMatch(
+		/^--aot-program-file=.*build\/worker\.aot$/
+	);
+	expect(
+		workerCommand(
+			['--aot-program-file=/app/build/server.aot'],
+			false,
+			(p) => p === '/app/build/worker.aot'
+		)
+	).toEqual(['--aot-program-file=/app/build/worker.aot']);
+	expect(
+		workerCommand(
+			['--aot-program-file', '/app/build/server.aot'],
+			false,
+			(p) => p === '/app/build/worker.aot'
+		)
+	).toEqual(['--aot-program-file=/app/build/worker.aot']);
+	expect(workerCommand([], false, (p) => p.endsWith('build/worker.aot'))[0]).toMatch(
+		/^--aot-program-file=.*build\/worker\.aot$/
+	);
+});

@@ -102,7 +102,9 @@ for (const name of Object.getOwnPropertyNames(Buffer.prototype)) {
 Object.defineProperty(globalThis, 'Buffer', { value: Buffer, writable: true, configurable: true });
 })();`;
 
-export const NODE_SHIM = BUFFER_SHIM + String.raw`
+export const NODE_SHIM =
+	BUFFER_SHIM +
+	String.raw`
 ;(() => {
 'use strict';
 const G = globalThis, call = G[Symbol.for('norbital.fuselage.call')];
@@ -246,11 +248,13 @@ Object.defineProperty(G, 'require', { writable: true, configurable: true, value:
 	throw Object.assign(new Error("require('" + id + "') at run time is not available in run_js: a bundle holds only what its imports name"), { code: 'MODULE_NOT_FOUND' });
 } });
 // WebAssembly compiles on the isolate's own thread, so its CPU is metered and the program ends inside its run
+if (typeof WebAssembly !== 'undefined') {
 const instantiate = (source, imports) => { const module = source instanceof WebAssembly.Module ? source : new WebAssembly.Module(source); const instance = new WebAssembly.Instance(module, imports); return source instanceof WebAssembly.Module ? instance : { module, instance }; };
 WebAssembly.instantiate = async (source, imports) => instantiate(source, imports);
 WebAssembly.compile = async (source) => new WebAssembly.Module(source);
 delete WebAssembly.instantiateStreaming;
 delete WebAssembly.compileStreaming;
+}
 
 const headersOf = (init) => {
 	const h = {};

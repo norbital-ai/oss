@@ -60,7 +60,9 @@ describe('engine errors', () => {
 		expect(e._tag).toBe('FuselageError');
 		expect(String(e)).toBe('FuselageError: gone');
 		expect(e).toMatchObject({ code: 'not_found', phase: 'admission', message: 'gone' });
-		expect(new FuselageError({ code: 'not_found', phase: 'admission', message: 'gone' })).toMatchObject({
+		expect(
+			new FuselageError({ code: 'not_found', phase: 'admission', message: 'gone' })
+		).toMatchObject({
 			code: 'not_found',
 			message: 'gone'
 		});
@@ -107,16 +109,35 @@ describe('engine errors', () => {
 	});
 
 	it('transient table: a run retries upstream, timeout, rate_limited and conflict, nothing else', () => {
-		expect(CODES.filter((code) => is_transient(FuselageError.make(code, 'facility', code)))).toEqual([
-			'conflict',
-			'rate_limited',
-			'timeout',
-			'upstream'
-		]);
 		expect(
-			['40001', '40P01', '57014', '08006', '08001', '55P03', '53300', '57P01', '57P02', '57P03', '57P05'].map((s) => is_transient(DbError.make(s, s)))
+			CODES.filter((code) => is_transient(FuselageError.make(code, 'facility', code)))
+		).toEqual(['conflict', 'rate_limited', 'timeout', 'upstream']);
+		expect(
+			[
+				'40001',
+				'40P01',
+				'57014',
+				'08006',
+				'08001',
+				'55P03',
+				'53300',
+				'57P01',
+				'57P02',
+				'57P03',
+				'57P05'
+			].map((s) => is_transient(DbError.make(s, s)))
 		).toEqual([true, true, true, true, true, true, true, true, true, true, true]);
-		for (const sqlstate of ['23505', '23503', '42601', '42P01', '53100', '53200', '53400', '57P04', '08invalid'])
+		for (const sqlstate of [
+			'23505',
+			'23503',
+			'42601',
+			'42P01',
+			'53100',
+			'53200',
+			'53400',
+			'57P04',
+			'08invalid'
+		])
 			expect(is_transient(DbError.make(sqlstate, sqlstate))).toBe(false);
 		expect(is_transient(new Conflict({ records: [] }))).toBe(true);
 		expect(is_transient(new SerializationReplay())).toBe(true);
@@ -126,7 +147,9 @@ describe('engine errors', () => {
 		expect(is_transient(new IdentityRefusal({ code: 'forbidden', message: 'no' }))).toBe(false);
 		expect(is_transient(new ManifestInvalid({ issues: ['workspace: missing'] }))).toBe(false);
 		for (const kind of ['upstream', 'timeout', 'rate_limited'] as const) {
-			expect(is_transient(FuselageError.make('guest_error', 'guest', 'failed', { kind }))).toBe(true);
+			expect(is_transient(FuselageError.make('guest_error', 'guest', 'failed', { kind }))).toBe(
+				true
+			);
 		}
 		for (const cause of [{ kind: 'invalid' }, { kind: 'unsupported' }, { kind: 'unknown' }, null]) {
 			expect(is_transient(FuselageError.make('guest_error', 'guest', 'failed', cause))).toBe(false);

@@ -54,7 +54,10 @@ it('warms the optional module inventory only in the native mobile app', async ()
 	initial([], ['../outside-release.js']);
 	const entry = 'http://localhost/release/assets/shell.js';
 	await expect(initialize_shell_assets(entry)).resolves.toBeUndefined();
-	Object.defineProperty(window, 'fuselage_device', { configurable: true, value: { platform: 'ios' } });
+	Object.defineProperty(window, 'fuselage_device', {
+		configurable: true,
+		value: { platform: 'ios' }
+	});
 	try {
 		await expect(initialize_shell_assets(entry)).rejects.toHaveProperty(
 			'cause.message',

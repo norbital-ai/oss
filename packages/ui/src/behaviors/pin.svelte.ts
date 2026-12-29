@@ -42,7 +42,9 @@ export function create_pin_input(options: PinInputOptions) {
 	let focused = $state(false);
 	let caret = $state(0);
 
-	const maxLength = $derived(typeof options.length === 'function' ? options.length() : options.length);
+	const maxLength = $derived(
+		typeof options.length === 'function' ? options.length() : options.length
+	);
 	const disabled = $derived(options.disabled?.() ?? false);
 	const value = $derived(options.value ? options.value() : internal);
 

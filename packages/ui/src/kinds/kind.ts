@@ -167,9 +167,16 @@ export function fileProblem(
 		(p) =>
 			p === '*/*' || (p.endsWith('/*') ? file.type.startsWith(p.slice(0, -1)) : file.type === p)
 	);
-	if (!ok) return fill(t('valFileAccept'), { name: file.name, accept: kind.accept.map((type) => file_type(type, t)).join(', ') });
+	if (!ok)
+		return fill(t('valFileAccept'), {
+			name: file.name,
+			accept: kind.accept.map((type) => file_type(type, t)).join(', ')
+		});
 	if (file.size > sizeBytes(kind.max))
-		return fill(t('valFileMax'), { name: file.name, max: kind.max.replace(/\s*([KMG])i?B$/, ' $1B') });
+		return fill(t('valFileMax'), {
+			name: file.name,
+			max: kind.max.replace(/\s*([KMG])i?B$/, ' $1B')
+		});
 	return null;
 }
 /** At most 20 files per field. */
@@ -499,9 +506,7 @@ export function problem(
 		case 'int':
 			return typeof v !== 'number' || !Number.isInteger(v) ? t('valExpectedInt') : range(v, kind);
 		case 'number':
-			return typeof v !== 'number' || !Number.isFinite(v)
-				? t('valExpectedNumber')
-				: range(v, kind);
+			return typeof v !== 'number' || !Number.isFinite(v) ? t('valExpectedNumber') : range(v, kind);
 		case 'decimal': {
 			const p = parse(kind, String(v), t);
 			return 'error' in p ? p.error : range(Number(String(v)), kind);
@@ -569,7 +574,10 @@ export function problems(
 		else if (k.kind === 'union' && 'arms' in k && object !== null) {
 			const arm = k.arms[String(object[k.by])];
 			if (arm === undefined)
-				out.set(join(k.by), fill(t('valExpectedOneOf'), { values: Object.keys(k.arms).join(', ') }));
+				out.set(
+					join(k.by),
+					fill(t('valExpectedOneOf'), { values: Object.keys(k.arms).join(', ') })
+				);
 			else for (const [f, fk] of Object.entries(arm)) walk(fk, object[f], join(f));
 		}
 	};

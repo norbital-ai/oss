@@ -55,16 +55,8 @@ predictable, stable, and visually consistent with their submitted messages.
 	import { attach, fork } from '../effect/index.js';
 	import Icon from '../primitives/icon/icon-wrapper.svelte';
 	import { claimFieldControl, cn, ui_text } from '../primitives/utils.js';
-	import {
-		findTrigger,
-		type CommandItem,
-		type Found
-	} from './command-menu.js';
-	import {
-		buildChipElement,
-		isComposerChip,
-		serializeComposer
-	} from './rich-composer.js';
+	import { findTrigger, type CommandItem, type Found } from './command-menu.js';
+	import { buildChipElement, isComposerChip, serializeComposer } from './rich-composer.js';
 
 	let {
 		value = $bindable(''),
@@ -131,7 +123,10 @@ predictable, stable, and visually consistent with their submitted messages.
 	const entries = $derived(
 		items.flatMap((item, i): ({ head: string; i: number } | { item: CommandItem; i: number })[] =>
 			item.group !== undefined && item.group !== items[i - 1]?.group
-				? [{ head: item.group, i }, { item, i }]
+				? [
+						{ head: item.group, i },
+						{ item, i }
+					]
 				: [{ item, i }]
 		)
 	);
@@ -508,7 +503,9 @@ predictable, stable, and visually consistent with their submitted messages.
 				void tick().then(() =>
 					win.on
 						? win.reveal(entryOf.get(activeIndex) ?? 0)
-						: listEl?.querySelector(`[data-index="${activeIndex}"]`)?.scrollIntoView({ block: 'nearest' })
+						: listEl
+								?.querySelector(`[data-index="${activeIndex}"]`)
+								?.scrollIntoView({ block: 'nearest' })
 				);
 				return;
 			}
@@ -746,9 +743,15 @@ predictable, stable, and visually consistent with their submitted messages.
 									{/if}
 								</span>
 								{#if item.back}
-									<Icon name="lucide:chevron-down" class="size-3.5 shrink-0 text-muted-foreground" />
+									<Icon
+										name="lucide:chevron-down"
+										class="size-3.5 shrink-0 text-muted-foreground"
+									/>
 								{:else if item.keep && !item.drill}
-									<Icon name="lucide:chevron-right" class="size-3.5 shrink-0 text-muted-foreground" />
+									<Icon
+										name="lucide:chevron-right"
+										class="size-3.5 shrink-0 text-muted-foreground"
+									/>
 								{/if}
 							</button>
 							{#if item.drill}
@@ -772,7 +775,9 @@ predictable, stable, and visually consistent with their submitted messages.
 				{/if}
 			</ul>
 			{#if items.some((item) => item.drill || item.back)}
-				<div class="mt-1 flex gap-3 border-t border-border/60 px-2 pt-2 pb-1 text-xs text-muted-foreground">
+				<div
+					class="mt-1 flex gap-3 border-t border-border/60 px-2 pt-2 pb-1 text-xs text-muted-foreground"
+				>
 					<span><kbd>Enter</kbd> {t('selectItem')}</span>
 					{#if items[activeIndex]?.drill}
 						<span><kbd>Tab</kbd> {t('explore')}</span>

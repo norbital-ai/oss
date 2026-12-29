@@ -69,7 +69,10 @@ const owners = split_model('owners', {
 const parts = split_model('parts', {
 	description: 'Parts',
 	record_label: 'record.label',
-	fields: { label: { kind: 'text' }, thing: { kind: 'ref', to: 'things', owned: true, inverse: 'parts' } },
+	fields: {
+		label: { kind: 'text' },
+		thing: { kind: 'ref', to: 'things', owned: true, inverse: 'parts' }
+	},
 	queries: { default: { fields: 'all' } }
 });
 const split = { things, owners, parts };
@@ -78,19 +81,25 @@ const manifest: EngineManifest = {
 	models: { things: things.model, owners: owners.model, parts: parts.model },
 	relationships: { ...things.relationships, ...owners.relationships, ...parts.relationships },
 	exposures: Object.fromEntries(
-		Object.entries(split).flatMap(([name, part]) => (part.exposure === undefined ? [] : [[name, part.exposure]]))
+		Object.entries(split).flatMap(([name, part]) =>
+			part.exposure === undefined ? [] : [[name, part.exposure]]
+		)
 	),
 	policies: {}
 };
 
 // ── the wire ──
-const WireError = Schema.Struct({ error: Schema.Struct({ code: Schema.String, message: Schema.String }) });
+const WireError = Schema.Struct({
+	error: Schema.Struct({ code: Schema.String, message: Schema.String })
+});
 const Outcome = Schema.Struct({
 	outcome: Schema.Struct({
 		kind: Schema.String,
 		code: Schema.optionalKey(Schema.String),
 		message: Schema.optionalKey(Schema.String),
-		records: Schema.optionalKey(Schema.Array(Schema.Struct({ model: Schema.String, id: Schema.String })))
+		records: Schema.optionalKey(
+			Schema.Array(Schema.Struct({ model: Schema.String, id: Schema.String }))
+		)
 	})
 });
 const Rows = Schema.Struct({
@@ -99,9 +108,19 @@ const Rows = Schema.Struct({
 	])
 });
 /** Codes that say "the engine failed", not "your input is refused". */
-const INTERNAL = new Set(['internal', 'bug', 'unknown', 'corrupt', 'bad_answer', 'contract', 'busy', 'schema']);
+const INTERNAL = new Set([
+	'internal',
+	'bug',
+	'unknown',
+	'corrupt',
+	'bad_answer',
+	'contract',
+	'busy',
+	'schema'
+]);
 /** Text only a leaked database error or a stack carries. */
-const LEAK = /postgres|pglite|sqlstate|syntax error|invalid byte sequence|invalid input syntax|violates|relation "|column "|\bat \S+\.ts:\d+|out of range for type|unsupported unicode/i;
+const LEAK =
+	/postgres|pglite|sqlstate|syntax error|invalid byte sequence|invalid input syntax|violates|relation "|column "|\bat \S+\.ts:\d+|out of range for type|unsupported unicode/i;
 /**
  * A hostile request answers within this, on a loaded machine too: the widest value here (100k JSON keys, 1.5 MB) takes
  * 2 to 3 s of linear work, a third of it the kit's in-memory audit store.
@@ -111,7 +130,8 @@ const SLOW_MS = 10_000;
 const j = (value: unknown) => JSON.stringify(value);
 /** Equal as JSON values: `-0` apart from `0`, an own `__proto__` key a key, keys in any order (jsonb reorders them). */
 const same = (a: unknown, b: unknown): boolean => {
-	if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) return Object.is(a, b);
+	if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null)
+		return Object.is(a, b);
 	const keys = Object.keys(a);
 	return (
 		Array.isArray(a) === Array.isArray(b) &&
@@ -246,7 +266,12 @@ const WRITES: readonly Case[] = [
 	['instant: UTC seconds', 'at', j('2026-02-28T10:00:00Z'), j('2026-02-28T10:00:00.000Z')],
 	['instant: an offset', 'at', j('2026-02-28T10:00:00+08:00'), j('2026-02-28T02:00:00.000Z')],
 	['instant: microseconds', 'at', j('2026-02-28T10:00:00.123456Z'), j('2026-02-28T10:00:00.123Z')],
-	['instant: nanoseconds', 'at', j('2026-02-28T10:00:00.123456789Z'), j('2026-02-28T10:00:00.123Z')],
+	[
+		'instant: nanoseconds',
+		'at',
+		j('2026-02-28T10:00:00.123456789Z'),
+		j('2026-02-28T10:00:00.123Z')
+	],
 	['instant: a leap second', 'at', j('2016-12-31T23:59:60Z')],
 	['instant: no zone', 'at', j('2026-02-28T10:00:00'), j('2026-02-28T10:00:00.000Z')],
 	['instant: a space separator', 'at', j('2026-02-28 10:00'), j('2026-02-28T10:00:00.000Z')],
@@ -283,11 +308,23 @@ const WRITES: readonly Case[] = [
 	['date period: inverted', 'span', j({ from: '2026-02-01', to: '2026-01-01' })],
 	['date period: a string', 'span', j('[2026-01-01,2026-02-01)')],
 	['date period: an extra key', 'span', j({ from: '2026-01-01', to: null, lower: '(' })],
-	['instant period: closed', 'slot', j({ start: '2026-01-01T09:00:00.000Z', end: '2026-01-01T10:00:00.000Z' })],
+	[
+		'instant period: closed',
+		'slot',
+		j({ start: '2026-01-01T09:00:00.000Z', end: '2026-01-01T10:00:00.000Z' })
+	],
 	['instant period: a prose start', 'slot', j({ start: 'Jan 1 2026', end: null })],
-	['instant period: a start on February 30', 'slot', j({ start: '2026-02-30T09:00:00Z', end: null })],
+	[
+		'instant period: a start on February 30',
+		'slot',
+		j({ start: '2026-02-30T09:00:00Z', end: null })
+	],
 	['instant period: a start in year zero', 'slot', j({ start: '0000-01-01T00:00:00Z', end: null })],
-	['instant period: empty', 'slot', j({ start: '2026-01-01T09:00:00Z', end: '2026-01-01T09:00:00Z' })],
+	[
+		'instant period: empty',
+		'slot',
+		j({ start: '2026-01-01T09:00:00Z', end: '2026-01-01T09:00:00Z' })
+	],
 
 	['enum: a member', 'level', j('low')],
 	['enum: unknown member', 'level', j('medium')],
@@ -323,8 +360,16 @@ const WRITES: readonly Case[] = [
 	['json: an empty list', 'blob', '[]'],
 	['json: an empty object', 'blob', '{}'],
 	['json: 1,000 deep', 'blob', deep(1_000)],
-	['json: 100k keys', 'blob', j(Object.fromEntries(Array.from({ length: 100_000 }, (_, i) => [`k${i}`, i])))],
-	['json: __proto__ key', 'blob', '{"__proto__": {"polluted": true}, "constructor": {"prototype": {"polluted": true}}}'],
+	[
+		'json: 100k keys',
+		'blob',
+		j(Object.fromEntries(Array.from({ length: 100_000 }, (_, i) => [`k${i}`, i])))
+	],
+	[
+		'json: __proto__ key',
+		'blob',
+		'{"__proto__": {"polluted": true}, "constructor": {"prototype": {"polluted": true}}}'
+	],
 	['json: a NUL in a string', 'blob', j({ a: 'x\u0000y' })],
 	['json: a NUL in a key', 'blob', j({ 'k\u0000': 1 })],
 	['json: a lone surrogate', 'blob', j({ a: '\uD800' })],
@@ -361,7 +406,10 @@ const WRITES: readonly Case[] = [
  */
 const KNOWN: ReadonlyMap<string, string> = new Map([
 	['int: negative zero', 'PostgreSQL integer has no -0: it is stored and read as 0'],
-	['json: negative zero', 'PostgreSQL jsonb numbers are numeric, which has no -0: it is stored and read as 0']
+	[
+		'json: negative zero',
+		'PostgreSQL jsonb numbers are numeric, which has no -0: it is stored and read as 0'
+	]
 ]);
 
 /** A read request (or a whole `/q` body) that must answer rows or a typed refusal. */
@@ -412,7 +460,10 @@ const READS: readonly Read[] = [
 	['filter: id against a NUL', q(j({ where: { id: { eq: '\u0000' } } }))],
 	['filter: json equals an object', q(j({ where: { blob: { eq: { a: 1 } } } }))],
 	['filter: an empty in', q(j({ where: { note: { in: [] } } }))],
-	['filter: in with 10,000 items', q(j({ where: { note: { in: Array.from({ length: 10_000 }, (_, i) => `n${i}`) } } }))],
+	[
+		'filter: in with 10,000 items',
+		q(j({ where: { note: { in: Array.from({ length: 10_000 }, (_, i) => `n${i}`) } } }))
+	],
 	['filter: in with a null', q('{"where": {"note": {"in": [null]}}}')],
 	['filter: eq null', q('{"where": {"note": {"eq": null}}}')],
 	['filter: a bare value', q(j({ where: { note: 'x' } }))],
@@ -433,7 +484,10 @@ const READS: readonly Read[] = [
 	['after: empty', q(j({ after: '' }))],
 	['after: a NUL', q(j({ after: '\u0000' }))],
 	['after: 1 MB', q(j({ after: 'A'.repeat(1 << 20) }))],
-	['after: base64 of junk json', q(j({ after: Buffer.from('{"k":[{}],"x":1e999}').toString('base64url') }))],
+	[
+		'after: base64 of junk json',
+		q(j({ after: Buffer.from('{"k":[{}],"x":1e999}').toString('base64url') }))
+	],
 	['sort: unknown field', q(j({ order_by: 'nope' }))],
 	['sort: a computed field', q(j({ order_by: 'shout' }))],
 	['sort: a json field', q(j({ order_by: 'blob' }))],
@@ -480,14 +534,29 @@ const READS: readonly Read[] = [
 	['request: no arguments', '{"reads":[{"m":"query","a":[]}]}'],
 	['request: a scalar argument', '{"reads":[{"m":"query","a":[1]}]}'],
 	['request: unknown method', '{"reads":[{"m":"drop","a":[]}]}'],
-	['request: history of an id with a NUL', '{"reads":[{"m":"history","a":["things","\\u0000",{}]}]}'],
-	['request: history of a malformed id', '{"reads":[{"m":"history","a":["things","not-an-id",{}]}]}'],
-	['request: history of an unknown model', `{"reads":[{"m":"history","a":["ghosts",${j(ID)},{}]}]}`],
-	['request: history with junk options', `{"reads":[{"m":"history","a":["things",${j(ID)},{"at":"soon","limit":-1}]}]}`],
+	[
+		'request: history of an id with a NUL',
+		'{"reads":[{"m":"history","a":["things","\\u0000",{}]}]}'
+	],
+	[
+		'request: history of a malformed id',
+		'{"reads":[{"m":"history","a":["things","not-an-id",{}]}]}'
+	],
+	[
+		'request: history of an unknown model',
+		`{"reads":[{"m":"history","a":["ghosts",${j(ID)},{}]}]}`
+	],
+	[
+		'request: history with junk options',
+		`{"reads":[{"m":"history","a":["things",${j(ID)},{"at":"soon","limit":-1}]}]}`
+	],
 	['request: aggregate with junk', '{"reads":[{"m":"aggregate","a":["things",{"sum":1}]}]}'],
 	['request: runs with junk', '{"reads":[{"m":"runs","a":[{"limit":"x","id":1}]}]}'],
 	['request: reads is an object', '{"reads":{}}'],
-	['request: 1,000 reads of nothing', `{"reads":[${Array.from({ length: 1_000 }, () => `{"m":"query","a":["things",{"name":"default","where":{"id":{"eq":${j(ID)}}}}]}`).join(',')}]}`],
+	[
+		'request: 1,000 reads of nothing',
+		`{"reads":[${Array.from({ length: 1_000 }, () => `{"m":"query","a":["things",{"name":"default","where":{"id":{"eq":${j(ID)}}}}]}`).join(',')}]}`
+	],
 	['body: empty', ''],
 	['body: not json', 'reads=1'],
 	['body: a NaN token', '{"reads":[{"m":"query","a":[NaN]}]}'],
@@ -511,7 +580,10 @@ const ACTS: readonly Read[] = [
 	['body: no issued_at', '{"acts":{}}'],
 	['body: issued_at is prose', '{"acts":{"things.create":[{"title":"t"}]},"issued_at":"now"}'],
 	['body: issued_at is a number', '{"acts":{"things.create":[{"title":"t"}]},"issued_at":0}'],
-	['body: issued_at is year zero', '{"acts":{"things.create":[{"title":"t"}]},"issued_at":"0000-01-01T00:00:00Z"}'],
+	[
+		'body: issued_at is year zero',
+		'{"acts":{"things.create":[{"title":"t"}]},"issued_at":"0000-01-01T00:00:00Z"}'
+	],
 	['body: an extra key', '{"acts":{},"issued_at":"$NOW","extra":1}'],
 	['body: 100,000 deep', `{"acts":${deep(100_000)},"issued_at":"$NOW"}`],
 	['acts: empty', '{"acts":{},"issued_at":"$NOW"}'],
@@ -524,199 +596,310 @@ const ACTS: readonly Read[] = [
 	['acts: rows of scalars', '{"acts":{"things.create":[1,null,"x",[]]},"issued_at":"$NOW"}'],
 	['acts: null', '{"acts":{"things.create":null},"issued_at":"$NOW"}'],
 	['create: missing the required field', '{"acts":{"things.create":[{}]},"issued_at":"$NOW"}'],
-	['create: the required field is null', '{"acts":{"things.create":[{"title":null}]},"issued_at":"$NOW"}'],
-	['create: a malformed id', '{"acts":{"things.create":[{"id":"not-an-id","title":"t"}]},"issued_at":"$NOW"}'],
+	[
+		'create: the required field is null',
+		'{"acts":{"things.create":[{"title":null}]},"issued_at":"$NOW"}'
+	],
+	[
+		'create: a malformed id',
+		'{"acts":{"things.create":[{"id":"not-an-id","title":"t"}]},"issued_at":"$NOW"}'
+	],
 	['create: an empty id', '{"acts":{"things.create":[{"id":"","title":"t"}]},"issued_at":"$NOW"}'],
 	['create: a numeric id', '{"acts":{"things.create":[{"id":1,"title":"t"}]},"issued_at":"$NOW"}'],
-	['create: a 10 kB id', `{"acts":{"things.create":[{"id":${j('a'.repeat(10_240))},"title":"t"}]},"issued_at":"$NOW"}`],
-	['create: the same id twice', `{"acts":{"things.create":[{"id":${j(ID)},"title":"a"},{"id":${j(ID)},"title":"b"}]},"issued_at":"$NOW"}`],
-	['create: a second row is bad', '{"acts":{"things.create":[{"title":"partial"},{"title":"partial","qty":"x"}]},"issued_at":"$NOW"}'],
-	['create: a second act is bad', '{"acts":{"things.create":[{"title":"partial"}],"owners.create":[{"name":1}]},"issued_at":"$NOW"}'],
-	['create: a second row fails in the database', '{"acts":{"things.create":[{"title":"partial"},{"title":"partial","owner":"0199a000-0000-7000-8000-00000000dead"}]},"issued_at":"$NOW"}'],
+	[
+		'create: a 10 kB id',
+		`{"acts":{"things.create":[{"id":${j('a'.repeat(10_240))},"title":"t"}]},"issued_at":"$NOW"}`
+	],
+	[
+		'create: the same id twice',
+		`{"acts":{"things.create":[{"id":${j(ID)},"title":"a"},{"id":${j(ID)},"title":"b"}]},"issued_at":"$NOW"}`
+	],
+	[
+		'create: a second row is bad',
+		'{"acts":{"things.create":[{"title":"partial"},{"title":"partial","qty":"x"}]},"issued_at":"$NOW"}'
+	],
+	[
+		'create: a second act is bad',
+		'{"acts":{"things.create":[{"title":"partial"}],"owners.create":[{"name":1}]},"issued_at":"$NOW"}'
+	],
+	[
+		'create: a second row fails in the database',
+		'{"acts":{"things.create":[{"title":"partial"},{"title":"partial","owner":"0199a000-0000-7000-8000-00000000dead"}]},"issued_at":"$NOW"}'
+	],
 	['update: no target', '{"acts":{"things.update":[{"set":{"note":"x"}}]},"issued_at":"$NOW"}'],
-	['update: an unknown target', `{"acts":{"things.update":[{"target":{"id":${j(ID)},"revision":1},"set":{"note":"x"}}]},"issued_at":"$NOW"}`],
-	['update: a malformed target id', '{"acts":{"things.update":[{"target":{"id":"not-an-id","revision":1},"set":{"note":"x"}}]},"issued_at":"$NOW"}'],
-	['update: a target id with a NUL', '{"acts":{"things.update":[{"target":{"id":"\\u0000","revision":1},"set":{"note":"x"}}]},"issued_at":"$NOW"}'],
-	['update: a negative revision', `{"acts":{"things.update":[{"target":{"id":${j(ID)},"revision":-1},"set":{}}]},"issued_at":"$NOW"}`],
-	['update: a fractional revision', `{"acts":{"things.update":[{"target":{"id":${j(ID)},"revision":1.5},"set":{}}]},"issued_at":"$NOW"}`],
-	['update: an infinite revision', `{"acts":{"things.update":[{"target":{"id":${j(ID)},"revision":1e999},"set":{}}]},"issued_at":"$NOW"}`],
-	['update: a huge revision', `{"acts":{"things.update":[{"target":{"id":${j(ID)},"revision":1e30},"set":{}}]},"issued_at":"$NOW"}`],
-	['update: set is a list', `{"acts":{"things.update":[{"target":{"id":${j(ID)},"revision":1},"set":[]}]},"issued_at":"$NOW"}`],
-	['update: an extra key', `{"acts":{"things.update":[{"target":{"id":${j(ID)},"revision":1},"set":{},"nope":1}]},"issued_at":"$NOW"}`],
-	['delete: a malformed target id', '{"acts":{"things.delete":[{"target":{"id":"not-an-id","revision":1}}]},"issued_at":"$NOW"}'],
+	[
+		'update: an unknown target',
+		`{"acts":{"things.update":[{"target":{"id":${j(ID)},"revision":1},"set":{"note":"x"}}]},"issued_at":"$NOW"}`
+	],
+	[
+		'update: a malformed target id',
+		'{"acts":{"things.update":[{"target":{"id":"not-an-id","revision":1},"set":{"note":"x"}}]},"issued_at":"$NOW"}'
+	],
+	[
+		'update: a target id with a NUL',
+		'{"acts":{"things.update":[{"target":{"id":"\\u0000","revision":1},"set":{"note":"x"}}]},"issued_at":"$NOW"}'
+	],
+	[
+		'update: a negative revision',
+		`{"acts":{"things.update":[{"target":{"id":${j(ID)},"revision":-1},"set":{}}]},"issued_at":"$NOW"}`
+	],
+	[
+		'update: a fractional revision',
+		`{"acts":{"things.update":[{"target":{"id":${j(ID)},"revision":1.5},"set":{}}]},"issued_at":"$NOW"}`
+	],
+	[
+		'update: an infinite revision',
+		`{"acts":{"things.update":[{"target":{"id":${j(ID)},"revision":1e999},"set":{}}]},"issued_at":"$NOW"}`
+	],
+	[
+		'update: a huge revision',
+		`{"acts":{"things.update":[{"target":{"id":${j(ID)},"revision":1e30},"set":{}}]},"issued_at":"$NOW"}`
+	],
+	[
+		'update: set is a list',
+		`{"acts":{"things.update":[{"target":{"id":${j(ID)},"revision":1},"set":[]}]},"issued_at":"$NOW"}`
+	],
+	[
+		'update: an extra key',
+		`{"acts":{"things.update":[{"target":{"id":${j(ID)},"revision":1},"set":{},"nope":1}]},"issued_at":"$NOW"}`
+	],
+	[
+		'delete: a malformed target id',
+		'{"acts":{"things.delete":[{"target":{"id":"not-an-id","revision":1}}]},"issued_at":"$NOW"}'
+	],
 	['delete: a scalar target', '{"acts":{"things.delete":[{"target":1}]},"issued_at":"$NOW"}'],
-	['delete: an unknown target', `{"acts":{"things.delete":[{"target":{"id":${j(ID)},"revision":1}}]},"issued_at":"$NOW"}`],
-	['import: junk', '{"acts":{"things.import":{"rows":[1,{"title":"partial","qty":"x"}],"on_conflict":"explode"}},"issued_at":"$NOW"}'],
+	[
+		'delete: an unknown target',
+		`{"acts":{"things.delete":[{"target":{"id":${j(ID)},"revision":1}}]},"issued_at":"$NOW"}`
+	],
+	[
+		'import: junk',
+		'{"acts":{"things.import":{"rows":[1,{"title":"partial","qty":"x"}],"on_conflict":"explode"}},"issued_at":"$NOW"}'
+	],
 	['command: unknown', '{"callable":"nope","input":null,"issued_at":"$NOW"}'],
 	['command: __proto__', '{"callable":"__proto__","input":{},"issued_at":"$NOW"}'],
-	['command: approvals.decide with junk', '{"callable":"approvals.decide","input":{"request_id":"\\u0000","decision":"explode"},"issued_at":"$NOW"}'],
-	['command: run an unknown automation', '{"callable":"run","input":{"automation":"__proto__","input":{}},"issued_at":"$NOW"}']
+	[
+		'command: approvals.decide with junk',
+		'{"callable":"approvals.decide","input":{"request_id":"\\u0000","decision":"explode"},"issued_at":"$NOW"}'
+	],
+	[
+		'command: run an unknown automation',
+		'{"callable":"run","input":{"automation":"__proto__","input":{}},"issued_at":"$NOW"}'
+	]
 ];
 
-layer(TestWorkspace.layer({ manifest, now: NOW }), { excludeTestServices: true })('hostile inputs', (it) => {
-	const kit = Effect.gen(function* () {
-		const t = yield* TestWorkspace;
-		const cookie = yield* t.session(t.member([], { admin: true }).id);
-		const post = (path: string, body: string) =>
-			Effect.gen(function* () {
-				const started = performance.now();
-				const response = yield* t.handle(
-					new Request(`http://cell${path}`, {
-						method: 'POST',
-						headers: { cookie, 'content-type': 'application/json', 'Idempotency-Key': randomUUID() },
-						body
-					})
-				);
-				const text = yield* Effect.promise(() => response.text());
-				const elapsed = performance.now() - started;
-				return { status: response.status, text, elapsed };
-			});
-		/** The request was refused as the caller's fault, in the engine's own words. */
-		const refusal = (what: string, status: number, code: string | undefined, message: string | undefined) => {
-			expect(status, `${what}: a refusal is a 4xx or a refused outcome, got ${status} ${code} ${message}`).toBeLessThan(500);
-			expect(code, `${what}: a typed code`).toBeDefined();
-			expect(INTERNAL.has(code ?? ''), `${what}: '${code}' is an engine failure: ${message}`).toBe(false);
-			expect(message ?? '', `${what}: leaks an internal error`).not.toMatch(LEAK);
-			expect((message ?? '').length, `${what}: a message`).toBeGreaterThan(0);
-			expect((message ?? '').length, `${what}: the message echoes the input`).toBeLessThan(2_000);
-		};
-		/** An `/act` answer: the created or changed ids, or `null` after a clean refusal. */
-		const act = (what: string, body: string) =>
-			Effect.gen(function* () {
-				const { status, text, elapsed } = yield* post('/__fuselage/act', body);
-				expect(elapsed, `${what}: answered in ${Math.round(elapsed)} ms`).toBeLessThan(SLOW_MS);
-				const error = Schema.decodeUnknownOption(Schema.fromJsonString(WireError))(text);
-				if (error._tag === 'Some') {
-					refusal(what, status, error.value.error.code, error.value.error.message);
-					expect(status, `${what}: an error answer is not a success status`).toBeGreaterThanOrEqual(400);
+layer(TestWorkspace.layer({ manifest, now: NOW }), { excludeTestServices: true })(
+	'hostile inputs',
+	(it) => {
+		const kit = Effect.gen(function* () {
+			const t = yield* TestWorkspace;
+			const cookie = yield* t.session(t.member([], { admin: true }).id);
+			const post = (path: string, body: string) =>
+				Effect.gen(function* () {
+					const started = performance.now();
+					const response = yield* t.handle(
+						new Request(`http://cell${path}`, {
+							method: 'POST',
+							headers: {
+								cookie,
+								'content-type': 'application/json',
+								'Idempotency-Key': randomUUID()
+							},
+							body
+						})
+					);
+					const text = yield* Effect.promise(() => response.text());
+					const elapsed = performance.now() - started;
+					return { status: response.status, text, elapsed };
+				});
+			/** The request was refused as the caller's fault, in the engine's own words. */
+			const refusal = (
+				what: string,
+				status: number,
+				code: string | undefined,
+				message: string | undefined
+			) => {
+				expect(
+					status,
+					`${what}: a refusal is a 4xx or a refused outcome, got ${status} ${code} ${message}`
+				).toBeLessThan(500);
+				expect(code, `${what}: a typed code`).toBeDefined();
+				expect(
+					INTERNAL.has(code ?? ''),
+					`${what}: '${code}' is an engine failure: ${message}`
+				).toBe(false);
+				expect(message ?? '', `${what}: leaks an internal error`).not.toMatch(LEAK);
+				expect((message ?? '').length, `${what}: a message`).toBeGreaterThan(0);
+				expect((message ?? '').length, `${what}: the message echoes the input`).toBeLessThan(2_000);
+			};
+			/** An `/act` answer: the created or changed ids, or `null` after a clean refusal. */
+			const act = (what: string, body: string) =>
+				Effect.gen(function* () {
+					const { status, text, elapsed } = yield* post('/__fuselage/act', body);
+					expect(elapsed, `${what}: answered in ${Math.round(elapsed)} ms`).toBeLessThan(SLOW_MS);
+					const error = Schema.decodeUnknownOption(Schema.fromJsonString(WireError))(text);
+					if (error._tag === 'Some') {
+						refusal(what, status, error.value.error.code, error.value.error.message);
+						expect(
+							status,
+							`${what}: an error answer is not a success status`
+						).toBeGreaterThanOrEqual(400);
+						return null;
+					}
+					const reply = Schema.decodeUnknownOption(Schema.fromJsonString(Outcome))(text);
+					if (reply._tag === 'None') throw new Error(`${what}: ${status} ${text.slice(0, 300)}`);
+					const { outcome } = reply.value;
+					if (outcome.kind === 'committed')
+						return (outcome.records ?? []).map((record) => record.id);
+					expect(outcome.kind, `${what}: ${text.slice(0, 300)}`).toBe('refused');
+					refusal(what, status, outcome.code, outcome.message);
 					return null;
-				}
-				const reply = Schema.decodeUnknownOption(Schema.fromJsonString(Outcome))(text);
-				if (reply._tag === 'None') throw new Error(`${what}: ${status} ${text.slice(0, 300)}`);
-				const { outcome } = reply.value;
-				if (outcome.kind === 'committed') return (outcome.records ?? []).map((record) => record.id);
-				expect(outcome.kind, `${what}: ${text.slice(0, 300)}`).toBe('refused');
-				refusal(what, status, outcome.code, outcome.message);
-				return null;
-			});
-		const rows = (what: string, body: string) =>
-			Effect.gen(function* () {
-				const { status, text, elapsed } = yield* post('/__fuselage/q', body);
-				expect(elapsed, `${what}: answered in ${Math.round(elapsed)} ms`).toBeLessThan(SLOW_MS);
-				const error = Schema.decodeUnknownOption(Schema.fromJsonString(WireError))(text);
-				if (error._tag === 'Some') {
-					refusal(what, status, error.value.error.code, error.value.error.message);
-					return null;
-				}
-				expect(status, `${what}: ${text.slice(0, 300)}`).toBe(200);
-				return text;
-			});
-		const all = Effect.map(rows('all rows', q('{"order_by":"id"}')), (text) => text ?? '');
-		const one = (id: string) =>
-			Effect.gen(function* () {
-				const text = yield* rows('read back', q(j({ where: { id: { eq: id } } })));
-				const [row] = Schema.decodeUnknownSync(Schema.fromJsonString(Rows))(text ?? '').answers[0].rows;
-				if (row === undefined) throw new Error(`the row ${id} is not read back`);
-				return row;
-			});
-		const now = t.clock.now();
-		return { act, rows, all, one, now };
-	});
-	const create = (now: string, row: string) => `{"acts":{"things.create":[${row}]},"issued_at":${j(now)}}`;
+				});
+			const rows = (what: string, body: string) =>
+				Effect.gen(function* () {
+					const { status, text, elapsed } = yield* post('/__fuselage/q', body);
+					expect(elapsed, `${what}: answered in ${Math.round(elapsed)} ms`).toBeLessThan(SLOW_MS);
+					const error = Schema.decodeUnknownOption(Schema.fromJsonString(WireError))(text);
+					if (error._tag === 'Some') {
+						refusal(what, status, error.value.error.code, error.value.error.message);
+						return null;
+					}
+					expect(status, `${what}: ${text.slice(0, 300)}`).toBe(200);
+					return text;
+				});
+			const all = Effect.map(rows('all rows', q('{"order_by":"id"}')), (text) => text ?? '');
+			const one = (id: string) =>
+				Effect.gen(function* () {
+					const text = yield* rows('read back', q(j({ where: { id: { eq: id } } })));
+					const [row] = Schema.decodeUnknownSync(Schema.fromJsonString(Rows))(text ?? '').answers[0]
+						.rows;
+					if (row === undefined) throw new Error(`the row ${id} is not read back`);
+					return row;
+				});
+			const now = t.clock.now();
+			return { act, rows, all, one, now };
+		});
+		const create = (now: string, row: string) =>
+			`{"acts":{"things.create":[${row}]},"issued_at":${j(now)}}`;
 
-	it.effect('accepts a plain row (the baseline every case departs from)', () =>
-		Effect.gen(function* () {
-			const { act, one, now } = yield* kit;
-			const ids = yield* act('baseline', create(now, '{"title":"plain","note":"n"}'));
-			expect(ids).toHaveLength(1);
-			expect(yield* one(ids?.[0] ?? '')).toMatchObject({ title: 'plain', note: 'n', shout: 'plain!' });
-		})
-	);
-
-	for (const [what, field, json, reads] of WRITES) {
-		const expected: unknown = JSON.parse(reads ?? json);
-		const run = KNOWN.has(what) ? it.effect.fails : it.effect;
-		run(`create ${what}`, () =>
+		it.effect('accepts a plain row (the baseline every case departs from)', () =>
 			Effect.gen(function* () {
-				const { act, all, one, now } = yield* kit;
-				const before = yield* all;
-				const ids = yield* act(what, create(now, `{"title":"t",${j(field)}:${json}}`));
-				if (ids === null) return expect(yield* all, `${what}: a refusal leaves nothing behind`).toBe(before);
-				const row = yield* one(ids[0] ?? '');
-				if (field === 'parts') return;
-				expect(Object.hasOwn(row, field), `${what}: '${field}' was accepted, so it is read`).toBe(true);
-				expect(same(row[field], expected), `${what}: read ${j(row[field])?.slice(0, 200)}, wrote ${(reads ?? json).slice(0, 200)}`).toBe(true);
+				const { act, one, now } = yield* kit;
+				const ids = yield* act('baseline', create(now, '{"title":"plain","note":"n"}'));
+				expect(ids).toHaveLength(1);
+				expect(yield* one(ids?.[0] ?? '')).toMatchObject({
+					title: 'plain',
+					note: 'n',
+					shout: 'plain!'
+				});
 			})
 		);
-		run(`update ${what}`, () =>
+
+		for (const [what, field, json, reads] of WRITES) {
+			const expected: unknown = JSON.parse(reads ?? json);
+			const run = KNOWN.has(what) ? it.effect.fails : it.effect;
+			run(`create ${what}`, () =>
+				Effect.gen(function* () {
+					const { act, all, one, now } = yield* kit;
+					const before = yield* all;
+					const ids = yield* act(what, create(now, `{"title":"t",${j(field)}:${json}}`));
+					if (ids === null)
+						return expect(yield* all, `${what}: a refusal leaves nothing behind`).toBe(before);
+					const row = yield* one(ids[0] ?? '');
+					if (field === 'parts') return;
+					expect(Object.hasOwn(row, field), `${what}: '${field}' was accepted, so it is read`).toBe(
+						true
+					);
+					expect(
+						same(row[field], expected),
+						`${what}: read ${j(row[field])?.slice(0, 200)}, wrote ${(reads ?? json).slice(0, 200)}`
+					).toBe(true);
+				})
+			);
+			run(`update ${what}`, () =>
+				Effect.gen(function* () {
+					const { act, all, one, now } = yield* kit;
+					const made = yield* act('a row to update', create(now, '{"title":"u"}'));
+					const id = made?.[0] ?? '';
+					const before = yield* all;
+					const set = field === 'parts' ? `{"create":${json}}` : json;
+					const ids = yield* act(
+						what,
+						`{"acts":{"things.update":[{"target":{"id":${j(id)},"revision":1},"set":{${j(field)}:${set}}}]},"issued_at":${j(now)}}`
+					);
+					if (ids === null)
+						return expect(yield* all, `${what}: a refusal leaves nothing behind`).toBe(before);
+					const row = yield* one(id);
+					if (field === 'parts') return;
+					expect(
+						same(row[field], expected),
+						`${what}: read ${j(row[field])?.slice(0, 200)}, wrote ${(reads ?? json).slice(0, 200)}`
+					).toBe(true);
+				})
+			);
+		}
+
+		for (const [what, body] of ACTS)
+			it.effect(`act ${what}`, () =>
+				Effect.gen(function* () {
+					const { act, rows, now } = yield* kit;
+					yield* act(what, body.replace('$NOW', now));
+					const partial = yield* rows(
+						'partial rows',
+						q(j({ where: { title: { eq: 'partial' } } }))
+					);
+					expect(partial, `${what}: no row of a refused batch is stored`).toContain('"rows":[]');
+				})
+			);
+
+		for (const [what, body] of READS)
+			(KNOWN.has(what) ? it.effect.fails : it.effect)(`read ${what}`, () =>
+				Effect.gen(function* () {
+					const { rows } = yield* kit;
+					const text = yield* rows(what, body);
+					if (text !== null)
+						Schema.decodeUnknownSync(
+							Schema.fromJsonString(Schema.Struct({ answers: Schema.Array(Schema.Json) }))
+						)(text);
+				})
+			);
+
+		// one body carries at most `Q_MAX_READS` reads: 1,000 copies of a 1 MiB read built a 1 GiB answer and died in JSON.stringify
+		it.effect('read request: 1,000 reads of a 1 MiB row', () =>
 			Effect.gen(function* () {
-				const { act, all, one, now } = yield* kit;
-				const made = yield* act('a row to update', create(now, '{"title":"u"}'));
-				const id = made?.[0] ?? '';
-				const before = yield* all;
-				const set = field === 'parts' ? `{"create":${json}}` : json;
-				const ids = yield* act(
-					what,
-					`{"acts":{"things.update":[{"target":{"id":${j(id)},"revision":1},"set":{${j(field)}:${set}}}]},"issued_at":${j(now)}}`
+				const { act, rows, now } = yield* kit;
+				yield* act('a wide row', create(now, `{"title":"wide","note":${j('x'.repeat(1 << 20))}}`));
+				const read = `{"m":"query","a":["things",{"name":"default","where":{"title":{"eq":"wide"}}}]}`;
+				yield* rows(
+					'1,000 reads of a 1 MiB row',
+					`{"reads":[${Array.from({ length: 1_000 }, () => read).join(',')}]}`
 				);
-				if (ids === null) return expect(yield* all, `${what}: a refusal leaves nothing behind`).toBe(before);
-				const row = yield* one(id);
-				if (field === 'parts') return;
-				expect(same(row[field], expected), `${what}: read ${j(row[field])?.slice(0, 200)}, wrote ${(reads ?? json).slice(0, 200)}`).toBe(true);
+			})
+		);
+
+		it.effect('every stored row still reads, by every field', () =>
+			Effect.gen(function* () {
+				const { rows } = yield* kit;
+				const Page = Schema.fromJsonString(
+					Schema.Struct({
+						answers: Schema.Tuple([Schema.Struct({ next: Schema.NullOr(Schema.String) })])
+					})
+				);
+				let after: string | null = null;
+				do {
+					const text: string | null = yield* rows(
+						'all rows',
+						q(j(after === null ? { limit: 10_000 } : { limit: 10_000, after }))
+					);
+					expect(text).not.toBeNull();
+					after = Schema.decodeUnknownSync(Page)(text ?? '').answers[0].next;
+				} while (after !== null);
+				expect(
+					yield* rows('all rows, searched', q(j({ search: 't', limit: 10_000 })))
+				).not.toBeNull();
+				for (const field of [...COLUMNS, 'shout'])
+					yield* rows(`sorted by ${field}`, q(j({ order_by: field, limit: 5 })));
 			})
 		);
 	}
-
-	for (const [what, body] of ACTS)
-		it.effect(`act ${what}`, () =>
-			Effect.gen(function* () {
-				const { act, rows, now } = yield* kit;
-				yield* act(what, body.replace('$NOW', now));
-				const partial = yield* rows('partial rows', q(j({ where: { title: { eq: 'partial' } } })));
-				expect(partial, `${what}: no row of a refused batch is stored`).toContain('"rows":[]');
-			})
-		);
-
-	for (const [what, body] of READS)
-		(KNOWN.has(what) ? it.effect.fails : it.effect)(`read ${what}`, () =>
-			Effect.gen(function* () {
-				const { rows } = yield* kit;
-				const text = yield* rows(what, body);
-				if (text !== null) Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ answers: Schema.Array(Schema.Json) })))(text);
-			})
-		);
-
-	// one body carries at most `Q_MAX_READS` reads: 1,000 copies of a 1 MiB read built a 1 GiB answer and died in JSON.stringify
-	it.effect('read request: 1,000 reads of a 1 MiB row', () =>
-		Effect.gen(function* () {
-			const { act, rows, now } = yield* kit;
-			yield* act('a wide row', create(now, `{"title":"wide","note":${j('x'.repeat(1 << 20))}}`));
-			const read = `{"m":"query","a":["things",{"name":"default","where":{"title":{"eq":"wide"}}}]}`;
-			yield* rows('1,000 reads of a 1 MiB row', `{"reads":[${Array.from({ length: 1_000 }, () => read).join(',')}]}`);
-		})
-	);
-
-	it.effect('every stored row still reads, by every field', () =>
-		Effect.gen(function* () {
-			const { rows } = yield* kit;
-			const Page = Schema.fromJsonString(
-				Schema.Struct({
-					answers: Schema.Tuple([
-						Schema.Struct({ next: Schema.NullOr(Schema.String) })
-					])
-				})
-			);
-			let after: string | null = null;
-			do {
-				const text: string | null = yield* rows(
-					'all rows',
-					q(j(after === null ? { limit: 10_000 } : { limit: 10_000, after }))
-				);
-				expect(text).not.toBeNull();
-				after = Schema.decodeUnknownSync(Page)(text ?? '').answers[0].next;
-			} while (after !== null);
-			expect(yield* rows('all rows, searched', q(j({ search: 't', limit: 10_000 })))).not.toBeNull();
-			for (const field of [...COLUMNS, 'shout']) yield* rows(`sorted by ${field}`, q(j({ order_by: field, limit: 5 })));
-		})
-	);
-});
+);

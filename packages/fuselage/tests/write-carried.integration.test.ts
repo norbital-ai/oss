@@ -51,8 +51,10 @@ const setup = Effect.gen(function* () {
 			invokeProgram: () => Effect.die('This fixture executes native write callbacks only.'),
 			invoke: (invocation) =>
 				Effect.gen(function* () {
-                    const changes = yield* Schema.decodeUnknownEffect(Changes)(invocation.input).pipe(Effect.orDie);
-                    const rows = changes.map(({ set }) => set);
+					const changes = yield* Schema.decodeUnknownEffect(Changes)(invocation.input).pipe(
+						Effect.orDie
+					);
+					const rows = changes.map(({ set }) => set);
 					// a tag's own callback upper-cases its name: a carried tag never runs it
 					if (invocation.target === 'tags') {
 						return {
@@ -63,7 +65,10 @@ const setup = Effect.gen(function* () {
 					// only a root create carries: the rows it carries would otherwise carry again, level after level
 					return {
 						kind: 'ok' as const,
-						output: { sets: rows, ...(invocation.kind === 'create' ? carry(changes.map(({ after }) => after)) : {}) }
+						output: {
+							sets: rows,
+							...(invocation.kind === 'create' ? carry(changes.map(({ after }) => after)) : {})
+						}
 					};
 				})
 		})
@@ -106,29 +111,37 @@ const committed = (result: Effect.Success<ReturnType<typeof act_one>>) => {
 };
 
 describe('a write that carries other models', () => {
-	it.effect('commits what it carries in its own statement, as carried, running none of their callbacks', () =>
-		Effect.gen(function* () {
-			const { run, names, commits } = yield* setup;
-			carry = (rows) => ({
-				with: { tags: { create: rows.map((row) => ({ name: `for ${String(row['title'])}` })) } }
-			});
-			const records = committed(yield* run({ verb: 'create', input: [{ title: 'desk' }] }));
-			expect(commits()).toBe(1);
-			expect(yield* names).toEqual(['for desk']);
-			expect(records.map((record) => record.model).toSorted()).toEqual(['orders', 'tags']);
-		})
+	it.effect(
+		'commits what it carries in its own statement, as carried, running none of their callbacks',
+		() =>
+			Effect.gen(function* () {
+				const { run, names, commits } = yield* setup;
+				carry = (rows) => ({
+					with: { tags: { create: rows.map((row) => ({ name: `for ${String(row['title'])}` })) } }
+				});
+				const records = committed(yield* run({ verb: 'create', input: [{ title: 'desk' }] }));
+				expect(commits()).toBe(1);
+				expect(yield* names).toEqual(['for desk']);
+				expect(records.map((record) => record.model).toSorted()).toEqual(['orders', 'tags']);
+			})
 	);
 
 	it.live('a split bulk write stores every carried row without running its callback', () =>
-		Effect.scoped(Effect.gen(function* () {
-			const { run, names, commits } = yield* setup;
-			const rows = Array.from({ length: 1_100 }, (_, i) => ({ title: `entry ${String(i).padStart(4, '0')}` }));
-			carry = (inputs) => ({ with: { tags: { create: inputs.map((row) => ({ name: `for ${String(row['title'])}` })) } } });
-			const records = committed(yield* run({ verb: 'create', input: rows }));
-			expect(commits()).toBe(1);
-			expect(records).toHaveLength(rows.length * 2);
-			expect(yield* names).toEqual(rows.map((row) => `for ${row.title}`));
-		}))
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { run, names, commits } = yield* setup;
+				const rows = Array.from({ length: 1_100 }, (_, i) => ({
+					title: `entry ${String(i).padStart(4, '0')}`
+				}));
+				carry = (inputs) => ({
+					with: { tags: { create: inputs.map((row) => ({ name: `for ${String(row['title'])}` })) } }
+				});
+				const records = committed(yield* run({ verb: 'create', input: rows }));
+				expect(commits()).toBe(1);
+				expect(records).toHaveLength(rows.length * 2);
+				expect(yield* names).toEqual(rows.map((row) => `for ${row.title}`));
+			})
+		)
 	);
 
 	it.effect('reads the id each created row will have', () =>
@@ -179,24 +192,39 @@ describe('a write that carries other models', () => {
 	);
 
 	it.live('an atomic map can delete a row and create its replacement record together', () =>
-        Effect.scoped(Effect.gen(function* () {
-            const context = yield* Layer.build(TestWorkspace.layer({ manifest: base }));
-            const t = Context.get(context, TestWorkspace);
-            const { wire_act: acts } = yield* t.body_writer(t.admin);
-            const write = (input: Readonly<Record<string, Json>>) => acts(input);
-            const made = yield* write({ 'orders.create': [{ title: 'stool' }] });
-            if (made.kind !== 'committed') throw new Error('The stool must commit.');
-            const stool = yield* t.db.value(Schema.Struct({ id: Schema.String, revision: Schema.Number }), {
-                text: "SELECT jsonb_build_object('id',id,'revision',revision) FROM orders WHERE title='stool'", params: []
-            });
-            expect(yield* write({
-                'orders.delete': [{ target: stool }],
-                'tags.create': [{ name: 'stool gone' }]
-            })).toMatchObject({ kind: 'committed' });
-            expect(yield* t.db.value(Schema.Number, { text: "SELECT count(*)::int FROM orders WHERE id=$1", params: [stool.id] })).toBe(0);
-            expect(yield* t.db.value(Schema.String, { text: 'SELECT name FROM tags', params: [] })).toBe('stool gone');
-        }))
-    );
+		Effect.scoped(
+			Effect.gen(function* () {
+				const context = yield* Layer.build(TestWorkspace.layer({ manifest: base }));
+				const t = Context.get(context, TestWorkspace);
+				const { wire_act: acts } = yield* t.body_writer(t.admin);
+				const write = (input: Readonly<Record<string, Json>>) => acts(input);
+				const made = yield* write({ 'orders.create': [{ title: 'stool' }] });
+				if (made.kind !== 'committed') throw new Error('The stool must commit.');
+				const stool = yield* t.db.value(
+					Schema.Struct({ id: Schema.String, revision: Schema.Number }),
+					{
+						text: "SELECT jsonb_build_object('id',id,'revision',revision) FROM orders WHERE title='stool'",
+						params: []
+					}
+				);
+				expect(
+					yield* write({
+						'orders.delete': [{ target: stool }],
+						'tags.create': [{ name: 'stool gone' }]
+					})
+				).toMatchObject({ kind: 'committed' });
+				expect(
+					yield* t.db.value(Schema.Number, {
+						text: 'SELECT count(*)::int FROM orders WHERE id=$1',
+						params: [stool.id]
+					})
+				).toBe(0);
+				expect(
+					yield* t.db.value(Schema.String, { text: 'SELECT name FROM tags', params: [] })
+				).toBe('stool gone');
+			})
+		)
+	);
 
 	it.effect('is admitted by the root grant: the writer needs no grant on what is carried', () =>
 		Effect.gen(function* () {
@@ -213,25 +241,41 @@ describe('a write that carries other models', () => {
 		})
 	);
 
-	it.effect('still meets the native rules: a carried update of a locked row is refused, and nothing commits', () =>
-		Effect.gen(function* () {
-			const { run, order } = yield* setup;
-			carry = () => ({});
-			committed(yield* run({ verb: 'create', input: [{ title: 'locker' }] }));
-			const locker = yield* order('locker');
-			if (locker === undefined) return yield* Effect.die('no locker');
-			committed(yield* run({ verb: 'update', input: [{ target: locker.id, set: { status: 'submitted' } }] }));
-			const submitted = yield* order('locker');
-			if (submitted === undefined) return yield* Effect.die('no locker');
-			// `submitted` locks every field but note and status: a carried title change is the native lock's to refuse
-			carry = () => ({
-				with: { orders: { update: [{ target: { id: submitted.id, revision: submitted.revision }, set: { title: 'moved' } }] } }
-			});
-			const refused = yield* run({ verb: 'create', input: [{ title: 'key' }] });
-			expect(refused.outcome).toMatchObject({ kind: 'refused', code: 'locked', field: 'title' });
-			expect(yield* order('key')).toBeUndefined();
-			expect(yield* order('locker')).toMatchObject({ revision: submitted.revision });
-		})
+	it.effect(
+		'still meets the native rules: a carried update of a locked row is refused, and nothing commits',
+		() =>
+			Effect.gen(function* () {
+				const { run, order } = yield* setup;
+				carry = () => ({});
+				committed(yield* run({ verb: 'create', input: [{ title: 'locker' }] }));
+				const locker = yield* order('locker');
+				if (locker === undefined) return yield* Effect.die('no locker');
+				committed(
+					yield* run({
+						verb: 'update',
+						input: [{ target: locker.id, set: { status: 'submitted' } }]
+					})
+				);
+				const submitted = yield* order('locker');
+				if (submitted === undefined) return yield* Effect.die('no locker');
+				// `submitted` locks every field but note and status: a carried title change is the native lock's to refuse
+				carry = () => ({
+					with: {
+						orders: {
+							update: [
+								{
+									target: { id: submitted.id, revision: submitted.revision },
+									set: { title: 'moved' }
+								}
+							]
+						}
+					}
+				});
+				const refused = yield* run({ verb: 'create', input: [{ title: 'key' }] });
+				expect(refused.outcome).toMatchObject({ kind: 'refused', code: 'locked', field: 'title' });
+				expect(yield* order('key')).toBeUndefined();
+				expect(yield* order('locker')).toMatchObject({ revision: submitted.revision });
+			})
 	);
 
 	it.effect('names an unknown model or a malformed carry as a callback fault', () =>

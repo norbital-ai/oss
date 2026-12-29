@@ -27,7 +27,9 @@ const manifest: EngineManifest = {
 };
 const EffectInput = Schema.Struct({
 	ids: Schema.Array(Schema.String),
-	changes: Schema.Array(Schema.Struct({ before: Schema.Null, after: Schema.Struct({ label: Schema.String }) }))
+	changes: Schema.Array(
+		Schema.Struct({ before: Schema.Null, after: Schema.Struct({ label: Schema.String }) })
+	)
 });
 /** A write over the write fixture's models, which the type registry does not name. */
 const untyped = (acts: { readonly [callable: string]: Json }) => acts;
@@ -46,7 +48,10 @@ describe('a large act', () => {
 							statements.push(batch.statements.length);
 							// a write between the plan and the commit: the act's last statement finds this row moved
 							if (stale !== undefined)
-								yield* db.write({ text: 'UPDATE lines SET revision = revision + 1 WHERE id::text = $1', params: [stale] });
+								yield* db.write({
+									text: 'UPDATE lines SET revision = revision + 1 WHERE id::text = $1',
+									params: [stale]
+								});
 							return yield* db.transaction(batch);
 						})
 				});
@@ -75,17 +80,31 @@ describe('a large act', () => {
 				const created = yield* admin.wire_act(
 					untyped({
 						'orders.create': [
-							{ title: 'Large', lines: Array.from({ length: LINES }, (_, i) => ({ label: `line ${i}`, amount: '1.00' })) }
+							{
+								title: 'Large',
+								lines: Array.from({ length: LINES }, (_, i) => ({
+									label: `line ${i}`,
+									amount: '1.00'
+								}))
+							}
 						]
 					})
 				);
 				// 2,002 rows: three statements in one transaction, after the table their rows wait in for the effects
 				expect(statements).toContain(4);
 				const done = yield* state;
-				expect(done).toMatchObject({ lines: LINES, changed: 0, history: LINES, total: `${LINES}.00`, number: 'PO-2026-0001' });
+				expect(done).toMatchObject({
+					lines: LINES,
+					changed: 0,
+					history: LINES,
+					total: `${LINES}.00`,
+					number: 'PO-2026-0001'
+				});
 				// each later statement's roll-up moved the order: its record names the revision it holds now
 				expect(created.records).toHaveLength(LINES + 1);
-				expect(created.records.find((record) => record.model === 'orders')?.revision).toBe(done.revision);
+				expect(created.records.find((record) => record.model === 'orders')?.revision).toBe(
+					done.revision
+				);
 				// one effect run for the act, every line's change in it, in id order, as an unsplit act queues it
 				const effects = yield* t.db.rows(Schema.Struct({ input: Schema.Json }), {
 					text: "SELECT input FROM sys_run WHERE automation = 'lines.effect.create'",
@@ -97,20 +116,29 @@ describe('a large act', () => {
 				expect(effect.ids).toEqual([...effect.ids].sort());
 				expect(new Set(effect.changes.map((change) => change.after.label)).size).toBe(LINES);
 
-				const ids = yield* t.db.rows(Schema.Struct({ id: Schema.String, revision: Schema.Number }), {
-					text: 'SELECT id::text, revision FROM lines',
-					params: []
-				});
+				const ids = yield* t.db.rows(
+					Schema.Struct({ id: Schema.String, revision: Schema.Number }),
+					{
+						text: 'SELECT id::text, revision FROM lines',
+						params: []
+					}
+				);
 				stale = ids.at(-1)?.id;
 				statements.length = 0;
 				const failed = yield* admin
-					.wire_act(untyped({ 'lines.update': ids.map((target) => ({ target, set: { amount: '2.00' } })) }))
+					.wire_act(
+						untyped({ 'lines.update': ids.map((target) => ({ target, set: { amount: '2.00' } })) })
+					)
 					.pipe(Effect.flip);
 				stale = undefined;
 				expect(statements).toContain(4);
 				expect(failed._tag).toBe('ActConflict');
 				// the first two statements' updates went with the third's conflict
-				expect(yield* state).toMatchObject({ changed: 0, total: `${LINES}.00`, revision: done.revision });
+				expect(yield* state).toMatchObject({
+					changed: 0,
+					total: `${LINES}.00`,
+					revision: done.revision
+				});
 			})
 		)
 	);
@@ -126,22 +154,32 @@ const large = Effect.fnUntraced(function* () {
 		transaction: (batch) =>
 			Effect.gen(function* () {
 				// every statement of a split act opens or follows its gate; one statement names none
-				gates.push(batch.statements.filter((statement) => statement.text.includes("'fuselage.gate'")).length);
+				gates.push(
+					batch.statements.filter((statement) => statement.text.includes("'fuselage.gate'")).length
+				);
 				if (stale !== undefined)
-					yield* db.write({ text: 'UPDATE lines SET revision = revision + 1 WHERE id::text = $1', params: [stale] });
+					yield* db.write({
+						text: 'UPDATE lines SET revision = revision + 1 WHERE id::text = $1',
+						params: [stale]
+					});
 				stale = undefined;
 				return yield* db.transaction(batch);
 			})
 	});
 	const t = Context.get(
-		yield* Layer.build(TestWorkspace.layer({ manifest, now: NOW, db: Layer.succeed(TenantDb, counted) })),
+		yield* Layer.build(
+			TestWorkspace.layer({ manifest, now: NOW, db: Layer.succeed(TenantDb, counted) })
+		),
 		TestWorkspace
 	);
 	const admin = yield* t.as(t.admin);
 	yield* admin.wire_act(
 		untyped({
 			'orders.create': [
-				{ title: 'Large', lines: Array.from({ length: LINES }, (_, i) => ({ label: `line ${i}`, amount: '1.00' })) }
+				{
+					title: 'Large',
+					lines: Array.from({ length: LINES }, (_, i) => ({ label: `line ${i}`, amount: '1.00' }))
+				}
 			]
 		})
 	);
@@ -168,9 +206,16 @@ describe('a large delete, erasure or restore', () => {
 				const { t, admin, gates, lines, stale } = yield* large();
 				const ids = yield* lines;
 				const remove = () =>
-					Effect.flatMap(lines, (rows) => admin.wire_act(untyped({ 'lines.delete': rows.map((target) => ({ target })) })));
+					Effect.flatMap(lines, (rows) =>
+						admin.wire_act(untyped({ 'lines.delete': rows.map((target) => ({ target })) }))
+					);
 				const state = t.db.value(
-					Schema.Struct({ lines: Schema.Number, total: Schema.String, deleted: Schema.Number, transactions: Schema.Number }),
+					Schema.Struct({
+						lines: Schema.Number,
+						total: Schema.String,
+						deleted: Schema.Number,
+						transactions: Schema.Number
+					}),
 					{
 						text: `SELECT jsonb_build_object('lines', (SELECT count(*)::int FROM lines), 'total', (SELECT total::text FROM orders WHERE title = 'Large'),
 						'deleted', count(*)::int, 'transactions', count(DISTINCT xmin::text)::int) FROM fus_history WHERE collection = 'lines' AND op = 'delete'`,
@@ -182,7 +227,12 @@ describe('a large delete, erasure or restore', () => {
 				stale(ids.at(-1)?.id);
 				expect((yield* remove().pipe(Effect.flip))._tag).toBe('ActConflict');
 				expect(gates).toContain(3);
-				expect(yield* state).toEqual({ lines: LINES, total: `${LINES}.00`, deleted: 0, transactions: 0 });
+				expect(yield* state).toEqual({
+					lines: LINES,
+					total: `${LINES}.00`,
+					deleted: 0,
+					transactions: 0
+				});
 
 				const before = new Map((yield* lines).map((line) => [line.id, line.revision]));
 				gates.length = 0;
@@ -191,7 +241,9 @@ describe('a large delete, erasure or restore', () => {
 				expect(yield* state).toEqual({ lines: 0, total: '0.00', deleted: LINES, transactions: 1 });
 				// an earlier statement's delete answers the revision it wrote, as one statement's would
 				expect(removed.records).toHaveLength(LINES);
-				expect(removed.records.every((record) => record.revision === (before.get(record.id) ?? 0) + 1)).toBe(true);
+				expect(
+					removed.records.every((record) => record.revision === (before.get(record.id) ?? 0) + 1)
+				).toBe(true);
 			})
 		)
 	);
@@ -199,18 +251,23 @@ describe('a large delete, erasure or restore', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const closed = { closed: { where: { state: { eq: 'closed' } } } } as const;
-				const personal = (description: string) => ({
-					description,
-					record_label: 'record.name',
-					fields: { name: { kind: 'text' }, state: { kind: 'enum', values: ['open', 'closed'], default: 'open' } },
-					locks: closed
-				}) as const;
-				const named = (model: 'guests' | 'visits') => ({
-					queries: { default: { [model]: { fields: 'all' } } },
-					create: { columns: { [model]: ['name', 'state'] } },
-					update: { columns: { [model]: ['name', 'state'] } },
-					erase: { fields: ['name'] }
-				}) as const;
+				const personal = (description: string) =>
+					({
+						description,
+						record_label: 'record.name',
+						fields: {
+							name: { kind: 'text' },
+							state: { kind: 'enum', values: ['open', 'closed'], default: 'open' }
+						},
+						locks: closed
+					}) as const;
+				const named = (model: 'guests' | 'visits') =>
+					({
+						queries: { default: { [model]: { fields: 'all' } } },
+						create: { columns: { [model]: ['name', 'state'] } },
+						update: { columns: { [model]: ['name', 'state'] } },
+						erase: { fields: ['name'] }
+					}) as const;
 				const context = yield* Layer.build(
 					TestWorkspace.layer({
 						manifest: {
@@ -262,7 +319,12 @@ describe('a large delete, erasure or restore', () => {
 				// every statement queued its own lines' earlier labels for the purge the durable audit acknowledges
 				expect(
 					yield* anonymised.t.db.value(
-						Schema.Struct({ labels: Schema.Number, queued: Schema.Number, erased: Schema.Number, transactions: Schema.Number }),
+						Schema.Struct({
+							labels: Schema.Number,
+							queued: Schema.Number,
+							erased: Schema.Number,
+							transactions: Schema.Number
+						}),
 						{
 							text: `SELECT jsonb_build_object('labels', (SELECT count(*)::int FROM lines WHERE label = 'erased'),
 							'queued', (SELECT count(*)::int FROM fus_audit_erase WHERE collection = 'lines' AND mode = 'anonymise' AND purge = ARRAY['label']),
@@ -282,7 +344,12 @@ describe('a large delete, erasure or restore', () => {
 				// each line's erased revision and its queued history removal, written in the act's one transaction
 				expect(
 					yield* removed.t.db.value(
-						Schema.Struct({ lines: Schema.Number, queued: Schema.Number, erased: Schema.Number, transactions: Schema.Number }),
+						Schema.Struct({
+							lines: Schema.Number,
+							queued: Schema.Number,
+							erased: Schema.Number,
+							transactions: Schema.Number
+						}),
 						{
 							text: `SELECT jsonb_build_object('lines', (SELECT count(*)::int FROM lines),
 							'queued', (SELECT count(*)::int FROM fus_audit_erase WHERE collection = 'lines' AND mode = 'remove'),
@@ -317,7 +384,11 @@ describe('a large delete, erasure or restore', () => {
 			runs: [],
 			output: null
 		};
-		const split = parts(manifest, cat, { ...commit, restored: ids.map((id) => ({ model: 'lines', id, revision: 1 })) }) ?? [];
+		const split =
+			parts(manifest, cat, {
+				...commit,
+				restored: ids.map((id) => ({ model: 'lines', id, revision: 1 }))
+			}) ?? [];
 		expect(split.map((x) => x.writes.length)).toEqual([1_000, 1_000, 1]);
 		for (const x of split) expect(x.restored?.map((r) => r.id)).toEqual(x.writes.map((w) => w.id));
 		// the lines' roll-up moves their order, which the act also writes: a later statement would find it moved
@@ -326,7 +397,10 @@ describe('a large delete, erasure or restore', () => {
 		expect(
 			parts(manifest, cat, {
 				...commit,
-				writes: [...deletes, { model: 'orders', id: randomUUID(), op: 'update', set: { note: 'moved' }, revision: 1 }]
+				writes: [
+					...deletes,
+					{ model: 'orders', id: randomUUID(), op: 'update', set: { note: 'moved' }, revision: 1 }
+				]
 			})
 		).toBeUndefined();
 	});

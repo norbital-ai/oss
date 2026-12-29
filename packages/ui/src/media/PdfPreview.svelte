@@ -84,7 +84,7 @@ const pdf = $derived(ctx.preview_pdf({ markdown }, { page: 'A4' }));
 				: loading || source === null || (source !== undefined && rendered.loading)
 					? { kind: 'loading' }
 					: activeUrl !== null
-					? { kind: 'ready', src: activeUrl }
+						? { kind: 'ready', src: activeUrl }
 						: { kind: 'empty' }
 	);
 
@@ -112,7 +112,7 @@ const pdf = $derived(ctx.preview_pdf({ markdown }, { page: 'A4' }));
 		'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-border bg-card',
 		className
 	)}
-	style:height={height}
+	style:height
 	data-pdf-preview
 >
 	<div

@@ -115,13 +115,19 @@
 }
 .access-panel-body:has([data-access-scroll]) > .access-card,
 .access-panel-body:has([data-access-scroll]) > .access-card > .access-card-content,
-.access-panel-body:has([data-access-scroll]) > .access-card > .access-card-content > .access-card-body,
+.access-panel-body:has([data-access-scroll])
+	> .access-card
+	> .access-card-content
+	> .access-card-body,
 .access-panel-body:has([data-access-scroll]) [data-access-scroll] {
 	display: contents;
 }
 .access-panel-body:has([data-access-scroll]) > .access-card > .access-identity,
 .access-panel-body:has([data-access-scroll]) > .access-card > .access-card-content > header,
-.access-panel-body:has([data-access-scroll]) > .access-card > .access-card-content > .access-card-hint,
+.access-panel-body:has([data-access-scroll])
+	> .access-card
+	> .access-card-content
+	> .access-card-hint,
 .access-panel-body:has([data-access-scroll])
 	> .access-card
 	> .access-card-content
@@ -132,7 +138,10 @@
 .access-panel-body:has([data-access-scroll]) > .access-card > .access-card-content > header {
 	margin-block-end: 0.5rem;
 }
-.access-panel-body:has([data-access-scroll]) > .access-card > .access-card-content > .access-card-hint {
+.access-panel-body:has([data-access-scroll])
+	> .access-card
+	> .access-card-content
+	> .access-card-hint {
 	margin-block-start: 0.5rem;
 }
 .access-panel-body:has([data-access-scroll]) [data-access-scroll] > [data-layout='scroll'] {

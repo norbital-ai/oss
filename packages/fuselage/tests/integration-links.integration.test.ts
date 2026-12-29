@@ -3,7 +3,7 @@
 // instance rows, per-instance webhooks under the workspace's public path, durable status only on durable transitions,
 // a second opener fencing the first for good, bounded credential-write retries, concurrent request links, and
 // the instance verbs (`/__fuselage/integrations/<instance>/…`) authorized as "may update this row".
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import {
 	Clock,
 	Context,
@@ -58,7 +58,12 @@ import {
 import { Secrets } from '../src/engine/secrets.ts';
 import { IntegrationManager, integration_routes } from '../src/protocol/integrations.ts';
 import { SessionAuthority } from '../src/protocol/http.ts';
-import { TestWorkspace, type Kit, type TestOptions, type WorkspaceServices } from '../../fuselage-cli/src/test/index.ts';
+import {
+	TestWorkspace,
+	type Kit,
+	type TestOptions,
+	type WorkspaceServices
+} from '../../fuselage-cli/src/test/index.ts';
 import { turn, until as untilTurned } from './support/turns.ts';
 import { seed_accounts, type RuntimeAccount } from './support/accounts.ts';
 import { layer } from '../../fuselage-cli/src/test/effect.ts';
@@ -85,7 +90,7 @@ const ACCOUNTS = [
 	{ id: 'tg', integration: 'telegram' },
 	{ id: 'erp9', integration: 'erp' },
 	{ id: 'cal2', integration: 'cal' },
-	{ id: 'books', integration: 'ledger' },
+	{ id: 'books', integration: 'ledger' }
 ] satisfies readonly RuntimeAccount[];
 
 const present = <A>(value: A | null | undefined): A => {
@@ -180,7 +185,11 @@ const fake = (
 	id: string,
 	opened: DriverOpen[] = [],
 	driver = 'whatsapp',
-	over: { open?: Provider['open']; import_start?: NonNullable<Provider['import_start']>; idempotent_sends?: boolean } = {}
+	over: {
+		open?: Provider['open'];
+		import_start?: NonNullable<Provider['import_start']>;
+		idempotent_sends?: boolean;
+	} = {}
 ): Provider => ({
 	driver,
 	personal: true,
@@ -264,10 +273,13 @@ const open = (m: EngineManifest = manifest, ports?: TestOptions<Drivers>['ports'
 		);
 		const t = Context.get(context, TestWorkspace),
 			store = yield* credentials(t.db, Context.get(context, Secrets)).pipe(
-				Effect.provide(NodeCrypto.layer)
+				Effect.provide(BunCrypto.layer)
 			),
 			route = yield* route_fixture(context);
-		const host = (providers: readonly Provider[], over: { enter?: LinksHost['enter']; credentials?: Credentials } = {}) =>
+		const host = (
+			providers: readonly Provider[],
+			over: { enter?: LinksHost['enter']; credentials?: Credentials } = {}
+		) =>
 			integration_links({
 				providers,
 				enter: (effect) => effect.pipe(Effect.provide(context)),
@@ -277,7 +289,7 @@ const open = (m: EngineManifest = manifest, ports?: TestOptions<Drivers>['ports'
 				tcp: loopback_tcp_port,
 				log: () => {},
 				...over
-			}).pipe(Effect.provide(NodeCrypto.layer));
+			}).pipe(Effect.provide(BunCrypto.layer));
 		const sealed = (instance: string) =>
 			store.read(instance).pipe(Effect.map((stored) => Object.fromEntries(stored.values)));
 		const row = (instance: string) =>
@@ -399,47 +411,51 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 				)
 		);
 
-		it.effect('a database that will not connect says why: its server, or the workspace’s own test', () =>
-			Effect.scoped(
-				Effect.gen(function* () {
-					const { host, sealed } = yield* Fixture;
-					let answers = false;
-					const sql: Provider = {
-						driver: 'sqlserver',
-						id: 'sqlserver',
-						label: 'SQL Server',
-						setup: { kind: 'form', steps: [] },
-						async open(ctx) {
-							return {
-								async pair(input) {
-									await ctx.credentials.write(new Map([['credential', input]]));
-								},
-								async test() {
-									if (!answers)
-										throw new FacilityFailure({
-											kind: 'upstream',
-											message: 'Database connection failed.'
-										});
-								},
-								async close() {}
-							};
+		it.effect(
+			'a database that will not connect says why: its server, or the workspace’s own test',
+			() =>
+				Effect.scoped(
+					Effect.gen(function* () {
+						const { host, sealed } = yield* Fixture;
+						let answers = false;
+						const sql: Provider = {
+							driver: 'sqlserver',
+							id: 'sqlserver',
+							label: 'SQL Server',
+							setup: { kind: 'form', steps: [] },
+							async open(ctx) {
+								return {
+									async pair(input) {
+										await ctx.credentials.write(new Map([['credential', input]]));
+									},
+									async test() {
+										if (!answers)
+											throw new FacilityFailure({
+												kind: 'upstream',
+												message: 'Database connection failed.'
+											});
+									},
+									async close() {}
+								};
+							}
+						};
+						const links = yield* host([sql]);
+						for (const error of [
+							'Database connection failed. Check the server, database, user and password.',
+							'This login opens another ledger.'
+						]) {
+							expect(
+								yield* links.pair('books', { connection: 'x' }).pipe(Effect.flip)
+							).toMatchObject({
+								message: error
+							});
+							expect(yield* links.state('books')).toMatchObject({ state: 'error', error });
+							expect(yield* sealed('books')).toEqual({});
+							answers = true;
 						}
-					};
-					const links = yield* host([sql]);
-					for (const error of [
-						'Database connection failed. Check the server, database, user and password.',
-						'This login opens another ledger.'
-					]) {
-						expect(yield* links.pair('books', { connection: 'x' }).pipe(Effect.flip)).toMatchObject({
-							message: error
-						});
-						expect(yield* links.state('books')).toMatchObject({ state: 'error', error });
-						expect(yield* sealed('books')).toEqual({});
-						answers = true;
-					}
-					yield* links.close;
-				})
-			)
+						yield* links.close;
+					})
+				)
 		);
 
 		it.effect("a new credential ends a resting sync's wait and keeps its health", () =>
@@ -782,87 +798,203 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 	});
 
 	describe('a send and the link it goes through', () => {
-		it.effect('first pairing and a restored host wake due and future messages in account FIFO order', () =>
-			Effect.scoped(Effect.gen(function* () {
-				const fixture = yield* open(manifest, calDrivers), { t, context, host } = fixture;
-				yield* Effect.gen(function* () {
-					const conversations = Context.get(context, Conversations), outbound = Context.get(context, Outbound);
-					const resumes: { instance: string; state: string | null }[] = [];
-					const resume = outbound.resume;
-					const observe = vi.spyOn(outbound, 'resume').mockImplementation((instance) => Effect.gen(function* () {
-						resumes.push({ instance, state: yield* t.db.value(Schema.NullOr(Schema.String), {
-							text: "SELECT status->>'state' FROM sys_integration WHERE id=$1", params: [instance]
-						}) });
-						return yield* resume(instance);
-					}));
-					yield* Effect.addFinalizer(() => Effect.sync(() => observe.mockRestore()));
-					const sent: { instance: string; id: string; to: string; text: string }[] = [];
-					const opened: DriverOpen[] = [], before_live: boolean[] = [];
-					const run = yield* FiberSet.makeRuntimePromise();
-					const base = fake('queued', opened);
-					const provider: Provider = { ...base, open: async (ctx) => {
-						const link = await base.open(ctx);
-						if ((await ctx.credentials.load()).has('credential')) {
-							const waiting = await run(current().port.send(ctx.instance, {
-								id: 'readiness-probe', to: 'queue@s.whatsapp.net', text: 'not published yet'
-							}, []).pipe(Effect.result));
-							before_live.push(Result.isFailure(waiting) && waiting.failure instanceof Unavailable && waiting.failure.facility === LINK_DOWN);
-						}
-						return { ...link, send: async (message) => {
-							const value = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String, to: Schema.String, text: Schema.String }))(message);
-							sent.push({ instance: ctx.instance, ...value });
-							return { provider_id: `accepted:${value.id}` };
-						} };
-					} };
-					const first = yield* host([provider]);
-					calLinks = first;
-					const queue = (instance: string, text: string) => conversations.send(instance, { to: 'queue@s.whatsapp.net', text }, {});
-					const first_id = yield* queue('a', 'First'), future_id = yield* queue('a', 'Second');
-					const other_id = yield* queue('b1', 'Other account');
-					yield* t.db.write({ text: "UPDATE sys_integration SET active=false WHERE id='a2'", params: [] });
-					const paused_id = yield* queue('a2', 'Paused account');
-					const future = new Date(Date.parse(t.clock.now()) + 10 * 86_400_000).toISOString();
-					yield* t.db.write({ text: 'UPDATE sys_message SET next_attempt_at=$2::timestamptz WHERE id=$1', params: [future_id, future] });
-					const rows = () => t.db.rows(Schema.Struct({
-						id: Schema.String, integration: Schema.String, status: Schema.String, attempts: Schema.Int,
-						sent_at: Schema.NullOr(Schema.String), claimed_at: Schema.NullOr(Schema.String)
-					}), { text: "SELECT id,integration,status,attempts,sent_at::text,claimed_at::text FROM sys_message WHERE direction='outbound' ORDER BY seq", params: [] });
-					expect(yield* rows()).toEqual([
-						{ id: first_id, integration: 'a', status: 'queued', attempts: 0, sent_at: null, claimed_at: null },
-						{ id: future_id, integration: 'a', status: 'queued', attempts: 0, sent_at: null, claimed_at: null },
-						{ id: other_id, integration: 'b1', status: 'queued', attempts: 0, sent_at: null, claimed_at: null },
-						{ id: paused_id, integration: 'a2', status: 'queued', attempts: 0, sent_at: null, claimed_at: null }
-					]);
-					expect(sent).toEqual([]);
-					expect(opened).toEqual([]);
-					yield* first.pair('a', { key: 'paired' });
-					expect(resumes).toEqual([{ instance: 'a', state: 'connected' }]);
-					yield* t.run_due();
-					expect(sent.map(({ instance, id, text }) => ({ instance, id, text }))).toEqual([
-						{ instance: 'a', id: first_id, text: 'First' }, { instance: 'a', id: future_id, text: 'Second' }
-					]);
-					const first_rows = yield* rows();
-					expect(first_rows.slice(0, 2)).toMatchObject([{ status: 'sent', attempts: 1, sent_at: expect.any(String) }, { status: 'sent', attempts: 1, sent_at: expect.any(String) }]);
-					expect(first_rows.slice(2)).toMatchObject([{ id: other_id, status: 'queued', attempts: 0, sent_at: null }, { id: paused_id, status: 'queued', attempts: 0, sent_at: null }]);
-					yield* driverCall(() => present(opened[0]).status({ state: 'reconnecting' }));
-					const restored_id = yield* queue('a', 'After restart');
-					expect((yield* rows()).find(({ id }) => id === restored_id)).toMatchObject({ status: 'queued', attempts: 0, sent_at: null, claimed_at: null });
-					yield* first.close;
-					const restored = yield* host([provider]);
-					calLinks = restored;
-					yield* restored.resume;
-					expect(before_live).toEqual([true]);
-					expect(resumes).toEqual([{ instance: 'a', state: 'connected' }, { instance: 'a', state: 'connected' }]);
-					yield* t.run_due();
-					expect(sent.map(({ id }) => id)).toEqual([first_id, future_id, restored_id]);
-					expect((yield* rows()).find(({ id }) => id === restored_id)).toMatchObject({ status: 'sent', attempts: 1, sent_at: expect.any(String) });
-					yield* restored.pair('b1', { key: 'other' });
-					yield* t.run_due();
-					expect(sent.map(({ id }) => id)).toEqual([first_id, future_id, restored_id, other_id]);
-					expect((yield* rows()).find(({ id }) => id === paused_id)).toMatchObject({ status: 'queued', attempts: 0, sent_at: null });
-					yield* restored.close;
-				}).pipe(Effect.provide(context));
-			})).pipe(Effect.ensuring(Effect.sync(() => { calLinks = undefined; })))
+		it.effect(
+			'first pairing and a restored host wake due and future messages in account FIFO order',
+			() =>
+				Effect.scoped(
+					Effect.gen(function* () {
+						const fixture = yield* open(manifest, calDrivers),
+							{ t, context, host } = fixture;
+						yield* Effect.gen(function* () {
+							const conversations = Context.get(context, Conversations),
+								outbound = Context.get(context, Outbound);
+							const resumes: { instance: string; state: string | null }[] = [];
+							const resume = outbound.resume;
+							const observe = vi.spyOn(outbound, 'resume').mockImplementation((instance) =>
+								Effect.gen(function* () {
+									resumes.push({
+										instance,
+										state: yield* t.db.value(Schema.NullOr(Schema.String), {
+											text: "SELECT status->>'state' FROM sys_integration WHERE id=$1",
+											params: [instance]
+										})
+									});
+									return yield* resume(instance);
+								})
+							);
+							yield* Effect.addFinalizer(() => Effect.sync(() => observe.mockRestore()));
+							const sent: { instance: string; id: string; to: string; text: string }[] = [];
+							const opened: DriverOpen[] = [],
+								before_live: boolean[] = [];
+							const run = yield* FiberSet.makeRuntimePromise();
+							const base = fake('queued', opened);
+							const provider: Provider = {
+								...base,
+								open: async (ctx) => {
+									const link = await base.open(ctx);
+									if ((await ctx.credentials.load()).has('credential')) {
+										const waiting = await run(
+											current()
+												.port.send(
+													ctx.instance,
+													{
+														id: 'readiness-probe',
+														to: 'queue@s.whatsapp.net',
+														text: 'not published yet'
+													},
+													[]
+												)
+												.pipe(Effect.result)
+										);
+										before_live.push(
+											Result.isFailure(waiting) &&
+												waiting.failure instanceof Unavailable &&
+												waiting.failure.facility === LINK_DOWN
+										);
+									}
+									return {
+										...link,
+										send: async (message) => {
+											const value = Schema.decodeUnknownSync(
+												Schema.Struct({ id: Schema.String, to: Schema.String, text: Schema.String })
+											)(message);
+											sent.push({ instance: ctx.instance, ...value });
+											return { provider_id: `accepted:${value.id}` };
+										}
+									};
+								}
+							};
+							const first = yield* host([provider]);
+							calLinks = first;
+							const queue = (instance: string, text: string) =>
+								conversations.send(instance, { to: 'queue@s.whatsapp.net', text }, {});
+							const first_id = yield* queue('a', 'First'),
+								future_id = yield* queue('a', 'Second');
+							const other_id = yield* queue('b1', 'Other account');
+							yield* t.db.write({
+								text: "UPDATE sys_integration SET active=false WHERE id='a2'",
+								params: []
+							});
+							const paused_id = yield* queue('a2', 'Paused account');
+							const future = new Date(Date.parse(t.clock.now()) + 10 * 86_400_000).toISOString();
+							yield* t.db.write({
+								text: 'UPDATE sys_message SET next_attempt_at=$2::timestamptz WHERE id=$1',
+								params: [future_id, future]
+							});
+							const rows = () =>
+								t.db.rows(
+									Schema.Struct({
+										id: Schema.String,
+										integration: Schema.String,
+										status: Schema.String,
+										attempts: Schema.Int,
+										sent_at: Schema.NullOr(Schema.String),
+										claimed_at: Schema.NullOr(Schema.String)
+									}),
+									{
+										text: "SELECT id,integration,status,attempts,sent_at::text,claimed_at::text FROM sys_message WHERE direction='outbound' ORDER BY seq",
+										params: []
+									}
+								);
+							expect(yield* rows()).toEqual([
+								{
+									id: first_id,
+									integration: 'a',
+									status: 'queued',
+									attempts: 0,
+									sent_at: null,
+									claimed_at: null
+								},
+								{
+									id: future_id,
+									integration: 'a',
+									status: 'queued',
+									attempts: 0,
+									sent_at: null,
+									claimed_at: null
+								},
+								{
+									id: other_id,
+									integration: 'b1',
+									status: 'queued',
+									attempts: 0,
+									sent_at: null,
+									claimed_at: null
+								},
+								{
+									id: paused_id,
+									integration: 'a2',
+									status: 'queued',
+									attempts: 0,
+									sent_at: null,
+									claimed_at: null
+								}
+							]);
+							expect(sent).toEqual([]);
+							expect(opened).toEqual([]);
+							yield* first.pair('a', { key: 'paired' });
+							expect(resumes).toEqual([{ instance: 'a', state: 'connected' }]);
+							yield* t.run_due();
+							expect(sent.map(({ instance, id, text }) => ({ instance, id, text }))).toEqual([
+								{ instance: 'a', id: first_id, text: 'First' },
+								{ instance: 'a', id: future_id, text: 'Second' }
+							]);
+							const first_rows = yield* rows();
+							expect(first_rows.slice(0, 2)).toMatchObject([
+								{ status: 'sent', attempts: 1, sent_at: expect.any(String) },
+								{ status: 'sent', attempts: 1, sent_at: expect.any(String) }
+							]);
+							expect(first_rows.slice(2)).toMatchObject([
+								{ id: other_id, status: 'queued', attempts: 0, sent_at: null },
+								{ id: paused_id, status: 'queued', attempts: 0, sent_at: null }
+							]);
+							yield* driverCall(() => present(opened[0]).status({ state: 'reconnecting' }));
+							const restored_id = yield* queue('a', 'After restart');
+							expect((yield* rows()).find(({ id }) => id === restored_id)).toMatchObject({
+								status: 'queued',
+								attempts: 0,
+								sent_at: null,
+								claimed_at: null
+							});
+							yield* first.close;
+							const restored = yield* host([provider]);
+							calLinks = restored;
+							yield* restored.resume;
+							expect(before_live).toEqual([true]);
+							expect(resumes).toEqual([
+								{ instance: 'a', state: 'connected' },
+								{ instance: 'a', state: 'connected' }
+							]);
+							yield* t.run_due();
+							expect(sent.map(({ id }) => id)).toEqual([first_id, future_id, restored_id]);
+							expect((yield* rows()).find(({ id }) => id === restored_id)).toMatchObject({
+								status: 'sent',
+								attempts: 1,
+								sent_at: expect.any(String)
+							});
+							yield* restored.pair('b1', { key: 'other' });
+							yield* t.run_due();
+							expect(sent.map(({ id }) => id)).toEqual([
+								first_id,
+								future_id,
+								restored_id,
+								other_id
+							]);
+							expect((yield* rows()).find(({ id }) => id === paused_id)).toMatchObject({
+								status: 'queued',
+								attempts: 0,
+								sent_at: null
+							});
+							yield* restored.close;
+						}).pipe(Effect.provide(context));
+					})
+				).pipe(
+					Effect.ensuring(
+						Effect.sync(() => {
+							calLinks = undefined;
+						})
+					)
+				)
 		);
 		it.effect(
 			'a paired link that is not connected is down: it calls no provider, and its connect delivers what waited',
@@ -914,16 +1046,18 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 					)
 				)
 		);
-		it.effect('a valid account with no credentials waits for initial pairing without calling a provider', () =>
-			Effect.scoped(
-				Effect.gen(function* () {
-					const { host } = yield* Fixture;
-					const links = yield* host([fake('s2')]);
-					const failure = yield* links.port.send('s2', { text: 'x' }, []).pipe(Effect.flip);
-					expect(failure).toMatchObject({ _tag: 'Unavailable', facility: LINK_DOWN });
-					yield* links.close;
-				})
-			)
+		it.effect(
+			'a valid account with no credentials waits for initial pairing without calling a provider',
+			() =>
+				Effect.scoped(
+					Effect.gen(function* () {
+						const { host } = yield* Fixture;
+						const links = yield* host([fake('s2')]);
+						const failure = yield* links.port.send('s2', { text: 'x' }, []).pipe(Effect.flip);
+						expect(failure).toMatchObject({ _tag: 'Unavailable', facility: LINK_DOWN });
+						yield* links.close;
+					})
+				)
 		);
 		it.effect(
 			"a reconnect checks durable queued work once; a provider's idempotence lands on the row",
@@ -1159,7 +1293,11 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 							Effect.suspend(() => {
 								if (failures-- > 0)
 									return Effect.fail(
-										FuselageError.make('busy', 'admission', 'a release cutover holds admission closed')
+										FuselageError.make(
+											'busy',
+											'admission',
+											'a release cutover holds admission closed'
+										)
 									);
 								return store.write(i, e, c, rotate);
 							})
@@ -1191,7 +1329,9 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 							Effect.suspend(() => {
 								if (!failing) return store.write(i, e, c, rotate);
 								attempts++;
-								return Effect.fail(FuselageError.make('unavailable', 'commit', 'the credential store is down'));
+								return Effect.fail(
+									FuselageError.make('unavailable', 'commit', 'the credential store is down')
+								);
 							})
 					};
 					const opened: DriverOpen[] = [];
@@ -1199,7 +1339,9 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 					yield* links.pair('a11', { key: 'k1' });
 					failing = true;
 					const written = yield* Effect.exit(
-						driverCall(() => present(opened[0]).credentials.write(new Map([['state', { cursor: 8 }]])))
+						driverCall(() =>
+							present(opened[0]).credentials.write(new Map([['state', { cursor: 8 }]]))
+						)
 					);
 					expect(written._tag).toBe('Failure');
 					expect(attempts).toBe(5);
@@ -1272,7 +1414,8 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 						).id;
 						expect(present(yield* call(as(null), phone)).status).toBe(401);
 						expect(
-							present(yield* call(as(yield* member(t, ['self'])), phone, 'pair', { key: 'x' })).status
+							present(yield* call(as(yield* member(t, ['self'])), phone, 'pair', { key: 'x' }))
+								.status
 						).toBe(403);
 						expect(
 							present(yield* call(as(yield* member(t, ['self'], { external: true })), phone)).status
@@ -1287,10 +1430,14 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 							).status
 						).toBe(200);
 						// personal connection owner isolation: even administrators cannot operate another member's personal connection
-						expect(present(yield* call(as((yield* t.as(t.admin)).authority), phone)).status).toBe(403);
+						expect(present(yield* call(as((yield* t.as(t.admin)).authority), phone)).status).toBe(
+							403
+						);
 						// a personal account sends no test message
 						expect(
-							yield* json(present(yield* call(as((yield* t.as(alice)).authority), phone, 'test', {})))
+							yield* json(
+								present(yield* call(as((yield* t.as(alice)).authority), phone, 'test', {}))
+							)
 						).toEqual({
 							error: { code: 'invalid_input', message: 'A personal account sends no test message.' }
 						});
@@ -1352,7 +1499,8 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 										return new Response('ok');
 									},
 									async test() {
-										if (tested.push(ctx.instance) > 1) throw new Error('The server refused the token.');
+										if (tested.push(ctx.instance) > 1)
+											throw new Error('The server refused the token.');
 									},
 									async close() {}
 								};
@@ -1427,7 +1575,10 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 							driver: 'email',
 							id: 'google',
 							label: 'Gmail',
-							setup: { kind: 'oauth', steps: [{ text: 'Register redirect URI', copy: 'redirect_url' }] },
+							setup: {
+								kind: 'oauth',
+								steps: [{ text: 'Register redirect URI', copy: 'redirect_url' }]
+							},
 							async open(ctx) {
 								expect(ctx.redirect_url).toBe(SHARED_REDIRECT);
 								return {
@@ -1459,16 +1610,21 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 							oauth_callback: { url: SHARED_REDIRECT, tenant: 'acme-tenant' },
 							tcp: loopback_tcp_port,
 							log: () => {}
-						}).pipe(Effect.provide(NodeCrypto.layer));
+						}).pipe(Effect.provide(BunCrypto.layer));
 						expect(present(yield* links.state('mail')).about).toEqual({
 							redirect_url: SHARED_REDIRECT
 						});
 						yield* links.pair('mail', {});
 						expect(state).toMatch(/^[\w-]{36}\.mail\.acme-tenant$/);
 						// Wrong tenant suffix or missing tenant suffix is refused
-						for (const bad of [state.replace('.acme-tenant', '.other-tenant'), state.replace('.acme-tenant', '')])
+						for (const bad of [
+							state.replace('.acme-tenant', '.other-tenant'),
+							state.replace('.acme-tenant', '')
+						])
 							expect(
-								(yield* links.callback(new Request(`${SHARED_REDIRECT}?code=c&state=${encodeURIComponent(bad)}`))).status
+								(yield* links.callback(
+									new Request(`${SHARED_REDIRECT}?code=c&state=${encodeURIComponent(bad)}`)
+								)).status
 							).toBe(400);
 						const callback = `${SHARED_REDIRECT}?code=c&state=${encodeURIComponent(state)}`;
 						expect((yield* links.callback(new Request(callback))).status).toBe(200);
@@ -1629,7 +1785,11 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 							).records[0]
 						).id;
 						yield* links.pair(other, {});
-						ok(yield* act((yield* t.as(t.admin)).authority, 'sys_integration.delete', [{ target: { id: other } }]));
+						ok(
+							yield* act((yield* t.as(t.admin)).authority, 'sys_integration.delete', [
+								{ target: { id: other } }
+							])
+						);
 						yield* until(() => closed.length === 2);
 						expect(closed).toEqual(['cal2', other]);
 						expect(yield* links.state('cal2')).toMatchObject({ state: 'connected' });
@@ -1647,7 +1807,9 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 						// a member's own account is its own definition: offered as personal, never declared for the workspace
 						expect(
 							offers
-								.filter((o) => o.integration === 'whatsapp' || o.integration.startsWith('personal_'))
+								.filter(
+									(o) => o.integration === 'whatsapp' || o.integration.startsWith('personal_')
+								)
 								.map((o) => [o.integration, o.scope, o.declared])
 						).toEqual([
 							['personal_email', 'personal', false],

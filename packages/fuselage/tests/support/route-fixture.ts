@@ -1,6 +1,6 @@
 // Inline fixture manifests exercise the real routes without pretending to augment the generated Names index.
 import { Context, Effect, Layer, Option, Schema } from 'effect';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import { HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { Live } from '../../src/engine/services.ts';
 import type { Authority } from '../../src/engine/contracts.ts';
@@ -37,7 +37,7 @@ export const route_fixture = (workspace: Context.Context<TestWorkspace | Workspa
 	Effect.gen(function* () {
 		const context = yield* Layer.build(
 			Layer.mergeAll(
-				NodeCrypto.layer,
+				BunCrypto.layer,
 				AgentCallTable.layer.pipe(Layer.provideMerge(AgentTurns.layer)),
 				ImagePreviewsLive
 			).pipe(Layer.provideMerge(Layer.succeedContext(workspace)))

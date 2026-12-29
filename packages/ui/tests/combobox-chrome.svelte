@@ -22,4 +22,7 @@
 	{#snippet lead(option)}
 		<span data-lead>{option?.label}</span>
 	{/snippet}
+	{#snippet actions(option)}
+		<span data-action={option.value}>...</span>
+	{/snippet}
 </Combobox>

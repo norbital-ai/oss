@@ -8,13 +8,23 @@
 	import { type ViewFuselage } from '../src/client/contract.js';
 	import RecordShell from '../src/record/RecordShell.svelte';
 	import Form from '../src/form/form.svelte';
-	let { fuselage, catalog, on_reset }: { fuselage: ViewFuselage; catalog: Record<string, ModelExposure>; on_reset?: () => void } = $props();
+	let {
+		fuselage,
+		catalog,
+		on_reset
+	}: { fuselage: ViewFuselage; catalog: Record<string, ModelExposure>; on_reset?: () => void } =
+		$props();
 	// svelte-ignore state_referenced_locally
-	const ctx: UiContext = { ui: { fuselage: fuselage, kinds: {
-		get catalog() {
-			return catalog;
+	const ctx: UiContext = {
+		ui: {
+			fuselage: fuselage,
+			kinds: {
+				get catalog() {
+					return catalog;
+				}
+			}
 		}
-	} } };
+	};
 </script>
 
 <RecordShell {ctx} of="jobs" id="j1">

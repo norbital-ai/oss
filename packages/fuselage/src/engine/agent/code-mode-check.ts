@@ -38,7 +38,8 @@ const SOURCE = { before: 60, after: 100 } as const;
 /** The code a diagnostic is about: its line, a long one from just before the place. */
 const sourceAt = (code: string, { line, column }: ScriptDiagnostic): string => {
 	const text = code.split('\n')[line - 1] ?? '',
-		from = text.length <= SOURCE.before + SOURCE.after ? 0 : Math.max(0, column - 1 - SOURCE.before);
+		from =
+			text.length <= SOURCE.before + SOURCE.after ? 0 : Math.max(0, column - 1 - SOURCE.before);
 	return text.slice(from, from + SOURCE.before + SOURCE.after).trim();
 };
 const refusal = (found: readonly ScriptDiagnostic[], blocks: Blocks): Json => {
@@ -71,7 +72,8 @@ const typeOfValues = (values: readonly Json[]): string => {
 				else seen.push(value);
 			}
 		const members = [...byKey].map(
-			([key, seen]) => `readonly ${JSON.stringify(key)}${seen.length < objects.length ? '?' : ''}: ${typeOfValues(seen)}`
+			([key, seen]) =>
+				`readonly ${JSON.stringify(key)}${seen.length < objects.length ? '?' : ''}: ${typeOfValues(seen)}`
 		);
 		types.push(`{ ${members.join('; ')} }`);
 	}
@@ -92,7 +94,9 @@ export const checkScript = Effect.fnUntraced(function* (
 	const checked = yield* Port.attempt('typing', (signal) =>
 		typeService.check_script(given({ code: blocks.code, scopeDts, inputNames, inputType }), signal)
 	);
-	return checked.ok ? { js: checked.js, blocks } : { refused: refusal(checked.diagnostics, blocks) };
+	return checked.ok
+		? { js: checked.js, blocks }
+		: { refused: refusal(checked.diagnostics, blocks) };
 });
 
 /** Checks nothing under this actor's declarations, so that the first script finds them read. */

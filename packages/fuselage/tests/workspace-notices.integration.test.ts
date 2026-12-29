@@ -45,7 +45,12 @@ const manifest = Result.getOrThrow(
 			}
 		},
 		integrations: {
-			crm: { description: 'CRM', driver: 'http', every: '1d', http: { base_url: 'https://crm.example' } }
+			crm: {
+				description: 'CRM',
+				driver: 'http',
+				every: '1d',
+				http: { base_url: 'https://crm.example' }
+			}
 		},
 		policies: {
 			staff: {
@@ -193,7 +198,10 @@ const clients = (email: string) =>
 					new Request(input instanceof Request ? input : new URL(String(input), ORIGIN), init)
 				).pipe(Effect.provideContext(services))
 			);
-		return { shell: shell_api(fetch, { base: ORIGIN }), bulletin: bulletin_api(ORIGIN, false, fetch) };
+		return {
+			shell: shell_api(fetch, { base: ORIGIN }),
+			bulletin: bulletin_api(ORIGIN, false, fetch)
+		};
 	});
 
 const signedIn = (email: string) => clients(email).pipe(Effect.map((c) => c.shell));
@@ -345,7 +353,10 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 				{ kind: 'integration', name: 'crm', run: expect.any(String), error: 'CRM refused the key' }
 			]);
 			expect((yield* told('Integration failed: crm')).map((row) => row.link)).toEqual(
-				ADMINS.map(() => ({ path: '/workspace/connection/integrations', label: 'Open integrations' }))
+				ADMINS.map(() => ({
+					path: '/workspace/connection/integrations',
+					label: 'Open integrations'
+				}))
 			);
 		})
 	);
@@ -625,42 +636,52 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 			expect(yield* hearers('Storage warning')).toEqual(ADMINS);
 		})
 	);
-	it.effect('a host without Studio supports private tickets, unified comments with @mentions/links, subscriptions and manual resolution', () =>
-		Effect.gen(function* () {
-			const rep = yield* clients('rep@acme.com');
-			const boss = yield* clients('boss@acme.com');
-			yield* rep.shell.feedback('Check totals', [], '/app/ops/home');
-			const [ticket] = (yield* rep.bulletin.tickets()).tickets;
-			if (!ticket) throw new Error('Missing feedback');
-			expect(ticket.text).toBe('Check totals');
-			expect((yield* boss.bulletin.tickets()).tickets).toEqual([]);
-			expect(yield* Effect.isFailure(boss.bulletin.ticket(ticket.id))).toBe(true);
-			expect(yield* Effect.isFailure(rep.bulletin.improvements())).toBe(true);
-			expect(yield* Effect.isFailure(rep.bulletin.assignImprovement(ticket.id))).toBe(true);
-			yield* boss.bulletin.commentImprovement(ticket.id, 'Which report?');
-			const detail = yield* rep.bulletin.ticket(ticket.id);
-			expect(detail.messages.map((msg) => msg.text)).toEqual(['Which report?']);
-			expect(detail.ticket.status).toBe('answered');
-			expect(detail.subscribed).toBe(true);
-			const muted = yield* rep.bulletin.subscribeTicket(ticket.id, false);
-			expect(muted.subscribed).toBe(false);
-			yield* rep.bulletin.commentTicket(ticket.id, 'Monthly report');
-			const done = yield* boss.bulletin.doneImprovement(ticket.id);
-			expect(done?.thread).toMatchObject({ status: 'done', conversation: null });
-			expect((yield* rep.shell.feedback_sent())[0]?.status).toBe('done');
-			expect(yield* Effect.isFailure(rep.bulletin.commentTicket(ticket.id, 'Too late'))).toBe(true);
-			const request = yield* rep.bulletin.createTicket({ text: 'New request' });
-			expect((yield* boss.bulletin.improvement(request.id)).thread.status).toBe('open');
-			const t = yield* TestWorkspace;
-			yield* saveAgentSettings(t.db, {
-				monthly: null, member: null, translation: null, policies: {}, models: [], system1: null, system2: null,
-				system: { ...SYSTEM_AGENTS, monthly: 0 }
-			});
-			expect(yield* Effect.isFailure(boss.bulletin.assignImprovement(request.id))).toBe(true);
-			const refused = yield* boss.bulletin.improvement(request.id);
-			expect(refused.thread).toMatchObject({ status: 'open', conversation: null });
-			expect(refused.timeline).toEqual([]);
-		})
+	it.effect(
+		'a host without Studio supports private tickets, unified comments with @mentions/links, subscriptions and manual resolution',
+		() =>
+			Effect.gen(function* () {
+				const rep = yield* clients('rep@acme.com');
+				const boss = yield* clients('boss@acme.com');
+				yield* rep.shell.feedback('Check totals', [], '/app/ops/home');
+				const [ticket] = (yield* rep.bulletin.tickets()).tickets;
+				if (!ticket) throw new Error('Missing feedback');
+				expect(ticket.text).toBe('Check totals');
+				expect((yield* boss.bulletin.tickets()).tickets).toEqual([]);
+				expect(yield* Effect.isFailure(boss.bulletin.ticket(ticket.id))).toBe(true);
+				expect(yield* Effect.isFailure(rep.bulletin.improvements())).toBe(true);
+				expect(yield* Effect.isFailure(rep.bulletin.assignImprovement(ticket.id))).toBe(true);
+				yield* boss.bulletin.commentImprovement(ticket.id, 'Which report?');
+				const detail = yield* rep.bulletin.ticket(ticket.id);
+				expect(detail.messages.map((msg) => msg.text)).toEqual(['Which report?']);
+				expect(detail.ticket.status).toBe('answered');
+				expect(detail.subscribed).toBe(true);
+				const muted = yield* rep.bulletin.subscribeTicket(ticket.id, false);
+				expect(muted.subscribed).toBe(false);
+				yield* rep.bulletin.commentTicket(ticket.id, 'Monthly report');
+				const done = yield* boss.bulletin.doneImprovement(ticket.id);
+				expect(done?.thread).toMatchObject({ status: 'done', conversation: null });
+				expect((yield* rep.shell.feedback_sent())[0]?.status).toBe('done');
+				expect(yield* Effect.isFailure(rep.bulletin.commentTicket(ticket.id, 'Too late'))).toBe(
+					true
+				);
+				const request = yield* rep.bulletin.createTicket({ text: 'New request' });
+				expect((yield* boss.bulletin.improvement(request.id)).thread.status).toBe('open');
+				const t = yield* TestWorkspace;
+				yield* saveAgentSettings(t.db, {
+					monthly: null,
+					member: null,
+					translation: null,
+					policies: {},
+					models: [],
+					system1: null,
+					system2: null,
+					system: { ...SYSTEM_AGENTS, monthly: 0 }
+				});
+				expect(yield* Effect.isFailure(boss.bulletin.assignImprovement(request.id))).toBe(true);
+				const refused = yield* boss.bulletin.improvement(request.id);
+				expect(refused.thread).toMatchObject({ status: 'open', conversation: null });
+				expect(refused.timeline).toEqual([]);
+			})
 	);
 });
 

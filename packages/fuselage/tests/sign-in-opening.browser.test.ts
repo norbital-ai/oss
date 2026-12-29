@@ -71,7 +71,8 @@ const opening = (path: string) => {
 		workspace_name: 'The template',
 		pages: {},
 		fetch: async (input) => {
-			const asked = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+			const asked =
+				typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
 			const { pathname } = new URL(asked, location.href);
 			if (pathname === `${BASE}${SHELL}`) return Response.json(await boot.promise, { status: 401 });
 			if (pathname === `${BASE}${PATHS.session.methods}`)

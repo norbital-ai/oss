@@ -73,7 +73,8 @@ export function create_popup(options: PopupOptions = {}) {
 		on_open_change: options.on_open_change
 	});
 
-	const modalOf = () => (typeof options.modal === 'function' ? options.modal() : options.modal === true);
+	const modalOf = () =>
+		typeof options.modal === 'function' ? options.modal() : options.modal === true;
 
 	const floating = create_floating({
 		open: () => disclosure.open,

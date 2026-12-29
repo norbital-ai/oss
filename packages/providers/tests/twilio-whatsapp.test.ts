@@ -39,7 +39,9 @@ describe('WhatsApp via Twilio', () => {
 				]);
 			const refused = yield* host(twilioWhatsapp(), answer(400), STORED, { webhook_url: URL_ });
 			expect(
-				yield* Effect.flip(required(refused.link.send)({ to: '+6591111111', text: 'hi' }, undefined))
+				yield* Effect.flip(
+					required(refused.link.send)({ to: '+6591111111', text: 'hi' }, undefined)
+				)
 			).toMatchObject({ _tag: 'ProviderRefused', permanent: true, code: '400' });
 			const down = yield* host(twilioWhatsapp(), answer(503), STORED, { webhook_url: URL_ });
 			expect(
@@ -229,9 +231,9 @@ describe('WhatsApp via Twilio', () => {
 						c.url.includes('PageToken=PA1')
 							? json({
 									messages: [
-									row('SM2', 'Mon, 02 Nov 2026 09:00:00 +0000'),
-									row('SM1', 'Sun, 01 Nov 2026 00:00:00 +0000')
-								],
+										row('SM2', 'Mon, 02 Nov 2026 09:00:00 +0000'),
+										row('SM1', 'Sun, 01 Nov 2026 00:00:00 +0000')
+									],
 									next_page_uri: null
 								})
 							: undefined,
@@ -251,7 +253,10 @@ describe('WhatsApp via Twilio', () => {
 							: undefined
 				]);
 				const h = yield* host(twilioWhatsapp(), f, STORED, { webhook_url: URL_ });
-				const page = yield* required(h.link.reconcile)('whatsapp:+6591111111', '2026-11-01T12:00:00.000Z');
+				const page = yield* required(h.link.reconcile)(
+					'whatsapp:+6591111111',
+					'2026-11-01T12:00:00.000Z'
+				);
 				const first = new URL(required(f.calls[0]).url);
 				expect(Object.fromEntries(first.searchParams)).toEqual({
 					From: 'whatsapp:+6591111111',

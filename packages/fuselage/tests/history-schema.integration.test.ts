@@ -11,7 +11,11 @@ import { HistorySnapshotSchema } from '../src/protocol/record-contracts.ts';
 import { restorePreview, restoreRecord } from '../src/engine/write/restore.ts';
 import { acts_on } from './support/act-one.ts';
 import { compile_authority } from '../src/engine/access/authority.ts';
-import { IdentityStatement, identityPiece, identityHistory } from '../src/engine/identity/session.ts';
+import {
+	IdentityStatement,
+	identityPiece,
+	identityHistory
+} from '../src/engine/identity/session.ts';
 import {
 	admin,
 	arm,
@@ -143,7 +147,11 @@ describe('versioned record history', () => {
 						(yield* read_histories(
 							db,
 							current,
-							{ model: 'items', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
+							{
+								model: 'items',
+								view: true,
+								records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }]
+							},
 							{ as: 'caller', authority: admin },
 							bindings
 						))[0]
@@ -164,132 +172,239 @@ describe('versioned record history', () => {
 				});
 				// a second revision puts the record past a one-revision horizon: retention judges its history
 				yield* db.write({ text: "update documents set title='Revised' where id=$1", params: [ID] });
-				const metadata = () => db.value(Schema.JsonObject, {
-					text: 'select meta from fus_history where record=$1 and revision=1', params: [ID]
-				});
+				const metadata = () =>
+					db.value(Schema.JsonObject, {
+						text: 'select meta from fus_history where record=$1 and revision=1',
+						params: [ID]
+					});
 				const version = yield* db.value(Schema.String, {
-					text: "select schema::text from fus_history_current where model='documents'", params: []
+					text: "select schema::text from fus_history_current where model='documents'",
+					params: []
 				});
-				const field_ids = () => db.value(Schema.JsonObject, {
-					text: 'select fields from fus_history_schema where id=$1', params: [version]
-				});
-				const original_meta = yield* metadata(), original_fields = yield* field_ids();
+				const field_ids = () =>
+					db.value(Schema.JsonObject, {
+						text: 'select fields from fus_history_schema where id=$1',
+						params: [version]
+					});
+				const original_meta = yield* metadata(),
+					original_fields = yield* field_ids();
 				for (const [index, corruption] of [
 					{ text: "update fus_history set meta=meta-'schema' where record=$1", params: [ID] },
-					{ text: "update fus_history set meta=jsonb_set(meta,'{schema}',to_jsonb(gen_random_uuid()::text)) where record=$1", params: [ID] },
-					{ text: "update fus_history_schema set fields=fields-'title' where id=$1", params: [version] }
+					{
+						text: "update fus_history set meta=jsonb_set(meta,'{schema}',to_jsonb(gen_random_uuid()::text)) where record=$1",
+						params: [ID]
+					},
+					{
+						text: "update fus_history_schema set fields=fields-'title' where id=$1",
+						params: [version]
+					}
 				].entries()) {
 					yield* db.write(corruption);
-					const stored_meta = yield* metadata(), stored_fields = yield* field_ids();
+					const stored_meta = yield* metadata(),
+						stored_fields = yield* field_ids();
 					// Re-registering the same definition must neither stamp history nor invent missing field identities.
 					yield* db.write({
-						text: 'select fus_history_register(model,definition) from fus_history_schema where id=$1', params: [version]
+						text: 'select fus_history_register(model,definition) from fus_history_schema where id=$1',
+						params: [version]
 					});
-					expect(yield* Effect.flip(read_histories(
-						db,
-						before,
-						{ model: 'documents', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
-						{ as: 'caller', authority: admin },
-						bindings
-					))).toMatchObject({ code: 'schema' });
+					expect(
+						yield* Effect.flip(
+							read_histories(
+								db,
+								before,
+								{
+									model: 'documents',
+									view: true,
+									records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }]
+								},
+								{ as: 'caller', authority: admin },
+								bindings
+							)
+						)
+					).toMatchObject({ code: 'schema' });
 					if (index < 2)
 						expect(yield* Effect.flip(prune_history(db, 1))).toMatchObject({ sqlstate: 'BA001' });
 					expect(yield* metadata()).toEqual(stored_meta);
 					expect(yield* field_ids()).toEqual(stored_fields);
-					expect(yield* db.value(Schema.String, { text: 'select title from documents where id=$1', params: [ID] })).toBe('Revised');
-					yield* db.write({ text: 'update fus_history set meta=$2::jsonb where record=$1', params: [ID, original_meta] });
-					yield* db.write({ text: 'update fus_history_schema set fields=$2::jsonb where id=$1', params: [version, original_fields] });
+					expect(
+						yield* db.value(Schema.String, {
+							text: 'select title from documents where id=$1',
+							params: [ID]
+						})
+					).toBe('Revised');
+					yield* db.write({
+						text: 'update fus_history set meta=$2::jsonb where record=$1',
+						params: [ID, original_meta]
+					});
+					yield* db.write({
+						text: 'update fus_history_schema set fields=$2::jsonb where id=$1',
+						params: [version, original_fields]
+					});
 				}
 			})
 		).pipe(Effect.provide(Pristine.layer))
 	);
 	it.live('keeps unsupported versioned descriptors raw', () =>
-		Effect.scoped(Effect.gen(function* () {
-			const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open(before)));
-			yield* db.write({ text: "insert into documents(id,title) values($1,'Archived raw value')", params: [ID] });
-			const version = yield* db.value(Schema.String, {
-				text: "select meta->>'schema' from fus_history where record=$1 and revision=1", params: [ID]
-			});
-			// Only the historical descriptor becomes unknown; its actual registered field identity is retained.
-			yield* db.write({
-				text: "update fus_history_schema set definition=jsonb_set(definition,'{fields,title}','{\"kind\":\"archived_custom_kind\",\"original\":[true,1,\"raw\"]}'::jsonb) where id=$1",
-				params: [version]
-			});
-			yield* TestDb.migrate(db, after, { accept: true });
-			// a later write makes revision 1 a past revision a restore may preview
-			yield* db.write({ text: "update articles set secret='later' where id=$1", params: [ID] });
-			for (const descriptor of [
-				{ kind: 'archived_custom_kind', original: [true, 1, 'raw'] }
-			]) {
+		Effect.scoped(
+			Effect.gen(function* () {
+				const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open(before)));
 				yield* db.write({
-					text: "update fus_history_schema set definition=jsonb_set(definition,'{fields,title}',$2::jsonb) where id=$1",
-					params: [version, JSON.stringify(descriptor)]
+					text: "insert into documents(id,title) values($1,'Archived raw value')",
+					params: [ID]
 				});
-				const archived = yield* db.rows(Schema.Struct({ definition: Schema.JsonObject, fields: Schema.JsonObject }), {
-					text: 'select definition,fields from fus_history_schema where id=$1', params: [version]
+				const version = yield* db.value(Schema.String, {
+					text: "select meta->>'schema' from fus_history where record=$1 and revision=1",
+					params: [ID]
 				});
-				const snapshot = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)((yield* read_histories(
-					db,
-					after,
-					{ model: 'articles', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
-					{ as: 'caller', authority: admin },
-					bindings
-				))[0]);
-				expect(snapshot.schema_version).toBe(version);
-				expect(snapshot.values.title).toBe('Archived raw value');
-				expect(snapshot.fields).not.toHaveProperty('title');
-				expect(snapshot.incompatible).toContain('title');
-				expect(snapshot.compatible).not.toHaveProperty('heading');
-				const preview = yield* restorePreview({ manifest: after, db }, { model: 'articles', record: ID, revision: 1 }, admin, bindings);
-				if (!preview.ok) throw new Error(preview.outcome.message);
-				expect(preview.preview.changes).not.toContainEqual(expect.objectContaining({ field: 'heading' }));
-				expect(preview.preview.skipped).toContainEqual(expect.objectContaining({ field: 'title', reason: 'incompatible' }));
-				expect(yield* db.rows(Schema.Struct({ definition: Schema.JsonObject, fields: Schema.JsonObject }), {
-					text: 'select definition,fields from fus_history_schema where id=$1', params: [version]
-				})).toEqual(archived);
-			}
-			const [native] = yield* db.rows(HistorySchema, {
-				text: "select s.id::text,s.lineage::text,s.model,s.definition,s.fields from fus_history_schema s join fus_history_current c on c.schema=s.id where c.model='sys_conversation' and c.active",
-				params: []
-			});
-			if (native === undefined) throw new Error('The current native conversation schema was not registered.');
-			const original_definition = JSON.stringify(native.definition);
-			expect(native.definition.fields.integration).toMatchObject({ kind: 'ref', on_delete: 'cascade' });
-			const current_reference = historyKinds(native).integration;
-			expect(current_reference).toMatchObject({ kind: 'ref', to: 'sys_integration', optional: true });
-			expect(current_reference).not.toHaveProperty('on_delete');
-			expect(JSON.stringify(native.definition)).toBe(original_definition);
-		})).pipe(Effect.provide(Pristine.layer))
+				// Only the historical descriptor becomes unknown; its actual registered field identity is retained.
+				yield* db.write({
+					text: 'update fus_history_schema set definition=jsonb_set(definition,\'{fields,title}\',\'{"kind":"archived_custom_kind","original":[true,1,"raw"]}\'::jsonb) where id=$1',
+					params: [version]
+				});
+				yield* TestDb.migrate(db, after, { accept: true });
+				// a later write makes revision 1 a past revision a restore may preview
+				yield* db.write({ text: "update articles set secret='later' where id=$1", params: [ID] });
+				for (const descriptor of [{ kind: 'archived_custom_kind', original: [true, 1, 'raw'] }]) {
+					yield* db.write({
+						text: "update fus_history_schema set definition=jsonb_set(definition,'{fields,title}',$2::jsonb) where id=$1",
+						params: [version, JSON.stringify(descriptor)]
+					});
+					const archived = yield* db.rows(
+						Schema.Struct({ definition: Schema.JsonObject, fields: Schema.JsonObject }),
+						{
+							text: 'select definition,fields from fus_history_schema where id=$1',
+							params: [version]
+						}
+					);
+					const snapshot = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)(
+						(yield* read_histories(
+							db,
+							after,
+							{
+								model: 'articles',
+								view: true,
+								records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }]
+							},
+							{ as: 'caller', authority: admin },
+							bindings
+						))[0]
+					);
+					expect(snapshot.schema_version).toBe(version);
+					expect(snapshot.values.title).toBe('Archived raw value');
+					expect(snapshot.fields).not.toHaveProperty('title');
+					expect(snapshot.incompatible).toContain('title');
+					expect(snapshot.compatible).not.toHaveProperty('heading');
+					const preview = yield* restorePreview(
+						{ manifest: after, db },
+						{ model: 'articles', record: ID, revision: 1 },
+						admin,
+						bindings
+					);
+					if (!preview.ok) throw new Error(preview.outcome.message);
+					expect(preview.preview.changes).not.toContainEqual(
+						expect.objectContaining({ field: 'heading' })
+					);
+					expect(preview.preview.skipped).toContainEqual(
+						expect.objectContaining({ field: 'title', reason: 'incompatible' })
+					);
+					expect(
+						yield* db.rows(
+							Schema.Struct({ definition: Schema.JsonObject, fields: Schema.JsonObject }),
+							{
+								text: 'select definition,fields from fus_history_schema where id=$1',
+								params: [version]
+							}
+						)
+					).toEqual(archived);
+				}
+				const [native] = yield* db.rows(HistorySchema, {
+					text: "select s.id::text,s.lineage::text,s.model,s.definition,s.fields from fus_history_schema s join fus_history_current c on c.schema=s.id where c.model='sys_conversation' and c.active",
+					params: []
+				});
+				if (native === undefined)
+					throw new Error('The current native conversation schema was not registered.');
+				const original_definition = JSON.stringify(native.definition);
+				expect(native.definition.fields.integration).toMatchObject({
+					kind: 'ref',
+					on_delete: 'cascade'
+				});
+				const current_reference = historyKinds(native).integration;
+				expect(current_reference).toMatchObject({
+					kind: 'ref',
+					to: 'sys_integration',
+					optional: true
+				});
+				expect(current_reference).not.toHaveProperty('on_delete');
+				expect(JSON.stringify(native.definition)).toBe(original_definition);
+			})
+		).pipe(Effect.provide(Pristine.layer))
 	);
-	it.live('versions native identity history and rolls back a mutation without its registered schema', () =>
-		Effect.scoped(Effect.gen(function* () {
-			const native: EngineManifest = { ...before, models: {}, relationships: {}, exposures: {} };
-			const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open(native)));
-			const create = new IdentityStatement();
-			identityPiece(create, 'member', 'sys_user', `insert into sys_user(id,name) values(${create.p(ID)},'Native member')`);
-			identityHistory(create, 'sys_user', 'member', new Date(NOW), 'host', undefined, 0);
-			yield* db.write(create.sql('1 AS applied'));
-			const version = yield* db.value(Schema.String, {
-				text: "select schema::text from fus_history_current where model='sys_user' and active", params: []
-			});
-			const snapshot = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)((yield* read_histories(
-				db,
-				native,
-				{ model: 'sys_user', view: true, records: [{ id: ID }] },
-				{ as: 'workspace' },
-				bindings
-			))[0]);
-			expect(snapshot.schema_version).toBe(version);
-			expect(snapshot.values.name).toBe('Native member');
-			expect(snapshot.compatible.name).toBe('Native member');
-			yield* db.write({ text: "update fus_history_current set active=false where model='sys_user'", params: [] });
-			const change = new IdentityStatement();
-			identityPiece(change, 'member', 'sys_user', `update sys_user set name='Uncommitted',revision=revision+1 where id=${change.p(ID)}`);
-			identityHistory(change, 'sys_user', 'member', new Date(NOW), 'host', undefined, 0);
-			expect(yield* Effect.flip(db.write(change.sql('1 AS applied')))).toMatchObject({ sqlstate: 'BA001' });
-			expect(yield* db.value(Schema.String, { text: 'select name from sys_user where id=$1', params: [ID] })).toBe('Native member');
-			expect(yield* db.value(Schema.Int, { text: 'select count(*)::int from fus_history where record=$1', params: [ID] })).toBe(1);
-		})).pipe(Effect.provide(Pristine.layer))
+	it.live(
+		'versions native identity history and rolls back a mutation without its registered schema',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const native: EngineManifest = {
+						...before,
+						models: {},
+						relationships: {},
+						exposures: {}
+					};
+					const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open(native)));
+					const create = new IdentityStatement();
+					identityPiece(
+						create,
+						'member',
+						'sys_user',
+						`insert into sys_user(id,name) values(${create.p(ID)},'Native member')`
+					);
+					identityHistory(create, 'sys_user', 'member', new Date(NOW), 'host', undefined, 0);
+					yield* db.write(create.sql('1 AS applied'));
+					const version = yield* db.value(Schema.String, {
+						text: "select schema::text from fus_history_current where model='sys_user' and active",
+						params: []
+					});
+					const snapshot = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)(
+						(yield* read_histories(
+							db,
+							native,
+							{ model: 'sys_user', view: true, records: [{ id: ID }] },
+							{ as: 'workspace' },
+							bindings
+						))[0]
+					);
+					expect(snapshot.schema_version).toBe(version);
+					expect(snapshot.values.name).toBe('Native member');
+					expect(snapshot.compatible.name).toBe('Native member');
+					yield* db.write({
+						text: "update fus_history_current set active=false where model='sys_user'",
+						params: []
+					});
+					const change = new IdentityStatement();
+					identityPiece(
+						change,
+						'member',
+						'sys_user',
+						`update sys_user set name='Uncommitted',revision=revision+1 where id=${change.p(ID)}`
+					);
+					identityHistory(change, 'sys_user', 'member', new Date(NOW), 'host', undefined, 0);
+					expect(yield* Effect.flip(db.write(change.sql('1 AS applied')))).toMatchObject({
+						sqlstate: 'BA001'
+					});
+					expect(
+						yield* db.value(Schema.String, {
+							text: 'select name from sys_user where id=$1',
+							params: [ID]
+						})
+					).toBe('Native member');
+					expect(
+						yield* db.value(Schema.Int, {
+							text: 'select count(*)::int from fus_history where record=$1',
+							params: [ID]
+						})
+					).toBe(1);
+				})
+			).pipe(Effect.provide(Pristine.layer))
 	);
 	it.live('rolls back a schema change while an affected erasure is pending', () =>
 		Effect.scoped(
@@ -385,7 +500,11 @@ describe('versioned record history', () => {
 					(yield* read_histories(
 						db,
 						current,
-						{ model: 'items', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
+						{
+							model: 'items',
+							view: true,
+							records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }]
+						},
 						{ as: 'caller', authority: admin },
 						bindings
 					))[0]
@@ -442,7 +561,11 @@ describe('versioned record history', () => {
 					(yield* read_histories(
 						db,
 						after,
-						{ model: 'articles', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 3 } }] },
+						{
+							model: 'articles',
+							view: true,
+							records: [{ id: ID, at: { _tag: 'Revision', revision: 3 } }]
+						},
 						{ as: 'caller', authority: admin },
 						bindings
 					))[0]
@@ -489,7 +612,11 @@ describe('versioned record history', () => {
 					(yield* read_histories(
 						db,
 						after,
-						{ model: 'articles', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
+						{
+							model: 'articles',
+							view: true,
+							records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }]
+						},
 						{ as: 'caller', authority: admin },
 						bindings
 					))[0]
@@ -544,7 +671,12 @@ describe('versioned record history', () => {
 					(yield* read_histories(
 						db,
 						narrow,
-						{ model: 'articles', query: 'summary', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
+						{
+							model: 'articles',
+							query: 'summary',
+							view: true,
+							records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }]
+						},
 						{ as: 'caller', authority: caller },
 						bindings
 					))[0]
@@ -610,7 +742,11 @@ describe('versioned record history', () => {
 						(yield* read_histories(
 							db,
 							after,
-							{ model: 'articles', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
+							{
+								model: 'articles',
+								view: true,
+								records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }]
+							},
 							{ as: 'caller', authority: admin },
 							bindings
 						))[0]

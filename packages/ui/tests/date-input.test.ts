@@ -12,7 +12,11 @@ it('typing a day or month commits once, when the segment is done', async () => {
 	const changes: (string | null)[] = [];
 	const view = mount(DateInput, {
 		target,
-		props: { ctx: bare_ctx(), value: '2026-09-27', on_change: (v: string | null) => changes.push(v) }
+		props: {
+			ctx: bare_ctx(),
+			value: '2026-09-27',
+			on_change: (v: string | null) => changes.push(v)
+		}
 	});
 	flushSync();
 	const segment = (name: string) => {
@@ -48,11 +52,18 @@ it("an appointment's times are edited in the workspace's zone, as every list sho
 		const target = document.body.appendChild(document.createElement('div'));
 		const view = mount(PeriodInput, {
 			target,
-			props: { ctx: bare_ctx({ locale: 'en-US', zone }), value: at, of: 'instant', on_change: () => {} }
+			props: {
+				ctx: bare_ctx({ locale: 'en-US', zone }),
+				value: at,
+				of: 'instant',
+				on_change: () => {}
+			}
 		});
 		flushSync();
 		expect(
-			[...target.querySelectorAll('[data-segment="hour"]')].map((segment) => segment.textContent.trim()),
+			[...target.querySelectorAll('[data-segment="hour"]')].map((segment) =>
+				segment.textContent.trim()
+			),
 			zone
 		).toEqual(hours);
 		await unmount(view);

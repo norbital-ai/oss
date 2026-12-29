@@ -134,7 +134,9 @@ describe('Novu', () => {
 				new Request('https://hook.test/?action=health-check')
 			);
 			expect(yield* Effect.promise(() => health.json())).toEqual({ status: 'ok' });
-			const discover = yield* required(h.link.webhook)(new Request('https://hook.test/?action=discover'));
+			const discover = yield* required(h.link.webhook)(
+				new Request('https://hook.test/?action=discover')
+			);
 			expect(yield* Effect.promise(() => discover.json())).toEqual({
 				workflows: [],
 				agents: [{ agentId: 'agent1' }]
@@ -162,7 +164,9 @@ describe('Novu', () => {
 			yield* platformApi(answer);
 			const h = yield* connected(novu, { ...settings, bridgeSecret: 'bridge' }),
 				body = bridge('onMessage');
-			expect((yield* required(h.link.webhook)(webhook(body, sign(body, 'bridge')))).status).toBe(200);
+			expect((yield* required(h.link.webhook)(webhook(body, sign(body, 'bridge')))).status).toBe(
+				200
+			);
 			expect((yield* required(h.link.webhook)(webhook(body, sign(body)))).status).toBe(401);
 		})
 	);

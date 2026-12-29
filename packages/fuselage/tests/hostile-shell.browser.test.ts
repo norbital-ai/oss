@@ -33,7 +33,12 @@ import ReadTable from '../src/shell/agent/ReadTable.svelte';
 import Steps from '../src/shell/agent/Steps.svelte';
 import Facts from '../src/shell/integration/Facts.svelte';
 import type { ActOutcome } from '../src/engine/contracts.ts';
-import { QBody, type AgentConversation, type AgentRow, type NoticeRow } from '../src/protocol/schema.ts';
+import {
+	QBody,
+	type AgentConversation,
+	type AgentRow,
+	type NoticeRow
+} from '../src/protocol/schema.ts';
 import type { NavItem, NavModel } from '../src/shell/model.ts';
 import { FULL, HOSTILE, misrendered } from './support/hostile.ts';
 import { required } from './support/required.ts';
@@ -82,14 +87,21 @@ const box = (element: Element) => element.getBoundingClientRect();
 const taller = (root: ParentNode, selector: string, limit: number) =>
 	all(root, selector)
 		.filter((element) => box(element).height > limit)
-		.map((element) => `${Math.round(box(element).height)}px: ${element.textContent?.trim().slice(0, 24)}`);
+		.map(
+			(element) =>
+				`${Math.round(box(element).height)}px: ${element.textContent?.trim().slice(0, 24)}`
+		);
 /** Elements under `root` that reach past `frame`'s sides. */
 const wider = (root: ParentNode, selector: string, frame: Element) =>
 	all(root, selector)
 		.filter(
-			(element) => box(element).right > box(frame).right + 1 || box(element).left < box(frame).left - 1
+			(element) =>
+				box(element).right > box(frame).right + 1 || box(element).left < box(frame).left - 1
 		)
-		.map((element) => `${Math.round(box(element).left)}..${Math.round(box(element).right)}: ${element.textContent?.trim().slice(0, 24)}`);
+		.map(
+			(element) =>
+				`${Math.round(box(element).left)}..${Math.round(box(element).right)}: ${element.textContent?.trim().slice(0, 24)}`
+		);
 
 /** Boxes under `root` (itself too) a reader would have to scroll sideways, but for the panes meant to (`allow`): each with what pushes it. */
 const sideways = (root: HTMLElement, allow = '[data-never]') =>
@@ -116,15 +128,28 @@ const sideways = (root: HTMLElement, allow = '[data-never]') =>
 				return false;
 			};
 			const pushing = all(element, '*')
-				.filter((inner) => reach(inner) > edge && !clipped(inner) && ![...inner.children].some((child) => reach(child) > edge))
+				.filter(
+					(inner) =>
+						reach(inner) > edge &&
+						!clipped(inner) &&
+						![...inner.children].some((child) => reach(child) > edge)
+				)
 				.slice(0, 3)
-				.map((inner) => `${inner.tagName.toLowerCase()}.${inner.className.toString().slice(0, 60)} "${inner.textContent?.trim().slice(0, 12)}"`);
+				.map(
+					(inner) =>
+						`${inner.tagName.toLowerCase()}.${inner.className.toString().slice(0, 60)} "${inner.textContent?.trim().slice(0, 12)}"`
+				);
 			return `${element.closest('[data-role]')?.getAttribute('data-role') ?? ''} ${element.tagName.toLowerCase()}.${element.className.toString().slice(0, 30)} scrolls ${element.scrollWidth} in ${element.clientWidth}: ${pushing.join(' | ')}`;
 		});
 /** What moved in its own layout under `root` when its controls were hovered and focused: a control that appears takes no room. */
 async function shifted(root: HTMLElement, controls: string): Promise<string[]> {
 	// offsets, not viewport boxes: focusing a control may scroll its list
-	const place = (element: HTMLElement) => [element.offsetLeft, element.offsetTop, element.offsetWidth, element.offsetHeight];
+	const place = (element: HTMLElement) => [
+		element.offsetLeft,
+		element.offsetTop,
+		element.offsetWidth,
+		element.offsetHeight
+	];
 	const watched = all(root, '*').filter((element) => element instanceof HTMLElement);
 	const before = watched.map(place);
 	for (const control of all(root, controls).slice(0, 8)) {
@@ -136,7 +161,9 @@ async function shifted(root: HTMLElement, controls: string): Promise<string[]> {
 		const was = required(before[index]),
 			now = place(element);
 		return element.isConnected && now.some((edge, side) => Math.abs(edge - required(was[side])) > 1)
-			? [`${element.tagName.toLowerCase()}.${element.className.toString().slice(0, 40)} moved ${was.join(',')} -> ${now.join(',')}`]
+			? [
+					`${element.tagName.toLowerCase()}.${element.className.toString().slice(0, 40)} moved ${was.join(',')} -> ${now.join(',')}`
+				]
 			: [];
 	});
 }
@@ -176,10 +203,17 @@ const navigation = (value: string): NavModel => ({
 					...leaf('group', value),
 					children: [
 						leaf('child', value),
-						{ ...leaf('deep', value), children: [{ ...leaf('deeper', value), children: [leaf('deepest', value)] }] }
+						{
+							...leaf('deep', value),
+							children: [{ ...leaf('deeper', value), children: [leaf('deepest', value)] }]
+						}
 					]
 				},
-				{ ...leaf('paged', value), active: true, pages: [leaf('page-a', value), leaf('page-b', value)] }
+				{
+					...leaf('paged', value),
+					active: true,
+					pages: [leaf('page-a', value), leaf('page-b', value)]
+				}
 			]
 		}
 	],
@@ -190,7 +224,11 @@ const navProps = (value: string) => ({
 	t,
 	environment: 'staging',
 	// the host words its own action
-	notice: { text: value, tone: 'warning' as const, link: { href: '/billing', action: 'Open billing' } },
+	notice: {
+		text: value,
+		tone: 'warning' as const,
+		link: { href: '/billing', action: 'Open billing' }
+	},
 	on_navigate: () => {},
 	on_sign_out: () => Effect.void,
 	on_search: () => {},
@@ -220,8 +258,12 @@ for (const width of WIDTHS)
 			}
 			expect(misrendered(target)).toEqual([]);
 			expect(wider(target, 'nav *', target)).toEqual([]);
-			expect(taller(target, 'nav li > :is(a, button), nav li > div > :is(a, button)', 40)).toEqual([]);
-			expect(box(required(target.querySelector('[data-testid="workspace-account"]'))).height).toBeLessThanOrEqual(48);
+			expect(taller(target, 'nav li > :is(a, button), nav li > div > :is(a, button)', 40)).toEqual(
+				[]
+			);
+			expect(
+				box(required(target.querySelector('[data-testid="workspace-account"]'))).height
+			).toBeLessThanOrEqual(48);
 			expect(await shifted(target, 'nav a, nav button')).toEqual([]);
 			await page.getByRole('button', { name: 'Open account menu' }).click();
 			const menu = required(document.querySelector<HTMLElement>('[data-slot="popover-content"]'));
@@ -233,7 +275,12 @@ for (const width of WIDTHS)
 
 for (const value of SHOWN)
 	it(`the collapsed sidebar stays an icon rail for ${label(value)}`, async () => {
-		const target = await show(1280, Nav, { ...navProps(value), expanded: false }, { width: 48, height: 800 });
+		const target = await show(
+			1280,
+			Nav,
+			{ ...navProps(value), expanded: false },
+			{ width: 48, height: 800 }
+		);
 		expect(misrendered(target)).toEqual([]);
 		expect(wider(target, 'nav *', target)).toEqual([]);
 	});
@@ -248,13 +295,17 @@ const readResult = (value: string) => ({
 		total: 2,
 		next: 'more'
 	},
-	[value === '' ? 'empty' : value]: [{ [value === '' ? 'column' : value]: value, a: value, b: value, c: value, d: value, e: value }]
+	[value === '' ? 'empty' : value]: [
+		{ [value === '' ? 'column' : value]: value, a: value, b: value, c: value, d: value, e: value }
+	]
 });
 
 for (const width of WIDTHS)
 	for (const value of SHOWN)
 		it(`an agent's table scrolls inside its own box for ${label(value)} (${width}px)`, async () => {
-			const rows: readonly JsonObject[] = Object.values(readResult(value)).flatMap<JsonObject>((held) => ('rows' in held ? held.rows : held));
+			const rows: readonly JsonObject[] = Object.values(readResult(value)).flatMap<JsonObject>(
+				(held) => ('rows' in held ? held.rows : held)
+			);
 			const target = await show(width, ReadTable, { ctx, rows, t }, { width: 420 });
 			for (const details of all<HTMLDetailsElement>(target, 'details')) details.open = true;
 			await tick();
@@ -265,7 +316,11 @@ for (const width of WIDTHS)
 			expect(taller(target, 'section', 400)).toEqual([]);
 		});
 
-const step = (id: string, tool: NonNullable<AgentRow['tool']>, more: Partial<AgentRow> = {}): AgentRow => ({
+const step = (
+	id: string,
+	tool: NonNullable<AgentRow['tool']>,
+	more: Partial<AgentRow> = {}
+): AgentRow => ({
 	id,
 	seq: 1,
 	role: 'tool',
@@ -281,12 +336,32 @@ const steps = (value: string): AgentRow[] => [
 		name: 'read',
 		failed: false,
 		ms: 1234,
-		args: JSON.stringify({ request: { lines: { where: { name: value }, limit: 5 }, orders: { where: { name: value } } } }),
+		args: JSON.stringify({
+			request: { lines: { where: { name: value }, limit: 5 }, orders: { where: { name: value } } }
+		}),
 		result: JSON.stringify(readResult(value))
 	}),
-	step('failed', { behavior: {}, name: 'act', failed: true, args: '{}', result: JSON.stringify({ error: value, message: value }) }),
-	step('grep', { behavior: {}, name: 'workspace_grep', failed: false, args: JSON.stringify({ pattern: value, path: value }), result: `${value}\n${value}` }),
-	step('source', { behavior: {}, name: 'workspace_read', failed: false, args: JSON.stringify({ path: value }), result: JSON.stringify(`${value}\n${value}`) }),
+	step('failed', {
+		behavior: {},
+		name: 'act',
+		failed: true,
+		args: '{}',
+		result: JSON.stringify({ error: value, message: value })
+	}),
+	step('grep', {
+		behavior: {},
+		name: 'workspace_grep',
+		failed: false,
+		args: JSON.stringify({ pattern: value, path: value }),
+		result: `${value}\n${value}`
+	}),
+	step('source', {
+		behavior: {},
+		name: 'workspace_read',
+		failed: false,
+		args: JSON.stringify({ path: value }),
+		result: JSON.stringify(`${value}\n${value}`)
+	}),
 	step('browser', {
 		behavior: {},
 		name: 'browser',
@@ -299,7 +374,9 @@ const steps = (value: string): AgentRow[] => [
 		name: 'web_search',
 		failed: false,
 		args: JSON.stringify({ query: value }),
-		result: JSON.stringify({ results: [{ url: value, title: value, site: value, date: value, excerpt: value }] })
+		result: JSON.stringify({
+			results: [{ url: value, title: value, site: value, date: value, excerpt: value }]
+		})
 	}),
 	step('check', {
 		behavior: { diagnostics: true },
@@ -319,9 +396,30 @@ const steps = (value: string): AgentRow[] => [
 		args: JSON.stringify({ code: value }),
 		result: JSON.stringify({ answer: { [value]: value }, console: [value] })
 	}),
-	step('logs', { behavior: {}, name: 'workspace_logs', studio: 'logs', failed: false, args: '{}', result: JSON.stringify({ records: [{ at: '2026-11-13T00:00:00Z', level: value, message: value }] }) }),
-	step('task', { behavior: {}, name: 'task', failed: false, child: 'child', args: JSON.stringify({ description: value, prompt: value }) }),
-	step('other', { behavior: {}, name: 'other_tool', failed: false, args: JSON.stringify({ [value]: value }), result: JSON.stringify({ [value]: value }) }),
+	step('logs', {
+		behavior: {},
+		name: 'workspace_logs',
+		studio: 'logs',
+		failed: false,
+		args: '{}',
+		result: JSON.stringify({
+			records: [{ at: '2026-11-13T00:00:00Z', level: value, message: value }]
+		})
+	}),
+	step('task', {
+		behavior: {},
+		name: 'task',
+		failed: false,
+		child: 'child',
+		args: JSON.stringify({ description: value, prompt: value })
+	}),
+	step('other', {
+		behavior: {},
+		name: 'other_tool',
+		failed: false,
+		args: JSON.stringify({ [value]: value }),
+		result: JSON.stringify({ [value]: value })
+	}),
 	step('raw', { behavior: {}, name: 'other', failed: false, args: value, result: value }),
 	{ id: 'thought', seq: 2, role: 'assistant', text: '', state: null, tag: null, reasoning: value }
 ];
@@ -350,7 +448,8 @@ for (const width of WIDTHS)
 				for (const row of rows) opened.add(row.id);
 				await tick();
 				await expect.poll(() => target.querySelectorAll('.cm-content').length).toBeGreaterThan(0);
-				for (const details of all<HTMLDetailsElement>(target, '[data-read-table] details')) details.open = true;
+				for (const details of all<HTMLDetailsElement>(target, '[data-read-table] details'))
+					details.open = true;
 				await tick();
 				expect(misrendered(target)).toEqual([]);
 				expect(taller(target, 'summary', 48)).toEqual([]);
@@ -361,7 +460,11 @@ for (const width of WIDTHS)
 				expect(sideways(target, '[data-read-table], [data-step-pane], .cm-editor')).toEqual([]);
 			});
 
-const plan = (value: string) => ({ revision: 12, body: `# ${value}\n\n${value}\n\n- ${value}\n\n\`${value}\`\n\n| ${value.replaceAll('\n', ' ')} | b |\n| --- | --- |\n| ${value.replaceAll('\n', ' ')} | ${value.replaceAll('\n', ' ')} |`, status: 'active' as const });
+const plan = (value: string) => ({
+	revision: 12,
+	body: `# ${value}\n\n${value}\n\n- ${value}\n\n\`${value}\`\n\n| ${value.replaceAll('\n', ' ')} | b |\n| --- | --- |\n| ${value.replaceAll('\n', ' ')} | ${value.replaceAll('\n', ' ')} |`,
+	status: 'active' as const
+});
 for (const width of WIDTHS)
 	for (const value of SHOWN)
 		for (const place of ['current', 'draft'] as const)
@@ -387,7 +490,9 @@ for (const width of WIDTHS)
 				expect(misrendered(target)).toEqual([]);
 				toggle.click();
 				await tick();
-				await Promise.all(target.getAnimations({ subtree: true }).map((animation) => animation.finished));
+				await Promise.all(
+					target.getAnimations({ subtree: true }).map((animation) => animation.finished)
+				);
 				expect(misrendered(target)).toEqual([]);
 				expect(box(toggle).height).toBeLessThanOrEqual(40);
 				expect(
@@ -409,14 +514,19 @@ for (const width of WIDTHS)
 					{ label: 'Plain', value },
 					{ label: 'Who', value: `${value} (${value})` },
 					{ label: 'Money', value: 'CNY 18,000.00' },
-					{ label: 'Structured', value: { [value]: value, list: [value], nested: { [value]: value } } },
+					{
+						label: 'Structured',
+						value: { [value]: value, list: [value], nested: { [value]: value } }
+					},
 					{ label: 'Number', value: 0 }
 				],
 				acts: [{ label: 'Revoke', run: () => {} }],
 				on_close: () => {}
 			});
 			const sheet = required(document.querySelector<HTMLElement>('[role="dialog"]'));
-			await Promise.all(sheet.getAnimations({ subtree: true }).map((animation) => animation.finished));
+			await Promise.all(
+				sheet.getAnimations({ subtree: true }).map((animation) => animation.finished)
+			);
 			expect(sheetFaults(sheet)).toEqual([]);
 			expect(sideways(sheet, '[data-detail-structured]')).toEqual([]);
 			expect(wider(sheet, '[data-detail-field]', sheet)).toEqual([]);
@@ -520,7 +630,18 @@ for (const width of WIDTHS)
 				log: [],
 				preview: null,
 				releases: [],
-				builds: [{ commit: 'head', message: value, at: '2026-11-06T00:00:00Z', status: 'built', deployed: false, live: false, lines: 0, diagnostics: 0 }],
+				builds: [
+					{
+						commit: 'head',
+						message: value,
+						at: '2026-11-06T00:00:00Z',
+						status: 'built',
+						deployed: false,
+						live: false,
+						lines: 0,
+						diagnostics: 0
+					}
+				],
 				change_sets: [
 					{
 						id: '1',
@@ -571,7 +692,8 @@ for (const width of WIDTHS)
 					),
 					api: {
 						...shell_api(async () => Response.json({ value: null })),
-						studio_run: () => Effect.fail(new ShellError({ status: 409, code: 'refused', message: value }))
+						studio_run: () =>
+							Effect.fail(new ShellError({ status: 409, code: 'refused', message: value }))
 					}
 				},
 				{ width: 420 }
@@ -614,13 +736,22 @@ const conversationOf = (value: string) => {
 		peer: null
 	};
 	const rows: AgentRow[] = [
-		said('prompt', 1, value, { files: [{ id: 'input', name: `${value}.pdf`, mime: 'application/pdf' }] }),
+		said('prompt', 1, value, {
+			files: [{ id: 'input', name: `${value}.pdf`, mime: 'application/pdf' }]
+		}),
 		...steps(value)
 			.slice(0, 4)
 			.map((row, index) => ({ ...row, seq: index + 2 })),
 		said('spawn', 7, '', {
 			role: 'tool',
-			tool: { behavior: {}, name: 'task', failed: false, child: 'kid', ms: 20, args: JSON.stringify({ description: value, prompt: value, subagent_type: 'general' }) }
+			tool: {
+				behavior: {},
+				name: 'task',
+				failed: false,
+				child: 'kid',
+				ms: 20,
+				args: JSON.stringify({ description: value, prompt: value, subagent_type: 'general' })
+			}
 		}),
 		said('reply', 8, markdown(value), {
 			role: 'assistant',
@@ -629,18 +760,42 @@ const conversationOf = (value: string) => {
 			receipts: [{ outcome: 'committed', callable: 'orders.update', records: [] }]
 		}),
 		said('again', 9, value),
-		said('ask', 10, '', { role: 'assistant', question: { question: value, items: [{ prompt: value, kind: 'single', options: [value, `${value} 2`] }] } }),
-		said('hold', 11, '', { role: 'tool', state: 'confirm', tag: 'confirm', call: { name: 'send', input: { to: value, body: { text: value } } } }),
+		said('ask', 10, '', {
+			role: 'assistant',
+			question: {
+				question: value,
+				items: [{ prompt: value, kind: 'single', options: [value, `${value} 2`] }]
+			}
+		}),
+		said('hold', 11, '', {
+			role: 'tool',
+			state: 'confirm',
+			tag: 'confirm',
+			call: { name: 'send', input: { to: value, body: { text: value } } }
+		}),
 		said('hold-act', 12, '', {
 			role: 'tool',
 			state: 'confirm',
 			tag: 'confirm',
-			call: { name: 'act', input: { acts: { 'orders.update': { id: value, name: value, lines: [{ note: value }] } } } }
+			call: {
+				name: 'act',
+				input: { acts: { 'orders.update': { id: value, name: value, lines: [{ note: value }] } } }
+			}
 		}),
-		said('summary', 13, value, { role: 'system', tag: 'compact', compact: { cutoff: 1, keep: [], origin: 'manual' } }),
+		said('summary', 13, value, {
+			role: 'system',
+			tag: 'compact',
+			compact: { cutoff: 1, keep: [], origin: 'manual' }
+		}),
 		said('queued', 14, value, { state: 'queued' }),
 		// the question still waiting: its form
-		said('ask-now', 15, '', { role: 'assistant', question: { question: value, items: [{ prompt: value, kind: 'single', options: [value, `${value} 2`] }] } })
+		said('ask-now', 15, '', {
+			role: 'assistant',
+			question: {
+				question: value,
+				items: [{ prompt: value, kind: 'single', options: [value, `${value} 2`] }]
+			}
+		})
 	];
 	const kid: AgentRow[] = [
 		said('kid-task', 1, value),
@@ -650,12 +805,21 @@ const conversationOf = (value: string) => {
 	const fetch: typeof globalThis.fetch = async (input, init) => {
 		const request = new Request(input, init);
 		if (new URL(request.url).pathname.endsWith('/models'))
-			return Response.json({ value: { models: [{ id: 'default', label: value }], default: 'default', mcp: [] } });
+			return Response.json({
+				value: { models: [{ id: 'default', label: value }], default: 'default', mcp: [] }
+			});
 		const { reads } = Schema.decodeUnknownSync(QBody)(await request.json());
 		const read = reads[0];
 		if (read?.m === 'conversations')
 			return Response.json({
-				answers: [{ rows: read.a.length === 0 ? [conversation, { ...conversation, id: 'other', plan: null }] : [] }]
+				answers: [
+					{
+						rows:
+							read.a.length === 0
+								? [conversation, { ...conversation, id: 'other', plan: null }]
+								: []
+					}
+				]
 			});
 		return read?.a[0] === 'talk'
 			? Response.json({
@@ -726,8 +890,12 @@ for (const width of WIDTHS)
 				await runtime.runPromise(Scope.close(scope, Exit.void));
 				await dispose();
 			};
-			await expect.element(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
-			await expect.poll(() => target.querySelectorAll('[data-role="assistant"]').length).toBeGreaterThan(0);
+			await expect
+				.element(page.getByRole('textbox', { name: 'Message', exact: true }))
+				.toBeVisible();
+			await expect
+				.poll(() => target.querySelectorAll('[data-role="assistant"]').length)
+				.toBeGreaterThan(0);
 			await document.fonts.ready;
 			await settled(target);
 			const transcript = required(target.querySelector<HTMLElement>('[data-agent-transcript]'));
@@ -736,7 +904,9 @@ for (const width of WIDTHS)
 				expect(sideways(target, PANES)).toEqual([]);
 				expect(wider(transcript, '[data-role]', transcript)).toEqual([]);
 				// the head is one line of controls, whatever the conversation is called
-				expect(box(required(target.querySelector('[data-agent-head]'))).height).toBeLessThanOrEqual(56);
+				expect(box(required(target.querySelector('[data-agent-head]'))).height).toBeLessThanOrEqual(
+					56
+				);
 			};
 			check();
 			// every step group and disclosure open
@@ -744,7 +914,9 @@ for (const width of WIDTHS)
 			await settled(target);
 			check();
 			// a long draft grows the composer to its cap, then scrolls inside it
-			await page.getByRole('textbox', { name: 'Message', exact: true }).fill(`${value}\n`.repeat(30));
+			await page
+				.getByRole('textbox', { name: 'Message', exact: true })
+				.fill(`${value}\n`.repeat(30));
 			await settled(target);
 			const composer = required(target.querySelector<HTMLElement>('[data-agent-composer]'));
 			expect(box(composer).height).toBeLessThanOrEqual(600);
@@ -822,7 +994,10 @@ for (const width of WIDTHS)
 				expect(
 					all(target, 'button')
 						.filter((button) => box(button).width < 16 || box(button).height > 48)
-						.map((button) => `${button.outerHTML.slice(0, 120)} ${Math.round(box(button).width)}x${Math.round(box(button).height)}`)
+						.map(
+							(button) =>
+								`${button.outerHTML.slice(0, 120)} ${Math.round(box(button).width)}x${Math.round(box(button).height)}`
+						)
 				).toEqual([]);
 			});
 
@@ -880,12 +1055,18 @@ for (const width of WIDTHS)
 				if (state === 'connected') {
 					// its health details hold the sync's error and the last send error in their place
 					required(card.querySelector<HTMLButtonElement>('[data-connection-health]')).click();
-					await expect.poll(() => document.querySelector('[data-connection-health-details]')).not.toBeNull();
-					const details = required(document.querySelector<HTMLElement>('[data-connection-health-details]'));
+					await expect
+						.poll(() => document.querySelector('[data-connection-health-details]'))
+						.not.toBeNull();
+					const details = required(
+						document.querySelector<HTMLElement>('[data-connection-health-details]')
+					);
 					await settled(target);
 					expect(misrendered(details)).toEqual([]);
 					expect(sideways(details)).toEqual([]);
-					document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+					document.body.dispatchEvent(
+						new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+					);
 				}
 				required(card.querySelector<HTMLButtonElement>('[data-manage]')).click();
 				await expect.poll(() => card.querySelector('[data-connector-panel]')).not.toBeNull();
@@ -918,7 +1099,10 @@ for (const width of WIDTHS)
 	for (const value of SHOWN)
 		it(`the audit trail keeps one line a row and its detail in the sheet for ${label(value)} (${width}px)`, async () => {
 			await page.viewport(width, 900);
-			Object.defineProperty(window, 'fuselage_live_mode', { value: 'snapshot', configurable: true });
+			Object.defineProperty(window, 'fuselage_live_mode', {
+				value: 'snapshot',
+				configurable: true
+			});
 			const runtime = ManagedRuntime.make(Layer.empty),
 				dispose = mount_edge(runtime);
 			const scope = Effect.runSync(Scope.make());
@@ -943,7 +1127,9 @@ for (const width of WIDTHS)
 						read_catalog: { models: {}, queries: {} },
 						operation_outputs: { automations: {} },
 						surfaces: { inbox: true, runs: true, settings: true, agent: false, studio: false },
-						catalog: { orders: { record_label: 'record.id', label: ['id'], fields: { id: { kind: 'text' } } } }
+						catalog: {
+							orders: { record_label: 'record.id', label: ['id'], fields: { id: { kind: 'text' } } }
+						}
 					},
 					{
 						messages: { 'models.orders.label': value, 'models.orders.singular': value },
@@ -955,7 +1141,10 @@ for (const width of WIDTHS)
 			const rows = [
 				audited('e1', value),
 				audited('e2', value, { action: value, model: null, record: null, revision: null }),
-				audited('e3', value, { action: 'orders.update, lines.create', actor: { kind: 'system', id: value, label: null } })
+				audited('e3', value, {
+					action: 'orders.update, lines.create',
+					actor: { kind: 'system', id: value, label: null }
+				})
 			];
 			const target = document.createElement('div');
 			target.style.cssText = 'height:100dvh;display:flex;flex-direction:column';
@@ -970,7 +1159,10 @@ for (const width of WIDTHS)
 						audit: {
 							list: () => Effect.succeed({ rows, next: null }),
 							get: () =>
-								Effect.succeed({ ...required(rows[0]), payload: { [value]: value, before: { name: value }, after: { name: `${value}!` } } })
+								Effect.succeed({
+									...required(rows[0]),
+									payload: { [value]: value, before: { name: value }, after: { name: `${value}!` } }
+								})
 						}
 					},
 					fuselage,
@@ -997,7 +1189,12 @@ for (const width of WIDTHS)
 			required(sheet.querySelector<HTMLDetailsElement>('[data-audit-raw]')).open = true;
 			await settled(sheet);
 			expect(sheetFaults(sheet)).toEqual([]);
-			expect(sideways(sheet, '[data-detail-structured], [aria-label="Full event payload"], [data-structured-data]')).toEqual([]);
+			expect(
+				sideways(
+					sheet,
+					'[data-detail-structured], [aria-label="Full event payload"], [data-structured-data]'
+				)
+			).toEqual([]);
 		});
 
 // ── the walkthrough ──
@@ -1057,7 +1254,9 @@ for (const width of WIDTHS)
 					await dispose();
 				};
 				view.start();
-				await page.getByRole('textbox', { name: 'What would you like to do?' }).fill(value.replaceAll('\n', ' '));
+				await page
+					.getByRole('textbox', { name: 'What would you like to do?' })
+					.fill(value.replaceAll('\n', ' '));
 				await page.getByRole('button', { name: 'Plan' }).click();
 				const panel = required(document.querySelector<HTMLElement>('[data-tour-overlay] .panel'));
 				const inside = () => {

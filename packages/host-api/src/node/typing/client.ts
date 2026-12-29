@@ -7,7 +7,7 @@ import { openSync, closeSync, mkdirSync, readdirSync, readFileSync } from 'node:
 import { tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import * as NodeSocket from '@effect/platform-node/NodeSocket';
+import * as BunSocket from '@effect/platform-bun/BunSocket';
 import { Cause, Data, Effect, Layer, Predicate, Schedule, Scope } from 'effect';
 import { RpcClient, type RpcClientError } from 'effect/rpc';
 import type { ScriptCheckInput, TypeDescribeInput } from '../../typing.ts';
@@ -67,7 +67,9 @@ const started = (folder: string) => {
 						`--socket=${socket}`,
 						`--store=${localStore()}`,
 						`--idle=${IDLE_MINUTES}`,
-						...(process.env['TYPES_MB'] === undefined ? [] : [`--memory=${process.env['TYPES_MB']}`])
+						...(process.env['TYPES_MB'] === undefined
+							? []
+							: [`--memory=${process.env['TYPES_MB']}`])
 					],
 					{ detached: true, stdio: ['ignore', out, out], env }
 				).unref();
@@ -81,7 +83,9 @@ const started = (folder: string) => {
 				duration: '20 seconds',
 				orElse: () =>
 					Effect.fail(
-						typingFailed(`the type service did not start: ${readFileSync(log, 'utf8').slice(-2000)}`)
+						typingFailed(
+							`the type service did not start: ${readFileSync(log, 'utf8').slice(-2000)}`
+						)
 					)
 			})
 		);
@@ -114,7 +118,7 @@ export const typesClient = Effect.fn('hostApi.types.client')(function* ({
 		yield* present;
 		const context = yield* Layer.build(
 			RpcClient.layerProtocolSocket({ retryPolicy: Schedule.spaced('50 millis') }).pipe(
-				Layer.provide(NodeSocket.layerNet({ path: socket ?? join(folder ?? '', 'socket') })),
+				Layer.provide(BunSocket.layerNet({ path: socket ?? join(folder ?? '', 'socket') })),
 				Layer.provide(wire)
 			)
 		);
@@ -169,7 +173,10 @@ export const typesClient = Effect.fn('hostApi.types.client')(function* ({
 		);
 		return asked(id, question).pipe(
 			Effect.tapError(({ reason }) => (reason === 'unopened' ? again : Effect.void)),
-			Effect.retry({ schedule: Schedule.recurs(OPENINGS), while: ({ reason }) => reason === 'unopened' })
+			Effect.retry({
+				schedule: Schedule.recurs(OPENINGS),
+				while: ({ reason }) => reason === 'unopened'
+			})
 		);
 	};
 	const copyOf = ({ id, base, changed }: Source) => ({ id, base, changed });

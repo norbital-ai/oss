@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import { expect, it } from '@effect/vitest';
 import { Context, Effect, Layer, Result, Schema } from 'effect';
 import { Audit, audit_from_abi } from '../src/engine/audit.ts';
@@ -40,7 +40,7 @@ const fixture = (port: AuditPort, workspace: EngineManifest = manifest) =>
 		const context = yield* Layer.build(
 			TestWorkspace.layer({
 				manifest: workspace,
-				ports: audit_from_abi(port).pipe(Layer.provide(NodeCrypto.layer))
+				ports: audit_from_abi(port).pipe(Layer.provide(BunCrypto.layer))
 			})
 		);
 		const t = Context.get(context, TestWorkspace),
@@ -154,7 +154,7 @@ it.live(
 					TestWorkspace.layer({
 						manifest: called,
 						guest,
-						ports: audit_from_abi(store.port).pipe(Layer.provide(NodeCrypto.layer))
+						ports: audit_from_abi(store.port).pipe(Layer.provide(BunCrypto.layer))
 					})
 				);
 				const t = Context.get(context, TestWorkspace);

@@ -84,7 +84,7 @@ const manifest: EngineManifest = {
 			description: 'Reviews changes',
 			grants: { roots: { queries: { default: {} } }, watchers: { queries: { default: {} } } }
 		}
-	},
+	}
 };
 const guest = program(`export default { policy: { requester: { grants: {
 	roots: { delete: { verdict: function* (rows, ctx) { return ctx.approve({ steps: [{ name: 'Review deletion', teams: ['reviewers'] }] }); } } },
@@ -139,17 +139,19 @@ const fixture = Effect.gen(function* () {
 		retry = false
 	) => {
 		const now = t.clock.now();
-		return writes.acts(one_act({
-			model,
-			verb,
-			input,
-			authority,
-			key,
-			retry,
-			issuedAt: now,
-			invocationId: key,
-			bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
-		}));
+		return writes.acts(
+			one_act({
+				model,
+				verb,
+				input,
+				authority,
+				key,
+				retry,
+				issuedAt: now,
+				invocationId: key,
+				bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+			})
+		);
 	};
 	const create = Effect.fnUntraced(function* (model: Model, input: Json) {
 		const { outcome } = yield* act(model, 'create', [input]);

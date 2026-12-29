@@ -16,12 +16,19 @@ const manifest: EngineManifest = {
 			fields: { name: { kind: 'text' }, amount: { kind: 'int' } },
 			computed: { doubled: { kind: 'int', expr: { times: [{ field: 'amount' }, 2] } } }
 		},
-		quotes: { description: 'A quote', record_label: 'record.title', fields: { title: { kind: 'text' }, note: { kind: 'text' } } }
+		quotes: {
+			description: 'A quote',
+			record_label: 'record.title',
+			fields: { title: { kind: 'text' }, note: { kind: 'text' } }
+		}
 	},
 	relationships: {},
 	exposures: {
 		prices: { queries: { default: { prices: { fields: 'all' } } } },
-		quotes: { queries: { default: { quotes: { fields: 'all' } } }, create: { columns: { quotes: ['title'] }, transform: true } }
+		quotes: {
+			queries: { default: { quotes: { fields: 'all' } } },
+			create: { columns: { quotes: ['title'] }, transform: true }
+		}
 	},
 	policies: {}
 };
@@ -43,13 +50,19 @@ it.live('a write callback reads computed fields through an unscoped read', () =>
 					guest: yield* guest,
 					transforms: ['quotes.create'],
 					now: NOW,
-					seed: { prices: [{ id: '00000000-0000-4000-8000-000000000001', name: 'base', amount: 21 }] }
+					seed: {
+						prices: [{ id: '00000000-0000-4000-8000-000000000001', name: 'base', amount: 21 }]
+					}
 				})
 			);
 			const t = Context.get(context, TestWorkspace);
 			const admin = yield* t.as(t.admin);
-			expect((yield* admin.wire_act(untyped({ 'quotes.create': [{ title: 'q' }] }))).kind).toBe('committed');
-			expect(yield* t.db.value(Schema.String, { text: 'SELECT note FROM quotes', params: [] })).toBe('42');
+			expect((yield* admin.wire_act(untyped({ 'quotes.create': [{ title: 'q' }] }))).kind).toBe(
+				'committed'
+			);
+			expect(
+				yield* t.db.value(Schema.String, { text: 'SELECT note FROM quotes', params: [] })
+			).toBe('42');
 		})
 	)
 );

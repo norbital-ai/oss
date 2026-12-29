@@ -7,15 +7,28 @@
 import { Effect, FileSystem, Option, Path, Schema } from 'effect';
 import { type EngineManifest, plan } from '@norbital-ai/fuselage/engine';
 import { templateMetadata } from '../template.ts';
-import { boot_triggers, compileTimers, fingerprint, schema_slice } from '@norbital-ai/fuselage/tooling';
+import {
+	boot_triggers,
+	compileTimers,
+	fingerprint,
+	schema_slice
+} from '@norbital-ai/fuselage/tooling';
 import { sourceEntries } from './sources.ts';
 import { constants, cpSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, sep } from 'node:path';
-import { type GuestProgram, HOST_API_VERSION, NAMES_INDEX, SKILL_FILE } from '@norbital-ai/host-api';
+import {
+	isVerifySpecPath,
+	type GuestProgram,
+	HOST_API_VERSION,
+	NAMES_INDEX,
+	SKILL_FILE
+} from '@norbital-ai/host-api';
+import { lower_guest_module } from '@norbital-ai/host-api/node/guest-hooks';
 import { statements } from '@norbital-ai/store';
 import { FUSELAGE_PACKAGE } from '../fuselage.ts';
+import { LOCKFILE_NAMES } from '../../cli/toolchain.kernel.ts';
 import type { Discovered } from '../discover.ts';
 import { buildClient, BuildError, type Graphs } from './client.ts';
 import { buildServerPages } from './server.ts';
@@ -102,7 +115,12 @@ const Graph = Schema.Struct({
 const PageEntry = Schema.Struct({
 	entry: Schema.String,
 	css: Schema.Array(Schema.String),
-	server: Schema.Struct({ file: Schema.String, sha256: Schema.String })
+	server: Schema.Struct({
+		file: Schema.String,
+		sha256: Schema.String,
+		script: Schema.optionalKey(Schema.String),
+		script_sha256: Schema.optionalKey(Schema.String)
+	})
 });
 const HeldPages = Schema.fromJsonString(
 	Schema.Struct({
@@ -163,7 +181,7 @@ const dependencyVersion = Effect.fn('fuselage.dependencyVersion')(function* (
 	);
 	return resolved === undefined ? '' : yield* readPackageVersion(resolved);
 });
-/** What invalidates the client and public-page builds: manifest entries, discovered paths, contract, package versions, and `bun.lock`. */
+/** What invalidates the client and public-page builds: manifest entries, discovered paths, contract, package versions, and the workspace lockfile. */
 export const clientKey = Effect.fn('fuselage.clientKey')(function* (
 	root: string,
 	name: string,
@@ -171,10 +189,14 @@ export const clientKey = Effect.fn('fuselage.clientKey')(function* (
 	files: readonly Discovered[]
 ) {
 	const fs = yield* FileSystem.FileSystem;
-	const lockFile = join(root, 'bun.lock');
-	const lockHash = (yield* fs.exists(lockFile))
-		? sha256_hex(yield* fs.readFile(lockFile))
-		: '';
+	let lockHash = '';
+	for (const lockName of LOCKFILE_NAMES) {
+		const lockFile = join(root, lockName);
+		if (yield* fs.exists(lockFile)) {
+			lockHash = sha256_hex(yield* fs.readFile(lockFile));
+			break;
+		}
+	}
 	return sha256_hex(
 		JSON.stringify([
 			CONTRACT,
@@ -294,6 +316,8 @@ export const writeArtifact = Effect.fn('fuselage.writeArtifact')(function* (
 	const manifestText = `${JSON.stringify(c.manifest, null, '\t')}\n`;
 	yield* fs.writeFileString(join(out, 'manifest.json'), manifestText);
 	yield* fs.writeFileString(join(out, 'guest.mjs'), c.guest.source);
+	const guestScript = lower_guest_module(c.guest.source);
+	yield* fs.writeFileString(join(out, 'guest.script.js'), guestScript);
 	if (c.guest.source_map === undefined)
 		yield* fs.remove(join(out, 'guest.mjs.map'), { force: true });
 	else yield* fs.writeFileString(join(out, 'guest.mjs.map'), c.guest.source_map);
@@ -368,8 +392,10 @@ export const writeArtifact = Effect.fn('fuselage.writeArtifact')(function* (
 				if (yield* fs.exists(join(heldDir, from)))
 					yield* Effect.sync(() => cpSync(join(heldDir, from), to, { recursive: true }));
 		}
-		const hasEmbeds = Object.values(c.manifest.apps).some(
-			(spec) => (spec.embed?.length ?? 0) > 0
+		const hasEmbeds = Object.values(c.manifest.apps).some((spec) => (spec.embed?.length ?? 0) > 0);
+		yield* fs.writeFileString(
+			join(out, 'route-heads.json'),
+			`${JSON.stringify(builtClient.routeHeads)}\n`
 		);
 		client = {
 			entry: builtClient.entry,
@@ -395,7 +421,11 @@ export const writeArtifact = Effect.fn('fuselage.writeArtifact')(function* (
 			yield* fs.copyFile(join(root, dirname(f.path), file === SKILL_FILE ? '+skill.md' : file), to);
 		}
 	if (!served)
-		yield* cloneTree(join(root, 'src'), join(out, 'workspace', 'src'), (file) => !TEST.test(file));
+		yield* cloneTree(
+			join(root, 'src'),
+			join(out, 'workspace', 'src'),
+			(file) => !TEST.test(file) && !isVerifySpecPath(`src/${file}`)
+		);
 	yield* cloneTree(join(root, 'migrations'), join(out, 'workspace', 'migrations'));
 	// the type setup `check` wrote beside it: a host's language tool type-checks the release as built
 	for (const file of TYPE_SETUP)
@@ -407,6 +437,7 @@ export const writeArtifact = Effect.fn('fuselage.writeArtifact')(function* (
 	const hashes = {
 		manifest: sha256_hex(manifestText),
 		guest: sha256_hex(c.guest.source),
+		guest_script: sha256_hex(guestScript),
 		client: yield* memoTreeHash(join(out, 'client'), layerLines(options.prepared, '')),
 		server: yield* memoTreeHash(join(out, 'server'))
 	};
@@ -437,11 +468,7 @@ export const writeSource = Effect.fn('fuselage.writeSource')(function* (root: st
 	yield* fs.remove(out, { recursive: true, force: true });
 	// entry by entry: `out` lies inside `root` (under `.norbital/`), and cp refuses to copy a tree into itself
 	for (const entry of yield* sourceEntries(root))
-		yield* cloneTree(
-			join(root, entry),
-			join(out, entry),
-			(file) => !file.endsWith('.DS_Store')
-		);
+		yield* cloneTree(join(root, entry), join(out, entry), (file) => !file.endsWith('.DS_Store'));
 	return yield* memoTreeHash(out);
 });
 

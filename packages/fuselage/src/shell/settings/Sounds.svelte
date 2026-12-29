@@ -74,7 +74,11 @@
 		orientation: 'vertical',
 		disabled: (ch) => (ch === 'email' || ch === 'sms' ? channelDisabled(ch) : true),
 		on_change: (next) => {
-			if ((next === 'email' || next === 'sms') && !channelDisabled(next) && next !== activeChannel) {
+			if (
+				(next === 'email' || next === 'sms') &&
+				!channelDisabled(next) &&
+				next !== activeChannel
+			) {
 				optimisticChannel = next;
 				notifications?.on_channel(next);
 			}
@@ -82,7 +86,8 @@
 	});
 	const hasAnyDestination = $derived(
 		notifications !== undefined &&
-			(notifications.email !== null || (notifications.sms_available && notifications.phone !== null))
+			(notifications.email !== null ||
+				(notifications.sms_available && notifications.phone !== null))
 	);
 </script>
 
@@ -172,7 +177,9 @@
 					<div class="min-w-0 flex-1">
 						<p class="font-medium text-foreground">{t('Workspace alerts')}</p>
 						<p class="mt-0.5 text-meta">
-							{t('Send an email or SMS when the workspace needs an administrator. The bell always shows it.')}
+							{t(
+								'Send an email or SMS when the workspace needs an administrator. The bell always shows it.'
+							)}
 						</p>
 					</div>
 					<button
@@ -284,7 +291,9 @@
 			<p role="status" class="text-meta">
 				{#if !enabled}{t('Sounds are off.')}
 				{:else if status === 'unavailable'}{t('This browser does not support sound playback.')}
-				{:else if status === 'needs-gesture'}{t('Click Test sound to enable audio in this browser.')}
+				{:else if status === 'needs-gesture'}{t(
+						'Click Test sound to enable audio in this browser.'
+					)}
 				{:else if status === 'blocked'}{t(
 						'Audio is blocked or paused. Allow sound in your browser’s site settings, then click Test sound.'
 					)}

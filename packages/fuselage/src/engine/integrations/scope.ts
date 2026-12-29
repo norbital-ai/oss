@@ -60,9 +60,7 @@ export const ListeningScope = Schema.Struct({
 });
 export type ListeningScope = typeof ListeningScope.Type;
 
-export const decodeListeningScope = (
-	value: unknown
-): Option.Option<ListeningScope | null> =>
+export const decodeListeningScope = (value: unknown): Option.Option<ListeningScope | null> =>
 	value === null || value === undefined
 		? Option.some(null)
 		: Schema.decodeUnknownOption(ListeningScope)(value);
@@ -141,11 +139,7 @@ export function normalizeListeningScope(scope: ListeningScope | null): Listening
 }
 
 /** Whether a single sender/peer handle matches a configured pattern (exact canonical handle, or `@domain` for email). */
-function handleMatches(
-	kind: HandleKind | null,
-	pattern: string,
-	candidate: string
-): boolean {
+function handleMatches(kind: HandleKind | null, pattern: string, candidate: string): boolean {
 	const rawPattern = pattern.trim();
 	const rawCandidate = candidate.trim();
 	if (rawPattern === '' || rawCandidate === '') return false;
@@ -280,12 +274,20 @@ export function scopeSummaryParts(
 						)
 				: count === 0
 					? t('No DMs selected')
-					: t(count === 1 ? '{count} DM rule' : '{count} DM rules').replace('{count}', String(count))
+					: t(count === 1 ? '{count} DM rule' : '{count} DM rules').replace(
+							'{count}',
+							String(count)
+						)
 		);
 	}
 	const left = dm.mode === 'off' ? 0 : (dm.except?.length ?? 0);
 	if (left > 0)
-		parts.push(t(left === 1 ? '{count} sender left out' : '{count} senders left out').replace('{count}', String(left)));
+		parts.push(
+			t(left === 1 ? '{count} sender left out' : '{count} senders left out').replace(
+				'{count}',
+				String(left)
+			)
+		);
 	if (!isEmail) {
 		const groups = scope.groups ?? { mode: 'all' };
 		if (groups.mode === 'off') parts.push(t('Groups off'));
@@ -331,18 +333,20 @@ export const decodeClassifierConfigStrict = (
 	value: unknown
 ): { value: ClassifierConfig | null } | { problem: string } => {
 	if (value === null || value === undefined) return { value: null };
-	const decoded = Schema.decodeUnknownOption(ClassifierConfigSchema)(value, { onExcessProperty: 'error' });
+	const decoded = Schema.decodeUnknownOption(ClassifierConfigSchema)(value, {
+		onExcessProperty: 'error'
+	});
 	if (Option.isNone(decoded))
 		return {
-			problem: 'Choose a valid auto-processing configuration ({ enabled: boolean, guidance?: string, let_in?: string[], keep_out?: string[] }).'
+			problem:
+				'Choose a valid auto-processing configuration ({ enabled: boolean, guidance?: string, let_in?: string[], keep_out?: string[] }).'
 		};
 	return { value: normalizeClassifierConfig(decoded.value) };
 };
 
 /** Whether a connection automatically buffers, classifies and processes captured messages (default `true`). */
-export const classifierEnabled = (
-	classifier: ClassifierConfig | null | undefined
-): boolean => classifier?.enabled !== false;
+export const classifierEnabled = (classifier: ClassifierConfig | null | undefined): boolean =>
+	classifier?.enabled !== false;
 
 /** Trimmed optional guidance text for a connection's classifier, or `undefined` when empty/disabled. */
 export const classifierGuidance = (

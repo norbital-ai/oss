@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/ui",
-	"version": "0.0.148",
+	"version": "0.0.149",
 	"description": "Svelte views, inputs, primitives, layout and design tokens for Fuselage workspaces.",
 	"type": "module",
 	"sideEffects": [
@@ -77,7 +77,7 @@
 		"./assets/*": "./assets/*"
 	},
 	"scripts": {
-		"build": "node ../../scripts/build-package.ts svelte-package -i src -o {}",
+		"build": "bun ../../scripts/build-package.ts svelte-package -i src -o {}",
 		"prepack": "bun run turbo run build --filter=@norbital-ai/ui",
 		"lint": "svelte-check-native --tsconfig tsconfig.json && svelte-check-native --tsconfig tsconfig.tests.json"
 	},

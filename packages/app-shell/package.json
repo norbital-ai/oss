@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/app-shell",
-	"version": "0.0.8",
+	"version": "0.0.9",
 	"description": "A native iOS and Android shell for a Fuselage workspace: one norbital.app.ts per app, generated Capacitor projects, and the norbital-app CLI that builds and uploads them.",
 	"type": "module",
 	"sideEffects": false,
@@ -33,12 +33,12 @@
 		}
 	},
 	"scripts": {
-		"build": "node ../../scripts/build-package.ts sh -c \"tsc -p tsconfig.json --outDir {} && vite build --config runtime/vite.config.ts --outDir {}/runtime\"",
+		"build": "bun ../../scripts/build-package.ts sh -c \"tsc -p tsconfig.json --outDir {} && bun --bun vite build --config runtime/vite.config.ts --outDir {}/runtime\"",
 		"prepack": "bun run turbo run build --filter=@norbital-ai/app-shell",
 		"lint": "tsrs -p tsconfig.json --noEmit && tsrs -p runtime/tsconfig.json --noEmit && tsrs -p tests/tsconfig.json --noEmit"
 	},
 	"dependencies": {
-		"@effect/platform-node": "catalog:",
+		"@effect/platform-bun": "catalog:",
 		"effect": "catalog:"
 	},
 	"devDependencies": {

@@ -14,7 +14,11 @@ where it is.
 		open = false
 	}: {
 		/** What is wrong, each with the name of what it is about. */
-		problems: readonly { readonly at?: string | undefined; readonly label?: string | undefined; readonly text: string }[];
+		problems: readonly {
+			readonly at?: string | undefined;
+			readonly label?: string | undefined;
+			readonly text: string;
+		}[];
 		/** What the icon is called: "Problems: 2". */
 		summary: string;
 		side?: 'top' | 'bottom';
@@ -36,7 +40,11 @@ where it is.
 	<Popover.Content {side} align="end" max_width={420} class="wrap-anywhere">
 		<ul class="grid gap-2 text-sm" data-form-problem-list>
 			{#each problems as { at, label, text } (at ?? text)}
-				<li>{#if label}<span class="font-medium">{label}:</span>{' '}{/if}<span class="text-destructive">{text}</span></li>
+				<li>
+					{#if label}<span class="font-medium">{label}:</span>{' '}{/if}<span
+						class="text-destructive">{text}</span
+					>
+				</li>
 			{/each}
 		</ul>
 	</Popover.Content>

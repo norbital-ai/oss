@@ -19,6 +19,17 @@ import type { TenantDbShape } from './db/tenant-db.ts';
 import { sql } from './db/sql.ts';
 import type { WorkspaceNoticesShape } from './notifications/workspace.ts';
 import type { AgentsShape } from './services.ts';
+import {
+	admitFeedbackTool,
+	bulletinSubscribers,
+	decideBulletinRouteAccess,
+	decideBulletinTransition,
+	decideDuplicateReopen,
+	decideTicketLink,
+	isBulletinParticipant,
+	projectSentStatus,
+	transitionTaskEnded
+} from './bulletin.kernel.ts';
 
 const ParticipantMap = Schema.Record(
 	Schema.String,
@@ -90,9 +101,37 @@ const parseMentionTokens = (text: string): readonly string[] => {
 };
 
 const STOP_WORDS = new Set([
-	'the', 'and', 'for', 'with', 'that', 'this', 'from', 'have', 'when', 'does', 'into', 'will',
-	'been', 'were', 'they', 'their', 'about', 'after', 'before', 'could', 'would', 'should',
-	'please', 'need', 'needs', 'make', 'page', 'workspace', 'issue', 'ticket', 'error'
+	'the',
+	'and',
+	'for',
+	'with',
+	'that',
+	'this',
+	'from',
+	'have',
+	'when',
+	'does',
+	'into',
+	'will',
+	'been',
+	'were',
+	'they',
+	'their',
+	'about',
+	'after',
+	'before',
+	'could',
+	'would',
+	'should',
+	'please',
+	'need',
+	'needs',
+	'make',
+	'page',
+	'workspace',
+	'issue',
+	'ticket',
+	'error'
 ]);
 
 const normalizeLine = (text: string): string => text.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -129,17 +168,10 @@ const findRelated = (
 };
 
 const isParticipant = (row: Ticket, member: string): boolean =>
-	row.member === member || row.participants[member] !== undefined;
+	isBulletinParticipant(row.member, row.participants, member);
 
-const subscribersOf = (row: Ticket, exclude?: string): readonly string[] => {
-	const out = new Set<string>();
-	if (row.participants[row.member]?.subscribed !== false) out.add(row.member);
-	for (const [id, state] of Object.entries(row.participants)) {
-		if (state.subscribed) out.add(id);
-	}
-	if (exclude) out.delete(exclude);
-	return [...out];
-};
+const subscribersOf = (row: Ticket, exclude?: string): readonly string[] =>
+	bulletinSubscribers(row.member, row.participants, exclude);
 
 const linksFor = (row: Ticket, all: readonly Ticket[]): readonly TicketLink[] => {
 	const byId = new Map(all.map((t) => [t.id, t]));
@@ -186,7 +218,9 @@ const memberDetail = (
 	const isMe = (actor: string) => actor === viewerId || actor === viewerLabel;
 	const messages = row.events.flatMap(({ id, at, actor, entry }): MemberTicketMessage[] => {
 		if (entry._tag === 'Note' || entry._tag === 'MemberReply')
-			return [{ id, at, text: entry.text, by: isMe(actor) ? 'member' : 'administrator', author: actor }];
+			return [
+				{ id, at, text: entry.text, by: isMe(actor) ? 'member' : 'administrator', author: actor }
+			];
 		if (entry._tag === 'Comment' && entry.internal !== true)
 			return [
 				{
@@ -202,7 +236,6 @@ const memberDetail = (
 		return [];
 	});
 	const last = messages.at(-1) ?? null;
-	const status = sentStatus[row.status];
 	return {
 		ticket: {
 			id: row.id,
@@ -210,10 +243,7 @@ const memberDetail = (
 			kind: row.kind,
 			text: row.body,
 			title: row.title || row.body.slice(0, 80) || 'Feedback',
-			status:
-				status !== 'done' && status !== 'closed' && last?.by === 'administrator'
-					? 'answered'
-					: status,
+			status: projectSentStatus(row.status, last?.by ?? null),
 			created_at: row.created_at,
 			updated_at: row.updated_at,
 			last_reply: last
@@ -307,7 +337,9 @@ export function workspaceBulletin(
 		db
 			.rows(
 				StaffRow,
-				sql("SELECT id, name, email FROM sys_user WHERE active AND kind = 'staff' ORDER BY name, email, id")
+				sql(
+					"SELECT id, name, email FROM sys_user WHERE active AND kind = 'staff' ORDER BY name, email, id"
+				)
 			)
 			.pipe(
 				Effect.map((rows): readonly BulletinPerson[] =>
@@ -361,19 +393,25 @@ export function workspaceBulletin(
 	};
 
 	const taskEnded = Effect.fn('Bulletin.taskEnded')(function* (end: TaskEnd) {
-		if (!end.run.startsWith(runPrefix)) return false;
+		const decision = transitionTaskEnded({
+			run: end.run,
+			runPrefix,
+			currentStatus: 'working',
+			endState: end.state
+		});
+		if (!decision.apply) return false;
 		const at = yield* now;
 		const event: ThreadEvent = {
 			id: yield* newId,
 			actor: 'Norbius',
 			at,
 			entry:
-				end.state === 'question'
+				decision.entryKind === 'question'
 					? { _tag: 'Report', outcome: 'question', text: end.text }
 					: {
 							_tag: 'Lifecycle',
 							text:
-								end.state === 'confirm'
+								decision.entryKind === 'confirm'
 									? `Approval required for ${end.text}.`
 									: end.text || end.state
 						}
@@ -384,15 +422,17 @@ export function workspaceBulletin(
 				`UPDATE fus_bulletin SET status = $2, conversation = $3, updated_at = $4, events = events || $5::jsonb
 		 WHERE run = $1 AND status IN ('working','blocked') RETURNING *`,
 				end.run,
-				end.state === 'cancelled' ? 'open' : 'blocked',
+				decision.nextStatus,
 				end.conversation,
 				at,
 				[event]
 			)
 		);
 		if (!updated) return false;
-		if (updated.status === 'blocked') {
+		if (decision.notifyAdmin) {
 			yield* notifyAdmin(updated, event.id, 'Norbius needs your attention');
+		}
+		if (decision.notifySubscribers) {
 			yield* notifyMembers(
 				updated,
 				`${event.id}:status`,
@@ -426,7 +466,7 @@ export function workspaceBulletin(
 					)
 				: undefined;
 		if (duplicate !== undefined) {
-			const wasClosed = duplicate.status === 'done' || duplicate.status === 'dismissed';
+			const { wasClosed, nextStatus } = decideDuplicateReopen(duplicate.status);
 			const eventId = yield* newId;
 			const nextParticipants = {
 				...duplicate.participants,
@@ -452,7 +492,7 @@ export function workspaceBulletin(
 					`UPDATE fus_bulletin SET status = $2, body = $3, participants = $4::jsonb, events = events || $5::jsonb, updated_at = $6
 					WHERE id = $1 RETURNING *`,
 					duplicate.id,
-					wasClosed ? 'open' : duplicate.status,
+					nextStatus,
 					nextBody,
 					nextParticipants,
 					[event],
@@ -549,7 +589,9 @@ export function workspaceBulletin(
 				}
 			};
 			yield* db.write(
-				sql('UPDATE fus_bulletin SET events = events || $2::jsonb WHERE id = $1', target.id, [backlink])
+				sql('UPDATE fus_bulletin SET events = events || $2::jsonb WHERE id = $1', target.id, [
+					backlink
+				])
 			);
 		}
 		yield* notifyAdmin(row, id, 'New workspace feedback');
@@ -585,10 +627,13 @@ export function workspaceBulletin(
 		agents: AgentsShape | undefined
 	) {
 		const [group, id, action, extra] = path.split('/');
-		const personal = group === 'tickets';
-		if ((!personal && group !== 'improvements') || extra !== undefined) return yield* missing();
-		if (!personal && !admin)
-			return yield* FuselageError.make('forbidden', 'admission', 'Administrators only.');
+		const access = decideBulletinRouteAccess(group, extra, admin);
+		if (!access.ok) {
+			return yield* access.reason === 'forbidden'
+				? FuselageError.make('forbidden', 'admission', 'Administrators only.')
+				: missing();
+		}
+		const personal = access.personal;
 		const owner = personal ? member : null;
 		const text = typeof body['text'] === 'string' ? body['text'].trim() : '';
 		if (text.length > 4000) return yield* invalid('Message too long.');
@@ -597,14 +642,12 @@ export function workspaceBulletin(
 			const [people, rows] = yield* Effect.all([staff(), list(owner)]);
 			return {
 				people,
-				tickets: rows.map(
-					(row): TicketRef => ({
-						id: row.id,
-						number: row.number,
-						title: row.title,
-						status: row.status
-					})
-				)
+				tickets: rows.map((row): TicketRef => ({
+					id: row.id,
+					number: row.number,
+					title: row.title,
+					status: row.status
+				}))
 			};
 		}
 
@@ -627,7 +670,9 @@ export function workspaceBulletin(
 		const allRows = yield* listAll();
 		const row = yield* read(id, owner);
 		if (method === 'GET' && action === undefined)
-			return personal ? memberDetail(row, member, reporter, allRows) : adminDetail(row, member, allRows);
+			return personal
+				? memberDetail(row, member, reporter, allRows)
+				: adminDetail(row, member, allRows);
 
 		const entryId = yield* newId;
 		const at = yield* now;
@@ -644,7 +689,11 @@ export function workspaceBulletin(
 			};
 			const [updated] = yield* db.returning(
 				Ticket,
-				sql('UPDATE fus_bulletin SET participants = $2::jsonb WHERE id = $1 RETURNING *', id, nextParticipants)
+				sql(
+					'UPDATE fus_bulletin SET participants = $2::jsonb WHERE id = $1 RETURNING *',
+					id,
+					nextParticipants
+				)
 			);
 			if (!updated) return yield* missing();
 			return personal
@@ -658,11 +707,20 @@ export function workspaceBulletin(
 			const kind = body['kind'] === 'reference' ? 'reference' : 'solved_by';
 			const shouldClose = body['close'] !== false;
 			const target = allRows.find((r) => r.id === targetId);
-			if (!target || target.id === row.id) return yield* invalid('Select another ticket to link.');
+			if (!target) return yield* invalid('Select another ticket to link.');
+			const linkDecision = decideTicketLink({
+				sourceId: row.id,
+				sourceStatus: row.status,
+				targetId: target.id,
+				kind,
+				shouldClose
+			});
+			if (!linkDecision.ok) return yield* invalid('Select another ticket to link.');
 			const already = row.links.some((l) => l.target === target.id && l.kind === kind);
-			const nextLinks = already ? row.links : [...row.links, { target: target.id, kind, by: reporter, at }];
-			const closed = row.status === 'done' || row.status === 'dismissed';
-			const nextStatus = kind === 'solved_by' && shouldClose && !closed ? 'done' : row.status;
+			const nextLinks = already
+				? row.links
+				: [...row.links, { target: target.id, kind, by: reporter, at }];
+			const nextStatus = linkDecision.nextStatus;
 			const outEvent: ThreadEvent = {
 				id: entryId,
 				at,
@@ -701,7 +759,7 @@ export function workspaceBulletin(
 				}
 			};
 			const targetParticipants = { ...target.participants };
-			if (kind === 'solved_by') {
+			if (linkDecision.transferSubscribers) {
 				for (const sub of subscribersOf(row)) {
 					if (targetParticipants[sub] === undefined)
 						targetParticipants[sub] = { role: 'mentioned', subscribed: true };
@@ -730,15 +788,14 @@ export function workspaceBulletin(
 			return adminDetail(yield* read(id, null), member, refreshed);
 		}
 
-		const closed = row.status === 'done' || row.status === 'dismissed';
-		let next = row.status,
-			title = row.title,
+		let title = row.title,
 			run = row.run;
 		let nextParticipants = row.participants;
 		let nextLinks = row.links;
 		let mentionedIds: string[] = [];
 		let referencedTickets: Ticket[] = [];
 
+		let hasPendingApproval = false;
 		if ((action === 'dismiss' || action === 'done') && row.conversation) {
 			const pending = yield* db.one(
 				Schema.Struct({ id: Schema.String }),
@@ -747,20 +804,33 @@ export function workspaceBulletin(
 					row.conversation
 				)
 			);
-			if (Option.isSome(pending)) return yield* invalid('Resolve the pending approval first.');
+			hasPendingApproval = Option.isSome(pending);
 		}
+		const trimmedTitle = typeof body['title'] === 'string' ? body['title'].trim() : '';
+		const transition = decideBulletinTransition({
+			personal,
+			method,
+			action,
+			status: row.status,
+			hasConversation: row.conversation !== null,
+			hasPendingApproval,
+			agentsAvailable: agents !== undefined,
+			hasText: text.length > 0,
+			hasTitle: trimmedTitle.length > 0
+		});
+		if (!transition.ok) {
+			if (transition.reason === 'pending_approval')
+				return yield* invalid('Resolve the pending approval first.');
+			if (transition.reason === 'not_found') return yield* missing();
+			if (transition.reason === 'unavailable') return yield* unavailable();
+			return yield* invalid('This action is unavailable. Refresh the ticket.');
+		}
+		const next = transition.nextStatus;
 		let entry: Entry;
-		if (
-			method === 'PATCH' &&
-			!personal &&
-			action === undefined &&
-			typeof body['title'] === 'string' &&
-			body['title'].trim()
-		) {
-			title = body['title'].trim().slice(0, 120);
+		if (transition.kind === 'rename') {
+			title = trimmedTitle.slice(0, 120);
 			entry = { _tag: 'Lifecycle', text: 'Renamed' };
-		} else if (method !== 'POST' || (personal && action !== 'comment')) return yield* missing();
-		else if (action === 'comment' && text && (!personal || !closed)) {
+		} else if (transition.kind === 'comment') {
 			const people = yield* staff();
 			const picked = Array.isArray(body['mentions'])
 				? new Set(body['mentions'].filter((x): x is string => typeof x === 'string'))
@@ -810,37 +880,20 @@ export function workspaceBulletin(
 				...(mentions.length > 0 ? { mentions } : {}),
 				...(refs.length > 0 ? { refs } : {})
 			};
-		} else if (action === 'done' && !closed && row.status !== 'working') {
-			next = 'done';
+		} else if (transition.kind === 'done') {
 			entry = { _tag: 'Lifecycle', text: 'Marked as done' };
-		} else if (
-			action === 'dismiss' &&
-			!closed &&
-			(row.status !== 'working' || row.conversation !== null)
-		) {
-			next = 'dismissed';
+		} else if (transition.kind === 'dismiss') {
 			entry = { _tag: 'Lifecycle', text: 'Dismissed' };
-		} else if (action === 'reopen' && closed) {
-			next = 'open';
+		} else if (transition.kind === 'reopen') {
 			entry = { _tag: 'Lifecycle', text: 'Reopened' };
-		} else if (action === 'assign' && row.status === 'open') {
-			if (!agents) return yield* unavailable();
-			next = 'working';
+		} else if (transition.kind === 'assign') {
 			run = runPrefix + entryId;
 			entry = { _tag: 'Lifecycle', text: 'Assigned to Norbius' };
-		} else if (action === 'pause' && row.status === 'working' && row.conversation !== null) {
-			next = 'open';
+		} else if (transition.kind === 'pause') {
 			entry = { _tag: 'Lifecycle', text: 'Paused' };
-		} else if (
-			action === 'steer' &&
-			text &&
-			row.conversation &&
-			(row.status === 'working' || row.status === 'blocked')
-		) {
-			if (!agents) return yield* unavailable();
-			next = 'working';
+		} else {
 			entry = { _tag: 'Steer', text, delivered: true };
-		} else return yield* invalid('This action is unavailable. Refresh the ticket.');
+		}
 
 		const event: ThreadEvent = { id: entryId, at, actor: reporter, entry };
 		const [updated] = yield* db.returning(
@@ -857,7 +910,7 @@ export function workspaceBulletin(
 				[event],
 				row.status,
 				row.updated_at,
-				action === 'assign' ? null : row.conversation,
+				transition.resetConversation ? null : row.conversation,
 				row.events.length,
 				nextParticipants,
 				nextLinks
@@ -881,7 +934,9 @@ export function workspaceBulletin(
 				}
 			};
 			yield* db.write(
-				sql('UPDATE fus_bulletin SET events = events || $2::jsonb WHERE id = $1', ref.id, [backlink])
+				sql('UPDATE fus_bulletin SET events = events || $2::jsonb WHERE id = $1', ref.id, [
+					backlink
+				])
 			);
 		}
 
@@ -899,7 +954,7 @@ export function workspaceBulletin(
 					entryId
 				)
 			);
-		if (action === 'assign' && agents && run) {
+		if (transition.startAgent && agents && run) {
 			const related = linksFor(row, allRows);
 			const relatedBlock =
 				related.length === 0
@@ -918,17 +973,20 @@ export function workspaceBulletin(
 			yield* db.write(
 				sql('UPDATE fus_bulletin SET conversation=$2 WHERE run=$1', run, conversation)
 			);
-		} else if (action === 'steer' && agents && row.conversation) {
+		} else if (transition.notifyAgent && agents && row.conversation) {
 			yield* agents
 				.notify({ id: entryId, conversation: row.conversation, text })
 				.pipe(Effect.tapError(undo));
-		} else if ((action === 'pause' || action === 'dismiss') && row.conversation && agents) {
+		} else if (transition.stopAgent && row.conversation && agents) {
 			yield* agents.stop(row.conversation);
 		}
 
 		if (action === 'comment') {
 			const mentionedSet = new Set(mentionedIds);
-			const recipients = [...subscribersOf(updated, member), ...mentionedIds.filter((m) => m !== member)];
+			const recipients = [
+				...subscribersOf(updated, member),
+				...mentionedIds.filter((m) => m !== member)
+			];
 			yield* notifyMembers(
 				updated,
 				entryId,
@@ -939,7 +997,12 @@ export function workspaceBulletin(
 						: `${reporter} commented on #${updated.number}`,
 				text
 			);
-			if (personal) yield* notifyAdmin(updated, `${entryId}:admin`, `${reporter} commented on #${updated.number}`);
+			if (personal)
+				yield* notifyAdmin(
+					updated,
+					`${entryId}:admin`,
+					`${reporter} commented on #${updated.number}`
+				);
 		} else if (next !== row.status) {
 			yield* notifyMembers(
 				updated,
@@ -961,12 +1024,15 @@ export function workspaceBulletin(
 			const loaded = typeof tools === 'function' ? await tools(authority, subject) : (tools ?? []);
 			const actor = authority.actor;
 			if (
-				actor.kind !== 'member' ||
-				actor.external ||
-				authority.preview !== undefined ||
-				'kiosk' in authority ||
-				authority.render ||
-				loaded.some((tool) => tool.name === 'feedback')
+				!admitFeedbackTool({
+					actorKind: actor.kind,
+					external: actor.kind === 'member' ? actor.external : false,
+					hasPreview: authority.preview !== undefined,
+					isKiosk: 'kiosk' in authority,
+					isRender: Boolean(authority.render),
+					alreadyRegistered: loaded.some((tool) => tool.name === 'feedback')
+				}) ||
+				actor.kind !== 'member'
 			)
 				return loaded;
 			const tool: HostTool = {

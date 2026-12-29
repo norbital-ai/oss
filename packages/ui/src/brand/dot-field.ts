@@ -322,7 +322,10 @@ export function attach_dot_field<Seed, State extends string>(
 			// A faint surface under the dots, far to near, so the shape shows through the lattice
 			// at a size where the dots alone would read as a smudge.
 			const faces = geometry.faces(seeds, targetState).map(([a, b, c, d]) => {
-				const pa = points[a], pb = points[b], pc = points[c], pd = points[d];
+				const pa = points[a],
+					pb = points[b],
+					pc = points[c],
+					pd = points[d];
 				if (pa === undefined || pb === undefined || pc === undefined || pd === undefined)
 					throw new RangeError('A dot geometry face names a missing seed.');
 				const quad = [pa, pb, pc, pd] as const;
@@ -450,6 +453,7 @@ export function attach_dot_field<Seed, State extends string>(
 	});
 	root.addEventListener('pointerenter', enter);
 	root.addEventListener('pointerleave', leave);
+	window.addEventListener('fuselage:theme', redraw);
 	document.addEventListener('visibilitychange', updateVisibility);
 	motionQuery.addEventListener('change', updateMotionPreference);
 	start();
@@ -460,6 +464,7 @@ export function attach_dot_field<Seed, State extends string>(
 		changes.disconnect();
 		root.removeEventListener('pointerenter', enter);
 		root.removeEventListener('pointerleave', leave);
+		window.removeEventListener('fuselage:theme', redraw);
 		document.removeEventListener('visibilitychange', updateVisibility);
 		motionQuery.removeEventListener('change', updateMotionPreference);
 	};

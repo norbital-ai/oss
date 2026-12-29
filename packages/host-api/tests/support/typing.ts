@@ -1,6 +1,14 @@
 /// <reference types="node" />
 // Workspaces for the type service's tests: a folder of files with a small `node_modules`, asked about as an editor would.
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +23,9 @@ const INSTALLED = fileURLToPath(new URL('../../../../node_modules', import.meta.
 
 /** Files what a test file's packages are in a store of the run's own: made-up ones never reach this user's. */
 export const ownStore = () => {
-	beforeAll(() => void vi.stubEnv('XDG_CACHE_HOME', realpathSync(process.env['NORBITAL_TYPES'] ?? tmpdir())));
+	beforeAll(
+		() => void vi.stubEnv('XDG_CACHE_HOME', realpathSync(process.env['NORBITAL_TYPES'] ?? tmpdir()))
+	);
 	afterAll(() => void vi.unstubAllEnvs());
 };
 /** A folder with these files, gone when its test ends. */
@@ -44,7 +54,11 @@ export const modules = (files: Files = {}) =>
 const FUSELAGE = '@norbital-ai/fuselage';
 /** A Fuselage whose declarations for scripts say which release it is. */
 export const fuselage = (release: string): Files => ({
-	[`${FUSELAGE}/package.json`]: JSON.stringify({ name: FUSELAGE, version: '1.0.0', types: './build/script-types.d.ts' }),
+	[`${FUSELAGE}/package.json`]: JSON.stringify({
+		name: FUSELAGE,
+		version: '1.0.0',
+		types: './build/script-types.d.ts'
+	}),
 	[`${FUSELAGE}/build/script-types.d.ts`]: `declare module '${FUSELAGE}' { export type Release = '${release}'; }\n`
 });
 export const TSCONFIG = {
@@ -97,7 +111,11 @@ export const scripts = (types: Types, id: string, packages: string, names = 'exp
 			return {
 				workspace,
 				check: (code: string, scopeDts = '', inputType?: string) =>
-					types.check(workspace, { code, scopeDts, ...(inputType === undefined ? {} : { inputType }) }),
+					types.check(workspace, {
+						code,
+						scopeDts,
+						...(inputType === undefined ? {} : { inputType })
+					}),
 				graph: (...moduleFiles: readonly (readonly [string, string])[]) =>
 					types.check(workspace, { code: '', scopeDts: '', moduleFiles }),
 				describe: (preamble: string, ...expressions: readonly string[]) =>

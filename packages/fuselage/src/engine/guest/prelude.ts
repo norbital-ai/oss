@@ -3,7 +3,6 @@
 // and never become globals; it returns `{ start, take, give }` for the host to call.
 // Kept as `String.raw` so regex escapes survive; its text holds no backtick and no `${`.
 
-
 export const PRELUDE = String.raw`
 'use strict';
 const hostLog = $0, hostRandom = $1, hostDigest = $2, hostAsset = $3;
@@ -357,7 +356,10 @@ define('clearTimeout', function clearTimeout(id) { timers.delete(id); });
 let queue = [], state = null, ids = 0;
 const inflight = new Map();
 const frame = () => {
-	for (const line of String(new Error().stack).split('\n').slice(1)) if (!line.includes('fuselage:prelude')) return line.trim();
+	for (const line of String(new Error().stack).split('\n')) {
+		const text = line.trim();
+		if (text !== '' && text !== 'Error' && !text.includes('fuselage:prelude')) return text;
+	}
 	return 'unknown';
 };
 // the guest edge (decl/runtime/guest.ts) calls it with the site it captured when the author called the member
@@ -396,7 +398,8 @@ const errorMessage = (e) => {
 const failure = (e) => {
 	if (isObject(e) && e.kind === 'refused') return ['refused', String(e.message), e.field === undefined ? null : String(e.field), typeof e.row === 'number' ? e.row : null, JSON.stringify({ code: typeof e.code === 'string' ? e.code : 'refused', key: e.key, values: e.values, rows: e.rows, rule: e.rule, data: e.data, records: e.records, invocation: e.invocation })];
 	const kind = isObject(e) && typeof e.kind === 'string' ? [e.kind] : [];
-	if (e instanceof Error) return ['error', e.name, errorMessage(e), String(e.stack || ''), ...kind];
+	if (e instanceof Error || (isObject(e) && typeof e.name === 'string' && typeof e.message === 'string'))
+		return ['error', e.name, errorMessage(e), String(e.stack || ''), ...kind];
 	return ['error', 'Error', show(e), '', ...kind];
 };
 

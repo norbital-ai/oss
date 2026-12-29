@@ -125,7 +125,11 @@ const manifest: EngineManifest = {
 		}
 	},
 	integrations: {
-		erp: { description: 'ERP', driver: 'http', http: { base_url: 'https://erp.example', idempotent_writes: true } }
+		erp: {
+			description: 'ERP',
+			driver: 'http',
+			http: { base_url: 'https://erp.example', idempotent_writes: true }
+		}
 	},
 	policies: {
 		sync_policy: {
@@ -368,7 +372,9 @@ const buildFixture = Effect.fnUntraced(function* () {
 	) => {
 		t.fakes.links.answer = (_instance, input) =>
 			Schema.decodeUnknownEffect(HttpReqSchema)(input).pipe(
-				Effect.mapError(() => new FacilityFailure({ kind: 'invalid', message: 'Bad fake HTTP op' })),
+				Effect.mapError(
+					() => new FacilityFailure({ kind: 'invalid', message: 'Bad fake HTTP op' })
+				),
 				Effect.map(handler)
 			);
 	};
@@ -413,10 +419,8 @@ const runSync = (
 		return yield* found.value({}, { id, starter: null, cause: 'manual', attempts: 1 });
 	}).pipe(Effect.provide(f.context));
 
-const countSql = (
-	f: Effect.Success<ReturnType<typeof buildFixture>>,
-	text: string
-) => f.db.value(Schema.Number, { text, params: [] });
+const countSql = (f: Effect.Success<ReturnType<typeof buildFixture>>, text: string) =>
+	f.db.value(Schema.Number, { text, params: [] });
 
 const startAuto = (
 	f: Effect.Success<ReturnType<typeof buildFixture>>,
@@ -479,11 +483,19 @@ describe('Unified Stream & High-Load Sync Fuzz Suite', () => {
 				const TOTAL_PAGES = 65;
 				const PER_PAGE = 47;
 				const expected = new Map<string, { title: string; version: number; deleted: boolean }>();
-				const pages: Array<Array<{ $id: string; $version: string; $deleted?: true; code?: string; title?: string }>> = [];
+				const pages: Array<
+					Array<{ $id: string; $version: string; $deleted?: true; code?: string; title?: string }>
+				> = [];
 				const rng = mulberry32(424242);
 
 				for (let p = 0; p < TOTAL_PAGES; p++) {
-					const pageRows: Array<{ $id: string; $version: string; $deleted?: true; code?: string; title?: string }> = [];
+					const pageRows: Array<{
+						$id: string;
+						$version: string;
+						$deleted?: true;
+						code?: string;
+						title?: string;
+					}> = [];
 					for (let j = 0; j < PER_PAGE; j++) {
 						const idx = p * PER_PAGE + j;
 						// Inject cross-chunk duplicate IDs with random newer/older versions
@@ -722,10 +734,7 @@ describe('Unified Stream & High-Load Sync Fuzz Suite', () => {
 				});
 
 				// where.in with 2,500 items works in 1 crossing; 10,001 items still rejected!
-				yield* f.createRows('projects', [
-					{ code: 'P-00000' },
-					{ code: 'P-02499' }
-				]);
+				yield* f.createRows('projects', [{ code: 'P-00000' }, { code: 'P-02499' }]);
 				const okRunId = yield* startAuto(f, 'big_in_lookup', { count: 2500 });
 				yield* f.t.run_due();
 				const okView = Option.getOrUndefined(
@@ -800,7 +809,9 @@ describe('Unified Stream & High-Load Sync Fuzz Suite', () => {
 				yield* f.db.write({ text: "UPDATE projects SET code = 'C' || code", params: [] });
 				const second = yield* startAuto(f, 'bulk_generate', {});
 				yield* f.t.run_due();
-				expect(yield* countSql(f, "SELECT count(*)::int FROM outputs WHERE code LIKE 'OUT-CB-%'")).toBe(60);
+				expect(
+					yield* countSql(f, "SELECT count(*)::int FROM outputs WHERE code LIKE 'OUT-CB-%'")
+				).toBe(60);
 				const view = Option.getOrUndefined(
 					yield* f.runs.view(f.adminAuth, second).pipe(Effect.provide(f.context))
 				);
@@ -927,12 +938,10 @@ describe('Unified Stream & High-Load Sync Fuzz Suite', () => {
 						);
 					}
 
-					const orderedKeys = (
-						yield* f.db.rows(Schema.Struct({ external_key: Schema.String }), {
-							text: 'SELECT external_key FROM projects ORDER BY id ASC',
-							params: []
-						})
-					).map((r) => r.external_key);
+					const orderedKeys = (yield* f.db.rows(Schema.Struct({ external_key: Schema.String }), {
+						text: 'SELECT external_key FROM projects ORDER BY id ASC',
+						params: []
+					})).map((r) => r.external_key);
 					const oracle = new Map<string, { title: string; version: number; deleted: boolean }>();
 					const perKeyRows = new Map<
 						string,
@@ -941,7 +950,13 @@ describe('Unified Stream & High-Load Sync Fuzz Suite', () => {
 					for (let p = 0; p < orderedKeys.length; p++) {
 						const key = orderedKeys[p] ?? '';
 						const rowCount = Math.floor(rng() * 40);
-						const list: Array<{ $id: string; $version: string; $deleted?: true; code?: string; title?: string }> = [];
+						const list: Array<{
+							$id: string;
+							$version: string;
+							$deleted?: true;
+							code?: string;
+							title?: string;
+						}> = [];
 						for (let j = 0; j < rowCount; j++) {
 							const targetP = p > 0 && rng() < 0.15 ? Math.floor(rng() * p) : p;
 							const targetJ = rng() < 0.2 ? Math.floor(rng() * 5) : j;
@@ -955,7 +970,12 @@ describe('Unified Stream & High-Load Sync Fuzz Suite', () => {
 							if (del) {
 								list.push({ $id: rid, $version: String(ver), $deleted: true });
 							} else {
-								list.push({ $id: rid, $version: String(ver), code: rid, title: `Fz-${seed}-${p}-${j}` });
+								list.push({
+									$id: rid,
+									$version: String(ver),
+									code: rid,
+									title: `Fz-${seed}-${p}-${j}`
+								});
 							}
 						}
 						perKeyRows.set(key, list);

@@ -125,7 +125,13 @@ const workspace = () =>
 					.map((row) => row.title)
 					.sort();
 			});
-		return { context, act, titles, ranked, dispatcher: (yield* t.as(t.member(['dispatch']))).authority };
+		return {
+			context,
+			act,
+			titles,
+			ranked,
+			dispatcher: (yield* t.as(t.member(['dispatch']))).authority
+		};
 	});
 // every test reads the same rows: seeded once per file
 const seeded = Layer.effectDiscard(

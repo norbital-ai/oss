@@ -27,7 +27,7 @@
 		resolveConnectionState,
 		troubleOf,
 		type ConnectionAction
-	} from './connection-fsm.ts';
+	} from './connection-fsm.kernel.ts';
 	import { shell_zh, time_ago } from '../shell/i18n.ts';
 	import {
 		driverIcon,
@@ -121,7 +121,8 @@
 	} = $props();
 
 	const t = $derived(
-		customT ?? ((key: string) => (locale.toLowerCase().startsWith('zh') ? (shell_zh()[key] ?? key) : key))
+		customT ??
+			((key: string) => (locale.toLowerCase().startsWith('zh') ? (shell_zh()[key] ?? key) : key))
 	);
 
 	const say = $derived(sayOf(t, locale));
@@ -261,13 +262,7 @@
 		const sole = effectiveProviders.length === 1 ? offered[0] : undefined;
 		if (sole !== undefined && sole.setup.kind === 'oauth') {
 			reserveSignIn();
-			fork(
-				settle(
-					source !== null
-						? source.pair({})
-						: client(target).pair({}).pipe(Effect.asVoid)
-				)
-			);
+			fork(settle(source !== null ? source.pair({}) : client(target).pair({}).pipe(Effect.asVoid)));
 		}
 	}
 
@@ -398,14 +393,13 @@
 	{@const effectiveProviders =
 		status?.providers !== undefined && status.providers.length > 0 ? status.providers : providers}
 	{@const offered = effectiveProviders.filter((p) => p.available !== false)}
-	{@const available =
-		!providers_ready
-			? true
-			: effectiveProviders.length > 0
-				? offered.length > 0
-				: status !== null && status.providers !== undefined
-					? status.providers.length > 0
-					: true}
+	{@const available = !providers_ready
+		? true
+		: effectiveProviders.length > 0
+			? offered.length > 0
+			: status !== null && status.providers !== undefined
+				? status.providers.length > 0
+				: true}
 	{@const picked = status?.providers?.find((p) => p.id === status.provider)}
 	{@const heading = picked ?? (effectiveProviders.length === 1 ? effectiveProviders[0] : undefined)}
 	{@const displayName =
@@ -420,7 +414,9 @@
 	{@const working = busy || source?.busy === true}
 	{@const effectiveStored =
 		transition === 'disconnected_locally' &&
-		(status === null ? storedStatus === null || storedStatus.state === 'unpaired' : status.state === 'unpaired')
+		(status === null
+			? storedStatus === null || storedStatus.state === 'unpaired'
+			: status.state === 'unpaired')
 			? { ...(storedStatus ?? {}), state: 'unpaired' as const, code: 'disconnected' }
 			: storedStatus}
 	{@const snapshot = resolveConnectionState(
@@ -473,14 +469,18 @@
 		<!-- one row at every width: what the card is, then what to do with it; the badge drops under the name before they part -->
 		<div class="flex min-w-0 items-start gap-3 p-4">
 			<div class="flex min-w-0 flex-1 items-start gap-3">
-				<span class="grid size-9 shrink-0 place-items-center rounded-control border border-border bg-background">
+				<span
+					class="grid size-9 shrink-0 place-items-center rounded-control border border-border bg-background"
+				>
 					<Icon name={displayIcon} class="size-5" />
 				</span>
 				<Stack gap="xs" class="min-w-0 flex-1">
 					<div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
 						<p
 							{@attach tourAnchor(
-								providers_ready && (available || instance !== null) && !readonly ? tourId : undefined
+								providers_ready && (available || instance !== null) && !readonly
+									? tourId
+									: undefined
 							)}
 							class="min-w-0 truncate text-sm font-medium text-foreground"
 						>
@@ -500,11 +500,17 @@
 								<Stack gap="md">
 									<HealthFacts facts={health.facts} {t} {locale} />
 									{#if syncRead._tag === 'loading'}
-										<p role="status" aria-busy="true" class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+										<p
+											role="status"
+											aria-busy="true"
+											class="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+										>
 											<Spinner class="size-3.5" />{t('Loading…')}
 										</p>
 									{:else if syncRead._tag === 'failed'}
-										<p role="alert" class="line-clamp-3 text-xs break-words text-destructive">{t(syncRead.message)}</p>
+										<p role="alert" class="line-clamp-3 text-xs break-words text-destructive">
+											{t(syncRead.message)}
+										</p>
 									{/if}
 								</Stack>
 							</ConnectionMark>
@@ -517,7 +523,10 @@
 						{/if}
 					</div>
 					{#if snapshot.phase === 'connected' && snapshot.account !== null && snapshot.account !== ''}
-						<p class="truncate text-meta" data-connection-success={transition === 'paired_now' ? '' : undefined}>
+						<p
+							class="truncate text-meta"
+							data-connection-success={transition === 'paired_now' ? '' : undefined}
+						>
 							{snapshot.account}
 						</p>
 					{:else if !available}
@@ -556,9 +565,15 @@
 				{#if acts}
 					<Button
 						variant={snapshot.cta.variant}
-						disabled={snapshot.cta.disabled || (snapshot.cta.action === 'install' && create === undefined)}
+						disabled={snapshot.cta.disabled ||
+							(snapshot.cta.action === 'install' && create === undefined)}
 						data-connector-action={snapshot.cta.action}
-						data-connect={snapshot.cta.action === 'connect' || snapshot.cta.action === 'reconnect' || snapshot.cta.action === 'retry' || snapshot.cta.action === 'install' ? '' : undefined}
+						data-connect={snapshot.cta.action === 'connect' ||
+						snapshot.cta.action === 'reconnect' ||
+						snapshot.cta.action === 'retry' ||
+						snapshot.cta.action === 'install'
+							? ''
+							: undefined}
 						data-disconnect={snapshot.cta.action === 'disconnect' ? '' : undefined}
 						data-cancel-setup={snapshot.cta.action === 'cancel' ? '' : undefined}
 						onclick={() => runAction(snapshot.cta.action, displayName, effectiveProviders, source)}

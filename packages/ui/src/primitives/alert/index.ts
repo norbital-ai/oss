@@ -2,8 +2,4 @@ import Description from './alert-description.svelte';
 import Title from './alert-title.svelte';
 import Root from './alert.svelte';
 
-export {
-	Description,
-	Root,
-	Title
-};
+export { Description, Root, Title };

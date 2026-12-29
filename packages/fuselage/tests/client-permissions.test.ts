@@ -39,7 +39,10 @@ const read: WireRead = { m: 'view', a: [{ jobs: {} }], permissions: true };
 const until = (ready: () => boolean) =>
 	Effect.repeat(Effect.sleep('2 millis'), { until: ready, times: 500 });
 /** The page client over a scripted host: what it registered and asked, and its stream. */
-const page = (live: 'stream' | 'snapshot', answers: (body: typeof QBody.Type) => unknown = () => ({})) =>
+const page = (
+	live: 'stream' | 'snapshot',
+	answers: (body: typeof QBody.Type) => unknown = () => ({})
+) =>
 	Effect.gen(function* () {
 		const registered: LiveBody[] = [],
 			asked: (typeof QBody.Type)[] = [];
@@ -69,52 +72,57 @@ const page = (live: 'stream' | 'snapshot', answers: (body: typeof QBody.Type) =>
 		return { fuselage, registered, asked, push, connected: () => source.onmessage !== null };
 	});
 
-it.live('the rows show first; their permissions follow without moving them, and leave with their row', () =>
-	Effect.scoped(
-		Effect.gen(function* () {
-			const { fuselage, registered, push, connected } = yield* page('stream');
-			const query = fuselage.native_query(read, Jobs);
-			const rows = watched(() => query.current?.jobs),
-				permissions = watched(() => query.permissions.rows['jobs']),
-				failures = watched(() => query.permissions.error?.message);
-			yield* until(connected);
-			push({ t: 'hello', conn: 'c1', v: 1 });
-			yield* until(() => registered.some(({ add }) => (add?.length ?? 0) > 0));
-			const [add] = registered.flatMap((body) => body.add ?? []);
-			// one registration holds the rows and the permissions
-			expect(registered.flatMap((body) => body.add ?? [])).toHaveLength(1);
-			expect(add?.read).toEqual(read);
-			const view = add?.view ?? '';
-			push({ t: 'answer', view, v: 1, value: jobs('a', 'b') });
-			yield* until(() => query.current !== undefined);
-			expect(query.current).toEqual(jobs('a', 'b'));
-			expect(query.permissions.rows['jobs']?.['j-a']).toBeUndefined();
-			const shown = rows.seen.length;
-			push({ t: 'permissions', view, rows: { jobs: { 'j-a': permission('j-a'), 'j-b': null } } });
-			yield* until(() => permissions.seen.at(-1)?.['j-a'] !== undefined);
-			expect(query.permissions.rows).toEqual({ jobs: { 'j-a': permission('j-a'), 'j-b': null } });
-			// a later pass names the rows it judged: the others keep theirs
-			push({ t: 'permissions', view, rows: { jobs: { 'j-a': permission('j-a', 2) } } });
-			yield* until(() => permissions.seen.at(-1)?.['j-a']?.revision === 2);
-			expect(query.permissions.rows['jobs']).toEqual({ 'j-a': permission('j-a', 2), 'j-b': null });
-			expect(rows.seen).toHaveLength(shown);
-			// a failure stands beside the last permissions until the next ones
-			push({ t: 'unjudged', view, code: 'busy', message: 'The database is busy.' });
-			yield* until(() => failures.seen.at(-1) !== undefined);
-			expect(query.permissions.error).toMatchObject({
-				code: 'busy',
-				message: 'This workspace is busy. Please try again shortly.'
-			});
-			expect(query.permissions.rows['jobs']?.['j-a']?.revision).toBe(2);
-			expect(query.error).toBeUndefined();
-			push({ t: 'answer', view, v: 2, value: jobs('b') });
-			push({ t: 'permissions', view, rows: { jobs: { 'j-b': permission('j-b') } } });
-			yield* until(() => permissions.seen.at(-1)?.['j-b'] !== null);
-			expect(query.permissions.rows).toEqual({ jobs: { 'j-b': permission('j-b') } });
-			expect(query.permissions.error).toBeUndefined();
-			for (const { stop } of [rows, permissions, failures]) stop();
-		})
-	)
+it.live(
+	'the rows show first; their permissions follow without moving them, and leave with their row',
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { fuselage, registered, push, connected } = yield* page('stream');
+				const query = fuselage.native_query(read, Jobs);
+				const rows = watched(() => query.current?.jobs),
+					permissions = watched(() => query.permissions.rows['jobs']),
+					failures = watched(() => query.permissions.error?.message);
+				yield* until(connected);
+				push({ t: 'hello', conn: 'c1', v: 1 });
+				yield* until(() => registered.some(({ add }) => (add?.length ?? 0) > 0));
+				const [add] = registered.flatMap((body) => body.add ?? []);
+				// one registration holds the rows and the permissions
+				expect(registered.flatMap((body) => body.add ?? [])).toHaveLength(1);
+				expect(add?.read).toEqual(read);
+				const view = add?.view ?? '';
+				push({ t: 'answer', view, v: 1, value: jobs('a', 'b') });
+				yield* until(() => query.current !== undefined);
+				expect(query.current).toEqual(jobs('a', 'b'));
+				expect(query.permissions.rows['jobs']?.['j-a']).toBeUndefined();
+				const shown = rows.seen.length;
+				push({ t: 'permissions', view, rows: { jobs: { 'j-a': permission('j-a'), 'j-b': null } } });
+				yield* until(() => permissions.seen.at(-1)?.['j-a'] !== undefined);
+				expect(query.permissions.rows).toEqual({ jobs: { 'j-a': permission('j-a'), 'j-b': null } });
+				// a later pass names the rows it judged: the others keep theirs
+				push({ t: 'permissions', view, rows: { jobs: { 'j-a': permission('j-a', 2) } } });
+				yield* until(() => permissions.seen.at(-1)?.['j-a']?.revision === 2);
+				expect(query.permissions.rows['jobs']).toEqual({
+					'j-a': permission('j-a', 2),
+					'j-b': null
+				});
+				expect(rows.seen).toHaveLength(shown);
+				// a failure stands beside the last permissions until the next ones
+				push({ t: 'unjudged', view, code: 'busy', message: 'The database is busy.' });
+				yield* until(() => failures.seen.at(-1) !== undefined);
+				expect(query.permissions.error).toMatchObject({
+					code: 'busy',
+					message: 'This workspace is busy. Please try again shortly.'
+				});
+				expect(query.permissions.rows['jobs']?.['j-a']?.revision).toBe(2);
+				expect(query.error).toBeUndefined();
+				push({ t: 'answer', view, v: 2, value: jobs('b') });
+				push({ t: 'permissions', view, rows: { jobs: { 'j-b': permission('j-b') } } });
+				yield* until(() => permissions.seen.at(-1)?.['j-b'] !== null);
+				expect(query.permissions.rows).toEqual({ jobs: { 'j-b': permission('j-b') } });
+				expect(query.permissions.error).toBeUndefined();
+				for (const { stop } of [rows, permissions, failures]) stop();
+			})
+		)
 );
 
 it.live('a read awaited once asks for its rows alone', () =>
@@ -137,7 +145,10 @@ it.live('without a stream the rows show before their permissions are asked for',
 					: { permissions: [{ jobs: { 'j-a': permission('j-a') } }] })
 			}));
 			const query = fuselage.native_query(read, Jobs);
-			const seen = watched(() => [query.current !== undefined, query.permissions.rows['jobs'] !== undefined]);
+			const seen = watched(() => [
+				query.current !== undefined,
+				query.permissions.rows['jobs'] !== undefined
+			]);
 			yield* until(() => seen.seen.at(-1)?.[1] === true);
 			expect(asked.map(({ reads }) => reads[0]?.permissions)).toEqual([undefined, true]);
 			expect(seen.seen).toContainEqual([true, false]);

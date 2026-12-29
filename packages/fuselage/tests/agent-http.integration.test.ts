@@ -12,7 +12,11 @@ import { Agents } from '../src/engine/services.ts';
 import { Ai } from '../src/engine/ports.ts';
 import type { AiEvent } from '@norbital-ai/host-api';
 import { type AiResponse, Port } from '@norbital-ai/host-api';
-import { ImprovementDetailResponse, CreateTicketResponseSchema, MemberTicketDetail } from '../src/protocol/bulletin.ts';
+import {
+	ImprovementDetailResponse,
+	CreateTicketResponseSchema,
+	MemberTicketDetail
+} from '../src/protocol/bulletin.ts';
 import { ActReply, AgentRow, WireError } from '../src/protocol/schema.ts';
 import { ActRefused } from '../src/decl/errors.ts';
 import { act_failure } from '../src/decl/errors/act.ts';
@@ -220,10 +224,15 @@ it.live('delegates a standalone ticket and returns the private answer to the adm
 				Effect.flatMap(Schema.decodeUnknownEffect(Schema.Struct({ value: schema }))),
 				Effect.map(({ value }) => value)
 			);
-		const ticket = yield* read(CreateTicketResponseSchema,
-			yield* call('ann', 'POST', root + 'tickets', { text: 'Help with quotes' }));
+		const ticket = yield* read(
+			CreateTicketResponseSchema,
+			yield* call('ann', 'POST', root + 'tickets', { text: 'Help with quotes' })
+		);
 		const path = root + 'improvements/' + ticket.id;
-		const assigned = yield* read(ImprovementDetailResponse, yield* call('adm', 'POST', path + '/assign', {}));
+		const assigned = yield* read(
+			ImprovementDetailResponse,
+			yield* call('adm', 'POST', path + '/assign', {})
+		);
 		expect(assigned.thread.conversation).toBeTruthy();
 		// A system agent runs detached, beyond the HTTP response and the interactive queue.
 		const result = yield* call('adm', 'GET', path).pipe(
@@ -232,7 +241,10 @@ it.live('delegates a standalone ticket and returns the private answer to the adm
 		);
 		expect(result.thread.status).toBe('blocked');
 		expect(result.timeline.at(-1)?.entry).toMatchObject({ text: 'ok' });
-		const member = yield* read(MemberTicketDetail, yield* call('ann', 'GET', root + 'tickets/' + ticket.id));
+		const member = yield* read(
+			MemberTicketDetail,
+			yield* call('ann', 'GET', root + 'tickets/' + ticket.id)
+		);
 		expect(member.messages).toEqual([]);
 	})
 );
@@ -252,16 +264,14 @@ describe('conversation controls over /__fuselage/act', () => {
 						goal: 'missing landmark'
 					};
 					const parseSse = (raw: string) =>
-						raw
-							.split(/\r?\n\r?\n/)
-							.flatMap((block) => {
-								const data = block
-									.split(/\r?\n/)
-									.filter((line) => line.startsWith('data:'))
-									.map((line) => line.slice(5).trimStart())
-									.join('\n');
-								return data ? [JSON.parse(data)] : [];
-							});
+						raw.split(/\r?\n\r?\n/).flatMap((block) => {
+							const data = block
+								.split(/\r?\n/)
+								.filter((line) => line.startsWith('data:'))
+								.map((line) => line.slice(5).trimStart())
+								.join('\n');
+							return data ? [JSON.parse(data)] : [];
+						});
 					const rejected = yield* call('adm', 'POST', root + 'plan', input);
 					expect(rejected.status).toBe(200);
 					expect(rejected.headers.get('content-type')).toContain('text/event-stream');
@@ -476,7 +486,12 @@ describe('conversation controls over /__fuselage/act', () => {
 								tag: 'reply',
 								receipts: [],
 								asked: true,
-								question: { question: 'Which account?', items: [{ prompt: 'Which account?', kind: 'single', options: ['Singapore', 'Malaysia'] }] }
+								question: {
+									question: 'Which account?',
+									items: [
+										{ prompt: 'Which account?', kind: 'single', options: ['Singapore', 'Malaysia'] }
+									]
+								}
 							}
 						},
 						{
@@ -605,10 +620,20 @@ describe('conversation controls over /__fuselage/act', () => {
 					expect((yield* agent.conversation(child)).status).toBe('stopped');
 					// the runs its script's calls started or queued, each once
 					const assistant = crypto.randomUUID(),
-						crossed = (seq: number, tool: string, runs?: readonly string[]) => ({ seq, tool, ms: 1, ok: true, ...(runs && { runs }) });
+						crossed = (seq: number, tool: string, runs?: readonly string[]) => ({
+							seq,
+							tool,
+							ms: 1,
+							ok: true,
+							...(runs && { runs })
+						});
 					yield* t.db.write({
 						text: `INSERT INTO sys_message (id,conversation,role,content) VALUES ($1,$2,'assistant',$3::jsonb)`,
-						params: [assistant, c, { text: '', toolCalls: [{ id: 'call', name: 'run_js', input: {} }] }]
+						params: [
+							assistant,
+							c,
+							{ text: '', toolCalls: [{ id: 'call', name: 'run_js', input: {} }] }
+						]
 					});
 					yield* t.db.write({
 						text: `INSERT INTO sys_message (id, conversation, role, content) VALUES ($1, $2, 'tool', $3::jsonb)`,
@@ -622,7 +647,12 @@ describe('conversation controls over /__fuselage/act', () => {
 								behavior: { data: true },
 								args: '{}',
 								result: 'null',
-								trace: [crossed(1, 'act', ['r1']), crossed(2, 'query'), crossed(3, 'run', ['r2', 'r3']), crossed(4, 'act', ['r2'])]
+								trace: [
+									crossed(1, 'act', ['r1']),
+									crossed(2, 'query'),
+									crossed(3, 'run', ['r2', 'r3']),
+									crossed(4, 'act', ['r2'])
+								]
 							})
 						]
 					});
@@ -673,7 +703,9 @@ describe('conversation controls over /__fuselage/act', () => {
 							...extra
 						});
 					const sees = (as: string, c: string) =>
-						call(as, 'GET', `/__fuselage/agent?conversation=${c}`).pipe(Effect.map((r) => r.status));
+						call(as, 'GET', `/__fuselage/agent?conversation=${c}`).pipe(
+							Effect.map((r) => r.status)
+						);
 					// a private envoy's DM: its linked sender alone; not other staff, not an admin, not an external member
 					yield* say('field', 'w1', '6590000001@s.whatsapp.net', '6590000001@s.whatsapp.net');
 					const dm = conversationId('field', '6590000001@s.whatsapp.net');

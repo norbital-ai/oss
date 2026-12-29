@@ -10,7 +10,13 @@ import * as ReadonlyArray from 'effect/Array';
 import { sha256, to_hex, canonical } from '../hash.ts';
 import type { Json } from '../values.ts';
 import type { Catalog } from '../catalog.ts';
-import { catalog_of, field_info, I18N_COLUMN, index_column, RECORD_LABEL_COLUMN } from '../catalog.ts';
+import {
+	catalog_of,
+	field_info,
+	I18N_COLUMN,
+	index_column,
+	RECORD_LABEL_COLUMN
+} from '../catalog.ts';
 import { where } from '../decode.ts';
 import { own_pred_sql } from '../write/predicate.ts';
 import { json_path } from '../read/values.ts';
@@ -21,7 +27,13 @@ import { I18N_TEXT, i18n_trigger, untranslated } from './i18n.ts';
 import { JSON_VALID } from './json.ts';
 import { search_functions } from './search.ts';
 import type { FieldSpec } from '../lang/kind.ts';
-import { SchemaSpec as SchemaSpecSchema, type SchemaSpec, type Expr, type RefSpec, type TableSpec } from './spec.ts';
+import {
+	SchemaSpec as SchemaSpecSchema,
+	type SchemaSpec,
+	type Expr,
+	type RefSpec,
+	type TableSpec
+} from './spec.ts';
 import { label_expression, label_text_sql } from '../lang/label.ts';
 import { q, literal as lit } from '../sql.ts';
 import { wire } from '../read/sql.ts';
@@ -323,8 +335,7 @@ const tables = Effect.fnUntraced(function* (s: SchemaSpec, rels: readonly Rel[])
 
 // ── literals by column type ──
 function sqlValue(v: unknown, type: string): Fx<string> {
-	if (type === 'jsonb' && v !== undefined)
-		return Effect.succeed(`${lit(canonical(v))}::jsonb`);
+	if (type === 'jsonb' && v !== undefined) return Effect.succeed(`${lit(canonical(v))}::jsonb`);
 	if (v === null || v === undefined) return Effect.succeed('null');
 	if (typeof v === 'boolean') return Effect.succeed(v ? 'true' : 'false');
 	if (type.endsWith('[]'))
@@ -338,11 +349,7 @@ function sqlValue(v: unknown, type: string): Fx<string> {
 }
 /** A literal default, or a clock variable (`{ var: 'now' }`, `{ var: 'today + days(7)' }` in the schema's zone); a writer
  * fills the rest (`{ var: 'actor.id' }`). */
-const defaultSql = Effect.fnUntraced(function* (
-	k: FieldSpec,
-	type: string,
-	tz: string
-) {
+const defaultSql = Effect.fnUntraced(function* (k: FieldSpec, type: string, tz: string) {
 	if (k.kind === 'state') return lit(k.initial);
 	const d = k.default;
 	if (d === undefined) return null;
@@ -353,14 +360,10 @@ const defaultSql = Effect.fnUntraced(function* (
 	) {
 		const text = d['var'],
 			clock = clock_default(text);
-		if (clock?.base === 'now' && k.kind === 'instant')
-			return `(now()${clock.interval})`;
+		if (clock?.base === 'now' && k.kind === 'instant') return `(now()${clock.interval})`;
 		if (clock?.base === 'today' && k.kind === 'date')
 			return `((now()${clock.interval}) at time zone ${lit(tz)})::date`;
-		if (
-			(text === 'actor.id' || text === 'actor.party') &&
-			(k.kind === 'ref' || k.kind === 'text')
-		)
+		if ((text === 'actor.id' || text === 'actor.party') && (k.kind === 'ref' || k.kind === 'text'))
 			return null;
 	}
 	return yield* sqlValue(d, type);
@@ -377,7 +380,9 @@ const staticSql = Effect.fnUntraced(function* (
 	const pred = yield* where(t.catalog, t.model, sortedKeys(w));
 	const sample = col('__fuselage_column__');
 	const row =
-		sample === q('__fuselage_column__') ? '' : sample.slice(0, sample.indexOf(q('__fuselage_column__')));
+		sample === q('__fuselage_column__')
+			? ''
+			: sample.slice(0, sample.indexOf(q('__fuselage_column__')));
 	const fields = new Map(
 		[...(t.catalog.models.get(t.model)?.fields ?? [])].map(([name, field]) => [
 			name,
@@ -601,9 +606,9 @@ export const schema_objects = Effect.fn('Store.schema_objects')(function* (
 	// Every definition renders from sorted keys (predicates, a state's names, a JSON default): a snapshot read back
 	// may have its keys reordered, and another order would hash every constraint name differently — the plan would
 	// re-create a constraint the database already has.
-	const s = yield* Schema.decodeUnknownEffect(SchemaSpecSchema, { onExcessProperty: 'error' })(declared).pipe(
-		Effect.mapError((cause) => StoreError.of('schema', 'derive', cause.message, cause))
-	);
+	const s = yield* Schema.decodeUnknownEffect(SchemaSpecSchema, { onExcessProperty: 'error' })(
+		declared
+	).pipe(Effect.mapError((cause) => StoreError.of('schema', 'derive', cause.message, cause)));
 	const rels = yield* relations(s);
 	const all = yield* tables(s, rels);
 	const out: SchemaObject[] = [];
@@ -618,7 +623,11 @@ export const schema_objects = Effect.fn('Store.schema_objects')(function* (
 	};
 	const anyKind = (k: string) =>
 		Object.values(s.tables).some((m) => Object.values(m.fields).some((f) => f.kind === k));
-	if (Object.values(s.tables).some((table) => Object.values(table.fields).some((field) => col_type(field) === 'jsonb')))
+	if (
+		Object.values(s.tables).some((table) =>
+			Object.values(table.fields).some((field) => col_type(field) === 'jsonb')
+		)
+	)
 		push({
 			id: 'function:store_json_valid',
 			rank: 'function',
@@ -744,17 +753,23 @@ export const schema_objects = Effect.fn('Store.schema_objects')(function* (
 			Object.fromEntries(
 				Object.entries(spec.fields).flatMap(
 					([name, kind]): [string, Pick<State, 'initial' | 'states'>][] =>
-						kind.kind === 'state'
-							? [[name, { initial: kind.initial, states: kind.states }]]
-							: []
+						kind.kind === 'state' ? [[name, { initial: kind.initial, states: kind.states }]] : []
 				)
 			);
-		const locksOf = (table: Table) => Effect.forEach(
-			Object.entries(table.spec.locks ?? {}).sort(([a], [b]) => a.localeCompare(b)),
-			([name, rule]) => Effect.map(staticSql(rule.where, table, (field) => `t.${q(field)}`), (sql) => ({
-				name, constraint: cname(table.model, 'lock', name), sql, except: rule.except ?? []
-			}))
-		);
+		const locksOf = (table: Table) =>
+			Effect.forEach(
+				Object.entries(table.spec.locks ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+				([name, rule]) =>
+					Effect.map(
+						staticSql(rule.where, table, (field) => `t.${q(field)}`),
+						(sql) => ({
+							name,
+							constraint: cname(table.model, 'lock', name),
+							sql,
+							except: rule.except ?? []
+						})
+					)
+			);
 
 		const parents: {
 			column: string;
@@ -762,11 +777,15 @@ export const schema_objects = Effect.fn('Store.schema_objects')(function* (
 			key: string;
 			type: string;
 			relation: string;
-			locks: readonly { name: string; constraint: string; sql: string; except: readonly string[] }[];
+			locks: readonly {
+				name: string;
+				constraint: string;
+				sql: string;
+				except: readonly string[];
+			}[];
 		}[] = [];
 		for (const rel of rels.filter(
-			(rel) =>
-				rel.model === t.model && rel.spec.owned === true && rel.spec.inverse !== undefined
+			(rel) => rel.model === t.model && rel.spec.owned === true && rel.spec.inverse !== undefined
 		))
 			for (const [i, target] of rel.to.entries()) {
 				const parent = all.get(target);
@@ -813,9 +832,7 @@ export const schema_objects = Effect.fn('Store.schema_objects')(function* (
 				...new Set([
 					...keyNames,
 					...Object.values(fields).flat(),
-					...(workspace
-						? ['revision', 'created_at', 'created_by', 'updated_at', 'updated_by']
-						: [])
+					...(workspace ? ['revision', 'created_at', 'created_by', 'updated_at', 'updated_by'] : [])
 				])
 			],
 			create: [
@@ -825,7 +842,10 @@ export const schema_objects = Effect.fn('Store.schema_objects')(function* (
 		});
 		// a parent is read only for a lock that holds this relation
 		const guarded = parents
-			.map((parent) => ({ ...parent, locks: parent.locks.filter((lock) => !lock.except.includes(parent.relation)) }))
+			.map((parent) => ({
+				...parent,
+				locks: parent.locks.filter((lock) => !lock.except.includes(parent.relation))
+			}))
 			.filter((parent) => parent.locks.length > 0)
 			.sort(
 				(a, b) =>
@@ -834,7 +854,9 @@ export const schema_objects = Effect.fn('Store.schema_objects')(function* (
 					a.relation.localeCompare(b.relation)
 			);
 		const statement = canonical({ locks, key: keyNames, states, fields, parents: guarded });
-		const deps = [...new Set([...keyNames, ...Object.values(fields).flat(), ...guarded.map((p) => p.column)])];
+		const deps = [
+			...new Set([...keyNames, ...Object.values(fields).flat(), ...guarded.map((p) => p.column)])
+		];
 		// one trigger per event: transition tables refuse a trigger on several events
 		for (const [event, tables] of [
 			['insert', 'new table as store_new'],
@@ -896,9 +918,7 @@ export const schema_objects = Effect.fn('Store.schema_objects')(function* (
 				continue;
 			}
 			const rollup = k.kind === 'sum' || k.kind === 'count';
-			const def =
-				(yield* defaultSql(k, c.type, s.tz)) ??
-				(rollup ? '0' : null);
+			const def = (yield* defaultSql(k, c.type, s.tz)) ?? (rollup ? '0' : null);
 			push({
 				id: `column:${t.model}.${name}`,
 				rank: 'column',
@@ -994,7 +1014,8 @@ export const schema_objects = Effect.fn('Store.schema_objects')(function* (
 				// a label across a relation is kept by the database (unscoped, for the search document only): written with
 				// its row, and again whenever a record it follows changes what it reads there (`store_label_follow`)
 				const L = q(RECORD_LABEL_COLUMN);
-				const set = (row: string) => `${q(identifier.name)}(${identifier.deps.map((d) => `${row}.${q(d)}`).join(', ')})`;
+				const set = (row: string) =>
+					`${q(identifier.name)}(${identifier.deps.map((d) => `${row}.${q(d)}`).join(', ')})`;
 				push({
 					id: `column:${t.model}.${RECORD_LABEL_COLUMN}`,
 					rank: 'column',
@@ -1237,7 +1258,9 @@ export const schema_objects = Effect.fn('Store.schema_objects')(function* (
 			const cols = yield* colsOf(u.fields);
 			if (u.import_key === true) {
 				if (u.where !== undefined)
-					return yield* fail(`${t.model}: import_key '${u.name ?? u.fields.join(',')}' cannot be partial`);
+					return yield* fail(
+						`${t.model}: import_key '${u.name ?? u.fields.join(',')}' cannot be partial`
+					);
 				notNull(cols);
 			}
 			const meta: ConstraintMeta = {
@@ -1743,7 +1766,11 @@ const rollupBackfill = Effect.fnUntraced(function* (
  * label across a relation (`follows`) reads each record it follows by its key, as an unscoped read does, and is no label
  * where one is missing; it reads other tables, so it is kept in a column the database writes, never generated.
  */
-const record_labelObjects = Effect.fnUntraced(function* (t: Table, tz: string, all: ReadonlyMap<string, Table>) {
+const record_labelObjects = Effect.fnUntraced(function* (
+	t: Table,
+	tz: string,
+	all: ReadonlyMap<string, Table>
+) {
 	if (t.spec.record_label === undefined) return undefined;
 	const program = label_expression(t.spec.record_label);
 	if ('error' in program) return yield* fail(`${t.model}.record_label: ${program.error}`);
@@ -1755,7 +1782,8 @@ const record_labelObjects = Effect.fnUntraced(function* (t: Table, tz: string, a
 		// A to-one label resolves under the query's related layer when read; its search text reads the record itself.
 		const related = t.spec.fields[field];
 		if (next !== undefined && related?.kind === 'ref') {
-			if (related.many === true) return yield* fail(`${t.model}.record_label: '${path}' must follow a to-one relation`);
+			if (related.many === true)
+				return yield* fail(`${t.model}.record_label: '${path}' must follow a to-one relation`);
 			const [to] = typeof related.to === 'string' ? [related.to] : related.to;
 			if ((typeof related.to !== 'string' && related.to.length !== 1) || to === undefined)
 				return yield* fail(`${t.model}.record_label: '${path}' must name one target`);
@@ -1763,9 +1791,15 @@ const record_labelObjects = Effect.fnUntraced(function* (t: Table, tz: string, a
 			const [fk] = t.fieldCols.get(field) ?? [];
 			if (table === undefined || fk === undefined)
 				return yield* fail(`${t.model}.record_label: '${path}' follows no table`);
-			if (!table.cols.has(next)) return yield* fail(`${t.model}.record_label: unknown field '${path}'`);
+			if (!table.cols.has(next))
+				return yield* fail(`${t.model}.record_label: unknown field '${path}'`);
 			const [key] = yield* keyOf(table.spec);
-			const hop = follows.get(field) ?? { fk, table, key: key?.name ?? 'id', fields: new Set<string>() };
+			const hop = follows.get(field) ?? {
+				fk,
+				table,
+				key: key?.name ?? 'id',
+				fields: new Set<string>()
+			};
 			hop.fields.add(next);
 			follows.set(field, hop);
 			dependencies.push(fk);
@@ -1776,7 +1810,9 @@ const record_labelObjects = Effect.fnUntraced(function* (t: Table, tz: string, a
 		else if (t.cols.has(field)) dependencies.push(...(t.fieldCols.get(field) ?? [field]));
 		else return yield* fail(`${t.model}.record_label: unknown field '${field}'`);
 	}
-	const roots = [...new Set(program.paths.map((path) => path.split('.')[0] ?? path))].filter((f) => !follows.has(f));
+	const roots = [...new Set(program.paths.map((path) => path.split('.')[0] ?? path))].filter(
+		(f) => !follows.has(f)
+	);
 	const deps = [...new Set(dependencies)].sort();
 	const args = deps.map((field, index) => `$${index + 1} AS ${q(field)}`);
 	const types = deps.map((field) => t.cols.get(field)?.type ?? 'text');
@@ -1791,7 +1827,8 @@ const record_labelObjects = Effect.fnUntraced(function* (t: Table, tz: string, a
 	const values = yield* Effect.forEach(roots, (field) =>
 		Effect.gen(function* () {
 			const computed = t.spec.computed?.[field];
-			if (!t.cols.has(field)) return yield* fail(`${t.model}.record_label: unknown field '${field}'`);
+			if (!t.cols.has(field))
+				return yield* fail(`${t.model}.record_label: unknown field '${field}'`);
 			const value = computed === undefined ? q(field) : (yield* exprSql(computed.expr, t, tz)).sql;
 			return `${lit(field)}, ${encoded(t, field, value, 'label_inputs')}`;
 		})
@@ -1802,7 +1839,9 @@ const record_labelObjects = Effect.fnUntraced(function* (t: Table, tz: string, a
 			`, (SELECT jsonb_build_object(${[...hop.fields]
 				.sort()
 				.map((f) => `${lit(f)}, ${encoded(hop.table, f, `x.${q(f)}`, 'x')}`)
-				.join(', ')}) FROM ${q(hop.table.model)} x WHERE x.${q(hop.key)} = label_inputs.${q(hop.fk)}) AS ${as}`
+				.join(
+					', '
+				)}) FROM ${q(hop.table.model)} x WHERE x.${q(hop.key)} = label_inputs.${q(hop.fk)}) AS ${as}`
 	);
 	const input = `SELECT jsonb_build_object(${values.join(', ')}) AS j${related.join('')} FROM (SELECT ${args.length === 0 ? '1 AS unused' : args.join(', ')}) label_inputs`;
 	const read = (path: string) => {
@@ -1853,12 +1892,14 @@ const record_labelObjects = Effect.fnUntraced(function* (t: Table, tz: string, a
 export const constraint_index = Effect.fn('Store.constraint_index')(function* (s: SchemaSpec) {
 	const objects = yield* schema_objects(s);
 	const indexed = new Map(
-		objects.flatMap((object) => object.meta === undefined ? [] : [[object.meta.name, object.meta] as const])
+		objects.flatMap((object) =>
+			object.meta === undefined ? [] : [[object.meta.name, object.meta] as const]
+		)
 	);
 	for (const [table, spec] of Object.entries(s.tables))
 		for (const rule of Object.keys(spec.locks ?? {})) {
-				const name = cname(table, 'lock', rule);
-				indexed.set(name, { name, model: table, kind: 'locked', fields: [], rule });
-			}
+			const name = cname(table, 'lock', rule);
+			indexed.set(name, { name, model: table, kind: 'locked', fields: [], rule });
+		}
 	return indexed;
 });

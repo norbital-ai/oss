@@ -684,9 +684,7 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 		if (spec === undefined) return refused('not_found', `'${r.automation}' is not an automation.`);
 		if (spec.mode !== 'call' && (yield* disabledAutomations(e.db)).includes(r.automation)) {
 			const mayOverride =
-				r.allow_disabled === true &&
-				r.authority.admin &&
-				r.authority.actor.kind === 'member';
+				r.allow_disabled === true && r.authority.admin && r.authority.actor.kind === 'member';
 			if (!mayOverride)
 				return refused(
 					'forbidden',
@@ -841,7 +839,10 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 	const sync_control = Effect.fn('Callables.sync_control')(function* (r: SyncControlRequest) {
 		const entry = m.exposures[r.model]?.syncs?.[r.sync];
 		// a file's transfer is a person's; a remote sync's "Sync now" also a run's that holds it
-		if (r.authority.actor.kind !== 'member' && (r.authority.run === undefined || entry?.with === 'file'))
+		if (
+			r.authority.actor.kind !== 'member' &&
+			(r.authority.run === undefined || entry?.with === 'file')
+		)
 			return refused('forbidden', 'Only members and automations may use manual sync controls.');
 		if (entry === undefined) return refused('not_found', 'This model has no such sync.');
 		const automation = `${r.model}.sync.${r.sync}`;

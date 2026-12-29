@@ -64,11 +64,7 @@
 				{approved ? t('Working on it… you can keep using the app.') : t('Saving…')}
 			</span>
 		{:else}
-			<Button
-				variant="ghost"
-				disabled={held}
-				onclick={() => answer(false)}
-			>
+			<Button variant="ghost" disabled={held} onclick={() => answer(false)}>
 				{t('Decline')}
 			</Button>
 			{#if call.scope === undefined || sessionScoped(call.scope)}

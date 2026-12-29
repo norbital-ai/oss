@@ -31,15 +31,8 @@
 	import { LogViewer } from '@norbital-ai/ui/logs';
 	import type { LogLine, LogsRead } from '../../decl/workspace-client.ts';
 	import { visible } from '../../page/stream.ts';
-	import {
-		listeningScopeOf,
-		type ListeningScope
-	} from '../../engine/integrations/scope.ts';
-	import {
-		ConversationsReadAnswer,
-		TranscriptReadAnswer,
-		type ShellApi
-	} from '../api-types.ts';
+	import { listeningScopeOf, type ListeningScope } from '../../engine/integrations/scope.ts';
+	import { ConversationsReadAnswer, TranscriptReadAnswer, type ShellApi } from '../api-types.ts';
 	import { date_time } from '../i18n.ts';
 	import {
 		applyPivotFilter,
@@ -142,9 +135,10 @@
 			.map((instance) => {
 				const offer = offerOf(instance.integration);
 				const driver = offer?.driver ?? defOf(instance.integration)?.driver ?? instance.integration;
-				const account = instance.status?.state === 'connected' && instance.status.account
-					? instance.status.account
-					: null;
+				const account =
+					instance.status?.state === 'connected' && instance.status.account
+						? instance.status.account
+						: null;
 				const peers = peerNamesOn(instance.id);
 				const parts = [
 					driverLabel(driver, t),
@@ -241,7 +235,8 @@
 	);
 	let chosenCreateChannel = $state<string | undefined>(undefined);
 	const createChannelId = $derived(
-		chosenCreateChannel !== undefined && createChannelOptions.some((o) => o.id === chosenCreateChannel)
+		chosenCreateChannel !== undefined &&
+			createChannelOptions.some((o) => o.id === chosenCreateChannel)
 			? chosenCreateChannel
 			: createChannelOptions[0]?.id
 	);
@@ -256,7 +251,8 @@
 
 	let chosenAttachChannel = $state<string | undefined>(undefined);
 	const attachChannelId = $derived(
-		chosenAttachChannel !== undefined && attachChannelOptions.some((o) => o.id === chosenAttachChannel)
+		chosenAttachChannel !== undefined &&
+			attachChannelOptions.some((o) => o.id === chosenAttachChannel)
 			? chosenAttachChannel
 			: attachChannelOptions[0]?.id
 	);
@@ -320,7 +316,8 @@
 			scopeDrafts = {};
 		}
 	);
-	const storedScopeOf = (binding: Binding): ListeningScope | null => listeningScopeOf(binding.scope);
+	const storedScopeOf = (binding: Binding): ListeningScope | null =>
+		listeningScopeOf(binding.scope);
 	const currentScopeOf = (binding: Binding): ListeningScope | null =>
 		binding.id in scopeDrafts ? (scopeDrafts[binding.id] ?? null) : storedScopeOf(binding);
 	const isDraftDirty = (binding: Binding): boolean =>
@@ -519,10 +516,16 @@
 		),
 		...instantRangeOffers(t('Time'), t),
 		...fieldOffers('event', t('Event'), 'text', [{ op: 'eq', opLabel: t('is') }]),
-		...fieldOffers('technical', t('Technical lines'), 'bool', [{ op: 'eq', opLabel: t('is') }], [
-			{ value: false, label: t('Hidden') },
-			{ value: true, label: t('Shown') }
-		])
+		...fieldOffers(
+			'technical',
+			t('Technical lines'),
+			'bool',
+			[{ op: 'eq', opLabel: t('is') }],
+			[
+				{ value: false, label: t('Hidden') },
+				{ value: true, label: t('Shown') }
+			]
+		)
 	]);
 	const envoyLogView = viewState(() => ctx, {
 		key: () => 'envoy-logs',
@@ -546,7 +549,11 @@
 				}
 	);
 	const envoyLogKey = $derived(envoyLogQuery === null ? '' : JSON.stringify(envoyLogQuery));
-	type HeldLogs = { readonly key: string; readonly rows: readonly LogLine[]; readonly next: string | null };
+	type HeldLogs = {
+		readonly key: string;
+		readonly rows: readonly LogLine[];
+		readonly next: string | null;
+	};
 	let heldLogs = $state.raw<HeldLogs | null>(null);
 	let olderLogs = $state.raw<{ readonly key: string; readonly after: string } | null>(null);
 	const newestLogs = observe_once(() => {
@@ -608,8 +615,7 @@
 				on_conversation:
 					editing_envoy === undefined
 						? undefined
-						: (convId) =>
-								goEnvoy(editing_envoy.id, `sessions/${encodeURIComponent(convId)}`),
+						: (convId) => goEnvoy(editing_envoy.id, `sessions/${encodeURIComponent(convId)}`),
 				pivots: new Set(['level', 'event'])
 			})
 		)
@@ -648,7 +654,9 @@
 			variant="inset"
 			icon="link"
 			title={t('No connected channels available')}
-			hint={t('Connect a workspace channel first under Connections → Channels before binding an envoy.')}
+			hint={t(
+				'Connect a workspace channel first under Connections → Channels before binding an envoy.'
+			)}
 		>
 			<Button
 				variant="outline"
@@ -678,7 +686,9 @@
 						? 'border-ring bg-surface-active ring-1 ring-inset ring-ring'
 						: 'border-border-control bg-surface-subtle hover:bg-surface-hover'}"
 				>
-					<span class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
+					<span
+						class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background"
+					>
 						<Icon name={option.icon} class="size-4" />
 					</span>
 					<span class="min-w-0 flex-1">
@@ -700,7 +710,9 @@
 
 {#snippet statusCell({ row }: { row: EnvoyRow; value: unknown })}
 	<span
-		class="inline-flex items-center rounded-full border px-2 py-0.5 text-tiny font-medium {statusClass(row.status_tone)}"
+		class="inline-flex items-center rounded-full border px-2 py-0.5 text-tiny font-medium {statusClass(
+			row.status_tone
+		)}"
 		data-envoy-status={row.status_tone}
 	>
 		{row.status_label}
@@ -735,7 +747,11 @@
 	<time class="tabular-nums">{typeof value === 'string' ? date_time(value, locale) : '—'}</time>
 {/snippet}
 
-<div class="flex h-full min-h-0 flex-1 flex-col gap-3" data-envoys-view {@attach attach(() => envoyLiveLoop)}>
+<div
+	class="flex h-full min-h-0 flex-1 flex-col gap-3"
+	data-envoys-view
+	{@attach attach(() => envoyLiveLoop)}
+>
 	{#if offers.error !== undefined}
 		<p class="text-sm text-destructive" role="alert">{t(offers.error.message)}</p>
 	{/if}
@@ -770,11 +786,16 @@
 					icon="link"
 					title={t('No envoys yet')}
 					hint={healthyChannels.length === 0
-						? t('Connect a workspace channel under Channels first, then create an envoy to answer on it.')
+						? t(
+								'Connect a workspace channel under Channels first, then create an envoy to answer on it.'
+							)
 						: t('Create an envoy and attach a connected workspace channel.')}
 				>
 					{#if healthyChannels.length === 0}
-						<Button variant="outline" onclick={() => on_navigate?.('/workspace/connection/channels')}>
+						<Button
+							variant="outline"
+							onclick={() => on_navigate?.('/workspace/connection/channels')}
+						>
 							{t('Go to Channels')}
 						</Button>
 					{:else if settings.policies.length > 0}
@@ -812,9 +833,7 @@
 					create_id={newEnvoyId}
 					values={{ triage: settings.has_system1 }}
 					writes={() => [
-						fuselage.create.sys_envoy_channel([
-							{ envoy: newEnvoyId, integration: createChannelId }
-						])
+						fuselage.create.sys_envoy_channel([{ envoy: newEnvoyId, integration: createChannelId }])
 					]}
 					submit={t('Create envoy')}
 					validate={({ policies }) =>
@@ -967,11 +986,7 @@
 						<p class="text-meta">
 							{t('Channels this envoy answers on, and which DMs or groups it listens to on each.')}
 						</p>
-						<Button
-							variant="outline"
-							onclick={() => openAttach(envoy)}
-							data-add-envoy-channel
-						>
+						<Button variant="outline" onclick={() => openAttach(envoy)} data-add-envoy-channel>
 							<Icon name="lucide:plus" class="size-4" />{t('Attach channel')}
 						</Button>
 					</div>
@@ -990,7 +1005,11 @@
 							{#each editing_bindings as binding (binding.id)}
 								{@const channel = instanceOf(binding.integration)}
 								{@const offer = channel === undefined ? undefined : offerOf(channel.integration)}
-								{@const driver = offer?.driver ?? defOf(channel?.integration ?? '')?.driver ?? channel?.integration ?? 'chat'}
+								{@const driver =
+									offer?.driver ??
+									defOf(channel?.integration ?? '')?.driver ??
+									channel?.integration ??
+									'chat'}
 								{@const connected = channel?.active === true && channel.state === 'connected'}
 								{@const peers = peerNamesOn(binding.integration, envoy.id)}
 								{@const claims = peerClaimsFor(binding)}
@@ -1000,10 +1019,17 @@
 									class="flex flex-col gap-4 rounded-control border border-border bg-card p-4"
 									data-envoy-binding={binding.id}
 								>
-									<div class="flex flex-wrap items-start justify-between gap-3 border-b border-border/70 pb-3">
+									<div
+										class="flex flex-wrap items-start justify-between gap-3 border-b border-border/70 pb-3"
+									>
 										<Inline gap="sm" align="center" class="min-w-0 flex-1">
-											<span class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
-												<Icon name={offer?.providers[0]?.icon ?? driverIcon(driver)} class="size-4" />
+											<span
+												class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background"
+											>
+												<Icon
+													name={offer?.providers[0]?.icon ?? driverIcon(driver)}
+													class="size-4"
+												/>
 											</span>
 											<div class="min-w-0">
 												<div class="flex flex-wrap items-center gap-2">
@@ -1141,7 +1167,8 @@
 						has_more={shownEnvoyLogs !== null && shownEnvoyLogs.next !== null}
 						loading_more={restLogs.loading}
 						on_load_more={() => {
-							if (shownEnvoyLogs?.next) olderLogs = { key: envoyLogKey, after: shownEnvoyLogs.next };
+							if (shownEnvoyLogs?.next)
+								olderLogs = { key: envoyLogKey, after: shownEnvoyLogs.next };
 						}}
 						histogram={false}
 						on_pivot={(pivot) => applyPivotFilter(envoyLogView, pivot)}
@@ -1166,13 +1193,35 @@
 					orientation="horizontal"
 					value={activePanel}
 					on_value_change={(next) => {
-						if (next === 'overview' || next === 'channels' || next === 'sessions' || next === 'activity')
+						if (
+							next === 'overview' ||
+							next === 'channels' ||
+							next === 'sessions' ||
+							next === 'activity'
+						)
 							goEnvoy(envoy.id, next);
 					}}
 					tabs={[
-						{ name: 'overview', title: t('Overview'), icon: 'lucide:sliders-horizontal', body: overviewTab, keep_alive: true },
-						{ name: 'channels', title: t('Channels'), icon: 'lucide:messages-square', body: channelsTab, keep_alive: true },
-						{ name: 'sessions', title: t('Sessions'), icon: 'lucide:message-circle', body: sessionsTab },
+						{
+							name: 'overview',
+							title: t('Overview'),
+							icon: 'lucide:sliders-horizontal',
+							body: overviewTab,
+							keep_alive: true
+						},
+						{
+							name: 'channels',
+							title: t('Channels'),
+							icon: 'lucide:messages-square',
+							body: channelsTab,
+							keep_alive: true
+						},
+						{
+							name: 'sessions',
+							title: t('Sessions'),
+							icon: 'lucide:message-circle',
+							body: sessionsTab
+						},
 						{ name: 'activity', title: t('Activity'), icon: 'lucide:activity', body: activityTab }
 					]}
 				/>

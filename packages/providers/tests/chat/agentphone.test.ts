@@ -97,15 +97,17 @@ describe('AgentPhone', () => {
 					{ mediaUrls: [7] }
 				]) {
 					const body = event(fields);
-					expect(yield* Effect.flip(required(h.link.webhook)(webhook(body, signature(body))))).toMatchObject(
-						{
-							_tag: 'ProviderUnavailable'
-						}
-					);
+					expect(
+						yield* Effect.flip(required(h.link.webhook)(webhook(body, signature(body))))
+					).toMatchObject({
+						_tag: 'ProviderUnavailable'
+					});
 				}
 				expect(h.events).toEqual([]);
 				const ignored = JSON.stringify({ event: 'call.ended' });
-				expect((yield* required(h.link.webhook)(webhook(ignored, signature(ignored)))).status).toBe(200);
+				expect((yield* required(h.link.webhook)(webhook(ignored, signature(ignored)))).status).toBe(
+					200
+				);
 				const body = event();
 				expect((yield* required(h.link.webhook)(webhook(body, signature(body)))).status).toBe(200);
 				expect(h.events).toHaveLength(1);
@@ -117,7 +119,9 @@ describe('AgentPhone', () => {
 				JSON.parse(call.body).to_number === '' ? json({}, 422) : json({ id: 19 })
 			);
 			const h = yield* connected(agentphone, settings);
-			expect(yield* Effect.flip(required(h.link.send)({ to: person, text: 'hello' }, []))).toMatchObject({
+			expect(
+				yield* Effect.flip(required(h.link.send)({ to: person, text: 'hello' }, []))
+			).toMatchObject({
 				_tag: 'ProviderUnavailable'
 			});
 		})
@@ -161,7 +165,10 @@ describe('AgentPhone', () => {
 		Effect.gen(function* () {
 			const api = yield* platformApi(answer);
 			const h = yield* connected(agentphone, settings);
-			const sent = yield* required(h.link.send)({ id: 'r1', to: person, text: 'x'.repeat(2000) }, []);
+			const sent = yield* required(h.link.send)(
+				{ id: 'r1', to: person, text: 'x'.repeat(2000) },
+				[]
+			);
 			expect(sent).toMatchObject({ provider_id: 'out1' });
 			const call = api.calls.at(-1);
 			expect(call?.url).toBe('https://api.agentphone.ai/v1/messages');

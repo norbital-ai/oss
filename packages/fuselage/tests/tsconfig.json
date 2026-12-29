@@ -11,11 +11,12 @@
 			"@norbital-ai/fuselage/artifact": ["../src/engine/artifact/index.ts"],
 			"@norbital-ai/fuselage/engine": ["../src/engine/index.ts"],
 			"@norbital-ai/fuselage/errors": ["../src/decl/errors.ts"],
+			"@norbital-ai/fuselage/pure": ["../src/pure.ts"],
 			"@norbital-ai/fuselage/host-api": ["../src/host-api.ts"],
 			"@norbital-ai/fuselage/protocol": ["../src/protocol/index.ts"],
 			"@norbital-ai/fuselage/tooling": ["../src/tooling/index.ts"]
 		}
 	},
-	"include": ["./**/*.ts", "../bench/**/*.ts"],
+	"include": ["./**/*.ts", "../bench/**/*.ts", "../src/**/*.verify.tla.ts"],
 	"exclude": ["fixtures/**"]
 }

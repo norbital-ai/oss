@@ -8,7 +8,7 @@ import type { Authority, RowData } from '../contracts.ts';
 
 import { canApprove, canSupersede, isExactRequester, rolesOf } from './route.ts';
 import { StoredSnapshot } from './snapshot.ts';
-import { decisionsFor } from './machine.ts';
+import { decisionsFor } from './machine.kernel.ts';
 import { open_sql } from './sql.ts';
 
 /**

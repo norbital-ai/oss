@@ -51,7 +51,10 @@ test('a row keeps its actions and its checkbox side by side while the table over
 		const select = required(target.querySelector<HTMLElement>('tbody [data-row-select]'));
 		const beside = () => {
 			const [left, right] = [select.getBoundingClientRect(), menu.getBoundingClientRect()];
-			const under = document.elementFromPoint(right.left + right.width / 2, right.top + right.height / 2);
+			const under = document.elementFromPoint(
+				right.left + right.width / 2,
+				right.top + right.height / 2
+			);
 			return {
 				overflows: scroll.scrollWidth > scroll.clientWidth,
 				apart: left.right <= right.left,
@@ -63,7 +66,9 @@ test('a row keeps its actions and its checkbox side by side while the table over
 		await expect.poll(beside).toEqual(seen);
 		scroll.scrollLeft = scroll.scrollWidth;
 		await expect.poll(beside).toEqual(seen);
-		const heads = [...target.querySelectorAll('thead th')].slice(-2).map((th) => th.getBoundingClientRect());
+		const heads = [...target.querySelectorAll('thead th')]
+			.slice(-2)
+			.map((th) => th.getBoundingClientRect());
 		expect(required(heads[0]).right).toBeLessThanOrEqual(required(heads[1]).left + 1);
 	} finally {
 		await unmount(view);

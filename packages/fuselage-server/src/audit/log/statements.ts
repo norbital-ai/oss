@@ -1,5 +1,6 @@
 import { Effect } from 'effect';
 import { StoreError, literal as lit, q, type Json, type Sql } from '@norbital-ai/store';
+import { guardTenantLifecycleOp, validateLogQueryPlan } from '../chain.kernel.ts';
 import { log_path, log_spec, type AppendOnlyLogSpec } from './spec.ts';
 
 export type LogPosition = { readonly at: string; readonly id: string };
@@ -14,7 +15,6 @@ export type LogQuery = {
 };
 const invalid = (message: string) =>
 	StoreError.of('invalid_input', 'decode', `append-only log: ${message}`);
-const instant = (value: string) => Number.isFinite(Date.parse(value));
 
 /** Prepared operations share the declaration's scope, retention, JSON paths and native maintenance policy. */
 export const log_statements = (input: AppendOnlyLogSpec) =>
@@ -51,22 +51,21 @@ export const log_statements = (input: AppendOnlyLogSpec) =>
 		const record = `r.event || jsonb_build_object('recordedAt',to_char(r.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),'payloadBytes',r.payload_bytes)`;
 		const list = (scope: readonly string[], query: LogQuery, pending: boolean) =>
 			Effect.gen(function* () {
-				yield* scopeValues(scope);
-				if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 200)
-					return yield* invalid('page limit must be 1–200');
-				if (query.order !== undefined && query.order !== 'newest' && query.order !== 'oldest')
-					return yield* invalid('order must be newest or oldest');
-				if (
-					[query.since, query.until, query.after?.at].some(
-						(value) => value !== undefined && !instant(value)
-					)
-				)
-					return yield* invalid('time filters and cursor positions must be finite timestamps');
-				if (query.after?.id === '') return yield* invalid('cursor id must be nonempty');
+				const plan = validateLogQueryPlan({
+					scope,
+					expectedScopeLength: spec.scope.length,
+					limit: query.limit,
+					order: query.order,
+					pending,
+					after: query.after,
+					since: query.since,
+					until: query.until,
+					exactPathKeys: (query.exact ?? []).map((filter) => JSON.stringify(filter.path)),
+					allowedPathKeys: allowed
+				});
+				if (!plan.ok) return yield* invalid(plan.reason);
 				const { params, bind, where } = base(scope);
 				for (const filter of query.exact ?? []) {
-					if (!allowed.has(JSON.stringify(filter.path)))
-						return yield* invalid('filter path has no declared log index');
 					where.push(`${log_path(filter.path, 'r.event')}=${bind(filter.value)}`);
 				}
 				if (query.since !== undefined)
@@ -77,10 +76,10 @@ export const log_statements = (input: AppendOnlyLogSpec) =>
 					where.push(
 						`r.document ILIKE ${bind(`%${query.text.replace(/[\\%_]/g, '\\$&')}%`)} ESCAPE '\\'`
 					);
-				const order = pending || query.order === 'oldest' ? 'ASC' : 'DESC';
+				const order = plan.sqlOrder;
 				if (query.after !== undefined)
 					where.push(
-						`(r.occurred_at,r.id) ${order === 'ASC' ? '>' : '<'} (${bind(query.after.at, 'timestamptz')},${bind(query.after.id)})`
+						`(r.occurred_at,r.id) ${plan.cursorOp} (${bind(query.after.at, 'timestamptz')},${bind(query.after.id)})`
 					);
 				if (pending) {
 					where.push(`${log_path(spec.pending.status, 'r.event')}=${lit(spec.pending.prepared)}`);
@@ -102,8 +101,13 @@ export const log_statements = (input: AppendOnlyLogSpec) =>
 			});
 		return {
 			tenants: (partition: string, after?: string) => {
-				if (!spec.retirement || partition === '')
-					return Effect.fail(invalid('tenant enumeration needs a partitioned retirement policy'));
+				const guard = guardTenantLifecycleOp('tenants', spec.retirement, [partition]);
+				if (!guard.ok || !spec.retirement)
+					return Effect.fail(
+						invalid(
+							guard.ok ? 'tenant enumeration needs a partitioned retirement policy' : guard.reason
+						)
+					);
 				const tenant = q(spec.scope[1]);
 				return Effect.succeed({
 					text: `SELECT ${tenant} AS tenant FROM ${retired} WHERE ${q(spec.scope[0])}=$1${after === undefined ? '' : ` AND ${tenant}>$2`} ORDER BY ${tenant} LIMIT ${spec.retention.batch}`,
@@ -128,7 +132,9 @@ export const log_statements = (input: AppendOnlyLogSpec) =>
 				Effect.gen(function* () {
 					yield* scopeValues(scope);
 					const { params, bind, where } = base(scope);
-					where.push(`r.id = ANY(ARRAY(SELECT jsonb_array_elements_text(${bind(JSON.stringify(ids))}::jsonb)))`);
+					where.push(
+						`r.id = ANY(ARRAY(SELECT jsonb_array_elements_text(${bind(JSON.stringify(ids))}::jsonb)))`
+					);
 					return {
 						text: `SELECT r.id, to_char(r.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS recorded_at FROM ${table} r WHERE ${where.join(' AND ')}`,
 						params
@@ -143,37 +149,44 @@ export const log_statements = (input: AppendOnlyLogSpec) =>
 					} satisfies Sql;
 				}),
 			is_retired: (scope: readonly string[]) => {
-				if (!spec.retirement || scope.length !== 2 || scope.some((value) => value === ''))
-					return Effect.fail(invalid('retirement needs partition and tenant'));
+				const guard = guardTenantLifecycleOp('is_retired', spec.retirement, scope);
+				if (!guard.ok || !spec.retirement)
+					return Effect.fail(
+						invalid(guard.ok ? 'retirement needs partition and tenant' : guard.reason)
+					);
 				return Effect.succeed({
 					text: `SELECT EXISTS (SELECT 1 FROM ${retired} WHERE ${q(spec.scope[0])}=$1 AND ${q(spec.scope[1])}=$2 AND retired_at IS NOT NULL) AS retired`,
 					params: [...scope]
 				} satisfies Sql);
 			},
 			retire: (scope: readonly string[]) => {
-				if (!spec.retirement || scope.length !== 2 || scope.some((value) => value === ''))
-					return Effect.fail(invalid('retirement needs partition and tenant'));
+				const guard = guardTenantLifecycleOp('retire', spec.retirement, scope);
+				if (!guard.ok) return Effect.fail(invalid(guard.reason));
 				return Effect.succeed({
 					text: `SELECT ${ns}.retire_tenant($1,$2)`,
 					params: [...scope]
 				} satisfies Sql);
 			},
 			purge: (scope: readonly string[]) => {
-				if (!spec.retirement || scope.length !== 2 || scope.some((value) => value === ''))
-					return Effect.fail(invalid('purge needs partition and retired tenant'));
+				const guard = guardTenantLifecycleOp('purge', spec.retirement, scope);
+				if (!guard.ok) return Effect.fail(invalid(guard.reason));
 				return Effect.succeed({
 					text: `SELECT ${ns}.purge_tenant($1,$2) AS removed`,
 					params: [...scope]
 				} satisfies Sql);
 			},
 			expire: (partition?: string) => {
-				if (spec.retirement)
-					return partition === undefined || partition === ''
-						? Effect.fail(invalid('expiry needs a partition'))
-						: Effect.succeed({
-								text: `SELECT ${ns}.expire($1) AS removed`,
-								params: [partition]
-							} satisfies Sql);
+				const guard = guardTenantLifecycleOp(
+					'expire',
+					spec.retirement,
+					partition === undefined ? [] : [partition]
+				);
+				if (!guard.ok) return Effect.fail(invalid(guard.reason));
+				if (spec.retirement && partition !== undefined)
+					return Effect.succeed({
+						text: `SELECT ${ns}.expire($1) AS removed`,
+						params: [partition]
+					} satisfies Sql);
 				return Effect.succeed({
 					text: `WITH expired AS (SELECT ctid FROM ${table} WHERE recorded_at<=statement_timestamp()-interval '${spec.retention.days} days' ORDER BY recorded_at,id LIMIT ${spec.retention.batch} FOR UPDATE SKIP LOCKED), removed AS (DELETE FROM ${table} WHERE ctid IN (SELECT ctid FROM expired) RETURNING 1) SELECT count(*)::integer AS removed FROM removed`,
 					params: []

@@ -115,7 +115,10 @@ const registered = Effect.fnUntraced(function* (x: ToolContext, id: string, file
 });
 
 /** Files a stored blob as an output of the conversation. */
-export const recordFile = Effect.fn('Agents.recordFile')(function* (x: ToolContext, file: Downloaded) {
+export const recordFile = Effect.fn('Agents.recordFile')(function* (
+	x: ToolContext,
+	file: Downloaded
+) {
 	const origin = yield* CallOrigin;
 	const ref = outputRef(x, origin?.turn ?? x.turn, file);
 	const listed = origin === undefined ? ref : { ...ref, message: origin.message };
@@ -196,7 +199,10 @@ export const conversationFiles = Effect.fn('Agents.runFileInputs')(function* (
 	// (a record's file, as `read_file` opens it; running source is its owner's alone)
 	for (const id of entry === undefined ? ids : []) {
 		if (byId.has(id) || !(yield* canRead(x, id))) continue;
-		const file = yield* db.one(InputFile, { text: 'SELECT id, name, mime, key, size FROM sys_file WHERE id = $1', params: [id] });
+		const file = yield* db.one(InputFile, {
+			text: 'SELECT id, name, mime, key, size FROM sys_file WHERE id = $1',
+			params: [id]
+		});
 		if (Option.isSome(file)) byId.set(id, file.value);
 	}
 	const named: { readonly name: string; readonly file: (typeof rows)[number] }[] = [],
@@ -206,7 +212,9 @@ export const conversationFiles = Effect.fn('Agents.runFileInputs')(function* (
 	for (const id of ids) {
 		const file = byId.get(id);
 		if (file === undefined)
-			return yield* FacilityFailure.invalid(`File ${id} is none you may read: give the id of a file of this conversation or of a record.`);
+			return yield* FacilityFailure.invalid(
+				`File ${id} is none you may read: give the id of a file of this conversation or of a record.`
+			);
 		if (file.mime === REFERENCE.mime)
 			return yield* FacilityFailure.invalid('Read repository files with read_file and a path.');
 		const name = file.name.replaceAll('/', '_'),
@@ -226,7 +234,9 @@ export const conversationFiles = Effect.fn('Agents.runFileInputs')(function* (
 		}
 		bytes += file.size;
 		if (bytes > RUN_JS.inBytes)
-			return yield* FacilityFailure.invalid(`The files are over ${RUN_JS.inBytes / 1024 / 1024} MiB.`);
+			return yield* FacilityFailure.invalid(
+				`The files are over ${RUN_JS.inBytes / 1024 / 1024} MiB.`
+			);
 		named.push({ name, file });
 	}
 	return yield* Effect.forEach(named, ({ name, file }) =>

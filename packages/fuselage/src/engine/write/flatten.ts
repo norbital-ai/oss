@@ -71,9 +71,7 @@ export const layerPath = (root: string, path: InputPath): string =>
 		root,
 		...path.flatMap((part, at) => {
 			const next = path[at + 1];
-			return typeof part === 'string' &&
-				typeof next === 'string' &&
-				ACTIONS.includes(next)
+			return typeof part === 'string' && typeof next === 'string' && ACTIONS.includes(next)
 				? [part]
 				: [];
 		})
@@ -127,7 +125,12 @@ export class Flattener {
 		sel: Sel,
 		value: Json | undefined,
 		path: InputPath
-	): { info: ModelInfo; values: Record<string, Json>; rels: [string, Rel][]; supplied: string[] } | null {
+	): {
+		info: ModelInfo;
+		values: Record<string, Json>;
+		rels: [string, Rel][];
+		supplied: string[];
+	} | null {
 		if (!Predicate.isObject(value)) {
 			this.bad(path, 'expected an object');
 			return null;
@@ -211,7 +214,9 @@ export class Flattener {
 					continue;
 				}
 				values[k] = numeric;
-			} else values[k] = typeof v === 'string' && isPhone(this.m.models[model]?.fields[k]) ? canonicalPhone(v) : v;
+			} else
+				values[k] =
+					typeof v === 'string' && isPhone(this.m.models[model]?.fields[k]) ? canonicalPhone(v) : v;
 			supplied.push(k);
 		}
 		return { info, values, rels, supplied };
@@ -231,7 +236,12 @@ export class Flattener {
 			? { kind: 'json', shape: shape, many: true }
 			: shape;
 	}
-	private refsOf(model: string, info: ModelInfo, values: Record<string, Json>, path: InputPath): Item['refs'] {
+	private refsOf(
+		model: string,
+		info: ModelInfo,
+		values: Record<string, Json>,
+		path: InputPath
+	): Item['refs'] {
 		return Object.entries(values).flatMap(([k, v]) => {
 			const one = info.one.get(k);
 			if (one === undefined) {
@@ -254,14 +264,13 @@ export class Flattener {
 				return [{ field: k, to: target, id: v }];
 			}
 			return ref !== undefined
-					? [{ field: k, to: String(ref['model']), id: String(ref['id']) }]
-					: [];
+				? [{ field: k, to: String(ref['model']), id: String(ref['id']) }]
+				: [];
 		});
 	}
 	private depth(path: InputPath): boolean {
 		if (
-			path.filter((p) => typeof p === 'string' && ACTIONS.includes(p))
-				.length <= LIMITS.writeDepth
+			path.filter((p) => typeof p === 'string' && ACTIONS.includes(p)).length <= LIMITS.writeDepth
 		)
 			return true;
 		this.bad(path, `relation actions nest at most ${LIMITS.writeDepth} deep`);
@@ -307,7 +316,6 @@ export class Flattener {
 		});
 		this.relations(model, sel, id, d.rels, path);
 	}
-
 
 	update(
 		model: string,
@@ -416,8 +424,10 @@ export class Flattener {
 			const groups = new Map<string, (readonly [Json, InputPath])[] | null>();
 			if (isList(actions))
 				actions.forEach((v, i) => {
-					const action = typeof v === 'string' || (Predicate.isObject(v) && typeof v['id'] === 'string')
-						? 'link' : 'create';
+					const action =
+						typeof v === 'string' || (Predicate.isObject(v) && typeof v['id'] === 'string')
+							? 'link'
+							: 'create';
 					const list = groups.get(action) ?? [];
 					list.push([v, [...path, name, action, i]]);
 					groups.set(action, list);
@@ -430,10 +440,7 @@ export class Flattener {
 					);
 			for (const [action, list] of groups) {
 				const at = [...path, name, action];
-				if (
-					!ACTIONS.includes(action) ||
-					(allowed !== undefined && allowed[action] === undefined)
-				) {
+				if (!ACTIONS.includes(action) || (allowed !== undefined && allowed[action] === undefined)) {
 					this.bad(at, `'${action}' is not accepted here`);
 					continue;
 				}
@@ -452,11 +459,13 @@ export class Flattener {
 							: this.bad(p, 'expected { target, set }');
 					else if (action === 'delete') this.delete(rel.child, v, null, p, parent);
 					else if (spec?.owned) this.bad(p, `an owned ${rel.child} never changes its parent`);
-					else if (typeof v !== 'string' && (!Predicate.isObject(v) || typeof v['id'] !== 'string')) this.bad(p, 'expected a row');
+					else if (typeof v !== 'string' && (!Predicate.isObject(v) || typeof v['id'] !== 'string'))
+						this.bad(p, 'expected a row');
 					// link and unlink are FK updates of the child; `unlink` of a required ref fails NOT NULL (`required`)
 					else {
 						const id = typeof v === 'string' ? v : String(v['id']);
-						const revision = Predicate.isObject(v) && typeof v['revision'] === 'number' ? v['revision'] : null;
+						const revision =
+							Predicate.isObject(v) && typeof v['revision'] === 'number' ? v['revision'] : null;
 						this.items.push({
 							change: {
 								model: rel.child,
@@ -482,7 +491,8 @@ export class Flattener {
  * A model's import key: the unique constraint marked `import_key: true`, none otherwise. An import matches rows and
  * names refs by it; an upsert never does (an upsert names its record by `id`).
  */
-export const modelKey = (m: EngineManifest, model: string): readonly string[] => m.models[model]?.key ?? [];
+export const modelKey = (m: EngineManifest, model: string): readonly string[] =>
+	m.models[model]?.key ?? [];
 
 const isPhone = (spec: EngineManifest['models'][string]['fields'][string] | undefined) =>
 	spec?.kind === 'text' && spec.format === 'phone' && spec.many !== true;
@@ -496,7 +506,10 @@ const INSTANT = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}
  * February 30 into March, which PostgreSQL then reads its own way or refuses.
  */
 const isInstant = (v: Json): v is string =>
-	typeof v === 'string' && INSTANT.test(v) && isDay(v.slice(0, 10)) && !Number.isNaN(Date.parse(v.replace(' ', 'T')));
+	typeof v === 'string' &&
+	INSTANT.test(v) &&
+	isDay(v.slice(0, 10)) &&
+	!Number.isNaN(Date.parse(v.replace(' ', 'T')));
 /** One stored value against its kind; `null` is left to NOT NULL and the required check. */
 export function decodeValue(
 	f: FieldInfo,
@@ -506,7 +519,10 @@ export function decodeValue(
 ): string | null {
 	if (v === null) return null;
 	// a file ref, one or many, decodes once (an upload's answer to the stored ref)
-	if ((spec?.many === true && spec.kind !== 'text' && spec.kind !== 'enum') || spec?.kind === 'file')
+	if (
+		(spec?.many === true && spec.kind !== 'text' && spec.kind !== 'enum') ||
+		spec?.kind === 'file'
+	)
 		return Result.isSuccess(Schema.decodeUnknownResult(input_schema(spec))(v))
 			? null
 			: 'expected the declared field shape';
@@ -635,7 +651,8 @@ export function withDefaults(
 	actor: EngineActor,
 	clock: { now: string; today: string }
 ): string | null | FuselageError {
-	const spec = m.models[model], info = cat.models.get(model);
+	const spec = m.models[model],
+		info = cat.models.get(model);
 	if (spec === undefined || info === undefined)
 		return FuselageError.make('unknown_model', 'decode', `unknown model '${model}'`);
 	for (const [name, k] of Object.entries(spec.fields)) {
@@ -652,7 +669,8 @@ export function withDefaults(
 				: undefined;
 		const compiled =
 			text !== undefined && clock_default(text) !== undefined ? compile_var(text) : undefined;
-		values[name] = compiled === undefined || 'error' in compiled ? d : evaluate_var(compiled, clock);
+		values[name] =
+			compiled === undefined || 'error' in compiled ? d : evaluate_var(compiled, clock);
 	}
 	// a visitor's anonymous user is its actor id too (it owns what it creates)
 	const id =
@@ -684,4 +702,3 @@ export function withDefaults(
 	);
 	return ref ?? null;
 }
-

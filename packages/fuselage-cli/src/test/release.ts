@@ -1,6 +1,6 @@
 // A workspace's whole `fuselage build` as a checkpoint, for a host's tests: built once per source and the Fuselage modules
 // it builds through on this machine, never committed.
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { Effect, FileSystem } from 'effect';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
@@ -38,11 +38,13 @@ export const release = (root: string) =>
 			Effect.gen(function* () {
 				const work = `${kept}.${randomUUID()}`;
 				yield* Effect.addFinalizer(() =>
-					fs.remove(work, { recursive: true, force: true }).pipe(
-						Effect.catchTag('PlatformError', (error) =>
-							error.reason._tag === 'NotFound' ? Effect.void : Effect.logWarning(error)
+					fs
+						.remove(work, { recursive: true, force: true })
+						.pipe(
+							Effect.catchTag('PlatformError', (error) =>
+								error.reason._tag === 'NotFound' ? Effect.void : Effect.logWarning(error)
+							)
 						)
-					)
 				);
 				yield* fs.makeDirectory(work, { recursive: true });
 				for (const entry of yield* fs.readDirectory(root))
@@ -67,7 +69,7 @@ export const release = (root: string) =>
 		yield* prune(dirname(kept), KEPT_RELEASES);
 		return kept;
 	}).pipe(
-		Effect.provide(NodeServices.layer),
+		Effect.provide(BunServices.layer),
 		Effect.mapError((cause) =>
 			cause instanceof KitInvalid
 				? cause

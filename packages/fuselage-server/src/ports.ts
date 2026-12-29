@@ -33,7 +33,9 @@ export const s3Files: (
 	endpoint: string,
 	credential: string,
 	downloads?: NonNullable<Parameters<typeof download_media>[2]>
-) => Effect.Effect<FilesStore, FacilityFailure, HttpClient.HttpClient> = Effect.fn('server.s3Files')(function* (
+) => Effect.Effect<FilesStore, FacilityFailure, HttpClient.HttpClient> = Effect.fn(
+	'server.s3Files'
+)(function* (
 	endpoint: string,
 	credential: string,
 	downloads: NonNullable<Parameters<typeof download_media>[2]> = {}
@@ -217,9 +219,12 @@ export const openAi = Effect.fn('server.openAi')(function* (
 			FacilityFailure.invalid('AI_SYS_2 requires at least one ai.sys2 model id.')
 		);
 	const listed = ai_models(listing),
-		price = (id: string) => [...listed.sys_2, ...listed.sys_1].find((model) => model.id === id)?.price,
+		price = (id: string) =>
+			[...listed.sys_2, ...listed.sys_1].find((model) => model.id === id)?.price,
 		named = (ids: readonly string[], models: readonly { readonly id: string }[]) =>
-			ids.filter((id) => id !== '' && !models.some((model) => model.id === id)).map((id) => ({ id, label: id }));
+			ids
+				.filter((id) => id !== '' && !models.some((model) => model.id === id))
+				.map((id) => ({ id, label: id }));
 	const client = yield* HttpClient.HttpClient;
 	const system1 =
 		endpoints.sys1.provider === 'decisions' || endpoints.sys1.provider === 'openai-decisions'
@@ -251,9 +256,7 @@ export const openAi = Effect.fn('server.openAi')(function* (
 	const chat = open_router_chat(
 		{
 			endpoint: endpoints.sys2.endpoint,
-			...(endpoints.sys2.credential === undefined
-				? {}
-				: { credential: endpoints.sys2.credential }),
+			...(endpoints.sys2.credential === undefined ? {} : { credential: endpoints.sys2.credential }),
 			models: config.sys2,
 			price
 		},
@@ -348,35 +351,35 @@ export type GeoStore = {
 };
 export const nominatim: (
 	endpoint: string
-) => Effect.Effect<GeoStore, never, HttpClient.HttpClient> = Effect.fn('server.nominatim')(function* (
-	endpoint: string
-): Effect.fn.Return<GeoStore, never, HttpClient.HttpClient> {
-	const client = yield* HttpClient.HttpClient;
-	const base = endpoint.replace(/\/$/, '');
-	const hit = (value: typeof Hit.Type) => ({
-		point: { lat: Number(value.lat), lng: Number(value.lon) },
-		label: value.name || value.display_name,
-		address: value.display_name
-	});
-	const get = <A>(path: string, schema: Schema.Decoder<A>) =>
-		client
-			.execute(
-				HttpClientRequest.get(`${base}${path}`, { headers: { 'user-agent': 'fuselage-server' } })
-			)
-			.pipe(
-				Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
-				Effect.mapError(Port.failure('geo'))
-			);
-	const geo: GeoStore = {
-		search: (query) =>
-			get(`/search?format=jsonv2&limit=5&q=${encodeURIComponent(query)}`, Schema.Array(Hit)).pipe(
-				Effect.map((rows) => rows.map(hit))
-			),
-		reverse: (point) =>
-			get(
-				`/reverse?format=jsonv2&lat=${point.lat}&lon=${point.lng}`,
-				Schema.Union([Hit, Schema.Struct({ error: Schema.String })])
-			).pipe(Effect.map((value) => ('error' in value ? null : hit(value))))
-	};
-	return geo;
-});
+) => Effect.Effect<GeoStore, never, HttpClient.HttpClient> = Effect.fn('server.nominatim')(
+	function* (endpoint: string): Effect.fn.Return<GeoStore, never, HttpClient.HttpClient> {
+		const client = yield* HttpClient.HttpClient;
+		const base = endpoint.replace(/\/$/, '');
+		const hit = (value: typeof Hit.Type) => ({
+			point: { lat: Number(value.lat), lng: Number(value.lon) },
+			label: value.name || value.display_name,
+			address: value.display_name
+		});
+		const get = <A>(path: string, schema: Schema.Decoder<A>) =>
+			client
+				.execute(
+					HttpClientRequest.get(`${base}${path}`, { headers: { 'user-agent': 'fuselage-server' } })
+				)
+				.pipe(
+					Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
+					Effect.mapError(Port.failure('geo'))
+				);
+		const geo: GeoStore = {
+			search: (query) =>
+				get(`/search?format=jsonv2&limit=5&q=${encodeURIComponent(query)}`, Schema.Array(Hit)).pipe(
+					Effect.map((rows) => rows.map(hit))
+				),
+			reverse: (point) =>
+				get(
+					`/reverse?format=jsonv2&lat=${point.lat}&lon=${point.lng}`,
+					Schema.Union([Hit, Schema.Struct({ error: Schema.String })])
+				).pipe(Effect.map((value) => ('error' in value ? null : hit(value))))
+		};
+		return geo;
+	}
+);

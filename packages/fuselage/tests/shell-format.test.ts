@@ -1,5 +1,12 @@
 import { describe, expect, it } from '@effect/vitest';
-import { BRIEF_TIMESTAMP, date_time, handle_words, humanise, humanise_word, usd } from '../src/shell/i18n.ts';
+import {
+	BRIEF_TIMESTAMP,
+	date_time,
+	handle_words,
+	humanise,
+	humanise_word,
+	usd
+} from '../src/shell/i18n.ts';
 import { languageOf, stepView } from '../src/shell/agent/steps.ts';
 
 describe('native shell presentation conventions', () => {
@@ -18,7 +25,9 @@ describe('native shell presentation conventions', () => {
 		const at = '2026-10-21T15:05:09Z';
 		expect(date_time(at, 'en-GB', { timeZone: 'UTC' })).toBe('21/10/2026, 15:05:09');
 		expect(date_time(at, 'en-GB', { timeZone: 'Asia/Singapore' })).toBe('21/10/2026, 23:05:09');
-		expect(date_time(at, 'en-GB', { ...BRIEF_TIMESTAMP, timeZone: 'Asia/Singapore' })).toBe('21 Oct 2026, 23:05');
+		expect(date_time(at, 'en-GB', { ...BRIEF_TIMESTAMP, timeZone: 'Asia/Singapore' })).toMatch(
+			/^21 Oct 2026(?:,| at) 23:05$/
+		);
 		expect(date_time('not-a-date', 'en-GB')).toBe('Invalid Date');
 		expect(() => date_time(at, 'en-GB', { timeZone: 'Invalid/Zone' })).toThrow(RangeError);
 	});

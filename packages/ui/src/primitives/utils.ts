@@ -75,7 +75,16 @@ const firstOf = (word: string, count: number) =>
 	Array.from(graphemes.segment(word), ({ segment }) => segment)
 		.slice(0, count)
 		.join('');
-const NAME_SUFFIXES: ReadonlySet<string> = new Set(['jr', 'jr.', 'sr', 'sr.', 'ii', 'iii', 'iv', 'v']);
+const NAME_SUFFIXES: ReadonlySet<string> = new Set([
+	'jr',
+	'jr.',
+	'sr',
+	'sr.',
+	'ii',
+	'iii',
+	'iv',
+	'v'
+]);
 /**
  * A name's initials, for an avatar without a photo, by grapheme so an accent or an emoji stays whole: the first and the
  * last word's (a suffix such as `Jr.` or `III` skipped), or the first two of a single word (`林小明` gives `林小`). With
@@ -129,8 +138,7 @@ export const noHover = new MediaQuery('hover: none');
 const TEXT = Symbol.for('norbital.ui.text');
 /** Static or reactive provider of the kit's chrome strings. */
 export type UiTextSource =
-	| Partial<Record<UiTextKey, string>>
-	| (() => Partial<Record<UiTextKey, string>>);
+	Partial<Record<UiTextKey, string>> | (() => Partial<Record<UiTextKey, string>>);
 type BrowserTextEntry = { readonly source: UiTextSource };
 const browserUiTextStack: BrowserTextEntry[] = [];
 /** Sets the kit's chrome strings for everything beneath (the shell passes the workspace locale's text once). */

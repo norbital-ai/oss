@@ -1,10 +1,5 @@
 import { Effect, Option, Schema } from 'effect';
-import {
-	HttpClient,
-	HttpClientRequest,
-	HttpClientResponse,
-	type Headers
-} from 'effect/http';
+import { HttpClient, HttpClientRequest, HttpClientResponse, type Headers } from 'effect/http';
 import type { Json } from 'effect/Schema';
 import { answerFailure, ProviderRefused, ProviderUnavailable, retry_after_ms } from './errors.ts';
 

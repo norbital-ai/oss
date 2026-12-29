@@ -29,7 +29,7 @@ jobs:
 
       # the `test` stage is the runtime image plus the suite, so it tests the shipped binaries
       - name: Test inside the image
-        run: docker build --target test -t convert:test services/convert && docker run --rm --network none -v "$PWD/packages/fuselage-cli/test-offline.mjs:/app/test-offline.mjs:ro" -e NODE_OPTIONS=--import=/app/test-offline.mjs --security-opt seccomp=services/convert/seccomp.json convert:test
+        run: docker build --target test -t convert:test services/convert && docker run --rm --network none -v "$PWD/packages/fuselage-cli/test-offline.mjs:/app/test-offline.mjs:ro" --security-opt seccomp=services/convert/seccomp.json convert:test /usr/local/bin/bun --bun --preload=/app/test-offline.mjs node_modules/vitest/vitest.mjs run
 
       # one tag for both architectures: an Apple-silicon Mac runs arm64 natively (emulated amd64 pandoc took ~4 s and ~7 GB)
       - uses: docker/setup-qemu-action@v4
@@ -37,12 +37,18 @@ jobs:
       - uses: docker/setup-buildx-action@v4
         if: github.event_name == 'push'
 
+      - name: Setup Bun
+        if: github.event_name == 'push'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+
       - name: Publish a new version
         if: github.event_name == 'push'
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          version=$(node -p "require('./services/convert/package.json').version")
+          version=$(bun -e "console.log(JSON.parse(await Bun.file('./services/convert/package.json').text()).version)")
           echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           if docker manifest inspect "$IMAGE:$version" > /dev/null 2>&1; then
             echo "$IMAGE:$version is already published; bump services/convert/package.json to publish."

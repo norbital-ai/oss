@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
+import * as BunRuntime from '@effect/platform-bun/BunRuntime';
 import { Config, Console, Effect, FileSystem, Option, Redacted, Schema } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import {
@@ -371,4 +371,4 @@ export const main = Effect.fn('Publication.resolve.main')(function* (
 		});
 }, Effect.mapError(PublicationFailed.from));
 
-if (import.meta.main) NodeRuntime.runMain(main().pipe(Effect.provide(ScriptLive)));
+if (import.meta.main) BunRuntime.runMain(main().pipe(Effect.provide(ScriptLive)));

@@ -29,11 +29,16 @@
 	} = $props();
 	let open = $state(true);
 	// svelte-ignore state_referenced_locally
-	const ctx: UiContext = { ui: { fuselage: fuselage, kinds: {
-		get catalog() {
-			return catalog;
+	const ctx: UiContext = {
+		ui: {
+			fuselage: fuselage,
+			kinds: {
+				get catalog() {
+					return catalog;
+				}
+			}
 		}
-	} } };
+	};
 </script>
 
 {#if part === 'record'}

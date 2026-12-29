@@ -1,5 +1,5 @@
 // What both database adapters share: values cross as JSON, so every row
-// value is parsed from Postgres text the same way on PGlite and node-postgres, and every parameter is sent as text.
+// value is parsed from Postgres text the same way on PGlite and Bun.SQL, and every parameter is sent as text.
 import { Predicate, Schema } from 'effect';
 import { q, literal as quote_literal, type Json } from '@norbital-ai/store';
 import * as EffectArray from 'effect/Array';
@@ -37,29 +37,59 @@ const text = (s: string): Json => s;
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 /** The server's json text: decoded through Schema.Json at the driver boundary. */
 const json = (s: string): Json => decodeJson(s);
+/** PostgreSQL wire OIDs shared by PGlite text parsing and Bun.SQL typed cell normalization. */
+export const PG_OID = {
+	BOOL: 16,
+	INT8: 20,
+	INT2: 21,
+	INT4: 23,
+	TEXT: 25,
+	JSON: 114,
+	FLOAT4: 700,
+	FLOAT8: 701,
+	BOOL_ARRAY: 1000,
+	INT2_ARRAY: 1005,
+	INT4_ARRAY: 1007,
+	TEXT_ARRAY: 1009,
+	VARCHAR_ARRAY: 1015,
+	INT8_ARRAY: 1016,
+	VARCHAR: 1043,
+	DATE: 1082,
+	TIME: 1083,
+	TIMESTAMP: 1114,
+	DATE_ARRAY: 1182,
+	TIMESTAMPTZ: 1184,
+	TIMESTAMPTZ_ARRAY: 1185,
+	NUMERIC: 1700,
+	UUID: 2950,
+	UUID_ARRAY: 2951,
+	JSONB: 3802,
+	JSONB_ARRAY: 3807
+} as const;
+
 const SCALAR: { readonly [oid: number]: (s: string) => Json } = {
-	16: (s) => s === 't',
-	20: int,
-	21: int,
-	23: int,
-	700: Number,
-	701: Number,
-	114: json,
-	3802: json,
-	1114: (s) => s.replace(' ', 'T'),
-	1184: storedInstant
+	[PG_OID.BOOL]: (s) => s === 't',
+	[PG_OID.INT8]: int,
+	[PG_OID.INT2]: int,
+	[PG_OID.INT4]: int,
+	[PG_OID.FLOAT4]: Number,
+	[PG_OID.FLOAT8]: Number,
+	[PG_OID.JSON]: json,
+	[PG_OID.JSONB]: json,
+	[PG_OID.TIMESTAMP]: (s) => s.replace(' ', 'T'),
+	[PG_OID.TIMESTAMPTZ]: storedInstant
 };
 const ARRAY: { readonly [oid: number]: number } = {
-	1000: 16,
-	1005: 21,
-	1007: 23,
-	1016: 20,
-	1009: 25,
-	1015: 1043,
-	2951: 2950,
-	1182: 1082,
-	1185: 1184,
-	3807: 3802
+	[PG_OID.BOOL_ARRAY]: PG_OID.BOOL,
+	[PG_OID.INT2_ARRAY]: PG_OID.INT2,
+	[PG_OID.INT4_ARRAY]: PG_OID.INT4,
+	[PG_OID.INT8_ARRAY]: PG_OID.INT8,
+	[PG_OID.TEXT_ARRAY]: PG_OID.TEXT,
+	[PG_OID.VARCHAR_ARRAY]: PG_OID.VARCHAR,
+	[PG_OID.UUID_ARRAY]: PG_OID.UUID,
+	[PG_OID.DATE_ARRAY]: PG_OID.DATE,
+	[PG_OID.TIMESTAMPTZ_ARRAY]: PG_OID.TIMESTAMPTZ,
+	[PG_OID.JSONB_ARRAY]: PG_OID.JSONB
 };
 /** Postgres text → JSON: numbers and booleans as JSON, json as itself, everything else (numeric, date, uuid, ranges) as text. */
 export function parse(oid: number, s: string): Json {
@@ -71,9 +101,9 @@ export function parse(oid: number, s: string): Json {
 export const PARSED_OIDS: readonly number[] = [
 	...Object.keys(SCALAR),
 	...Object.keys(ARRAY),
-	1082,
-	1083,
-	1700
+	PG_OID.DATE,
+	PG_OID.TIME,
+	PG_OID.NUMERIC
 ].map(Number);
 
 /** A JSON parameter as Postgres text: objects and arrays as JSON text (the statement casts). */
@@ -188,4 +218,3 @@ export function db_error(e: unknown): DbError {
 /** What a call the database wall (or its caller) cancelled fails with: `refusalOf` answers it `timeout`. */
 export const cancelled = (): DbError =>
 	DbError.make('57014', 'the database call was cancelled at its wall');
-

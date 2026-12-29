@@ -20,7 +20,14 @@
 	import { cn } from '../primitives/utils.js';
 	import { words_of } from '../client/context.js';
 	import FieldPicker from './FieldPicker.svelte';
-	import { selectField, selectOperator, selectQuantifier, aggregateValue, aggFn, aggOf } from './edit.js';
+	import {
+		selectField,
+		selectOperator,
+		selectQuantifier,
+		aggregateValue,
+		aggFn,
+		aggOf
+	} from './edit.js';
 	import {
 		argKind,
 		fieldsFor,
@@ -34,8 +41,26 @@
 		type FilterCapabilities,
 		type FilterVariables
 	} from './operators.js';
-	import { CmpSchema, isManyScope, taggedArg, type Arg, type ManyScopeNode, type Node, type Op, type Quant } from './node.js';
-	import { childOf, manyAt, manyOffers, offersFor, resolve, type FilterStep, type Offer, type Resolved } from './catalog.js';
+	import {
+		CmpSchema,
+		isManyScope,
+		taggedArg,
+		type Arg,
+		type ManyScopeNode,
+		type Node,
+		type Op,
+		type Quant
+	} from './node.js';
+	import {
+		childOf,
+		manyAt,
+		manyOffers,
+		offersFor,
+		resolve,
+		type FilterStep,
+		type Offer,
+		type Resolved
+	} from './catalog.js';
 	import { localizedOp, QUANT_LABEL, radiusText } from './text.js';
 	import FilterNode from './FilterNode.svelte';
 	import { humanize, msg, catalogText } from '../text/messages.js';
@@ -155,7 +180,10 @@
 	});
 	const nearOf = (
 		arg: Arg | null
-	): { readonly point: { readonly lat: number; readonly lng: number }; readonly metres: number } | null => {
+	): {
+		readonly point: { readonly lat: number; readonly lng: number };
+		readonly metres: number;
+	} | null => {
 		if (arg === null || !('lit' in arg) || !Array.isArray(arg.lit) || arg.lit.length !== 2)
 			return null;
 		const [point, metres] = arg.lit;
@@ -249,7 +277,8 @@
 	<div class="scope-body" {...scopeDisclosure.content_attrs()} data-nested>
 		{#each n.of as child, i (i)}
 			<div class="scope-branch">
-				<FilterNode {ctx}
+				<FilterNode
+					{ctx}
 					node={child}
 					{catalog}
 					model={at}
@@ -275,7 +304,8 @@
 {/snippet}
 
 {#snippet addScope(n: ScopeNode)}
-	<AddFilter {ctx}
+	<AddFilter
+		{ctx}
 		nested
 		icon_only
 		groups={allowGroups}
@@ -289,7 +319,12 @@
 		{@const target = r.targets[0]}
 		{#if target !== undefined}
 			<div class="w-48">
-				<Picker {ctx} of={target} value={typeof value === 'string' ? value : null} on_change={set} />
+				<Picker
+					{ctx}
+					of={target}
+					value={typeof value === 'string' ? value : null}
+					on_change={set}
+				/>
 			</div>
 		{/if}
 	{:else if node.t === 'cond'}
@@ -378,12 +413,11 @@
 						? mo.count.length > 0
 						: mo.aggs.some((o) => aggFn(o) === q))
 	)}
-	{@const aggAt =
-		isManyScope(m)
-			? []
-			: m.q === 'count'
-				? mo.count
-				: mo.aggs.filter((o) => aggFn(o) === m.q && aggOf(o) === m.field)}
+	{@const aggAt = isManyScope(m)
+		? []
+		: m.q === 'count'
+			? mo.count
+			: mo.aggs.filter((o) => aggFn(o) === m.q && aggOf(o) === m.field)}
 	{@const compareOptions = [
 		...aggAt.map((o) => ({ value: o.op, label: showOp(o.op, o.opLabel) })),
 		...(!isManyScope(m) && !aggAt.some((o) => o.op === m.op)
@@ -460,14 +494,21 @@
 					/>
 					<span class="scope-tail">{msg(fuselage, 'view.inScope')}</span>
 				{/if}
-				<FieldPicker {ctx} {catalog} {model} {offers} {prefix} value={m.rel} many={top} on_pick={picked} />
-				{#if isManyScope(m) && m.of.length > 0}<span
-						class="scope-tail"
-						data-many-heading>{msg(fuselage, 'view.scope.matches')}</span
+				<FieldPicker
+					{ctx}
+					{catalog}
+					{model}
+					{offers}
+					{prefix}
+					value={m.rel}
+					many={top}
+					on_pick={picked}
+				/>
+				{#if isManyScope(m) && m.of.length > 0}<span class="scope-tail" data-many-heading
+						>{msg(fuselage, 'view.scope.matches')}</span
 					>{/if}
 				{#if !isManyScope(m)}
-					{@const aggregateKind =
-						m.q === 'count' ? undefined : catalog[child]?.fields[m.field]}
+					{@const aggregateKind = m.q === 'count' ? undefined : catalog[child]?.fields[m.field]}
 					<Combobox
 						variant="ghost"
 						class="w-auto"
@@ -480,7 +521,8 @@
 					/>
 					{#if m.q !== 'count' && (aggregateKind?.kind === 'date' || aggregateKind?.kind === 'instant')}
 						<div class="w-48">
-							<Editor {ctx}
+							<Editor
+								{ctx}
 								kind={{ ...aggregateKind, optional: true }}
 								value={typeof m.n === 'string' ? m.n : null}
 								name={m.field}
@@ -519,7 +561,8 @@
 	<div class="condition-controls" data-cond={node.path}>
 		<div class="flex min-w-0 flex-col gap-1">
 			<span class="text-muted-foreground sr-only text-xs">{msg(fuselage, 'view.field')}</span>
-			<FieldPicker {ctx}
+			<FieldPicker
+				{ctx}
 				{catalog}
 				{model}
 				{offers}
@@ -537,9 +580,7 @@
 						(o) => o !== 'field' || fieldsFor(catalog, model, c.path).length > 0
 					)}
 			<div class="flex flex-col gap-1">
-				<span class="text-muted-foreground sr-only text-xs"
-					>{msg(fuselage, 'view.operator')}</span
-				>
+				<span class="text-muted-foreground sr-only text-xs">{msg(fuselage, 'view.operator')}</span>
 				<Combobox
 					variant="ghost"
 					class="w-auto"
@@ -596,14 +637,13 @@
 						: variablesFor(r, c.op, variables)}
 				{@const named = variableOf(c.arg)}
 				<div class="flex min-w-0 flex-col gap-1">
-					<span class="text-muted-foreground sr-only text-xs"
-						>{msg(fuselage, 'view.value')}</span
-					>
+					<span class="text-muted-foreground sr-only text-xs">{msg(fuselage, 'view.value')}</span>
 					<!-- svelte-ignore a11y_no_static_element_interactions: it only listens for the `@` its controls receive -->
 					<div
 						class="relative flex flex-wrap items-center gap-1.5"
 						data-value
-						onkeydown={(e) => atKey(e, !literalOnly && (presets.length > 0 || variables !== undefined))}
+						onkeydown={(e) =>
+							atKey(e, !literalOnly && (presets.length > 0 || variables !== undefined))}
 					>
 						{#if varState.mode === 'picking'}
 							{@const query = varState.query}
@@ -691,19 +731,21 @@
 						{:else if varState.mode === 'editing' && c.arg !== null && 'var' in c.arg}
 							{@const error = varError(r, c.op, varState.draft, variables)}
 							<div class="flex min-w-48 flex-col gap-0.5" data-variable-editor>
-								<div class="w-64"><CodeEditor
-									language="javascript"
-									wrap
-									min_height="1.75rem"
-									invalid={error !== undefined}
-									value={varState.draft}
-									aria-label={msg(fuselage, 'view.expression')}
-									on_change={(next) => {
-										varState = { mode: 'editing', draft: next };
-										if (varError(r, c.op, next, variables) === undefined)
-											setArg({ _tag: 'var', var: next });
-									}}
-								/></div>
+								<div class="w-64">
+									<CodeEditor
+										language="javascript"
+										wrap
+										min_height="1.75rem"
+										invalid={error !== undefined}
+										value={varState.draft}
+										aria-label={msg(fuselage, 'view.expression')}
+										on_change={(next) => {
+											varState = { mode: 'editing', draft: next };
+											if (varError(r, c.op, next, variables) === undefined)
+												setArg({ _tag: 'var', var: next });
+										}}
+									/>
+								</div>
 								{#if error !== undefined}<span class="text-destructive text-xs" data-variable-error
 										>{error}</span
 									>{/if}
@@ -852,11 +894,7 @@
 							</button>
 						{/snippet}
 					</Popover.Trigger>
-					<Popover.Content
-						align="end"
-						class="w-48 p-2"
-						aria-label={msg(fuselage, 'view.operand')}
-					>
+					<Popover.Content align="end" class="w-48 p-2" aria-label={msg(fuselage, 'view.operand')}>
 						<Combobox
 							variant="ghost"
 							class="w-auto"

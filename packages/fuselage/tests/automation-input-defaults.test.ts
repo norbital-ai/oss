@@ -10,9 +10,15 @@ describe('automation input defaults', () => {
 			note: { kind: 'text', optional: true }
 		} as const;
 		expect(
-			withInputDefaults(spec, { due: null }, { now: '2026-11-14T00:00:00.000Z', today: '2026-11-14' })
+			withInputDefaults(
+				spec,
+				{ due: null },
+				{ now: '2026-11-14T00:00:00.000Z', today: '2026-11-14' }
+			)
 		).toEqual({ unit: 'a', due: '2026-11-21' });
-		expect(withInputDefaults(spec, { unit: 'b', due: '2026-12-01' }, { now: '', today: '' })).toEqual({
+		expect(
+			withInputDefaults(spec, { unit: 'b', due: '2026-12-01' }, { now: '', today: '' })
+		).toEqual({
 			unit: 'b',
 			due: '2026-12-01'
 		});

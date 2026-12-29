@@ -17,7 +17,9 @@ export function layoutPdf({
 	const lane = Semaphore.makeUnsafe(1);
 	const failed = () => new ConversionFailed({ message: 'The layout PDF could not be rendered.' });
 	const logFailure = (stage: string) => (cause: unknown) =>
-		Effect.logWarning(`layoutPdf ${stage} failed`, cause).pipe(Effect.andThen(Effect.fail(failed())));
+		Effect.logWarning(`layoutPdf ${stage} failed`, cause).pipe(
+			Effect.andThen(Effect.fail(failed()))
+		);
 	const render = Effect.fn('Convert.layoutPdf')(function* (request: Request) {
 		if (request.from !== 'layout-html' || request.to !== 'pdf')
 			return yield* new ConversionFailed({ message: 'Layout HTML requires PDF.' });

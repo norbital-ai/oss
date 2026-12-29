@@ -26,7 +26,15 @@
 	} = $props();
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
 	const ctx: UiContext = {
-		ui: { kinds: { catalog: {}, query: () => Effect.succeed({}), locale: 'en', zone: 'UTC', currency: 'SGD' } }
+		ui: {
+			kinds: {
+				catalog: {},
+				query: () => Effect.succeed({}),
+				locale: 'en',
+				zone: 'UTC',
+				currency: 'SGD'
+			}
+		}
 	};
 	// svelte-ignore state_referenced_locally -- the harness owns the draft from the first value on
 	let held = $state.raw(value);

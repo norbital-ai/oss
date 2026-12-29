@@ -157,23 +157,37 @@ const fixture = Effect.gen(function* () {
 }).pipe(Scope.provide(fileScope), Effect.cached, Effect.runSync);
 
 it.effect('the atomic map accepts generated writes and rejects invalid batch shapes', () =>
- Effect.gen(function* () {
-  for (const verb of ['create', 'update', 'delete', 'import'])
-   expect(Result.isSuccess(parse_callable(`customers.${verb}`, manifest))).toBe(true);
-  for (const name of ['customers.unknown', 'customers.sync.sheet'])
-   expect(Result.isSuccess(parse_callable(name, manifest))).toBe(false);
-  // erase is a callable of a model that opts into it alone: the protocol refuses it on any other
-  expect(Result.isSuccess(parse_callable('customers.erase', manifest))).toBe(false);
-  expect(yield* Effect.flip(decode_acts(manifest, { 'customers.erase': { target: [] } }))).toMatchObject({ code: 'unknown_callable' });
-  const customers = manifest.exposures['customers'];
-  if (customers === undefined) throw new Error('the fixture exposes customers');
-  const opted: EngineManifest = { ...manifest, exposures: { ...manifest.exposures, customers: { ...customers, erase: { fields: ['note'] } } } };
-  expect(Result.isSuccess(parse_callable('customers.erase', opted))).toBe(true);
-  expect(yield* Effect.flip(decode_acts(manifest, { followup: {} }))).toMatchObject({ code: 'invalid_input' });
-  // A single row where a list belongs is refused, never committed as no write at all.
-  for (const [name, input] of [['customers.create', { name: 'Single' }], ['customers.update', { target: 'x', set: { note: 'n' } }], ['customers.delete', { target: 'x' }]] as const)
-   expect(yield* Effect.flip(decode_acts(manifest, { [name]: input }))).toMatchObject({ code: 'invalid_input', message: expect.stringContaining('list of rows') });
- })
+	Effect.gen(function* () {
+		for (const verb of ['create', 'update', 'delete', 'import'])
+			expect(Result.isSuccess(parse_callable(`customers.${verb}`, manifest))).toBe(true);
+		for (const name of ['customers.unknown', 'customers.sync.sheet'])
+			expect(Result.isSuccess(parse_callable(name, manifest))).toBe(false);
+		// erase is a callable of a model that opts into it alone: the protocol refuses it on any other
+		expect(Result.isSuccess(parse_callable('customers.erase', manifest))).toBe(false);
+		expect(
+			yield* Effect.flip(decode_acts(manifest, { 'customers.erase': { target: [] } }))
+		).toMatchObject({ code: 'unknown_callable' });
+		const customers = manifest.exposures['customers'];
+		if (customers === undefined) throw new Error('the fixture exposes customers');
+		const opted: EngineManifest = {
+			...manifest,
+			exposures: { ...manifest.exposures, customers: { ...customers, erase: { fields: ['note'] } } }
+		};
+		expect(Result.isSuccess(parse_callable('customers.erase', opted))).toBe(true);
+		expect(yield* Effect.flip(decode_acts(manifest, { followup: {} }))).toMatchObject({
+			code: 'invalid_input'
+		});
+		// A single row where a list belongs is refused, never committed as no write at all.
+		for (const [name, input] of [
+			['customers.create', { name: 'Single' }],
+			['customers.update', { target: 'x', set: { note: 'n' } }],
+			['customers.delete', { target: 'x' }]
+		] as const)
+			expect(yield* Effect.flip(decode_acts(manifest, { [name]: input }))).toMatchObject({
+				code: 'invalid_input',
+				message: expect.stringContaining('list of rows')
+			});
+	})
 );
 
 it.live(
@@ -197,10 +211,12 @@ it.live(
 				expect(yield* f.count('customers')).toBe(1);
 				expect(yield* f.count('orders')).toBe(1);
 				const denied = yield* Effect.flip(
-					(yield* f.t.body_writer(f.restricted)).wire_act(inputs({
-						'customers.create': [{ name: 'Also roll back' }],
-						'orders.create': [{ title: 'Forbidden' }]
-					}))
+					(yield* f.t.body_writer(f.restricted)).wire_act(
+						inputs({
+							'customers.create': [{ name: 'Also roll back' }],
+							'orders.create': [{ title: 'Forbidden' }]
+						})
+					)
 				);
 				expect(denied).toMatchObject({ _tag: 'ActRefused', code: 'forbidden' });
 				expect(yield* f.count('customers')).toBe(1);
@@ -235,25 +251,45 @@ it.live(
 					})
 				).toMatchObject({ kind: 'committed', output: [null] });
 				const created = yield* f.batch([
-                    { model: 'customers', verb: 'create', input: [{ name: 'Second', note: 'Original' }] }
-                ]);
-                if (created.outcome.kind !== 'committed') throw new Error('The customer did not commit.');
-                const record = created.outcome.records[0];
-                if (record === undefined) throw new Error('The batch returned no customer.');
-                const { wire_act: acts } = yield* f.t.body_writer(f.writer);
-                const atomic = (input: Readonly<Record<string, Json>>) => acts(input);
-                expect(yield* atomic({ 'customers.import': {
-                    rows: [{ name: 'Second', note: 'Updated' }], on_conflict: 'update'
-                } })).toMatchObject({ kind: 'committed' });
-                expect(yield* atomic({ 'customers.import': {
-                    rows: [{ name: 'Second', note: 'Ignored' }], on_conflict: 'keep'
-                } })).toMatchObject({ kind: 'committed' });
-                expect(yield* f.dynamic_json({ 'customers.erase': [{ name: 'Second' }] })).toMatchObject({
-                    _tag: 'Some', value: { state: 'failed', error: { code: 'unknown_callable' } }
-                });
-                expect(yield* Effect.flip(atomic({ 'customers.update': [{
-                    target: { id: record.id, revision: 1 }, set: { note: 'Stale' }
-                }] }))).toMatchObject({ _tag: 'ActConflict' });
+					{ model: 'customers', verb: 'create', input: [{ name: 'Second', note: 'Original' }] }
+				]);
+				if (created.outcome.kind !== 'committed') throw new Error('The customer did not commit.');
+				const record = created.outcome.records[0];
+				if (record === undefined) throw new Error('The batch returned no customer.');
+				const { wire_act: acts } = yield* f.t.body_writer(f.writer);
+				const atomic = (input: Readonly<Record<string, Json>>) => acts(input);
+				expect(
+					yield* atomic({
+						'customers.import': {
+							rows: [{ name: 'Second', note: 'Updated' }],
+							on_conflict: 'update'
+						}
+					})
+				).toMatchObject({ kind: 'committed' });
+				expect(
+					yield* atomic({
+						'customers.import': {
+							rows: [{ name: 'Second', note: 'Ignored' }],
+							on_conflict: 'keep'
+						}
+					})
+				).toMatchObject({ kind: 'committed' });
+				expect(yield* f.dynamic_json({ 'customers.erase': [{ name: 'Second' }] })).toMatchObject({
+					_tag: 'Some',
+					value: { state: 'failed', error: { code: 'unknown_callable' } }
+				});
+				expect(
+					yield* Effect.flip(
+						atomic({
+							'customers.update': [
+								{
+									target: { id: record.id, revision: 1 },
+									set: { note: 'Stale' }
+								}
+							]
+						})
+					)
+				).toMatchObject({ _tag: 'ActConflict' });
 				expect(
 					yield* f.t.db.value(Schema.String, {
 						text: 'select note from customers where id=$1::uuid',
@@ -271,7 +307,9 @@ it.live(
 		Effect.scoped(
 			Effect.gen(function* () {
 				const f = yield* fixture;
-				const checked = yield* (yield* f.t.body_writer(f.requester)).wire_act(inputs({ 'customers.create': [{ name: 'Held checked' }] }));
+				const checked = yield* (yield* f.t.body_writer(f.requester)).wire_act(
+					inputs({ 'customers.create': [{ name: 'Held checked' }] })
+				);
 				for (const result of [checked]) {
 					expect(result.kind).toBe('pending_approval');
 					expect('output' in result).toBe(false);

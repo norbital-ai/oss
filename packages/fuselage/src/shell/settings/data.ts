@@ -24,7 +24,12 @@ import { SYSTEM } from '../../system/index.ts';
 import { conversational } from '../../engine/integrations/instances.ts';
 import { teamGraph } from '../../engine/identity/graph.ts';
 import * as members from '../../engine/identity/members.ts';
-import { requireAdmin, SIGNUP_CONFIG, SIGNUP_KEY, type IdentityHost } from '../../engine/identity/session.ts';
+import {
+	requireAdmin,
+	SIGNUP_CONFIG,
+	SIGNUP_KEY,
+	type IdentityHost
+} from '../../engine/identity/session.ts';
 import {
 	ACCESS_CONFIG,
 	ACCESS_DEFAULTS,
@@ -426,7 +431,13 @@ export const WorkspaceSettingsOp = Schema.Union([
 		})
 	}),
 	Schema.Struct({
-		op: Schema.Literals(['revokeInvitation', 'resendInvitation', 'endSessions', 'rotateKey', 'revokeKey']),
+		op: Schema.Literals([
+			'revokeInvitation',
+			'resendInvitation',
+			'endSessions',
+			'rotateKey',
+			'revokeKey'
+		]),
 		input: Schema.Struct(id)
 	}),
 	Schema.Struct({
@@ -472,11 +483,19 @@ export type SettingsOp = typeof SettingsOp.Type;
 
 type Given = { readonly [key: string]: Json };
 /** What a `set_*` names of the stored settings it changes: the keys it leaves out stay as they are. */
-const kept = Effect.fnUntraced(function* (db: Pick<IdentityHost['db'], 'one'>, op: Json | undefined, input: Given) {
+const kept = Effect.fnUntraced(function* (
+	db: Pick<IdentityHost['db'], 'one'>,
+	op: Json | undefined,
+	input: Given
+) {
 	switch (op) {
 		case 'set_agent': {
 			const stored = yield* agentSettings(db);
-			return { ...stored, ...input, system: { ...stored.system, ...(isObj(input['system']) ? input['system'] : {}) } };
+			return {
+				...stored,
+				...input,
+				system: { ...stored.system, ...(isObj(input['system']) ? input['system'] : {}) }
+			};
 		}
 		case 'set_retention':
 			return { ...(yield* retentionState(db)).settings, ...input };

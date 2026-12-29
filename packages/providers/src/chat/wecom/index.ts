@@ -73,7 +73,10 @@ export const wecom: ChatPlatform<'webhook'> = {
 							}),
 							await host.fetch(url('/cgi-bin/gettoken', { corpid: corpId, corpsecret: corpSecret }))
 						);
-						return { token: access_token, ttl: (expires_in ?? TOKEN_LIFE_S) * 1000 - TOKEN_EARLY_MS };
+						return {
+							token: access_token,
+							ttl: (expires_in ?? TOKEN_LIFE_S) * 1000 - TOKEN_EARLY_MS
+						};
 					}),
 				host.clock
 			)

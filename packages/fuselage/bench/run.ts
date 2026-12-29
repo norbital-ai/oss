@@ -16,8 +16,13 @@ const SOURCE: Readonly<Record<string, string>> = {
 };
 registerHooks({
 	resolve: (specifier, context, next) => {
-		const file = specifier.startsWith(PACKAGE) ? SOURCE[specifier.slice(PACKAGE.length)] : undefined;
-		return next(file === undefined ? specifier : new URL(`../src/${file}.ts`, import.meta.url).href, context);
+		const file = specifier.startsWith(PACKAGE)
+			? SOURCE[specifier.slice(PACKAGE.length)]
+			: undefined;
+		return next(
+			file === undefined ? specifier : new URL(`../src/${file}.ts`, import.meta.url).href,
+			context
+		);
 	}
 });
 const permissions = process.argv[2] === 'permissions';

@@ -130,7 +130,8 @@ it('plays a distinct quiet pair for each event: finished, needs input, error, no
 	expect(new Set(pairs.map((pair) => pair.join())).size).toBe(4);
 	// the error falls; the others rise
 	expect(required(required(pairs[2])[0])).toBeGreaterThan(required(required(pairs[2])[1]));
-	for (const index of [0, 1, 3]) expect(required(required(pairs[index])[0])).toBeLessThan(required(required(pairs[index])[1]));
+	for (const index of [0, 1, 3])
+		expect(required(required(pairs[index])[0])).toBeLessThan(required(required(pairs[index])[1]));
 	const peaks = required(BrowserAudio.instances[0]).createGain.mock.results.map(
 		(r) => required(r.value.gain.linearRampToValueAtTime.mock.calls[0])[0]
 	);

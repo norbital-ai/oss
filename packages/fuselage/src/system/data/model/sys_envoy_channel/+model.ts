@@ -4,7 +4,8 @@
 import { bind_system_model } from '../../../../decl/model.ts';
 
 export default bind_system_model('sys_envoy_channel')({
-	description: "An envoy's channel binding and listening scope on a workspace conversation account.",
+	description:
+		"An envoy's channel binding and listening scope on a workspace conversation account.",
 	record_label: 'record.id',
 	fields: {
 		envoy: { kind: 'ref', to: 'sys_envoy', on_delete: 'cascade' },

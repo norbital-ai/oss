@@ -38,7 +38,14 @@ Edits a saved native filter (`where` and `order_by`) of one model, apart from an
 	import { operatorsFor } from './operators.js';
 	import type { Node } from './node.js';
 
-	let { ctx, model, value = {}, readonly = false, variables, on_change }: FilterEditorProps = $props();
+	let {
+		ctx,
+		model,
+		value = {},
+		readonly = false,
+		variables,
+		on_change
+	}: FilterEditorProps = $props();
 	const fuselage = $derived(fuselage_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
 	const catalog = $derived(savedFilterCatalog(kinds.catalog ?? {}));
@@ -67,7 +74,10 @@ Edits a saved native filter (`where` and `order_by`) of one model, apart from an
 	};
 	let source = $state('');
 	let sourceVariables: FilterVariables | undefined;
-	const offerSpec = $derived<OfferSpec>({ model, fields: localFilterFields(model, catalog[model]) });
+	const offerSpec = $derived<OfferSpec>({
+		model,
+		fields: localFilterFields(model, catalog[model])
+	});
 	let offersState = $state.raw<OffersState>({ status: 'idle' });
 	let offerGeneration = 0;
 	const savedOffers = $derived.by(() => {
@@ -253,5 +263,14 @@ Edits a saved native filter (`where` and `order_by`) of one model, apart from an
 			>{msg(fuselage, 'view.replaceSaved')}</button
 		>{/if}
 {:else}
-	<FilterPanel {ctx} {view} {catalog} {model} sortable={sortFields} {variables} {readonly} expanded />
+	<FilterPanel
+		{ctx}
+		{view}
+		{catalog}
+		{model}
+		sortable={sortFields}
+		{variables}
+		{readonly}
+		expanded
+	/>
 {/if}

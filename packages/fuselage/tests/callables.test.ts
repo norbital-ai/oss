@@ -30,7 +30,11 @@ describe('decodeInput', () => {
 				},
 				{ payload: [ID], opaque: { customer: ID } }
 			)
-		).toEqual({ ok: true, problems: [], refs: [{ model: 'customers', id: ID, field: 'payload.0' }] });
+		).toEqual({
+			ok: true,
+			problems: [],
+			refs: [{ model: 'customers', id: ID, field: 'payload.0' }]
+		});
 	});
 	it('collects references in the open keys of an object', () => {
 		expect(
@@ -44,7 +48,11 @@ describe('decodeInput', () => {
 				},
 				{ customers: { label: 'Team', lead: ID } }
 			)
-		).toEqual({ ok: true, problems: [], refs: [{ model: 'customers', id: ID, field: 'customers.lead' }] });
+		).toEqual({
+			ok: true,
+			problems: [],
+			refs: [{ model: 'customers', id: ID, field: 'customers.lead' }]
+		});
 	});
 	it('reports every offender at once, refuses excess keys, and collects refs', () => {
 		const spec = {

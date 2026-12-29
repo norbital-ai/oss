@@ -43,10 +43,7 @@ const AGENT_SETTINGS_CACHE_MS = 5_000;
 type HeldAgentSettings = { readonly settings: AgentSettings; readonly stamp: number };
 const rememberedAgentSettings = new WeakMap<
 	TenantDbShape,
-	readonly [
-		read: Effect.Effect<HeldAgentSettings, EngineError>,
-		forget: Effect.Effect<void>
-	]
+	readonly [read: Effect.Effect<HeldAgentSettings, EngineError>, forget: Effect.Effect<void>]
 >();
 const readStampedAgentSettings = (db: TenantDbShape) =>
 	Effect.suspend(() => {
@@ -84,7 +81,9 @@ const spendBucket = (member: string) => `${MONTH_SPEND} || coalesce('.m.' || ${m
 /** What of the workspace's bucket translating records cost. */
 const TRANSLATION_SPEND = `${MONTH_SPEND} || '.translation'`;
 /** Adds `$1` USD to a bucket. */
-const addTo = (bucket: string) => `INSERT INTO sys_config (key, value) VALUES (${bucket}, ($1::float8)::text)
+const addTo = (
+	bucket: string
+) => `INSERT INTO sys_config (key, value) VALUES (${bucket}, ($1::float8)::text)
 	ON CONFLICT (key) DO UPDATE SET value = ((coalesce(nullif(sys_config.value, ''), '0')::float8) + $1::float8)::text`;
 
 /** Atomically records non-chat AI facility spend (`infer_facility`, `sys_1`, `embed`) in the current UTC month bucket. */
@@ -255,7 +254,9 @@ export const AdminAi = Layer.effect(
 			s: AgentSettings
 		) {
 			const picked =
-				model === 'fast' ? s.system1 !== null : s.system2 !== null || (model === 'strong' && s.strong != null);
+				model === 'fast'
+					? s.system1 !== null
+					: s.system2 !== null || (model === 'strong' && s.strong != null);
 			if (!picked || !ai.models.includes(model)) return model;
 			const catalog = yield* ai.catalog.pipe(
 				Effect.tapCause(Effect.logWarning),
@@ -268,8 +269,7 @@ export const AdminAi = Layer.effect(
 				const s = yield* settings,
 					member = yield* admit(s);
 				const pick = model === undefined ? s.system1 : null;
-				const listed =
-					pick !== null && (yield* ai.deciders).models.some(({ id }) => id === pick);
+				const listed = pick !== null && (yield* ai.deciders).models.some(({ id }) => id === pick);
 				const result = yield* ai.ask(request, listed ? pick : model);
 				yield* charge(result.cost_usd, member);
 				return result;

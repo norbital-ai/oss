@@ -125,14 +125,19 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 const SHIFTED_PUNCTUATION = /^[!@#$%^&*()_+{}|:"<>?~]$/;
 
-function matchesStep(event: KeyboardEvent, parsed: ParsedShortcut, strictPlatform = false): boolean {
+function matchesStep(
+	event: KeyboardEvent,
+	parsed: ParsedShortcut,
+	strictPlatform = false
+): boolean {
 	if (parsed.key === '') return false;
 	const eventKey = event.key === ' ' ? 'space' : event.key.toLowerCase();
 	if (eventKey !== parsed.key) return false;
 	if (parsed.mod) {
 		if (strictPlatform) {
 			const mac = isMacPlatform();
-			if (mac ? !(event.metaKey && !event.ctrlKey) : !(event.ctrlKey && !event.metaKey)) return false;
+			if (mac ? !(event.metaKey && !event.ctrlKey) : !(event.ctrlKey && !event.metaKey))
+				return false;
 		} else if (!(event.metaKey || event.ctrlKey)) {
 			return false;
 		}
@@ -181,7 +186,12 @@ export function aria_keyshortcuts(spec: string, platform?: 'mac' | 'other'): str
 			if (step.meta) out.push('Meta');
 			if (step.alt) out.push('Alt');
 			if (step.shift) out.push('Shift');
-			const k = step.key === 'space' ? 'Space' : step.key.length === 1 ? step.key.toUpperCase() : step.key.charAt(0).toUpperCase() + step.key.slice(1);
+			const k =
+				step.key === 'space'
+					? 'Space'
+					: step.key.length === 1
+						? step.key.toUpperCase()
+						: step.key.charAt(0).toUpperCase() + step.key.slice(1);
 			out.push(k);
 			return out.join('+');
 		})
@@ -209,7 +219,8 @@ export function format_shortcut(spec: string, platform?: 'mac' | 'other'): strin
 			if (step.alt) parts.push(mac ? '⌥' : 'Alt');
 			if (step.shift) parts.push(mac ? '⇧' : 'Shift');
 			if (step.meta) parts.push(mac ? '⌘' : 'Meta');
-			const displayKey = keyMap[step.key] ?? (step.key.length === 1 ? step.key.toUpperCase() : step.key);
+			const displayKey =
+				keyMap[step.key] ?? (step.key.length === 1 ? step.key.toUpperCase() : step.key);
 			parts.push(displayKey);
 			return mac ? parts.join('') : parts.join('+');
 		})
@@ -227,7 +238,11 @@ export function create_shortcuts(
 	const chordTimeout = options.chord_timeout_ms ?? 900;
 
 	$effect(() => {
-		const target = options.target ? options.target() : typeof window !== 'undefined' ? window : null;
+		const target = options.target
+			? options.target()
+			: typeof window !== 'undefined'
+				? window
+				: null;
 		if (target === null) return;
 		const list = typeof bindings === 'function' ? bindings() : bindings;
 		type CompiledBinding = {

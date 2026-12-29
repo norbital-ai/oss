@@ -48,12 +48,7 @@ export type ReleaseEnvironment = Readonly<{ name: string; release: string; url: 
 /** The time window shown by workspace monitoring. */
 export type WorkspaceRange = '24h' | '7d' | '30d';
 /** The selected workspace monitoring view. */
-export type WorkspaceView =
-	| 'bundle'
-	| 'telemetry'
-	| 'logs'
-	| 'users'
-	| 'activity';
+export type WorkspaceView = 'bundle' | 'telemetry' | 'logs' | 'users' | 'activity';
 /** The monitoring view, time window and optional build or run selection. */
 export type WorkspaceScope = Readonly<{
 	view?: WorkspaceView;
@@ -163,7 +158,10 @@ export type WorkspaceOperationsData = Readonly<{
 			path: string;
 			sha256: string;
 			cached_bytes: number;
-			variants: readonly Readonly<{ encoding: 'identity' | 'br' | 'gzip'; bytes: number }>[];
+			variants: readonly Readonly<{
+				encoding: 'identity' | 'zstd' | 'br' | 'gzip';
+				bytes: number;
+			}>[];
 		}>[];
 	}> | null;
 	errors: Readonly<{

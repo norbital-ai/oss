@@ -169,12 +169,9 @@ export const lookUp = Effect.fn('Agents.lookUp')(function* (
 		state.lookedUp = { inputs, effort: 'low' };
 	if (keys.length === 0) return [];
 	return [
-		yield* systemRow(
-			[HEADING, ...(yield* briefing(keys, changes))].join('\n'),
-			{
-				tag: 'note',
-				told: keys.flatMap((key) => tells(key, changes))
-			}
-		)
+		yield* systemRow([HEADING, ...(yield* briefing(keys, changes))].join('\n'), {
+			tag: 'note',
+			told: keys.flatMap((key) => tells(key, changes))
+		})
 	];
 });

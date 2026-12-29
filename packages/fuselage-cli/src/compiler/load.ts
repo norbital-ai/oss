@@ -3,7 +3,12 @@
 import { Array, Effect, FileSystem, Path, Predicate, Schema } from 'effect';
 import { pathToFileURL } from 'node:url';
 import { type Diagnostic, type Discovered, sourcePath } from './discover.ts';
-import { ROLES, with_syncs, type LoadedManifest as Manifest } from '@norbital-ai/fuselage/tooling';
+import {
+	NON_MANIFEST_ROLES,
+	ROLE_NAMES,
+	with_syncs,
+	type LoadedManifest as Manifest
+} from '@norbital-ai/fuselage/tooling';
 import { SYSTEM_COLUMNS } from '@norbital-ai/store';
 import { tree_digest } from '@norbital-ai/host-api';
 import { SKILL_BYTES, SKILL_FILE } from '@norbital-ai/host-api';
@@ -56,21 +61,22 @@ const skillTree = Effect.fnUntraced(function* (
 	return { text, digest: tree_digest(files), files: files.map(([name]) => name).sort() };
 });
 
-export const load = Effect.fn('fuselage.load')(function* (root: string, files: readonly Discovered[]) {
+export const load = Effect.fn('fuselage.load')(function* (
+	root: string,
+	files: readonly Discovered[]
+) {
 	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
 	const manifest: Manifest = yield* Schema.decodeUnknownEffect(
-		Schema.Record(
-			Schema.Literals(ROLES.map((r) => r.role)),
-			Schema.Record(Schema.String, Schema.Unknown)
-		)
-	)(Object.fromEntries(ROLES.map((r) => [r.role, {}])));
+		Schema.Record(Schema.Literals(ROLE_NAMES), Schema.Record(Schema.String, Schema.Unknown))
+	)(Object.fromEntries(ROLE_NAMES.map((role) => [role, {}])));
 	const errors: Diagnostic[] = [];
 	const fail = (code: Diagnostic['code'], path: string, message: string) =>
 		errors.push({ code, path, message: `${path}: ${message}` });
 	for (const f of files) {
 		const abs = path.join(root, f.path);
-		if (f.path.endsWith('.svelte')) manifest[f.role][f.name] = f.path;
+		if (f.path.endsWith('.svelte') || NON_MANIFEST_ROLES.has(f.role))
+			manifest[f.role][f.name] = f.path;
 		else if (f.path.endsWith('.md')) {
 			const text = yield* fs.readFileString(abs);
 			if (f.role === 'skill' && !/^---\n(?:.*\n)*?description:\s*\S.*\n(?:.*\n)*?---/.test(text))
@@ -110,9 +116,15 @@ export const load = Effect.fn('fuselage.load')(function* (root: string, files: r
 });
 
 const declared = (d: unknown): d is { readonly spec: object; readonly bodies: object } =>
-	Predicate.isReadonlyObject(d) && Predicate.isReadonlyObject(d['spec']) && Predicate.isReadonlyObject(d['bodies']);
+	Predicate.isReadonlyObject(d) &&
+	Predicate.isReadonlyObject(d['spec']) &&
+	Predicate.isReadonlyObject(d['bodies']);
 /** A model declaration with the sync files beside it (`<model>.<sync>`) merged in, as the guest bundles merge them. */
-function merged(model: unknown, syncs: { readonly [name: string]: unknown }, name: string): unknown {
+function merged(
+	model: unknown,
+	syncs: { readonly [name: string]: unknown },
+	name: string
+): unknown {
 	const own = Object.entries(syncs).flatMap(([key, d]) =>
 		key.startsWith(`${name}.`) && declared(d) ? [[key.slice(name.length + 1), d] as const] : []
 	);
@@ -145,7 +157,9 @@ export function manifestErrors(
 	}
 	// A sync names its model and itself as its folder and file do.
 	for (const [name, d] of Object.entries(manifest.sync)) {
-		const declared = Predicate.isReadonlyObject(d) ? `${String(d['model'])}.${String(d['name'])}` : undefined;
+		const declared = Predicate.isReadonlyObject(d)
+			? `${String(d['model'])}.${String(d['name'])}`
+			: undefined;
 		if (declared !== name)
 			fail(
 				'load/name-path',

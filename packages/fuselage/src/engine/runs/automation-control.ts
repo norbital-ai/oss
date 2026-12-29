@@ -101,7 +101,10 @@ export const setAutomationEnabled = Effect.fn('Runs.setAutomationEnabled')(funct
 		);
 		if (result.stopped_ids.length > 0 && ports.ends !== undefined)
 			yield* PubSub.publish(ports.ends, result.stopped_ids);
-		if ((result.stopped_ids.length > 0 || result.dropped_timers > 0) && ports.deadlines !== undefined)
+		if (
+			(result.stopped_ids.length > 0 || result.dropped_timers > 0) &&
+			ports.deadlines !== undefined
+		)
 			yield* ports.deadlines.settle(result.next_due);
 		return { automation, enabled: false, stopped: result.stopped_ids.length };
 	}

@@ -24,13 +24,14 @@ const toBlobPart = (data: Uint8Array | BlobPart): BlobPart =>
  * Triggers a browser file download for binary bytes or any `BlobPart`, creating a temporary object URL
  * and revoking it cleanly after the anchor click.
  */
-export function download_blob(
-	data: Uint8Array | BlobPart,
-	options: DownloadBlobOptions
-): void {
+export function download_blob(data: Uint8Array | BlobPart, options: DownloadBlobOptions): void {
 	const type =
-		options.mime ?? (data instanceof Blob && data.type !== '' ? data.type : 'application/octet-stream');
-	const blob = data instanceof Blob && options.mime === undefined ? data : new Blob([toBlobPart(data)], { type });
+		options.mime ??
+		(data instanceof Blob && data.type !== '' ? data.type : 'application/octet-stream');
+	const blob =
+		data instanceof Blob && options.mime === undefined
+			? data
+			: new Blob([toBlobPart(data)], { type });
 	const href = URL.createObjectURL(blob);
 	const link = Object.assign(document.createElement('a'), {
 		href,

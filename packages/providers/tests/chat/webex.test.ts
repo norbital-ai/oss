@@ -75,7 +75,9 @@ describe('Webex', () => {
 			const h = yield* connected(webex, settings),
 				body = event('M1'),
 				before = api.calls.length;
-			const refused = yield* required(h.link.webhook)(webhook(body, { 'x-spark-signature': 'forged' }));
+			const refused = yield* required(h.link.webhook)(
+				webhook(body, { 'x-spark-signature': 'forged' })
+			);
 			expect(refused.status).toBe(401);
 			expect(h.events).toEqual([]);
 			expect(api.calls.length).toBe(before);

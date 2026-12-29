@@ -75,11 +75,20 @@
 	let q = $state(untrack(() => search));
 	let edited = $state(false);
 	// The inherited search stays verbatim until this dialog's first edit.
-	watch(() => q, () => { edited = true; }, { lazy: true });
+	watch(
+		() => q,
+		() => {
+			edited = true;
+		},
+		{ lazy: true }
+	);
 	const debouncedSearch = new Debounced(() => ({ text: q, edited }), 300);
 	onDestroy(debouncedSearch.cancel);
-	const searched = $derived(debouncedSearch.current.edited
-		? debouncedSearch.current.text.trim() : debouncedSearch.current.text);
+	const searched = $derived(
+		debouncedSearch.current.edited
+			? debouncedSearch.current.text.trim()
+			: debouncedSearch.current.text
+	);
 	const scope = $derived(and(where, view.where));
 	const order = $derived(view.order.length > 0 ? orderOf(view.order) : order_by);
 </script>
@@ -98,7 +107,8 @@
 					bind:value={q}
 					label={msg(fuselage, 'table.search')}
 				/>{/if}
-			<ViewPopover {ctx}
+			<ViewPopover
+				{ctx}
 				{view}
 				{catalog}
 				model={of}
@@ -113,7 +123,8 @@
 			class="grid grid-cols-[repeat(auto-fill,minmax(min(16rem,100%),1fr))] content-start gap-3"
 			data-lane-grid
 		>
-			<BoardLane {ctx}
+			<BoardLane
+				{ctx}
 				{of}
 				{card}
 				lane={label}

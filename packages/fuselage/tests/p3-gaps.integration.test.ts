@@ -306,20 +306,22 @@ layer(workspace, { excludeTestServices: true })('p3 gaps', (it) => {
 					.pipe(Effect.provide(context));
 				expect(yield* Queue.take(queue)).toMatchObject({ t: 'answer', view: 'v' });
 				const r = yield* Context.get(context, Callables)
-					.acts(one_act({
-						model: 'docs',
-						verb: 'erase',
-						input: { target: id },
-						key: 'e1',
-						issuedAt: t.clock.now(),
-						authority: admin,
-						bindings: {
-							now: t.clock.now(),
-							today: t.clock.now().slice(0, 10),
-							tz: 'UTC'
-						},
-						invocationId: 'e1'
-					}))
+					.acts(
+						one_act({
+							model: 'docs',
+							verb: 'erase',
+							input: { target: id },
+							key: 'e1',
+							issuedAt: t.clock.now(),
+							authority: admin,
+							bindings: {
+								now: t.clock.now(),
+								today: t.clock.now().slice(0, 10),
+								tz: 'UTC'
+							},
+							invocationId: 'e1'
+						})
+					)
 					.pipe(Effect.provide(context));
 				expect(r.outcome.kind).toBe('committed');
 				yield* live.settled.pipe(Effect.provide(context));
@@ -327,8 +329,7 @@ layer(workspace, { excludeTestServices: true })('p3 gaps', (it) => {
 				expect(nextFrame).toMatchObject({ view: 'v', v: r.v });
 				if (nextFrame.t === 'delta')
 					expect(nextFrame.ops).toEqual([{ op: 'remove', path: [], id }]);
-				else
-					expect(nextFrame).toMatchObject({ t: 'answer', value: { rows: [], next: null } });
+				else expect(nextFrame).toMatchObject({ t: 'answer', value: { rows: [], next: null } });
 			})
 		);
 	});

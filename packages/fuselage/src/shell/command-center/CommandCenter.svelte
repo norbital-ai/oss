@@ -79,11 +79,11 @@
 		active === 'metrics' ? 'telemetry' : active === 'activity' ? 'activity' : null
 	);
 	const inspection = observe_once(() =>
-		inspectingView !== null
-			? api.studio_inspect({ range, view: inspectingView })
-			: null
+		inspectingView !== null ? api.studio_inspect({ range, view: inspectingView }) : null
 	);
-	let shown = $state<{ view: 'telemetry' | 'activity'; data: WorkspaceOperationsData } | null>(null);
+	let shown = $state<{ view: 'telemetry' | 'activity'; data: WorkspaceOperationsData } | null>(
+		null
+	);
 	watch(
 		() => ({ view: inspectingView, next: inspection.current }),
 		({ view, next }) => {
@@ -214,8 +214,7 @@
 				{t}
 				locale={fuselage.locale}
 				selected_owner={sub.kind === 'memory' ? sub.owner : undefined}
-				on_owner={(owner) =>
-					go(`/workspace/command-center/memory/${encodeURIComponent(owner)}`)}
+				on_owner={(owner) => go(`/workspace/command-center/memory/${encodeURIComponent(owner)}`)}
 			/>
 		{/if}
 	</div>
@@ -228,19 +227,25 @@
 			src={banner}
 			icon="lucide:radar"
 			title={t('Command center')}
-			description={t('Metrics, activity, logs, audit, runs, AI transcripts, people and memory across the workspace.')}
+			description={t(
+				'Metrics, activity, logs, audit, runs, AI transcripts, people and memory across the workspace.'
+			)}
 		/>
 	{/if}
-	<div class="contents" {@attach primaryTabAnchor('command-center')} {@attach tourAnchor('metrics', '[role="tab"][id$="-tab-metrics"][aria-selected="true"]')}>
-	<Tabs
-		value={active}
-		level={1}
-		on_value_change={(next) => {
-			const picked = tabs.find((x) => x === next);
-			if (picked !== undefined) go(tabPath(picked));
-		}}
-		class={embedded ? 'mt-2 min-h-0 flex-1 gap-2' : 'mt-2.5 min-h-0 flex-1 gap-2.5'}
-		tabs={tabs.map((name) => ({ name, title: t(TITLES[name]), icon: ICONS[name], body }))}
-	/>
+	<div
+		class="contents"
+		{@attach primaryTabAnchor('command-center')}
+		{@attach tourAnchor('metrics', '[role="tab"][id$="-tab-metrics"][aria-selected="true"]')}
+	>
+		<Tabs
+			value={active}
+			level={1}
+			on_value_change={(next) => {
+				const picked = tabs.find((x) => x === next);
+				if (picked !== undefined) go(tabPath(picked));
+			}}
+			class={embedded ? 'mt-2 min-h-0 flex-1 gap-2' : 'mt-2.5 min-h-0 flex-1 gap-2.5'}
+			tabs={tabs.map((name) => ({ name, title: t(TITLES[name]), icon: ICONS[name], body }))}
+		/>
 	</div>
 </Stack>

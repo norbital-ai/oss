@@ -31,10 +31,18 @@ const manifest = {
 		}
 	},
 	integrations: {
-		erp: { description: 'The ERP', driver: 'http', test: true, http: { base_url: 'https://erp.example/api' } }
+		erp: {
+			description: 'The ERP',
+			driver: 'http',
+			test: true,
+			http: { base_url: 'https://erp.example/api' }
+		}
 	},
 	policies: {
-		clerk: { description: 'Reads products', grants: { products: { queries: { default: {} }, create: {} } } },
+		clerk: {
+			description: 'Reads products',
+			grants: { products: { queries: { default: {} }, create: {} } }
+		},
 		erp_sync: {
 			description: 'Writes synced products',
 			grants: { products: { queries: { default: {} }, create: {}, update: {}, delete: {} } }
@@ -103,7 +111,10 @@ layer(Fixture, { excludeTestServices: true })('kit integration verbs', (it) => {
 			const failure = yield* Effect.flip(
 				t.receive('wa1', { kind: 'delivery', provider_id: 'x', report: { kind: 'delivered' } })
 			);
-			expect(failure).toMatchObject({ _tag: 'KitInvalid', message: expect.stringContaining('event()') });
+			expect(failure).toMatchObject({
+				_tag: 'KitInvalid',
+				message: expect.stringContaining('event()')
+			});
 			yield* t.event('wa1', {
 				kind: 'delivery',
 				provider_id: 'unknown',
@@ -112,31 +123,42 @@ layer(Fixture, { excludeTestServices: true })('kit integration verbs', (it) => {
 		})
 	);
 
-	it.effect('syncs.write commits a read page to a model only its sync writes: by remote id, updated, deleted, refused as its callbacks say', () =>
-		Effect.gen(function* () {
-			const t = yield* TestWorkspace;
-			const products = t.db.rows(Products, { text: 'SELECT code, name FROM products ORDER BY code', params: [] });
-			yield* t.syncs.write('products.sync.erp', [{ $id: 'r1', code: 'P1', name: 'Fuselage' }]);
-			yield* t.syncs.write('products.sync.erp', [
-				{ $id: 'r1', code: 'P1', name: 'Fuselage M6' },
-				{ $id: 'r2', code: 'P2', name: 'Nut' }
-			]);
-			expect(yield* products).toEqual([
-				{ code: 'P1', name: 'Fuselage M6' },
-				{ code: 'P2', name: 'Nut' }
-			]);
-			yield* t.syncs.write('products.sync.erp', [{ $id: 'r2', $deleted: true }], { instance: 'erp1' });
-			expect(yield* products).toEqual([{ code: 'P1', name: 'Fuselage M6' }]);
-			expect(yield* Effect.flip(t.syncs.write('products.sync.erp', [{ $id: 'r3', code: 'X3', name: 'Washer' }]))).toMatchObject({
-				_tag: 'ActRefused',
-				message: 'Product codes start with P, not X3.',
-				key: 'errors.code'
-			});
-			// a member's create, granted or not, is refused: the sync alone writes the model
-			const clerk = yield* t.as(t.member(['clerk'])),
-				create: Record<string, Json> = { 'products.create': [{ code: 'P9', name: 'Pin' }] };
-			expect(yield* Effect.flip(clerk.wire_act(create))).toMatchObject({ _tag: 'ActRefused' });
-		})
+	it.effect(
+		'syncs.write commits a read page to a model only its sync writes: by remote id, updated, deleted, refused as its callbacks say',
+		() =>
+			Effect.gen(function* () {
+				const t = yield* TestWorkspace;
+				const products = t.db.rows(Products, {
+					text: 'SELECT code, name FROM products ORDER BY code',
+					params: []
+				});
+				yield* t.syncs.write('products.sync.erp', [{ $id: 'r1', code: 'P1', name: 'Fuselage' }]);
+				yield* t.syncs.write('products.sync.erp', [
+					{ $id: 'r1', code: 'P1', name: 'Fuselage M6' },
+					{ $id: 'r2', code: 'P2', name: 'Nut' }
+				]);
+				expect(yield* products).toEqual([
+					{ code: 'P1', name: 'Fuselage M6' },
+					{ code: 'P2', name: 'Nut' }
+				]);
+				yield* t.syncs.write('products.sync.erp', [{ $id: 'r2', $deleted: true }], {
+					instance: 'erp1'
+				});
+				expect(yield* products).toEqual([{ code: 'P1', name: 'Fuselage M6' }]);
+				expect(
+					yield* Effect.flip(
+						t.syncs.write('products.sync.erp', [{ $id: 'r3', code: 'X3', name: 'Washer' }])
+					)
+				).toMatchObject({
+					_tag: 'ActRefused',
+					message: 'Product codes start with P, not X3.',
+					key: 'errors.code'
+				});
+				// a member's create, granted or not, is refused: the sync alone writes the model
+				const clerk = yield* t.as(t.member(['clerk'])),
+					create: Record<string, Json> = { 'products.create': [{ code: 'P9', name: 'Pin' }] };
+				expect(yield* Effect.flip(clerk.wire_act(create))).toMatchObject({ _tag: 'ActRefused' });
+			})
 	);
 
 	it.effect("syncs.test runs the definition's test body", () =>

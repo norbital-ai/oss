@@ -40,7 +40,11 @@ const manifest: EngineManifest = {
 		postings: {
 			description: 'Postings',
 			record_label: 'record.source',
-			fields: { source: { kind: 'text' }, carrier: { kind: 'text', optional: true }, mark: { kind: 'text', optional: true } }
+			fields: {
+				source: { kind: 'text' },
+				carrier: { kind: 'text', optional: true },
+				mark: { kind: 'text', optional: true }
+			}
 		}
 	},
 	relationships: { 'steps.leaf': { to: 'leaves', inverse: 'steps', owned: true } },
@@ -77,7 +81,11 @@ const manifest: EngineManifest = {
 		}
 	},
 	automations: {
-		heard: { description: 'Hears leaves', policies: ['reviewer'], on: [{ model: 'leaves', verbs: ['create', 'update', 'delete'] }] }
+		heard: {
+			description: 'Hears leaves',
+			policies: ['reviewer'],
+			on: [{ model: 'leaves', verbs: ['create', 'update', 'delete'] }]
+		}
 	}
 };
 const source = `export default { model: {
@@ -165,16 +173,18 @@ const fixture = Effect.gen(function* () {
 		const key = randomUUID(),
 			now = t.clock.now();
 		return writes
-			.acts(one_act({
-				model: 'leaves',
-				verb,
-				input,
-				authority,
-				key,
-				issuedAt: now,
-				invocationId: key,
-				bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
-			}))
+			.acts(
+				one_act({
+					model: 'leaves',
+					verb,
+					input,
+					authority,
+					key,
+					issuedAt: now,
+					invocationId: key,
+					bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+				})
+			)
 			.pipe(Effect.map((result) => result.outcome));
 	};
 	const decide = (
@@ -249,33 +259,43 @@ layer(workspace, { excludeTestServices: true })('on_approved', (it) => {
 			expect(yield* f.decide(request, 'approve')).toMatchObject({ status: 'Approved' });
 			// no writer may set `postings.mark`, and nobody may update a hold: the callback's rows are the workspace's own
 			expect(
-				yield* t.db.rows(Schema.Struct({ mark: Schema.NullOr(Schema.String), stamp: Schema.NullOr(Schema.String) }), {
-					text: "SELECT p.mark, h.stamp FROM postings p, holds h WHERE p.source = 'stamped' AND h.name = 'hold stamped'",
-					params: []
-				})
+				yield* t.db.rows(
+					Schema.Struct({
+						mark: Schema.NullOr(Schema.String),
+						stamp: Schema.NullOr(Schema.String)
+					}),
+					{
+						text: "SELECT p.mark, h.stamp FROM postings p, holds h WHERE p.source = 'stamped' AND h.name = 'hold stamped'",
+						params: []
+					}
+				)
 			).toEqual([{ mark: 'approved', stamp: 'approved' }]);
 		})
 	);
 
-	it.effect("asks again with an as_of 'write' read, answered from the held rows already stored", () =>
-		Effect.gen(function* () {
-			const f = yield* fixture;
-			const request = held(yield* f.act('create', [{ name: 'counted' }]));
-			expect(yield* f.decide(request, 'approve')).toMatchObject({ status: 'Approved' });
-			expect(yield* f.postings('counted')).toEqual([{ source: 'counted', carrier: null }]);
-		})
+	it.effect(
+		"asks again with an as_of 'write' read, answered from the held rows already stored",
+		() =>
+			Effect.gen(function* () {
+				const f = yield* fixture;
+				const request = held(yield* f.act('create', [{ name: 'counted' }]));
+				expect(yield* f.decide(request, 'approve')).toMatchObject({ status: 'Approved' });
+				expect(yield* f.postings('counted')).toEqual([{ source: 'counted', carrier: null }]);
+			})
 	);
 
-	it.effect('leaves the request pending and writes nothing when the approving callback refuses', () =>
-		Effect.gen(function* () {
-			const f = yield* fixture;
-			for (const [name, message] of [['refused on approval', 'Not on approval.']] as const) {
-				const request = held(yield* f.act('create', [{ name }]));
-				expect(yield* f.decide(request, 'approve')).toMatchObject({ kind: 'refused', message });
-				expect(yield* f.state(request)).toBe('Pending');
-				expect(yield* f.postings(name)).toEqual([]);
-			}
-		})
+	it.effect(
+		'leaves the request pending and writes nothing when the approving callback refuses',
+		() =>
+			Effect.gen(function* () {
+				const f = yield* fixture;
+				for (const [name, message] of [['refused on approval', 'Not on approval.']] as const) {
+					const request = held(yield* f.act('create', [{ name }]));
+					expect(yield* f.decide(request, 'approve')).toMatchObject({ kind: 'refused', message });
+					expect(yield* f.state(request)).toBe('Pending');
+					expect(yield* f.postings(name)).toEqual([]);
+				}
+			})
 	);
 
 	it.effect('is never written when the write is rejected, and its with rows roll back', () =>
@@ -318,27 +338,25 @@ layer(workspace, { excludeTestServices: true })('on_approved', (it) => {
 				).toMatchObject({ kind: 'committed' });
 				expect(yield* f.postings('edit', 'edited')).toEqual([]);
 				expect(yield* f.decide(request, 'approve')).toMatchObject({ status: 'Approved' });
-				expect(yield* f.postings('edit', 'edited')).toEqual([
-					{ source: 'edited', carrier: null }
-				]);
+				expect(yield* f.postings('edit', 'edited')).toEqual([{ source: 'edited', carrier: null }]);
 				// the held create and the approver's edit to it commit as one create
 				expect(yield* f.heard(target)).toEqual([{ verb: 'create', records: [target] }]);
 			})
 	);
 
-	it.effect('refuses a current-step approver an edit their own verdict would route, so they never approve it', () =>
-		Effect.gen(function* () {
-			const f = yield* fixture;
-			const request = held(yield* f.act('create', [{ name: 'self-approved' }]));
-			const target = yield* f.idOf('self-approved');
-			expect(
-				yield* f.act('update', [{ target, set: { note: 'mine' } }], f.checker)
-			).toMatchObject({ kind: 'refused', code: 'locked' });
-			expect(yield* f.state(request)).toBe('Pending');
-			expect(
-				yield* f.decide(request, 'reject', 'No')
-			).toMatchObject({ status: 'Rejected' });
-		})
+	it.effect(
+		'refuses a current-step approver an edit their own verdict would route, so they never approve it',
+		() =>
+			Effect.gen(function* () {
+				const f = yield* fixture;
+				const request = held(yield* f.act('create', [{ name: 'self-approved' }]));
+				const target = yield* f.idOf('self-approved');
+				expect(
+					yield* f.act('update', [{ target, set: { note: 'mine' } }], f.checker)
+				).toMatchObject({ kind: 'refused', code: 'locked' });
+				expect(yield* f.state(request)).toBe('Pending');
+				expect(yield* f.decide(request, 'reject', 'No')).toMatchObject({ status: 'Rejected' });
+			})
 	);
 
 	it.effect('waits too when an update of the held record changes nothing', () =>

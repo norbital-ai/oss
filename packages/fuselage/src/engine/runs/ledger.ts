@@ -20,7 +20,8 @@ export const QUEUED: Ledger = { record: Effect.succeed(true), written: () => tru
 
 /** A cron records its slot at its first effect; the cached answer belongs to this invocation. */
 export const cronLedger = Effect.fn('Runs.cronLedger')(function* (run: Row, now: number) {
-	const db = yield* TenantDb, live = yield* Live;
+	const db = yield* TenantDb,
+		live = yield* Live;
 	let written = false;
 	const record = yield* Effect.cached(
 		Effect.gen(function* () {
@@ -32,9 +33,13 @@ export const cronLedger = Effect.fn('Runs.cronLedger')(function* (run: Row, now:
 				},
 				{ conflict: 'keep' }
 			);
-			const result = yield* nativeCommit(db.write, live.publish, c,
+			const result = yield* nativeCommit(
+				db.write,
+				live.publish,
+				c,
 				Schema.Struct({ ...CapturedResult.fields, n: Schema.Number }),
-				`(SELECT count(*) FROM ${inserted})::int AS n`);
+				`(SELECT count(*) FROM ${inserted})::int AS n`
+			);
 			written = result.n > 0;
 			return written;
 		})

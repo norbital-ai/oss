@@ -35,15 +35,20 @@
 	let fixture: DefaultsHarnessProps = $props();
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
 	// svelte-ignore state_referenced_locally
-	const ctx: UiContext = { ui: { fuselage: fixture.fuselage, kinds: {
-		get catalog() {
-			return fixture.catalog;
-		},
-		query: (request) => fixture.fuselage.query(request),
-		locale: 'en',
-		zone: 'UTC',
-		currency: 'SGD'
-	} } };
+	const ctx: UiContext = {
+		ui: {
+			fuselage: fixture.fuselage,
+			kinds: {
+				get catalog() {
+					return fixture.catalog;
+				},
+				query: (request) => fixture.fuselage.query(request),
+				locale: 'en',
+				zone: 'UTC',
+				currency: 'SGD'
+			}
+		}
+	};
 </script>
 
 {#snippet rows(list: readonly object[])}<p data-custom-rows>{list.length}</p>{/snippet}

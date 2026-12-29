@@ -5,7 +5,17 @@ import type { Actor } from './access/actor.ts';
 import type { QueryRead, Writer } from './ctx.ts';
 import type { QueryName, ReadableName } from './names.ts';
 import type { BrowserSnapshot, BrowserStep, IngestOptions } from '@norbital-ai/host-api';
-import type { Browser, Call, DocumentOptions, DocumentSource, Files, Geo, Ingest, Request, Web } from './runtime/facilities.ts';
+import type {
+	Browser,
+	Call,
+	DocumentOptions,
+	DocumentSource,
+	Files,
+	Geo,
+	Ingest,
+	Request,
+	Web
+} from './runtime/facilities.ts';
 import type { FileRef, Id } from './values.ts';
 import type { WorkspaceClient } from './workspace-client.ts';
 
@@ -28,7 +38,10 @@ export type ScriptCtx<Kind extends Actor['kind'] = Actor['kind']> = Pick<
 		/** The browser the person signed in to sites with by hand: it reads the sites they allowed; the person confirms each change there. */
 		readonly signed_in: Pick<Browser, 'navigate' | 'snapshot' | 'close'> & {
 			sites: Call<[], readonly string[]>;
-			act: Call<[steps: readonly BrowserStep[], change?: { readonly site: string; readonly what: string }], BrowserSnapshot>;
+			act: Call<
+				[steps: readonly BrowserStep[], change?: { readonly site: string; readonly what: string }],
+				BrowserSnapshot
+			>;
 			download: Call<[url: string], FileRef>;
 		};
 		readonly files: Omit<Files, 'put'> & {
@@ -46,10 +59,10 @@ export type ScriptCtx<Kind extends Actor['kind'] = Actor['kind']> = Pick<
  * What `ctx.query.<C>` takes for the query `N`, as `describe_workspace` shows it: an order, an omission and a grouping take
  * the fields listed under `where`, which the compiler would spell out again for each.
  */
-export type CodeModeQueryShown<C extends ReadableName, N extends QueryName<C> = QueryName<C>> = Omit<
-	QueryRead<C, N>,
-	'order_by' | 'aggregate' | 'omit'
-> & {
+export type CodeModeQueryShown<
+	C extends ReadableName,
+	N extends QueryName<C> = QueryName<C>
+> = Omit<QueryRead<C, N>, 'order_by' | 'aggregate' | 'omit'> & {
 	readonly order_by?: "a field, { <field>: 'asc' | 'desc' }, { <link>: { <its field>: 'desc' } }, or a list of these";
 	readonly omit?: "a list of what this read does without: '<field>', '<joined relation>' or '<joined relation>.<its field>'";
 	readonly aggregate?: {
@@ -62,11 +75,12 @@ export type CodeModeQueryShown<C extends ReadableName, N extends QueryName<C> = 
 	};
 };
 /** The model's own numbers a read sums; those of a link are `<link>.<its field>`. */
-type Summed<C, N> = QueryRead<C, N> extends { readonly aggregate?: infer A }
-	? NonNullable<A> extends { readonly sum?: readonly (infer F)[] }
-		? Exclude<F, `${string}.${string}` | 'revision'>
-		: never
-	: never;
+type Summed<C, N> =
+	QueryRead<C, N> extends { readonly aggregate?: infer A }
+		? NonNullable<A> extends { readonly sum?: readonly (infer F)[] }
+			? Exclude<F, `${string}.${string}` | 'revision'>
+			: never
+		: never;
 
 // ── script `input` ──
 

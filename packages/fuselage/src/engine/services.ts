@@ -106,7 +106,9 @@ type ActivationShape = {
 	/** A preview of the workspace (`ShellPorts.live`), whose people are the workspace's own. */
 	readonly preview?: true;
 };
-export class Activation extends Context.Service<Activation, ActivationShape>()('fuselage/Activation') {}
+export class Activation extends Context.Service<Activation, ActivationShape>()(
+	'fuselage/Activation'
+) {}
 /** What the host gives the workspace's agents, and hears from the workspace (`AgentPorts`). */
 export const AgentHost = Context.Reference<AgentHostConfig>('fuselage/AgentHost', {
 	defaultValue: () => ({})
@@ -311,7 +313,12 @@ export type AutomationExecution = {
 	readonly progress?: Json;
 };
 export type ScheduleIntent =
-	| { readonly kind: 'cancel'; readonly automation: string; readonly key: string; readonly version: string | null }
+	| {
+			readonly kind: 'cancel';
+			readonly automation: string;
+			readonly key: string;
+			readonly version: string | null;
+	  }
 	| StagedSchedule;
 export type StagedSchedule = {
 	readonly kind: 'schedule';
@@ -635,7 +642,9 @@ export type EnvoyBatch = {
 export type EnvoyOutcome = 'queued' | 'ambient' | 'unregistered' | 'rate_limited';
 export type EnvoysShape = {
 	/** Admits a triaged batch of live inbound messages into an envoy conversation (audience + rate limits + queuing). */
-	readonly admitMessages: (batch: EnvoyBatch) => Effect.Effect<
+	readonly admitMessages: (
+		batch: EnvoyBatch
+	) => Effect.Effect<
 		{ readonly queued: boolean; readonly outcomes: readonly EnvoyOutcome[] },
 		EngineError
 	>;
@@ -756,7 +765,11 @@ export type AgentsShape = {
 		notify: boolean
 	) => Effect.Effect<
 		| { readonly subscribed: false }
-		| { readonly subscribed: true; readonly channel: 'email' | 'sms'; readonly destination: string },
+		| {
+				readonly subscribed: true;
+				readonly channel: 'email' | 'sms';
+				readonly destination: string;
+		  },
 		EngineError
 	>;
 	/** Waiting input is edited in place; a consumed one is superseded by a new queued input. Answers the row that holds the text. */
@@ -895,7 +908,11 @@ export type CrossCall =
 			readonly input: Json;
 			readonly at?:
 				| string
-				| { readonly day: string; readonly time?: string | undefined; readonly zone?: string | undefined }
+				| {
+						readonly day: string;
+						readonly time?: string | undefined;
+						readonly zone?: string | undefined;
+				  }
 				| undefined;
 			readonly key?: string | undefined;
 			readonly conflict?: 'replace' | 'earliest' | 'keep' | undefined;
@@ -913,7 +930,12 @@ export type CrossCall =
 	/** `ctx.request`: `to` is the automation's target, `null` in a sync or integration body (its instance). */
 	| { readonly _tag: 'request'; readonly to: string | null; readonly operation: Json }
 	/** `ctx.sync_control`: a remote sync's "Sync now". */
-	| { readonly _tag: 'sync_control'; readonly model: string; readonly sync: string; readonly input: Json }
+	| {
+			readonly _tag: 'sync_control';
+			readonly model: string;
+			readonly sync: string;
+			readonly input: Json;
+	  }
 	/** `ctx.logs.list`. */
 	| { readonly _tag: 'logs.list'; readonly read: LogsRead }
 	/** `ctx.progress` (automations only). */
@@ -978,6 +1000,10 @@ export type FacilitiesShape = {
 	 */
 	readonly dispatch: (call: FacilityCall, files?: FacilityFiles) => Effect.Effect<CrossAnswer>;
 	/** A stored file as the parts a model reads: an image or text itself, any other what Convert reads from it. */
-	readonly modelFiles: (fileId: string) => Effect.Effect<readonly ModelFile[], FacilityFailure | Unavailable>;
+	readonly modelFiles: (
+		fileId: string
+	) => Effect.Effect<readonly ModelFile[], FacilityFailure | Unavailable>;
 };
-export class Facilities extends Context.Service<Facilities, FacilitiesShape>()('fuselage/Facilities') {}
+export class Facilities extends Context.Service<Facilities, FacilitiesShape>()(
+	'fuselage/Facilities'
+) {}

@@ -195,7 +195,11 @@ representation, or as its captured data where its schema or values no longer fit
 	type Event = { key: string; of: string; subject: string; checkpoint: Checkpoint; own: boolean };
 	/** An entry and what it unfolds to: a revision's changes, or the open request's. */
 	type Entry = TimelineEntry & { readonly unfolds?: Event | 'request' };
-	type LoadedHistory = { list: readonly Event[]; partial: boolean; names: ReadonlyMap<string, string> };
+	type LoadedHistory = {
+		list: readonly Event[];
+		partial: boolean;
+		names: ReadonlyMap<string, string>;
+	};
 	function visible(c: Checkpoint, model: string, fields?: readonly string[]): Checkpoint {
 		return {
 			...c,
@@ -273,12 +277,20 @@ representation, or as its captured data where its schema or values no longer fit
 					);
 			// every writer named once, before the timeline shows
 			const actors = new Map(
-				list.flatMap((e) => (e.checkpoint.actor === null ? [] : [[actorKey(e.checkpoint.actor), e.checkpoint.actor] as const]))
+				list.flatMap((e) =>
+					e.checkpoint.actor === null
+						? []
+						: [[actorKey(e.checkpoint.actor), e.checkpoint.actor] as const]
+				)
 			);
 			const names = new Map(
-				yield* Effect.forEach([...actors], ([key, actor]) => Effect.map(who(actor), (name) => [key, name] as const), {
-					concurrency: 'unbounded'
-				})
+				yield* Effect.forEach(
+					[...actors],
+					([key, actor]) => Effect.map(who(actor), (name) => [key, name] as const),
+					{
+						concurrency: 'unbounded'
+					}
+				)
 			);
 			return {
 				names,
@@ -395,7 +407,10 @@ representation, or as its captured data where its schema or values no longer fit
 			action === 'restore'
 				? msg(fuselage, 'record.restored_from', { n: c.restored_from ?? 0 })
 				: msg(fuselage, ACTION_TEXT[action]);
-		const by = c.actor === null ? msg(fuselage, 'record.actor.unknown') : (names.get(actorKey(c.actor)) ?? c.actor.id);
+		const by =
+			c.actor === null
+				? msg(fuselage, 'record.actor.unknown')
+				: (names.get(actorKey(c.actor)) ?? c.actor.id);
 		return {
 			key: event.key,
 			action,
@@ -406,7 +421,9 @@ representation, or as its captured data where its schema or values no longer fit
 				`#${c.revision}`
 			],
 			notes: [
-				...(action === 'update' || action === 'move' ? [{ kind: 'fields', text: changed(c, event.of) }] : []),
+				...(action === 'update' || action === 'move'
+					? [{ kind: 'fields', text: changed(c, event.of) }]
+					: []),
 				...(c.approval?.status == null
 					? []
 					: [
@@ -453,7 +470,8 @@ representation, or as its captured data where its schema or values no longer fit
 		}
 		return [...futureSteps, ...out, ...decisions.slice(next)];
 	};
-	const isCurrent = (event: Event) => latest > 0 && event.own && event.checkpoint.revision >= latest;
+	const isCurrent = (event: Event) =>
+		latest > 0 && event.own && event.checkpoint.revision >= latest;
 	const refOf = changed_refs(
 		() => ctx,
 		() =>
@@ -478,8 +496,7 @@ representation, or as its captured data where its schema or values no longer fit
 			{#if unfolds.own && !isCurrent(unfolds) && checkpoint.revision !== viewing}<Button
 					variant="outline"
 					onclick={() => onpick(checkpoint.revision, checkpoint.at)}
-					data-show-version
-					>{msg(fuselage, 'record.showVersion')}</Button
+					data-show-version>{msg(fuselage, 'record.showVersion')}</Button
 				>{/if}
 		</div>
 	{/if}
@@ -514,8 +531,7 @@ representation, or as its captured data where its schema or values no longer fit
 					type="button"
 					class="text-brand-text hover:bg-brand/10 focus-visible:ring-ring/40 rounded-md px-2 py-1 text-xs font-medium focus-visible:ring-2 focus-visible:outline-none"
 					data-record-history-current
-					onclick={() => onpick(null, null)}
-					>{msg(fuselage, 'record.backToCurrent')}</button
+					onclick={() => onpick(null, null)}>{msg(fuselage, 'record.backToCurrent')}</button
 				>{/if}
 		</div>
 		{#if open && (history !== null || decisions.length > 0)}
@@ -537,7 +553,11 @@ representation, or as its captured data where its schema or values no longer fit
 					{#if result.partial}<p role="status" class="text-muted-foreground mb-2 text-xs">
 							{msg(fuselage, 'record.historyPartial')}
 						</p>{/if}
-					<Timeline entries={merged(result)} label={msg(fuselage, 'record.history')} item={unfolded} />
+					<Timeline
+						entries={merged(result)}
+						label={msg(fuselage, 'record.history')}
+						item={unfolded}
+					/>
 				</div>
 			{/if}
 		{/if}

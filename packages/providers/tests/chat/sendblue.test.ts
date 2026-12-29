@@ -77,7 +77,9 @@ describe('Sendblue', () => {
 		Effect.gen(function* () {
 			yield* platformApi(answer);
 			const h = yield* connected(sendblue, settings);
-			const refused = yield* required(h.link.webhook)(webhook(text(), { 'sb-signing-secret': 'forged' }));
+			const refused = yield* required(h.link.webhook)(
+				webhook(text(), { 'sb-signing-secret': 'forged' })
+			);
 			expect(refused.status).toBe(401);
 			expect((yield* required(h.link.webhook)(webhook(text(), {}))).status).toBe(401);
 			expect(h.events).toEqual([]);
@@ -135,7 +137,9 @@ describe('Sendblue', () => {
 		Effect.gen(function* () {
 			yield* platformApi(answer);
 			const h = yield* connected(sendblue, settings);
-			yield* required(h.link.webhook)(webhook(text({ group_id: 'g1', message_type: 'group' }), signature));
+			yield* required(h.link.webhook)(
+				webhook(text({ group_id: 'g1', message_type: 'group' }), signature)
+			);
 			expect(h.events[0]).toMatchObject({ messages: [{ invocation: 'ambient' }] });
 		})
 	);
@@ -193,7 +197,9 @@ describe('Sendblue', () => {
 			expect(refused).toMatchObject({ _tag: 'ProviderRefused', permanent: true });
 			expect(sends).toBe(1);
 			answerSend = () => json({ status: 'ERROR', error_message: 'declined' });
-			const declined = yield* Effect.flip(required(h.link.send)({ to: contact, text: 'Hello' }, []));
+			const declined = yield* Effect.flip(
+				required(h.link.send)({ to: contact, text: 'Hello' }, [])
+			);
 			expect(declined).toMatchObject({ _tag: 'ProviderRefused', permanent: true });
 			answerSend = () => json({}, 503);
 			const down = yield* Effect.flip(required(h.link.send)({ to: contact, text: 'Hello' }, []));

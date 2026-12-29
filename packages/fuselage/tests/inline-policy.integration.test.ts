@@ -103,22 +103,20 @@ layer(TestWorkspace.layer({ manifest, seed }))(
 					const seen: string[] = [];
 					let after: string | undefined;
 					for (let page = 0; page < 4; page++) {
-						const answer = yield* actor.wire_query(
-							{
-								documents: {
-									where: {
-										or: [
-											{ profile: { region: { eq: 'north' } } },
-											{ profile: { region: { eq: 'south' } } }
-										]
-									},
-									fields: ['name'],
-									order_by: { 'profile.rank': 'asc' },
-									limit: 1,
-									...(after === undefined ? {} : { after })
-								}
+						const answer = yield* actor.wire_query({
+							documents: {
+								where: {
+									or: [
+										{ profile: { region: { eq: 'north' } } },
+										{ profile: { region: { eq: 'south' } } }
+									]
+								},
+								fields: ['name'],
+								order_by: { 'profile.rank': 'asc' },
+								limit: 1,
+								...(after === undefined ? {} : { after })
 							}
-						);
+						});
 						const { documents } = yield* Schema.decodeUnknownEffect(Answer)(answer);
 						// the first page counts every row the scope and filter keep; a later page reads past its cursor and counts nothing
 						expect(documents.total).toBe(after === undefined ? expected.length : undefined);
@@ -156,7 +154,8 @@ layer(TestWorkspace.layer({ manifest, seed }))(
 						documents: { where: { profile: { region: { eq: 'south' } } }, fields: ['name'] }
 					};
 					expect(
-						(yield* Schema.decodeUnknownEffect(Answer)(yield* actor.wire_query(outside))).documents.rows
+						(yield* Schema.decodeUnknownEffect(Answer)(yield* actor.wire_query(outside))).documents
+							.rows
 					).toEqual([]);
 					expect(yield* Effect.flip((yield* t.as(t.member([]))).wire_query(query))).toMatchObject({
 						code: 'forbidden'

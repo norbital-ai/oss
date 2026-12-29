@@ -51,7 +51,11 @@ import { sha256_hex } from '@norbital-ai/store';
 
 const FUSELAGE_INDEX = join(FUSELAGE, `index${EXT}`);
 /** The modules the SPA's entry and pages reach Fuselage by path: `fuselage dev` pre-bundles each (`fuselage:prebundled-platform`). */
-const PREBUNDLED = [join(SHELL, `mount${EXT}`), FUSELAGE_INDEX, join(FUSELAGE, 'page', `index${EXT}`)];
+const PREBUNDLED = [
+	join(SHELL, `mount${EXT}`),
+	FUSELAGE_INDEX,
+	join(FUSELAGE, 'page', `index${EXT}`)
+];
 const ENTRY = 'virtual:fuselage-client';
 const ViteManifest = Schema.Record(
 	Schema.String,
@@ -382,7 +386,10 @@ export const clientDevServer = Effect.fn('fuselage.clientDevServer')(function* (
 								codeSplitting: {
 									groups: [
 										{ name: 'effect', test: /node_modules\/effect\// },
-										{ name: 'platform', test: /node_modules\/(?:svelte|@norbital-ai|esm-env|clsx)\// }
+										{
+											name: 'platform',
+											test: /node_modules\/(?:svelte|@norbital-ai|esm-env|clsx)\//
+										}
 									]
 								}
 							}
@@ -542,7 +549,9 @@ const spaEntry = Effect.fn('fuselage.spaEntry')(function* (
 				...(settings === undefined ? [] : [`settings: ${loading(settings)}`]),
 				...(views.length === 0
 					? []
-					: [`views: { ${views.map((f) => `${key(f.name.slice(name.length + 1))}: ${loading(f)}`).join(', ')} }`])
+					: [
+							`views: { ${views.map((f) => `${key(f.name.slice(name.length + 1))}: ${loading(f)}`).join(', ')} }`
+						])
 			];
 			return parts.length === 0 ? [] : [`${key(name)}: { ${parts.join(', ')} }`];
 		});
@@ -565,7 +574,7 @@ const spaEntry = Effect.fn('fuselage.spaEntry')(function* (
 		local:
 			!FUSELAGE_PACKAGE.split(sep).includes('node_modules') ||
 			(yield* fs.exists(join(FUSELAGE_PACKAGE, '.norbital-overlay'))),
-		node: process.versions.node
+		bun: process.versions.bun ?? process.versions.node
 	};
 	const entry = `import ${key(styles)};
 import { addCollection } from '@iconify/svelte';
@@ -694,7 +703,8 @@ export const buildClient = Effect.fn('fuselage.buildClient')(function* (
 					? {}
 					: {
 							modulePreload: {
-								resolveDependencies: (file, _deps, { hostId }) => demandPreloads(emitted, file, hostId)
+								resolveDependencies: (file, _deps, { hostId }) =>
+									demandPreloads(emitted, file, hostId)
 							}
 						}),
 				rolldownOptions: {
@@ -855,18 +865,42 @@ export const buildClient = Effect.fn('fuselage.buildClient')(function* (
 	// the workspace's own `assets/**` (app banners, kiosk models, media) served at `/assets/<path>`, beside the shell's chunks
 	if (yield* fs.exists(join(root, 'assets')))
 		yield* fs.copy(join(root, 'assets'), join(out, 'assets'), { overwrite: true });
-	yield* fs.writeFileString(
-		join(out, 'index.html'),
-		document(
-			title,
-			internal.entry,
-			css,
-			internal.preloads,
-			internal.native_modules,
-			yield* fs.readFileString(require.resolve('@norbital-ai/ui/brand/access.css')),
-			routes
-		)
+	const accessStyles = yield* fs.readFileString(
+		require.resolve('@norbital-ai/ui/brand/access.css')
 	);
+	const baseDoc = document(
+		title,
+		internal.entry,
+		css,
+		internal.preloads,
+		internal.native_modules,
+		accessStyles
+	);
+	const headClose = baseDoc.indexOf('</head>');
+	const indexHtml = document(
+		title,
+		internal.entry,
+		css,
+		internal.preloads,
+		internal.native_modules,
+		accessStyles,
+		routes
+	);
+	const routeHeads = {
+		index_sha256: sha256_hex(indexHtml),
+		prefix: baseDoc.slice(0, headClose),
+		suffix: baseDoc.slice(headClose),
+		routes: Object.fromEntries(
+			Object.entries(routes.routes).map(([path, indices]) => [
+				path,
+				indices
+					.flatMap((index) => routes.chunks[index] ?? [])
+					.map((file) => `<link rel="modulepreload" href="/${file}">\n`)
+					.join('')
+			])
+		)
+	};
+	yield* fs.writeFileString(join(out, 'index.html'), indexHtml);
 	const publicPages: Record<string, { entry: string; css: string[] }> = {};
 	let discoveredSources: Readonly<Record<string, readonly string[]>> = {};
 	const publicEntries: Record<string, string> = {};
@@ -965,6 +999,7 @@ ${assets.css.map((css) => `<link rel="stylesheet" href="/${css}">`).join('\n')}
 		css,
 		immutable: [...new Set(immutable)].sort(),
 		pages: publicPages,
-		publicSources: discoveredSources
+		publicSources: discoveredSources,
+		routeHeads
 	};
 });

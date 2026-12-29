@@ -13,11 +13,8 @@ const rejected = Effect.fnUntraced(function* (pg: Effect.Success<typeof database
 	return yield* Schema.decodeUnknownEffect(Schema.Struct({ code: Schema.String }))(error);
 });
 
-const one = (
-	pg: Effect.Success<typeof database>,
-	text: string,
-	params: readonly Json[] = []
-) => Effect.map(executeSql(pg)({ text, params }), (rows) => rows[0] ?? null);
+const one = (pg: Effect.Success<typeof database>, text: string, params: readonly Json[] = []) =>
+	Effect.map(executeSql(pg)({ text, params }), (rows) => rows[0] ?? null);
 
 for (const audited of [false, true]) {
 	it.effect(

@@ -77,26 +77,28 @@ describe('a host answer, decoded', () => {
 	});
 
 	it('decodes localized setup text and picks it by locale, English when a locale has none', () => {
-		const c = required(decode_status({
-			instance: 'a',
-			driver: 'whatsapp',
-			state: 'unpaired',
-			providers: [
-				{
-					id: 'p',
-					label: { en: 'Official', zh: '官方' },
-					name: 'Provider',
-					description: { en: 'Sync messages', zh: '同步消息' },
-					icon: 'lucide:mail',
-					setup: {
-						kind: 'form',
-						steps: [{ text: { en: 'Paste it' } }, { text: 7 }],
-						fields: [{ name: 'k', label: { en: 'Key', zh: '密钥' }, hint: 'plain' }]
+		const c = required(
+			decode_status({
+				instance: 'a',
+				driver: 'whatsapp',
+				state: 'unpaired',
+				providers: [
+					{
+						id: 'p',
+						label: { en: 'Official', zh: '官方' },
+						name: 'Provider',
+						description: { en: 'Sync messages', zh: '同步消息' },
+						icon: 'lucide:mail',
+						setup: {
+							kind: 'form',
+							steps: [{ text: { en: 'Paste it' } }, { text: 7 }],
+							fields: [{ name: 'k', label: { en: 'Key', zh: '密钥' }, hint: 'plain' }]
+						}
 					}
-				}
-			],
-			test: { to: { name: 'to', label: 'To' } }
-		}));
+				],
+				test: { to: { name: 'to', label: 'To' } }
+			})
+		);
 		const p = required(required(c.providers)[0]);
 		expect(p).toMatchObject({
 			name: 'Provider',

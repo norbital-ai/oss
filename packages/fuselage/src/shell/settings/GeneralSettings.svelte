@@ -111,7 +111,9 @@
 	);
 
 	const normalizedDraftName = $derived(nameDraft.trim());
-	const nameDirty = $derived(hasWorkspaceModel && savedRow !== null && normalizedDraftName !== savedName);
+	const nameDirty = $derived(
+		hasWorkspaceModel && savedRow !== null && normalizedDraftName !== savedName
+	);
 	const logoDirty = $derived(workspace.organization === true && logoDraft !== savedLogo);
 	const formDirty = $derived(nameDirty || logoDirty);
 
@@ -179,7 +181,10 @@
 			}
 			const refreshed = yield* Effect.result(fuselage.refresh());
 			if (refreshed._tag === 'Failure') {
-				yield* Effect.logWarning('GeneralSettings: failed to refresh workspace row', refreshed.failure);
+				yield* Effect.logWarning(
+					'GeneralSettings: failed to refresh workspace row',
+					refreshed.failure
+				);
 			}
 			nameTouched = false;
 		}
@@ -404,10 +409,7 @@
 			</section>
 
 			<!-- Workspace address (handle) -->
-			<section
-				class="flex flex-col gap-2 border-t border-border/60 pt-4"
-				data-workspace-address
-			>
+			<section class="flex flex-col gap-2 border-t border-border/60 pt-4" data-workspace-address>
 				<p class="text-overline">{t('Workspace address')}</p>
 				<div class="flex flex-wrap items-center justify-between gap-3">
 					<div class="min-w-0 flex-1">
@@ -433,10 +435,7 @@
 			</section>
 
 			<!-- Fixed in workspace source -->
-			<section
-				class="flex flex-col gap-2.5 border-t border-border/60 pt-4"
-				data-fixed-in-source
-			>
+			<section class="flex flex-col gap-2.5 border-t border-border/60 pt-4" data-fixed-in-source>
 				<div class="flex flex-wrap items-center justify-between gap-2">
 					<p class="text-overline">{t('Fixed in workspace source')}</p>
 					<Badge variant="outline">{t('Read-only from source')}</Badge>
@@ -603,12 +602,8 @@
 				<Button type="submit" disabled={!canSubmitRename} data-rename-submit>
 					{#if renameSubmit._tag === 'submitting'}<Spinner class="size-3.5" />{/if}
 					<SteadyLabel
-						text={renameSubmit._tag === 'submitting'
-							? t('Renaming…')
-							: t('Change address')}
-						other={renameSubmit._tag === 'submitting'
-							? t('Change address')
-							: t('Renaming…')}
+						text={renameSubmit._tag === 'submitting' ? t('Renaming…') : t('Change address')}
+						other={renameSubmit._tag === 'submitting' ? t('Change address') : t('Renaming…')}
 					/>
 				</Button>
 			</Dialog.Footer>

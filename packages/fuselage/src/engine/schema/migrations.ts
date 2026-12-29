@@ -34,13 +34,32 @@ import {
 	SchemaSpec
 } from '@norbital-ai/store';
 import type { TenantDbShape } from '../db/tenant-db.ts';
-import { type DbError, impact_text, type MigrationImpact, type Rows, type Sql } from '@norbital-ai/host-api';
+import {
+	type DbError,
+	impact_text,
+	type MigrationImpact,
+	type Rows,
+	type Sql
+} from '@norbital-ai/host-api';
 import type { EngineManifest } from '../manifest.ts';
 import { FuselageError, from_store } from '../../protocol/errors.ts';
 import { audit_triggers } from './audit.ts';
-import { engineOwned, engineOwns, platform_data_objects, seq_counter_objects, source_objects } from './engine.ts';
+import {
+	engineOwned,
+	engineOwns,
+	platform_data_objects,
+	seq_counter_objects,
+	source_objects
+} from './engine.ts';
 import { history_schema_objects } from './history.ts';
-import { engineBeside, fingerprint, readAppliedRecord, schema_slice, type AppliedSchemaRecord, type SchemaSlice } from './plan.ts';
+import {
+	engineBeside,
+	fingerprint,
+	readAppliedRecord,
+	schema_slice,
+	type AppliedSchemaRecord,
+	type SchemaSlice
+} from './plan.ts';
 import { reconcileTimers } from '../runs/timers.ts';
 import { iso } from '../runs/time.ts';
 
@@ -56,8 +75,10 @@ export const MigrationBundleSchema = Schema.Struct({
 });
 /** A verified `migrations/` folder, as `read_migrations` returns it. */
 export type MigrationBundle = typeof MigrationBundleSchema.Type;
-const invalidMigration = (message: string) => FuselageError.make('migration_invalid', 'admission', message);
-const changedMigration = (message: string) => FuselageError.make('migration_changed', 'admission', message);
+const invalidMigration = (message: string) =>
+	FuselageError.make('migration_invalid', 'admission', message);
+const changedMigration = (message: string) =>
+	FuselageError.make('migration_changed', 'admission', message);
 /** The verified native record must still be the record this transaction is adopting. */
 function appliedGuard(held: AppliedSchemaRecord | null): Sql {
 	const expected = held === null ? [] : [{ fingerprint: held.fingerprint, slice: held.original }];
@@ -79,7 +100,9 @@ export const migration_schema = (next: EngineManifest | SchemaSlice): SchemaSpec
 };
 
 /** What a generated migration keeps beside a schema's tables: these exact native triggers are source definitions. */
-export const migration_objects = (schema: SchemaSpec): Effect.Effect<readonly SchemaObject[], FuselageError> =>
+export const migration_objects = (
+	schema: SchemaSpec
+): Effect.Effect<readonly SchemaObject[], FuselageError> =>
 	Object.values(schema.tables).some(
 		(table) => table.audit === true || table.fields['revision']?.kind === 'int'
 	)
@@ -118,7 +141,9 @@ export const read_migration_sources = /*#__PURE__*/ (() =>
 		const add = Effect.fn('Fuselage.readMigrationSource')(function* (file: MigrationFile) {
 			const existing = originals.get(file.name);
 			if (existing !== undefined && existing.sql !== file.sql)
-				return yield* changedMigration(`${file.name} differs from its retained archive; archived SQL never changes`);
+				return yield* changedMigration(
+					`${file.name} differs from its retained archive; archived SQL never changes`
+				);
 			originals.set(file.name, file);
 		});
 		if (yield* fs.exists(directory))
@@ -140,7 +165,9 @@ export const read_migration_sources = /*#__PURE__*/ (() =>
 					.sort()
 					.join('\n')
 			)
-				return yield* changedMigration(`${receipt.file}: the retained archive is incomplete or contains unknown SQL`);
+				return yield* changedMigration(
+					`${receipt.file}: the retained archive is incomplete or contains unknown SQL`
+				);
 			for (const saved of receipt.replaces) {
 				if (!/^\d{4}_[a-z0-9_]+\.sql$/.test(saved.name))
 					return yield* invalidMigration('an archive receipt has an invalid filename');
@@ -181,12 +208,16 @@ export const read_migrations = /*#__PURE__*/ (() =>
 		if (files.length === 0)
 			return yield* invalidMigration('migrations/ holds no SQL history; run fuselage build');
 		if (lock.snapshot !== sha256_hex(snapshotText))
-			return yield* changedMigration('migrations/snapshot.json changed since verification; run fuselage build');
+			return yield* changedMigration(
+				'migrations/snapshot.json changed since verification; run fuselage build'
+			);
 		const snapshot = (yield* read_snapshot(snapshotText).pipe(Effect.mapError(from_store))).schema;
 		yield* pending(files, lock, [], snapshotText, squashes).pipe(Effect.mapError(from_store));
 		const physicalFile = path.join(directory, 'physical.json');
 		if (!(yield* fs.exists(physicalFile)))
-			return yield* changedMigration('migrations/physical.json is missing; run fuselage build to derive verified definitions');
+			return yield* changedMigration(
+				'migrations/physical.json is missing; run fuselage build to derive verified definitions'
+			);
 		const physical = yield* read_physical_definitions(yield* fs.readFileString(physicalFile)).pipe(
 			Effect.mapError(from_store)
 		);
@@ -196,10 +227,14 @@ export const read_migrations = /*#__PURE__*/ (() =>
 				.sort()
 				.join('\n')
 		)
-			return yield* changedMigration('physical.json does not cover exactly the verified migration prefixes');
+			return yield* changedMigration(
+				'physical.json does not cover exactly the verified migration prefixes'
+			);
 		for (const [name, lines] of Object.entries(physical))
 			if (physical_hash(lines) !== lock.physical?.[name])
-				return yield* changedMigration(`${name || 'empty history'}: physical definitions differ from the verified lock`);
+				return yield* changedMigration(
+					`${name || 'empty history'}: physical definitions differ from the verified lock`
+				);
 		return { files, squashes, snapshotText, snapshot, lock, physical } satisfies MigrationBundle;
 	}))();
 
@@ -221,12 +256,16 @@ const readState = /*#__PURE__*/ (() =>
 		const applied = yield* Schema.decodeUnknownEffect(AppliedRows)(
 			tracked ? (results[0]?.rows ?? []) : []
 		).pipe(
-			Effect.mapError((cause) => FuselageError.make('migration_invalid', 'decode', cause.message, cause))
+			Effect.mapError((cause) =>
+				FuselageError.make('migration_invalid', 'decode', cause.message, cause)
+			)
 		);
 		const inspected = yield* Schema.decodeUnknownEffect(Inspected)(
 			results[tracked ? 1 : 0]?.rows ?? []
 		).pipe(
-			Effect.mapError((cause) => FuselageError.make('migration_invalid', 'decode', cause.message, cause))
+			Effect.mapError((cause) =>
+				FuselageError.make('migration_invalid', 'decode', cause.message, cause)
+			)
 		);
 		return { applied, inspected };
 	}))();
@@ -270,7 +309,9 @@ function guard(
 	const definitions = bundle.physical[last];
 	if (definitions === undefined || physical_hash(definitions) !== bundle.lock.physical?.[last])
 		return Effect.fail(
-			changedMigration(`${last || 'empty history'} has no verified physical definitions; rebuild migrations`)
+			changedMigration(
+				`${last || 'empty history'} has no verified physical definitions; rebuild migrations`
+			)
 		);
 	const sourceMinor = definitions.some((line) => line.startsWith('function fus_minor_units '));
 	// Native source files own the audit functions and support definitions recorded in this exact prefix's proof.
@@ -374,19 +415,24 @@ export const apply_migrations = /*#__PURE__*/ (() =>
 				const held = yield* readAppliedRecord(db);
 				const slice = 'workspace' in next ? schema_slice(next) : next;
 				const encoded = canonical(slice);
-				const target = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)))(encoded).pipe(
+				const target = yield* Schema.decodeUnknownEffect(
+					Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))
+				)(encoded).pipe(
 					Effect.mapError((error) => FuselageError.make('schema', 'decode', error.message, error))
 				);
 				for (const object of yield* engineBeside(slice))
 					for (const text of object.create) statements.push({ text, params: [] });
 				statements.push(appliedGuard(held));
 				statements.push({
-					text: `insert into fus_schema (one, fingerprint, slice) values (true, $1, $2::jsonb) on conflict (one) ${held === null
-						? 'do nothing'
-						: 'do update set fingerprint = excluded.fingerprint, slice = excluded.slice, applied_at = now() where fus_schema.fingerprint = $3 and fus_schema.slice = $4::jsonb'}`,
-					params: held === null
-						? [fingerprint(slice), encoded]
-						: [fingerprint(slice), encoded, held.fingerprint, JSON.stringify(held.original)]
+					text: `insert into fus_schema (one, fingerprint, slice) values (true, $1, $2::jsonb) on conflict (one) ${
+						held === null
+							? 'do nothing'
+							: 'do update set fingerprint = excluded.fingerprint, slice = excluded.slice, applied_at = now() where fus_schema.fingerprint = $3 and fus_schema.slice = $4::jsonb'
+					}`,
+					params:
+						held === null
+							? [fingerprint(slice), encoded]
+							: [fingerprint(slice), encoded, held.fingerprint, JSON.stringify(held.original)]
 				});
 				statements.push(appliedGuard({ fingerprint: fingerprint(slice), original: target }));
 				// Reasserting host objects must not silently replace a definition owned by the verified source prefix.

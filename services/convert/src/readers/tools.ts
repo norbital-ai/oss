@@ -12,7 +12,10 @@ export const tool = (binary: string, args: readonly string[]) =>
 		Effect.mapError((failure) => new Error(failure.message))
 	);
 const io = <A>(work: () => Promise<A>) =>
-	Effect.tryPromise({ try: work, catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))) });
+	Effect.tryPromise({
+		try: work,
+		catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause)))
+	});
 /** A directory for one read, gone with the scope. */
 export const scratch = Effect.acquireRelease(
 	io(() => mkdtemp(join(tmpdir(), 'convert-'))),
@@ -27,6 +30,8 @@ export const named = (file: { readonly bytes: Uint8Array; readonly path?: string
 	Effect.gen(function* () {
 		const dir = yield* scratch,
 			path = join(dir, name);
-		yield* io(() => (file.path === undefined ? writeFile(path, file.bytes) : symlink(file.path, path)));
+		yield* io(() =>
+			file.path === undefined ? writeFile(path, file.bytes) : symlink(file.path, path)
+		);
 		return path;
 	});

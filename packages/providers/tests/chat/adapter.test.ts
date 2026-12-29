@@ -2,7 +2,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
-import { chatProvider, nothing, recent, type ChatPlatform, type Incoming } from '../../src/chat/adapter.ts';
+import {
+	chatProvider,
+	nothing,
+	recent,
+	type ChatPlatform,
+	type Incoming
+} from '../../src/chat/adapter.ts';
 import { chatProviders, PLATFORMS } from '../../src/chat/index.ts';
 import { required, host } from '../kit.ts';
 import { connected, webhook } from './kit.ts';
@@ -63,9 +69,14 @@ describe('a platform with a change log', () => {
 		Effect.gen(function* () {
 			const log: ChangeLog = { pending: [], asked: [] };
 			let refusing = false;
-			const h = yield* connected(logged(log), {}, {
-				emit: () => (refusing ? Promise.reject(new Error('the store refused')) : Promise.resolve())
-			});
+			const h = yield* connected(
+				logged(log),
+				{},
+				{
+					emit: () =>
+						refusing ? Promise.reject(new Error('the store refused')) : Promise.resolve()
+				}
+			);
 			const before = h.values.get('cursor');
 			log.pending = [message('m1')];
 			refusing = true;
@@ -76,19 +87,21 @@ describe('a platform with a change log', () => {
 			expect(h.values.get('cursor')).toBe('c1');
 		})
 	);
-	it.live('a push that carries its message reads no change log, so its files are not fetched twice', () =>
-		Effect.gen(function* () {
-			const log: ChangeLog = {
-				pending: [],
-				asked: [],
-				pushed: [message('m1')]
-			};
-			const h = yield* connected(logged(log), {});
-			const asked = log.asked.length;
-			yield* required(h.link.webhook)(webhook('{}', {}));
-			expect(h.events).toHaveLength(1);
-			expect(log.asked).toHaveLength(asked);
-		})
+	it.live(
+		'a push that carries its message reads no change log, so its files are not fetched twice',
+		() =>
+			Effect.gen(function* () {
+				const log: ChangeLog = {
+					pending: [],
+					asked: [],
+					pushed: [message('m1')]
+				};
+				const h = yield* connected(logged(log), {});
+				const asked = log.asked.length;
+				yield* required(h.link.webhook)(webhook('{}', {}));
+				expect(h.events).toHaveLength(1);
+				expect(log.asked).toHaveLength(asked);
+			})
 	);
 	it.live('a new pairing starts the log over and forgets the old place', () =>
 		Effect.gen(function* () {
@@ -105,7 +118,10 @@ describe('a platform with a change log', () => {
 		Effect.gen(function* () {
 			const log: ChangeLog = { pending: [], asked: [], gap: true };
 			const h = yield* connected(logged(log), {});
-			expect(h.status).toMatchObject({ state: 'connected', detail: expect.stringContaining('gap') });
+			expect(h.status).toMatchObject({
+				state: 'connected',
+				detail: expect.stringContaining('gap')
+			});
 		})
 	);
 });

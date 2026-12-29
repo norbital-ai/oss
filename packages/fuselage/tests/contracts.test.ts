@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { it } from '@effect/vitest';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { Effect, Fiber, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect } from 'vitest';
@@ -63,6 +63,6 @@ describe('next engine contracts', () => {
 			expect(m.agent.skills.triage?.text).toContain('description: Triage a notice');
 			expect(m.agent.internal).toBeTypeOf('string');
 			expect(JSON.parse(JSON.stringify(m.models))).toEqual(m.models);
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 });

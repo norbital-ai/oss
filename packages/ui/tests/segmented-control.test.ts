@@ -105,7 +105,9 @@ it('folds a long phone filter into one picker and keeps counts and the selection
 	expect(trigger?.textContent).toContain('12');
 	expect(target.querySelector('[role=radio]')).toBeNull();
 	trigger?.click();
-	await vi.waitFor(() => expect(document.querySelector('[data-value=late]')?.textContent).toContain('0'));
+	await vi.waitFor(() =>
+		expect(document.querySelector('[data-value=late]')?.textContent).toContain('0')
+	);
 	document.querySelector<HTMLButtonElement>('[data-value=late] button')?.click();
 	expect(picked).toEqual(['late']);
 });

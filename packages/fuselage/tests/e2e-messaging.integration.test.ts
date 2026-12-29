@@ -113,7 +113,6 @@ const manifest = {
 		finance: { description: 'Finance', grants: { orders: { queries: { default: {} } } } }
 	},
 	automations: {},
-	
 
 	apps: {},
 	custom_fields: {},
@@ -249,11 +248,14 @@ const setup = Effect.runSync(
 			const ai = scriptedAi();
 			const context = yield* Layer.build(
 				with_envoys(
-					with_accounts(TestWorkspace.layer({
-						manifest,
-						guest: yield* guest,
-						ports: ai.layer
-					}), runtime_accounts),
+					with_accounts(
+						TestWorkspace.layer({
+							manifest,
+							guest: yield* guest,
+							ports: ai.layer
+						}),
+						runtime_accounts
+					),
 					runtimeEnvoys
 				)
 			);

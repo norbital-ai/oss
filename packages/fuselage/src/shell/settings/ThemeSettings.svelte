@@ -51,7 +51,11 @@
 	} = $props();
 
 	type TokenDef = { readonly key: string; readonly label: string };
-	type TokenGroup = { readonly id: string; readonly title: string; readonly tokens: readonly TokenDef[] };
+	type TokenGroup = {
+		readonly id: string;
+		readonly title: string;
+		readonly tokens: readonly TokenDef[];
+	};
 
 	const TOKEN_GROUPS: readonly TokenGroup[] = [
 		{
@@ -113,7 +117,10 @@
 	];
 
 	const PALETTE_META: Readonly<
-		Record<ThemePalette, { readonly label: string; readonly hint: string; readonly chips: readonly [string, string] }>
+		Record<
+			ThemePalette,
+			{ readonly label: string; readonly hint: string; readonly chips: readonly [string, string] }
+		>
 	> = {
 		warm: { label: 'Warm', hint: 'Paper & midnight', chips: ['#fdfdfc', '#181816'] },
 		neutral: { label: 'Neutral', hint: 'Slate & obsidian', chips: ['#f4f5f7', '#181a1f'] },
@@ -139,10 +146,34 @@
 	] as const;
 
 	const PREVIEW_ROWS = [
-		{ id: 'ORD-1042', name: 'Northwind Supply', status: 'Completed', variant: 'success' as const, amount: '$12,400' },
-		{ id: 'ORD-1043', name: 'Redwood Logistics', status: 'Needs you', variant: 'warning' as const, amount: '$8,750' },
-		{ id: 'ORD-1044', name: 'Pacific Studio', status: 'In progress', variant: 'info' as const, amount: '$19,200' },
-		{ id: 'ORD-1045', name: 'Summit Hardware', status: 'Pending', variant: 'outline' as const, amount: '$4,380' }
+		{
+			id: 'ORD-1042',
+			name: 'Northwind Supply',
+			status: 'Completed',
+			variant: 'success' as const,
+			amount: '$12,400'
+		},
+		{
+			id: 'ORD-1043',
+			name: 'Redwood Logistics',
+			status: 'Needs you',
+			variant: 'warning' as const,
+			amount: '$8,750'
+		},
+		{
+			id: 'ORD-1044',
+			name: 'Pacific Studio',
+			status: 'In progress',
+			variant: 'info' as const,
+			amount: '$19,200'
+		},
+		{
+			id: 'ORD-1045',
+			name: 'Summit Hardware',
+			status: 'Pending',
+			variant: 'outline' as const,
+			amount: '$4,380'
+		}
 	] as const;
 
 	const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -236,7 +267,8 @@
 
 	const activePresetId = $derived(
 		THEME_PRESETS.find(
-			(preset) => JSON.stringify(normalizeWorkspaceTheme(preset.theme)) === JSON.stringify(normalizedDraft)
+			(preset) =>
+				JSON.stringify(normalizeWorkspaceTheme(preset.theme)) === JSON.stringify(normalizedDraft)
 		)?.id ?? null
 	);
 
@@ -344,7 +376,9 @@
 
 	const decodeSaved = Schema.decodeUnknownOption(Schema.NullOr(WorkspaceThemeData));
 
-	const commitTheme = Effect.fn('ThemeSettings.save')(function* (target: WorkspaceThemeDataType | null) {
+	const commitTheme = Effect.fn('ThemeSettings.save')(function* (
+		target: WorkspaceThemeDataType | null
+	) {
 		if (saveState._tag === 'saving') return;
 		if (target !== null) {
 			const validated = Schema.decodeUnknownOption(WorkspaceThemeData)(target);
@@ -399,7 +433,9 @@
 		<aside
 			class="flex min-w-0 flex-col border-b border-border lg:w-[21.5rem] lg:shrink-0 lg:border-r lg:border-b-0 xl:w-[23.5rem]"
 		>
-			<div class="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3.5 py-2">
+			<div
+				class="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3.5 py-2"
+			>
 				<div
 					class="inline-flex h-7 items-center gap-0.5 rounded-control bg-surface-track p-0.5 text-xs"
 					role="tablist"
@@ -554,7 +590,9 @@
 									</button>
 								{/each}
 							</div>
-							<div class="flex items-center gap-2 rounded-control border border-border bg-background px-2.5 py-1.5">
+							<div
+								class="flex items-center gap-2 rounded-control border border-border bg-background px-2.5 py-1.5"
+							>
 								<input
 									type="color"
 									aria-label={t('Custom accent colour')}
@@ -623,7 +661,9 @@
 				{:else}
 					<!-- Flat searchable token inspector (no nested cards) -->
 					<div class="flex flex-col">
-						<div class="sticky top-0 z-10 flex flex-col gap-2 border-b border-border bg-card px-4 py-3">
+						<div
+							class="sticky top-0 z-10 flex flex-col gap-2 border-b border-border bg-card px-4 py-3"
+						>
 							<div class="relative">
 								<Input
 									bind:value={tokenSearch}
@@ -647,7 +687,9 @@
 							<div class="flex flex-col divide-y divide-border/70">
 								{#each filteredGroups as group (group.id)}
 									{@const expanded = tokenSearch.trim() !== '' || openGroup === group.id}
-									{@const groupOverrides = group.tokens.filter((item) => isTokenOverridden(item.key)).length}
+									{@const groupOverrides = group.tokens.filter((item) =>
+										isTokenOverridden(item.key)
+									).length}
 									<div>
 										<button
 											type="button"
@@ -725,13 +767,15 @@
 		<!-- Right live preview canvas -->
 		<section class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={t('Live preview')}>
 			<!-- Preview toolbar -->
-			<div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2">
+			<div
+				class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2"
+			>
 				<div
 					class="inline-flex h-7 items-center gap-0.5 rounded-control bg-surface-track p-0.5 text-xs"
 					role="tablist"
 					aria-label={t('Preview view')}
 				>
-					{#each (['overview', 'board', 'table'] as const) as item (item)}
+					{#each ['overview', 'board', 'table'] as const as item (item)}
 						<button
 							type="button"
 							role="tab"
@@ -756,7 +800,7 @@
 						role="tablist"
 						aria-label={t('Token mode')}
 					>
-						{#each (['light', 'dark'] as const) as mode (mode)}
+						{#each ['light', 'dark'] as const as mode (mode)}
 							<button
 								type="button"
 								role="tab"
@@ -785,12 +829,11 @@
 				class="theme-preview-canvas min-h-0 flex-1 bg-background p-4 text-foreground lg:overflow-y-auto md:p-5"
 			>
 				{#if previewTab === 'overview'}
-					<div
-						class="grid grid-cols-1 gap-4 xl:grid-cols-2"
-						data-theme-preview-view="overview"
-					>
+					<div class="grid grid-cols-1 gap-4 xl:grid-cols-2" data-theme-preview-view="overview">
 						<!-- Widget 1: Metric & trend curve -->
-						<div class="flex flex-col justify-between gap-3 rounded-lg border border-border bg-card p-4">
+						<div
+							class="flex flex-col justify-between gap-3 rounded-lg border border-border bg-card p-4"
+						>
 							<div class="flex items-start justify-between gap-2">
 								<div class="flex flex-col gap-0.5">
 									<span class="text-meta">{t('Monthly volume')}</span>
@@ -798,13 +841,23 @@
 								</div>
 								<Badge variant="success">+18.4%</Badge>
 							</div>
-							<svg
-								viewBox="0 0 280 76"
-								class="h-18 w-full overflow-visible"
-								aria-hidden="true"
-							>
-								<line x1="0" y1="20" x2="280" y2="20" stroke="var(--border)" stroke-dasharray="3 3" />
-								<line x1="0" y1="48" x2="280" y2="48" stroke="var(--border)" stroke-dasharray="3 3" />
+							<svg viewBox="0 0 280 76" class="h-18 w-full overflow-visible" aria-hidden="true">
+								<line
+									x1="0"
+									y1="20"
+									x2="280"
+									y2="20"
+									stroke="var(--border)"
+									stroke-dasharray="3 3"
+								/>
+								<line
+									x1="0"
+									y1="48"
+									x2="280"
+									y2="48"
+									stroke="var(--border)"
+									stroke-dasharray="3 3"
+								/>
 								<path
 									d="M 4 58 C 40 52, 62 34, 96 40 C 130 46, 154 20, 188 26 C 222 32, 246 14, 276 10"
 									fill="none"
@@ -812,15 +865,45 @@
 									stroke-width="2"
 									stroke-linecap="round"
 								/>
-								<circle cx="4" cy="58" r="3" fill="var(--card)" stroke="var(--chart-1)" stroke-width="2" />
-								<circle cx="96" cy="40" r="3" fill="var(--card)" stroke="var(--chart-1)" stroke-width="2" />
-								<circle cx="188" cy="26" r="3" fill="var(--card)" stroke="var(--chart-1)" stroke-width="2" />
-								<circle cx="276" cy="10" r="3.5" fill="var(--brand)" stroke="var(--card)" stroke-width="1.5" />
+								<circle
+									cx="4"
+									cy="58"
+									r="3"
+									fill="var(--card)"
+									stroke="var(--chart-1)"
+									stroke-width="2"
+								/>
+								<circle
+									cx="96"
+									cy="40"
+									r="3"
+									fill="var(--card)"
+									stroke="var(--chart-1)"
+									stroke-width="2"
+								/>
+								<circle
+									cx="188"
+									cy="26"
+									r="3"
+									fill="var(--card)"
+									stroke="var(--chart-1)"
+									stroke-width="2"
+								/>
+								<circle
+									cx="276"
+									cy="10"
+									r="3.5"
+									fill="var(--brand)"
+									stroke="var(--card)"
+									stroke-width="1.5"
+								/>
 							</svg>
 						</div>
 
 						<!-- Widget 2: Sidebar surface & status tokens -->
-						<div class="flex flex-col justify-between gap-3 rounded-lg border border-sidebar-border bg-sidebar p-3.5 text-sidebar-foreground">
+						<div
+							class="flex flex-col justify-between gap-3 rounded-lg border border-sidebar-border bg-sidebar p-3.5 text-sidebar-foreground"
+						>
 							<div class="flex items-center justify-between gap-2 px-1.5">
 								<span class="inline-flex items-center gap-2 text-xs font-medium">
 									<span class="size-2.5 rounded-full bg-brand"></span>
@@ -829,14 +912,7 @@
 								<Badge variant="brand">{t('Live')}</Badge>
 							</div>
 							<nav class="flex flex-col gap-0.5" aria-label={t('Sidebar')}>
-								{#each (
-									[
-										['overview', 'Overview', 'lucide:layout-grid', null],
-										['projects', 'Projects', 'lucide:folder-kanban', '12'],
-										['bulletin', 'Bulletin', 'lucide:message-square-text', '3'],
-										['settings', 'Settings', 'lucide:settings', null]
-									] as const
-								) as [id, label, icon, count] (id)}
+								{#each [['overview', 'Overview', 'lucide:layout-grid', null], ['projects', 'Projects', 'lucide:folder-kanban', '12'], ['bulletin', 'Bulletin', 'lucide:message-square-text', '3'], ['settings', 'Settings', 'lucide:settings', null]] as const as [id, label, icon, count] (id)}
 									<button
 										type="button"
 										onclick={() => (previewNav = id)}
@@ -888,7 +964,9 @@
 						</div>
 
 						<!-- Widget 4: Bar chart & semantic tone pills -->
-						<div class="flex flex-col justify-between gap-3 rounded-lg border border-border bg-card p-4">
+						<div
+							class="flex flex-col justify-between gap-3 rounded-lg border border-border bg-card p-4"
+						>
 							<div class="flex items-center justify-between gap-2">
 								<span class="text-sm font-medium text-foreground">{t('Activity')}</span>
 								<div class="flex items-center gap-1">
@@ -914,19 +992,22 @@
 					</div>
 				{:else if previewTab === 'board'}
 					<!-- Live Kanban board preview -->
-					<div
-						class="grid grid-cols-1 gap-3 sm:grid-cols-2"
-						data-theme-preview-view="board"
-					>
-						<div class="flex flex-col gap-2 rounded-control border border-border-lane bg-surface-lane p-2.5">
-							<div class="flex items-center justify-between px-1.5 text-xs font-medium text-foreground">
+					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2" data-theme-preview-view="board">
+						<div
+							class="flex flex-col gap-2 rounded-control border border-border-lane bg-surface-lane p-2.5"
+						>
+							<div
+								class="flex items-center justify-between px-1.5 text-xs font-medium text-foreground"
+							>
 								<span class="inline-flex items-center gap-1.5">
 									<span class="size-2 rounded-full bg-info"></span>
 									{t('In progress')}
 								</span>
 								<span class="font-mono text-micro text-muted-foreground tabular-nums">2</span>
 							</div>
-							<div class="flex flex-col gap-1.5 rounded-control border border-border bg-surface-raised p-3">
+							<div
+								class="flex flex-col gap-1.5 rounded-control border border-border bg-surface-raised p-3"
+							>
 								<div class="flex items-center justify-between gap-1.5">
 									<div class="flex items-center gap-1">
 										<span class="font-mono text-micro text-muted-foreground">#12</span>
@@ -939,7 +1020,9 @@
 								</span>
 								<span class="text-micro text-muted-foreground">{t('Updated just now')}</span>
 							</div>
-							<div class="flex flex-col gap-1.5 rounded-control border border-border bg-surface-raised p-3">
+							<div
+								class="flex flex-col gap-1.5 rounded-control border border-border bg-surface-raised p-3"
+							>
 								<div class="flex items-center gap-1">
 									<span class="font-mono text-micro text-muted-foreground">#14</span>
 									<Badge variant="brand">{t('Live')}</Badge>
@@ -951,15 +1034,21 @@
 							</div>
 						</div>
 
-						<div class="flex flex-col gap-2 rounded-control border border-border-lane bg-surface-lane p-2.5">
-							<div class="flex items-center justify-between px-1.5 text-xs font-medium text-foreground">
+						<div
+							class="flex flex-col gap-2 rounded-control border border-border-lane bg-surface-lane p-2.5"
+						>
+							<div
+								class="flex items-center justify-between px-1.5 text-xs font-medium text-foreground"
+							>
 								<span class="inline-flex items-center gap-1.5">
 									<span class="size-2 rounded-full bg-success"></span>
 									{t('Completed')}
 								</span>
 								<span class="font-mono text-micro text-muted-foreground tabular-nums">1</span>
 							</div>
-							<div class="flex flex-col gap-1.5 rounded-control border border-border bg-surface-raised p-3">
+							<div
+								class="flex flex-col gap-1.5 rounded-control border border-border bg-surface-raised p-3"
+							>
 								<div class="flex items-center justify-between gap-1.5">
 									<span class="font-mono text-micro text-muted-foreground">#9</span>
 									<Badge variant="success">{t('Done')}</Badge>
@@ -1101,6 +1190,7 @@
 		--brand-foreground: #08090a;
 		--brand-text: #b9440a;
 		--brand-muted: #fff4ec;
+		--product-icon-accent: var(--brand);
 		--ring: var(--brand-text);
 		--sidebar: #fafaf9;
 		--sidebar-foreground: #181816;
@@ -1174,6 +1264,7 @@
 		--brand-foreground: #08090a;
 		--brand-text: var(--brand);
 		--brand-muted: oklch(0.26 0.06 48);
+		--product-icon-accent: var(--brand);
 		--ring: var(--brand);
 		--sidebar: #0a0b0c;
 		--sidebar-foreground: #f7f8f8;

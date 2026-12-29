@@ -15,7 +15,14 @@ type Envoy = Pick<Row<'sys_envoy'>, 'id' | 'name' | 'policies'> &
 	Partial<
 		Pick<
 			Row<'sys_envoy'>,
-			'audience' | 'task' | 'group_messages' | 'delegation' | 'triage' | 'triage_scope' | 'dm' | 'active'
+			| 'audience'
+			| 'task'
+			| 'group_messages'
+			| 'delegation'
+			| 'triage'
+			| 'triage_scope'
+			| 'dm'
+			| 'active'
 		>
 	> & {
 		readonly accounts?: readonly string[];

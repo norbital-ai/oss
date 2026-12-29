@@ -9,7 +9,11 @@ import { decode_projected_manifest } from '../src/engine/manifest.ts';
 import { Callables, Runs } from '../src/engine/services.ts';
 import { WebRead } from '../src/engine/ports.ts';
 import { Port } from '@norbital-ai/host-api';
-import { TestWorkspace, type Kit, type WorkspaceServices } from '../../fuselage-cli/src/test/index.ts';
+import {
+	TestWorkspace,
+	type Kit,
+	type WorkspaceServices
+} from '../../fuselage-cli/src/test/index.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { act_reply, route_fixture } from './support/route-fixture.ts';
 import { teams_sql } from './support/teams.ts';
@@ -78,7 +82,11 @@ const manifest = Result.getOrThrow(
 				input: { title: { kind: 'text' } },
 				output: { kind: 'text' }
 			},
-			bundle: { description: 'Stores a file and reads it back', policies: ['ops'], output: { kind: 'json' } },
+			bundle: {
+				description: 'Stores a file and reads it back',
+				policies: ['ops'],
+				output: { kind: 'json' }
+			},
 			read_doc: {
 				description: 'Reads a stored file',
 				policies: ['ops'],
@@ -186,7 +194,9 @@ layer(workspace, { excludeTestServices: true })('runtime gaps', (it) => {
 					error: null
 				});
 				expect(
-					Option.getOrNull(yield* runs.view((yield* t.as(t.admin)).authority, String(required(run)['id'])))
+					Option.getOrNull(
+						yield* runs.view((yield* t.as(t.admin)).authority, String(required(run)['id']))
+					)
 				).toMatchObject({ progress: { ratio: 0.5, text: 'half' } });
 			})
 		);
@@ -200,7 +210,9 @@ layer(workspace, { excludeTestServices: true })('runtime gaps', (it) => {
 					const { t, runs, ops, start } = yield* setup();
 					const id = randomUUID();
 					yield* start('report', {}, id);
-					expect(Option.getOrNull(yield* runs.stop((yield* t.as(t.member([]))).authority, id))).toBeNull();
+					expect(
+						Option.getOrNull(yield* runs.stop((yield* t.as(t.member([]))).authority, id))
+					).toBeNull();
 					expect(Option.getOrNull(yield* runs.stop(ops, id))).toMatchObject({ status: 'stopped' });
 					yield* t.run_due();
 					expect(
@@ -278,7 +290,9 @@ layer(workspace, { excludeTestServices: true })('runtime gaps', (it) => {
 				yield* start('report', {}, id);
 				yield* t.run_due();
 				const answer = yield* t.handle(
-					new Request(`https://acme.example/__fuselage/shell/runs?id=${id}`, { headers: { cookie } })
+					new Request(`https://acme.example/__fuselage/shell/runs?id=${id}`, {
+						headers: { cookie }
+					})
 				);
 				expect(answer.status).toBe(200);
 				expect(yield* Effect.promise(() => answer.json())).toMatchObject({

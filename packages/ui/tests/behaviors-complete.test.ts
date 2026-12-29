@@ -105,9 +105,15 @@ it('verifies announcer, modal inert_outside & lock_scroll ref-counting, bridge_b
 	// 6. Grid TSV serialization + bounds
 	const b = cell_bounds({ anchor: { row: 2, col: 1 }, end: { row: 0, col: 0 } });
 	expect(b).toEqual({ top: 0, bottom: 2, left: 0, right: 1 });
-	const tsv = cells_to_text({ top: 0, bottom: 1, left: 0, right: 1 }, ({ row, col }) => `${row}-${col}`);
+	const tsv = cells_to_text(
+		{ top: 0, bottom: 1, left: 0, right: 1 },
+		({ row, col }) => `${row}-${col}`
+	);
 	expect(tsv).toBe('0-0\t0-1\n1-0\t1-1');
-	expect(text_to_cells(tsv)).toEqual([['0-0', '0-1'], ['1-0', '1-1']]);
+	expect(text_to_cells(tsv)).toEqual([
+		['0-0', '0-1'],
+		['1-0', '1-1']
+	]);
 
 	// 7. Shortcuts ARIA & formatting
 	expect(aria_keyshortcuts('mod+k', 'mac')).toBe('Meta+K');
@@ -138,8 +144,15 @@ it('verifies announcer, modal inert_outside & lock_scroll ref-counting, bridge_b
 	expect(stacked.map((s) => s.lane)).toEqual([0, 1, 0]);
 	expect(stacked[0]?.lanes).toBe(2);
 
-	expect(input_hints('one-time-code')).toMatchObject({ inputmode: 'numeric', autocomplete: 'one-time-code' });
-	expect(input_hints('email')).toMatchObject({ inputmode: 'email', autocomplete: 'email', spellcheck: false });
+	expect(input_hints('one-time-code')).toMatchObject({
+		inputmode: 'numeric',
+		autocomplete: 'one-time-code'
+	});
+	expect(input_hints('email')).toMatchObject({
+		inputmode: 'email',
+		autocomplete: 'email',
+		spellcheck: false
+	});
 	const rects = [
 		{ left: 0, top: 0, width: 40, height: 40 },
 		{ left: 60, top: 0, width: 40, height: 40 },
@@ -184,38 +197,58 @@ it('exercises P0/P1/P2 interactive behaviors and upgraded UI primitives', async 
 		expect(document.activeElement).toBe(target.querySelector('[data-dyn="d2"]'));
 
 		// 2. Presence + bind_findable
-		must(target.querySelector<HTMLButtonElement>('[data-testid="toggle-presence"]'), 'pres btn').click();
+		must(
+			target.querySelector<HTMLButtonElement>('[data-testid="toggle-presence"]'),
+			'pres btn'
+		).click();
 		flushSync();
 		expect(target.querySelector('[data-testid="pres-box"]')).not.toBeNull();
-		const findable = must(target.querySelector<HTMLElement>('[data-testid="findable"]'), 'findable');
+		const findable = must(
+			target.querySelector<HTMLElement>('[data-testid="findable"]'),
+			'findable'
+		);
 		findable.dispatchEvent(new Event('beforematch', { bubbles: true }));
 		flushSync();
 		expect(findable.hasAttribute('hidden')).toBe(false);
 
 		// 3. Hover intent delay
-		const hTrig = must(target.querySelector<HTMLButtonElement>('[data-testid="hover-trigger"]'), 'hover trigger');
+		const hTrig = must(
+			target.querySelector<HTMLButtonElement>('[data-testid="hover-trigger"]'),
+			'hover trigger'
+		);
 		hTrig.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
 		await vi.advanceTimersByTimeAsync(50);
 		flushSync();
 		expect(target.querySelector('[data-testid="hover-popup"]')).not.toBeNull();
 
 		// 4. Async options debounce + load_more
-		const aInput = must(target.querySelector<HTMLInputElement>('[data-testid="async-input"]'), 'async-input');
+		const aInput = must(
+			target.querySelector<HTMLInputElement>('[data-testid="async-input"]'),
+			'async-input'
+		);
 		aInput.value = 'sg';
 		aInput.dispatchEvent(new Event('input', { bubbles: true }));
 		await vi.advanceTimersByTimeAsync(30);
 		await tick();
 		expect(fetchedQueries).toContain('sg@0');
-		must(target.querySelector<HTMLButtonElement>('[data-testid="async-more"]'), 'async-more').click();
+		must(
+			target.querySelector<HTMLButtonElement>('[data-testid="async-more"]'),
+			'async-more'
+		).click();
 		await tick();
 		expect(fetchedQueries).toContain('sg@1');
-		expect(must(target.querySelector('[data-testid="async-status"]'), 'async-status').textContent).toBe('idle:sg-p0,sg-p1');
+		expect(
+			must(target.querySelector('[data-testid="async-status"]'), 'async-status').textContent
+		).toBe('idle:sg-p0,sg-p1');
 
 		// 5. Menu keyboard, checkbox item and context menu
 		must(target.querySelector<HTMLButtonElement>('[data-testid="menu-ctx"]'), 'menu-ctx').click();
 		flushSync();
 		expect(target.querySelector('[data-testid="menu-list"]')).not.toBeNull();
-		const boldItem = must(target.querySelector<HTMLButtonElement>('[data-menu-item="bold"]'), 'bold');
+		const boldItem = must(
+			target.querySelector<HTMLButtonElement>('[data-menu-item="bold"]'),
+			'bold'
+		);
 		boldItem.click();
 		flushSync();
 		expect(boldItem.getAttribute('aria-checked')).toBe('true');
@@ -226,7 +259,10 @@ it('exercises P0/P1/P2 interactive behaviors and upgraded UI primitives', async 
 		expect(target.querySelector('[data-testid="menu-list"]')).toBeNull();
 
 		// 6. Virtual-focus listbox (aria-activedescendant)
-		const vlbInput = must(target.querySelector<HTMLInputElement>('[data-testid="vlb-input"]'), 'vlb-input');
+		const vlbInput = must(
+			target.querySelector<HTMLInputElement>('[data-testid="vlb-input"]'),
+			'vlb-input'
+		);
 		expect(vlbInput.getAttribute('aria-activedescendant')).toBeTruthy();
 		vlbInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
 		flushSync();
@@ -244,12 +280,17 @@ it('exercises P0/P1/P2 interactive behaviors and upgraded UI primitives', async 
 		expect(document.activeElement).toBe(target.querySelector('[data-cell="0:1"]'));
 		must(target.querySelector<HTMLButtonElement>('[data-testid="range-row0"]'), 'row0').click();
 		flushSync();
-		expect(must(target.querySelector('[data-testid="range-bounds"]'), 'bounds').textContent?.trim()).toBe('0,0-0,2');
+		expect(
+			must(target.querySelector('[data-testid="range-bounds"]'), 'bounds').textContent?.trim()
+		).toBe('0,0-0,2');
 
 		const editCell = must(target.querySelector<HTMLElement>('[data-cell-edit="0:0"]'), 'edit cell');
 		editCell.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
 		flushSync();
-		const inlineIn = must(target.querySelector<HTMLInputElement>('[data-testid="inline-input"]'), 'inline-input');
+		const inlineIn = must(
+			target.querySelector<HTMLInputElement>('[data-testid="inline-input"]'),
+			'inline-input'
+		);
 		inlineIn.value = '450';
 		inlineIn.dispatchEvent(new Event('input', { bubbles: true }));
 		inlineIn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
@@ -259,34 +300,52 @@ it('exercises P0/P1/P2 interactive behaviors and upgraded UI primitives', async 
 
 		// 8. Transfer keyboard move (Alt+ArrowRight) + tree reorder (with descendant cycle guard) + resize box
 		const t1 = must(target.querySelector<HTMLButtonElement>('[data-titem="t1"]'), 't1');
-		t1.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true }));
+		t1.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true })
+		);
 		flushSync();
 		expect(events.some((e) => e.startsWith('transfer:') && e.includes('t1'))).toBe(true);
 
-		must(target.querySelector<HTMLButtonElement>('[data-testid="tree-cycle"]'), 'tree-cycle').click();
+		must(
+			target.querySelector<HTMLButtonElement>('[data-testid="tree-cycle"]'),
+			'tree-cycle'
+		).click();
 		must(target.querySelector<HTMLButtonElement>('[data-testid="tree-move"]'), 'tree-move').click();
 		flushSync();
 		expect(events).not.toContain('tree-move:folder-a:inside:file-a1');
 		expect(events).toContain('tree-move:folder-a:after:folder-b');
 
-		const boxHandle = must(target.querySelector<HTMLElement>('[data-testid="box-handle"]'), 'box-handle');
+		const boxHandle = must(
+			target.querySelector<HTMLElement>('[data-testid="box-handle"]'),
+			'box-handle'
+		);
 		boxHandle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
 		boxHandle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
 		flushSync();
-		expect(must(target.querySelector('[data-testid="box-size"]'), 'box-size').textContent).toBe('220x170');
+		expect(must(target.querySelector('[data-testid="box-size"]'), 'box-size').textContent).toBe(
+			'220x170'
+		);
 
 		// 9. Calendar 2D keyboard navigation
-		const june10 = must(target.querySelector<HTMLButtonElement>('[data-cal-day="2026-06-10"]'), '2026-06-10');
+		const june10 = must(
+			target.querySelector<HTMLButtonElement>('[data-cal-day="2026-06-10"]'),
+			'2026-06-10'
+		);
 		june10.focus();
 		june10.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
 		await tick();
 		expect(document.activeElement).toBe(target.querySelector('[data-cal-day="2026-06-17"]'));
 
 		// 10. Multi-thumb range slider
-		const thumb0 = must(target.querySelector<HTMLElement>('[data-testid="range-thumb-0"]'), 'thumb 0');
+		const thumb0 = must(
+			target.querySelector<HTMLElement>('[data-testid="range-thumb-0"]'),
+			'thumb 0'
+		);
 		thumb0.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
 		flushSync();
-		expect(must(target.querySelector('[data-testid="range-vals"]'), 'range-vals').textContent).toBe('25,80');
+		expect(must(target.querySelector('[data-testid="range-vals"]'), 'range-vals').textContent).toBe(
+			'25,80'
+		);
 		expect(events).toContain('slider-commit:25-80');
 
 		// 11. Chord shortcuts, input history, undo stack, hold & repeat
@@ -295,7 +354,10 @@ it('exercises P0/P1/P2 interactive behaviors and upgraded UI primitives', async 
 		flushSync();
 		expect(events).toContain('chord:go-inbox');
 
-		const comp = must(target.querySelector<HTMLTextAreaElement>('[data-testid="composer"]'), 'composer');
+		const comp = must(
+			target.querySelector<HTMLTextAreaElement>('[data-testid="composer"]'),
+			'composer'
+		);
 		comp.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
 		flushSync();
 		expect(comp.value).toBe('second msg');
@@ -307,25 +369,39 @@ it('exercises P0/P1/P2 interactive behaviors and upgraded UI primitives', async 
 		must(target.querySelector<HTMLButtonElement>('[data-testid="undo-rec2"]'), 'r2').click();
 		must(target.querySelector<HTMLButtonElement>('[data-testid="undo-rec3"]'), 'r3').click();
 		flushSync();
-		expect(must(target.querySelector('[data-testid="undo-val"]'), 'undo-val').textContent).toBe('v3');
+		expect(must(target.querySelector('[data-testid="undo-val"]'), 'undo-val').textContent).toBe(
+			'v3'
+		);
 		must(target.querySelector<HTMLButtonElement>('[data-testid="undo-do"]'), 'undo').click();
 		flushSync();
 		// r1 and r2 coalesced within 500ms group -> one undo lands on v2, next lands on v0
-		expect(must(target.querySelector('[data-testid="undo-val"]'), 'undo-val').textContent).toBe('v2');
+		expect(must(target.querySelector('[data-testid="undo-val"]'), 'undo-val').textContent).toBe(
+			'v2'
+		);
 		must(target.querySelector<HTMLButtonElement>('[data-testid="undo-do"]'), 'undo2').click();
 		flushSync();
-		expect(must(target.querySelector('[data-testid="undo-val"]'), 'undo-val').textContent).toBe('v0');
+		expect(must(target.querySelector('[data-testid="undo-val"]'), 'undo-val').textContent).toBe(
+			'v0'
+		);
 		must(target.querySelector<HTMLButtonElement>('[data-testid="redo-do"]'), 'redo').click();
 		flushSync();
-		expect(must(target.querySelector('[data-testid="undo-val"]'), 'undo-val').textContent).toBe('v2');
+		expect(must(target.querySelector('[data-testid="undo-val"]'), 'undo-val').textContent).toBe(
+			'v2'
+		);
 
-		const holdBtn = must(target.querySelector<HTMLButtonElement>('[data-testid="hold-btn"]'), 'hold-btn');
+		const holdBtn = must(
+			target.querySelector<HTMLButtonElement>('[data-testid="hold-btn"]'),
+			'hold-btn'
+		);
 		holdBtn.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
 		await vi.advanceTimersByTimeAsync(100);
 		flushSync();
 		expect(holdBtn.textContent).toBe('1');
 
-		const repeatBtn = must(target.querySelector<HTMLButtonElement>('[data-testid="repeat-btn"]'), 'repeat-btn');
+		const repeatBtn = must(
+			target.querySelector<HTMLButtonElement>('[data-testid="repeat-btn"]'),
+			'repeat-btn'
+		);
 		repeatBtn.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
 		await vi.advanceTimersByTimeAsync(110);
 		repeatBtn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
@@ -356,7 +432,9 @@ it('exercises P0/P1/P2 interactive behaviors and upgraded UI primitives', async 
 
 		must(target.querySelector<HTMLButtonElement>('[data-testid="vp-zoom"]'), 'vp-zoom').click();
 		flushSync();
-		expect(must(target.querySelector('[data-testid="viewport"]'), 'viewport').textContent).toBe('2');
+		expect(must(target.querySelector('[data-testid="viewport"]'), 'viewport').textContent).toBe(
+			'2'
+		);
 
 		const portA = must(target.querySelector<HTMLButtonElement>('[data-testid="port-a"]'), 'port-a');
 		const portB = must(target.querySelector<HTMLButtonElement>('[data-testid="port-b"]'), 'port-b');
@@ -365,8 +443,13 @@ it('exercises P0/P1/P2 interactive behaviors and upgraded UI primitives', async 
 		flushSync();
 		expect(events).toContain('connect:a->b');
 
-		const swipeRow = must(target.querySelector<HTMLElement>('[data-testid="swipe-row"]'), 'swipe-row');
-		swipeRow.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true }));
+		const swipeRow = must(
+			target.querySelector<HTMLElement>('[data-testid="swipe-row"]'),
+			'swipe-row'
+		);
+		swipeRow.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true })
+		);
 		flushSync();
 		expect(swipeRow.textContent).toBe('end');
 
@@ -377,18 +460,29 @@ it('exercises P0/P1/P2 interactive behaviors and upgraded UI primitives', async 
 		expect(swBtn.getAttribute('aria-checked')).toBe('true');
 
 		const radioGroup = must(target.querySelector<HTMLElement>('[data-testid="radios"]'), 'radios');
-		const radioDay = must(target.querySelector<HTMLButtonElement>('[data-radio="day"]'), 'radio day');
+		const radioDay = must(
+			target.querySelector<HTMLButtonElement>('[data-radio="day"]'),
+			'radio day'
+		);
 		radioDay.focus();
 		radioGroup.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
 		flushSync();
-		expect(must(target.querySelector('[data-radio="week"]'), 'week').getAttribute('aria-checked')).toBe('true');
+		expect(
+			must(target.querySelector('[data-radio="week"]'), 'week').getAttribute('aria-checked')
+		).toBe('true');
 
-		const boldToggle = must(target.querySelector<HTMLButtonElement>('[data-toggle="bold"]'), 'toggle bold');
+		const boldToggle = must(
+			target.querySelector<HTMLButtonElement>('[data-toggle="bold"]'),
+			'toggle bold'
+		);
 		boldToggle.click();
 		flushSync();
 		expect(boldToggle.getAttribute('aria-pressed')).toBe('true');
 
-		const numEl = must(target.querySelector<HTMLInputElement>('[data-testid="num-input"]'), 'num-input');
+		const numEl = must(
+			target.querySelector<HTMLInputElement>('[data-testid="num-input"]'),
+			'num-input'
+		);
 		numEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
 		flushSync();
 		expect(numEl.value).toBe('15');
@@ -406,13 +500,22 @@ it('exercises P0/P1/P2 interactive behaviors and upgraded UI primitives', async 
 		expect(document.activeElement).toBe(target.querySelector('[data-tb="copy"]'));
 
 		// 14. Upgraded primitives: Accordion roving + beforematch, TabStrip roving, Combobox activedescendant, Toast action
-		const acc1 = must(target.querySelector<HTMLButtonElement>('[data-testid="prim-acc-1"]'), 'prim-acc-1');
-		const acc2 = must(target.querySelector<HTMLButtonElement>('[data-testid="prim-acc-2"]'), 'prim-acc-2');
+		const acc1 = must(
+			target.querySelector<HTMLButtonElement>('[data-testid="prim-acc-1"]'),
+			'prim-acc-1'
+		);
+		const acc2 = must(
+			target.querySelector<HTMLButtonElement>('[data-testid="prim-acc-2"]'),
+			'prim-acc-2'
+		);
 		acc1.focus();
 		acc1.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
 		flushSync();
 		expect(document.activeElement).toBe(acc2);
-		const accC2 = must(target.querySelector<HTMLElement>('[data-testid="prim-acc-c2"]'), 'prim-acc-c2');
+		const accC2 = must(
+			target.querySelector<HTMLElement>('[data-testid="prim-acc-c2"]'),
+			'prim-acc-c2'
+		);
 		accC2.dispatchEvent(new Event('beforematch', { bubbles: true }));
 		flushSync();
 		expect(acc2.getAttribute('aria-expanded')).toBe('true');
@@ -425,16 +528,24 @@ it('exercises P0/P1/P2 interactive behaviors and upgraded UI primitives', async 
 		flushSync();
 		expect(document.activeElement).toBe(tab1);
 
-		const comboTrigger = must(target.querySelector<HTMLButtonElement>('[role="combobox"]'), 'combobox');
+		const comboTrigger = must(
+			target.querySelector<HTMLButtonElement>('[role="combobox"]'),
+			'combobox'
+		);
 		comboTrigger.click();
 		flushSync();
 		expect(comboTrigger.getAttribute('aria-controls')).toBeTruthy();
 		expect(comboTrigger.getAttribute('aria-activedescendant')).toBeTruthy();
 
-		must(target.querySelector<HTMLButtonElement>('[data-testid="fire-toast"]'), 'fire-toast').click();
+		must(
+			target.querySelector<HTMLButtonElement>('[data-testid="fire-toast"]'),
+			'fire-toast'
+		).click();
 		flushSync();
 		const toastAction = must(
-			[...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Undo'),
+			[...document.querySelectorAll<HTMLButtonElement>('button')].find(
+				(b) => b.textContent?.trim() === 'Undo'
+			),
 			'toast Undo button'
 		);
 		toastAction.click();

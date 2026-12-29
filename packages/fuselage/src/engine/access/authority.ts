@@ -5,7 +5,15 @@ import { membershipModels, membershipWriter } from '../identity/teams.ts';
 // and a read consult of it: `moves` and the read scope; the write judge itself is `write/act.ts`'s.
 import { Effect, Record as EffectRecord, Result } from 'effect';
 import type { Json } from '../../decl/values.ts';
-import type { Arm, Authority, DeleteArm, EngineActor, EraseArm, LimitRule, WriteArm } from '../contracts.ts';
+import type {
+	Arm,
+	Authority,
+	DeleteArm,
+	EngineActor,
+	EraseArm,
+	LimitRule,
+	WriteArm
+} from '../contracts.ts';
 import {
 	layered,
 	layers,
@@ -18,8 +26,33 @@ import { DEFAULT_QUERY, SYSTEM_COLUMN_SET, type Pred, type Var } from '@norbital
 import { SYSTEM } from '../../system/index.ts';
 import { compile_var, evaluate_var, type ActorVars } from '@norbital-ai/store/vars';
 import { acting_member } from './actor.ts';
+import { grantedArms, readPredicates, writable_columns, writePredicates } from './policy.kernel.ts';
+import {
+	admitStateMove,
+	canGrantModelWrites,
+	computeNarrowerQueries,
+	intersectWriteColumns,
+	lendNarrowerReadArms,
+	mergePolicyLimits,
+	mergeStateMoveGrants,
+	resolveSyncOwnedLocalColumns,
+	selectOwnQueries
+} from './authority.kernel.ts';
 import { or, toPred, TRUE } from './pred.ts';
 import { FuselageError } from '../../protocol/errors.ts';
+
+export { grantedArms, readPredicates, writable_columns, writePredicates };
+
+/** A generated write moves a state only along an edge its grant lists (`'all'`: every declared edge). */
+export function admitMove(
+	auth: Authority,
+	model: string,
+	field: string,
+	from: string,
+	to: string
+): boolean {
+	return admitStateMove(auth.models[model]?.moves, field, from, to, auth.admin);
+}
 
 /** Whom an Authority is compiled for: resolved by `identity/actor`. */
 export type Holder = {
@@ -101,38 +134,35 @@ const narrowed = new WeakMap<EngineManifest, Map<string, ReadonlyMap<string, rea
  * By query of `c`, the others that show nothing it does not: each of their paths is one of its own, with no field more.
  * Whoever holds a query may read these too, of the same rows: they are that query with something left out.
  */
-export const narrowerThan = (m: EngineManifest, c: string): ReadonlyMap<string, readonly string[]> => {
+export const narrowerThan = (
+	m: EngineManifest,
+	c: string
+): ReadonlyMap<string, readonly string[]> => {
 	const known = narrowed.get(m) ?? new Map<string, ReadonlyMap<string, readonly string[]>>();
 	narrowed.set(m, known);
 	const made = known.get(c);
 	if (made !== undefined) return made;
-	const shows = new Map(queriesOf(m, c).map((name) => [name, new Map(pathsOf(m, c, name).map(([path, model]) => [path, new Set(exposed(m, c, path, model, name))]))]));
-	const out = new Map([...shows].map(([held, wide]): [string, readonly string[]] => [
-		held,
-		[...shows].flatMap(([name, paths]) =>
-			name !== held && [...paths].every(([path, fields]) => {
-				const more = wide.get(path);
-				return more !== undefined && [...fields].every((field) => more.has(field) || SYSTEM_COLUMN_SET.has(field));
-			}) ? [name] : []
-		)
-	]));
+	const shows = new Map(
+		queriesOf(m, c).map((name) => [
+			name,
+			new Map(
+				pathsOf(m, c, name).map(([path, model]) => [
+					path,
+					new Set(exposed(m, c, path, model, name))
+				])
+			)
+		])
+	);
+	const out = computeNarrowerQueries(shows, SYSTEM_COLUMN_SET);
 	known.set(c, out);
 	return out;
 };
 type Reads = { readonly [query: string]: { readonly [path: string]: readonly Arm[] } };
 /** What `read` grants, and of the same rows each query narrower than one it grants and not granted itself (`Arm.lent`). */
-const withNarrower = (m: EngineManifest, c: string, read: Reads): Reads => {
-	const narrower = narrowerThan(m, c),
-		out: { [query: string]: { [path: string]: readonly Arm[] } } = { ...read };
-	for (const [held, arms] of Object.entries(read))
-		for (const name of narrower.get(held) ?? []) {
-			if (Object.hasOwn(read, name)) continue;
-			const at = (out[name] ??= {});
-			for (const [path] of pathsOf(m, c, name))
-				at[path] = [...(at[path] ?? []), ...(arms[path] ?? []).map((arm): Arm => ({ ...arm, lent: true }))];
-		}
-	return out;
-};
+const withNarrower = (m: EngineManifest, c: string, read: Reads): Reads =>
+	lendNarrowerReadArms(read, narrowerThan(m, c), (name) =>
+		pathsOf(m, c, name).map(([path]) => path)
+	);
 /** The policy name of the read an open approval request grants its approvers. */
 export const APPROVAL = '$approval';
 /**
@@ -151,15 +181,23 @@ export const withHeld = Effect.fnUntraced(function* (
 	const models: { [model: string]: Authority['models'][string] } = { ...base.models };
 	for (const [c, of] of ids) {
 		if (!queriesOf(m, c).includes(DEFAULT_QUERY)) continue;
-		const arms = yield* readArms(m, c, DEFAULT_QUERY, APPROVAL, { scopes: { [c]: { id: { in: of } } } });
+		const arms = yield* readArms(m, c, DEFAULT_QUERY, APPROVAL, {
+			scopes: { [c]: { id: { in: of } } }
+		});
 		const was = models[c] ?? emptyModel();
 		const lent = withNarrower(m, c, { [DEFAULT_QUERY]: EffectRecord.map(arms, (arm) => [arm]) });
 		const read: { [query: string]: { readonly [path: string]: readonly Arm[] } } = { ...was.read };
 		for (const [name, paths] of Object.entries(lent))
-			read[name] = { ...read[name], ...EffectRecord.map(paths, (more, path) => [...(read[name]?.[path] ?? []), ...more]) };
+			read[name] = {
+				...read[name],
+				...EffectRecord.map(paths, (more, path) => [...(read[name]?.[path] ?? []), ...more])
+			};
 		models[c] = { ...was, read };
 	}
-	const set = held.map(({ collection, id }) => `${collection}:${id}`).sort().join(',');
+	const set = held
+		.map(({ collection, id }) => `${collection}:${id}`)
+		.sort()
+		.join(',');
 	return { ...base, key: `${base.key}+held:${set}`, models };
 });
 /** A create or update arm: the columns it admits per write path (default: every column `c` declares), optional `where`/`refuse` and its `check`. */
@@ -174,7 +212,7 @@ const writeArm = Effect.fnUntraced(function* (
 	const declared = layered(m).exposures[c]?.[op]?.columns ?? {};
 	return {
 		policy,
-		columns: g.columns ?? declared,
+		columns: intersectWriteColumns(declared, g.columns),
 		...(g.where === undefined ? {} : { where: yield* toPred(m, c, g.where) }),
 		...(g.refuse === undefined ? {} : { refuse: g.refuse }),
 		check: g.verdict === true
@@ -263,7 +301,10 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 	key: string
 ): Effect.fn.Return<Authority, FuselageError> {
 	const bypass = holder.admin || holder.platform === true;
-	const protectedMembership = ['sys_team', ...(membershipWriter(holder.actor, holder.admin) ? [] : membershipModels(m.workspace))];
+	const protectedMembership = [
+		'sys_team',
+		...(membershipWriter(holder.actor, holder.admin) ? [] : membershipModels(m.workspace))
+	];
 	const policySpecs = holder.policies.flatMap((name) => {
 		const spec = Object.hasOwn(m.policies, name) ? m.policies[name] : undefined;
 		return spec === undefined ? [] : [{ name, spec }];
@@ -275,6 +316,10 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 		const at = (col(c).read[query] ??= {});
 		for (const [path, arm] of Object.entries(arms)) (at[path] ??= []).push(arm);
 	};
+	const stateFieldsOf = (c: string): readonly string[] =>
+		Object.entries(m.models[c]?.fields ?? {})
+			.filter(([, k]) => k.kind === 'state')
+			.map(([f]) => f);
 	if (bypass) {
 		// an admin manages the integration instances too; identity is the admin verbs'
 		const all = layered(m).exposures;
@@ -286,13 +331,12 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 				open: Arm = { policy: '$admin', where: TRUE };
 			for (const query of queriesOf(m, c))
 				addRead(c, query, yield* readArms(m, c, query, open.policy, { history: true }));
-			if (!isIdentity(c)) {
+			if (canGrantModelWrites(c, protectedMembership, true, isIdentity(c))) {
 				for (const op of WRITES)
 					a[op].push({ policy: '$admin', columns: all[c]?.[op]?.columns ?? {}, check: false });
 				a.delete.push({ policy: '$admin', check: false });
 			}
-			for (const [f, k] of Object.entries(m.models[c]?.fields ?? {}))
-				if (k.kind === 'state') a.moves[f] = 'all';
+			a.moves = mergeStateMoveGrants(a.moves, 'all', stateFieldsOf(c));
 		}
 	} else {
 		for (const { name: p, spec } of policySpecs)
@@ -301,7 +345,7 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 				for (const [query, read] of Object.entries(g.queries ?? {}))
 					addRead(c, query, yield* readArms(m, c, query, p, read));
 				// Supplementary identity grants are written by a guarded automation or a native administrator.
-				if (protectedMembership.includes(c)) continue;
+				if (!canGrantModelWrites(c, protectedMembership, false, isIdentity(c))) continue;
 				for (const op of WRITES) {
 					const w = yield* writeArm(m, c, op, p, g[op]);
 					if (w) a[op].push(w);
@@ -315,16 +359,7 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 					});
 				// an administrator erases unscoped; a platform run never erases
 				if (g.erase !== undefined) a.erase.push({ policy: p });
-				const moves = g.update?.moves;
-				if (moves === 'all')
-					for (const [f, k] of Object.entries(m.models[c]?.fields ?? {})) {
-						if (k.kind === 'state') a.moves[f] = 'all';
-					}
-				else
-					for (const [f, edges] of Object.entries(moves ?? {})) {
-						const had = a.moves[f];
-						a.moves[f] = had === 'all' ? 'all' : [...new Set([...(had ?? []), ...edges])];
-					}
+				a.moves = mergeStateMoveGrants(a.moves, g.update?.moves, stateFieldsOf(c));
 			}
 		const kernel = directory(holder.actor);
 		if (kernel !== undefined)
@@ -402,19 +437,25 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 		const sysInt = col('sys_integration');
 		sysInt.create.push({
 			policy: PERSONAL_CONNECTIONS,
-			columns: { sys_integration: ['integration', 'name', 'owner', 'configuration', 'listen', 'classifier'] },
+			columns: {
+				sys_integration: ['integration', 'name', 'owner', 'configuration', 'listen', 'classifier']
+			},
 			check: false
 		});
 		sysInt.update.push({
 			policy: PERSONAL_CONNECTIONS,
-			columns: { sys_integration: ['name', 'active', 'configuration', 'import_start', 'listen', 'classifier'] },
+			columns: {
+				sys_integration: ['name', 'active', 'configuration', 'import_start', 'listen', 'classifier']
+			},
 			check: false
 		});
 		sysInt.delete.push({ policy: PERSONAL_CONNECTIONS, check: false });
 	}
 	const defaults = holder.actor.kind === 'visitor' ? VISITOR_DEFAULTS : DEFAULTS;
-	const limits = [...declared, ...defaults.filter((d) => !declared.some((x) => x.key === d.key))];
-	const models = bypass ? cols : EffectRecord.map(cols, (model, c) => ({ ...model, read: withNarrower(m, c, model.read) }));
+	const limits = mergePolicyLimits(declared, defaults);
+	const models = bypass
+		? cols
+		: EffectRecord.map(cols, (model, c) => ({ ...model, read: withNarrower(m, c, model.read) }));
 	const list = <T>(s: Set<T>) => [...s];
 	return {
 		key,
@@ -437,66 +478,6 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 	};
 });
 
-/** A generated write moves a state only along an edge its grant lists (`'all'`: every declared edge). */
-export function admitMove(
-	auth: Authority,
-	model: string,
-	field: string,
-	from: string,
-	to: string
-): boolean {
-	if (auth.admin || from === to) return true;
-	const moves = auth.models[model]?.moves[field];
-	return moves === 'all' || (moves ?? []).includes(`${from}->${to}`);
-}
-
-/** A caller's arms of `model`'s query `query` at `path` (default: the root); `undefined` = that query is not granted. */
-export function grantedArms(
-	auth: Authority,
-	model: string,
-	query: string = DEFAULT_QUERY,
-	path: string = model
-): readonly Arm[] | undefined {
-	const arms = auth.models[model]?.read[query]?.[path];
-	return arms === undefined || arms.length === 0 ? undefined : arms;
-}
-/** Read predicates at a root's layer: one named query, or every granted query when omitted. Admins are unscoped. */
-export function readPredicates(
-	authority: Authority,
-	path: string,
-	query?: string
-): readonly Pred[] | undefined {
-	if (authority.admin) return undefined;
-	const dot = path.indexOf('.');
-	const grants = authority.models[dot < 0 ? path : path.slice(0, dot)]?.read ?? {};
-	const arms = query === undefined
-		? Object.values(grants).flatMap((paths) => paths[path] ?? [])
-		: grants[query]?.[path] ?? [];
-	return arms.map((arm) => arm.where);
-}
-/**
- * The rows an `update`, `delete` or `erase` may target: the `default` query root scope of each policy granting that verb, never
- * another query's (a public card query does not widen what its holder's write grant reaches). A granting policy that
- * reads no `default` query of the model (a device reading only its own named query) reaches its own queries' root
- * scopes, never another policy's. `undefined` for an admin.
- */
-export function writePredicates(
-	authority: Authority,
-	model: string,
-	verb: 'update' | 'delete' | 'erase'
-): readonly Pred[] | undefined {
-	if (authority.admin) return undefined;
-	const grants = authority.models[model];
-	const policies = new Set((grants?.[verb] ?? []).map((arm) => arm.policy));
-	const own = (query: string) =>
-		(grants?.read[query]?.[model] ?? []).filter((arm) => arm.lent !== true && policies.has(arm.policy));
-	const scoped = new Set(own(DEFAULT_QUERY).map((arm) => arm.policy));
-	return Object.keys(grants?.read ?? {})
-		.flatMap((query) =>
-			own(query).filter((arm) => query === DEFAULT_QUERY || !scoped.has(arm.policy))
-		)
-		.map((arm) => arm.where);
-}
 /** Whether a policy grants the query itself, not one wider than it: what the generic views choose among. */
 const grantsItself = (auth: Authority, model: string, query: string): boolean =>
 	grantedArms(auth, model, query)?.some((arm) => arm.lent !== true) === true;
@@ -510,33 +491,29 @@ export const readsAny = (auth: Authority, model: string): boolean => {
  * declaration order; `undefined` when it reads none.
  */
 export function viewQuery(m: EngineManifest, auth: Authority, model: string): string | undefined {
-	if (auth.admin) return DEFAULT_QUERY;
-	return queriesOf(m, model).find((name) => grantsItself(auth, model, name));
+	return selectOwnQueries(queriesOf(m, model), auth.admin, DEFAULT_QUERY, (name) =>
+		grantsItself(auth, model, name)
+	)[0];
 }
 /**
  * The queries a caller's record views try one row of `model` through, in order: its view query first, then every other
  * query it holds. A row only a broader policy's named query grants (a crew's board beside the member's own rows in
  * `default`) opens in that query.
  */
-export function recordQueries(m: EngineManifest, auth: Authority, model: string): readonly string[] {
-	if (auth.admin) return [DEFAULT_QUERY];
-	return queriesOf(m, model).filter((name) => grantsItself(auth, model, name));
+export function recordQueries(
+	m: EngineManifest,
+	auth: Authority,
+	model: string
+): readonly string[] {
+	return selectOwnQueries(queriesOf(m, model), auth.admin, DEFAULT_QUERY, (name) =>
+		grantsItself(auth, model, name)
+	);
 }
 
 /** The root arms whose query grant includes history. */
 export const historyArms = (authority: Authority, model: string, query: string) =>
 	grantedArms(authority, model, query)?.filter((arm) => arm.history === true) ?? [];
 
-export const writable_columns = (
-	authority: Authority,
-	model: string,
-	verb: 'create' | 'update'
-): ReadonlySet<string> | 'all' => {
-	if (authority.admin) return 'all';
-	return new Set(
-		(authority.models[model]?.[verb] ?? []).flatMap((arm) => arm.columns[model] ?? [])
-	);
-};
 /** What the actor variables read off an authority. */
 export function actorVarsOf(authority: Authority): ActorVars {
 	// the system identity (an automation run) names no person: its `actor.*` operands match nothing
@@ -559,7 +536,10 @@ export function actorVarsOf(authority: Authority): ActorVars {
 	};
 }
 /** Actor variables have one interpretation across SQL, live evaluation and write admission. */
-export const operand_value = (operand: Var, authority: Authority): Result.Result<Json, FuselageError> => {
+export const operand_value = (
+	operand: Var,
+	authority: Authority
+): Result.Result<Json, FuselageError> => {
 	const c = compile_var(operand.text);
 	if ('error' in c) return Result.fail(FuselageError.make('invalid', 'decode', c.error));
 	return Result.succeed(evaluate_var(c, { actor: actorVarsOf(authority) }));
@@ -579,7 +559,10 @@ export function sync_owned(
 		if (s.with !== 'file' && s.read === true && s.write !== true)
 			return {
 				sync: `${model}.sync.${name}`,
-				local: (spec?.update?.columns[model] ?? []).filter((f) => !(spec?.create?.columns[model] ?? []).includes(f))
+				local: resolveSyncOwnedLocalColumns(
+					spec?.create?.columns[model],
+					spec?.update?.columns[model]
+				)
 			};
 	return undefined;
 }

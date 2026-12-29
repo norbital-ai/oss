@@ -27,7 +27,6 @@
 	import SendLater from './SendLater.svelte';
 	import type { SidePanel } from './side-panel.svelte.ts';
 	import { token_count } from './usage.ts';
-	import VoiceNote from './VoiceNote.svelte';
 
 	let {
 		chat,
@@ -234,13 +233,6 @@
 						icon_class="size-5"
 						onclick={() => drop.open()}
 					/>
-					{#key open.id}
-						<VoiceNote
-							{t}
-							on_attach={(files) => draft.attach(files)}
-							disabled={draft.full}
-						/>
-					{/key}
 					<Button
 						variant={chat.planning ? 'secondary' : 'ghost'}
 						data-mode={chat.planning ? 'plan' : undefined}

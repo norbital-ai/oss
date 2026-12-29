@@ -38,31 +38,64 @@ describe('engine crypto', () => {
 	it('a webhook signed before still verifies', () => {
 		const now = 1_700_000_000_000,
 			body = new TextEncoder().encode('{"a":1}');
-		const verifies = (scheme: string, secret: string, headers: { readonly [name: string]: string }, sent = body) =>
-			verifySignature(scheme, secret, { method: 'POST', headers, body: sent }, now);
+		const verifies = (
+			scheme: string,
+			secret: string,
+			headers: { readonly [name: string]: string },
+			sent = body
+		) => verifySignature(scheme, secret, { method: 'POST', headers, body: sent }, now);
 		const slack = 'v0=12e9e5ad36dc8c34dedbf5274ccb918872601a88c677ee5b570407f96543ddb9';
-		expect(verifies('slack', 'shh', { 'x-slack-request-timestamp': '1700000000', 'x-slack-signature': slack })).toBe(true);
-		expect(verifies('slack', 'shh', { 'x-slack-request-timestamp': '1700000000', 'x-slack-signature': slack.slice(0, -1) })).toBe(false);
-		expect(verifies('slack', 'shh!', { 'x-slack-request-timestamp': '1700000000', 'x-slack-signature': slack })).toBe(false);
+		expect(
+			verifies('slack', 'shh', {
+				'x-slack-request-timestamp': '1700000000',
+				'x-slack-signature': slack
+			})
+		).toBe(true);
+		expect(
+			verifies('slack', 'shh', {
+				'x-slack-request-timestamp': '1700000000',
+				'x-slack-signature': slack.slice(0, -1)
+			})
+		).toBe(false);
+		expect(
+			verifies('slack', 'shh!', {
+				'x-slack-request-timestamp': '1700000000',
+				'x-slack-signature': slack
+			})
+		).toBe(false);
 		expect(
 			verifies('stripe', 'shh', {
-				'stripe-signature': 't=1700000000,v1=be310eac0f84daf469d630347a950258de768b365563ab68f29f2f783473d547'
+				'stripe-signature':
+					't=1700000000,v1=be310eac0f84daf469d630347a950258de768b365563ab68f29f2f783473d547'
 			})
 		).toBe(true);
 		const text = new TextEncoder().encode('grüße, 世界'),
 			signature = 'e37df0c1bdb0cdacd62f4e12d3b6af21ca962b051a7a7465306a54e1dbd62342';
-		expect(verifies('hmac-sha256', 'webhook secret', { 'x-signature': `sha256=${signature}` }, text)).toBe(true);
-		expect(verifies('meta', 'webhook secret', { 'x-hub-signature-256': `sha256=${signature}` }, text)).toBe(true);
+		expect(
+			verifies('hmac-sha256', 'webhook secret', { 'x-signature': `sha256=${signature}` }, text)
+		).toBe(true);
+		expect(
+			verifies('meta', 'webhook secret', { 'x-hub-signature-256': `sha256=${signature}` }, text)
+		).toBe(true);
 		// a key longer than a block, and base64 secrets of either alphabet
 		expect(
-			verifies('hmac-sha256', 'k'.repeat(100), { 'x-signature': '8c1858bff6cf9cb73708b4b54f43bca6e1b8b4c3380760dc009001b265b64c6f' }, new TextEncoder().encode('x'))
+			verifies(
+				'hmac-sha256',
+				'k'.repeat(100),
+				{ 'x-signature': '8c1858bff6cf9cb73708b4b54f43bca6e1b8b4c3380760dc009001b265b64c6f' },
+				new TextEncoder().encode('x')
+			)
 		).toBe(true);
 		for (const [secret, sent] of [
 			['whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw', 'hVsFLpmw4Ib/Xm0eZLt3KqYBZdt0U8gdGeuz0EsGv78='],
 			['-_-_AAEC', 'oli6Fg4Mh49I2dxUiuu87941OsjO22WakP4fyTO3Dgo=']
 		] as const)
 			expect(
-				verifies('standard', secret, { 'webhook-id': 'msg_1', 'webhook-timestamp': '1700000000', 'webhook-signature': `v1,${sent}` })
+				verifies('standard', secret, {
+					'webhook-id': 'msg_1',
+					'webhook-timestamp': '1700000000',
+					'webhook-signature': `v1,${sent}`
+				})
 			).toBe(true);
 	});
 });

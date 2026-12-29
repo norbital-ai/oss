@@ -12,7 +12,9 @@ it('a multi-line description renders as separate lines inside its own scroll', a
 	const target = document.body.appendChild(document.createElement('div'));
 	const app = mount(Toaster, { target });
 	try {
-		toast.error('Nothing was imported', { description: 'Row 2: name is required\nRow 5: amount is not a number' });
+		toast.error('Nothing was imported', {
+			description: 'Row 2: name is required\nRow 5: amount is not a number'
+		});
 		flushSync();
 		const description = element<HTMLElement>(target, '[data-toast-description]');
 		assert.deepEqual((description.textContent ?? '').split('\n'), [

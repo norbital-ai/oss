@@ -37,7 +37,12 @@ const simulatedMedia = (raw: unknown): WaMedia | null => {
 	if (media === undefined) return null;
 	const { mimetype: mime, data } = media,
 		bytes = new Uint8Array(Buffer.from(data, 'base64'));
-	return { name: media.fileName ?? `whatsapp-${randomUUID()}.${mime.split('/')[1] ?? 'bin'}`, mime, bytes: bytes.byteLength, data: bytes };
+	return {
+		name: media.fileName ?? `whatsapp-${randomUUID()}.${mime.split('/')[1] ?? 'bin'}`,
+		mime,
+		bytes: bytes.byteLength,
+		data: bytes
+	};
 };
 const SimulatedGroup = Schema.Struct({
 	id: Schema.String,
@@ -189,7 +194,10 @@ const simulatedChat = (url: string): ChatPlatform => ({
 export const simulatedProviders = (url: string): readonly ProviderDef[] => {
 	const whatsapp = baileys({ open: simulatedSocket(url) }),
 		bot = telegram({ api: url }),
-		pairing = { en: 'Connect to the channel simulator without a phone.', zh: '无需手机即可连接渠道模拟器。' };
+		pairing = {
+			en: 'Connect to the channel simulator without a phone.',
+			zh: '无需手机即可连接渠道模拟器。'
+		};
 	return [
 		{
 			...whatsapp,

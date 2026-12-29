@@ -60,7 +60,9 @@ const Notice = Schema.Struct({
 	once: Schema.optionalKey(Schema.String)
 });
 type Notice = typeof Notice.Type;
-const decodeNotices = Schema.decodeUnknownEffect(Schema.Array(Notice), { onExcessProperty: 'error' });
+const decodeNotices = Schema.decodeUnknownEffect(Schema.Array(Notice), {
+	onExcessProperty: 'error'
+});
 type Attachment = NonNullable<Notice['attachments']>[number];
 /** A recipient the inbox fan-out matches. */
 type Addressee = { team: string } | { user: string } | { policy: string };
@@ -108,13 +110,23 @@ export const noticeRows = Effect.fn('Fuselage.noticeRows')(function* (
 	);
 	if (list.length > LIMITS.changesPerAct)
 		return yield* Effect.fail(FuselageError.make('too_large', 'guest', 'too many notices at once'));
-	const channelsOf = (notice: Notice) => (notice.via ?? []).filter((channel) => channel !== 'email');
+	const channelsOf = (notice: Notice) =>
+		(notice.via ?? []).filter((channel) => channel !== 'email');
 	const channels = [...new Set(list.flatMap(channelsOf))];
-	const accounts = channels.length === 0 ? [] : yield* (yield* TenantDb).rows(
-		Schema.Struct({ id: Schema.String, integration: Schema.String, owner: Schema.NullOr(Schema.String) }),
-		{ text: 'SELECT id,integration,owner FROM sys_integration WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))',
-			params: [JSON.stringify(channels)] }
-	);
+	const accounts =
+		channels.length === 0
+			? []
+			: yield* (yield* TenantDb).rows(
+					Schema.Struct({
+						id: Schema.String,
+						integration: Schema.String,
+						owner: Schema.NullOr(Schema.String)
+					}),
+					{
+						text: 'SELECT id,integration,owner FROM sys_integration WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))',
+						params: [JSON.stringify(channels)]
+					}
+				);
 	const byId = new Map(accounts.map((account) => [account.id, account]));
 	const graph = yield* teamGraph(yield* TenantDb);
 	const rows: NoticeInsert[] = [];
@@ -139,8 +151,14 @@ export const noticeRows = Effect.fn('Fuselage.noticeRows')(function* (
 			);
 		for (const channel of channelsOf(notice)) {
 			const account = byId.get(channel);
-			const definition = account === undefined ? undefined : definitionOf(ctx.manifest, account.integration);
-			if (account === undefined || account.owner !== null || definition === undefined || conversationOf(definition) === undefined)
+			const definition =
+				account === undefined ? undefined : definitionOf(ctx.manifest, account.integration);
+			if (
+				account === undefined ||
+				account.owner !== null ||
+				definition === undefined ||
+				conversationOf(definition) === undefined
+			)
 				return yield* Effect.fail(
 					FuselageError.make(
 						'invalid_input',
@@ -156,15 +174,23 @@ export const noticeRows = Effect.fn('Fuselage.noticeRows')(function* (
 				);
 			if ('url' in notice.link && !is_safe_notice_url(notice.link.url))
 				return yield* Effect.fail(
-					FuselageError.make('invalid_input', 'guest', `A notice link url must start with 'http://' or 'https://'.`)
+					FuselageError.make(
+						'invalid_input',
+						'guest',
+						`A notice link url must start with 'http://' or 'https://'.`
+					)
 				);
 		}
 		const id = `${ctx.id}:${index}`;
 		const titlePart = normalizeNoticeText(ctx.manifest, notice.title);
 		const bodyPart =
-			notice.description === undefined ? undefined : normalizeNoticeText(ctx.manifest, notice.description);
+			notice.description === undefined
+				? undefined
+				: normalizeNoticeText(ctx.manifest, notice.description);
 		const labelPart =
-			notice.link?.label === undefined ? undefined : normalizeNoticeText(ctx.manifest, notice.link.label);
+			notice.link?.label === undefined
+				? undefined
+				: normalizeNoticeText(ctx.manifest, notice.link.label);
 		const resolvedLink: NoticeLink | null =
 			notice.link === undefined
 				? null
@@ -180,7 +206,9 @@ export const noticeRows = Effect.fn('Fuselage.noticeRows')(function* (
 							? { path: notice.link.path, label: labelPart.text }
 							: { url: notice.link.url, label: labelPart.text };
 		const i18n: NoticeI18n | undefined =
-			titlePart.payload !== undefined || bodyPart?.payload !== undefined || labelPart?.payload !== undefined
+			titlePart.payload !== undefined ||
+			bodyPart?.payload !== undefined ||
+			labelPart?.payload !== undefined
 				? {
 						...(titlePart.payload === undefined ? {} : { title: titlePart.payload }),
 						...(bodyPart?.payload === undefined ? {} : { body: bodyPart.payload }),
@@ -259,7 +287,6 @@ export const prepareNoticeFiles = Effect.fn('Fuselage.prepareNoticeFiles')(funct
 	live.publish(captured);
 });
 
-
 const StoredAddressee = Schema.Union([
 	Schema.Struct({ team: Schema.NonEmptyString }),
 	Schema.Struct({ user: Schema.NonEmptyString }),
@@ -296,22 +323,42 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 		),
 		sql(
 			`SELECT u.id, u.email, u.phone, u.telegram, u.slack, u.discord, u.preferences->>'locale' AS locale, ${memberTeams(m.workspace, '$1')} AS teams, u.signup FROM sys_user u WHERE u.active AND u.kind IN ('staff', 'external')`,
-			...(m.workspace.memberships === undefined ? [] : [new Date(yield* Clock.currentTimeMillis).toISOString()])
+			...(m.workspace.memberships === undefined
+				? []
+				: [new Date(yield* Clock.currentTimeMillis).toISOString()])
 		)
 	]);
 	if (notes === undefined || users === undefined)
-		return yield* Effect.fail(DbError.make('XX000', 'The database did not answer the notification delivery reads.'));
-	const notices = yield* decodeRows(Schema.Struct({
-		id: Schema.String, recipient: StoredRecipient, title: Schema.String,
-		body: Schema.NullOr(Schema.String), link: Schema.NullOr(NoticeLink), attachments: StoredAttachments,
-		integration: Schema.NullOr(Schema.String), owner: Schema.NullOr(Schema.String)
-	}), notes);
-	const recipients = yield* decodeRows(Schema.Struct({
-		id: Schema.String, email: Schema.NullOr(Schema.String), phone: Schema.NullOr(Schema.String),
-		telegram: Schema.NullOr(Schema.String), slack: Schema.NullOr(Schema.String), discord: Schema.NullOr(Schema.String),
-		locale: Schema.NullOr(Schema.String),
-		teams: Schema.Array(Schema.String), signup: Schema.Boolean
-	}), users);
+		return yield* Effect.fail(
+			DbError.make('XX000', 'The database did not answer the notification delivery reads.')
+		);
+	const notices = yield* decodeRows(
+		Schema.Struct({
+			id: Schema.String,
+			recipient: StoredRecipient,
+			title: Schema.String,
+			body: Schema.NullOr(Schema.String),
+			link: Schema.NullOr(NoticeLink),
+			attachments: StoredAttachments,
+			integration: Schema.NullOr(Schema.String),
+			owner: Schema.NullOr(Schema.String)
+		}),
+		notes
+	);
+	const recipients = yield* decodeRows(
+		Schema.Struct({
+			id: Schema.String,
+			email: Schema.NullOr(Schema.String),
+			phone: Schema.NullOr(Schema.String),
+			telegram: Schema.NullOr(Schema.String),
+			slack: Schema.NullOr(Schema.String),
+			discord: Schema.NullOr(Schema.String),
+			locale: Schema.NullOr(Schema.String),
+			teams: Schema.Array(Schema.String),
+			signup: Schema.Boolean
+		}),
+		users
+	);
 	const sends: { readonly slot: string; readonly message: RowData; readonly id: string }[] = [];
 	let skipped = 0;
 	for (const n of notices) {

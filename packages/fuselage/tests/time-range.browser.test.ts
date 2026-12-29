@@ -19,7 +19,9 @@ afterEach(async () => {
 });
 
 const wheel = (end: 'start' | 'end', part: 'hour' | 'minute') =>
-	required(document.querySelector<HTMLElement>(`[data-period-end="${end}"] [data-wheel="${part}"]`));
+	required(
+		document.querySelector<HTMLElement>(`[data-period-end="${end}"] [data-wheel="${part}"]`)
+	);
 /** How far the picked option sits from its wheel's middle, in pixels. */
 const offCenter = (scroller: HTMLElement) => {
 	const option = required(scroller.querySelector<HTMLElement>('[data-selected]'));
@@ -38,7 +40,11 @@ it('the wheels centre the value, commit where a scroll settles, and follow a key
 	document.body.replaceChildren(target);
 	const app = mount(Harness, {
 		target,
-		props: { ctx: { ui: { kinds: { locale: 'en' } } } satisfies UiContext, initial: { start, end }, changes }
+		props: {
+			ctx: { ui: { kinds: { locale: 'en' } } } satisfies UiContext,
+			initial: { start, end },
+			changes
+		}
 	});
 	dispose = async () => {
 		await unmount(app);

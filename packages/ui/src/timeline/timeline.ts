@@ -52,9 +52,17 @@ export type TimelineEntry = {
 	/** The payload that matters, quoted: a decision's reason. */
 	readonly quote?: string | null;
 	/** Quiet notes under the line (changed fields, a rollback), each tagged `data-note={kind}`. */
-	readonly notes?: readonly { readonly kind: string; readonly text: string; readonly warn?: boolean }[];
+	readonly notes?: readonly {
+		readonly kind: string;
+		readonly text: string;
+		readonly warn?: boolean;
+	}[];
 	/** A short mark at the line's end ("Current", "In force"); pass `variant` to render as a `Badge`. */
-	readonly mark?: { readonly text: string; readonly warn?: boolean; readonly variant?: BadgeVariant };
+	readonly mark?: {
+		readonly text: string;
+		readonly warn?: boolean;
+		readonly variant?: BadgeVariant;
+	};
 	/** The entry the view shows now. */
 	readonly current?: boolean;
 	/** Interactive affordance: either in-place disclosure (`expand`) or picking the entry (`pick`). */

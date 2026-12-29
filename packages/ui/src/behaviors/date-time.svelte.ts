@@ -142,7 +142,10 @@ const PLACEHOLDERS: Record<EditableDatePart, string> = {
 
 const pad = (n: number, len = 2) => String(n).padStart(len, '0');
 
-function dateTemplate(locale: string, granularity: 'day' | 'hour' | 'minute'): readonly { part: SegmentPart; literal?: string }[] {
+function dateTemplate(
+	locale: string,
+	granularity: 'day' | 'hour' | 'minute'
+): readonly { part: SegmentPart; literal?: string }[] {
 	const out: { part: SegmentPart; literal?: string }[] = [];
 	try {
 		const parts = new Intl.DateTimeFormat(locale, {
@@ -178,7 +181,10 @@ function dateTemplate(locale: string, granularity: 'day' | 'hour' | 'minute'): r
 	return out;
 }
 
-function segmentBounds(part: EditableDatePart, ref: DateValue): { min: number; max: number; digits: number } {
+function segmentBounds(
+	part: EditableDatePart,
+	ref: DateValue
+): { min: number; max: number; digits: number } {
 	switch (part) {
 		case 'year':
 			return { min: 1, max: 9999, digits: 4 };
@@ -252,9 +258,7 @@ export function create_date_field(options: DateFieldOptions) {
 	}
 	const template = $derived(dateTemplate(locale, granularity));
 	const editableOrder = $derived(
-		template
-			.map((t) => t.part)
-			.filter((p): p is EditableDatePart => p !== 'literal')
+		template.map((t) => t.part).filter((p): p is EditableDatePart => p !== 'literal')
 	);
 
 	function clampValue(candidate: DateValue): DateValue {
@@ -381,7 +385,8 @@ export function create_date_field(options: DateFieldOptions) {
 
 			// Commit immediately once full digit count is reached, or if appending another digit would always exceed max
 			const reachedMaxDigits = nextBuf.length >= bounds.digits;
-			const cannotTakeMore = nextBuf.length < bounds.digits && parsed * 10 > bounds.max && parsed >= bounds.min;
+			const cannotTakeMore =
+				nextBuf.length < bounds.digits && parsed * 10 > bounds.max && parsed >= bounds.min;
 
 			if (reachedMaxDigits || cannotTakeMore) {
 				typing = null;
@@ -509,8 +514,11 @@ export function create_time_field(options: TimeFieldOptions) {
 					: draft.hour !== undefined
 						? pad(draft.hour)
 						: 'hh';
-		const hourPlaceholder = typing?.part !== 'hour' && current === undefined && draft.hour === undefined;
-		const out: DateTimeSegment[] = [{ part: 'hour', value: hourText, placeholder: hourPlaceholder }];
+		const hourPlaceholder =
+			typing?.part !== 'hour' && current === undefined && draft.hour === undefined;
+		const out: DateTimeSegment[] = [
+			{ part: 'hour', value: hourText, placeholder: hourPlaceholder }
+		];
 		if (granularity === 'minute') {
 			out.push({ part: 'literal', value: ':', placeholder: false });
 			const minText =
@@ -657,7 +665,9 @@ export function create_calendar(options: CalendarOptions) {
 	} | null>(null);
 	const dayNodes = new Map<string, HTMLElement>();
 
-	const mode = $derived(typeof options.mode === 'function' ? options.mode() : (options.mode ?? 'single'));
+	const mode = $derived(
+		typeof options.mode === 'function' ? options.mode() : (options.mode ?? 'single')
+	);
 	const locale = $derived(options.locale?.() ?? 'en-US');
 	const disabled = $derived(options.disabled?.() ?? false);
 	const monthCount = $derived(Math.max(1, options.number_of_months?.() ?? 1));

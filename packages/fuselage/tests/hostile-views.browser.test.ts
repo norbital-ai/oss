@@ -20,7 +20,10 @@ import './support/filter-editor.css';
 const SHOTS: unknown = import.meta.env['VITE_HOSTILE_SHOTS'];
 const shoot = async (target: HTMLElement, name: string, value: string) => {
 	if (typeof SHOTS === 'string' && [0, 2, 3, 5].includes(HOSTILE.indexOf(value)))
-		await page.screenshot({ element: target, path: `${SHOTS}/${name}-${HOSTILE.indexOf(value)}.png` });
+		await page.screenshot({
+			element: target,
+			path: `${SHOTS}/${name}-${HOSTILE.indexOf(value)}.png`
+		});
 };
 
 const lines = {
@@ -65,13 +68,37 @@ const client = (value: string) =>
 		answer: (read) => {
 			if (read.m === 'history') return [];
 			if (read.m === 'aggregate')
-				return { rows: [{ key: { status: 'active' }, count: 2 }, { key: { status: 'done' }, count: 1 }], next: null };
-			const data: { readonly [model: string]: readonly { readonly [field: string]: string | number }[] } = {
-				jobs: ['j1', 'j2'].map((id) => ({ id, revision: 3, title: value, note: value, total: value, status: 'active' })),
-				lines: ['l1', 'l2'].map((id) => ({ id, revision: 7, name: value, amount: value, job: 'j1' }))
+				return {
+					rows: [
+						{ key: { status: 'active' }, count: 2 },
+						{ key: { status: 'done' }, count: 1 }
+					],
+					next: null
+				};
+			const data: {
+				readonly [model: string]: readonly { readonly [field: string]: string | number }[];
+			} = {
+				jobs: ['j1', 'j2'].map((id) => ({
+					id,
+					revision: 3,
+					title: value,
+					note: value,
+					total: value,
+					status: 'active'
+				})),
+				lines: ['l1', 'l2'].map((id) => ({
+					id,
+					revision: 7,
+					name: value,
+					amount: value,
+					job: 'j1'
+				}))
 			};
 			return Object.fromEntries(
-				Object.keys(roots(read.a[0])).map((root) => [root, { rows: data[root] ?? [], next: null, total: data[root]?.length ?? 0 }])
+				Object.keys(roots(read.a[0])).map((root) => [
+					root,
+					{ rows: data[root] ?? [], next: null, total: data[root]?.length ?? 0 }
+				])
 			);
 		},
 		capabilities: (model, id): RecordCapabilities => ({
@@ -90,7 +117,10 @@ const client = (value: string) =>
 	});
 
 /** Mounts `view` at a viewport that holds `width`, hands its target to `check`, and leaves nothing behind. */
-const withPage = async (width: number, check: (target: HTMLElement, dispose: (() => Promise<void>)[]) => Promise<void>) => {
+const withPage = async (
+	width: number,
+	check: (target: HTMLElement, dispose: (() => Promise<void>)[]) => Promise<void>
+) => {
 	const previous = { width: innerWidth, height: innerHeight, url: location.href };
 	await page.viewport(width + 40, 900);
 	const target = document.createElement('div');
@@ -115,10 +145,16 @@ const partFaults = (target: HTMLElement, value: string) =>
 		misrendered(part).map((fault) => `${part.dataset['part']} ${named(value)}: ${fault}`)
 	);
 /** `selector`'s elements under `target` taller or wider than a bound: one value never makes a row, card or chip a page. */
-const oversize = (target: HTMLElement, value: string, selector: string, limit: { width?: number; height?: number }) =>
+const oversize = (
+	target: HTMLElement,
+	value: string,
+	selector: string,
+	limit: { width?: number; height?: number }
+) =>
 	[...target.querySelectorAll<HTMLElement>(selector)].flatMap((element) => {
 		const { width, height } = box(element);
-		return (limit.width !== undefined && width > limit.width + 1) || (limit.height !== undefined && height > limit.height + 1)
+		return (limit.width !== undefined && width > limit.width + 1) ||
+			(limit.height !== undefined && height > limit.height + 1)
 			? [`${selector} ${named(value)}: ${Math.round(width)}x${Math.round(height)}`]
 			: [];
 	});
@@ -138,7 +174,15 @@ for (const anywhere of [true, false])
 								...fixture.fuselage,
 								options: () =>
 									Effect.succeed({
-										fields: [{ label: value || 'Title', path: [{ k: 'field' as const, name: 'title' }], op: 'eq', opLabel: 'is', kind: 'text' }]
+										fields: [
+											{
+												label: value || 'Title',
+												path: [{ k: 'field' as const, name: 'title' }],
+												op: 'eq',
+												opLabel: 'is',
+												kind: 'text'
+											}
+										]
 									})
 							},
 							catalog,
@@ -149,15 +193,30 @@ for (const anywhere of [true, false])
 					});
 					dispose.push(() => unmount(view));
 					toast.error(value, { description: value, action: { label: value, on_click: () => {} } });
-					await expect.poll(() => target.querySelectorAll('[data-part=board] [data-board-card]').length).toBeGreaterThan(0);
-					await expect.poll(() => target.querySelectorAll('[data-part=board-grid] [data-board-card]').length).toBeGreaterThan(0);
-					await expect.poll(() => target.querySelectorAll('[data-part=table] :is(tbody tr, [data-row-card])').length).toBeGreaterThan(0);
-					await expect.poll(() => target.querySelector('[data-part=filter-editor] [data-filter-rows] > *')).not.toBeNull();
+					await expect
+						.poll(() => target.querySelectorAll('[data-part=board] [data-board-card]').length)
+						.toBeGreaterThan(0);
+					await expect
+						.poll(() => target.querySelectorAll('[data-part=board-grid] [data-board-card]').length)
+						.toBeGreaterThan(0);
+					await expect
+						.poll(
+							() =>
+								target.querySelectorAll('[data-part=table] :is(tbody tr, [data-row-card])').length
+						)
+						.toBeGreaterThan(0);
+					await expect
+						.poll(() => target.querySelector('[data-part=filter-editor] [data-filter-rows] > *'))
+						.not.toBeNull();
 					await expect.poll(() => target.querySelector('[data-toast]')).not.toBeNull();
 					await shoot(target, `views-${anywhere ? 'record' : 'page'}-${width}`, value);
 					// under 48rem a table is its card list, a view's filter shows as chips, and a row's actions open as one menu
-					expect(target.querySelectorAll('[data-part=table] [data-table-list] > li').length).toBe(width < 768 ? 3 : 0);
-					expect(target.querySelectorAll('[data-part=table] [data-filter-chip]').length).toBe(value === '' ? 0 : 1);
+					expect(target.querySelectorAll('[data-part=table] [data-table-list] > li').length).toBe(
+						width < 768 ? 3 : 0
+					);
+					expect(target.querySelectorAll('[data-part=table] [data-filter-chip]').length).toBe(
+						value === '' ? 0 : 1
+					);
 					const opened = async (trigger: string) => {
 						// by the element: two columns of one hostile label have one accessible name
 						required(target.querySelector<HTMLElement>(trigger)).click();
@@ -166,44 +225,80 @@ for (const anywhere of [true, false])
 					};
 					if (width >= 768) {
 						// a hidden column is offered again by its heading, in the menu of another
-						const hide = required((await opened('[data-part=table] [data-column-menu=note]')).querySelectorAll<HTMLElement>('[role=menuitem]')[1]);
+						const hide = required(
+							(
+								await opened('[data-part=table] [data-column-menu=note]')
+							).querySelectorAll<HTMLElement>('[role=menuitem]')[1]
+						);
 						hide.click();
-						await expect.poll(() => target.querySelector('[data-part=table] [data-column-menu=note]')).toBeNull();
+						await expect
+							.poll(() => target.querySelector('[data-part=table] [data-column-menu=note]'))
+							.toBeNull();
 						await userEvent.keyboard('{Escape}');
 						await expect.poll(() => document.querySelector('[role=menu]')).toBeNull();
 						const columns = await opened('[data-part=table] [data-column-menu=name]');
 						expect(columns.querySelectorAll('[role=menuitem]').length).toBe(5);
-						if (box(columns).width > 260) faults.push(`column menu ${named(value)}: ${Math.round(box(columns).width)}px wide`);
-						faults.push(...misrendered(columns).map((fault) => `column menu ${named(value)}: ${fault}`));
+						if (box(columns).width > 260)
+							faults.push(`column menu ${named(value)}: ${Math.round(box(columns).width)}px wide`);
+						faults.push(
+							...misrendered(columns).map((fault) => `column menu ${named(value)}: ${fault}`)
+						);
 						faults.push(...oversize(columns, value, '[role=menuitem]', { height: 64 }));
 						await userEvent.keyboard('{Escape}');
 						await expect.poll(() => document.querySelector('[role=menu]')).toBeNull();
 					}
 					const menu = await opened('[data-part=row-menus] [data-row-menu]');
-					if (box(menu).width > 260) faults.push(`row menu ${named(value)}: ${Math.round(box(menu).width)}px wide`);
+					if (box(menu).width > 260)
+						faults.push(`row menu ${named(value)}: ${Math.round(box(menu).width)}px wide`);
 					faults.push(...misrendered(menu).map((fault) => `row menu ${named(value)}: ${fault}`));
 					faults.push(...partFaults(target, value));
 					// a toast stays within its place however long its text
 					const toaster = required(target.querySelector<HTMLElement>('[data-toaster]'));
 					faults.push(...misrendered(toaster).map((fault) => `toast ${named(value)}: ${fault}`));
-					faults.push(...oversize(target, value, '[data-toast]', { width: Math.min(384, width + 40), height: 420 }));
+					faults.push(
+						...oversize(target, value, '[data-toast]', {
+							width: Math.min(384, width + 40),
+							height: 420
+						})
+					);
 					// one value never makes a card, a list row, a chip or a heading a page tall
-					faults.push(...oversize(target, value, '[data-part=board] [data-board-card]', { height: 200 }));
+					faults.push(
+						...oversize(target, value, '[data-part=board] [data-board-card]', { height: 200 })
+					);
 					faults.push(...oversize(target, value, '[data-table-list] > li', { height: 120 }));
 					faults.push(...oversize(target, value, '[data-filter-chip]', { width, height: 28 }));
 					// a footer's range is one line: a selectable table's bar is a size container, which has no width of its own
 					faults.push(...oversize(target, value, '[data-range]', { height: 28 }));
 					// a heading is one line and no wider than the cells under it may grow; a card list never scrolls sideways
-					faults.push(...oversize(target, value, '[data-part=table] thead th', { width: Math.max(440, width / 2), height: 44 }));
+					faults.push(
+						...oversize(target, value, '[data-part=table] thead th', {
+							width: Math.max(440, width / 2),
+							height: 44
+						})
+					);
 					for (const list of target.querySelectorAll<HTMLElement>('[data-table-list]'))
-						if (list.scrollWidth > list.clientWidth + 1) faults.push(`card list ${named(value)}: scrolls sideways ${list.scrollWidth} > ${list.clientWidth}`);
+						if (list.scrollWidth > list.clientWidth + 1)
+							faults.push(
+								`card list ${named(value)}: scrolls sideways ${list.scrollWidth} > ${list.clientWidth}`
+							);
 					// the app's title keeps its room beside its controls
 					for (const title of target.querySelectorAll<HTMLElement>('[data-part^=app-header] h1'))
-						if (value.length > 8 && box(title).width < 40) faults.push(`app header ${named(value)}: title squeezed to ${Math.round(box(title).width)}px`);
-					faults.push(...oversize(target, value, '[data-view-toolbar], [data-view=table] > :first-child', { height: 160 }));
+						if (value.length > 8 && box(title).width < 40)
+							faults.push(
+								`app header ${named(value)}: title squeezed to ${Math.round(box(title).width)}px`
+							);
+					faults.push(
+						...oversize(target, value, '[data-view-toolbar], [data-view=table] > :first-child', {
+							height: 160
+						})
+					);
 					faults.push(...oversize(target, value, '[data-part^=app-header]', { height: 160 }));
-					faults.push(...oversize(target, value, '[data-part=pager], [data-part=selection]', { height: 120 }));
-					faults.push(...oversize(target, value, '[data-view=approval-timeline] > li', { height: 120 }));
+					faults.push(
+						...oversize(target, value, '[data-part=pager], [data-part=selection]', { height: 120 })
+					);
+					faults.push(
+						...oversize(target, value, '[data-view=approval-timeline] > li', { height: 120 })
+					);
 				});
 			expect(faults).toEqual([]);
 		});
@@ -216,27 +311,48 @@ for (const mode of ['view', 'edit'] as const)
 				await withPage(width, async (target, dispose) => {
 					const fixture = await client(value);
 					dispose.push(fixture.dispose);
-					const view = mount(Record, { target, props: { fuselage: fixture.fuselage, catalog, value, width, mode } });
+					const view = mount(Record, {
+						target,
+						props: { fuselage: fixture.fuselage, catalog, value, width, mode }
+					});
 					dispose.push(() => unmount(view));
-					await expect.poll(() => target.querySelectorAll('[data-child-grid] tbody tr').length).toBe(2);
+					await expect
+						.poll(() => target.querySelectorAll('[data-child-grid] tbody tr').length)
+						.toBe(2);
 					await expect.poll(() => target.querySelectorAll('[role=tab]').length).toBeGreaterThan(0);
 					await shoot(target, `record-${mode}-${width}`, value);
 					faults.push(...partFaults(target, value));
 					const part = required(target.querySelector<HTMLElement>('[data-part]'));
 					// the frame is the page's: its header, tabs and footer never scroll it sideways or push the footer out
 					const frame = required(target.querySelector<HTMLElement>('[data-view=record]'));
-					if (frame.scrollWidth > frame.clientWidth + 1) faults.push(`record ${named(value)}: frame scrolls sideways ${frame.scrollWidth} > ${frame.clientWidth}`);
+					if (frame.scrollWidth > frame.clientWidth + 1)
+						faults.push(
+							`record ${named(value)}: frame scrolls sideways ${frame.scrollWidth} > ${frame.clientWidth}`
+						);
 					const foot = required(target.querySelector<HTMLElement>('[data-record-foot]'));
-					if (box(foot).bottom > box(part).bottom + 1) faults.push(`record ${named(value)}: footer leaves the page`);
-					faults.push(...oversize(target, value, '[data-record-chrome], [data-view=record] > header', { height: 120 }));
+					if (box(foot).bottom > box(part).bottom + 1)
+						faults.push(`record ${named(value)}: footer leaves the page`);
+					faults.push(
+						...oversize(target, value, '[data-record-chrome], [data-view=record] > header', {
+							height: 120
+						})
+					);
 					faults.push(...oversize(target, value, '[role=tablist]', { width, height: 96 }));
 					faults.push(...oversize(target, value, '[data-record-foot]', { height: 200 }));
 					for (const control of foot.querySelectorAll<HTMLElement>('button'))
-						if (box(control).width < 40 || box(control).right > box(part).right + 1) faults.push(`record ${named(value)}: footer control squeezed or cut`);
+						if (box(control).width < 40 || box(control).right > box(part).right + 1)
+							faults.push(`record ${named(value)}: footer control squeezed or cut`);
 					// the child grid's rows hold one line, as any table's
-					faults.push(...oversize(target, value, '[data-child-grid] tbody td', { height: mode === 'view' ? 44 : 56 }));
+					faults.push(
+						...oversize(target, value, '[data-child-grid] tbody td', {
+							height: mode === 'view' ? 44 : 56
+						})
+					);
 					const body = required(target.querySelector<HTMLElement>('[data-record-main]'));
-					if (box(body).height < 120) faults.push(`record ${named(value)}: body squeezed to ${Math.round(box(body).height)}px`);
+					if (box(body).height < 120)
+						faults.push(
+							`record ${named(value)}: body squeezed to ${Math.round(box(body).height)}px`
+						);
 				});
 			expect(faults).toEqual([]);
 		});
@@ -250,17 +366,24 @@ test('a narrow touch view keeps filter buttons, selection and the pager inside t
 			const fixture = await client(value);
 			dispose.push(fixture.dispose);
 			const view = mount(Views, {
-				target, props: { fuselage: fixture.fuselage, catalog, value, width: 320, anywhere: false }
+				target,
+				props: { fuselage: fixture.fuselage, catalog, value, width: 320, anywhere: false }
 			});
 			dispose.push(() => unmount(view));
 			const get = (selector: string) => required(target.querySelector<HTMLElement>(selector));
-			await expect.poll(() => target.querySelector('[data-part=table] [data-filter-chip]')).not.toBeNull();
+			await expect
+				.poll(() => target.querySelector('[data-part=table] [data-filter-chip]'))
+				.not.toBeNull();
 			const chip = get('[data-part=table] [data-filter-chip]');
 			const remove = required(chip.querySelector('button'));
 			expect(box(remove).width).toBeGreaterThanOrEqual(36);
 			expect(box(remove).height).toBeGreaterThanOrEqual(36);
 			expect(box(chip).height).toBeGreaterThanOrEqual(box(remove).height);
-			for (const selector of ['[data-part=table] [data-table-list]', '[data-part=pager]', '[data-part=app-header-compact]']) {
+			for (const selector of [
+				'[data-part=table] [data-table-list]',
+				'[data-part=pager]',
+				'[data-part=app-header-compact]'
+			]) {
 				const part = get(selector);
 				expect(part.scrollWidth).toBeLessThanOrEqual(part.clientWidth + 1);
 			}
@@ -283,13 +406,22 @@ test('a narrow touch view keeps filter buttons, selection and the pager inside t
 				const value = 'Order';
 				const fixture = await client(value);
 				dispose.push(fixture.dispose);
-				const view = mount(Record, { target, props: { fuselage: fixture.fuselage, catalog, value, width: 320, mode } });
+				const view = mount(Record, {
+					target,
+					props: { fuselage: fixture.fuselage, catalog, value, width: 320, mode }
+				});
 				dispose.push(() => unmount(view));
-				await expect.poll(() => target.querySelectorAll('[data-child-grid] tbody tr').length).toBe(2);
-				const status = required(target.querySelector<HTMLElement>('[data-form-overview] [data-field=status]'));
+				await expect
+					.poll(() => target.querySelectorAll('[data-child-grid] tbody tr').length)
+					.toBe(2);
+				const status = required(
+					target.querySelector<HTMLElement>('[data-form-overview] [data-field=status]')
+				);
 				expect(status.hasAttribute('data-field-redacted')).toBe(true);
 				expect(status.querySelector('input, button')).toBeNull();
-				expect(box(status).bottom).toBeLessThanOrEqual(box(required(target.querySelector<HTMLElement>('[data-section=main]'))).top);
+				expect(box(status).bottom).toBeLessThanOrEqual(
+					box(required(target.querySelector<HTMLElement>('[data-section=main]'))).top
+				);
 				const tab = required(target.querySelector<HTMLElement>('[role=tab]'));
 				expect(box(tab).height).toBe(36);
 				expect(box(required(tab.parentElement)).height).toBe(36);
@@ -302,13 +434,28 @@ test('a narrow touch view keeps filter buttons, selection and the pager inside t
 					expect(box(input).height).toBe(36);
 					// a field keeps its own text size on touch; only iOS, which zooms the page under 16px, takes more
 					expect(parseFloat(getComputedStyle(input).fontSize)).toBe(13);
-					const amount = required(target.querySelector<HTMLElement>('[data-column-cell=amount] [data-copy-value]'));
+					const amount = required(
+						target.querySelector<HTMLElement>('[data-column-cell=amount] [data-copy-value]')
+					);
 					const remove = required(target.querySelector<HTMLElement>('[data-row-trailing] button'));
 					expect(box(amount).right).toBeLessThanOrEqual(box(remove).left);
-					const edge = box(required(target.querySelector<HTMLElement>('[data-record-chrome]'))).left;
-					for (const selector of ['[role=tablist]', '[data-form-overview]', '[data-field=title]', '[data-child-grid]', '[data-record-foot]'])
-						expect(box(required(target.querySelector<HTMLElement>(selector))).left, selector).toBeCloseTo(edge, 0);
-					const grid = required(target.querySelector<HTMLElement>('[data-child-grid] [data-table-wide]'));
+					const edge = box(
+						required(target.querySelector<HTMLElement>('[data-record-chrome]'))
+					).left;
+					for (const selector of [
+						'[role=tablist]',
+						'[data-form-overview]',
+						'[data-field=title]',
+						'[data-child-grid]',
+						'[data-record-foot]'
+					])
+						expect(
+							box(required(target.querySelector<HTMLElement>(selector))).left,
+							selector
+						).toBeCloseTo(edge, 0);
+					const grid = required(
+						target.querySelector<HTMLElement>('[data-child-grid] [data-table-wide]')
+					);
 					expect(grid.scrollWidth).toBeLessThanOrEqual(grid.clientWidth + 1);
 					const editable = required(grid.querySelector<HTMLInputElement>('input'));
 					expect(box(editable).height).toBeGreaterThanOrEqual(36);
@@ -323,84 +470,127 @@ test('a narrow touch view keeps filter buttons, selection and the pager inside t
 });
 
 /** 25 orders of 334, which the reader may edit, delete and hand to the assistant: the fullest footer a selection has. */
-const orders = Array.from({ length: 25 }, (_, i) => ({ id: `j${i}`, revision: 1, title: `Order ${i + 1}`, note: 'Supply', total: '12', status: 'active' }));
+const orders = Array.from({ length: 25 }, (_, i) => ({
+	id: `j${i}`,
+	revision: 1,
+	title: `Order ${i + 1}`,
+	note: 'Supply',
+	total: '12',
+	status: 'active'
+}));
 for (const touch of [false, true])
-	test.each([320, 375, 600, 720, 1100])(`selecting moves nothing in a %ipx table (${touch ? 'touch' : 'mouse'})`, async (width) => {
-		const browser = cdp();
-		if (touch) await browser.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-		try {
-			await withPage(width, async (target, dispose) => {
-				target.style.cssText = `width:${width}px;height:600px;display:flex;flex-direction:column`;
-				const fixture = await scriptedFuselage({
-					catalog,
-					answer: () => ({ jobs: { rows: orders, next: 'more', total: 334 } })
+	test.each([320, 375, 600, 720, 1100])(
+		`selecting moves nothing in a %ipx table (${touch ? 'touch' : 'mouse'})`,
+		async (width) => {
+			const browser = cdp();
+			if (touch)
+				await browser.send('Emulation.setTouchEmulationEnabled', {
+					enabled: true,
+					maxTouchPoints: 5
 				});
-				dispose.push(fixture.dispose);
-				const all = { ...catalog, jobs: { ...catalog.jobs, delete: true } };
-				const table = mount(View, {
-					target,
-					props: {
-						part: 'table',
-						view: Table,
-						fuselage: fixture.fuselage,
-						catalog: all,
-						ask_agent: () => {},
-						props: { of: 'jobs', columns: ['title', 'note'], toolbar: { select: true }, key: 'steady' }
-					}
+			try {
+				await withPage(width, async (target, dispose) => {
+					target.style.cssText = `width:${width}px;height:600px;display:flex;flex-direction:column`;
+					const fixture = await scriptedFuselage({
+						catalog,
+						answer: () => ({ jobs: { rows: orders, next: 'more', total: 334 } })
+					});
+					dispose.push(fixture.dispose);
+					const all = { ...catalog, jobs: { ...catalog.jobs, delete: true } };
+					const table = mount(View, {
+						target,
+						props: {
+							part: 'table',
+							view: Table,
+							fuselage: fixture.fuselage,
+							catalog: all,
+							ask_agent: () => {},
+							props: {
+								of: 'jobs',
+								columns: ['title', 'note'],
+								toolbar: { select: true },
+								key: 'steady'
+							}
+						}
+					});
+					dispose.push(() => unmount(table));
+					const cards = innerWidth < 768;
+					const rows = () => [
+						...target.querySelectorAll<HTMLElement>(
+							cards ? '[data-table-list] > li' : '[data-table-wide] tbody tr'
+						)
+					];
+					await expect.poll(() => rows().length).toBeGreaterThan(5);
+					const footer = required(target.querySelector<HTMLElement>('[data-table-footer]'));
+					const place = (element: Element) => {
+						const { x, y, width: w, height } = box(element);
+						return [x, y, w, height].map(Math.round);
+					};
+					// one box for the page: a table's stands in its header, a card list's in the footer
+					const boxes = target.querySelectorAll<HTMLInputElement>(
+						'[data-select-page], [data-table-select-all]'
+					);
+					expect(boxes.length).toBe(1);
+					const pageBox = required(boxes[0]);
+					const next = required([...footer.querySelectorAll('[data-pager] button')].at(-1));
+					const layout = () => [footer, next, pageBox, ...rows().slice(0, 6)].map(place);
+					const before = layout();
+					const steady = async (state: string) => {
+						await shoot(
+							target,
+							`select-${touch ? 'touch' : 'mouse'}-${width}-${state}`,
+							HOSTILE[0] ?? ''
+						);
+						expect(layout(), state).toEqual(before);
+						expect(footer.scrollWidth, `${state}: the footer holds its row`).toBeLessThanOrEqual(
+							footer.clientWidth
+						);
+					};
+					await steady('none');
+					if (cards) {
+						const first = required(rows()[0]);
+						const tick = required(first.querySelector<HTMLElement>('[data-row-select]'));
+						// a thumb's width, the card's whole height, and the page's box in the same column
+						expect(box(tick).width).toBeGreaterThanOrEqual(36);
+						expect(box(tick).height).toBeGreaterThanOrEqual(box(first).height - 2);
+						expect(
+							Math.abs(box(required(tick.querySelector('input'))).x - box(pageBox).x)
+						).toBeLessThanOrEqual(2);
+						tick.click();
+					} else
+						required(rows()[0]?.querySelector<HTMLInputElement>('input[type=checkbox]')).click();
+					await expect
+						.poll(() => footer.querySelector('[data-selected-count]')?.textContent)
+						.toBe('1 selected');
+					if (cards) expect(pageBox.indeterminate).toBe(true);
+					await steady('one');
+					pageBox.click();
+					await expect
+						.poll(() => footer.querySelector('[data-selected-count]')?.textContent)
+						.toBe('25 selected');
+					expect(required(footer.querySelector('[data-select-matching]')).textContent).toBe(
+						'Select all 334'
+					);
+					await steady('page');
+					required(footer.querySelector<HTMLElement>('[data-select-clear]')).click();
+					await expect.poll(() => footer.querySelector('[data-selected-count]')).toBeNull();
+					await steady('cleared');
 				});
-				dispose.push(() => unmount(table));
-				const cards = innerWidth < 768;
-				const rows = () => [...target.querySelectorAll<HTMLElement>(cards ? '[data-table-list] > li' : '[data-table-wide] tbody tr')];
-				await expect.poll(() => rows().length).toBeGreaterThan(5);
-				const footer = required(target.querySelector<HTMLElement>('[data-table-footer]'));
-				const place = (element: Element) => {
-					const { x, y, width: w, height } = box(element);
-					return [x, y, w, height].map(Math.round);
-				};
-				// one box for the page: a table's stands in its header, a card list's in the footer
-				const boxes = target.querySelectorAll<HTMLInputElement>('[data-select-page], [data-table-select-all]');
-				expect(boxes.length).toBe(1);
-				const pageBox = required(boxes[0]);
-				const next = required([...footer.querySelectorAll('[data-pager] button')].at(-1));
-				const layout = () => [footer, next, pageBox, ...rows().slice(0, 6)].map(place);
-				const before = layout();
-				const steady = async (state: string) => {
-					await shoot(target, `select-${touch ? 'touch' : 'mouse'}-${width}-${state}`, HOSTILE[0] ?? '');
-					expect(layout(), state).toEqual(before);
-					expect(footer.scrollWidth, `${state}: the footer holds its row`).toBeLessThanOrEqual(footer.clientWidth);
-				};
-				await steady('none');
-				if (cards) {
-					const first = required(rows()[0]);
-					const tick = required(first.querySelector<HTMLElement>('[data-row-select]'));
-					// a thumb's width, the card's whole height, and the page's box in the same column
-					expect(box(tick).width).toBeGreaterThanOrEqual(36);
-					expect(box(tick).height).toBeGreaterThanOrEqual(box(first).height - 2);
-					expect(Math.abs(box(required(tick.querySelector('input'))).x - box(pageBox).x)).toBeLessThanOrEqual(2);
-					tick.click();
-				} else required(rows()[0]?.querySelector<HTMLInputElement>('input[type=checkbox]')).click();
-				await expect.poll(() => footer.querySelector('[data-selected-count]')?.textContent).toBe('1 selected');
-				if (cards) expect(pageBox.indeterminate).toBe(true);
-				await steady('one');
-				pageBox.click();
-				await expect.poll(() => footer.querySelector('[data-selected-count]')?.textContent).toBe('25 selected');
-				expect(required(footer.querySelector('[data-select-matching]')).textContent).toBe('Select all 334');
-				await steady('page');
-				required(footer.querySelector<HTMLElement>('[data-select-clear]')).click();
-				await expect.poll(() => footer.querySelector('[data-selected-count]')).toBeNull();
-				await steady('cleared');
-			});
-		} finally {
-			if (touch) await browser.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+			} finally {
+				if (touch) await browser.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+			}
 		}
-	});
+	);
 
 test('record tabs share the frame edge and a matrix editor keeps one stable focus box', async () => {
 	await withPage(1100, async (target, dispose) => {
 		const value = 'Materials';
 		const fixture = await client(value);
 		dispose.push(fixture.dispose);
-		const view = mount(Record, { target, props: { fuselage: fixture.fuselage, catalog, value, width: 1100, mode: 'edit' } });
+		const view = mount(Record, {
+			target,
+			props: { fuselage: fixture.fuselage, catalog, value, width: 1100, mode: 'edit' }
+		});
 		dispose.push(() => unmount(view));
 		const get = (selector: string) => required(target.querySelector<HTMLElement>(selector));
 		const td = '[data-child-grid] tbody tr:first-child td[data-column-cell=name]';
@@ -410,14 +600,27 @@ test('record tabs share the frame edge and a matrix editor keeps one stable focu
 		const below = get('[data-child-grid] tbody tr:nth-child(2) [data-column-cell=name] input');
 		const locked = get('[data-child-grid] tbody tr:first-child [data-column-cell=amount]');
 		const left = box(get('[data-record-chrome]')).left;
-		for (const selector of ['[role=tablist]', '[data-form-overview]', '[data-child-grid]', '[data-record-foot]'])
+		for (const selector of [
+			'[role=tablist]',
+			'[data-form-overview]',
+			'[data-child-grid]',
+			'[data-record-foot]'
+		])
 			expect(box(get(selector)).left, selector).toBeCloseTo(left, 0);
-		expect(box(get('[data-field=title]')).left).toBeCloseTo(box(get('[data-section-icon]')).left + 26, 0);
+		expect(box(get('[data-field=title]')).left).toBeCloseTo(
+			box(get('[data-section-icon]')).left + 26,
+			0
+		);
 		expect(box(get('[data-child-grid] [data-table-card]')).height).toBeLessThan(130);
-		expect(box(get('[data-child-grid] th[data-column=name] [data-column-label]')).left).toBeCloseTo(box(field).left, 0);
+		expect(box(get('[data-child-grid] th[data-column=name] [data-column-label]')).left).toBeCloseTo(
+			box(field).left,
+			0
+		);
 		expect(getComputedStyle(field).borderLeftWidth).toBe('0px');
 		expect(getComputedStyle(field).paddingLeft).toBe('0px');
-		expect(getComputedStyle(locked).backgroundColor).not.toBe(getComputedStyle(first).backgroundColor);
+		expect(getComputedStyle(locked).backgroundColor).not.toBe(
+			getComputedStyle(first).backgroundColor
+		);
 		expect(locked.querySelector('input')).toBeNull();
 		const before = box(below).top;
 		first.focus();
@@ -446,7 +649,9 @@ test('record tabs share the frame edge and a matrix editor keeps one stable focu
 		expect(document.activeElement).toBe(below.closest('td'));
 		const paste = new DataTransfer();
 		paste.setData('text/plain', 'Lamp\t900\nDoor\t1500');
-		first.dispatchEvent(new ClipboardEvent('paste', { clipboardData: paste, bubbles: true, cancelable: true }));
+		first.dispatchEvent(
+			new ClipboardEvent('paste', { clipboardData: paste, bubbles: true, cancelable: true })
+		);
 		await expect.poll(() => field.value).toBe('Lamp');
 		expect(required(below.closest('td')?.querySelector('input') ?? null).value).toBe('Door');
 		expect(locked.textContent).toContain(value);
@@ -457,15 +662,25 @@ test('record tabs share the frame edge and a matrix editor keeps one stable focu
 test('the date matrix advances once, wraps rows and keeps its geometry during edits', async () => {
 	await withPage(930, async (target, dispose) => {
 		const { default: DateMatrix } = await import('../../ui/src/date-matrix/DateMatrix.svelte');
-		const view = mount(DateMatrix, { target, props: {
-			title: 'Shifts',
-			rows: [{ id: 'r1', label: 'Team A' }, { id: 'r2', label: 'Team B' }],
-			columns: [{ id: 'mon', label: 'Monday' }, { id: 'tue', label: 'Tuesday' }],
-			value: () => '10',
-			on_save: () => {}
-		} });
+		const view = mount(DateMatrix, {
+			target,
+			props: {
+				title: 'Shifts',
+				rows: [
+					{ id: 'r1', label: 'Team A' },
+					{ id: 'r2', label: 'Team B' }
+				],
+				columns: [
+					{ id: 'mon', label: 'Monday' },
+					{ id: 'tue', label: 'Tuesday' }
+				],
+				value: () => '10',
+				on_save: () => {}
+			}
+		});
 		dispose.push(() => unmount(view));
-		const cell = (r: number, c: number) => required(target.querySelector<HTMLElement>(`[data-cell-row="${r}"][data-cell-col="${c}"]`));
+		const cell = (r: number, c: number) =>
+			required(target.querySelector<HTMLElement>(`[data-cell-row="${r}"][data-cell-col="${c}"]`));
 		const first = cell(0, 0);
 		expect(first.tabIndex).toBe(0);
 		const size = box(first);
@@ -508,10 +723,22 @@ test('an inline table commits to the next cell without stealing focus back', asy
 		const { default: Harness } = await import('../../ui/tests/view-harness.svelte');
 		const fixture = await client('Job');
 		dispose.push(fixture.dispose);
-		const view = mount(Harness, { target, props: {
-			fuselage: fixture.fuselage, catalog, part: 'table', view: Table,
-			props: { of: 'jobs', columns: ['title', 'note'], layout: 'grid', inline_edit: true, toolbar: false }
-		} });
+		const view = mount(Harness, {
+			target,
+			props: {
+				fuselage: fixture.fuselage,
+				catalog,
+				part: 'table',
+				view: Table,
+				props: {
+					of: 'jobs',
+					columns: ['title', 'note'],
+					layout: 'grid',
+					inline_edit: true,
+					toolbar: false
+				}
+			}
+		});
 		dispose.push(() => unmount(view));
 		await expect.poll(() => target.querySelectorAll('tbody td[data-column-cell]').length).toBe(4);
 		const cells = target.querySelectorAll<HTMLElement>('tbody td[data-column-cell]');
@@ -565,7 +792,10 @@ for (const touch of [false, true]) {
 					el.scrollIntoView({ block: 'center', inline: 'nearest' });
 					const rect = box(el);
 					const point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-					await browser.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+					await browser.send('Input.dispatchTouchEvent', {
+						type: 'touchStart',
+						touchPoints: [point]
+					});
 					await browser.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 				};
 				await press(amount);
@@ -576,23 +806,38 @@ for (const touch of [false, true]) {
 				expect(target.querySelectorAll('[data-cell-selected]')).toHaveLength(1);
 				expect(getComputedStyle(required(amount.closest('td'))).boxShadow).toBe('none');
 				await userEvent.keyboard('{Escape}');
-				for (const selector of ['[data-money-input]', '[data-unit-picker]', '[data-selector-trigger]',
-					'[data-date-input]', '[data-period-input]', '[data-phone-input]', '[data-point-picker]',
-					'[data-tags-input]', '[data-file-field]', 'textarea']) {
+				for (const selector of [
+					'[data-money-input]',
+					'[data-unit-picker]',
+					'[data-selector-trigger]',
+					'[data-date-input]',
+					'[data-period-input]',
+					'[data-phone-input]',
+					'[data-point-picker]',
+					'[data-tags-input]',
+					'[data-file-field]',
+					'textarea'
+				]) {
 					const widget = get(selector);
 					const style = getComputedStyle(widget);
 					expect(style.borderLeftWidth, selector).toBe('0px');
 					expect(style.paddingLeft, selector).toBe('0px');
 					expect(style.boxShadow, selector).toBe('none');
 					const td = required(widget.closest('td'));
-					expect(box(widget).left, selector).toBeCloseTo(box(get(`[data-column="${td.dataset.columnCell}"] [data-column-label]`)).left, 0);
+					expect(box(widget).left, selector).toBeCloseTo(
+						box(get(`[data-column="${td.dataset.columnCell}"] [data-column-label]`)).left,
+						0
+					);
 				}
 				const prefix = get('[data-phone-input] [role=combobox]');
 				const number = get('[data-phone-input] input');
 				const location = get('[data-point-picker]');
 				expect(box(number).left - box(prefix).right).toBeGreaterThanOrEqual(16);
 				for (const trigger of [prefix, location]) {
-					expect(box(required(trigger.querySelector(':scope > span'))).right).toBeCloseTo(box(trigger).right, 0);
+					expect(box(required(trigger.querySelector(':scope > span'))).right).toBeCloseTo(
+						box(trigger).right,
+						0
+					);
 				}
 				if (typeof SHOTS === 'string') {
 					const grid = get('[data-view=table]');
@@ -663,14 +908,22 @@ for (const touch of [false, true]) {
 				const view = mount(MatrixForm, { target });
 				dispose.push(() => unmount(view));
 				const toggle = required(target.querySelector<HTMLElement>('[data-toggle]'));
-				const measure = () => geometry(target, '[data-field-body], h3, th[data-column], td[data-column-cell]');
+				const measure = () =>
+					geometry(target, '[data-field-body], h3, th[data-column], td[data-column-cell]');
 				const capture = async (mode: string) => {
 					if (typeof SHOTS === 'string')
-						await page.screenshot({ element: required(target.firstElementChild), path: `${SHOTS}/form-${touch}-${mode}.png` });
+						await page.screenshot({
+							element: required(target.firstElementChild),
+							path: `${SHOTS}/form-${touch}-${mode}.png`
+						});
 				};
 				await expect.poll(() => target.querySelectorAll('td[data-column-cell]').length).toBe(12);
 				const textPosition = () => {
-					const month = required(target.querySelector('[data-column-cell=month] :is([data-calendar-value], [data-unit-picker]) span.truncate:not(:has(*))'));
+					const month = required(
+						target.querySelector(
+							'[data-column-cell=month] :is([data-calendar-value], [data-unit-picker]) span.truncate:not(:has(*))'
+						)
+					);
 					const range = document.createRange();
 					range.selectNodeContents(month);
 					const { x, y } = range.getBoundingClientRect();
@@ -686,7 +939,9 @@ for (const touch of [false, true]) {
 				expect(getComputedStyle(value).backgroundColor).toBe('rgba(0, 0, 0, 0)');
 				expect(getComputedStyle(type, '::before').content).toBe('none');
 				const group = required(target.querySelector('[data-field=teams] [data-slot=input-group]'));
-				expect(group.querySelector('[data-selector-value]')?.textContent?.trim()).toBe('Alpha, Beta');
+				expect(group.querySelector('[data-selector-value]')?.textContent?.trim()).toBe(
+					'Alpha, Beta'
+				);
 				expect(getComputedStyle(group).borderTopWidth).toBe('0px');
 				await capture('view');
 				const before = measure();
@@ -720,11 +975,19 @@ for (const width of [350, 1100]) {
 			const value = 'Materials';
 			const fixture = await client(value);
 			dispose.push(fixture.dispose);
-			const view = mount(Record, { target, props: { fuselage: fixture.fuselage, catalog, value, width, mode: 'view' } });
+			const view = mount(Record, {
+				target,
+				props: { fuselage: fixture.fuselage, catalog, value, width, mode: 'view' }
+			});
 			dispose.push(() => unmount(view));
 			await expect.poll(() => target.querySelectorAll('[data-child-grid] tbody tr').length).toBe(2);
-			const measure = () => geometry(target, '[data-field-body], [data-child-grid], td[data-column-cell]');
-			const edit = required([...target.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Edit') ?? null);
+			const measure = () =>
+				geometry(target, '[data-field-body], [data-child-grid], td[data-column-cell]');
+			const edit = required(
+				[...target.querySelectorAll('button')].find(
+					(button) => button.textContent.trim() === 'Edit'
+				) ?? null
+			);
 			const before = measure();
 			await userEvent.click(edit);
 			await expect.poll(() => target.querySelector('[data-child-grid] input')).not.toBeNull();

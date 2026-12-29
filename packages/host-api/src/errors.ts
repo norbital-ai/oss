@@ -55,7 +55,9 @@ export class DbError extends Schema.TaggedError<DbError>()('DbError', DbErrorFie
 	/** The Schema class's own form (`new DbError(props)`), which the static side keeps. */
 	static override make(...args: [props: DbErrorProps, options?: Schema.MakeOptions]): DbError;
 	static override make(...args: DbErrorArgs): DbError {
-		if (isDbProps(args)) return new DbError(args[0], args[1]);
+		// JSC Error instances define a numeric `.column` property; shadow it with undefined when omitted.
+		if (isDbProps(args))
+			return new DbError({ constraint: undefined, column: undefined, ...args[0] }, args[1]);
 		const [sqlstate, message, constraint, column] = args;
 		return new DbError({ sqlstate, message, constraint, column });
 	}

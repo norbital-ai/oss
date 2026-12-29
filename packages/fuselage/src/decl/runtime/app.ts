@@ -109,9 +109,7 @@ type WorkspaceBase = {
  * Sign-in codes go only to active members, open invitations and newcomers this admits; any other address is
  * `not_member` before a code is sent. Sign-up texts are capped at 50 an hour per workspace and 10 per address.
  */
-type PartyMatch =
-	| { email: string; phone?: string }
-	| { email?: string; phone: string };
+type PartyMatch = { email: string; phone?: string } | { email?: string; phone: string };
 type Signup = {
 	via: NonEmpty<'email' | 'phone'>;
 	policies: NonEmpty<string>;
@@ -204,9 +202,10 @@ export type LimitKey = 'act' | 'read' | 'agent' | 'register' | 'upload' | 'conve
  * src/integration/<name>/+integration.ts, +integration.svelte, +settings.svelte, +<view>.view.svelte
  * src/automation/+<name>.automation.ts
  * src/agent/+agent.md, +agent.external.md, skill/<name>/+skill.md
- * src/app/, src/i18n/+messages.ts, src/lib/ (ordinary helpers)
- * seed/ (public/ ships in the release, test/ serves fuselage test, +seeder.ts)
- * migrations/ (generated, editable SQL and its proofs), tests/
+ * src/app/, src/i18n/+messages.ts, src/lib/ (strictly UI/client-only: .svelte, .svelte.ts, browser/Intl adapters, client PageContext glue)
+ * src/service/<domain>/+service.ts, +verify.tla.ts, +<name>.verify.tla.ts, io.ts (pure zero-dep isomorphic services, colocated formal verification specs, and optional thin shared server ctx glue in io.ts)
+ * seed/ (public/ ships in the release, +seeder.ts)
+ * migrations/ (generated, editable SQL and its proofs)
  * ```
  * Visual theme (palette, accent, corner radius and light/dark token overrides) is a runtime workspace setting in
  * Settings → Organization → Appearance (`ctx.settings.set_theme`), not a source declaration. Templates that want a

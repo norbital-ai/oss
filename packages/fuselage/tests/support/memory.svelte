@@ -32,7 +32,9 @@
 				save_memory: (input) =>
 					Effect.sync(() => {
 						const message = save(input);
-						return message === null ? committed : { kind: 'refused', code: 'invalid_input', message };
+						return message === null
+							? committed
+							: { kind: 'refused', code: 'invalid_input', message };
 					}),
 				restore_memory: (id) =>
 					Effect.sync(() => {

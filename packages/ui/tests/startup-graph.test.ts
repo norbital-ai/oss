@@ -52,7 +52,12 @@ it('a read-only Table reaches no value editor by a static import: it loads with 
 	expect(seen.has(resolve(SOURCE, 'kinds/lazy-editor.svelte'))).toBe(true);
 	expect(
 		[...seen].filter((path) =>
-			['kinds/editor.svelte', 'kinds/time-input.svelte', 'kinds/date-input.svelte', 'primitives/textarea/textarea.svelte']
+			[
+				'kinds/editor.svelte',
+				'kinds/time-input.svelte',
+				'kinds/date-input.svelte',
+				'primitives/textarea/textarea.svelte'
+			]
 				.map((leaf) => resolve(SOURCE, leaf))
 				.includes(path)
 		)
@@ -62,10 +67,19 @@ it('a read-only Table reaches no value editor by a static import: it loads with 
 it('a read-only Table reaches no filter panel by a static import: it loads with the filter popover', () => {
 	const { seen } = staticGraph('table/Table.svelte');
 	expect(seen.has(resolve(SOURCE, 'filter/ViewPopover.svelte'))).toBe(true);
-	expect(seen.has(resolve(SOURCE, 'filter/FilterSummary.svelte')), 'the chips stay with the page').toBe(true);
+	expect(
+		seen.has(resolve(SOURCE, 'filter/FilterSummary.svelte')),
+		'the chips stay with the page'
+	).toBe(true);
 	expect(
 		[...seen].filter((path) =>
-			['filter/FilterPanel.svelte', 'filter/FilterNode.svelte', 'filter/FieldPicker.svelte', 'filter/AddFilter.svelte', 'filter/edit.ts']
+			[
+				'filter/FilterPanel.svelte',
+				'filter/FilterNode.svelte',
+				'filter/FieldPicker.svelte',
+				'filter/AddFilter.svelte',
+				'filter/edit.ts'
+			]
 				.map((leaf) => resolve(SOURCE, leaf))
 				.includes(path)
 		)

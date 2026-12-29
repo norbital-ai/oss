@@ -88,7 +88,8 @@
 	const showTracking = $derived(showAutoTrack && auto_track?.tracking === true);
 	const showHint = $derived(Boolean(description) && !dense);
 	const showHeader = $derived(
-		!titled && ((!dense && (!redundantLabel || was !== undefined)) || showDirty || showAutoTrack || showHint)
+		!titled &&
+			((!dense && (!redundantLabel || was !== undefined)) || showDirty || showAutoTrack || showHint)
 	);
 	/** An editor that labels its own fields: its unsaved mark takes no row, so the first change does not push it down. */
 	const floating = $derived(dense || (label.trim() === '' && !showAutoTrack && !showHint));
@@ -114,15 +115,12 @@
 			aria-label={t('unsaved')}
 			data-field-dirty-mark
 		></span>{/if}
-	{#if was && !dense}<del class="text-destructive min-w-0 truncate text-xs" aria-label={t('previousValue')}
-			>{@render was()}</del
+	{#if was && !dense}<del
+			class="text-destructive min-w-0 truncate text-xs"
+			aria-label={t('previousValue')}>{@render was()}</del
 		>{/if}
 	{#if showAutoTrack && auto_track}
-		<Tooltip
-			text={auto_track.tooltip}
-			side="top"
-			content_class="max-w-72 whitespace-pre-line"
-		>
+		<Tooltip text={auto_track.tooltip} side="top" content_class="max-w-72 whitespace-pre-line">
 			{#snippet trigger({ props })}
 				{@const { onclick: onTipClick, ...tipProps } = props as {
 					onclick?: (event: MouseEvent) => void;
@@ -151,7 +149,12 @@
 	{/if}
 	{#if showHint && description}
 		<!-- as tall as the label's line; an error with no help before it takes no width either, so a long label never wraps for it -->
-		<span class={cn('-my-0.5 -ms-1 flex justify-end', help === undefined ? 'min-w-0 shrink-[99999]' : 'shrink-0')}>
+		<span
+			class={cn(
+				'-my-0.5 -ms-1 flex justify-end',
+				help === undefined ? 'min-w-0 shrink-[99999]' : 'shrink-0'
+			)}
+		>
 			<DescriptionHint text={description} class={cn('ms-1', error && 'text-destructive')} />
 		</span>
 	{/if}
@@ -181,7 +184,8 @@
 		const attrs = field.control_attrs();
 		if (attrs['aria-required']) control?.setAttribute('aria-required', 'true');
 		else control?.removeAttribute('aria-required');
-		if (attrs['aria-describedby']) control?.setAttribute('aria-describedby', attrs['aria-describedby']);
+		if (attrs['aria-describedby'])
+			control?.setAttribute('aria-describedby', attrs['aria-describedby']);
 		else control?.removeAttribute('aria-describedby');
 		if (field.invalid) {
 			control?.setAttribute('aria-invalid', 'true');
@@ -193,7 +197,12 @@
 	}}
 >
 	{#if showHeader}
-		<div class={cn('flex min-w-0 items-center gap-1', floating && 'pointer-events-none absolute end-0 top-1 z-10')}>
+		<div
+			class={cn(
+				'flex min-w-0 items-center gap-1',
+				floating && 'pointer-events-none absolute end-0 top-1 z-10'
+			)}
+		>
 			<svelte:element
 				this={readonly ? 'span' : 'label'}
 				id={`${id}-label`}
@@ -220,10 +229,13 @@
 		</svelte:element>
 	{/if}
 	{#if dense}
-		{#if was}<del class="text-destructive block truncate text-tiny leading-3" aria-label={t('previousValue')}
-				>{@render was()}</del
+		{#if was}<del
+				class="text-destructive block truncate text-tiny leading-3"
+				aria-label={t('previousValue')}>{@render was()}</del
 			>{/if}
-		<div class="flex min-h-8 min-w-0 items-center [&>*]:min-w-0 [&>*:not([role=checkbox]):not([role=switch]):not([role=radiogroup][data-segmented-control])]:flex-1">
+		<div
+			class="flex min-h-8 min-w-0 items-center [&>*]:min-w-0 [&>*:not([role=checkbox]):not([role=switch]):not([role=radiogroup][data-segmented-control])]:flex-1"
+		>
 			{@render children()}
 		</div>
 	{:else if !wide}

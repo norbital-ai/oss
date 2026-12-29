@@ -5,15 +5,7 @@
 	and capabilities — plus a collapsible Workspace Baseline & Platform Security Limits strip.
 -->
 <script lang="ts">
-	import {
-		Badge,
-		Button,
-		EmptyState,
-		Icon,
-		Sheet,
-		Table,
-		type UiContext
-	} from '@norbital-ai/ui';
+	import { Badge, Button, EmptyState, Icon, Sheet, Table, type UiContext } from '@norbital-ai/ui';
 	import { Inline, Stack } from '@norbital-ai/ui/layout';
 	import type { PolicyLimitView, PolicySummary } from '../../protocol/shell-schemas.ts';
 	import {
@@ -59,8 +51,7 @@
 			if (filter === 'public' && !isPublicPolicy(p)) return false;
 			if (needle === '') return true;
 			return (
-				p.name.toLowerCase().includes(needle) ||
-				t(p.description).toLowerCase().includes(needle)
+				p.name.toLowerCase().includes(needle) || t(p.description).toLowerCase().includes(needle)
 			);
 		});
 	});
@@ -70,9 +61,7 @@
 		const u = policy.used_by;
 		if (u.teams.length > 0)
 			parts.push(
-				u.teams.length === 1
-					? t('1 team')
-					: t('{n} teams').replace('{n}', String(u.teams.length))
+				u.teams.length === 1 ? t('1 team') : t('{n} teams').replace('{n}', String(u.teams.length))
 			);
 		if (u.envoys.length > 0)
 			parts.push(
@@ -111,10 +100,9 @@
 			name: policy.name,
 			description: policy.description ? t(policy.description) : '—',
 			used_by: usedBySummary(policy),
-			rate_limits:
-				policy.has_custom_limits
-					? t('Custom ({n})').replace('{n}', String(customLimitCount(policy)))
-					: t('Default'),
+			rate_limits: policy.has_custom_limits
+				? t('Custom ({n})').replace('{n}', String(customLimitCount(policy)))
+				: t('Default'),
 			has_custom_limits: policy.has_custom_limits
 		}))
 	);
@@ -159,7 +147,11 @@
 		policy.limits.some((l) => l.key === 'envoys.receive');
 
 	const writeGrantSummary = (
-		grant: { readonly restricted_fields?: boolean; readonly conditional: boolean; readonly verdict: boolean } | null,
+		grant: {
+			readonly restricted_fields?: boolean;
+			readonly conditional: boolean;
+			readonly verdict: boolean;
+		} | null,
 		moves?: Readonly<Record<string, 'all' | readonly string[]>> | null
 	): string => {
 		if (grant === null) return t('No');
@@ -169,10 +161,7 @@
 		if (grant.restricted_fields) notes.push(t('Selected fields'));
 		if (moves != null) {
 			const entries = Object.values(moves);
-			const totalMoves = entries.reduce(
-				(acc, v) => acc + (v === 'all' ? 1 : v.length),
-				0
-			);
+			const totalMoves = entries.reduce((acc, v) => acc + (v === 'all' ? 1 : v.length), 0);
 			if (entries.some((v) => v === 'all')) notes.push(t('All state moves'));
 			else if (totalMoves > 0)
 				notes.push(
@@ -197,17 +186,15 @@
 
 {#snippet policiesHeader()}
 	<div class="flex flex-col">
-		<div class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-card px-2 py-1.5">
+		<div
+			class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-card px-2 py-1.5"
+		>
 			<div
 				class="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-sm bg-surface-track p-0.5 text-xs"
 				role="group"
 				aria-label={t('Filter policies')}
 			>
-				{#each [
-					{ id: 'all', label: t('All'), count: counts.all },
-					{ id: 'custom', label: t('Custom limits'), count: counts.custom },
-					{ id: 'public', label: t('Public'), count: counts.public }
-				] as const as item (item.id)}
+				{#each [{ id: 'all', label: t('All'), count: counts.all }, { id: 'custom', label: t('Custom limits'), count: counts.custom }, { id: 'public', label: t('Public'), count: counts.public }] as const as item (item.id)}
 					<button
 						type="button"
 						aria-pressed={filter === item.id}
@@ -269,13 +256,19 @@
 				data-policies-baseline-strip
 			>
 				<div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-					<span class="font-medium text-foreground">{t('Workspace baseline & platform security limits')}</span>
-					<Badge variant="outline" class="h-5 text-micro font-normal">{t('Read-only from source')}</Badge>
+					<span class="font-medium text-foreground"
+						>{t('Workspace baseline & platform security limits')}</span
+					>
+					<Badge variant="outline" class="h-5 text-micro font-normal"
+						>{t('Read-only from source')}</Badge
+					>
 				</div>
 				<dl class="divide-y divide-border/50">
 					<div class="grid gap-1 py-1.5 sm:grid-cols-[11rem_1fr]">
 						<dt class="font-medium text-foreground">{t('Member defaults')}</dt>
-						<dd class="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-micro text-muted-foreground tabular-nums">
+						<dd
+							class="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-micro text-muted-foreground tabular-nums"
+						>
 							{#each MEMBER_RATE_DEFAULTS as rule (rule.key)}
 								<span>{rule.key}: {rule.rate} ({t(PER_LABELS[rule.per])})</span>
 							{/each}
@@ -283,7 +276,9 @@
 					</div>
 					<div class="grid gap-1 py-1.5 sm:grid-cols-[11rem_1fr]">
 						<dt class="font-medium text-foreground">{t('Visitor defaults')}</dt>
-						<dd class="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-micro text-muted-foreground tabular-nums">
+						<dd
+							class="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-micro text-muted-foreground tabular-nums"
+						>
 							{#each VISITOR_RATE_DEFAULTS as rule (rule.key)}
 								<span>{rule.key}: {rule.rate} ({t(PER_LABELS[rule.per])})</span>
 							{/each}
@@ -291,7 +286,9 @@
 					</div>
 					<div class="grid gap-1 py-1.5 sm:grid-cols-[11rem_1fr]">
 						<dt class="font-medium text-foreground">{t('Platform security walls')}</dt>
-						<dd class="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-micro text-muted-foreground tabular-nums">
+						<dd
+							class="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-micro text-muted-foreground tabular-nums"
+						>
 							{#each PLATFORM_SECURITY_LIMITS as rule (rule.key)}
 								<span>{limitLabel(rule.key)}: {rule.rate} ({t(PER_LABELS[rule.per])})</span>
 							{/each}
@@ -380,7 +377,9 @@
 			<Stack gap="sm" data-policy-used-by>
 				<h3 class="text-overline">{t('Used by')}</h3>
 				{#if u.teams.length === 0 && u.envoys.length === 0 && u.automations.length === 0 && u.public_apps.length === 0 && u.public_kiosks.length === 0 && u.member_kiosks.length === 0 && u.mcp_servers.length === 0 && !u.signup}
-					<p class="text-meta">{t('Not currently assigned to any team, envoy, automation, or surface.')}</p>
+					<p class="text-meta">
+						{t('Not currently assigned to any team, envoy, automation, or surface.')}
+					</p>
 				{:else}
 					<dl class="grid gap-2 text-xs">
 						{#if u.teams.length > 0}
@@ -525,7 +524,10 @@
 										{t(PER_LABELS[rule.per])}
 									</td>
 									<td class="whitespace-nowrap px-3 py-2">
-										<Badge variant={rule.source === 'workspace' ? 'brand' : 'outline'} class="text-micro">
+										<Badge
+											variant={rule.source === 'workspace' ? 'brand' : 'outline'}
+											class="text-micro"
+										>
 											{t(SOURCE_LABELS[rule.source])}
 										</Badge>
 									</td>
@@ -581,7 +583,9 @@
 												<div class="flex flex-wrap gap-1">
 													{#each grant.queries as q (q.name)}
 														<Badge variant="outline" class="font-mono text-micro">
-															{q.name} ({q.scoped ? t('scoped') : t('all')}{q.history ? ` + ${t('history')}` : ''})
+															{q.name} ({q.scoped ? t('scoped') : t('all')}{q.history
+																? ` + ${t('history')}`
+																: ''})
 														</Badge>
 													{/each}
 												</div>

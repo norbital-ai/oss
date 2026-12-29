@@ -67,11 +67,7 @@ export const WakeLive = Layer.effect(
 		const deadlines = yield* Deadlines;
 		return { at: deadlines.announce, settle: deadlines.settle };
 	})
-).pipe(
-	Layer.provideMerge(
-		Layer.effect(RunEnds, PubSub.unbounded<readonly string[]>())
-	)
-);
+).pipe(Layer.provideMerge(Layer.effect(RunEnds, PubSub.unbounded<readonly string[]>())));
 export const RunHandlersLive = Layer.sync(RunHandlers, () => {
 	const handlers = new Map<string, RunHandler>(),
 		retries = new Map<string, RetrySpec>();
@@ -79,7 +75,10 @@ export const RunHandlersLive = Layer.sync(RunHandlers, () => {
 	const idempotent = new Set<string>();
 	let stop: RunsShape['stop'] = () => Effect.succeedNone;
 	return {
-		stops: (by: RunsShape['stop']) => Effect.sync(() => { stop = by; }),
+		stops: (by: RunsShape['stop']) =>
+			Effect.sync(() => {
+				stop = by;
+			}),
 		stop: (authority, id) => Effect.suspend(() => stop(authority, id)),
 		register: (
 			next: {
@@ -160,10 +159,13 @@ export const RunsLive = Layer.effect(
 			return held;
 		};
 		let activeTick: (() => Effect.Effect<void>) | undefined;
-		const pulse = pulseGate.withPermit(Effect.suspend(() =>
-			activeTick === undefined || parking.parked
-				? Effect.succeed(false)
-				: activeTick().pipe(Effect.as(true))));
+		const pulse = pulseGate.withPermit(
+			Effect.suspend(() =>
+				activeTick === undefined || parking.parked
+					? Effect.succeed(false)
+					: activeTick().pipe(Effect.as(true))
+			)
+		);
 		yield* registry.register(
 			{
 				[NOTICE_PUSH]: yield* notice_push,
@@ -184,7 +186,13 @@ export const RunsLive = Layer.effect(
 		);
 		const announce = (yield* Wake).at;
 		const ended = yield* makeRunsEnded;
-		const { boot, claim, next, view, stop } = yield* makeRunStore(parking, capacities, halts, stopping, ended);
+		const { boot, claim, next, view, stop } = yield* makeRunStore(
+			parking,
+			capacities,
+			halts,
+			stopping,
+			ended
+		);
 		yield* registry.stops(stop);
 		const { prune, daily } = yield* makePruner();
 
@@ -202,14 +210,16 @@ export const RunsLive = Layer.effect(
 					const track = (work: Effect.Effect<void, EngineError>) =>
 						Effect.sync(() => {
 							// in the set before it starts, so a close that comes meanwhile waits for its end
-							fork(Effect.yieldNow.pipe(
-								Effect.andThen(work),
-								Effect.catchCause((cause) =>
-									Effect.sync(() => {
-										errors = Cause.combine(errors, cause);
-									})
+							fork(
+								Effect.yieldNow.pipe(
+									Effect.andThen(work),
+									Effect.catchCause((cause) =>
+										Effect.sync(() => {
+											errors = Cause.combine(errors, cause);
+										})
+									)
 								)
-							));
+							);
 						});
 					let lastNext: string | null | undefined;
 					const run = (automation: string, rows: readonly Row[]) =>
@@ -255,51 +265,77 @@ export const RunsLive = Layer.effect(
 							{ discard: true }
 						);
 					};
-					const scan = (token: object) => Effect.gen(function* () {
-						for (;;) {
-							yield* pulseGate.withPermit(Effect.sync(() => { requested = false; }));
-							const tickNow = yield* Clock.currentTimeMillis;
-							const timers = yield* dispatchTimers(m, db, live.publish, tickNow);
-							const claimed = yield* claim(yield* Clock.currentTimeMillis, pruned);
-							lastNext = claimed.runs.length === 0 ? claimed.next : undefined;
-							yield* start(claimed.runs);
-							// a claim that reached its input bound left due runs with room: they start now, not when these end
-							if (claimed.more && claimed.runs.length > 0) continue;
-							if (timers.full) continue;
-							const again = yield* pulseGate.withPermit(Effect.sync(() => {
-								if (requested) return true;
-								claiming = undefined;
-								return false;
-							}));
-							if (!again) return;
-						}
-					}).pipe(Effect.ensuring(pulseGate.withPermit(Effect.sync(() => {
-						if (claiming === token) claiming = undefined;
-					}))));
-					yield* pulseGate.withPermit(Effect.sync(() => {
-						activeTick = () => Effect.suspend(() => {
-							requested = true;
-							if (claiming !== undefined) return Effect.void;
-							const token = {};
-							claiming = token;
-							return track(scan(token));
-						});
-					}));
+					const scan = (token: object) =>
+						Effect.gen(function* () {
+							for (;;) {
+								yield* pulseGate.withPermit(
+									Effect.sync(() => {
+										requested = false;
+									})
+								);
+								const tickNow = yield* Clock.currentTimeMillis;
+								const timers = yield* dispatchTimers(m, db, live.publish, tickNow);
+								const claimed = yield* claim(yield* Clock.currentTimeMillis, pruned);
+								lastNext = claimed.runs.length === 0 ? claimed.next : undefined;
+								yield* start(claimed.runs);
+								// a claim that reached its input bound left due runs with room: they start now, not when these end
+								if (claimed.more && claimed.runs.length > 0) continue;
+								if (timers.full) continue;
+								const again = yield* pulseGate.withPermit(
+									Effect.sync(() => {
+										if (requested) return true;
+										claiming = undefined;
+										return false;
+									})
+								);
+								if (!again) return;
+							}
+						}).pipe(
+							Effect.ensuring(
+								pulseGate.withPermit(
+									Effect.sync(() => {
+										if (claiming === token) claiming = undefined;
+									})
+								)
+							)
+						);
+					yield* pulseGate.withPermit(
+						Effect.sync(() => {
+							activeTick = () =>
+								Effect.suspend(() => {
+									requested = true;
+									if (claiming !== undefined) return Effect.void;
+									const token = {};
+									claiming = token;
+									return track(scan(token));
+								});
+						})
+					);
 					yield* pulse;
 					for (;;) {
 						yield* FiberSet.awaitEmpty(inflight);
-						const closed = yield* pulseGate.withPermit(Effect.gen(function* () {
-							if ((yield* FiberSet.size(inflight)) > 0) return false;
-							activeTick = undefined;
-							return true;
-						}));
+						const closed = yield* pulseGate.withPermit(
+							Effect.gen(function* () {
+								if ((yield* FiberSet.size(inflight)) > 0) return false;
+								activeTick = undefined;
+								return true;
+							})
+						);
 						if (closed) break;
 					}
 					const queued = lastNext !== undefined ? lastNext : yield* next;
 					const earliest = Math.min(...dues, queued === null ? Infinity : Date.parse(queued));
 					yield* deadlines.settle(Number.isFinite(earliest) ? iso(earliest) : null);
 					if (errors.reasons.length > 0) return yield* Effect.failCause(errors);
-				}).pipe(Effect.ensuring(pulseGate.withPermit(Effect.sync(() => { activeTick = undefined; }))))
+				}).pipe(
+					Effect.ensuring(
+						pulseGate.withPermit(
+							Effect.sync(() => {
+								activeTick = undefined;
+							})
+						)
+					)
+				)
 			)
 		);
 		// A wake lost after its commit (a deadline port that failed): while the database is awake anyway, its next due run
@@ -308,9 +344,15 @@ export const RunsLive = Layer.effect(
 			if (!(yield* db.awake)) return;
 			const queued = yield* db
 				.quietly(next)
-				.pipe(Effect.catch((cause) => Effect.logWarning('runs recheck', cause).pipe(Effect.as(null))));
+				.pipe(
+					Effect.catch((cause) => Effect.logWarning('runs recheck', cause).pipe(Effect.as(null)))
+				);
 			if (queued !== null) yield* announce(queued);
-		}).pipe(Effect.repeat(Schedule.spaced(RECHECK_MS)), Effect.delay(RECHECK_MS), Effect.forkScoped);
+		}).pipe(
+			Effect.repeat(Schedule.spaced(RECHECK_MS)),
+			Effect.delay(RECHECK_MS),
+			Effect.forkScoped
+		);
 		/** Cron `id` at `slot`: the run id is their digest, so a repeat meets the row its first effect wrote. */
 		const fire = Effect.fn('Runs.fire')(function* (id: string, slot: string) {
 			const at = Date.parse(slot);
@@ -350,10 +392,13 @@ export const RunsLive = Layer.effect(
 				trigger: { kind: 'system', cause: 'cron', zone: cronEntry.zone, at: iso(at) }
 			};
 			const ledger = yield* cronLedger(run, now).pipe(
-				Effect.provideService(TenantDb, db), Effect.provideService(Live, live)
+				Effect.provideService(TenantDb, db),
+				Effect.provideService(Live, live)
 			);
 			// a slot that only read leaves the database as idle as it found it, rest or not
-			const dues = yield* db.quietly(leased([run], lock(run.automation).withPermit(execute([run], ledger))));
+			const dues = yield* db.quietly(
+				leased([run], lock(run.automation).withPermit(execute([run], ledger)))
+			);
 			if (dues.length > 0) yield* announce(iso(Math.min(...dues)));
 			// a slot that used the database ticks once: its settle may have freed room for a queued run, and the tick prunes;
 			// a pass is no reason to wake it

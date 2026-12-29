@@ -92,9 +92,16 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 			: 'h-full w-[min(26rem,44%)] shrink-0 border-l border-border'
 	)}
 >
-	<header class="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border px-2.5">
+	<header
+		class="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border px-2.5"
+	>
 		<div class="flex min-w-0 items-center gap-1.5">
-			<span class={cn('rounded px-1.5 py-0.5 font-mono text-micro font-medium uppercase', TONE_BADGE[tone])}>
+			<span
+				class={cn(
+					'rounded px-1.5 py-0.5 font-mono text-micro font-medium uppercase',
+					TONE_BADGE[tone]
+				)}
+			>
 				{tag}
 			</span>
 			<span class="truncate font-mono text-micro text-muted-foreground" title={time.title}>
@@ -138,7 +145,9 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 	</header>
 
 	<div class={cn('flex min-h-0 flex-1 flex-col gap-3 p-3', !inline && 'overflow-y-auto')}>
-		<div class="rounded-sm border border-border bg-surface-subtle p-2.5 font-mono text-xs leading-5 break-words whitespace-pre-wrap text-foreground">
+		<div
+			class="rounded-sm border border-border bg-surface-subtle p-2.5 font-mono text-xs leading-5 break-words whitespace-pre-wrap text-foreground"
+		>
 			{entry.message}
 		</div>
 
@@ -150,7 +159,10 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 							href={action.href}
 							class="inline-flex h-7 items-center gap-1.5 rounded-sm border border-border bg-card px-2 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
 						>
-							{#if action.icon}<Icon icon={action.icon} class="size-3.5 text-muted-foreground" />{/if}
+							{#if action.icon}<Icon
+									icon={action.icon}
+									class="size-3.5 text-muted-foreground"
+								/>{/if}
 							<span>{action.label}</span>
 						</a>
 					{:else}
@@ -159,7 +171,10 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 							class="inline-flex h-7 items-center gap-1.5 rounded-sm border border-border bg-card px-2 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
 							onclick={action.on_click}
 						>
-							{#if action.icon}<Icon icon={action.icon} class="size-3.5 text-muted-foreground" />{/if}
+							{#if action.icon}<Icon
+									icon={action.icon}
+									class="size-3.5 text-muted-foreground"
+								/>{/if}
 							<span>{action.label}</span>
 						</button>
 					{/if}
@@ -168,7 +183,10 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 		{/if}
 
 		{#if entry.meta !== undefined && entry.meta.length > 0}
-			<dl class="divide-y divide-border/70 rounded-sm border border-border bg-card" data-log-inspector-meta>
+			<dl
+				class="divide-y divide-border/70 rounded-sm border border-border bg-card"
+				data-log-inspector-meta
+			>
 				{#each entry.meta as item (item.key)}
 					<div class="flex items-center justify-between gap-2 px-2.5 py-1.5">
 						<dt class="shrink-0 text-micro text-muted-foreground">{item.label}</dt>
@@ -189,14 +207,19 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 									onclick={() => copyValue(item.key, copyTarget)}
 								>
 									<Icon
-										icon={copiedKey === item.key && valueClipboard.copied ? 'lucide:check' : 'lucide:copy'}
+										icon={copiedKey === item.key && valueClipboard.copied
+											? 'lucide:check'
+											: 'lucide:copy'}
 										class="size-3"
 									/>
 								</button>
 							{/if}
 							{#if item.pivot !== undefined && on_pivot !== undefined}
 								{@const pivot = item.pivot}
-								{@const filterLabel = t('logFilterBy').replace('{field}', pivot.label ?? item.label)}
+								{@const filterLabel = t('logFilterBy').replace(
+									'{field}',
+									pivot.label ?? item.label
+								)}
 								<button
 									type="button"
 									class="grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
@@ -228,7 +251,13 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 					</button>
 				</div>
 				<div class="rounded-sm border border-border bg-surface-subtle p-2">
-					<StructuredData {ctx} value={entry.payload} mode="view" name={t('logPayload')} frame={false} />
+					<StructuredData
+						{ctx}
+						value={entry.payload}
+						mode="view"
+						name={t('logPayload')}
+						frame={false}
+					/>
 				</div>
 			</section>
 		{/if}

@@ -18,7 +18,9 @@ describe('the host side of a guest console', () => {
 		for (let i = 0; i < 1000; i++) say('log', huge);
 		say('log', { toString: () => huge });
 		expect(said.lines.every(([, line]) => line.length <= GUEST_CONSOLE.lineChars)).toBe(true);
-		expect(said.lines.reduce((n, [, line]) => n + line.length, 0)).toBeLessThanOrEqual(GUEST_CONSOLE.chars);
+		expect(said.lines.reduce((n, [, line]) => n + line.length, 0)).toBeLessThanOrEqual(
+			GUEST_CONSOLE.chars
+		);
 		expect(said.chars).toBeLessThanOrEqual(GUEST_CONSOLE.chars);
 		expect(said.dropped).toBe(1001 - said.lines.length);
 	});

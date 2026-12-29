@@ -145,7 +145,8 @@ describe('Gmail', () => {
 				push(jwt({ iss: 'https://evil.test' })),
 				webhook('{}', {})
 			];
-			for (const request of refused) expect((yield* required(h.link.webhook)(request)).status).toBe(401);
+			for (const request of refused)
+				expect((yield* required(h.link.webhook)(request)).status).toBe(401);
 			expect(h.events).toEqual([]);
 			yield* required(h.link.close);
 		})
@@ -316,13 +317,19 @@ describe('Gmail', () => {
 				bytes: new TextEncoder().encode('receipt'),
 				url: () => Promise.reject(new Error('no link'))
 			};
-			expect(yield* required(h.link.send)({ id: 'r1', to: 't1', text: 'Paid' }, [file])).toMatchObject({
+			expect(
+				yield* required(h.link.send)({ id: 'r1', to: 't1', text: 'Paid' }, [file])
+			).toMatchObject({
 				provider_id: 'out1'
 			});
 			const call = api.calls.at(-1);
 			expect(call?.url).toBe(`${API}/messages/send`);
 			expect(call?.headers.get('authorization')).toBe('Bearer access');
-			const body = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ raw: Schema.String, threadId: Schema.optionalKey(Schema.String) })))(call?.body ?? '');
+			const body = Schema.decodeUnknownSync(
+				Schema.fromJsonString(
+					Schema.Struct({ raw: Schema.String, threadId: Schema.optionalKey(Schema.String) })
+				)
+			)(call?.body ?? '');
 			expect(body.threadId).toBe('t1');
 			const sent = yield* Effect.promise(() =>
 				PostalMime.parse(Buffer.from(body.raw, 'base64url'))
@@ -344,7 +351,11 @@ describe('Gmail', () => {
 			const api = yield* platformApi(answer());
 			const h = yield* connected(gmail, settings);
 			yield* required(h.link.test)({ to: 'ada@example.com' });
-			const body = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ raw: Schema.String, threadId: Schema.optionalKey(Schema.String) })))(api.calls.at(-1)?.body ?? '');
+			const body = Schema.decodeUnknownSync(
+				Schema.fromJsonString(
+					Schema.Struct({ raw: Schema.String, threadId: Schema.optionalKey(Schema.String) })
+				)
+			)(api.calls.at(-1)?.body ?? '');
 			expect(body.threadId).toBeUndefined();
 			const sent = yield* Effect.promise(() =>
 				PostalMime.parse(Buffer.from(body.raw, 'base64url'))

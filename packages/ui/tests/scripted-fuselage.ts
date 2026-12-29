@@ -1,6 +1,10 @@
 import { Context, Effect, Layer, ManagedRuntime, Option, Schema } from 'effect';
 import type { Value } from '@norbital-ai/store/kind';
-import { create_fuselage, type Fuselage, type FuselageConfig } from '../../fuselage/build/page/fuselage.js';
+import {
+	create_fuselage,
+	type Fuselage,
+	type FuselageConfig
+} from '../../fuselage/build/page/fuselage.js';
 import type { EventSourceLike } from '../../fuselage/build/page/stream.js';
 import { view_client } from '../../fuselage/build/page/view-client.js';
 import type { ReadCatalog } from '../../fuselage/build/protocol/read-answer.js';
@@ -18,7 +22,11 @@ import {
 } from '../../fuselage/build/protocol/schema.js';
 import { admitted, committed } from './act-envelope.ts';
 import type { ApprovalView, ViewFuselage } from '../src/client/contract.ts';
-import type { RecordCapabilities, RecordParentContext, RecordPermissions } from '../src/record/types.ts';
+import type {
+	RecordCapabilities,
+	RecordParentContext,
+	RecordPermissions
+} from '../src/record/types.ts';
 
 class Client extends Context.Service<Client, Fuselage>()('ui/tests/ScriptedFuselage') {}
 export type ReadReply = Value | Response | Promise<Value | Response>;
@@ -26,7 +34,10 @@ export type Script = {
 	answer(read: WireRead): ReadReply;
 	start?(automation: string, input: Value): void;
 	act?(body: ActBody, key: string): WireOutcome | Effect.Effect<WireOutcome, Error>;
-	sync_control?(body: SyncControlBody, key: string): WireOutcome | Effect.Effect<WireOutcome, Error>;
+	sync_control?(
+		body: SyncControlBody,
+		key: string
+	): WireOutcome | Effect.Effect<WireOutcome, Error>;
 	operation_outputs?: FuselageConfig['operation_outputs'];
 	/** The granted queries every model view and answer decodes against. */
 	read_catalog?: ReadCatalog;
@@ -70,47 +81,75 @@ export function read_catalog_of(catalog: Catalog): ReadCatalog {
 	const described = (model: string, exposure: Catalog[string]): Model => {
 		const fields: Model['fields'] = {
 			// the host expands a custom field to JSON of its shape; the fixture knows no shapes
-			...Object.fromEntries(Object.entries(exposure.fields).map(([name, kind]) => {
-				if (kind.kind !== 'custom') return [name, kind];
-				const { kind: _kind, of: _of, ...common } = kind;
-				return [name, { kind: 'json', ...common }];
-			})),
-			...Object.fromEntries(Object.entries(exposure.relations ?? {}).map(([name, relation]) => {
-				const [first, ...rest] = relation.targets;
-				return [name, {
-					kind: 'ref', to: first !== undefined && rest.length === 0 ? first : relation.targets,
-					...(relation.optional === true ? { optional: true } : {})
-				}] as const;
-			})),
+			...Object.fromEntries(
+				Object.entries(exposure.fields).map(([name, kind]) => {
+					if (kind.kind !== 'custom') return [name, kind];
+					const { kind: _kind, of: _of, ...common } = kind;
+					return [name, { kind: 'json', ...common }];
+				})
+			),
+			...Object.fromEntries(
+				Object.entries(exposure.relations ?? {}).map(([name, relation]) => {
+					const [first, ...rest] = relation.targets;
+					return [
+						name,
+						{
+							kind: 'ref',
+							to: first !== undefined && rest.length === 0 ? first : relation.targets,
+							...(relation.optional === true ? { optional: true } : {})
+						}
+					] as const;
+				})
+			),
 			id: { kind: 'ref', to: model },
 			...(exposure.audit === false ? {} : { revision: { kind: 'int' } })
 		};
-		return { fields, always: [], heavy: Object.keys(fields).filter((name) => ['json', 'custom', 'file'].includes(fields[name]?.kind ?? '')) };
+		return {
+			fields,
+			always: [],
+			heavy: Object.keys(fields).filter((name) =>
+				['json', 'custom', 'file'].includes(fields[name]?.kind ?? '')
+			)
+		};
 	};
 	const queries = Object.entries(catalog).map(([model, exposure]) => {
 		/** The model a path of relations ends at, and whether it lists rows; `undefined` where the catalogue has none. */
 		const at = (path: string): Paths[string] | undefined => {
-			let of: string | undefined = model, many = false;
+			let of: string | undefined = model,
+				many = false;
 			for (const relation of path.split('.')) {
 				const here: Catalog[string] | undefined = of === undefined ? undefined : catalog[of];
 				many = here?.relations?.[relation] === undefined;
 				of = here?.relations?.[relation]?.targets[0] ?? here?.children?.[relation]?.model;
 			}
-			return of === undefined || catalog[of] === undefined ? undefined : { model: of, fields: 'all', ...(many ? { many } : {}) };
+			return of === undefined || catalog[of] === undefined
+				? undefined
+				: { model: of, fields: 'all', ...(many ? { many } : {}) };
 		};
 		// every one-relation nests (fixture catalogues seldom list `layers`)
-		const joined = [...Object.keys(exposure.relations ?? {}), ...(exposure.many ?? []), ...(exposure.layers ?? [])];
+		const joined = [
+			...Object.keys(exposure.relations ?? {}),
+			...(exposure.many ?? []),
+			...(exposure.layers ?? [])
+		];
 		const paths: Paths = {
 			[model]: { model, fields: 'all' },
-			...Object.fromEntries(joined.flatMap((path) => {
-				const level = at(path);
-				return level === undefined ? [] : [[`${model}.${path}`, level]];
-			}))
+			...Object.fromEntries(
+				joined.flatMap((path) => {
+					const level = at(path);
+					return level === undefined ? [] : [[`${model}.${path}`, level]];
+				})
+			)
 		};
-		return [model, { default: paths, ...(exposure.query === undefined ? {} : { [exposure.query]: paths }) }] as const;
+		return [
+			model,
+			{ default: paths, ...(exposure.query === undefined ? {} : { [exposure.query]: paths }) }
+		] as const;
 	});
 	return {
-		models: Object.fromEntries(Object.entries(catalog).map(([model, exposure]) => [model, described(model, exposure)])),
+		models: Object.fromEntries(
+			Object.entries(catalog).map(([model, exposure]) => [model, described(model, exposure)])
+		),
 		queries: Object.fromEntries(queries)
 	};
 }
@@ -144,7 +183,11 @@ export async function scriptedFuselage(script: Script) {
 	/** Each view's rows as last judged: the host judges again only those that changed. */
 	const judged = new Map<string, string>();
 	/** What the host judges of an answer's changed rows, as the read's permission scope asks. */
-	const judge = async (view: string, read: WireRead, value: Value): Promise<RecordPermissions | Response> => {
+	const judge = async (
+		view: string,
+		read: WireRead,
+		value: Value
+	): Promise<RecordPermissions | Response> => {
 		const scope = read.permissions;
 		const permissions: Record<string, Record<string, RecordCapabilities | null>> = {};
 		for (const { key, root, id, row } of answered_rows(decodeJson(value))) {
@@ -208,14 +251,15 @@ export async function scriptedFuselage(script: Script) {
 		const url = new URL(request.url),
 			path = url.pathname;
 		if (path.endsWith('/delete-verdict')) {
-			const value = script.delete_verdict?.(url.searchParams.get('model') ?? '', url.searchParams.getAll('id'));
+			const value = script.delete_verdict?.(
+				url.searchParams.get('model') ?? '',
+				url.searchParams.getAll('id')
+			);
 			return value === undefined ? new Response(null, { status: 404 }) : Response.json({ value });
 		}
 		if (path.endsWith('/approval')) {
 			const value = (await script.approval?.(url.searchParams)) ?? null;
-			return value instanceof Response
-				? value
-				: Response.json(value === null ? null : { value });
+			return value instanceof Response ? value : Response.json(value === null ? null : { value });
 		}
 		const text = await request.text();
 		if (path.endsWith('/live')) {
@@ -252,13 +296,15 @@ export async function scriptedFuselage(script: Script) {
 				)(body.input);
 				for (const run of start.runs ?? []) script.start?.(start.automation, run.input);
 			}
-			const reply: WireOutcome | Effect.Effect<WireOutcome, Error> = script.act?.(body, request.headers.get('Idempotency-Key') ?? '') ?? committed(body);
+			const reply: WireOutcome | Effect.Effect<WireOutcome, Error> =
+				script.act?.(body, request.headers.get('Idempotency-Key') ?? '') ?? committed(body);
 			const outcome = Effect.isEffect(reply) ? await runtime.runPromise(reply) : reply;
 			return Response.json({ outcome, v: 0 });
 		}
 		if (path.endsWith('/sync')) {
 			const body = Schema.decodeUnknownSync(Schema.fromJsonString(SyncControlBody))(text);
-			const reply: WireOutcome | Effect.Effect<WireOutcome, Error> = script.sync_control?.(body, request.headers.get('Idempotency-Key') ?? '') ?? admitted(body);
+			const reply: WireOutcome | Effect.Effect<WireOutcome, Error> =
+				script.sync_control?.(body, request.headers.get('Idempotency-Key') ?? '') ?? admitted(body);
 			const outcome = Effect.isEffect(reply) ? await runtime.runPromise(reply) : reply;
 			return Response.json({ outcome, v: 0 });
 		}
@@ -283,16 +329,18 @@ export async function scriptedFuselage(script: Script) {
 		)
 	);
 	const native = await runtime.runPromise(Client);
-	const {
-		options: _options,
-		delete_verdict: _delete_verdict,
-		...core
-	} = native;
-	const { permitted_query, ...views_client } = view_client(core, read_catalog, script.catalog ?? {});
+	const { options: _options, delete_verdict: _delete_verdict, ...core } = native;
+	const { permitted_query, ...views_client } = view_client(
+		core,
+		read_catalog,
+		script.catalog ?? {}
+	);
 	const fuselage: ReturnType<typeof view_client> = {
 		...views_client,
 		clock: () => ({ today: '2026-01-02', now: '2026-01-02T03:04:05.000Z' }),
-		...(script.capabilities === undefined || permitted_query === undefined ? {} : { permitted_query }),
+		...(script.capabilities === undefined || permitted_query === undefined
+			? {}
+			: { permitted_query }),
 		...(script.delete_verdict === undefined ? {} : { delete_verdict: native.delete_verdict }),
 		...(script.t === undefined ? {} : { t: script.t }),
 		...(script.runs === undefined ? {} : { runs: script.runs })

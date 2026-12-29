@@ -4,16 +4,16 @@ Every field is required unless `optional: true`. Exact shape: `import('@norbital
 
 ## Field kinds
 
-| Kind | Rule |
-| --- | --- |
-| `text` | `format`: `email` (case-folded), `phone`, `url`, `zone`, `markdown` (edited as it reads; `images: '<many file field>'` stores pasted pictures there), `cel`; `many`; `translate: true` on a plain text keeps it in every language of the workspace (`references/internationalization.md`) |
-| `int`, `number`, `decimal`, `money` | `decimal`/`money` are exact (Effect `BigDecimal`, never floats); `money` rounds to currency minor unit unless `scale` |
-| `currency`, `bool`, `point`, `vector` | `point` `{ lat, lng }`; `vector` `dim` ≤2000, `metric` |
-| `date`, `instant`, `time`, `period` | see `references/dates-and-time.md`; `instant` named `*_on`/`*_date` is refused |
-| `enum`, `state` | `enum`: `values`, `many`, `transitions`; `state`: `initial`, `states: { s: { to, stamp? } }` (edit exceptions via `locked` constraint) |
-| `seq` | patterned number, never reused; `{yyyy}` in workspace zone; `per` scope; `start` floor |
-| `sum`, `count` | roll-ups over relationship `inverse`, optional `where` |
-| `json`, `file`, `custom` | `json` typed by `shape`; `file` requires `accept` + `max` (≤20 MiB); `custom` `of` workspace or built-in datatype |
+| Kind                                  | Rule                                                                                                                                                                                                                                                                                      |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `text`                                | `format`: `email` (case-folded), `phone`, `url`, `zone`, `markdown` (edited as it reads; `images: '<many file field>'` stores pasted pictures there), `cel`; `many`; `translate: true` on a plain text keeps it in every language of the workspace (`references/internationalization.md`) |
+| `int`, `number`, `decimal`, `money`   | `decimal`/`money` are exact (Effect `BigDecimal`, never floats); `money` rounds to currency minor unit unless `scale`                                                                                                                                                                     |
+| `currency`, `bool`, `point`, `vector` | `point` `{ lat, lng }`; `vector` `dim` ≤2000, `metric`                                                                                                                                                                                                                                    |
+| `date`, `instant`, `time`, `period`   | see `references/dates-and-time.md`; `instant` named `*_on`/`*_date` is refused                                                                                                                                                                                                            |
+| `enum`, `state`                       | `enum`: `values`, `many`, `transitions`; `state`: `initial`, `states: { s: { to, stamp? } }` (edit exceptions via `locked` constraint)                                                                                                                                                    |
+| `seq`                                 | patterned number, never reused; `{yyyy}` in workspace zone; `per` scope; `start` floor                                                                                                                                                                                                    |
+| `sum`, `count`                        | roll-ups over relationship `inverse`, optional `where`                                                                                                                                                                                                                                    |
+| `json`, `file`, `custom`              | `json` typed by `shape`; `file` requires `accept` + `max` (≤20 MiB); `custom` `of` workspace or built-in datatype                                                                                                                                                                         |
 
 - Common keys: `optional`, `default`, `hidden`, `many`, `was` (rename-safe). System columns (`id`, `revision`, `created_at`, `created_by`, `updated_at`, `updated_by`) are reserved. No inline `label`/`help` (use message catalog).
 - Date/instant defaults accept `{ var }` clocks; ref defaults accept `{ var: 'actor.id' | 'actor.party' }`.
@@ -30,7 +30,7 @@ Every field is required unless `optional: true`. Exact shape: `import('@norbital
 
 - Create/update `transform(changes, ctx)` receives `{ before, set, after, changed }` (`after` has `set` applied; read `c.after.x`, never `c.set.x ?? c.before.x`). Return sets in order or `{ sets, with, on_approved }`; delete transforms receive `before` and return void or `{ with, on_approved }`.
 - `with`/`on_approved` carry storage writes `{ [model]: { create?, update?: [{ target, set }] } }` (no target transforms/verdicts/effects/triggers; native constraints/locks/history apply). Final approval reruns the transform as the reviewer (`ctx.approving`). Updates replay with an empty `set` and identical `before` and `after`. Recompute lookups from the held row even when nothing changed. Compare current evidence with the reviewed proposal. Refuse a changed basis and require fresh review. Preserve the return shape. The replay does not apply replacement sets. Only `on_approved` writes then, plus `with` for held deletes.
-- Batch lookups in ≤2 reads per chunk. `as_of: 'write'` includes the rows being written. `as_of: 'approved'` excludes held writes (pages may read it too). Chunks of up to 1,000 rows share one transaction. Budget 3s CPU per callback. Keep model logic near `+model.ts` and shared helpers in `src/lib/`.
+- Batch lookups in ≤2 reads per chunk. `as_of: 'write'` includes the rows being written. `as_of: 'approved'` excludes held writes (pages may read it too). Chunks of up to 1,000 rows share one transaction. Budget 3s CPU per callback. Put pure domain logic in `src/service/<domain>/+service.ts` beside `+verify.tla.ts`, and keep thin shared server `ctx` glue in `src/service/<domain>/io.ts` (never `src/lib/`).
 - Business operations are automations (`+<model>_<op>.automation.ts`) taking `{ kind: 'rows', of: '<model>' }` inputs; no named model actions or public upserts.
 - `indexes`: `{ text: [...] }`, `{ semantic: { fields, model, dim } }`, `{ on: [...] }`, or custom vector (`description`, `dim`, `metric`, pure `vector`, `input`, `probe`, optional `rerank`, `candidates` 1–16).
 

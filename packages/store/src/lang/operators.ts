@@ -144,10 +144,7 @@ export const filter_op_label = (op: FilterOp, kind?: string): string =>
 		: undefined) ?? FILTER_OP_LABELS[op];
 
 /** Returns the canonical filter operator list for `kind` with optional list, nullability, and date-span expansion. */
-export function filter_ops_for_kind(
-	kind: string,
-	options?: FilterOpsOptions
-): readonly FilterOp[] {
+export function filter_ops_for_kind(kind: string, options?: FilterOpsOptions): readonly FilterOp[] {
 	if (options?.many === true) return FILTER_MANY_OPS;
 	const own = FILTER_OPS_BY_KIND[kind] ?? NO_OPS;
 	const withDuring =

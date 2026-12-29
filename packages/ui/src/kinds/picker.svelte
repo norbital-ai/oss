@@ -9,9 +9,54 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 -->
 <script lang="ts" module>
 	import type { UiContext } from '../client/contract.js';
-	import type { Json, Value } from './kind.js';
-	import type { ModelKey, FieldOf, IdOf, OrderByOf, WhereOf } from '../model/types.js';
+	import type { Json, Kind, Value } from './kind.js';
+	import type { ModelKey, FieldOf, IdOf, InsertOf, OrderByOf, WhereOf } from '../model/types.js';
 	import type { ReadError } from '../client/contract.js';
+
+	type RequiredKeys<T> = {
+		[K in keyof T]-?: {} extends Pick<T, K> ? never : K;
+	}[keyof T] &
+		string;
+	type DefiniteKeys<T> = {
+		[K in keyof T]-?: undefined extends T[K] ? never : K;
+	}[keyof T] &
+		string;
+	type TextInsertKeys<T> = {
+		[K in keyof T]-?: Exclude<T[K], null | undefined> extends string ? K : never;
+	}[keyof T] &
+		string;
+	type MissingCreateFields<
+		C extends ModelKey,
+		F extends string,
+		V,
+		Extra extends readonly string[]
+	> = Exclude<RequiredKeys<InsertOf<C>>, F | DefiniteKeys<V> | Extra[number]>;
+
+	/**
+	 * Call-site inline creation configuration for `Picker`, statically verified against `InsertOf<C>`:
+	 * every required field of the model's `create` verb must be covered by `field`, `values`, or `fields`.
+	 * With no `fields`, picking the trailing `+` option creates the record immediately (Linear tag pattern);
+	 * with `fields`, it opens a compact miniature inline form inside the same popover.
+	 */
+	export type PickerInlineCreate<
+		C extends ModelKey = ModelKey,
+		F extends TextInsertKeys<InsertOf<C>> = TextInsertKeys<InsertOf<C>>,
+		V extends Partial<InsertOf<C>> = Partial<InsertOf<C>>,
+		Extra extends readonly (keyof InsertOf<C> & string)[] = readonly (keyof InsertOf<C> & string)[]
+	> = {
+		/** The text field filled from the user's typed query (e.g. `'name'`). */
+		readonly field: F;
+		/** Fixed values supplied by the call site (e.g. `{ party }`). */
+		readonly values?: V;
+		/** Extra editable fields rendered in a miniature inline form inside the popover (e.g. `['phone', 'email']`). */
+		readonly fields?: Extra;
+		/** Invoked with the created record's id once created and selected. */
+		readonly on_created?: (id: IdOf<C>) => void;
+	} & (MissingCreateFields<C, F, V, Extra> extends never
+		? {}
+		: {
+				readonly __missing_required_create_fields__: MissingCreateFields<C, F, V, Extra>;
+			});
 
 	/**
 	 * Edits a relation or an `id` input: searches the target model through the caller's own read grant, so
@@ -19,7 +64,12 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 	 * without `search` is searched over its label's text and patterned `seq` fields. Each keystroke is a server search,
 	 * so `limit` is the page shown, never the rows searched; rows sort by `order_by`, else by the label.
 	 */
-	export type PickerProps<C = ModelKey> = {
+	export type PickerProps<
+		C extends ModelKey = ModelKey,
+		F extends TextInsertKeys<InsertOf<C>> = TextInsertKeys<InsertOf<C>>,
+		V extends Partial<InsertOf<C>> = {},
+		Extra extends readonly (keyof InsertOf<C> & string)[] = readonly []
+	> = {
 		/** The page context (`ctx`), passed whole. */
 		ctx: UiContext;
 		/** The target model's handle. */
@@ -38,6 +88,8 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		as_of?: 'approved';
 		/** Rows shown per search (default 20); never caps what is searched. */
 		limit?: number;
+		/** Call-site inline creation: Linear-style trailing `+` quick create or miniature inline form, statically checked against `InsertOf<C>`. */
+		inline_create?: PickerInlineCreate<C, F, V, Extra> | undefined;
 		/** The id on the control, for `<label for>`; an enclosing `FieldControl` supplies one. */
 		id?: string;
 		/** Shows the chosen row's label, linked when available; an enclosing readonly form sets it. */
@@ -49,23 +101,42 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 	};
 </script>
 
-<script lang="ts" generics="const C extends ModelKey">
-	import Combobox from '../primitives/combobox/combobox.svelte';
+<script
+	lang="ts"
+	generics="const C extends ModelKey, const F extends TextInsertKeys<InsertOf<C>> = TextInsertKeys<InsertOf<C>>, const V extends Partial<InsertOf<C>> = {}, const Extra extends readonly (keyof InsertOf<C> & string)[] = readonly []"
+>
+	import Combobox, { type ComboboxCreateOption } from '../primitives/combobox/combobox.svelte';
 	import { SELECT_VALUE, CONTROL_ICON } from './classes.js';
 	import Icon from '../primitives/icon/icon-wrapper.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import Input from '../primitives/input/input.svelte';
+	import Button from '../primitives/button/button.svelte';
+	import Spinner from '../primitives/spinner/spinner.svelte';
+	import Editor, { load_editor } from './lazy-editor.svelte';
+	import { actOutcome, notify } from '../actions/outcome.js';
 	import { label as title } from '@norbital-ai/store/label';
 	import { claimFieldControl, cn, ui_text, use_controls } from '../primitives/utils.js';
-	import { Effect, Schedule } from 'effect';
+	import { Effect, Schedule, Schema } from 'effect';
 	import { fork, observe_once as queryState } from '../effect/index.js';
 	import { is_id } from '../form/form-state.svelte.js';
-	import { currencyOf, format, picker_read } from './kind.js';
+	import { currencyOf, format, initial, picker_read, problems } from './kind.js';
 	import { by_id } from '../read/request.js';
 	import { label_read } from '../relations/select.js';
-	import { label as fieldLabel } from '../text/messages.js';
+	import { label as fieldLabel, singular } from '../text/messages.js';
 	import { optional_fuselage_of, withQueries } from '../client/context.js';
 	import { open_record } from '../record/navigation.js';
+	import {
+		beginInlineCreateSubmit,
+		buildInlineCreatePayload,
+		editInlineCreateField,
+		inlineCreateFormFields,
+		openInlineCreateForm,
+		settleInlineCreateSubmit,
+		shouldOfferInlineCreate,
+		validateInlineCreateColumns,
+		type InlineCreatePhase,
+		type InlineCreateValue
+	} from './inline-create.kernel.js';
 
 	let {
 		ctx,
@@ -77,11 +148,12 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		order_by,
 		as_of,
 		limit = 20,
+		inline_create,
 		id = claimFieldControl(),
 		readonly,
 		disabled,
 		invalid = false
-	}: PickerProps<C> = $props();
+	}: PickerProps<C, F, V, Extra> = $props();
 	const controls = use_controls();
 	const locked = $derived(readonly ?? controls.readonly);
 	const fuselage = $derived(optional_fuselage_of(ctx));
@@ -242,6 +314,170 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		chosen = hits.find((hit) => hit.id === next) ?? null;
 		on_change(is_id<C>(next) ? next : null);
 	};
+
+	// ── Call-site inline creation (statically typed against InsertOf<C>, runtime-gated by target.create.columns) ──
+	let comboOpen = $state(false);
+	let createPhase = $state<InlineCreatePhase>({ kind: 'idle' });
+	const isJsonValue = Schema.is(Schema.Json);
+	const fixedEntries = $derived.by((): Readonly<Record<string, InlineCreateValue>> => {
+		if (inline_create?.values === undefined) return {};
+		const out: Record<string, InlineCreateValue> = {};
+		for (const [k, v] of Object.entries(inline_create.values)) {
+			if (isJsonValue(v)) out[k] = v;
+		}
+		return out;
+	});
+	const extraFields = $derived<readonly string[]>(inline_create?.fields ?? []);
+	const formFields = $derived<readonly string[]>(
+		inline_create === undefined ? [] : inlineCreateFormFields(inline_create.field, extraFields)
+	);
+	const canInlineCreate = $derived(
+		inline_create !== undefined &&
+			fuselage !== undefined &&
+			!locked &&
+			!disabled &&
+			validateInlineCreateColumns(
+				target?.create?.columns,
+				inline_create.field,
+				Object.keys(fixedEntries),
+				extraFields
+			)
+	);
+	const kindForCreateField = (name: string): Kind | undefined => {
+		const relation = target?.relations?.[name];
+		const filled = target?.create?.filled?.includes(name) === true;
+		if (relation !== undefined) {
+			return {
+				kind: 'ref',
+				to: relation.targets[0] ?? '',
+				...(relation.optional || filled ? { optional: true as const } : {}),
+				...(relation.label === undefined ? {} : { label: relation.label }),
+				...(relation.where === undefined ? {} : { where: relation.where })
+			};
+		}
+		const k = target?.fields[name];
+		return k === undefined ? undefined : filled ? { ...k, optional: true as const } : k;
+	};
+	const offerLabel = $derived(
+		shouldOfferInlineCreate(
+			query,
+			hits.map((h) => h.text),
+			canInlineCreate
+		)
+	);
+	function validateInlineDraft(
+		draft: Readonly<Record<string, InlineCreateValue>>
+	): Record<string, string> {
+		const errors: Record<string, string> = {};
+		for (const name of formFields) {
+			const k = kindForCreateField(name);
+			if (k === undefined) continue;
+			for (const [path, message] of problems(k, draft[name] ?? null, name, t)) {
+				const head = path.split('.')[0] ?? name;
+				if (!(head in errors)) errors[head] = message;
+			}
+		}
+		return errors;
+	}
+	function submitInlineCreate(
+		mode: 'quick' | 'form',
+		draft: Readonly<Record<string, InlineCreateValue>>
+	) {
+		if (inline_create === undefined || fuselage === undefined) return;
+		const validationErrors = validateInlineDraft(draft);
+		const nextPhase = beginInlineCreateSubmit(createPhase, mode, draft, validationErrors);
+		createPhase = nextPhase;
+		if (nextPhase.kind !== 'submitting') return;
+		const payloadRow = buildInlineCreatePayload(
+			inline_create.field,
+			fixedEntries,
+			draft,
+			formFields
+		);
+		const displayFallback =
+			typeof payloadRow[inline_create.field] === 'string'
+				? String(payloadRow[inline_create.field])
+				: query.trim();
+		fork(
+			actOutcome(fuselage.act({ [`${of}.create`]: [payloadRow] })).pipe(
+				Effect.tap((outcome) =>
+					Effect.sync(() => {
+						if (outcome.kind === 'committed' || outcome.kind === 'pending_approval') {
+							const created = outcome.records.find((r) => r.model === of);
+							if (created !== undefined && is_id<C>(created.id)) {
+								const settled = settleInlineCreateSubmit(
+									createPhase,
+									{ kind: 'created', id: created.id },
+									formFields
+								);
+								createPhase = settled.phase;
+								chosen = { id: created.id, text: displayFallback, codes: [], found: true };
+								on_change(created.id);
+								inline_create.on_created?.(created.id);
+								query = '';
+								comboOpen = false;
+								fork(options.refetch());
+								if (outcome.kind === 'pending_approval') notify(fuselage, outcome);
+								return;
+							}
+						}
+						const settled = settleInlineCreateSubmit(
+							createPhase,
+							outcome.kind === 'refused'
+								? { kind: 'refused', message: fuselage.t(outcome.message), field: outcome.field }
+								: {
+										kind: 'failed',
+										message:
+											outcome.kind === 'conflict'
+												? t('conflict')
+												: outcome.kind === 'unknown'
+													? t('unknown')
+													: t('invalid')
+									},
+							formFields
+						);
+						createPhase = settled.phase;
+					})
+				)
+			),
+			(error) => {
+				const settled = settleInlineCreateSubmit(
+					createPhase,
+					{ kind: 'failed', message: fuselage.t(error.message) },
+					formFields
+				);
+				createPhase = settled.phase;
+			}
+		);
+	}
+	function triggerInlineCreate() {
+		if (inline_create === undefined || offerLabel === null) return;
+		if (extraFields.length > 0) {
+			load_editor().catch(() => undefined);
+			const defaults: Record<string, InlineCreateValue> = {};
+			for (const name of extraFields) {
+				const k = kindForCreateField(name);
+				defaults[name] = k === undefined ? null : initial(k);
+			}
+			createPhase = openInlineCreateForm(inline_create.field, offerLabel, defaults);
+		} else {
+			submitInlineCreate('quick', { [inline_create.field]: offerLabel });
+		}
+	}
+	const createOption = $derived<ComboboxCreateOption | null>(
+		offerLabel === null
+			? null
+			: {
+					prefix: t('create'),
+					label: offerLabel,
+					busy: createPhase.kind === 'submitting',
+					on_create: triggerInlineCreate
+				}
+	);
+	const showInlineForm = $derived(
+		createPhase.kind === 'composing' ||
+			(createPhase.kind === 'submitting' && createPhase.mode === 'form')
+	);
 	const refGlyph = $derived(of === 'sys_user' ? ('user' as const) : ('link' as const));
 	const readonlyText = $derived(
 		value === null ? '' : (current?.text ?? (host.query === undefined ? value : ''))
@@ -340,13 +576,93 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 			</span>
 		{/if}
 	{/snippet}
+	{#snippet inlineCreateForm()}
+		{@const busy = createPhase.kind === 'submitting'}
+		{@const draft = createPhase.kind === 'idle' ? {} : createPhase.values}
+		{@const errors = createPhase.kind === 'composing' ? createPhase.errors : {}}
+		{@const notice = createPhase.kind === 'composing' ? createPhase.notice : null}
+		<form
+			class="flex flex-col gap-2.5 p-2"
+			data-picker-inline-create={of}
+			onsubmit={(e) => {
+				e.preventDefault();
+				e.stopPropagation();
+				submitInlineCreate('form', draft);
+			}}
+		>
+			<div class="flex items-center justify-between gap-2">
+				<span class="text-xs font-medium text-foreground">
+					{t('create')}{' '}{fuselage !== undefined ? singular(fuselage, of) : of}
+				</span>
+				<button
+					type="button"
+					class="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs"
+					disabled={busy}
+					onclick={() => (createPhase = { kind: 'idle' })}
+				>
+					<Icon name="lucide:arrow-left" class="size-3" />
+					{t('back')}
+				</button>
+			</div>
+			{#each formFields as name (name)}
+				{@const k = kindForCreateField(name)}
+				{@const err = errors[name]}
+				{#if k !== undefined}
+					<div class="flex flex-col gap-1">
+						<label
+							for={`${id ?? 'picker'}-inline-${name}`}
+							class="text-label flex items-center gap-1"
+						>
+							<span>{fuselage !== undefined ? fieldLabel(fuselage, of, name, k.label) : name}</span>
+							{#if !k.optional}<span class="text-destructive" aria-hidden="true">*</span>{/if}
+						</label>
+						<Editor
+							{ctx}
+							{name}
+							id={`${id ?? 'picker'}-inline-${name}`}
+							kind={k}
+							value={draft[name] ?? null}
+							disabled={busy}
+							on_change={(next) => {
+								createPhase = editInlineCreateField(createPhase, name, next);
+							}}
+						/>
+						{#if err !== undefined}
+							<p class="text-xs text-destructive" role="alert">{err}</p>
+						{/if}
+					</div>
+				{/if}
+			{/each}
+			{#if notice !== null}
+				<p class="text-xs text-destructive" role="alert">{notice}</p>
+			{/if}
+			<div class="flex items-center justify-end gap-1.5 border-t border-border/60 pt-2">
+				<Button
+					type="button"
+					variant="ghost"
+					class="h-7 px-2.5 text-xs"
+					disabled={busy}
+					onclick={() => (createPhase = { kind: 'idle' })}
+				>
+					{t('cancel')}
+				</Button>
+				<Button type="submit" class="h-7 px-2.5 text-xs" disabled={busy} data-picker-inline-submit>
+					{#if busy}<Spinner class="size-3.5" />{/if}
+					{t('create')}
+				</Button>
+			</div>
+		</form>
+	{/snippet}
 	<Combobox
+		open={comboOpen}
 		{id}
 		{readonly}
 		{disabled}
 		{invalid}
 		{status}
 		clearable
+		create_option={createOption}
+		overlay={showInlineForm ? inlineCreateForm : undefined}
 		search_placeholder={searchPlaceholder}
 		lead={hasBadges ? optionLead : undefined}
 		options={hits.map((h) => ({
@@ -357,6 +673,10 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		{value}
 		display={current?.text}
 		on_search={type}
+		on_open_change={(next) => {
+			comboOpen = next;
+			if (!next && createPhase.kind !== 'submitting') createPhase = { kind: 'idle' };
+		}}
 		on_change={choose}
 	/>
 {/if}

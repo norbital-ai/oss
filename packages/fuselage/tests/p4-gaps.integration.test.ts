@@ -11,7 +11,11 @@ import { Authorities } from '../src/engine/identity/actor.ts';
 import { AgentRow } from '../src/protocol/schema.ts';
 import { act_reply, json, route_fixture } from './support/route-fixture.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
-import { TestWorkspace, type Kit, type WorkspaceServices } from '../../fuselage-cli/src/test/index.ts';
+import {
+	TestWorkspace,
+	type Kit,
+	type WorkspaceServices
+} from '../../fuselage-cli/src/test/index.ts';
 import { teams_sql } from './support/teams.ts';
 
 const TEAMS = { rep: { policies: ['rep'] } };
@@ -103,7 +107,9 @@ const workspace = Layer.unwrap(
 						default: [
 							use(
 								'run_js',
-								{ code: `return await ctx.run('quotes_mark', ${JSON.stringify({ title: 'Chair' })});` },
+								{
+									code: `return await ctx.run('quotes_mark', ${JSON.stringify({ title: 'Chair' })});`
+								},
 								'k1'
 							),
 							say('Marked.'),
@@ -158,9 +164,13 @@ const setup = () =>
 			});
 		const act = (as: string, callable: string, input: Json) =>
 			Effect.gen(function* () {
-				const reply = yield* act_reply(route, yield* authority(as), /\.(?:create|update|delete|import|erase)$/.test(callable)
-					? { acts: { [callable]: input }, issued_at: t.clock.now() }
-					: { callable, input, issued_at: t.clock.now() });
+				const reply = yield* act_reply(
+					route,
+					yield* authority(as),
+					/\.(?:create|update|delete|import|erase)$/.test(callable)
+						? { acts: { [callable]: input }, issued_at: t.clock.now() }
+						: { callable, input, issued_at: t.clock.now() }
+				);
 				const failure = act_failure(reply.outcome);
 				if (Option.isSome(failure)) return yield* Effect.fail(failure.value);
 				return reply.outcome;
@@ -284,31 +294,36 @@ layer(workspace, { excludeTestServices: true })('p4 gaps', (it) => {
 			})
 		);
 
-		it.effect('runs a confirmed write map in the order it was written, a row after the one it links to', () =>
-			Effect.gen(function* () {
-				const { t, fuselage, user, act, transcript } = yield* setup();
-				yield* fuselage.settled;
-				const gil = yield* user('gil');
-				const c = output(yield* act(gil, 'sys_conversation.start', { title: 'File' })).id;
-				yield* act(gil, 'sys_message.post', { conversation: c, text: 'file the desk and its parts' });
-				yield* fuselage.settled;
-				const held = required(
-					required((yield* transcript(gil, c)).rows).find((r) => r.state === 'confirm')
-				);
-				yield* act(gil, 'sys_message.confirm', { message: held.id, approve: true });
-				yield* fuselage.settled;
-				expect(required(required((yield* transcript(gil, c)).rows).at(-1))).toMatchObject({
-					text: 'Filed.',
-					receipts: [{ outcome: 'committed' }]
-				});
-				expect(
-					yield* t.db.value(Schema.Int, {
-						text: "SELECT count(*)::int FROM logs l JOIN quotes q ON q.id = l.quote WHERE q.title = 'Desk'",
-						params: []
-					})
-				).toBe(60);
-				yield* t.run_due();
-			})
+		it.effect(
+			'runs a confirmed write map in the order it was written, a row after the one it links to',
+			() =>
+				Effect.gen(function* () {
+					const { t, fuselage, user, act, transcript } = yield* setup();
+					yield* fuselage.settled;
+					const gil = yield* user('gil');
+					const c = output(yield* act(gil, 'sys_conversation.start', { title: 'File' })).id;
+					yield* act(gil, 'sys_message.post', {
+						conversation: c,
+						text: 'file the desk and its parts'
+					});
+					yield* fuselage.settled;
+					const held = required(
+						required((yield* transcript(gil, c)).rows).find((r) => r.state === 'confirm')
+					);
+					yield* act(gil, 'sys_message.confirm', { message: held.id, approve: true });
+					yield* fuselage.settled;
+					expect(required(required((yield* transcript(gil, c)).rows).at(-1))).toMatchObject({
+						text: 'Filed.',
+						receipts: [{ outcome: 'committed' }]
+					});
+					expect(
+						yield* t.db.value(Schema.Int, {
+							text: "SELECT count(*)::int FROM logs l JOIN quotes q ON q.id = l.quote WHERE q.title = 'Desk'",
+							params: []
+						})
+					).toBe(60);
+					yield* t.run_due();
+				})
 		);
 
 		it.effect(
@@ -359,8 +374,11 @@ layer(workspace, { excludeTestServices: true })('p4 gaps', (it) => {
 							})).status
 						).toBe(400);
 					expect(
-						(yield* call(eve, 'POST', '/__fuselage/push', { kind: 'apns', endpoint: 'not-hex', keys }))
-							.status
+						(yield* call(eve, 'POST', '/__fuselage/push', {
+							kind: 'apns',
+							endpoint: 'not-hex',
+							keys
+						})).status
 					).toBe(400);
 					// with no device subscribed, a notice queues no push run
 					yield* t.db.write({
@@ -390,7 +408,11 @@ layer(workspace, { excludeTestServices: true })('p4 gaps', (it) => {
 					expect(pushed()).toHaveLength(2);
 					expect(pushed()).toEqual(
 						expect.arrayContaining([
-							expect.objectContaining({ subscription: web, title: 'Logged', path: '/personal/approvals' }),
+							expect.objectContaining({
+								subscription: web,
+								title: 'Logged',
+								path: '/personal/approvals'
+							}),
 							expect.objectContaining({
 								subscription: { kind: 'apns', endpoint: token, keys },
 								title: 'Logged',
@@ -417,16 +439,18 @@ layer(workspace, { excludeTestServices: true })('p4 gaps', (it) => {
 				Effect.gen(function* () {
 					const { t, fuselage, user, act, authorities } = yield* setup();
 					const cat = yield* user('cat');
-					expect((yield* fuselage.handle(null, new Request('http://cell/__fuselage/notices'))).status).toBe(
-						401
-					);
+					expect(
+						(yield* fuselage.handle(null, new Request('http://cell/__fuselage/notices'))).status
+					).toBe(401);
 					yield* t.db.write({
 						text: `INSERT INTO sys_notification (id, recipient, member, title, at) VALUES
 						('old', '{"user":"cat"}', 'cat', 'Old', '2020-01-01T00:00:00Z'),
 						('mid', '{"user":"cat"}', 'cat', 'Missed', '2020-01-02T00:00:00Z')`,
 						params: []
 					});
-					const authority = required((yield* authorities.member(t.db, 'bootstrap', cat)) ?? undefined);
+					const authority = required(
+						(yield* authorities.member(t.db, 'bootstrap', cat)) ?? undefined
+					);
 					const response = yield* fuselage.handle(
 						authority,
 						new Request('http://cell/__fuselage/notices', {
@@ -438,12 +462,21 @@ layer(workspace, { excludeTestServices: true })('p4 gaps', (it) => {
 					const next = sseEvents(required(response.body ?? undefined));
 					// the notice missed since the last event replays; the one before it does not
 					const missed = yield* next;
-					expect(missed.data).toEqual({ id: 'mid', title: 'Missed', body: null, path: '/personal/approvals' });
+					expect(missed.data).toEqual({
+						id: 'mid',
+						title: 'Missed',
+						body: null,
+						path: '/personal/approvals'
+					});
 					expect(Date.parse(missed.id ?? '')).toBe(Date.parse('2020-01-02T00:00:00Z'));
 					// an automation's notice reaches the open stream as it commits (a colleague's write: it leaves out its writer)
 					yield* act(yield* user('gus'), 'quotes.create', [{ title: 'Desk' }]);
 					yield* t.run_due();
-					expect((yield* next).data).toMatchObject({ title: 'Logged', body: null, path: '/personal/approvals' });
+					expect((yield* next).data).toMatchObject({
+						title: 'Logged',
+						body: null,
+						path: '/personal/approvals'
+					});
 				})
 		);
 	});

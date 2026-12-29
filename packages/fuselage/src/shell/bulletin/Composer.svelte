@@ -58,7 +58,9 @@ menu immediately. Without `mentions` (e.g. steering Norbius), renders a plain `T
 			.map((person): CommandItem => ({
 				id: `person:${person.id}`,
 				label: person.name,
-				...(person.email !== null && person.email !== person.name ? { description: person.email } : {}),
+				...(person.email !== null && person.email !== person.name
+					? { description: person.email }
+					: {}),
 				icon: 'lucide:user',
 				group: t('People'),
 				chip: {

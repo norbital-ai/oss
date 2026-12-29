@@ -339,7 +339,8 @@ const skillsAudit = (change: SkillsChange): Json => {
 	if (change.op === 'custom_save') return { op: change.op, scope: change.scope, name: change.name };
 	if (change.op !== 'install') return change;
 	const { source, ...reviewed } = change.install;
-	if (source.kind === 'git') return { op: change.op, scope: change.scope ?? 'workspace', source, ...reviewed };
+	if (source.kind === 'git')
+		return { op: change.op, scope: change.scope ?? 'workspace', source, ...reviewed };
 	const { base64: _, ...zip } = source;
 	return { op: change.op, scope: change.scope ?? 'workspace', source: zip, ...reviewed };
 };
@@ -1174,7 +1175,9 @@ WHERE u.id = $1`,
 			...(c.ai === false ? { ai_unconfigured: true as const } : {}),
 			...(notice === null ? {} : { notice }),
 			...(c.client === undefined ? {} : { client: c.client }),
-			...(c.browser_sign_ins === undefined || !signsIn(auth) ? {} : { browser_sign_ins: c.browser_sign_ins }),
+			...(c.browser_sign_ins === undefined || !signsIn(auth)
+				? {}
+				: { browser_sign_ins: c.browser_sign_ins }),
 			...(studio_bundle === null ? {} : { studio_bundle }),
 			...(host_surfaces.length === 0 ? {} : { host_surfaces }),
 			envoys: Object.fromEntries(runtimeEnvoys.map(({ id, name }) => [id, name]))
@@ -1507,9 +1510,17 @@ WHERE u.id = $1`,
 			);
 		// Personal connections are strictly owner-isolated: never accessible to admins or other members.
 		if (found.value.owner !== null) {
-			if (auth.actor.kind !== 'member' || auth.actor.external || auth.actor.id !== found.value.owner)
+			if (
+				auth.actor.kind !== 'member' ||
+				auth.actor.external ||
+				auth.actor.id !== found.value.owner
+			)
 				return yield* Effect.fail(
-					FuselageError.make('forbidden', 'admission', 'You may not manage this integration instance.')
+					FuselageError.make(
+						'forbidden',
+						'admission',
+						'You may not manage this integration instance.'
+					)
 				);
 			return;
 		}
@@ -2030,7 +2041,9 @@ WHERE u.id = $1`,
 						'Reopen the run to read its logs under your current access.',
 						403
 					);
-				return json({ value: yield* runLog({ logs, db }, id, url.searchParams.get('after') ?? undefined) });
+				return json({
+					value: yield* runLog({ logs, db }, id, url.searchParams.get('after') ?? undefined)
+				});
 			}
 			case 'POST /runs/stop': {
 				// whoever reads the run in full may stop it
@@ -2212,9 +2225,7 @@ WHERE u.id = $1`,
 				if (tier === 'system') {
 					if (Object.hasOwn(PLATFORM_SKILLS, name)) {
 						const content =
-							filePath === SKILL_FILE
-								? PLATFORM_SKILLS[name]?.text
-								: platformFile(name, filePath);
+							filePath === SKILL_FILE ? PLATFORM_SKILLS[name]?.text : platformFile(name, filePath);
 						if (content === undefined) return refused('not_found', 'No such skill file.', 404);
 						return json({ value: { path: filePath, content, editable: false } });
 					}
@@ -2227,7 +2238,8 @@ WHERE u.id = $1`,
 				}
 				if (tier === 'external') {
 					const reader = c.skills?.file;
-					if (reader === undefined) return refused('not_found', 'Skill file preview unavailable.', 404);
+					if (reader === undefined)
+						return refused('not_found', 'Skill file preview unavailable.', 404);
 					const file = yield* hostCall(() => reader(auth, name, filePath, scope));
 					return file === null
 						? refused('not_found', 'No such skill file.', 404)
@@ -2272,7 +2284,8 @@ WHERE u.id = $1`,
 					const rawScope = url.searchParams.get('scope') ?? 'workspace';
 					const scope: SkillScope | null =
 						rawScope === 'workspace' || rawScope === 'personal' ? rawScope : null;
-					if (scope === null) return refused('invalid', 'Scope must be workspace or personal.', 400);
+					if (scope === null)
+						return refused('invalid', 'Scope must be workspace or personal.', 400);
 					if (scope === 'workspace' ? !auth.admin : auth.actor.external)
 						return refused(
 							'forbidden',
@@ -2361,11 +2374,7 @@ WHERE u.id = $1`,
 					return json({
 						value: yield* hostCall((signal) => skills.check(auth, op.name, signal, scope))
 					});
-				if (
-					op.op === 'custom_save' ||
-					op.op === 'custom_set_active' ||
-					op.op === 'custom_remove'
-				) {
+				if (op.op === 'custom_save' || op.op === 'custom_set_active' || op.op === 'custom_remove') {
 					const custom = skills.custom;
 					if (custom === undefined)
 						return refused('unavailable', 'This host does not keep personal custom skills.', 503);
@@ -2458,7 +2467,11 @@ WHERE u.id = $1`,
 			case 'POST /page-failure': {
 				const failure = yield* requestBody(request, PageFailureBody),
 					{ kind } = route(m, new URL(failure.route, url));
-				if (auth.actor.kind !== 'member' || auth.preview !== undefined || (kind !== 'page' && kind !== 'kiosk'))
+				if (
+					auth.actor.kind !== 'member' ||
+					auth.preview !== undefined ||
+					(kind !== 'page' && kind !== 'kiosk')
+				)
 					return refused('forbidden', 'Only a member’s own page tells its failures.', 403);
 				yield* logs
 					.write({ event: 'page.failed', severity: 'error', attributes: failure })
@@ -2466,7 +2479,9 @@ WHERE u.id = $1`,
 				return json({ value: null });
 			}
 			case 'POST /logs/query':
-				return json({ value: yield* logPage({ logs, db }, auth, yield* requestBody(request, LogsRead)) });
+				return json({
+					value: yield* logPage({ logs, db }, auth, yield* requestBody(request, LogsRead))
+				});
 			case 'GET /studio':
 			case 'POST /studio': {
 				if (!s.studio || c.studio === undefined)

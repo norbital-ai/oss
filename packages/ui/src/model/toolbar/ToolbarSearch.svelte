@@ -71,7 +71,8 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 				class={searching ? 'bg-accent' : ''}
 				hint={label}
 				aria-label={label}
-				data-search-toggle><Glyph name="search" class="size-3.5 pointer-coarse:size-[18px]" /></Button
+				data-search-toggle
+				><Glyph name="search" class="size-3.5 pointer-coarse:size-[18px]" /></Button
 			>
 		{/snippet}
 	</Popover.Trigger>
@@ -83,7 +84,9 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 			panel_class
 		)}
 		data-search-panel
-		on_interact_outside={() => { dismissedOutside = true; }}
+		on_interact_outside={() => {
+			dismissedOutside = true;
+		}}
 		on_close_auto_focus={(event) => {
 			if (dismissedOutside) event.preventDefault();
 		}}

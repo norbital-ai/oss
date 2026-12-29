@@ -4,7 +4,16 @@ import * as uiZh from '@norbital-ai/ui/i18n-zh';
 import { use_framework_zh } from '../shell/i18n.ts';
 import * as shellZh from '../shell/i18n-zh.ts';
 export { BUILTIN_FIELDS } from '../decl/builtin-fields.ts';
-export { LAYOUT_HELP, NAME, ROLES, file_re, match_dir } from '../decl/layout.ts';
+export {
+	LAYOUT_HELP,
+	NAME,
+	NON_MANIFEST_ROLES,
+	ROLES,
+	ROLE_NAMES,
+	file_re,
+	match_dir,
+	role_at
+} from '../decl/layout.ts';
 export { layer_models } from '../decl/model.ts';
 export { split_model } from '../decl/model-data.ts';
 export {
@@ -16,7 +25,9 @@ export {
 export { with_syncs } from '../decl/runtime/sync.ts';
 export { literal } from './literal.ts';
 export { parse_rate } from '../engine/access/rate.ts';
-export { toPred } from '../engine/access/pred.ts';
+export { narrowerThan } from '../engine/access/authority.ts';
+export { catalog_of, toPred } from '../engine/access/pred.ts';
+export { named as named_read } from '../protocol/reads.ts';
 export { PRELUDE } from '../engine/guest/prelude.ts';
 export { type LoadedManifest } from '../engine/manifest.ts';
 export { parse_cron } from '../engine/runs/cron.ts';
@@ -32,12 +43,15 @@ export {
 export { is_zone } from '../decl/zones.ts';
 export { history_schema_objects } from '../engine/schema/history.ts';
 export { migration_lines, read_migration_sources } from '../engine/schema/migrations.ts';
+export { fingerprint, schema_slice, type SchemaSlice } from '../engine/schema/plan.ts';
 export {
-	fingerprint,
-	schema_slice,
-	type SchemaSlice
-} from '../engine/schema/plan.ts';
-export { CONFIG_SEED, IDENTITY, SYNC_SEED, decode_identity, drain, memory_source } from '../engine/write/pack.ts';
+	CONFIG_SEED,
+	IDENTITY,
+	SYNC_SEED,
+	decode_identity,
+	drain,
+	memory_source
+} from '../engine/write/pack.ts';
 export { pack_asset_loader } from '../engine/artifact/read.ts';
 export { call, serve_release } from '../node/host.ts';
 export { node_ports } from '../node/ports.ts';

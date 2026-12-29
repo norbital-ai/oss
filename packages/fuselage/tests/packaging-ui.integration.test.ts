@@ -99,7 +99,10 @@ describe('/runs', () => {
 					},
 					capabilities: { apps: [], syncs: [], tools: [], personal_connections: [] }
 				});
-				const holder = yield* runList(t.db, who('u1', ['export'], true), { limit: 10, automation: 'export' });
+				const holder = yield* runList(t.db, who('u1', ['export'], true), {
+					limit: 10,
+					automation: 'export'
+				});
 				expect(holder.rows.map((r) => [r.automation, r.error])).toEqual([
 					['export', { code: 'invalid', message: 'bad row 3' }],
 					['export', { code: 'invalid', message: 'bad row 3' }]

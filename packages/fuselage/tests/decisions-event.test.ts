@@ -34,7 +34,9 @@ describe('the decision.made attributes', () => {
 		Effect.gen(function* () {
 			const records: LogEvent[] = [];
 			const logs = Context.get(
-				yield* Layer.build(Logs.fromAbi({ write: (event) => void records.push(event), query: async () => [] })),
+				yield* Layer.build(
+					Logs.fromAbi({ write: (event) => void records.push(event), query: async () => [] })
+				),
 				Logs
 			);
 			yield* decisionUsage(
@@ -71,11 +73,17 @@ describe('the decision.made attributes', () => {
 		})
 	);
 	it('record the request state with every string leaf clipped to 600 characters', () => {
-		const e = Schema.decodeUnknownSync(Schema.Struct({
-			use: Schema.String, questions: Schema.Array(Schema.String),
-			state: Schema.Struct({ directive: Schema.String, pending: Schema.Array(Schema.Struct({ from: Schema.String, text: Schema.String })) }),
-			answers: Schema.Json
-		}))(decisionEvent('triage', request, answered));
+		const e = Schema.decodeUnknownSync(
+			Schema.Struct({
+				use: Schema.String,
+				questions: Schema.Array(Schema.String),
+				state: Schema.Struct({
+					directive: Schema.String,
+					pending: Schema.Array(Schema.Struct({ from: Schema.String, text: Schema.String }))
+				}),
+				answers: Schema.Json
+			})
+		)(decisionEvent('triage', request, answered));
 		expect(e.use).toBe('triage');
 		expect(e.questions).toEqual(['m0']);
 		expect(e.answers).toEqual(answered.answers);
@@ -85,7 +93,9 @@ describe('the decision.made attributes', () => {
 	});
 
 	it('record the state on a failure too, beside the typed error', () => {
-		const e = Schema.decodeUnknownSync(Schema.Struct({ error: Schema.String, state: Schema.Json }))(decisionEvent('author', request, { kind: 'upstream', message: 'down' }));
+		const e = Schema.decodeUnknownSync(Schema.Struct({ error: Schema.String, state: Schema.Json }))(
+			decisionEvent('author', request, { kind: 'upstream', message: 'down' })
+		);
 		expect(e.error).toBe('upstream');
 		expect(e.state).toBeDefined();
 	});

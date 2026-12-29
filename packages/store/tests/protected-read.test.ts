@@ -29,14 +29,19 @@ describe('read contract', () => {
 	it.effect('only a policy read may test whether a date period contains today', () =>
 		Effect.gen(function* () {
 			const scope = { period: { contains: { var: 'today' } } };
-			expect((yield* Effect.flip(where(cat,'document',scope))).code).toBe('invalid');
-			const grant = (w: unknown) => where(cat,'document',w,0,'where',0,false,true);
+			expect((yield* Effect.flip(where(cat, 'document', scope))).code).toBe('invalid');
+			const grant = (w: unknown) => where(cat, 'document', w, 0, 'where', 0, false, true);
 			expect(yield* grant(scope)).toEqual({
-				t:'period',field:'period',op:'contains',arg:{_tag:'Var',text:'today'}
+				t: 'period',
+				field: 'period',
+				op: 'contains',
+				arg: { _tag: 'Var', text: 'today' }
 			});
-			for (const text of ['now','today - days(7)'])
-				expect((yield* Effect.flip(grant({period:{contains:{var:text}}}))).code).toBe('invalid');
-			expect((yield* Effect.flip(grant({day:{eq:{var:'today'}}}))).code).toBe('invalid');
+			for (const text of ['now', 'today - days(7)'])
+				expect((yield* Effect.flip(grant({ period: { contains: { var: text } } }))).code).toBe(
+					'invalid'
+				);
+			expect((yield* Effect.flip(grant({ day: { eq: { var: 'today' } } }))).code).toBe('invalid');
 		})
 	);
 	it.effect('takes materialized time and requestor variables, and rejects time variables', () =>
@@ -69,12 +74,10 @@ describe('read contract', () => {
 					(yield* Effect.flip(where(cat, 'document', { day: { gte: { var: text } } }))).message
 				).toContain('materialize time before reading');
 			expect(
-				(yield* Effect.flip(where(cat, 'document', { day: { gte: { var: 'actor.id' } } })))
-					.message
+				(yield* Effect.flip(where(cat, 'document', { day: { gte: { var: 'actor.id' } } }))).message
 			).toContain('not a date');
 			expect(
-				(yield* Effect.flip(where(cat, 'document', { title: { eq: { var: 'actor.email' } } })))
-					.code
+				(yield* Effect.flip(where(cat, 'document', { title: { eq: { var: 'actor.email' } } }))).code
 			).toBe('invalid');
 			expect(yield* where(cat, 'document', { title: { eq: { var: 'actor.id' } } })).toEqual({
 				t: 'cmp',
@@ -135,7 +138,9 @@ describe('read contract', () => {
 			expect(compiled.sql.text).toMatch(
 				/^WITH "\$vec" AS \(SELECT \w+\."id", \(\w+\."fus_embedding" <=> \$\d+::vector\) AS d FROM "document" \w+ WHERE \w+\."fus_embedding" IS NOT NULL ORDER BY \w+\."fus_embedding" <=> \$\d+::vector LIMIT 100\)/
 			);
-			expect(compiled.sql.text).toContain(`UNION ALL SELECT '{"$total": ' || count(*) || '}' AS j FROM "$fused"`);
+			expect(compiled.sql.text).toContain(
+				`UNION ALL SELECT '{"$total": ' || count(*) || '}' AS j FROM "$fused"`
+			);
 			const wider = yield* read(cat, 'document', { search: '/semantic needle', limit: 50 });
 			const widerSql = yield* compile(
 				cat,
@@ -143,7 +148,9 @@ describe('read contract', () => {
 				{},
 				{ field: '$semantic', vector: [1, 2], take: 0 }
 			);
-			expect(widerSql.sql.text).toMatch(/ORDER BY \w+\."fus_embedding" <=> \$\d+::vector LIMIT 200\)/);
+			expect(widerSql.sql.text).toMatch(
+				/ORDER BY \w+\."fus_embedding" <=> \$\d+::vector LIMIT 200\)/
+			);
 		})
 	);
 });

@@ -20,15 +20,32 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		/** Full hover tooltip; defaults to the label. */
 		title?: string;
 	};
+	/** Inline creation option shown at the end of the list with a trailing `+` (Linear tag-creation pattern). */
+	export type ComboboxCreateOption = {
+		/** Label shown in the option (e.g. the typed text). */
+		readonly label: string;
+		/** Optional secondary hint shown before the label (e.g. `"Create"`). */
+		readonly prefix?: string | undefined;
+		/** True while an immediate create request is in flight. */
+		readonly busy?: boolean | undefined;
+		/** Invoked on click or Enter when highlighted. */
+		on_create(): void;
+	};
 	/**
 	 * The kit's only select (no native `<select>` anywhere): a trigger that reads like a field and a searchable list in
 	 * a popover. Filters locally, or hands each keystroke to `on_search` (the caller replaces `options`, as `Picker` does).
 	 */
 	type ComboboxCommonProps<V extends string = string> = {
+		/** Optional controlled open state; omit for uncontrolled popover state. */
+		open?: boolean;
 		/** The choices, in order; with `on_search` the caller replaces them per query. */
 		options: readonly ComboboxOption<V>[];
 		/** Offer a "none" row that clears the value. */
 		clearable?: boolean;
+		/** Trailing inline-creation option (rendered with a trailing `+`, navigable by arrow keys & Enter). */
+		create_option?: ComboboxCreateOption | null;
+		/** Replaces the search box and list inside the open popover (e.g. an inline-creation miniature form). */
+		overlay?: Snippet;
 		/** The trigger's text with nothing chosen, and its accessible name without `aria-label`. */
 		placeholder?: string;
 		/** The trigger's text when `value` is not among `options` (a picker's chosen row on another page). */
@@ -65,9 +82,11 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		badge?: Snippet;
 		/** The trigger's content, in place of the value and chevron (a workspace chip with its avatar). */
 		trigger?: Snippet<[ComboboxOption<V> | null]>;
-		/** A row's leading content, in place of `icon` (an avatar); its label, suffix and check still follow. */
+		/** A row's leading content, in place of `icon` (an avatar); its label and suffix still follow. */
 		lead?: Snippet<[ComboboxOption<V>]>;
-		/** A row's trailing controls beside its choice (a conversation's Archive and Delete); they never choose the row. */
+		/** A row's trailing status or badge content beside its label inside the full-row highlight. */
+		trail?: Snippet<[ComboboxOption<V>]>;
+		/** A row's leading controls beside its choice (a conversation's Archive and Delete); they never choose the row. */
 		actions?: Snippet<[ComboboxOption<V>]>;
 		/** A caller's empty state; loading and failed states keep the standard messages. */
 		empty?: Snippet;
@@ -91,17 +110,12 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 
 <script lang="ts" generics="V extends string = string, M extends boolean = false">
 	import Icon from '../icon/icon-wrapper.svelte';
+	import Spinner from '../spinner/spinner.svelte';
 	import { tick } from 'svelte';
 	import { CONTROL_ICON, CONTROL_SIZE, SELECT_TRIGGER, SELECT_VALUE } from '../../kinds/classes.js';
 	import { pickerFrame } from '../../kinds/popover-alignment.svelte.js';
 	import * as Popover from '../popover/index.js';
-	import {
-		claimFieldControl,
-		cn,
-		coarsePointer,
-		ui_text,
-		use_controls
-	} from '../utils.js';
+	import { claimFieldControl, cn, coarsePointer, ui_text, use_controls } from '../utils.js';
 	import { create_listbox, virtual_list, watch } from '../../behaviors/index.js';
 
 	const GHOST = `${CONTROL_SIZE} flex items-center justify-between rounded-md bg-transparent text-left font-normal outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:text-destructive`;
@@ -114,9 +128,12 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		return p.multiple !== true;
 	}
 	let {
+		open: controlledOpen,
 		options,
 		value,
 		clearable = false,
+		create_option = null,
+		overlay,
 		placeholder,
 		display,
 		searchable,
@@ -136,6 +153,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		badge,
 		trigger,
 		lead,
+		trail,
 		actions,
 		empty
 	} = $derived(props);
@@ -145,9 +163,11 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 	const controls = use_controls();
 	const readonly = $derived(ownReadonly ?? controls.readonly);
 	const disabled = $derived(ownDisabled ?? controls.disabled);
-	let open = $state(false),
-		query = $state('');
+	let internalOpen = $state(false);
+	const open = $derived(controlledOpen ?? internalOpen);
+	let query = $state('');
 	const NONE_KEY = '\u0000none';
+	const CREATE_KEY = '\u0000create';
 	let list = $state<HTMLElement | null>(null),
 		search = $state<HTMLInputElement | null>(null),
 		triggerEl = $state<HTMLElement | null>(null);
@@ -173,11 +193,18 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 	// the "none" row is row 0 when offered, and a pick never slides the rows under the pointer: a list of many stays open
 	// across picks, so its row is always there; a list of one closes on its pick, so its row is there for a value held as
 	// it opened
+	type RowItem = ComboboxOption<V> | null | { readonly __create: true };
+	const CREATE_ROW: RowItem = { __create: true };
+	const isCreateRow = (row: RowItem): row is { readonly __create: true } =>
+		row !== null && '__create' in row;
 	let opened_held = $state(false);
-	const rows = $derived<readonly (ComboboxOption<V> | null)[]>(
-		clearable && (isMultiple(props) || opened_held) ? [null, ...shown] : shown
-	);
-	const rowKey = (row: ComboboxOption<V> | null) => (row === null ? NONE_KEY : row.value);
+	const rows = $derived<readonly RowItem[]>([
+		...(clearable && (isMultiple(props) || opened_held) ? [null] : []),
+		...shown,
+		...(create_option != null ? [CREATE_ROW] : [])
+	]);
+	const rowKey = (row: RowItem) =>
+		row === null ? NONE_KEY : isCreateRow(row) ? CREATE_KEY : row.value;
 	/** Where the highlight starts as the list opens or filters: a search, or a list of many, whose clear row is always there, on its first option. */
 	const firstRow = () =>
 		isMultiple(props) || query !== '' ? (rows.find((r) => r !== null) ?? rows[0]) : rows[0];
@@ -189,7 +216,9 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 			rows.map((row) =>
 				row === null
 					? { value: NONE_KEY, label: t('none') }
-					: { value: row.value, label: row.label }
+					: isCreateRow(row)
+						? { value: CREATE_KEY, label: create_option?.label ?? '' }
+						: { value: row.value, label: row.label }
 			),
 		focus: 'virtual',
 		filter: false,
@@ -201,15 +230,21 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 					? [props.value]
 					: [],
 		on_activate: (item) => {
+			if (item.value === CREATE_KEY) {
+				if (create_option && !create_option.busy) create_option.on_create();
+				return;
+			}
 			const row =
 				item.value === NONE_KEY
 					? null
-					: (rows.find((r) => r !== null && r.value === item.value) ?? null);
+					: (rows.find(
+							(r): r is ComboboxOption<V> => r !== null && !isCreateRow(r) && r.value === item.value
+						) ?? null);
 			choose(row);
 		}
 	});
 	watch(
-		() => shown,
+		() => [shown, create_option?.label ?? null] as const,
 		() => {
 			const first = firstRow();
 			if (on_first && first !== undefined) lb.highlight(rowKey(first));
@@ -226,11 +261,18 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 	const activeOptionId = $derived(open ? lb.active_id : undefined);
 	// a group heading is its own list entry, so a long list (every time zone) windows over measured entries
 	const entries = $derived(
-		rows.flatMap((row, i): ({ head: string; i: number } | { row: ComboboxOption<V> | null; i: number })[] =>
-			row?.group !== undefined && row.group !== rows[i - 1]?.group
-				? [{ head: row.group, i }, { row, i }]
-				: [{ row, i }]
-		)
+		rows.flatMap((row, i): ({ head: string; i: number } | { row: RowItem; i: number })[] => {
+			const prev = rows[i - 1];
+			const group = row !== null && !isCreateRow(row) ? row.group : undefined;
+			const prevGroup =
+				prev !== undefined && prev !== null && !isCreateRow(prev) ? prev.group : undefined;
+			return group !== undefined && group !== prevGroup
+				? [
+						{ head: group, i },
+						{ row, i }
+					]
+				: [{ row, i }];
+		})
 	);
 	const entryOf = $derived(
 		new Map(entries.flatMap((e, k) => ('head' in e ? [] : [[e.i, k] as const])))
@@ -238,7 +280,9 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 	const entryKey = (k: number) => {
 		const e = entries[k];
 		if (e === undefined) throw new RangeError('The combobox entry is outside its list.');
-		return 'head' in e ? `head:${e.i}` : `row:${e.row?.value ?? '\u0000none'}`;
+		return 'head' in e
+			? `head:${e.i}`
+			: `row:${e.row === null ? NONE_KEY : isCreateRow(e.row) ? CREATE_KEY : e.row.value}`;
 	};
 	const win = virtual_list({
 		count: () => entries.length,
@@ -254,15 +298,16 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 
 	async function toggle(next: boolean) {
 		if (next) opened_held = value !== null;
-		open = next;
+		internalOpen = next;
 		on_open_change?.(next);
 		if (!next) return;
 		query = '';
 		on_first = false;
 		on_search?.('');
 		const match = rows.find(
-			(r) =>
+			(r): r is ComboboxOption<V> =>
 				r !== null &&
+				!isCreateRow(r) &&
 				(isMultiple(props) ? props.value.includes(r.value) : r.value === props.value)
 		);
 		const target = match ?? firstRow();
@@ -316,8 +361,14 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 	{@const label = isMultiple(props)
 		? selectionText
 		: (current?.label ?? display ?? (isSingle(props) ? (props.value ?? '') : ''))}
-	<span {id} data-selector-value class={cn(SELECT_VALUE, !label && 'text-muted-foreground', className)}>
-		<span class="line-clamp-3 min-w-0 break-words" title={label || undefined}>{label || t('none')}</span>
+	<span
+		{id}
+		data-selector-value
+		class={cn(SELECT_VALUE, !label && 'text-muted-foreground', className)}
+	>
+		<span class="line-clamp-3 min-w-0 break-words" title={label || undefined}
+			>{label || t('none')}</span
+		>
 	</span>
 {:else}
 	<Popover.Root {open} on_open_change={toggle}>
@@ -367,147 +418,226 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 			custom_anchor={pickerFrame(triggerEl)}
 			align="start"
 			same_width
-			min_width={variant === 'ghost' ? 256 : lead !== undefined ? 320 : 192}
+			min_width={overlay !== undefined
+				? 280
+				: variant === 'ghost'
+					? 256
+					: lead !== undefined
+						? 320
+						: 192}
 			class="gap-1 overflow-hidden p-1"
-			onkeydown={keydown}
+			onkeydown={overlay !== undefined ? undefined : keydown}
 			on_escape_keydown={() => triggerEl?.focus({ preventScroll: true })}
 			on_open_auto_focus={(e: Event) => {
 				if (coarsePointer.current) e.preventDefault();
 			}}
 		>
-			{#if withSearch}
-				<input
-					bind:this={search}
-					role="combobox"
-					aria-autocomplete="list"
-					aria-expanded={open}
-					aria-controls={lb.id}
-					aria-activedescendant={activeOptionId}
-					class="h-8 w-full rounded-sm border-b bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground"
-					placeholder={search_placeholder ?? t('search')}
-					value={query}
-					oninput={(e) => {
-						query = e.currentTarget.value;
-						on_first = true;
-						const first = firstRow();
-						if (first !== undefined) lb.highlight(rowKey(first));
-						on_search?.(query);
-					}}
-				/>
-			{/if}
-			{@render header?.()}
-			<ul
-				bind:this={list}
-				id={lb.id}
-				class="max-h-64 overflow-x-hidden overflow-y-auto overscroll-contain outline-none"
-				role="listbox"
-				aria-multiselectable={props.multiple ? true : undefined}
-				tabindex="-1"
-			>
-				{#if win.on}<li
-						role="presentation"
-						style="height:{win.before}px"
-						{@attach win.anchor}
-					></li>{/if}
-				{#each win.slice(entries) as e, j (entryKey(win.start + j))}
-					{@const i = e.i}
-					{#if 'head' in e}
-						<li
+			{#if overlay !== undefined}
+				{@render overlay()}
+			{:else}
+				{#if withSearch}
+					<input
+						bind:this={search}
+						role="combobox"
+						aria-autocomplete="list"
+						aria-expanded={open}
+						aria-controls={lb.id}
+						aria-activedescendant={activeOptionId}
+						class="h-8 w-full rounded-sm border-b bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground"
+						placeholder={search_placeholder ?? t('search')}
+						value={query}
+						oninput={(e) => {
+							query = e.currentTarget.value;
+							on_first = true;
+							const first = firstRow();
+							if (first !== undefined) lb.highlight(rowKey(first));
+							on_search?.(query);
+						}}
+					/>
+				{/if}
+				{@render header?.()}
+				<ul
+					bind:this={list}
+					id={lb.id}
+					class="max-h-64 overflow-x-hidden overflow-y-auto overscroll-contain outline-none"
+					role="listbox"
+					aria-multiselectable={props.multiple ? true : undefined}
+					tabindex="-1"
+				>
+					{#if win.on}<li
 							role="presentation"
-							class="truncate px-2 pt-2 pb-1 text-overline text-muted-foreground"
-							title={e.head}
-							{@attach win.measure(entryKey(win.start + j))}
-						>
-							{e.head}
-						</li>
-					{:else}
-						{@const row = e.row}
-						{@const key = rowKey(row)}
-						{@const opt = lb.option_attrs(key)}
-						{@const selected =
-							row === null
-								? false
-								: isMultiple(props)
-									? props.value.includes(row.value)
-									: row.value === props.value}
-						{@const optionTitle =
-							row === null
-								? undefined
-								: (row.title ?? [row.label, row.description, row.suffix].filter(Boolean).join(' · '))}
-						<li
-							id={opt.id}
-							role="option"
-							aria-selected={selected}
-							data-highlighted={opt['data-highlighted']}
-							data-index={i}
-							data-value={row?.value ?? ''}
-							class={cn('min-w-0', actions && row !== null && 'flex items-center gap-1')}
-							{@attach win.measure(entryKey(win.start + j))}
-						>
-							<button
-								type="button"
-								tabindex="-1"
-								title={optionTitle}
+							style="height:{win.before}px"
+							{@attach win.anchor}
+						></li>{/if}
+					{#each win.slice(entries) as e, j (entryKey(win.start + j))}
+						{@const i = e.i}
+						{#if 'head' in e}
+							<li
+								role="presentation"
+								class="truncate px-2 pt-2 pb-1 text-overline text-muted-foreground"
+								title={e.head}
+								{@attach win.measure(entryKey(win.start + j))}
+							>
+								{e.head}
+							</li>
+						{:else if isCreateRow(e.row) && create_option != null}
+							{@const opt = lb.option_attrs(CREATE_KEY)}
+							<li
+								id={opt.id}
+								role="option"
+								aria-selected="false"
+								data-highlighted={opt['data-highlighted']}
+								data-index={i}
+								data-combobox-create
+								class={cn('min-w-0', shown.length > 0 && 'mt-0.5 border-t border-border/60 pt-0.5')}
+								{@attach win.measure(entryKey(win.start + j))}
+							>
+								<button
+									type="button"
+									tabindex="-1"
+									disabled={create_option.busy}
+									class={cn(
+										'flex h-8 w-full min-w-0 items-center gap-2 overflow-hidden rounded-sm px-2 text-left text-sm disabled:opacity-60',
+										i === active && 'bg-accent text-accent-foreground'
+									)}
+									onmousemove={() => {
+										on_first = false;
+										lb.highlight(CREATE_KEY);
+									}}
+									onclick={() => {
+										if (!create_option.busy) create_option.on_create();
+									}}
+								>
+									<span class="min-w-0 flex-1 truncate">
+										{#if create_option.prefix}<span class="text-muted-foreground"
+												>{create_option.prefix}{' '}</span
+											>{/if}<span class="font-medium">{create_option.label}</span>
+									</span>
+									<span
+										class="inline-flex size-5 shrink-0 items-center justify-center rounded bg-brand/12 text-brand-text"
+										aria-hidden="true"
+									>
+										{#if create_option.busy}
+											<Spinner class="size-3" />
+										{:else}
+											<Icon name="lucide:plus" class="size-3.5" />
+										{/if}
+									</span>
+								</button>
+							</li>
+						{:else if !isCreateRow(e.row)}
+							{@const row = e.row}
+							{@const key = rowKey(row)}
+							{@const opt = lb.option_attrs(key)}
+							{@const selected =
+								row === null
+									? false
+									: isMultiple(props)
+										? props.value.includes(row.value)
+										: row.value === props.value}
+							{@const optionTitle =
+								row === null
+									? undefined
+									: (row.title ??
+										[row.label, row.description, row.suffix].filter(Boolean).join(' · '))}
+							<li
+								id={opt.id}
+								role="option"
+								aria-selected={selected}
+								data-highlighted={opt['data-highlighted']}
+								data-selected={!props.multiple && selected ? 'true' : undefined}
+								data-index={i}
+								data-value={row?.value ?? ''}
 								class={cn(
-									'flex w-full min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-sm px-2 text-left text-sm',
-									row?.description ? 'h-12' : 'h-8',
-									i === active && 'bg-accent text-accent-foreground'
+									'relative min-w-0 rounded-sm',
+									actions && row !== null && 'flex items-center px-1',
+									i === active
+										? 'bg-accent text-accent-foreground'
+										: !props.multiple &&
+												selected &&
+												'bg-sidebar-accent/70 text-sidebar-accent-foreground'
 								)}
 								onmousemove={() => {
 									on_first = false;
 									lb.highlight(key);
 								}}
-								onclick={() => choose(row)}
+								{@attach win.measure(entryKey(win.start + j))}
 							>
-								{#if row === null}
-									<span class="min-w-0 flex-1 truncate text-muted-foreground">{t('none')}</span>
-								{:else}
-									{#if lead}{@render lead(row)}{:else if row.icon}<Icon
-											name={row.icon}
-											class="size-4 shrink-0 text-muted-foreground"
-										/>{/if}
-									<span class="min-w-0 flex-1 overflow-hidden">
-										<span class="block truncate">{row.label}</span>
-										{#if row.description}<span class="block truncate text-xs text-muted-foreground"
-												>{row.description}</span
-											>{/if}
-									</span>
-									{#if row.suffix}<span
-											class="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground"
-											>{row.suffix}</span
-										>{/if}
-									{#if props.multiple}<span
-											aria-hidden="true"
-											class={cn(
-												// its own fill: a box that is only a border vanishes on the highlighted row
-												'flex size-4 shrink-0 items-center justify-center rounded border border-input bg-background',
-												selected && 'border-primary bg-primary text-primary-foreground'
-											)}
-											>{#if selected}<Icon name="lucide:check" class="size-3" />{/if}</span
-										>{:else if selected || row.suffix}<span
-											class="flex size-3.5 shrink-0 items-center justify-center"
-											aria-hidden="true"
-											>{#if selected}<Icon name="lucide:check" class="size-3.5" />{/if}</span
-										>{/if}
+								{#if actions && row !== null}<span
+										class="shrink-0 empty:hidden"
+										data-combobox-actions>{@render actions(row)}</span
+									>{/if}
+								{#if !props.multiple && selected}
+									<span
+										aria-hidden="true"
+										class="pointer-events-none absolute top-1.5 bottom-1.5 left-0.5 w-0.5 rounded-full bg-brand"
+									></span>
 								{/if}
-							</button>
-							{#if actions && row !== null}<span class="shrink-0">{@render actions(row)}</span>{/if}
+								<button
+									type="button"
+									tabindex="-1"
+									title={optionTitle}
+									class={cn(
+										'flex w-full min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-sm text-left text-sm',
+										actions && row !== null ? 'px-1.5' : 'px-2',
+										row?.description ? 'h-12' : 'h-8'
+									)}
+									onclick={() => choose(row)}
+								>
+									{#if row === null}
+										<span class="min-w-0 flex-1 truncate text-muted-foreground">{t('none')}</span>
+									{:else}
+										{#if lead}{@render lead(row)}{:else if row.icon}<Icon
+												name={row.icon}
+												class="size-4 shrink-0 text-muted-foreground"
+											/>{/if}
+										<span class="min-w-0 flex-1 overflow-hidden">
+											<span
+												class={cn(
+													'block truncate',
+													!props.multiple && selected && 'font-semibold text-brand-text'
+												)}>{row.label}</span
+											>
+											{#if row.description}<span
+													class="block truncate text-xs text-muted-foreground"
+													>{row.description}</span
+												>{/if}
+										</span>
+										{#if row.suffix}<span
+												class="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground"
+												>{row.suffix}</span
+											>{/if}
+										{#if trail}<span class="flex shrink-0 items-center" data-combobox-trail
+												>{@render trail(row)}</span
+											>{/if}
+										{#if props.multiple}<span
+												aria-hidden="true"
+												class={cn(
+													// its own fill: a box that is only a border vanishes on the highlighted row
+													'flex size-4 shrink-0 items-center justify-center rounded border border-input bg-background',
+													selected && 'border-primary bg-primary text-primary-foreground'
+												)}
+												>{#if selected}<Icon name="lucide:check" class="size-3" />{/if}</span
+											>{/if}
+									{/if}
+								</button>
+							</li>
+						{/if}
+					{:else}
+						<li
+							class={status === 'idle' && empty ? undefined : 'p-2 text-xs text-muted-foreground'}
+						>
+							{#if status === 'idle' && empty}{@render empty()}{:else}{status === 'loading'
+									? t('search')
+									: status === 'failed'
+										? t('optionsUnavailable')
+										: t('noResults')}{/if}
 						</li>
-					{/if}
-				{:else}
-					<li
-						class={status === 'idle' && empty ? undefined : 'p-2 text-xs text-muted-foreground'}
-					>
-						{#if status === 'idle' && empty}{@render empty()}{:else}{status === 'loading'
-								? t('search')
-								: status === 'failed'
-									? t('optionsUnavailable')
-									: t('noResults')}{/if}
-					</li>
-				{/each}
-				{#if win.after > 0}<li role="presentation" style="height:{win.after}px"></li>{/if}
-			</ul>
-			{@render footer?.()}
+					{/each}
+					{#if win.after > 0}<li role="presentation" style="height:{win.after}px"></li>{/if}
+				</ul>
+				{@render footer?.()}
+			{/if}
 		</Popover.Content>
 	</Popover.Root>
 {/if}

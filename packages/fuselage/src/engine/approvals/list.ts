@@ -19,7 +19,7 @@ import type { EngineManifest } from '../manifest.ts';
 import type { ApprovalFilter } from '../../protocol/reads.ts';
 import type { Readable } from '../services.ts';
 import { k } from '../write/shared.ts';
-import { decisionsFor } from './machine.ts';
+import { decisionsFor } from './machine.kernel.ts';
 import { isExactRequester, participant, rolesOf } from './route.ts';
 import { Checkpoint, stepGates, StoredSnapshot } from './snapshot.ts';
 import { gates_sql, open_sql, record_op_sql, step_sql } from './sql.ts';
@@ -66,10 +66,17 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 	const table = (model: string) => cat.exposures.get(model)?.model.name ?? model;
 	const keyType = (model: string) => cat.models.get(model)?.fields.get('id')?.pg ?? 'text';
 	/** The fields of `model` the viewer reads: their granted queries' own layer, and the default query a participant reads. */
-	const readFields = (auth: Authority, model: string, participating: boolean): 'all' | ReadonlySet<string> => {
+	const readFields = (
+		auth: Authority,
+		model: string,
+		participating: boolean
+	): 'all' | ReadonlySet<string> => {
 		if (auth.admin) return 'all';
 		const fields = new Set<string>();
-		const queries = new Set([...Object.keys(auth.models[model]?.read ?? {}), ...(participating ? [DEFAULT_QUERY] : [])]);
+		const queries = new Set([
+			...Object.keys(auth.models[model]?.read ?? {}),
+			...(participating ? [DEFAULT_QUERY] : [])
+		]);
 		for (const query of queries) {
 			const layer = m.exposures[model]?.queries[query]?.[model]?.fields;
 			if (layer === 'all') return 'all';
@@ -91,22 +98,32 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 	 * checkpoint value (what rejection restores) differs from the row as it stands, of the fields the viewer reads. What
 	 * the model computes is left out of an update, since the fields behind it say it. One read for every request.
 	 */
-	const heldChanges = Effect.fn('Approvals.heldChanges')(function* (requests: readonly Stored[], auth: Authority) {
+	const heldChanges = Effect.fn('Approvals.heldChanges')(function* (
+		requests: readonly Stored[],
+		auth: Authority
+	) {
 		const out = new Map<string, { field: string; before: Json; after: Json }[]>();
-		const held = (a: Stored) => a.records.filter((r) => r.op !== 'create' && cat.models.has(r.model));
+		const held = (a: Stored) =>
+			a.records.filter((r) => r.op !== 'create' && cat.models.has(r.model));
 		const changing = requests.filter((a) => held(a).length > 0);
 		const own = new Map(
-			[...new Set(changing.flatMap((a) => held(a).map((r) => r.model)))].map((model) => [
-				model,
-				[...(cat.models.get(model)?.fields.values() ?? [])].filter(
-					(f) => !SYSTEM_COLUMN_SET.has(f.name)
-				)
-			] as const)
+			[...new Set(changing.flatMap((a) => held(a).map((r) => r.model)))].map(
+				(model) =>
+					[
+						model,
+						[...(cat.models.get(model)?.fields.values() ?? [])].filter(
+							(f) => !SYSTEM_COLUMN_SET.has(f.name)
+						)
+					] as const
+			)
 		);
 		if (own.size === 0) return out;
 		const params: string[] = [JSON.stringify(changing.map((a) => a.id))];
 		const arms = [...own].map(([model, fields]) => {
-			params.push(JSON.stringify(fields.map((f) => f.column)), JSON.stringify(fields.filter((f) => f.pg === 'numeric').map((f) => f.column)));
+			params.push(
+				JSON.stringify(fields.map((f) => f.column)),
+				JSON.stringify(fields.filter((f) => f.pg === 'numeric').map((f) => f.column))
+			);
 			const columns = `$${params.length - 1}::jsonb`,
 				texts = `$${params.length}::jsonb`;
 			// a decimal crosses as text, as a read gives it
@@ -173,10 +190,12 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 				]
 			});
 			const candidates = rows.map(toStored);
-			const asked = candidates.filter((a) =>
-				!participant(a, auth) && a.requester !== me && !a.log.some((entry) => entry.by === me)
+			const asked = candidates.filter(
+				(a) =>
+					!participant(a, auth) && a.requester !== me && !a.log.some((entry) => entry.by === me)
 			);
-			const read = asked.length === 0 ? [] : yield* readable(asked.map((a) => [a.model, a.record] as const));
+			const read =
+				asked.length === 0 ? [] : yield* readable(asked.map((a) => [a.model, a.record] as const));
 			const hidden = new Set(asked.filter((_, index) => read[index] !== true));
 			for (const candidate of candidates) {
 				if (!hidden.has(candidate)) seen.push(candidate);
@@ -255,19 +274,27 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 						...a.route.steps.flatMap((s) => stepGates(s).flatMap((g) => g.teams)),
 						...a.route.superseded_by
 					])
-				].map((id) => [id, (Object.hasOwn(graph.teams, id) ? graph.teams[id]?.name : undefined) ?? id])
+				].map((id) => [
+					id,
+					(Object.hasOwn(graph.teams, id) ? graph.teams[id]?.name : undefined) ?? id
+				])
 			),
 			user_names: Object.fromEntries(
-				[...new Set(a.route.steps.flatMap((s) => stepGates(s).flatMap((g) => g.users)))].map((id) => [
-					id,
-					name.get(id) ?? id
-				])
+				[...new Set(a.route.steps.flatMap((s) => stepGates(s).flatMap((g) => g.users)))].map(
+					(id) => [id, name.get(id) ?? id]
+				)
 			),
 			requester: who(a.requester),
 			log: a.log.map(({ by, ...entry }) => ({ ...entry, by: who(by) })),
-			records: a.records.map(({ model, id, op }) => {
+			records: a.records.map(({ model, id, op, rebased }) => {
 				const changed = changes.get(k(a.id, k(model, id))) ?? (op === 'update' ? [] : undefined);
-				return { model, id, op, ...(changed === undefined ? {} : { changes: changed }) };
+				return {
+					model,
+					id,
+					op,
+					...(rebased === true ? { rebased: true as const } : {}),
+					...(changed === undefined ? {} : { changes: changed })
+				};
 			}),
 			moves: decisionsFor(a.status, rolesOf(a, auth)),
 			mine: isExactRequester(a, auth),

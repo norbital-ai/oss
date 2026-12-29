@@ -8,7 +8,14 @@ import type { Authority, Bindings } from '../../contracts.ts';
 import { layered, type EngineManifest } from '../../manifest.ts';
 import { isList, isObj } from '../json.ts';
 import { clip } from '../schema.ts';
-import { joinedLinks, modelDetail, readFields, said, toldQueries, toldShapes } from './catalogue.ts';
+import {
+	joinedLinks,
+	modelDetail,
+	readFields,
+	said,
+	toldQueries,
+	toldShapes
+} from './catalogue.ts';
 import { settingsLines, skillText } from './describe.ts';
 import { readQueries } from './helpers.ts';
 import { labelledBy, labelOf } from './labels.ts';
@@ -148,7 +155,10 @@ const filled = (row: Json | undefined): string =>
 	isObj(row)
 		? clip(
 				Object.fromEntries(
-					Object.entries(row).filter(([, value]) => value !== null && value !== '' && !(isObj(value) && Object.keys(value).length === 0))
+					Object.entries(row).filter(
+						([, value]) =>
+							value !== null && value !== '' && !(isObj(value) && Object.keys(value).length === 0)
+					)
 				),
 				ROW_CHARS
 			)
@@ -178,7 +188,10 @@ const rowFacts = Effect.fn('AgentTool.rowFacts')(function* (
 	) =>
 		of.length === 0
 			? Effect.succeed(null)
-			: told(x, Object.fromEntries(of.map((one) => [one.model, { query: one.query, ...node(one) }])));
+			: told(
+					x,
+					Object.fromEntries(of.map((one) => [one.model, { query: one.query, ...node(one) }]))
+				);
 	const [totals, one, ...counts] = yield* Effect.all(
 		[
 			answerOf(asked, ({ days }) => ({
@@ -228,7 +241,9 @@ const linkRows = Effect.fn('AgentTool.linkRows')(function* (
 	if (asked.length === 0) return [];
 	const result = yield* told(
 		x,
-		Object.fromEntries(asked.map(({ model, query, fields }) => [model, { query, fields, limit: LISTED }]))
+		Object.fromEntries(
+			asked.map(({ model, query, fields }) => [model, { query, fields, limit: LISTED }])
+		)
 	);
 	const lines = asked.flatMap((one) => {
 		const rows = rowsOf(result, one.model).filter(isObj),
@@ -249,14 +264,24 @@ const aboutModel = (m: EngineManifest, model: string): string => {
 };
 
 /** How one request reads these models, in their own names: the nearest pattern is the one a script copies. */
-const howToRead = (m: EngineManifest, a: Authority, models: readonly string[]): readonly string[] => {
-	const reads = models.flatMap((model) => toldQueries(m, a, model).slice(0, 1).map((query) => ({ model, query }))),
+const howToRead = (
+	m: EngineManifest,
+	a: Authority,
+	models: readonly string[]
+): readonly string[] => {
+	const reads = models.flatMap((model) =>
+			toldQueries(m, a, model)
+				.slice(0, 1)
+				.map((query) => ({ model, query }))
+		),
 		[first] = reads;
 	if (first === undefined) return [];
 	const read = ({ model, query }: { readonly model: string; readonly query: string }) =>
 			`ctx.query.${model}({ name: ${JSON.stringify(query)} })`,
 		fields = layered(m).models[first.model]?.fields ?? {},
-		kind = readFields(m, a, first.model).find((field) => ['enum', 'state'].includes(fields[field]?.kind ?? ''));
+		kind = readFields(m, a, first.model).find((field) =>
+			['enum', 'state'].includes(fields[field]?.kind ?? '')
+		);
 	return [
 		`return await Promise.all([${reads.map((one) => read(one)).join(', ')}]); A figure: aggregate: { count: true } beside name.${kind === undefined ? '' : ` By group: aggregate: { count: true, by: [${JSON.stringify(kind)}] }.`}`
 	];
@@ -270,9 +295,11 @@ export const briefing = Effect.fn('AgentTool.briefing')(function* (
 	changes: boolean,
 	part: (name: string) => string | undefined
 ) {
-	const { [MODEL]: models = [], [SKILL]: named = [], [PART]: parts = [] } = Object.groupBy(keys, (key) =>
-			key.slice(0, key.indexOf(':') + 1)
-		),
+	const {
+			[MODEL]: models = [],
+			[SKILL]: named = [],
+			[PART]: parts = []
+		} = Object.groupBy(keys, (key) => key.slice(0, key.indexOf(':') + 1)),
 		nameOf = (key: string) => key.slice(key.indexOf(':') + 1),
 		asked = models.map(nameOf),
 		{ manifest } = x.engine,
@@ -292,7 +319,9 @@ export const briefing = Effect.fn('AgentTool.briefing')(function* (
 		]),
 		...links,
 		...parts.flatMap((key) => part(nameOf(key)) ?? []),
-		...(keys.includes(SETTINGS) ? yield* settingsLines({ db: x.engine.db, signup: manifest.workspace.signup }) : []),
+		...(keys.includes(SETTINGS)
+			? yield* settingsLines({ db: x.engine.db, signup: manifest.workspace.signup })
+			: []),
 		...named.map(nameOf).flatMap((name) => {
 			const skill = x.skills[name];
 			return skill === undefined ? [] : [`\n[Skill ${name}]`, skillText(skill)];

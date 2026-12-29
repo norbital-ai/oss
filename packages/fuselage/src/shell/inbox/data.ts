@@ -41,14 +41,20 @@ const inboxOf = (
 		count: count?.rows ?? []
 	}).pipe(
 		Effect.mapError((e) => FuselageError.make('internal', 'decode', String(e))),
-		Effect.flatMap((rows) => Effect.map(visibleRequests(db, auth, open?.rows ?? []), (requests) => ({
-			requests,
-			unread: rows.count[0]?.unread ?? 0,
-			notices: rows.notices.map(readNotice)
-		})))
+		Effect.flatMap((rows) =>
+			Effect.map(visibleRequests(db, auth, open?.rows ?? []), (requests) => ({
+				requests,
+				unread: rows.count[0]?.unread ?? 0,
+				notices: rows.notices.map(readNotice)
+			}))
+		)
 	);
 
-export const inbox = Effect.fn('shell.inbox')(function* (db: TenantDbShape, auth: Authority, readNotice: (row: NoticeRow) => NoticeRow = syncNoticeReader()) {
+export const inbox = Effect.fn('shell.inbox')(function* (
+	db: TenantDbShape,
+	auth: Authority,
+	readNotice: (row: NoticeRow) => NoticeRow = syncNoticeReader()
+) {
 	const a = auth.actor;
 	if (a.kind !== 'member' || a.external) return { requests: [], notices: [], unread: 0 };
 	return yield* inboxOf(db, auth, yield* db.read(inboxReads(auth, a.id)), readNotice);

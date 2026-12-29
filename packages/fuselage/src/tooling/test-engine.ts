@@ -2,10 +2,10 @@
 // in one scoped Layer, so fuselage-cli's kit names this one entry instead of the internals it is built from.
 import { input_schema, type Kind } from '@norbital-ai/store/kind';
 import { SYSTEM_COLUMNS, q } from '@norbital-ai/store';
-import * as NodeChildProcessSpawner from '@effect/platform-node/NodeChildProcessSpawner';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
-import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
-import * as NodePath from '@effect/platform-node/NodePath';
+import * as BunChildProcessSpawner from '@effect/platform-bun/BunChildProcessSpawner';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
+import * as BunFileSystem from '@effect/platform-bun/BunFileSystem';
+import * as BunPath from '@effect/platform-bun/BunPath';
 import {
 	Clock,
 	Context,
@@ -184,7 +184,12 @@ import { FuselageHost, FuselageHostLive } from '../protocol/host.ts';
 import { SessionAuthority, bindings } from '../protocol/http.ts';
 import { PublicPages, public_pages } from '../protocol/pages.ts';
 import { by_model } from '../decl/runtime/by-model.ts';
-import { decode_read_request, plan_read_request, type ReadLayersJson, type ReadPlan } from '../protocol/read-request.ts';
+import {
+	decode_read_request,
+	plan_read_request,
+	type ReadLayersJson,
+	type ReadPlan
+} from '../protocol/read-request.ts';
 import { declared_layers } from '../protocol/reads.ts';
 import { RowLevelFields, RowStateFields } from '../protocol/record-contracts.ts';
 import { ActReply, NoticeLink, QReply, WireError } from '../protocol/schema.ts';
@@ -465,7 +470,9 @@ type Kit = {
 		message: string
 	): Effect.Effect<void, KitInvalid>;
 	/** An automation's own writes, under this caller's authority. */
-	body_writer(who: Holder | Authority): Effect.Effect<Writer & Pick<Caller, 'wire_act'>, FuselageError>;
+	body_writer(
+		who: Holder | Authority
+	): Effect.Effect<Writer & Pick<Caller, 'wire_act'>, FuselageError>;
 	readonly fakes: Fakes;
 	/**
 	 * The workspace's real integration sync runner: `read` runs a remote sync's read, `deliver` drains committed writes, `write`
@@ -782,7 +789,9 @@ const nativeAnswers = (manifest: EngineManifest) => {
 	/** A decoder's values under the static type their request names; the refinement is the decoder's own type side. */
 	const claimed = <A>(schema: Schema.Decoder<unknown>) => {
 		const valid = Schema.is(Schema.toType(schema));
-		return schema.pipe(Schema.decodeTo(Schema.declare((value: unknown): value is A => valid(value))));
+		return schema.pipe(
+			Schema.decodeTo(Schema.declare((value: unknown): value is A => valid(value)))
+		);
 	};
 	/** The returned value's type comes from its actual decoder. */
 	const native = <A>(make: () => Schema.Decoder<A>, value: unknown) =>
@@ -811,7 +820,10 @@ const nativeAnswers = (manifest: EngineManifest) => {
 			),
 		/** A layer map's answer, per root (`wire_query`). */
 		wire: (request: unknown, value: unknown) =>
-			native(() => Schema.Struct(Object.fromEntries(answersOf(decode_read_request(request)))), value),
+			native(
+				() => Schema.Struct(Object.fromEntries(answersOf(decode_read_request(request)))),
+				value
+			),
 		history: <C>(model: string, value: unknown) =>
 			native(() => claimed<KitHistory<C>>(revisions(model)), value),
 		run: <A = unknown>(name: string, value: unknown) =>
@@ -854,8 +866,8 @@ function markedTransforms(manifest: EngineManifest, names: ReadonlySet<string>):
 	}
 	return { ...manifest, exposures };
 }
-const node = NodeChildProcessSpawner.layer.pipe(
-	Layer.provideMerge(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, NodeCrypto.layer))
+const node = BunChildProcessSpawner.layer.pipe(
+	Layer.provideMerge(Layer.mergeAll(BunFileSystem.layer, BunPath.layer, BunCrypto.layer))
 );
 
 /** A deterministic, zero-cost System 1 responder for tests: prefer the `respond` choice, otherwise the first choice, and return zero scores. */
@@ -1345,7 +1357,7 @@ export const test_engine = <P extends TestPorts = never>(
 			const hostPorts =
 				overrides === undefined ? ports : Layer.merge(ports, Layer.succeedContext(overrides));
 			const identityHost: IdentityHost = yield* make_identity_host({
-				audit: yield* audit_shape(auditStore.port).pipe(Effect.provide(NodeCrypto.layer)),
+				audit: yield* audit_shape(auditStore.port).pipe(Effect.provide(BunCrypto.layer)),
 				db,
 				now: Effect.sync(() => new Date(now)),
 				windows: new RateWindows(),
@@ -1358,7 +1370,7 @@ export const test_engine = <P extends TestPorts = never>(
 				locale: m.workspace.locale,
 				writes: triggers_of(m).writes,
 				...(signup_of(m) === undefined ? {} : { signup: signup_of(m) })
-			}).pipe(Effect.provide(NodeCrypto.layer));
+			}).pipe(Effect.provide(BunCrypto.layer));
 			const findModules = (start: string): string | undefined => {
 				let dir = start;
 				for (;;) {
@@ -1451,8 +1463,14 @@ export const test_engine = <P extends TestPorts = never>(
 						run: (batch, reader, bindings, from) =>
 							Effect.suspend(() => {
 								if (failures.length > 0) {
-									const names = new Set(batch.flatMap((read) => (read.kind === 'request' ? read.roots.map(({ root }) => root) : [])));
-									const index = failures.findIndex(({ roots }) => roots.every((name) => names.has(name)));
+									const names = new Set(
+										batch.flatMap((read) =>
+											read.kind === 'request' ? read.roots.map(({ root }) => root) : []
+										)
+									);
+									const index = failures.findIndex(({ roots }) =>
+										roots.every((name) => names.has(name))
+									);
 									const [failure] = index < 0 ? [] : failures.splice(index, 1);
 									if (failure) return Effect.fail(DbError.make('XX000', failure.message));
 								}
@@ -1521,12 +1539,12 @@ export const test_engine = <P extends TestPorts = never>(
 				enter: (work) => work.pipe(Effect.provide(hostContext)),
 				admit: (work) => work.pipe(Effect.provide(hostContext)),
 				credentials: yield* credentials(db, Context.get(engineContext, Secrets)).pipe(
-					Effect.provide(NodeCrypto.layer)
+					Effect.provide(BunCrypto.layer)
 				),
 				public_url,
 				tcp: loopback_tcp_port,
 				log: () => {}
-			}).pipe(Effect.provide(NodeCrypto.layer));
+			}).pipe(Effect.provide(BunCrypto.layer));
 			const renderer =
 				artifact === undefined
 					? Option.none()
@@ -1611,53 +1629,55 @@ export const test_engine = <P extends TestPorts = never>(
 					const personalMcp =
 						who.personalMcp ??
 						(actor.kind === 'member' && !actor.external
-							? (yield* Effect.orDie(Effect.andThen(flush, agentSettings(inner)))).personal_mcp === true
+							? (yield* Effect.orDie(Effect.andThen(flush, agentSettings(inner)))).personal_mcp ===
+								true
 							: false);
 					if (actor.kind !== 'member' || who.teamTree !== undefined || actor.teams.length === 0)
 						return yield* compile_authority(m, { ...who, personalMcp }, `test:${randomUUID()}`);
 					// a member's teams scope as a sign-in resolves them: each team and every team under it, as the graph stands
 					const graph = yield* Effect.orDie(Effect.andThen(flush, teamGraph(inner, true)));
 					const teamTree = [...new Set(actor.teams.flatMap((team) => closure(graph, team)))];
-					return yield* compile_authority(m, { ...who, teamTree, personalMcp }, `test:${randomUUID()}`);
+					return yield* compile_authority(
+						m,
+						{ ...who, teamTree, personalMcp },
+						`test:${randomUUID()}`
+					);
 				});
 			const body_writer: Kit['body_writer'] = (who) =>
-				Effect.map(
-					authorityOf(who),
-					(authority) => {
-						const wire_act = (acts: WireActs, options: WriteOptions = {}) =>
-							Effect.gen(function* () {
-								const decoded = yield* wireJson(acts).pipe(
-									Effect.flatMap((input) => decode_acts(m, input, options)),
-									Effect.mapError(
-										(error) =>
-											new ActRefused({
-												code: error instanceof FuselageError ? error.code : 'invalid_input',
-												message: error.message
-											})
-									)
-								);
-								const b = yield* bindings;
-								const key = options.key ?? randomUUID();
-								const { outcome } = yield* calls
-									.acts({
-										name: 'act',
-										acts: decoded.acts,
-										outputs: decoded.outputs,
-										key,
-										issuedAt: b.now,
-										authority,
-										bindings: b,
-										invocationId: key,
-										from: 'Server'
-									})
-									.pipe(Effect.orDie);
-								const failure = act_failure(outcome);
-								if (Option.isSome(failure)) return yield* Effect.fail(failure.value);
-								return yield* answer.acts(outcome, acts).pipe(Effect.orDie);
-							}).pipe(Effect.provide(hostContext));
-						return { ...writer(wire_act), wire_act };
-					}
-				);
+				Effect.map(authorityOf(who), (authority) => {
+					const wire_act = (acts: WireActs, options: WriteOptions = {}) =>
+						Effect.gen(function* () {
+							const decoded = yield* wireJson(acts).pipe(
+								Effect.flatMap((input) => decode_acts(m, input, options)),
+								Effect.mapError(
+									(error) =>
+										new ActRefused({
+											code: error instanceof FuselageError ? error.code : 'invalid_input',
+											message: error.message
+										})
+								)
+							);
+							const b = yield* bindings;
+							const key = options.key ?? randomUUID();
+							const { outcome } = yield* calls
+								.acts({
+									name: 'act',
+									acts: decoded.acts,
+									outputs: decoded.outputs,
+									key,
+									issuedAt: b.now,
+									authority,
+									bindings: b,
+									invocationId: key,
+									from: 'Server'
+								})
+								.pipe(Effect.orDie);
+							const failure = act_failure(outcome);
+							if (Option.isSome(failure)) return yield* Effect.fail(failure.value);
+							return yield* answer.acts(outcome, acts).pipe(Effect.orDie);
+						}).pipe(Effect.provide(hostContext));
+					return { ...writer(wire_act), wire_act };
+				});
 			const caller = (authority: Authority, address = '203.0.113.7'): Caller => {
 				const key = randomUUID();
 				authorities.set(key, authority);
@@ -1739,10 +1759,13 @@ export const test_engine = <P extends TestPorts = never>(
 					read('view', [request]).pipe(
 						Effect.flatMap((value) => answer.wire(request, value).pipe(Effect.mapError(readError)))
 					);
-				const callerQuery = by_model<KitQuery>((model) => (asked: unknown) =>
-					read('query', [model, asked]).pipe(
-						Effect.flatMap((value) => answer.read(model, asked, value).pipe(Effect.mapError(readError)))
-					)
+				const callerQuery = by_model<KitQuery>(
+					(model) => (asked: unknown) =>
+						read('query', [model, asked]).pipe(
+							Effect.flatMap((value) =>
+								answer.read(model, asked, value).pipe(Effect.mapError(readError))
+							)
+						)
 				);
 				// History crosses with its full options object, including the query it is shown by.
 				const history = <C extends string>(
@@ -1751,7 +1774,9 @@ export const test_engine = <P extends TestPorts = never>(
 					options: HistoryOptions<C> = {}
 				) => {
 					return read('history', [model, id, options]).pipe(
-						Effect.flatMap((value) => answer.history<C>(model, value).pipe(Effect.mapError(readError)))
+						Effect.flatMap((value) =>
+							answer.history<C>(model, value).pipe(Effect.mapError(readError))
+						)
 					);
 				};
 				const wire_act = (acts: WireActs, opts?: WriteOptions) =>

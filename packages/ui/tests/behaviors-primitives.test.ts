@@ -58,17 +58,23 @@ it('exercises watch, Debounced, use_debounce, PersistedState, floating, portal, 
 		await vi.advanceTimersByTimeAsync(50);
 		await tick();
 		expect(debouncedCalls).toEqual(['v-2']);
-		expect(must(target.querySelector('[data-testid="debounced-val"]'), 'debounced-val').textContent).toBe('2');
+		expect(
+			must(target.querySelector('[data-testid="debounced-val"]'), 'debounced-val').textContent
+		).toBe('2');
 
 		// PersistedState writes to localStorage
 		const persistBtn = must(
 			target.querySelector<HTMLButtonElement>('[data-testid="toggle-persist"]'),
 			'toggle-persist'
 		);
-		expect(must(target.querySelector('[data-testid="persisted-val"]'), 'persisted-val').textContent).toBe('light');
+		expect(
+			must(target.querySelector('[data-testid="persisted-val"]'), 'persisted-val').textContent
+		).toBe('light');
 		persistBtn.click();
 		flushSync();
-		expect(must(target.querySelector('[data-testid="persisted-val"]'), 'persisted-val').textContent).toBe('dark');
+		expect(
+			must(target.querySelector('[data-testid="persisted-val"]'), 'persisted-val').textContent
+		).toBe('dark');
 		expect(window.localStorage.getItem('nb:test:pref')).toBe('"dark"');
 
 		// 2. Floating: opens anchored, flips to top when anchor is near viewport bottom, dismisses on Escape
@@ -79,7 +85,10 @@ it('exercises watch, Debounced, use_debounce, PersistedState, floating, portal, 
 		anchor.getBoundingClientRect = () => new DOMRect(40, 740, 100, 32);
 		anchor.click();
 		flushSync();
-		const floatEl = must(target.querySelector<HTMLElement>('[data-testid="float-content"]'), 'float-content');
+		const floatEl = must(
+			target.querySelector<HTMLElement>('[data-testid="float-content"]'),
+			'float-content'
+		);
 		floatEl.getBoundingClientRect = () => new DOMRect(0, 0, 180, 120);
 		window.dispatchEvent(new Event('resize'));
 		await vi.advanceTimersByTimeAsync(25);
@@ -91,87 +100,139 @@ it('exercises watch, Debounced, use_debounce, PersistedState, floating, portal, 
 		expect(window.innerHeight - Number.parseFloat(floatEl.style.bottom)).toBe(740 - 6);
 		expect(floatEl.style.opacity).toBe('');
 		expect(floatEl.getAttribute('data-side')).toBe('top');
-		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+		document.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+		);
 		flushSync();
 		expect(floatDismissals).toEqual(['escape']);
 		expect(target.querySelector('[data-testid="float-content"]')).toBeNull();
 
 		// 3. Portal + PortalConfig: mounts into configured portal_host, moves back in-place when disabled
-		const portaled = must(portalHost.querySelector('[data-testid="portaled-box"]'), 'portaled-box in host');
+		const portaled = must(
+			portalHost.querySelector('[data-testid="portaled-box"]'),
+			'portaled-box in host'
+		);
 		expect(portaled.textContent?.trim()).toBe('portaled text');
-		expect(target.querySelector('[data-testid="portal-origin"] [data-testid="portaled-box"]')).toBeNull();
+		expect(
+			target.querySelector('[data-testid="portal-origin"] [data-testid="portaled-box"]')
+		).toBeNull();
 		must(
 			target.querySelector<HTMLButtonElement>('[data-testid="toggle-portal-disabled"]'),
 			'toggle-portal-disabled'
 		).click();
 		flushSync();
-		expect(target.querySelector('[data-testid="portal-origin"] [data-testid="portaled-box"]')).not.toBeNull();
+		expect(
+			target.querySelector('[data-testid="portal-origin"] [data-testid="portaled-box"]')
+		).not.toBeNull();
 
 		// 4. Pin input: typing fills cells and fires on_complete at max_length
-		const pinInput = must(target.querySelector<HTMLInputElement>('[data-testid="pin-input"]'), 'pin-input');
+		const pinInput = must(
+			target.querySelector<HTMLInputElement>('[data-testid="pin-input"]'),
+			'pin-input'
+		);
 		pinInput.value = '4821';
 		pinInput.dispatchEvent(new Event('input', { bubbles: true }));
 		flushSync();
-		expect(must(target.querySelector('[data-testid="pin-wrap"]'), 'pin-wrap').getAttribute('data-pin-value')).toBe('4821');
+		expect(
+			must(target.querySelector('[data-testid="pin-wrap"]'), 'pin-wrap').getAttribute(
+				'data-pin-value'
+			)
+		).toBe('4821');
 		expect(pinCompleted).toEqual(['4821']);
-		expect(must(target.querySelector('[data-pin-cell="3"]'), 'cell 3').textContent?.trim()).toBe('1');
+		expect(must(target.querySelector('[data-pin-cell="3"]'), 'cell 3').textContent?.trim()).toBe(
+			'1'
+		);
 
 		// 5. Date field: ArrowUp cycles day, multi-digit typing "05" buffers leading 0 without premature commit
 		const dateWrap = must(target.querySelector('[data-testid="date-field"]'), 'date-field');
 		const daySeg = must(dateWrap.querySelector<HTMLElement>('[data-segment="day"]'), 'day seg');
-		daySeg.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+		daySeg.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })
+		);
 		flushSync();
 		expect(dateWrap.getAttribute('data-date-value')).toBe('2026-03-16');
 
-		const monthSeg = must(dateWrap.querySelector<HTMLElement>('[data-segment="month"]'), 'month seg');
-		monthSeg.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true, cancelable: true }));
+		const monthSeg = must(
+			dateWrap.querySelector<HTMLElement>('[data-segment="month"]'),
+			'month seg'
+		);
+		monthSeg.dispatchEvent(
+			new KeyboardEvent('keydown', { key: '0', bubbles: true, cancelable: true })
+		);
 		flushSync();
 		// Leading "0" is buffered, date not yet mutated to month 01
 		expect(dateWrap.getAttribute('data-date-value')).toBe('2026-03-16');
-		monthSeg.dispatchEvent(new KeyboardEvent('keydown', { key: '5', bubbles: true, cancelable: true }));
+		monthSeg.dispatchEvent(
+			new KeyboardEvent('keydown', { key: '5', bubbles: true, cancelable: true })
+		);
 		flushSync();
 		expect(dateWrap.getAttribute('data-date-value')).toBe('2026-05-16');
 
 		// Backspace clears date value
-		daySeg.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }));
+		daySeg.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true })
+		);
 		flushSync();
 		expect(dateWrap.getAttribute('data-date-value')).toBe('');
 
 		// 6. Time field: ArrowUp cycles hour, numeric entry updates minute
 		const timeWrap = must(target.querySelector('[data-testid="time-field"]'), 'time-field');
 		const hourSeg = must(timeWrap.querySelector<HTMLElement>('[data-segment="hour"]'), 'hour seg');
-		hourSeg.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+		hourSeg.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })
+		);
 		flushSync();
 		expect(timeWrap.getAttribute('data-time-value')).toBe('10:30:00');
-		const minSeg = must(timeWrap.querySelector<HTMLElement>('[data-segment="minute"]'), 'minute seg');
-		minSeg.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true, cancelable: true }));
-		minSeg.dispatchEvent(new KeyboardEvent('keydown', { key: '5', bubbles: true, cancelable: true }));
+		const minSeg = must(
+			timeWrap.querySelector<HTMLElement>('[data-segment="minute"]'),
+			'minute seg'
+		);
+		minSeg.dispatchEvent(
+			new KeyboardEvent('keydown', { key: '4', bubbles: true, cancelable: true })
+		);
+		minSeg.dispatchEvent(
+			new KeyboardEvent('keydown', { key: '5', bubbles: true, cancelable: true })
+		);
 		flushSync();
 		expect(timeWrap.getAttribute('data-time-value')).toBe('10:45:00');
 
 		// 7. Single calendar: month nav & day selection
 		const singleWrap = must(target.querySelector('[data-testid="single-cal"]'), 'single-cal');
 		expect(singleWrap.getAttribute('data-month')).toBe('2026-04-01');
-		must(target.querySelector<HTMLButtonElement>('[data-testid="single-next"]'), 'single-next').click();
+		must(
+			target.querySelector<HTMLButtonElement>('[data-testid="single-next"]'),
+			'single-next'
+		).click();
 		flushSync();
 		expect(singleWrap.getAttribute('data-month')).toBe('2026-05-01');
-		must(singleWrap.querySelector<HTMLButtonElement>('[data-single-day="2026-05-12"]'), '2026-05-12').click();
+		must(
+			singleWrap.querySelector<HTMLButtonElement>('[data-single-day="2026-05-12"]'),
+			'2026-05-12'
+		).click();
 		flushSync();
 		expect(singleWrap.getAttribute('data-selected')).toBe('2026-05-12');
 
 		// 8. Range calendar: 2 months rendered, reverse click order normalizes start <= end
 		const rangeWrap = must(target.querySelector('[data-testid="range-cal"]'), 'range-cal');
 		expect(rangeWrap.getAttribute('data-months')).toBe('2');
-		must(rangeWrap.querySelector<HTMLButtonElement>('[data-range-day="2026-05-20"]'), '2026-05-20').click();
+		must(
+			rangeWrap.querySelector<HTMLButtonElement>('[data-range-day="2026-05-20"]'),
+			'2026-05-20'
+		).click();
 		flushSync();
 		expect(rangeWrap.getAttribute('data-start')).toBe('2026-05-20');
 		expect(rangeWrap.getAttribute('data-end')).toBe('');
-		must(rangeWrap.querySelector<HTMLButtonElement>('[data-range-day="2026-05-10"]'), '2026-05-10').click();
+		must(
+			rangeWrap.querySelector<HTMLButtonElement>('[data-range-day="2026-05-10"]'),
+			'2026-05-10'
+		).click();
 		flushSync();
 		expect(rangeWrap.getAttribute('data-start')).toBe('2026-05-10');
 		expect(rangeWrap.getAttribute('data-end')).toBe('2026-05-20');
 		expect(
-			must(rangeWrap.querySelector('[data-range-day="2026-05-15"]'), '2026-05-15').hasAttribute('data-selected')
+			must(rangeWrap.querySelector('[data-range-day="2026-05-15"]'), '2026-05-15').hasAttribute(
+				'data-selected'
+			)
 		).toBe(true);
 
 		unmount(view);

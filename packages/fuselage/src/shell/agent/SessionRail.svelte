@@ -222,7 +222,9 @@
 							<dl class="grid gap-1 tabular-nums">
 								{#if models.chosen !== null && !picks_model}<div class="flex justify-between gap-2">
 										<dt class="text-muted-foreground">{t('Model')}</dt>
-										<dd class="min-w-0 truncate" data-context-model>{models.label(models.chosen)}</dd>
+										<dd class="min-w-0 truncate" data-context-model>
+											{models.label(models.chosen)}
+										</dd>
 									</div>{/if}
 								{#each usage as { name, value, part = false } (name)}
 									<div class="flex justify-between gap-2 {part ? 'pl-3' : ''}">
@@ -235,7 +237,10 @@
 					</RailFold>
 				</div>
 				<div data-rail="changes">
-					<RailFold title={t('Changes')} aside={receipts.length === 0 ? '' : String(receipts.length)}>
+					<RailFold
+						title={t('Changes')}
+						aside={receipts.length === 0 ? '' : String(receipts.length)}
+					>
 						{#if receipts.length > 0}<ChangeList {receipts} icon="lucide:circle-check" {t} />
 						{:else}<p class="text-muted-foreground">{t('Nothing changed yet.')}</p>{/if}
 					</RailFold>

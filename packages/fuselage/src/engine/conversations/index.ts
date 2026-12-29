@@ -135,15 +135,18 @@ const Queued = Schema.Struct({
 });
 const Due = Schema.Struct({ ...CapturedResult.fields, due: Schema.NullOr(Schema.String) });
 const source_changed = (event: 'message' | 'clear') =>
-	FuselageError.make('source_changed', 'admission',
-		`The integration import start changed; redeliver this ${event}.`);
+	FuselageError.make(
+		'source_changed',
+		'admission',
+		`The integration import start changed; redeliver this ${event}.`
+	);
 export function conversations(cfg: ConversationsConfig) {
 	const { manifest: m, db } = cfg.engine;
 	const newId = cfg.crypto.uuidV7();
 	const clock =
 		cfg.clock ?? Clock.currentTimeMillis.pipe(Effect.map((now) => new Date(now).toISOString()));
 	const announce = (at: string | null | undefined) =>
-		at == null ? Effect.void : cfg.announce?.(at) ?? Effect.void;
+		at == null ? Effect.void : (cfg.announce?.(at) ?? Effect.void);
 	const instanceOf = Effect.fn('Agents.instanceOf')(function* (id: string) {
 		const found = yield* db.one(
 			Schema.Struct({
@@ -247,7 +250,8 @@ export function conversations(cfg: ConversationsConfig) {
 				Effect.mapError((error) => FuselageError.make('files', 'facility', error.message, error))
 			);
 			const id = stableId('file', instance, inbound.id, String(i));
-			capturePiece(c,
+			capturePiece(
+				c,
 				`f${i}`,
 				'sys_file',
 				`INSERT INTO sys_file (id, name, mime, size, key, sha256, field, created_at) SELECT ${c.p(id)}, ${c.p(a.name)}, ${c.p(mime)},
@@ -395,12 +399,7 @@ export function conversations(cfg: ConversationsConfig) {
 		}
 		// a served mailbox: a conversation the workspace opened to its recipients is joined as linked; any other is the
 		// (thread, sender) pair's own, so a stranger in a thread never joins another sender's conversation
-		if (
-			inst.kind === 'email' &&
-			inst.owner === null &&
-			normalized.thread !== '' &&
-			!linkedOpen
-		) {
+		if (inst.kind === 'email' && inst.owner === null && normalized.thread !== '' && !linkedOpen) {
 			const peer =
 				normalized.direction === 'outbound'
 					? (emailRecipientsOf(normalized.email)[0] ?? normalized.sender)
@@ -568,7 +567,8 @@ export function conversations(cfg: ConversationsConfig) {
 				const inputs = stored.map((ref) =>
 					Predicate.isObject(ref) ? { ...ref, message: id } : ref
 				);
-				capturePiece(c,
+				capturePiece(
+					c,
 					'conv',
 					'sys_conversation',
 					`INSERT INTO sys_conversation (id, integration, thread, kind, title, envoy, participants, inputs) SELECT ${c.p(conv)}, ${c.p(inst.id)}, ${c.p(inbound.thread)},
@@ -605,7 +605,8 @@ export function conversations(cfg: ConversationsConfig) {
 			WHERE sys_message.deleted_at IS NULL AND (excluded.version > sys_message.version OR (sys_message.source_at IS NULL AND excluded.source_at IS NOT NULL))`
 		}
 		`,
-						(before, after) => `(xmax = 0) AS inserted, to_jsonb(${before}) AS o, to_jsonb(${after}) AS n`,
+						(before, after) =>
+							`(xmax = 0) AS inserted, to_jsonb(${before}) AS o, to_jsonb(${after}) AS n`,
 						`(SELECT coalesce(jsonb_agg(f.e - 'message' ORDER BY f.at), '[]'::jsonb)
 						FROM jsonb_array_elements(coalesce((SELECT inputs FROM conv),
 							(SELECT inputs FROM sys_conversation WHERE id = ${c.p(conv)}), '[]'::jsonb)) WITH ORDINALITY AS f(e, at)
@@ -616,24 +617,53 @@ export function conversations(cfg: ConversationsConfig) {
 					'changed',
 					`SELECT * FROM msg WHERE inserted OR ${inbound.deleted ? 'true' : 'false'} OR EXISTS (SELECT 1 FROM previous WHERE version < ${c.p(inbound.version)})`
 				);
-				const liveEnvoyCandidate = origin === 'live' && !inbound.deleted && direction === 'inbound' && !personal;
+				const liveEnvoyCandidate =
+					origin === 'live' && !inbound.deleted && direction === 'inbound' && !personal;
 				const mail = inbound.email;
-				if (!personal && !inbound.deleted && direction === 'inbound' && (mail !== null ? inbound.references.length > 0 : inbound.reply_to !== null)) {
-					const refs = mail !== null ? [...inbound.references, providerThread(inbound.thread)] : [inbound.reply_to];
-					const headers = mail !== null && Predicate.isObject(mail['headers'])
-						? Object.fromEntries(Object.entries(mail['headers']).map(([key, value]) => [key, String(value)])) : {};
-					const automatic = mail !== null && is_auto_reply(headers, typeof mail['subject'] === 'string' ? mail['subject'] : '');
-					const reply: Json = mail !== null ? { ...mail, attachments: stored } : {
-						id: inbound.id, thread: inbound.thread, sent_at: inbound.sent_at,
-						from: { handle: inbound.sender, name: inbound.sender_name },
-						reply_to: inbound.reply_to, text: inbound.text, attachments: stored
-					};
-					delivery_piece(m, c,
+				if (
+					!personal &&
+					!inbound.deleted &&
+					direction === 'inbound' &&
+					(mail !== null ? inbound.references.length > 0 : inbound.reply_to !== null)
+				) {
+					const refs =
+						mail !== null
+							? [...inbound.references, providerThread(inbound.thread)]
+							: [inbound.reply_to];
+					const headers =
+						mail !== null && Predicate.isObject(mail['headers'])
+							? Object.fromEntries(
+									Object.entries(mail['headers']).map(([key, value]) => [key, String(value)])
+								)
+							: {};
+					const automatic =
+						mail !== null &&
+						is_auto_reply(headers, typeof mail['subject'] === 'string' ? mail['subject'] : '');
+					const reply: Json =
+						mail !== null
+							? { ...mail, attachments: stored }
+							: {
+									id: inbound.id,
+									thread: inbound.thread,
+									sent_at: inbound.sent_at,
+									from: { handle: inbound.sender, name: inbound.sender_name },
+									reply_to: inbound.reply_to,
+									text: inbound.text,
+									attachments: stored
+								};
+					delivery_piece(
+						m,
+						c,
 						`integration = ${c.p(inst.id)} AND conversation = ${c.p(conv)}
 						AND (provider_id IN (SELECT jsonb_array_elements_text(${c.p(refs)}::jsonb))
 							OR thread IN (SELECT jsonb_array_elements_text(${c.p(refs)}::jsonb)))
 						AND EXISTS (SELECT 1 FROM msg WHERE inserted)`,
-						{ kind: automatic ? 'auto_replied' : 'replied', at: inbound.sent_at, provider: 'fuselage', reply: id },
+						{
+							kind: automatic ? 'auto_replied' : 'replied',
+							at: inbound.sent_at,
+							provider: 'fuselage',
+							reply: id
+						},
 						{ reply }
 					);
 				}
@@ -649,10 +679,14 @@ export function conversations(cfg: ConversationsConfig) {
 					visitor(c),
 					inbound.deleted
 				);
-				const row = yield* nativeCommit(write, cfg.engine.live.publish, c, Queued,
-					`EXISTS (SELECT 1 FROM source) AS admitted, ${next_due(c)}::text AS next_due`);
-				if (!row.admitted)
-					return yield* Effect.fail(source_changed('message'));
+				const row = yield* nativeCommit(
+					write,
+					cfg.engine.live.publish,
+					c,
+					Queued,
+					`EXISTS (SELECT 1 FROM source) AS admitted, ${next_due(c)}::text AS next_due`
+				);
+				if (!row.admitted) return yield* Effect.fail(source_changed('message'));
 				if (row.next_due !== null) nextDueAt = row.next_due;
 			});
 		const binary =
@@ -673,9 +707,15 @@ export function conversations(cfg: ConversationsConfig) {
 									statement
 								]
 							})
-							.pipe(Effect.flatMap((rows) => rows[1] === undefined
-								? Effect.fail(DbError.make('XX000', 'an inbound transaction returned no mutation answer'))
-								: Effect.succeed(rows[1])))
+							.pipe(
+								Effect.flatMap((rows) =>
+									rows[1] === undefined
+										? Effect.fail(
+												DbError.make('XX000', 'an inbound transaction returned no mutation answer')
+											)
+										: Effect.succeed(rows[1])
+								)
+							)
 				: db.write
 		).pipe(
 			Effect.catch((error) =>
@@ -714,10 +754,14 @@ export function conversations(cfg: ConversationsConfig) {
 			jsonb_build_object('kind', 'message', 'id', id) AS body FROM ${gone}`,
 			now
 		);
-		const row = yield* nativeCommit(db.write, cfg.engine.live.publish, c, Queued,
-			`EXISTS (SELECT 1 FROM source) AS admitted, ${next_due(c)}::text AS next_due`);
-		if (!row.admitted)
-			return yield* Effect.fail(source_changed('clear'));
+		const row = yield* nativeCommit(
+			db.write,
+			cfg.engine.live.publish,
+			c,
+			Queued,
+			`EXISTS (SELECT 1 FROM source) AS admitted, ${next_due(c)}::text AS next_due`
+		);
+		if (!row.admitted) return yield* Effect.fail(source_changed('clear'));
 		yield* announce(row.next_due);
 	});
 	/** The sender is still typing: the thread's held burst is decided later, within its cap (`extendTriageHold`). */
@@ -731,8 +775,13 @@ export function conversations(cfg: ConversationsConfig) {
 			`(SELECT id FROM sys_conversation WHERE integration = ${chain.p(instance)} AND thread = ${chain.p(thread)})`,
 			chain.p(yield* clock)
 		);
-		const held = yield* nativeCommit(db.write, cfg.engine.live.publish, chain, Due,
-			'(SELECT min(due_at)::text FROM held) AS due');
+		const held = yield* nativeCommit(
+			db.write,
+			cfg.engine.live.publish,
+			chain,
+			Due,
+			'(SELECT min(due_at)::text FROM held) AS due'
+		);
 		yield* announce(held.due);
 	});
 	const receive = Effect.fn('Agents.receive')(function* (
@@ -746,7 +795,10 @@ export function conversations(cfg: ConversationsConfig) {
 		expectedImportStart?: ImportStart | null
 	) {
 		if (event.kind === 'outbound_ref') {
-			yield* cfg.outbound.reference(instance, { message: event.message, provider_id: event.provider_id });
+			yield* cfg.outbound.reference(instance, {
+				message: event.message,
+				provider_id: event.provider_id
+			});
 			return;
 		}
 		if (event.kind === 'delivery') {
@@ -876,8 +928,13 @@ export function conversations(cfg: ConversationsConfig) {
 			{ ...prepared, id, ...(options.kind === undefined ? {} : { kind: options.kind }) },
 			now
 		);
-		const queued = yield* nativeCommit(db.write, cfg.engine.live.publish, c, Due,
-			`${next_due(c)}::text AS due`);
+		const queued = yield* nativeCommit(
+			db.write,
+			cfg.engine.live.publish,
+			c,
+			Due,
+			`${next_due(c)}::text AS due`
+		);
 		yield* announce(queued.due);
 		yield* cfg.outbound.deliver.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
 		return id;

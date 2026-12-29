@@ -38,7 +38,10 @@ export const noticeInsert = (
 	workspace?: EngineManifest['workspace']
 ): string => {
 	const policies = c.p(teams);
-	const direct = workspace === undefined ? 'ARRAY[u.team]::text[]' : memberTeams(workspace, c.shared('now', now));
+	const direct =
+		workspace === undefined
+			? 'ARRAY[u.team]::text[]'
+			: memberTeams(workspace, c.shared('now', now));
 	return (
 		c.cte(
 			`${name}_source`,
@@ -154,7 +157,10 @@ export function gate(
 			? ''
 			: `set_config('store.write', ${context.store}::text, true), set_config('fuselage.write', statement_timestamp()::text, true)${context.anonymise === undefined ? '' : `, set_config('fuselage.anonymise', ${context.anonymise}::text, true)`}`;
 	if (context?.part === 'later') {
-		c.cte('idem', `SELECT g.key FROM (SELECT current_setting('fuselage.gate', true) AS key, ${set}) g WHERE g.key = ${c.shared('key', key)}`);
+		c.cte(
+			'idem',
+			`SELECT g.key FROM (SELECT current_setting('fuselage.gate', true) AS key, ${set}) g WHERE g.key = ${c.shared('key', key)}`
+		);
 		return;
 	}
 	c.cte(
@@ -165,7 +171,10 @@ export function gate(
 	);
 }
 /** A used key opens its gate again: a day past its issue, with no audit receipt still unacknowledged. */
-const reopens = (idem: string, issuedAt: string) => `${idem}.issued_at < ${issuedAt} - interval '24 hours'
+const reopens = (
+	idem: string,
+	issuedAt: string
+) => `${idem}.issued_at < ${issuedAt} - interval '24 hours'
 	AND NOT EXISTS (SELECT 1 FROM fus_audit_receipt a WHERE a.outcome_key=${idem}.key AND a.acknowledged_at IS NULL AND a.expired_at IS NULL)`;
 /**
  * The re-digests as statements of their own, ahead of the act's statements in its locked transaction: a read's
@@ -285,9 +294,18 @@ export function decided(e: unknown, constraints: ReadonlyMap<string, RuleMeta>):
 				replay: false
 			};
 		// a write whose effects would run past the chain depth (runs/queue.ts `refuseDeep`)
-		if (code === 'depth') return { outcome: { kind: 'refused', code: 'refused', message: detail }, record: true, replay: false };
+		if (code === 'depth')
+			return {
+				outcome: { kind: 'refused', code: 'refused', message: detail },
+				record: true,
+				replay: false
+			};
 		if (code === 'last_admin' || code === 'email_taken')
-			return { outcome: { kind: 'refused', code: 'check', message: detail }, record: true, replay: false };
+			return {
+				outcome: { kind: 'refused', code: 'check', message: detail },
+				record: true,
+				replay: false
+			};
 		throw FuselageError.make('bug', 'commit', `unexpected statement assert ${code}: ${detail}`, e);
 	}
 	const r = refusalOf(e, constraints);
@@ -301,7 +319,9 @@ export const decideError = (error: unknown, constraints: ReadonlyMap<string, Rul
 	Effect.try({
 		try: () => decided(error, constraints),
 		catch: (cause) =>
-			cause instanceof FuselageError ? cause : FuselageError.make('bug', 'commit', String(cause), cause)
+			cause instanceof FuselageError
+				? cause
+				: FuselageError.make('bug', 'commit', String(cause), cause)
 	});
 const ConflictDetail = Schema.fromJsonString(
 	Schema.Struct({
@@ -361,7 +381,9 @@ const COUNTED = 1024;
  * Whether the statement sees a transaction the read in `snapshot` did not: one in progress at the read, or begun since,
  * that committed, or its own transaction's writes. Without one, the statement reads the database the read read.
  */
-const committedSince = (snapshot: string) => `(SELECT v.n < 0 OR v.n > ${COUNTED} OR pg_current_xact_id_if_assigned() IS NOT NULL
+const committedSince = (
+	snapshot: string
+) => `(SELECT v.n < 0 OR v.n > ${COUNTED} OR pg_current_xact_id_if_assigned() IS NOT NULL
 	OR EXISTS (SELECT 1 FROM
 	(SELECT x FROM pg_snapshot_xip(v.s) x UNION ALL SELECT (v.b + i)::text::xid8 FROM generate_series(0, least(v.n, ${COUNTED}) - 1) i) t
 	WHERE pg_visible_in_snapshot(t.x, pg_current_snapshot()) AND pg_xact_status(t.x) IS DISTINCT FROM 'aborted')
@@ -371,12 +393,17 @@ const committedSince = (snapshot: string) => `(SELECT v.n < 0 OR v.n > ${COUNTED
 /** The rows `f` read are the rows now: unchanged when no transaction committed since its read, else its digest again. */
 const unchanged = (c: Chain, f: Fingerprint): string => {
 	const digest = `${digestOf(c.embed(f.sql))} = ${c.p(f.digest)}`;
-	return f.snapshot === undefined ? digest : `CASE WHEN ${committedSince(c.p(f.snapshot))} THEN ${digest} ELSE true END`;
+	return f.snapshot === undefined
+		? digest
+		: `CASE WHEN ${committedSince(c.p(f.snapshot))} THEN ${digest} ELSE true END`;
 };
 
 const FingerprintRow = Schema.Union([
 	Schema.Struct({ fp: Schema.Literal(false), r: Schema.Record(Schema.String, Schema.Json) }),
-	Schema.Struct({ fp: Schema.Literal(true), r: Schema.Struct({ digest: Schema.String, snapshot: Schema.String }) })
+	Schema.Struct({
+		fp: Schema.Literal(true),
+		r: Schema.Struct({ digest: Schema.String, snapshot: Schema.String })
+	})
 ]);
 const decodeFingerprintRows = Schema.decodeUnknownEffect(Schema.Array(FingerprintRow));
 /** Evaluate and encode the rows once for both the response and its fingerprint, in one native snapshot. */
@@ -538,6 +565,5 @@ export function fingerprinting(db: TenantDbShape): {
 }
 /** One assert per fingerprint: the rows read then are the rows now. */
 export function fingerprintAsserts(c: Chain, fps: readonly Fingerprint[], when = GATED): void {
-	for (const f of fps)
-		c.assert(unchanged(c, f), 'fingerprint', null, when);
+	for (const f of fps) c.assert(unchanged(c, f), 'fingerprint', null, when);
 }

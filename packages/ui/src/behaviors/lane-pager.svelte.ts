@@ -6,12 +6,19 @@ import { narrowViewport } from '../primitives/utils.js';
  * with data-lane-reel. Its direct children are the lane shells, in key order.
  * The browser owns momentum, direction locking and vertical scrolling.
  */
-export function create_lane_pager(keys: () => readonly string[], initial?: () => string | undefined) {
+export function create_lane_pager(
+	keys: () => readonly string[],
+	initial?: () => string | undefined
+) {
 	let chosen = $state<string>();
 	const order = $derived(keys());
 	const paged = $derived(narrowViewport.current && order.length > 0);
 	const active = $derived(
-		paged ? (chosen !== undefined && order.includes(chosen) ? chosen : initial?.() ?? order[0]) : undefined
+		paged
+			? chosen !== undefined && order.includes(chosen)
+				? chosen
+				: (initial?.() ?? order[0])
+			: undefined
 	);
 	const index = $derived(active === undefined ? -1 : order.indexOf(active));
 	const visited = new SvelteSet<string>();
@@ -51,8 +58,12 @@ export function create_lane_pager(keys: () => readonly string[], initial?: () =>
 				? undefined
 				: `repeat(${columns}, minmax(min(100%, 14rem), 1fr))`;
 		},
-		get paged() { return paged; },
-		get active() { return active; },
+		get paged() {
+			return paged;
+		},
+		get active() {
+			return active;
+		},
 		choose(key: string) {
 			if (order.includes(key)) chosen = key;
 		},

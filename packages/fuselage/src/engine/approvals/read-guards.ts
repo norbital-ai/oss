@@ -53,7 +53,10 @@ WHERE ${match}${replace} RETURNING id`
 export const still_reads = (db: Pick<TenantDbShape, 'read'>, { fingerprints }: StoredReadGuards) =>
 	db
 		.read(
-			fingerprints.map(({ sql }) => ({ text: `SELECT count(*) FROM (${sql.text}) prepared`, params: sql.params }))
+			fingerprints.map(({ sql }) => ({
+				text: `SELECT count(*) FROM (${sql.text}) prepared`,
+				params: sql.params
+			}))
 		)
 		.pipe(
 			Effect.as(true),

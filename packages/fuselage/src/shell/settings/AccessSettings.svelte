@@ -46,7 +46,10 @@
 		workspace: Pick<ShellBoot['workspace'], 'tz'>;
 		manifest_workspace?: ShellManifest['workspace'] | undefined;
 		settings: Pick<Settings, 'access' | 'signup' | 'policy_catalogue'>;
-		on_op: (name: string, input: { [key: string]: Json | undefined }) => Effect.Effect<Json | undefined>;
+		on_op: (
+			name: string,
+			input: { [key: string]: Json | undefined }
+		) => Effect.Effect<Json | undefined>;
 		on_inspect_policy: (name: string) => void;
 	} = $props();
 
@@ -299,7 +302,11 @@
 							data-session-warning
 						>
 							<Icon name="lucide:triangle-alert" class="mt-0.5 size-3.5 shrink-0" />
-							<span>{t('Frequent sign-ins: members will be asked to verify again after 1 day away.')}</span>
+							<span
+								>{t(
+									'Frequent sign-ins: members will be asked to verify again after 1 day away.'
+								)}</span
+							>
 						</div>
 					{:else if sessionDays >= 90}
 						<div
@@ -354,7 +361,9 @@
 				<div class="min-w-0 flex-1">
 					<p class="font-medium text-foreground">{t('Active member sessions')}</p>
 					<p class="mt-0.5 text-meta">
-						{t('Revoke workspace sessions across all browsers and apps. Members sign in again with a fresh code.')}
+						{t(
+							'Revoke workspace sessions across all browsers and apps. Members sign in again with a fresh code.'
+						)}
 					</p>
 				</div>
 				<Button

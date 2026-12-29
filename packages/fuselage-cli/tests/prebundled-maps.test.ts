@@ -1,6 +1,6 @@
 // `fuselage dev` serves its pre-bundled dependencies without source maps (`prebundledMaps`); a page's own modules keep theirs.
 import { expect, it } from '@effect/vitest';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { Effect, FileSystem } from 'effect';
 import { createServer as createHttpServer } from 'node:http';
 import { join } from 'node:path';
@@ -65,5 +65,5 @@ it.live('serves a pre-bundled dependency without its source map', () =>
 		const dependency = yield* get(imported?.[1] ?? '');
 		expect(dependency).toContain('three');
 		expect(dependency).not.toContain('sourceMappingURL');
-	}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+	}).pipe(Effect.scoped, Effect.provide(BunServices.layer))
 );

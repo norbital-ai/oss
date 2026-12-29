@@ -6,12 +6,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from '@effect/vitest';
 import { discover } from '../../fuselage-cli/src/compiler/discover.ts';
-import { ROLES } from '../src/decl/layout.ts';
+import { ROLE_NAMES } from '../src/decl/layout.ts';
 import { load, manifestErrors, spec, type Manifest } from '../../fuselage-cli/src/compiler/load.ts';
 import { split_system_model } from '../src/decl/model-data.ts';
 import { Effect, FileSystem, Layer, Result, Schema } from 'effect';
-import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
-import * as NodePath from '@effect/platform-node/NodePath';
+import * as BunFileSystem from '@effect/platform-bun/BunFileSystem';
+import * as BunPath from '@effect/platform-bun/BunPath';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { RANK, schema_objects, schema_snapshot } from '@norbital-ai/store';
 import { engineObjects } from '../src/engine/schema/engine.ts';
@@ -26,7 +26,7 @@ import { driver_name } from '../src/decl/runtime/integration.ts';
 install();
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const Platform = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
+const Platform = Layer.mergeAll(BunFileSystem.layer, BunPath.layer);
 const EMPTY: EngineManifest = {
 	needs: [],
 	workspace: { tz: 'UTC', locale: 'en' },
@@ -195,8 +195,7 @@ const EXPECTED: { [table: string]: Shape } = {
 			revision: 'int not null default 1',
 			created_at: 'timestamptz not null default now()',
 			created_by: 'text',
-			fus_record_label:
-				'text generated always as (fus_record_label_sys_api_key_HASH(name)) stored',
+			fus_record_label: 'text generated always as (fus_record_label_sys_api_key_HASH(name)) stored',
 			fus_search:
 				"tsvector generated always as (fus_search_document(coalesce(fus_record_label_sys_api_key_HASH(name), ''))) stored"
 		},
@@ -410,7 +409,9 @@ const EXPECTED: { [table: string]: Shape } = {
 			fus_search:
 				"tsvector generated always as (fus_search_document(coalesce(fus_record_label_sys_integration_HASH(name), ''))) stored"
 		},
-		unique: ["(owner, integration) where (integration is distinct from 'personal_mcp'::text and owner is not null)"],
+		unique: [
+			"(owner, integration) where (integration is distinct from 'personal_mcp'::text and owner is not null)"
+		],
 		indexes: ['(owner)', 'using gin (fus_search)'],
 		fks: ['(owner) references sys_user (id) on delete restrict on update restrict'],
 		checks: [
@@ -699,8 +700,7 @@ const EXPECTED: { [table: string]: Shape } = {
 			owner: 'text',
 			saved_by: 'text',
 			fus_embedding: 'vector(1536)',
-			fus_record_label:
-				'text generated always as (fus_record_label_sys_memory_HASH(title)) stored',
+			fus_record_label: 'text generated always as (fus_record_label_sys_memory_HASH(title)) stored',
 			fus_search:
 				"tsvector generated always as (fus_search_document(coalesce(fus_record_label_sys_memory_HASH(title), '') || ' ' || coalesce(text::text, '') || ' ' || coalesce(fus_search_join(concepts::text[]), ''))) stored"
 		},
@@ -739,8 +739,7 @@ const EXPECTED: { [table: string]: Shape } = {
 			agent: 'text',
 			user: 'text not null',
 			impersonated_by: 'text',
-			fus_record_label:
-				'text generated always as (fus_record_label_sys_session_HASH(via)) stored',
+			fus_record_label: 'text generated always as (fus_record_label_sys_session_HASH(via)) stored',
 			fus_search:
 				"tsvector generated always as (fus_search_document(coalesce(fus_record_label_sys_session_HASH(via), ''))) stored"
 		},
@@ -832,23 +831,29 @@ const EXPECTED: { [table: string]: Shape } = {
 		indexes: ['(instance)', '(sync, instance, partition, cycle)', 'using gin (fus_search)'],
 		fks: ['(instance) references sys_integration (id) on delete cascade on update restrict']
 	},
- sys_workspace: {
-  key: 'id text primary key',
-  columns: {
-   name: 'text', revision: 'int not null default 1',
-   fus_record_label: 'text generated always as (fus_record_label_sys_workspace_HASH(name)) stored',
-   fus_search: "tsvector generated always as (fus_search_document(coalesce(fus_record_label_sys_workspace_HASH(name), ''))) stored"
-  },
-  indexes: ['using gin (fus_search)'],
-  checks: ["(char_length(name) <= 120)", "((coalesce(id = '00000000-0000-0000-0000-000000000001'::text, false)))"]
- },
+	sys_workspace: {
+		key: 'id text primary key',
+		columns: {
+			name: 'text',
+			revision: 'int not null default 1',
+			fus_record_label:
+				'text generated always as (fus_record_label_sys_workspace_HASH(name)) stored',
+			fus_search:
+				"tsvector generated always as (fus_search_document(coalesce(fus_record_label_sys_workspace_HASH(name), ''))) stored"
+		},
+		indexes: ['using gin (fus_search)'],
+		checks: [
+			'(char_length(name) <= 120)',
+			"((coalesce(id = '00000000-0000-0000-0000-000000000001'::text, false)))"
+		]
+	},
 	sys_user: {
 		key: 'id text primary key',
 		columns: {
 			email: 'text',
 			name: 'text not null',
 			time_zone: 'text',
-			preferences: "jsonb not null default {}",
+			preferences: 'jsonb not null default {}',
 			kind: 'text not null default staff',
 			active: 'boolean not null default true',
 			admin: 'boolean not null default false',
@@ -1139,12 +1144,9 @@ describe('a workspace cannot reach into the built-in layer', () => {
 	);
 	it('refuses system table metadata on a workspace model', () => {
 		const manifest: Manifest = Schema.decodeUnknownSync(
-			Schema.Record(
-				Schema.Literals(ROLES.map(({ role }) => role)),
-				Schema.Record(Schema.String, Schema.Unknown)
-			)
+			Schema.Record(Schema.Literals(ROLE_NAMES), Schema.Record(Schema.String, Schema.Unknown))
 		)({
-			...Object.fromEntries(ROLES.map(({ role }) => [role, {}])),
+			...Object.fromEntries(ROLE_NAMES.map((role) => [role, {}])),
 			model: {
 				notes: {
 					name: 'notes',
@@ -1179,7 +1181,13 @@ describe('a seed pack seeds runtime accounts of defined integrations', () => {
 	it('admits an arbitrary runtime account id; refuses named metadata, envoy deployment, an unknown definition and a row without an id', () => {
 		const id = '0199a000-0000-7000-8000-000000000001';
 		expect(
-			decode({ id, integration: 'personal_whatsapp', name: 'Sales line', owner: 'u1', active: false })
+			decode({
+				id,
+				integration: 'personal_whatsapp',
+				name: 'Sales line',
+				owner: 'u1',
+				active: false
+			})
 		).toBeNull();
 		expect(decode({ id: 'mail', integration: 'email', name: 'Mail' })).toBeNull();
 		// an instance is of its definition's one kind: the workspace's has no owner, a member's own names them

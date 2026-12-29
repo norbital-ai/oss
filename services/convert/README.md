@@ -2,7 +2,7 @@
 
 Markdown or HTML to **pdf, docx, pptx, odt, epub or html** over HTTP, and any supported file to **clean HTML or typed
 JSON plus its images** (ingest), and **ffmpeg on pictures, video and sound** (transform). One Docker image: pandoc writes every format,
-Typst typesets the PDFs, and a Node server puts API keys and a durable job queue in front. A Fuselage host binds it as
+Typst typesets the PDFs, and a Bun 1.5 server puts API keys and a durable job queue in front. A Fuselage host binds it as
 its converter (`document_converter`, `document_ingester` and `file_transformer` in `@norbital-ai/host-api`), which is what
 `ctx.convert.document`, `ctx.convert.ingest` and the workspace agent's file tools (`read_file`, `convert`, `ffmpeg`) call.
 
@@ -30,7 +30,7 @@ Every route except `/healthz` takes one of two credentials, and a caller sees on
   (16 to 64 characters of `A-Z a-z 0-9 _ -`) and the body's SHA-256 in hex, which is also sent as `x-body-sha256`
   (required with a JSON body, empty without a body). The server lists public keys only; a request more than a minute
   old, or one sent a second time, answers `401`, and a body that is not the one signed answers `400`.
-  `docker run --rm ghcr.io/norbital-ai/convert node src/server.ts keygen` prints a new key: the seed stays with the
+  `docker run --rm ghcr.io/norbital-ai/convert bun --aot-program-file /app/build/server.aot keygen` prints a new key: the seed stays with the
   client, the public key goes in `CONVERT_CLIENT_KEYS`. A server started with client keys alone answers no API key.
 
 **One call.** `POST /v1/convert` queues the job and answers with a Server-Sent Events stream: `event: job` on every
@@ -234,7 +234,7 @@ bun run test:parsers                             # include native parsers on a p
 docker build --target test -t convert-test .
 docker run --rm --network none --security-opt seccomp=seccomp.json \
   -v "$PWD/../../packages/fuselage-cli/test-offline.mjs:/app/test-offline.mjs:ro" \
-  -e NODE_OPTIONS=--import=/app/test-offline.mjs convert-test
+  convert-test bun --preload=/app/test-offline.mjs test
 ```
 
 pandoc is GPL-2.0-or-later, Typst Apache-2.0, ffmpeg LGPL/GPL (Ubuntu build), MuPDF AGPL-3.0, Poppler GPL-2.0-or-later,

@@ -37,7 +37,11 @@ export type SimulatedChatMessage = typeof SimulatedChatMessage.Type;
 type Chat = { url: string; secret: string; readonly history: SimulatedChatMessage[] };
 
 const Group = Schema.Struct({ id: Schema.String, name: Schema.String });
-const SimulatedFile = Schema.Struct({ name: Schema.String, mime: Schema.String, data: Schema.String });
+const SimulatedFile = Schema.Struct({
+	name: Schema.String,
+	mime: Schema.String,
+	data: Schema.String
+});
 /** What a WhatsApp message may carry past its text: the group it is written in, a mention of the account, a base64 file. */
 const groupIn = Schema.decodeUnknownOption(Group),
 	fileIn = Schema.decodeUnknownOption(SimulatedFile);
@@ -102,10 +106,19 @@ const whatsappContent = (
 	mention: boolean,
 	file: Option.Option<typeof SimulatedFile.Type>
 ) => {
-	const contextInfo = mention ? { contextInfo: { mentionedJid: [`${account}@s.whatsapp.net`] } } : {};
-	if (Option.isNone(file)) return mention ? { extendedTextMessage: { text, ...contextInfo } } : { conversation: text };
+	const contextInfo = mention
+		? { contextInfo: { mentionedJid: [`${account}@s.whatsapp.net`] } }
+		: {};
+	if (Option.isNone(file))
+		return mention ? { extendedTextMessage: { text, ...contextInfo } } : { conversation: text };
 	const { name, mime, data } = file.value,
-		media = { mimetype: mime, fileLength: Buffer.byteLength(data, 'base64'), caption: text, data, ...contextInfo };
+		media = {
+			mimetype: mime,
+			fileLength: Buffer.byteLength(data, 'base64'),
+			caption: text,
+			data,
+			...contextInfo
+		};
 	if (mime.startsWith('image/')) return { imageMessage: media };
 	if (mime.startsWith('audio/')) return { audioMessage: media };
 	return { documentMessage: { ...media, fileName: name } };

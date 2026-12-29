@@ -5,7 +5,7 @@
 import { APPLIED, AppliedRow } from '@norbital-ai/store';
 import type { PGlite } from '@electric-sql/pglite';
 import { pg_surgery } from '@electric-sql/pglite/contrib/pg_surgery';
-import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
+import * as BunFileSystem from '@effect/platform-bun/BunFileSystem';
 import { Effect, Exit, FileSystem, Layer, Option, Schema, Scope } from 'effect';
 import type { PlatformError } from 'effect/PlatformError';
 import { createHash } from 'node:crypto';
@@ -24,7 +24,7 @@ import {
 	rememberMigrations,
 	type MigrationOptions
 } from './migrations.ts';
-import * as NodePath from '@effect/platform-node/NodePath';
+import * as BunPath from '@effect/platform-bun/BunPath';
 
 export type TestDbFailure = FuselageError | DbError | PlatformError;
 /** The PGlite build (its versioned store path): an image from another build is another key. */
@@ -115,7 +115,7 @@ const image = (slice: SchemaSlice, key: string, migrations?: MigrationBundle) =>
 			yield* prune(dir, KEPT_IMAGES);
 			return made satisfies Checkpoint;
 		});
-	}).pipe(Effect.provide(NodeFileSystem.layer), Effect.provide(NodePath.layer));
+	}).pipe(Effect.provide(BunFileSystem.layer), Effect.provide(BunPath.layer));
 
 // Every catalog DDL writes: a create or alter leaves a newer xmin, a drop a smaller count. The write buffers exist
 // before the baseline. Only objects created after initdb (oid 16384 on) can change, so each catalog is read
@@ -236,9 +236,7 @@ const capture = async (pg: PGlite, { tables, counts, sequences }: Shape) => {
 };
 /** Closing frees a WASM heap only when it is collected: the kit runs with `--expose-gc` and asks once per close. */
 const close = (entry: Pooled) =>
-	Scope.close(entry.scope, Exit.void).pipe(
-		Effect.tap(() => Effect.sync(() => globalThis.gc?.()))
-	);
+	Scope.close(entry.scope, Exit.void).pipe(Effect.tap(() => Effect.sync(() => globalThis.gc?.())));
 type Prepare<E> = (pg: PGlite) => Effect.Effect<void, E>;
 const load = <E>(
 	key: string,
@@ -336,8 +334,8 @@ export const TestDb = {
 		options: MigrationOptions = {}
 	) =>
 		prepareTestMigrations(db, next, options).pipe(
-			Effect.provide(NodeFileSystem.layer),
-			Effect.provide(NodePath.layer)
+			Effect.provide(BunFileSystem.layer),
+			Effect.provide(BunPath.layer)
 		),
 	migrate: (
 		db: TenantDbShape,
@@ -345,8 +343,8 @@ export const TestDb = {
 		options: MigrationOptions = {}
 	) =>
 		migrate(db, next, options).pipe(
-			Effect.provide(NodeFileSystem.layer),
-			Effect.provide(NodePath.layer)
+			Effect.provide(BunFileSystem.layer),
+			Effect.provide(BunPath.layer)
 		),
 	/**
 	 * An empty database `prepare` fills (DDL, rows) once per worker, then restored to that state on every acquisition.
@@ -363,7 +361,10 @@ export const TestDb = {
 		schema?: EngineManifest | SchemaSlice,
 		migrations?: MigrationBundle
 	): Layer.Layer<TenantDb, TestDbFailure> =>
-		Layer.effect(TenantDb, Effect.map(open(schema, migrations), (pg) => TenantDb.typed(PgliteDb.make(pg)))),
+		Layer.effect(
+			TenantDb,
+			Effect.map(open(schema, migrations), (pg) => TenantDb.typed(PgliteDb.make(pg)))
+		),
 	/** Closes every pooled database: a one-shot command ends with none open, or PGlite's timers keep its process alive. */
 	close_idle: Effect.suspend(() => Effect.forEach(idle.splice(0), close, { discard: true }))
 };

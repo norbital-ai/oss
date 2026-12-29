@@ -27,12 +27,19 @@ function sharper(part: HTMLElement, root: HTMLElement): string[] {
 	for (const mark of part.querySelectorAll<HTMLElement>(
 		'button:not([data-slot=accordion-trigger]):not([role=tab]), [data-button], [data-state-value], [data-enum-value], [data-ref] > *'
 	)) {
-		if (getComputedStyle(mark).visibility === 'hidden' || mark.closest('[aria-hidden=true]') !== null) continue;
+		if (
+			getComputedStyle(mark).visibility === 'hidden' ||
+			mark.closest('[aria-hidden=true]') !== null
+		)
+			continue;
 		const { width, height, right } = box(mark);
 		if (width === 0 && height === 0) continue;
-		if (height > 44) faults.push(`tall mark: ${mark.tagName.toLowerCase()} is ${round(width)}x${round(height)}`);
+		if (height > 44)
+			faults.push(`tall mark: ${mark.tagName.toLowerCase()} is ${round(width)}x${round(height)}`);
 		if (right > frame.right + 1 && !clippedAbove(mark))
-			faults.push(`wide mark: ${mark.tagName.toLowerCase()} ends ${round(right - frame.right)}px past its root`);
+			faults.push(
+				`wide mark: ${mark.tagName.toLowerCase()} ends ${round(right - frame.right)}px past its root`
+			);
 	}
 	// text stays inside its root too: a long word drawn past a box that kept its own width
 	const range = document.createRange();
@@ -41,7 +48,8 @@ function sharper(part: HTMLElement, root: HTMLElement): string[] {
 			if (node.nodeType !== Node.TEXT_NODE || (node.textContent ?? '').trim() === '') continue;
 			range.selectNode(node);
 			const drawn = range.getBoundingClientRect();
-			if (drawn.width === 0 || (drawn.right <= frame.right + 1 && drawn.left >= frame.left - 1)) continue;
+			if (drawn.width === 0 || (drawn.right <= frame.right + 1 && drawn.left >= frame.left - 1))
+				continue;
 			const style = getComputedStyle(element);
 			if (style.visibility !== 'hidden' && style.overflowX === 'visible' && !clippedAbove(element))
 				faults.push(
@@ -49,11 +57,17 @@ function sharper(part: HTMLElement, root: HTMLElement): string[] {
 				);
 		}
 	// an editor keeps a width a finger and a few characters fit in (no field is laid out under 10rem: `Columns`, `Section`)
-	for (const holder of part.matches('[data-control]') ? [part] : part.querySelectorAll<HTMLElement>('[data-control]'))
-		for (const control of box(holder).width < 160 ? [] : holder.querySelectorAll<HTMLElement>('input, textarea, [role=combobox]')) {
+	for (const holder of part.matches('[data-control]')
+		? [part]
+		: part.querySelectorAll<HTMLElement>('[data-control]'))
+		for (const control of box(holder).width < 160
+			? []
+			: holder.querySelectorAll<HTMLElement>('input, textarea, [role=combobox]')) {
 			const { width, height } = box(control);
 			if (width < 48 || height < 24)
-				faults.push(`squeezed control: ${control.tagName.toLowerCase()} is ${round(width)}x${round(height)}`);
+				faults.push(
+					`squeezed control: ${control.tagName.toLowerCase()} is ${round(width)}x${round(height)}`
+				);
 		}
 	// a field's label sits above its value, never across it
 	for (const label of part.querySelectorAll<HTMLElement>('[id$="-label"]:not(.sr-only)')) {
@@ -62,7 +76,12 @@ function sharper(part: HTMLElement, root: HTMLElement): string[] {
 		if (value == null) continue;
 		const a = box(label),
 			b = box(value);
-		if (a.bottom > b.top + 1 && b.bottom > a.top + 1 && a.right > b.left + 1 && b.right > a.left + 1)
+		if (
+			a.bottom > b.top + 1 &&
+			b.bottom > a.top + 1 &&
+			a.right > b.left + 1 &&
+			b.right > a.left + 1
+		)
 			faults.push(`overlap: label "${label.textContent?.trim().slice(0, 12)}" over its value`);
 	}
 	return faults;
@@ -93,9 +112,16 @@ for (const [index, value] of HOSTILE.entries())
 				for (const place of root.querySelectorAll<HTMLElement>('[data-in]'))
 					for (const part of place.querySelectorAll<HTMLElement>('[data-part]'))
 						for (const fault of [...misrendered(part), ...sharper(part, root)].filter(
-							(line) => !(breaksAnywhere && line.startsWith('column') && NARROWEST.includes(place.dataset['in'] ?? ''))
+							(line) =>
+								!(
+									breaksAnywhere &&
+									line.startsWith('column') &&
+									NARROWEST.includes(place.dataset['in'] ?? '')
+								)
 						))
-							faults.push(`${root.dataset['root']}px ${place.dataset['in']} ${part.dataset['part']}: ${fault}`);
+							faults.push(
+								`${root.dataset['root']}px ${place.dataset['in']} ${part.dataset['part']}: ${fault}`
+							);
 			}
 			expect(faults).toEqual([]);
 		} finally {
@@ -112,8 +138,12 @@ for (const value of [HOSTILE[2], HOSTILE[3], HOSTILE[7]])
 		document.body.replaceChildren(target);
 		const view = mount(Primitives, { target, props: { value: value ?? '', widths: [320] } });
 		try {
-			await expect.poll(() => target.querySelector('[data-in=block] [data-part=combobox] [role=combobox]')).not.toBeNull();
-			target.querySelector<HTMLElement>('[data-in=block] [data-part=combobox] [role=combobox]')?.click();
+			await expect
+				.poll(() => target.querySelector('[data-in=block] [data-part=combobox] [role=combobox]'))
+				.not.toBeNull();
+			target
+				.querySelector<HTMLElement>('[data-in=block] [data-part=combobox] [role=combobox]')
+				?.click();
 			await expect.poll(() => document.querySelector('[role=listbox]')).not.toBeNull();
 			const list = document.querySelector<HTMLElement>('[role=listbox]');
 			const panel = list?.parentElement;
@@ -123,7 +153,8 @@ for (const value of [HOSTILE[2], HOSTILE[3], HOSTILE[7]])
 			expect(box(panel).width).toBeLessThanOrEqual(window.innerWidth);
 			// Options stay a uniform single-line height with ellipsis, zero horizontal overflow, and full text on hover.
 			const options = list.querySelectorAll<HTMLElement>('[role=option]');
-			const long = options[1], last = options[2];
+			const long = options[1],
+				last = options[2];
 			if (!long || !last) throw new Error('Missing select options');
 			expect(long.textContent).toContain(`${value} two`);
 			expect(long.querySelector('button')?.getAttribute('title')).toContain(`${value} two`);

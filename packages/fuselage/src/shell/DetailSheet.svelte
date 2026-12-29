@@ -59,7 +59,8 @@
 							<dd class="min-w-0 wrap-anywhere">
 								{#if f.kind !== undefined || (typeof f.value === 'object' && f.value !== null)}
 									<div class="max-h-80 overflow-auto" data-detail-structured>
-										<StructuredData {ctx}
+										<StructuredData
+											{ctx}
 											{...f.value === undefined ? {} : { value: f.value }}
 											name={f.label}
 											{...f.kind === undefined ? {} : { kind: f.kind }}

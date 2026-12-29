@@ -123,10 +123,7 @@ const infer = Effect.fnUntraced(function* (
 ): Effect.fn.Return<CrossAnswer, PortFailure> {
 	const refs = args.files ?? [];
 	const output = yield* outputOf(args);
-	const forbidden = tools.find(
-		(t) =>
-			TURN_TOOLS.has(t.name) || t.behavior.source_edit === true
-	);
+	const forbidden = tools.find((t) => TURN_TOOLS.has(t.name) || t.behavior.source_edit === true);
 	if (forbidden !== undefined)
 		return yield* invalid(
 			`tool '${forbidden.name}' cannot run inside ai.infer: only read-only tools are permitted`

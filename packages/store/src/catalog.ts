@@ -289,13 +289,7 @@ export const EMBEDDING_COLUMN = 'fus_embedding',
 /** The hidden vector column maintained by a host's custom search index. */
 export const index_column = (index: string): string => `$idx_${index}`;
 /** The audit columns (`audit: true`), every write's revision first. */
-const AUDIT_COLUMNS = [
-	'revision',
-	'created_at',
-	'created_by',
-	'updated_at',
-	'updated_by'
-] as const;
+const AUDIT_COLUMNS = ['revision', 'created_at', 'created_by', 'updated_at', 'updated_by'] as const;
 /** The columns a reader always names: the key `id` and the audit columns. */
 export const SYSTEM_COLUMNS = ['id', ...AUDIT_COLUMNS] as const;
 export const SYSTEM_COLUMN_SET: ReadonlySet<string> = new Set(SYSTEM_COLUMNS);
@@ -405,10 +399,7 @@ export const KindSpec: Schema.Codec<KindSpec> = /* @__PURE__ */ (() => {
 			...base,
 			initial: Str,
 			states: Schema.optionalKey(
-				Schema.Record(
-					Schema.String,
-					Schema.Struct({ to: Schema.optionalKey(Strings), stamp: Str })
-				)
+				Schema.Record(Schema.String, Schema.Struct({ to: Schema.optionalKey(Strings), stamp: Str }))
 			),
 			values: Schema.optionalKey(Strings)
 		}),
@@ -467,24 +458,46 @@ export const computed_field = <How extends Schema.Struct.Fields>(how: How) =>
 /** What the catalog reads of a table: its fields and computed fields, its key and audit columns, and its search. */
 const CatalogStrings = Schema.Array(Schema.String);
 const CatalogIndex = Schema.Struct({
-	dim: Schema.Number, metric: Schema.Literals(['l2', 'cosine', 'ip']),
-	field: Schema.optional(Schema.String), candidates: Schema.optional(Schema.Number),
+	dim: Schema.Number,
+	metric: Schema.Literals(['l2', 'cosine', 'ip']),
+	field: Schema.optional(Schema.String),
+	candidates: Schema.optional(Schema.Number),
 	rerank: Schema.optional(Schema.Literal(true))
 });
 /** What the catalog reads, independently of the rest of a native table declaration. */
 export const CatalogTable = Schema.Struct({
 	fields: Schema.Record(Schema.String, KindSpec),
 	record_label: Schema.optional(Schema.String),
-	label_link: Schema.optional(Schema.Struct({ model: Schema.String, record: Schema.String, targets: CatalogStrings })),
+	label_link: Schema.optional(
+		Schema.Struct({ model: Schema.String, record: Schema.String, targets: CatalogStrings })
+	),
 	computed: Schema.optional(Schema.Record(Schema.String, computed_field({}))),
-	key: Schema.optional(Schema.Union([Schema.Literals(['uuid', 'text', 'identity']), Schema.NonEmptyArray(Schema.String)])),
+	key: Schema.optional(
+		Schema.Union([
+			Schema.Literals(['uuid', 'text', 'identity']),
+			Schema.NonEmptyArray(Schema.String)
+		])
+	),
 	audit: Schema.optional(Schema.Literal(true)),
-	through: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ table: Schema.String, from: Schema.String, to: Schema.String }))),
-	search: Schema.optional(Schema.Struct({
-		text: Schema.optional(CatalogStrings),
-		indexes: Schema.optional(Schema.Record(Schema.String, CatalogIndex)),
-		semantic: Schema.optional(Schema.Struct({ model: Schema.String, dim: Schema.Number, fields: Schema.optional(CatalogStrings) }))
-	})),
+	through: Schema.optional(
+		Schema.Record(
+			Schema.String,
+			Schema.Struct({ table: Schema.String, from: Schema.String, to: Schema.String })
+		)
+	),
+	search: Schema.optional(
+		Schema.Struct({
+			text: Schema.optional(CatalogStrings),
+			indexes: Schema.optional(Schema.Record(Schema.String, CatalogIndex)),
+			semantic: Schema.optional(
+				Schema.Struct({
+					model: Schema.String,
+					dim: Schema.Number,
+					fields: Schema.optional(CatalogStrings)
+				})
+			)
+		})
+	),
 	/** Its write syncs, each by the `sys_outbox.sync` its deliveries carry. */
 	syncs: Schema.optional(Schema.Record(Schema.String, Schema.String))
 });
@@ -493,12 +506,17 @@ export type CatalogTable = typeof CatalogTable.Type;
 export const CatalogSchema = Schema.Struct({ tables: Schema.Record(Schema.String, CatalogTable) });
 export type CatalogSchema = typeof CatalogSchema.Type;
 /** What the catalog reads of a query: its layers by path (the root's key is its model's name). */
-const LayerFields = Schema.Record(Schema.String, Schema.Struct({ fields: Schema.Union([Schema.Literal('all'), CatalogStrings]) }));
+const LayerFields = Schema.Record(
+	Schema.String,
+	Schema.Struct({ fields: Schema.Union([Schema.Literal('all'), CatalogStrings]) })
+);
 type LayerFields = typeof LayerFields.Type;
 /** A model's queries, each a layer map with the model name at its root. */
-export const CatalogExposure = Schema.Struct({ queries: Schema.StructWithRest(Schema.Struct({ default: LayerFields }), [
-	Schema.Record(Schema.String, LayerFields)
-]) });
+export const CatalogExposure = Schema.Struct({
+	queries: Schema.StructWithRest(Schema.Struct({ default: LayerFields }), [
+		Schema.Record(Schema.String, LayerFields)
+	])
+});
 export type CatalogExposure = typeof CatalogExposure.Type;
 /** The query a read names when it names none. */
 export const DEFAULT_QUERY = 'default';
@@ -549,7 +567,11 @@ export function field_info(name: string, k: KindSpec, extra: FieldInfoOverrides 
 		case 'seq':
 			return k.pattern === undefined
 				? { ...base(jsonMany ? 'jsonb' : 'int8'), kind: 'int', ...(jsonMany ? { shape: k } : {}) }
-				: { ...base(k.many === true ? 'text[]' : 'text'), kind: 'text', ...(k.many === true ? { many: true } : {}) };
+				: {
+						...base(k.many === true ? 'text[]' : 'text'),
+						kind: 'text',
+						...(k.many === true ? { many: true } : {})
+					};
 		case 'text': {
 			const fmt: TextFormat =
 				k.format === 'email'
@@ -703,7 +725,11 @@ export function catalog_of(
 				for (const t of targets)
 					own.set(
 						`${fk}.${t}`,
-						field_info(`${fk}.${t}`, { kind: 'id', of: t }, { pg: key_pg(specs[t]), column: `${fk}__${t}` })
+						field_info(
+							`${fk}.${t}`,
+							{ kind: 'id', of: t },
+							{ pg: key_pg(specs[t]), column: `${fk}__${t}` }
+						)
 					);
 			one.get(from)?.set(fk, { name: fk, targets });
 			if (rel.inverse !== undefined)
@@ -730,7 +756,11 @@ export function catalog_of(
 			if (expression !== undefined) {
 				const compiled = label_expression(expression);
 				if ('error' in compiled)
-					throw StoreError.of('schema_invalid', 'decode', `${name}.record_label: ${compiled.error}`);
+					throw StoreError.of(
+						'schema_invalid',
+						'decode',
+						`${name}.record_label: ${compiled.error}`
+					);
 				const paths = compiled.paths;
 				const label_fields = [...new Set(paths.map((path) => path.split('.')[0] ?? path))];
 				const stored = !paths.some(
@@ -811,7 +841,9 @@ function levels(
 	read: LayerFields
 ): QueryInfo | undefined {
 	const out = new Map<string, ExposureInfo>();
-	const declarations = Object.entries(read).sort(([a], [b]) => a.split('.').length - b.split('.').length);
+	const declarations = Object.entries(read).sort(
+		([a], [b]) => a.split('.').length - b.split('.').length
+	);
 	const paths = declarations.map(([path]) => path);
 	// shortest first: a layer's model is its parent's relation target
 	for (const [path, layer] of declarations) {
@@ -891,7 +923,10 @@ export function family(f: FieldInfo): string {
 }
 
 /** The model a read names; an unknown name is `invalid`. */
-export const exposure_of = (cat: Catalog, name: string): Effect.Effect<ExposureInfo, StoreError> => {
+export const exposure_of = (
+	cat: Catalog,
+	name: string
+): Effect.Effect<ExposureInfo, StoreError> => {
 	const c = cat.exposures.get(name);
 	return c === undefined
 		? Effect.fail(StoreError.of('invalid', 'decode', `unknown model '${name}'`))
@@ -924,7 +959,10 @@ export function query_fields(c: ExposureInfo): string[] {
 	const { fields } = c;
 	if (fields === 'all') return default_fields(c, true);
 	return [...c.model.fields.values()]
-		.filter((f) => !f.name.includes('.') && (fields.has(f.name) || f.name === 'id' || f.name === 'revision'))
+		.filter(
+			(f) =>
+				!f.name.includes('.') && (fields.has(f.name) || f.name === 'id' || f.name === 'revision')
+		)
 		.map((f) => f.name);
 }
 /** One root's named query as levels: its root under the model's own name, then each layer by path; `undefined` for a name the model does not declare. */
@@ -933,7 +971,10 @@ export function query_of(cat: Catalog, root: string, name: string): QueryInfo | 
 	const at = cat.exposures.get(root);
 	return at === undefined
 		? undefined
-		: { root: at, layers: new Map([...cat.layers].filter(([path]) => path.startsWith(`${root}.`))) };
+		: {
+				root: at,
+				layers: new Map([...cat.layers].filter(([path]) => path.startsWith(`${root}.`)))
+			};
 }
 /** An unscoped default row: stored fields, computed (generated stored) fields and FKs plus the key and audit columns; no seq or roll-up. */
 export function stored_fields(m: ModelInfo): string[] {

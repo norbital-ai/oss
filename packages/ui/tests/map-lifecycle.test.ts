@@ -260,7 +260,17 @@ it('supports hiding manual plan/lasso controls, click-to-place pins, multi-stop 
 	const { fuselage } = await viewFixture({
 		catalog,
 		read: () => ({
-			rows: [{ id: 'v1', name: 'Van 1', position: { lat: 1.3, lng: 103.8 }, stage: '', crew: 0, note: '', revision: 1 }],
+			rows: [
+				{
+					id: 'v1',
+					name: 'Van 1',
+					position: { lat: 1.3, lng: 103.8 },
+					stage: '',
+					crew: 0,
+					note: '',
+					revision: 1
+				}
+			],
 			next: null
 		})
 	});

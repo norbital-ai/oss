@@ -92,7 +92,10 @@ export function automationSignatures(
 	return new Map(
 		offered.map(([name, spec]) => {
 			const fields = Object.entries(automation_fields(spec.input)).map(inputSignature);
-			return [name, `ctx.run(${JSON.stringify(name)}, ${fields.length === 0 ? '{}' : `{ ${fields.join(', ')} }`})`];
+			return [
+				name,
+				`ctx.run(${JSON.stringify(name)}, ${fields.length === 0 ? '{}' : `{ ${fields.join(', ')} }`})`
+			];
 		})
 	);
 }
@@ -130,7 +133,9 @@ type WriteInput<N> = Sdk.WriteInput<N>;`;
 /** Every value a script finds beside `ctx` and the language, by name: what the reference closes with. */
 export const SCRIPT_VALUES: readonly string[] = [
 	'input',
-	...`${SDK_VALUES}\n${SCRIPT_GLOBAL_MEMBERS}`.split('\n').flatMap((line) => /^(?:const|class|function) (\w+)/.exec(line)?.[1] ?? [])
+	...`${SDK_VALUES}\n${SCRIPT_GLOBAL_MEMBERS}`
+		.split('\n')
+		.flatMap((line) => /^(?:const|class|function) (\w+)/.exec(line)?.[1] ?? [])
 ];
 
 export const SCRIPT_GLOBALS = SCRIPT_GLOBAL_MEMBERS.split('\n')
@@ -169,14 +174,23 @@ export type CallInput = { readonly type: string; readonly call: (input: string) 
  */
 export function callInput(named: string, scope: WorkspaceScope): CallInput | undefined {
 	if (scope.syncs.has(named)) {
-		const names = named.split('.').map((name) => JSON.stringify(name)).join(', ');
-		return { type: `${SDK}.SyncControlInput<${names}>`, call: (input) => `ctx.sync_control(${names}, ${input})` };
+		const names = named
+			.split('.')
+			.map((name) => JSON.stringify(name))
+			.join(', ');
+		return {
+			type: `${SDK}.SyncControlInput<${names}>`,
+			call: (input) => `ctx.sync_control(${names}, ${input})`
+		};
 	}
 	const path = callPath(named, scope),
 		[, verb, written] = WRITE_PATH.exec(path) ?? [];
 	if (verb !== undefined)
 		return scope.acts.has(`${written}.${verb}`)
-			? { type: `${SDK}.WriteInput<${JSON.stringify(`${written}.${verb}`)}>`, call: (input) => `${path}(${input})` }
+			? {
+					type: `${SDK}.WriteInput<${JSON.stringify(`${written}.${verb}`)}>`,
+					call: (input) => `${path}(${input})`
+				}
 			: undefined;
 	const [, model, query] = /^ctx\.query\.([^.]+)(?:\.(.+))?$/.exec(path) ?? [];
 	return model === undefined
@@ -189,7 +203,7 @@ export function callInput(named: string, scope: WorkspaceScope): CallInput | und
 
 /** The types the reference names of what `ctx` answers, for a script to name too. */
 const ANSWER_TYPES = Object.entries({
-	Receipt: "ReturnType<typeof ctx.transaction>",
+	Receipt: 'ReturnType<typeof ctx.transaction>',
 	Run: 'ReturnType<typeof ctx.runs.stop>',
 	LogLine: "ReturnType<typeof ctx.logs.list>>['rows'][number]",
 	AuditLine: "ReturnType<typeof ctx.audit.list>>['rows'][number]",

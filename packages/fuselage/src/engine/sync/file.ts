@@ -121,11 +121,19 @@ const TEXT: Kind = { kind: 'text' };
 function columnsOf(
 	m: EngineManifest,
 	s: Sync
-): { readonly columns: Fields; readonly captions: ColumnCaptions; readonly required: readonly string[] } {
+): {
+	readonly columns: Fields;
+	readonly captions: ColumnCaptions;
+	readonly required: readonly string[];
+} {
 	const schema = s.entry.schema;
-	const captionsOf = (columns: Fields): ColumnCaptions => Object.fromEntries(
-		Object.keys(columns).flatMap((field) => {
-			const caption = (schema === undefined ? undefined : m.messages?.[`models.${s.model}.syncs.${s.sync}.schema.fields.${field}`]) ??
+	const captionsOf = (columns: Fields): ColumnCaptions =>
+		Object.fromEntries(
+			Object.keys(columns).flatMap((field) => {
+				const caption =
+					(schema === undefined
+						? undefined
+						: m.messages?.[`models.${s.model}.syncs.${s.sync}.schema.fields.${field}`]) ??
 					m.messages?.[`models.${s.model}.fields.${field}`];
 				return caption === undefined ? [] : [[field, caption]];
 			})
@@ -336,7 +344,9 @@ const body = Effect.fn('FileSyncs.body')(function* (
 	return out.kind === 'failed' ? yield* Effect.fail(out.error) : out;
 });
 /** A parser's or a `write`'s answer: its refusal fails the run. */
-const answered = (out: Exclude<GuestOutcome, { kind: 'failed' }>): Effect.Effect<Json, FuselageError> =>
+const answered = (
+	out: Exclude<GuestOutcome, { kind: 'failed' }>
+): Effect.Effect<Json, FuselageError> =>
 	out.kind === 'ok'
 		? Effect.succeed(out.output)
 		: Effect.fail(FuselageError.make('guest_refused', 'guest', out.message));
@@ -417,7 +427,11 @@ const importFile = Effect.fn('FileSyncs.import')(function* (
 		parser: Parser | undefined = parserFor(parsers, f.value.name, f.value.mime);
 	if (parser === undefined)
 		return yield* Effect.fail(
-			FuselageError.make('invalid_input', 'decode', `${f.value.name} is not a file this import reads.`)
+			FuselageError.make(
+				'invalid_input',
+				'decode',
+				`${f.value.name} is not a file this import reads.`
+			)
 		);
 	const context = yield* contextOf(s, input.context);
 	const { columns, captions, required } = columnsOf(m, s);
@@ -449,7 +463,11 @@ const importFile = Effect.fn('FileSyncs.import')(function* (
 				};
 	if (parsed.records.some((r) => typeof r['$at'] !== 'number'))
 		return yield* Effect.fail(
-			FuselageError.make('bad_answer', 'guest', `${target}'s parser returned a record without its $at`)
+			FuselageError.make(
+				'bad_answer',
+				'guest',
+				`${target}'s parser returned a record without its $at`
+			)
 		);
 	const decoded =
 		s.entry.schema === undefined || parsed.findings.length > 0
@@ -461,7 +479,9 @@ const importFile = Effect.fn('FileSyncs.import')(function* (
 
 	// `read` turns records into rows; without it each record is its row (matched by the model's key)
 	const told =
-		s.entry.read === true ? yield* body('syncRead', target, { records, context }, caller) : undefined;
+		s.entry.read === true
+			? yield* body('syncRead', target, { records, context }, caller)
+			: undefined;
 	// its `ctx.refuse(key, { row, field })` is one `refuse` finding, at the record `row` indexes
 	const read: typeof ReadResult.Type =
 		told === undefined
@@ -479,7 +499,10 @@ const importFile = Effect.fn('FileSyncs.import')(function* (
 								message:
 									told.key === undefined
 										? told.message
-										: { key: told.key, ...(told.values === undefined ? {} : { values: told.values }) },
+										: {
+												key: told.key,
+												...(told.values === undefined ? {} : { values: told.values })
+											},
 								severity: 'refuse'
 							}
 						]
@@ -605,7 +628,12 @@ const cellOf = (v: Json): Cell =>
 /** Records in one tabular format: catalogue captions as headers (what an import reads back), JSON keyed by name. */
 const scalarText = (value: Json): string => (value == null ? '' : String(database_value(value)));
 
-function encode(format: Format, columns: Fields, captions: ColumnCaptions, records: readonly Obj[]): Uint8Array {
+function encode(
+	format: Format,
+	columns: Fields,
+	captions: ColumnCaptions,
+	records: readonly Obj[]
+): Uint8Array {
 	const fields = Object.keys(columns);
 	if (format === 'json')
 		return new TextEncoder().encode(
@@ -661,7 +689,12 @@ const exportFile = Effect.fn('FileSyncs.export')(function* (
 					Effect.mapError((e) => (Schema.isSchemaError(e) ? bad_answer(`${target}'s write`)(e) : e))
 				)
 			: undefined;
-	if (written !== null && written !== undefined && 'document' in written && input.mode === 'export') {
+	if (
+		written !== null &&
+		written !== undefined &&
+		'document' in written &&
+		input.mode === 'export'
+	) {
 		const to =
 			CONVERT_TARGETS.find((target) => target === input.to) ??
 			(input.to === undefined ? m.workspace.convert?.to[0] : undefined);
@@ -698,7 +731,9 @@ const exportFile = Effect.fn('FileSyncs.export')(function* (
 						caller.bindings
 					);
 					return (yield* Schema.decodeUnknownEffect(Schema.Struct({ rows: Rows }))(answer).pipe(
-						Effect.mapError((error) => FuselageError.make('internal', 'decode', error.message, error))
+						Effect.mapError((error) =>
+							FuselageError.make('internal', 'decode', error.message, error)
+						)
 					)).rows;
 				})
 			: written === null
@@ -746,7 +781,9 @@ const run = Effect.fn('FileSyncs.run')(function* (
 		member,
 		key: r.id
 	};
-	const input = yield* Schema.decodeUnknownEffect(FileSyncInput, { onExcessProperty: 'error' })(given).pipe(
+	const input = yield* Schema.decodeUnknownEffect(FileSyncInput, { onExcessProperty: 'error' })(
+		given
+	).pipe(
 		Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', error.message, error))
 	);
 	return input.mode === 'import'

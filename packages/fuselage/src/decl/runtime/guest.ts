@@ -87,17 +87,27 @@ const lost_operand = (value: unknown, path = '', filtering = false): string | un
 	return undefined;
 };
 type CrossingFailure = Effect.Error<ReturnType<(typeof FAILED)[Family]>>;
+const captureSite = (skip: Function): string => {
+	const at: { stack?: string } = {};
+	Error.captureStackTrace(at, skip);
+	return (
+		at.stack
+			?.split('\n')
+			.map((line) => line.trim())
+			.find((line) => line !== '' && line !== 'Error') ?? 'unknown'
+	);
+};
 /**
  * One member as an Effect: uninterruptible, so a sibling's failure never leaves its queued or in-flight call `unawaited`;
  * nothing crosses until the Effect runs (an unyielded call makes no crossing).
  */
 const lifted = (call: Call, member: string, family: Family, callerSite?: Function) => {
-	const cross = (...args: readonly unknown[]): Effect.Effect<unknown, CrossingFailure> => {
+	const invoke = (
+		site: string,
+		args: readonly unknown[]
+	): Effect.Effect<unknown, CrossingFailure> => {
 		// every read (a request, a record's history) fails with `ReadFailed`
 		const failureFamily = family === 'engine' && READS.has(member) ? 'read' : family;
-		const at: { stack?: string } = {};
-		Error.captureStackTrace(at, callerSite ?? cross); // the author's frame: by the time the Effect runs the stack is the fiber's
-		const site = at.stack?.split('\n')[1]?.trim() ?? 'unknown';
 		const lost = failureFamily === 'read' ? lost_operand(args[1]) : undefined;
 		if (lost !== undefined)
 			return FAILED.read({
@@ -130,7 +140,12 @@ const lifted = (call: Call, member: string, family: Family, callerSite?: Functio
 			})
 		);
 	};
-	return cross;
+	const cross = (...args: readonly unknown[]): Effect.Effect<unknown, CrossingFailure> =>
+		// the author's frame: by the time the Effect runs the stack is the fiber's
+		invoke(captureSite(callerSite ?? cross), args);
+	return Object.assign(cross, {
+		at: (site: string, ...args: readonly unknown[]) => invoke(site, args)
+	});
 };
 const refuse = (
 	message: unknown,
@@ -140,22 +155,24 @@ const refuse = (
 		readonly values?: Refusal['values'];
 	}
 ): Effect.Effect<never, Refusal> =>
-	Effect.fail(new Refusal({ message: String(message), values: at?.values, field: at?.field, row: at?.row }));
+	Effect.fail(
+		new Refusal({ message: String(message), values: at?.values, field: at?.field, row: at?.row })
+	);
 const RowChange = Schema.Struct({
 	before: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
 	set: Schema.Record(Schema.String, Schema.Unknown),
 	after: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))
 });
 const decodeRowChanges = Schema.decodeUnknownSync(Schema.Array(RowChange));
-const changesOf = (input: unknown) => decodeRowChanges(input).map((change) => ({
-	...change,
-	changed: (...fields: readonly string[]) => {
-		const names = fields.length === 0
-			? Object.keys({ ...change.before, ...change.after })
-			: fields;
-		return names.some((field) => !equal_json(change.before?.[field], change.after?.[field]));
-	}
-}));
+const changesOf = (input: unknown) =>
+	decodeRowChanges(input).map((change) => ({
+		...change,
+		changed: (...fields: readonly string[]) => {
+			const names =
+				fields.length === 0 ? Object.keys({ ...change.before, ...change.after }) : fields;
+			return names.some((field) => !equal_json(change.before?.[field], change.after?.[field]));
+		}
+	}));
 /** Builds only the members that this invocation kind admits; the prelude carries no ctx functions. */
 const lift = (call: Call, raw: unknown): unknown => {
 	if (!Predicate.isObject(raw)) return raw;
@@ -230,101 +247,122 @@ const lift = (call: Call, raw: unknown): unknown => {
 	const isGenerator = (value: unknown): value is BodyReturn<unknown> =>
 		Predicate.isObject(value) && typeof Reflect.get(value, 'next') === 'function';
 	let activeBatch: { readonly salt: string; actSeq: number } | null = null;
-	const makeQuery = (member: string, allowBatch: boolean) => by_model((model) => {
-		const queryFn = (
-			read: unknown,
-			onBatch?: (rows: readonly unknown[], meta: { readonly index: number; readonly last: boolean; readonly acc?: unknown }) => unknown,
-			opts?: { readonly initial?: unknown }
-		): Effect.Effect<unknown, unknown> => {
-			if (onBatch === undefined) return baseQuery(model, read);
-			if (!allowBatch)
-				return Effect.die(
-					new Error(`Batched ctx.query.${model}(read, onBatch) is only available in automations, sync.read, and file.write.`)
-				);
-			if (typeof onBatch !== 'function')
-				return Effect.die(new Error(`ctx.query.${model}: the second argument must be a batch callback function.`));
-			return Effect.gen(function* () {
-				if (activeBatch !== null)
-					return yield* Effect.die(new Error('Nested batched ctx.query reads are not allowed.'));
-				if (!Predicate.isObject(read) || isArray(read))
-					return yield* Effect.die(new Error(`ctx.query.${model}: a read is { name, where?, … }.`));
-				const hasInitial = opts !== undefined && Object.hasOwn(opts, 'initial');
-				const rawLimit = typeof read['limit'] === 'number' ? read['limit'] : 250;
-				const limit = Math.max(1, Math.min(1_000, Math.floor(rawLimit)));
-				const scanKey = yield* scanKeyOf(model, { name: read['name'], where: read['where'] ?? null });
-				if (scanState.done.has(scanKey)) {
-					return hasInitial ? scanState.results.get(scanKey) : undefined;
-				}
-				const restored = scanState.cursors.get(scanKey);
-				let afterCursor: string | null = restored?.lastId ?? null;
-				let batchIndex = restored?.batchIndex ?? 0;
-				let acc: unknown = restored?.hasAcc ? restored.acc : hasInitial ? opts?.initial : undefined;
-				for (;;) {
-					const page = yield* baseQuery(model, {
-						...read,
-						order_by: ['id'],
-						limit,
-						...(afterCursor === null ? {} : { after: afterCursor })
-					});
-					if (!Predicate.isObject(page) || !isArray(page['rows']))
-						return yield* Effect.die(new Error(`Batched ctx.query.${model} received a malformed answer.`));
-					const rows = page['rows'];
-					const nextCursor = typeof page['next'] === 'string' ? page['next'] : null;
-					if (rows.length === 0) {
-						scanState.done.add(scanKey);
-						scanState.cursors.delete(scanKey);
-						if (hasInitial) scanState.results.set(scanKey, acc);
-						yield* checkpointCross({ checkpoint: serializeScanState() });
-						return hasInitial ? acc : undefined;
-					}
-					const isLast = nextCursor === null || rows.length < limit;
-					const meta = hasInitial
-						? { index: batchIndex, last: isLast, acc }
-						: { index: batchIndex, last: isLast };
-					const batchResult = yield* Effect.suspend((): Effect.Effect<unknown, unknown> => {
-						activeBatch = { salt: `${scanKey}:${batchIndex}`, actSeq: 0 };
-						const produced = onBatch(rows, meta);
-						return isGenerator(produced)
-							? body_effect(() => produced)
-							: Effect.succeed(produced);
-					}).pipe(
-						Effect.ensuring(
-							Effect.sync(() => {
-								activeBatch = null;
-							})
+	const makeQuery = (member: string, allowBatch: boolean) =>
+		by_model((model) => {
+			const queryFn = (
+				read: unknown,
+				onBatch?: (
+					rows: readonly unknown[],
+					meta: { readonly index: number; readonly last: boolean; readonly acc?: unknown }
+				) => unknown,
+				opts?: { readonly initial?: unknown }
+			): Effect.Effect<unknown, unknown> => {
+				// Capture before any tail return so strict-mode engines with proper tail calls (JSC/Bun) keep queryFn on the stack.
+				const site = captureSite(queryFn);
+				if (onBatch === undefined) return baseQuery.at(site, model, read);
+				if (!allowBatch)
+					return Effect.die(
+						new Error(
+							`Batched ctx.query.${model}(read, onBatch) is only available in automations, sync.read, and file.write.`
 						)
 					);
-					if (hasInitial) acc = batchResult;
-					batchIndex++;
-					afterCursor = nextCursor;
-					if (isLast) {
-						scanState.done.add(scanKey);
-						scanState.cursors.delete(scanKey);
-						if (hasInitial) scanState.results.set(scanKey, acc);
-					} else {
-						scanState.cursors.set(
-							scanKey,
-							hasInitial
-								? { lastId: afterCursor, batchIndex, hasAcc: true, acc }
-								: { lastId: afterCursor, batchIndex, hasAcc: false }
+				if (typeof onBatch !== 'function')
+					return Effect.die(
+						new Error(`ctx.query.${model}: the second argument must be a batch callback function.`)
+					);
+				return Effect.gen(function* () {
+					if (activeBatch !== null)
+						return yield* Effect.die(new Error('Nested batched ctx.query reads are not allowed.'));
+					if (!Predicate.isObject(read) || isArray(read))
+						return yield* Effect.die(
+							new Error(`ctx.query.${model}: a read is { name, where?, … }.`)
 						);
+					const hasInitial = opts !== undefined && Object.hasOwn(opts, 'initial');
+					const rawLimit = typeof read['limit'] === 'number' ? read['limit'] : 250;
+					const limit = Math.max(1, Math.min(1_000, Math.floor(rawLimit)));
+					const scanKey = yield* scanKeyOf(model, {
+						name: read['name'],
+						where: read['where'] ?? null
+					});
+					if (scanState.done.has(scanKey)) {
+						return hasInitial ? scanState.results.get(scanKey) : undefined;
 					}
-					const ck = yield* checkpointCross({ checkpoint: serializeScanState(), more: !isLast });
-					if (isLast) return hasInitial ? acc : undefined;
-					if (Predicate.isObject(ck) && ck['yield'] === true)
-						return yield* Effect.die(new Error('Scan yielded for durable continuation.'));
-				}
-			});
-		};
-		const baseQuery = lifted(call, member, 'engine', queryFn);
-		return queryFn;
-	});
+					const restored = scanState.cursors.get(scanKey);
+					let afterCursor: string | null = restored?.lastId ?? null;
+					let batchIndex = restored?.batchIndex ?? 0;
+					let acc: unknown = restored?.hasAcc
+						? restored.acc
+						: hasInitial
+							? opts?.initial
+							: undefined;
+					for (;;) {
+						const page = yield* baseQuery.at(site, model, {
+							...read,
+							order_by: ['id'],
+							limit,
+							...(afterCursor === null ? {} : { after: afterCursor })
+						});
+						if (!Predicate.isObject(page) || !isArray(page['rows']))
+							return yield* Effect.die(
+								new Error(`Batched ctx.query.${model} received a malformed answer.`)
+							);
+						const rows = page['rows'];
+						const nextCursor = typeof page['next'] === 'string' ? page['next'] : null;
+						if (rows.length === 0) {
+							scanState.done.add(scanKey);
+							scanState.cursors.delete(scanKey);
+							if (hasInitial) scanState.results.set(scanKey, acc);
+							yield* checkpointCross({ checkpoint: serializeScanState() });
+							return hasInitial ? acc : undefined;
+						}
+						const isLast = nextCursor === null || rows.length < limit;
+						const meta = hasInitial
+							? { index: batchIndex, last: isLast, acc }
+							: { index: batchIndex, last: isLast };
+						const batchResult = yield* Effect.suspend((): Effect.Effect<unknown, unknown> => {
+							activeBatch = { salt: `${scanKey}:${batchIndex}`, actSeq: 0 };
+							const produced = onBatch(rows, meta);
+							return isGenerator(produced) ? body_effect(() => produced) : Effect.succeed(produced);
+						}).pipe(
+							Effect.ensuring(
+								Effect.sync(() => {
+									activeBatch = null;
+								})
+							)
+						);
+						if (hasInitial) acc = batchResult;
+						batchIndex++;
+						afterCursor = nextCursor;
+						if (isLast) {
+							scanState.done.add(scanKey);
+							scanState.cursors.delete(scanKey);
+							if (hasInitial) scanState.results.set(scanKey, acc);
+						} else {
+							scanState.cursors.set(
+								scanKey,
+								hasInitial
+									? { lastId: afterCursor, batchIndex, hasAcc: true, acc }
+									: { lastId: afterCursor, batchIndex, hasAcc: false }
+							);
+						}
+						const ck = yield* checkpointCross({ checkpoint: serializeScanState(), more: !isLast });
+						if (isLast) return hasInitial ? acc : undefined;
+						if (Predicate.isObject(ck) && ck['yield'] === true)
+							return yield* Effect.die(new Error('Scan yielded for durable continuation.'));
+					}
+				});
+			};
+			const baseQuery = lifted(call, member, 'engine');
+			return queryFn;
+		});
 	const written = writer((acts, options, site) => {
 		const act = lifted(call, 'act', 'act', site);
 		// a write of a batched read repeats under its batch's own key
-		const key = options?.key ?? (activeBatch === null
-			? undefined
-			: `${String(raw['seed'] ?? '')}:scan:${activeBatch.salt}:${activeBatch.actSeq++}`);
+		const key =
+			options?.key ??
+			(activeBatch === null
+				? undefined
+				: `${String(raw['seed'] ?? '')}:scan:${activeBatch.salt}:${activeBatch.actSeq++}`);
 		return key === undefined ? act(acts) : act(acts, { key });
 	});
 	const allowCallerBatch = kind === 'automation' || kind === 'effect';
@@ -409,7 +447,12 @@ const lift = (call: Call, raw: unknown): unknown => {
 			};
 		// the compiler's own wrapper of a public page: it asks each read the page made, as the wire would carry it
 		case 'page':
-			return { ...clock, ...actor, read: (read: { readonly m: string; readonly a: readonly unknown[] }) => cross(read.m)(...read.a) };
+			return {
+				...clock,
+				...actor,
+				read: (read: { readonly m: string; readonly a: readonly unknown[] }) =>
+					cross(read.m)(...read.a)
+			};
 		case 'tool':
 			return {
 				...clock,
@@ -447,8 +490,11 @@ const lift = (call: Call, raw: unknown): unknown => {
 				logs: { list: cross('logs.list', 'read') },
 				web: { read: facility('web.read') },
 				files: {
-					meta: facility('files.meta'), get: facility('files.get'), url: facility('files.url'),
-					image: facility('files.image'), put: facility('files.put')
+					meta: facility('files.meta'),
+					get: facility('files.get'),
+					url: facility('files.url'),
+					image: facility('files.image'),
+					put: facility('files.put')
 				},
 				convert: {
 					document: facility('convert.document'),
@@ -502,7 +548,11 @@ const body_effect = <O>(body: () => BodyReturn<O>): Effect.Effect<O, BodyError> 
 		let step = iterator.next();
 		for (;;) {
 			const result: unknown = step;
-			if (!Predicate.isObject(result) || typeof result['done'] !== 'boolean' || !('value' in result))
+			if (
+				!Predicate.isObject(result) ||
+				typeof result['done'] !== 'boolean' ||
+				!('value' in result)
+			)
 				return yield* Effect.die(
 					new TypeError('a declaration body returned an invalid iterator result')
 				);
@@ -511,7 +561,9 @@ const body_effect = <O>(body: () => BodyReturn<O>): Effect.Effect<O, BodyError> 
 			const yielded: unknown = effect;
 			if (!Effect.isEffect(yielded))
 				return yield* Effect.die(
-					new TypeError('a declaration body must yield Effects; use yield* for effectful operations')
+					new TypeError(
+						'a declaration body must yield Effects; use yield* for effectful operations'
+					)
 				);
 			step = iterator.next(yield* effect);
 		}
@@ -550,7 +602,10 @@ const prepare_args = (args: readonly unknown[], at: number): readonly unknown[] 
 		: undefined;
 	const fileEmit = lifted(call, 'file.emit', 'read');
 	const fileExport =
-		kind === 'syncWrite' && Predicate.isObject(ctx) && ctx['fileExport'] === true && Predicate.isObject(args[0])
+		kind === 'syncWrite' &&
+		Predicate.isObject(ctx) &&
+		ctx['fileExport'] === true &&
+		Predicate.isObject(args[0])
 			? {
 					...args[0],
 					emit: (rows: readonly unknown[]) => fileEmit({ rows }).pipe(Effect.asVoid)
@@ -568,7 +623,9 @@ const prepare_args = (args: readonly unknown[], at: number): readonly unknown[] 
 };
 /** The generator tag supplies the authoring diagnostic; the typed producer and body_effect own execution proof. */
 const described_body = <A extends readonly unknown[], W>(
-	body: GeneratorBody<A>, wrapped: AttachedBody<A, W>, at: number
+	body: GeneratorBody<A>,
+	wrapped: AttachedBody<A, W>,
+	at: number
 ): AttachedBody<A, W> => {
 	if (Object.prototype.toString.call(body) !== '[object GeneratorFunction]')
 		throw new Error(
@@ -582,29 +639,39 @@ const described_body = <A extends readonly unknown[], W>(
 };
 /** A typed producer runs with its original tuple and returns its exact result. */
 const wrap = <A extends readonly unknown[], O>(
-	body: GeneratorBody<A, O>, at: number
+	body: GeneratorBody<A, O>,
+	at: number
 ): AttachedBody<A, O> => described_body(body, (...args: A) => runBody(() => body(...args)), at);
 
 /** Policy values have their own typed native boundary rather than claiming the authored result is unchanged. */
 const wrap_verdict = <A extends readonly unknown[]>(
-	body: GeneratorBody<A, Verdict>, at: number
-): AttachedBody<A, VerdictData> => described_body(body, (...args: A) =>
-		// A policy refusal is one arm's refusal. Other admitting arms still get their verdict.
-		runBody(function* () {
-			return yield* body_effect(() => body(...args)).pipe(
-				Effect.map(Verdict.dataOf),
-				Effect.catchIf(
-					(error): error is Refusal => error instanceof Refusal,
-					({ message, values, field, row }) =>
-						Effect.succeed({
-							kind: 'refuse' as const,
-							message,
-							...(values === undefined ? {} : { values }),
-							at: { ...(field === undefined ? {} : { field }), ...(row === undefined ? {} : { row }) }
-						})
-				)
-			);
-		}), at);
+	body: GeneratorBody<A, Verdict>,
+	at: number
+): AttachedBody<A, VerdictData> =>
+	described_body(
+		body,
+		(...args: A) =>
+			// A policy refusal is one arm's refusal. Other admitting arms still get their verdict.
+			runBody(function* () {
+				return yield* body_effect(() => body(...args)).pipe(
+					Effect.map(Verdict.dataOf),
+					Effect.catchIf(
+						(error): error is Refusal => error instanceof Refusal,
+						({ message, values, field, row }) =>
+							Effect.succeed({
+								kind: 'refuse' as const,
+								message,
+								...(values === undefined ? {} : { values }),
+								at: {
+									...(field === undefined ? {} : { field }),
+									...(row === undefined ? {} : { row })
+								}
+							})
+					)
+				);
+			}),
+		at
+	);
 /** Wires the edge into attach: a bundle that carries it calls this before any of its bodies attach. */
 export const install = (): void => {
 	attached.wrap = wrap;

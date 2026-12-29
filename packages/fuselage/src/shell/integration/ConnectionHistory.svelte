@@ -35,7 +35,9 @@
 		ctx: UiContext;
 		driver: string;
 		instance: string;
-		load: (before?: string) => Effect.Effect<readonly InstanceMessage[], { readonly message: string }>;
+		load: (
+			before?: string
+		) => Effect.Effect<readonly InstanceMessage[], { readonly message: string }>;
 		locale: string;
 		t: (key: string) => string;
 	} = $props();
@@ -149,8 +151,7 @@
 						: format_handle(driver, x.thread ?? '');
 			const thread =
 				x.kind === 'group' ? (x.title ?? x.thread ?? '') : format_handle(driver, x.thread ?? '');
-			const fileNote =
-				x.files > 0 ? ` · ${x.files} ${t(x.files === 1 ? 'file' : 'files')}` : '';
+			const fileNote = x.files > 0 ? ` · ${x.files} ${t(x.files === 1 ? 'file' : 'files')}` : '';
 			const body = `${x.text ?? ''}${fileNote}`.trim() || (x.error ?? '—');
 			const tag =
 				x.direction === 'inbound'

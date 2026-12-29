@@ -1,6 +1,6 @@
 // The kit's checkpoints, shared by every test process and run on this machine: compiled workspaces and guests by source,
 // databases by schema. Each kind is keyed by the Fuselage modules it is built through, so an unrelated Fuselage edit keeps it.
-import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
+import * as BunFileSystem from '@effect/platform-bun/BunFileSystem';
 import { Effect, FileSystem, Option } from 'effect';
 import type { PlatformError } from 'effect/PlatformError';
 import { createHash, randomUUID } from 'node:crypto';
@@ -16,15 +16,7 @@ export const CHECKPOINTS = join(tmpdir(), 'norbital-fuselage-test');
 export const WORKER_MEMORY = 3 * 1024 ** 3;
 
 /** Directories no workspace source lives in. */
-const UNSOURCED = new Set([
-	'node_modules',
-	'.norbital',
-	'.git',
-	'.svelte-kit',
-	'build',
-	'dist',
-	'tests'
-]);
+const UNSOURCED = new Set(['node_modules', '.norbital', '.git', '.svelte-kit', 'build', 'dist']);
 /** A tree's files by relative path and content. */
 export const tree_hash = (dir: string): Effect.Effect<string, PlatformError> =>
 	Effect.gen(function* () {
@@ -43,7 +35,7 @@ export const tree_hash = (dir: string): Effect.Effect<string, PlatformError> =>
 			});
 		yield* walk(dir);
 		return hash.digest('hex');
-	}).pipe(Effect.provide(NodeFileSystem.layer));
+	}).pipe(Effect.provide(BunFileSystem.layer));
 
 /** This kit's own tree (its source here, its build in an install). */
 const KIT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -68,8 +60,6 @@ export const inputs = {
 	guest: hashed('kit:test/guest', 'index', 'decl/runtime/guest', 'decl/body', 'decl/errors'),
 	/** A workspace's check: its manifest and guest. */
 	check: hashed('kit:compiler/check/index', 'index'),
-	/** A workspace's test pack, from its checked manifest. */
-	seed: hashed('kit:compiler/check/index', 'kit:compiler/artifact/seed', 'index'),
 	/** A workspace's whole `fuselage build`, whose migration proofs run through the engine and tooling it imports bare. */
 	release: hashed(
 		'kit:cli/build',
@@ -90,7 +80,7 @@ export const keep = (file: string, data: string | Uint8Array): Effect.Effect<voi
 			? fs.writeFileString(temporary, data)
 			: fs.writeFile(temporary, data);
 		yield* fs.rename(temporary, file);
-	}).pipe(Effect.provide(NodeFileSystem.layer));
+	}).pipe(Effect.provide(BunFileSystem.layer));
 
 const pruned = new Set<string>();
 const stem = (name: string) => name.split('.', 1)[0] ?? name;
@@ -122,5 +112,5 @@ export const prune = (dir: string, count: number): Effect.Effect<void, PlatformE
 			for (const name of names)
 				if (old.has(stem(name)))
 					yield* fs.remove(join(dir, name), { recursive: true, force: true });
-		}).pipe(Effect.provide(NodeFileSystem.layer));
+		}).pipe(Effect.provide(BunFileSystem.layer));
 	});

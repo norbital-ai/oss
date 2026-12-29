@@ -67,11 +67,7 @@ const settle = async () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 	}
 };
-const show = (
-	callable: string,
-	row: Json,
-	body: 'generated' | 'representation' = 'generated'
-) =>
+const show = (callable: string, row: Json, body: 'generated' | 'representation' = 'generated') =>
 	Effect.acquireRelease(
 		browser(async () => {
 			const acts: SentAct[] = [];
@@ -108,7 +104,8 @@ const show = (
 			await vi.waitFor(async () => {
 				await settle();
 				assert.ok(shown);
-				if (body === 'representation') assert.ok(target.querySelector('[data-authored] [data-field]'));
+				if (body === 'representation')
+					assert.ok(target.querySelector('[data-authored] [data-field]'));
 			});
 			return { target, app, acts, form: required(shown) };
 		}),
@@ -133,13 +130,16 @@ it('reads one create or update of a record its form can show, and nothing else',
 		values: { title: 'A' },
 		children: { lines: [{ action: 'create', values: { amount: 1 } }] }
 	});
-	assert.deepEqual(read('jobs.update', [{ target: { id: 'j1', revision: 2 }, set: { crew: null } }]), {
-		model: 'jobs',
-		mode: 'edit',
-		id: 'j1',
-		values: { crew: null },
-		children: {}
-	});
+	assert.deepEqual(
+		read('jobs.update', [{ target: { id: 'j1', revision: 2 }, set: { crew: null } }]),
+		{
+			model: 'jobs',
+			mode: 'edit',
+			id: 'j1',
+			values: { crew: null },
+			children: {}
+		}
+	);
 	assert.equal(read('jobs.create', [{ title: 'A' }, { title: 'B' }]), null);
 	assert.equal(read('jobs.create', []), null);
 	assert.equal(read('jobs.delete', [{ id: 'j1', revision: 2 }]), null);
@@ -148,9 +148,7 @@ it('reads one create or update of a record its form can show, and nothing else',
 	assert.equal(read('jobs.update', [{ target: { id: 'j1' }, set: {}, extra: 1 }]), null);
 	// a child row without the revision it was read at has no operation a form could show
 	assert.equal(
-		read('jobs.update', [
-			{ target: { id: 'j1' }, set: { lines: { delete: [{ id: 'l1' }] } } }
-		]),
+		read('jobs.update', [{ target: { id: 'j1' }, set: { lines: { delete: [{ id: 'l1' }] } } }]),
 		null
 	);
 });
@@ -165,7 +163,10 @@ it.live('a proposed create opens filled, and answers what the person leaves in i
 		assert.equal(element<HTMLInputElement>(target, '[data-field=title] input').value, 'Paint');
 		assert.equal(form.edited, false);
 		// `priority` has no field here: it is shown beside the form, and written
-		assert.match(required(target.querySelector('[data-proposal-beyond]')).textContent ?? '', /high/);
+		assert.match(
+			required(target.querySelector('[data-proposal-beyond]')).textContent ?? '',
+			/high/
+		);
 		assert.deepEqual(yield* form.propose(), { title: 'Paint', crew: 'A', priority: 'high' });
 		type(target, 'title', 'Paint the hall');
 		type(target, 'crew', '');
@@ -270,8 +271,9 @@ it.live('proposed child rows stand in their grid, and only a change of theirs is
 			}
 		};
 		const { target, form } = yield* show('jobs.update', { target: { id: 'j1', revision: 3 }, set });
-		const amounts = () =>
-			[...target.querySelectorAll<HTMLInputElement>('[data-child-grid] [data-field=amount] input')];
+		const amounts = () => [
+			...target.querySelectorAll<HTMLInputElement>('[data-child-grid] [data-field=amount] input')
+		];
 		// the deleted row stands struck out, without an input
 		assert.deepEqual(
 			amounts()
@@ -279,12 +281,20 @@ it.live('proposed child rows stand in their grid, and only a change of theirs is
 				.toSorted(),
 			['10', '30']
 		);
-		const change = (kind: 'added' | 'removed') =>
-			[...target.querySelectorAll<HTMLElement>(`[data-child-grid] tbody tr[data-row-change=${kind}]`)];
+		const change = (kind: 'added' | 'removed') => [
+			...target.querySelectorAll<HTMLElement>(`[data-child-grid] tbody tr[data-row-change=${kind}]`)
+		];
 		assert.equal(change('added').length, 1);
-		assert.deepEqual(change('removed').map((row) => textOf(element<HTMLElement>(row, '[data-field=amount] [data-readonly]')).trim()), ['2']);
 		assert.deepEqual(
-			[...target.querySelectorAll<HTMLElement>('[data-child-grid] [data-field=amount] del')].map((was) => textOf(was).trim()),
+			change('removed').map((row) =>
+				textOf(element<HTMLElement>(row, '[data-field=amount] [data-readonly]')).trim()
+			),
+			['2']
+		);
+		assert.deepEqual(
+			[...target.querySelectorAll<HTMLElement>('[data-child-grid] [data-field=amount] del')].map(
+				(was) => textOf(was).trim()
+			),
 			['1']
 		);
 		assert.equal(form.edited, false);
@@ -298,7 +308,10 @@ it.live('proposed child rows stand in their grid, and only a change of theirs is
 		assert.deepEqual(yield* form.propose(), {
 			target: { id: 'j1', revision: 3 },
 			set: {
-				lines: { ...set.lines, update: [{ target: { id: 'l1', revision: 7 }, set: { amount: 11 } }] }
+				lines: {
+					...set.lines,
+					update: [{ target: { id: 'l1', revision: 7 }, set: { amount: 11 } }]
+				}
 			}
 		});
 		form.reset();

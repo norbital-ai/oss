@@ -7,7 +7,17 @@ import vm from 'node:vm';
 import { describe, expect, it } from '@effect/vitest';
 import { vi } from 'vitest';
 import * as vite from 'vite';
-import { Context, Deferred, Effect, Fiber, Layer, Queue, Schema } from 'effect';
+import {
+	ConfigProvider,
+	Context,
+	Deferred,
+	Effect,
+	Fiber,
+	Layer,
+	Option,
+	Queue,
+	Schema
+} from 'effect';
 import { TestClock } from 'effect/testing';
 import type { Json } from '../../fuselage/src/decl/values.ts';
 import {
@@ -20,9 +30,16 @@ import {
 import { is_transient } from '../../fuselage/src/engine/errors.ts';
 import type { IsolateGlobals } from '../../fuselage/src/engine/guest/globals.ts';
 import type { GuestProgram } from '@norbital-ai/host-api';
-import type { GuestOptions } from '../../fuselage/src/engine/guest/runner.ts';
 import {
+	GuestConfig,
+	GuestLive,
+	type GuestOptions
+} from '../../fuselage/src/engine/guest/runner.ts';
+import {
+	Activation,
 	Guest,
+	Manifest,
+	Telemetry,
 	type Bridge,
 	type CrossCall,
 	type InvocationEvents
@@ -30,9 +47,9 @@ import {
 import { GuestIsolates } from '../../fuselage/src/engine/ports.ts';
 import { node_guests, type NodeGuestsOptions } from '@norbital-ai/host-api/node';
 import { check as compilerCheck } from '../src/compiler/check/index.ts';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { program } from '../src/test/guest.ts';
-import { guest_layer } from '../../fuselage/tests/support/guest-fixture.ts';
+import { fixture_manifest, guest_layer } from '../../fuselage/tests/support/guest-fixture.ts';
 
 vi.mock('vite', async (original) => {
 	const actual = await original<typeof import('vite')>();
@@ -68,11 +85,18 @@ const invocation = (
 /** A read's model and, when it filters `id: { eq }`, that id (the stub lowers it as one record). */
 const IdRead = Schema.Tuple([
 	Schema.String,
-	Schema.Struct({ where: Schema.optionalKey(Schema.Struct({ id: Schema.Struct({ eq: Schema.String }) })) })
+	Schema.Struct({
+		where: Schema.optionalKey(Schema.Struct({ id: Schema.Struct({ eq: Schema.String }) }))
+	})
 ]);
 const lower_read: GuestOptions['lower_read'] = (_member, args) => {
 	const [model, read] = Schema.decodeUnknownSync(IdRead)(args);
-	return Effect.succeed({ kind: 'get', model, id: read.where?.id.eq ?? '', select: { fields: null, relations: {} } });
+	return Effect.succeed({
+		kind: 'get',
+		model,
+		id: read.where?.id.eq ?? '',
+		select: { fields: null, relations: {} }
+	});
 };
 const recorder = (
 	answer: (call: CrossCall) => CrossAnswer | Effect.Effect<CrossAnswer> = () => ({
@@ -238,15 +262,7 @@ describe('next guest runner', () => {
 					answer: 1,
 					actor: base.ctx.actor,
 					today: base.ctx.today,
-					keys: [
-						'actor',
-						'invocation_id',
-						'now',
-						'read',
-						'today',
-						'today_in',
-						'tz'
-					]
+					keys: ['actor', 'invocation_id', 'now', 'read', 'today', 'today_in', 'tz']
 				});
 				const raw: GuestProgram = {
 					source:
@@ -259,6 +275,41 @@ describe('next guest runner', () => {
 					'today',
 					'tz'
 				]);
+				// Public SSR (`kind: 'page'`) must never receive workspace secrets even when configured in manifest/ConfigProvider
+				const secretManifest = {
+					...fixture_manifest,
+					workspace: {
+						...fixture_manifest.workspace,
+						secrets: { API_KEY: { label: 'API Key', description: 'Secret key' } }
+					}
+				};
+				const secretCtx = yield* Layer.build(
+					GuestLive.pipe(
+						Layer.provideMerge(hostIsolates()),
+						Layer.provideMerge(
+							Layer.mergeAll(
+								Layer.succeed(GuestConfig, {}),
+								Layer.succeed(Manifest, secretManifest),
+								Layer.succeed(Activation, {
+									scope: 'test',
+									epoch: '',
+									release: 'test',
+									public_url: 'http://localhost',
+									guest: Option.some({ source: 'export default {};' })
+								}),
+								Layer.succeed(Telemetry, { open: () => ({ emit: () => Effect.void }) }),
+								ConfigProvider.layer(ConfigProvider.fromUnknown({ API_KEY: 'super-secret-value' }))
+							)
+						)
+					)
+				);
+				const probePage: GuestProgram = {
+					source:
+						'export default { page: { "portal/read": { body: () => ({ secret: globalThis[Symbol.for("norbital.fuselage.secrets")] ?? null }) } } };'
+				};
+				expect(
+					ok(yield* Context.get(secretCtx, Guest).invokeProgram(probePage, inv, recorder().bridge))
+				).toEqual({ secret: null });
 			})
 	);
 
@@ -377,7 +428,14 @@ describe('next guest runner', () => {
 				expect(ok(yield* runIn(source, invocation([], {}, 'policy', target)))).toEqual({
 					kind: 'allow'
 				});
-				expect(ok(yield* runIn(source, invocation([{ before: null, set: {}, after: {} }], {}, 'policy', target)))).toEqual({
+				expect(
+					ok(
+						yield* runIn(
+							source,
+							invocation([{ before: null, set: {}, after: {} }], {}, 'policy', target)
+						)
+					)
+				).toEqual({
 					kind: 'refuse',
 					message:
 						'Keys: actor,allow,approve,invocation_id,now,policies,query,refuse,today,today_in,tz',
@@ -449,7 +507,13 @@ describe('next guest runner', () => {
 						yield* runIn(
 							source,
 							invocation(
-								[{ before: { title: 'Before' }, set: { title: 'After' }, after: { title: 'After' } }],
+								[
+									{
+										before: { title: 'Before' },
+										set: { title: 'After' },
+										after: { title: 'After' }
+									}
+								],
 								{},
 								'update',
 								'orders'
@@ -478,18 +542,41 @@ describe('next guest runner', () => {
 
 	it.live('preserves selected row revisions and rejects malformed targets', () =>
 		Effect.gen(function* () {
-			const { crossings, bridge } = recorder(() => ({ ok: true, value: { kind: 'committed', output: { 'jobs.update': null }, records: [] } }));
-			ok(yield* runIn(automation(`function* (_, ctx) {
+			const { crossings, bridge } = recorder(() => ({
+				ok: true,
+				value: { kind: 'committed', output: { 'jobs.update': null }, records: [] }
+			}));
+			ok(
+				yield* runIn(
+					automation(`function* (_, ctx) {
 				return yield* ctx.update.jobs([{ target: { id: 'job', revision: 3 }, set: { title: 'new' } }]);
-			}`), invocation(), bridge));
-			expect(crossings).toEqual([[{
-				_tag: 'act', acts: [{ model: 'jobs', verb: 'update', input: [{ target: { id: 'job', revision: 3 }, set: { title: 'new' } }] }],
-				outputs: ['jobs.update'], options: {}
-			}]]);
+			}`),
+					invocation(),
+					bridge
+				)
+			);
+			expect(crossings).toEqual([
+				[
+					{
+						_tag: 'act',
+						acts: [
+							{
+								model: 'jobs',
+								verb: 'update',
+								input: [{ target: { id: 'job', revision: 3 }, set: { title: 'new' } }]
+							}
+						],
+						outputs: ['jobs.update'],
+						options: {}
+					}
+				]
+			]);
 			for (const revision of [-1, 1.5, '3', null]) {
-				const rejected = yield* runIn(automation(`function* (_, ctx) {
+				const rejected = yield* runIn(
+					automation(`function* (_, ctx) {
 					return yield* ctx.update.jobs([{ target: { id: 'job', revision: ${JSON.stringify(revision)} }, set: {} }]);
-				}`));
+				}`)
+				);
 				expect(failure(rejected)).toMatchObject({ code: 'invalid_input' });
 			}
 			expect(crossings).toHaveLength(1);
@@ -573,9 +660,7 @@ describe('next guest runner', () => {
 							return { ok: true as const, value: call.args[0] ?? null };
 						}
 						if (call._tag === 'act') {
-							if (
-								call.acts.some((act) => act.model === 'b' && act.verb === 'update')
-							)
+							if (call.acts.some((act) => act.model === 'b' && act.verb === 'update'))
 								yield* Deferred.succeed(grouped, undefined);
 							return { ok: true as const, value: { kind: 'committed', output: null, records: [] } };
 						}
@@ -723,7 +808,9 @@ describe('next guest runner', () => {
 				// the native family rides the failed run: the readable conflict message plus the rows that moved
 				expect(
 					yield* runIn(
-						automation('function* (_, ctx) { return yield* ctx.update.t([{ target: { id: "row", revision: 1 }, set: {} }]); }'),
+						automation(
+							'function* (_, ctx) { return yield* ctx.update.t([{ target: { id: "row", revision: 1 }, set: {} }]); }'
+						),
 						invocation(),
 						bridge
 					)
@@ -765,7 +852,7 @@ describe('next guest runner', () => {
 		Effect.gen(function* () {
 			const o = yield* runIn(
 				automation(
-					'async () => {\n  globalThis[Symbol.for("norbital.fuselage.call")]("get", ["t", "x"], "at guest.mjs:3:1");\n  return 1;\n}'
+					'async () => {\n  globalThis[Symbol.for("norbital.fuselage.call")]("get", ["t", "x"]);\n  return 1;\n}'
 				)
 			);
 			expect(failure(o)).toEqual({
@@ -828,29 +915,27 @@ describe('next guest runner', () => {
 		})
 	);
 
-	it.live(
-		'reports the total when concurrent read answers together exceed the crossing limit',
-		() =>
-			Effect.gen(function* () {
-				const each = 5 * 1024 * 1024;
-				const total = each * 2;
-				const { crossings, bridge } = recorder(() => ({
-					ok: true,
-					value: 'x'.repeat(each)
-				}));
-				const outcome = yield* runIn(
-					automation(
-						'function* (_, ctx) { return yield* Effect.all([ctx.query.t({ name: "default", where: { id: { eq: "a" } } }), ctx.query.t({ name: "default", where: { id: { eq: "b" } } })], { concurrency: "unbounded" }); }'
-					),
-					invocation(),
-					bridge
-				);
-				expect(crossings.map((calls) => calls.length)).toEqual([2]);
-				expect(failure(outcome)).toEqual({
-					code: 'too_large',
-					message: `Could not read 't': too much data returned at once (${(total / 1024 / 1024).toFixed(1)} MB total, over the ${LIMITS.crossingBytes / 1024 / 1024} MB limit). Largest response: ${(each / 1024 / 1024).toFixed(1)} MB. At guest.mjs:2; page it with \`limit\` and the returned cursor, read a narrower query, or \`omit\` what it does without.`
-				});
-			})
+	it.live('reports the total when concurrent read answers together exceed the crossing limit', () =>
+		Effect.gen(function* () {
+			const each = 5 * 1024 * 1024;
+			const total = each * 2;
+			const { crossings, bridge } = recorder(() => ({
+				ok: true,
+				value: 'x'.repeat(each)
+			}));
+			const outcome = yield* runIn(
+				automation(
+					'function* (_, ctx) { return yield* Effect.all([ctx.query.t({ name: "default", where: { id: { eq: "a" } } }), ctx.query.t({ name: "default", where: { id: { eq: "b" } } })], { concurrency: "unbounded" }); }'
+				),
+				invocation(),
+				bridge
+			);
+			expect(crossings.map((calls) => calls.length)).toEqual([2]);
+			expect(failure(outcome)).toEqual({
+				code: 'too_large',
+				message: `Could not read 't': too much data returned at once (${(total / 1024 / 1024).toFixed(1)} MB total, over the ${LIMITS.crossingBytes / 1024 / 1024} MB limit). Largest response: ${(each / 1024 / 1024).toFixed(1)} MB. At guest.mjs:2; page it with \`limit\` and the returned cursor, read a narrower query, or \`omit\` what it does without.`
+			});
+		})
 	);
 
 	it.live('stops a guest spinning past its CPU budget across awaits', () =>
@@ -917,7 +1002,9 @@ describe('next guest runner', () => {
 				const { crossings, bridge } = recorder(() => ({ ok: true, value: answer }));
 				const request = { name: 'default', where: { id: { eq: 'x' } }, omit: ['lines'], limit: 5 };
 				const o = yield* runIn(
-					automation(`function* (_, ctx) { return yield* ctx.query.t(${JSON.stringify(request)}); }`),
+					automation(
+						`function* (_, ctx) { return yield* ctx.query.t(${JSON.stringify(request)}); }`
+					),
 					invocation(null, { crossings: 1 }),
 					bridge,
 					{ lower_read: stub }
@@ -931,20 +1018,38 @@ describe('next guest runner', () => {
 		Effect.gen(function* () {
 			const { crossings, bridge } = recorder((call) => ({
 				ok: true,
-				value: call._tag === 'act' ? {
-					kind: 'committed', output: Object.fromEntries(call.acts.map((act) => [`${act.model}.${act.verb}`, null])), records: []
-				} : null
+				value:
+					call._tag === 'act'
+						? {
+								kind: 'committed',
+								output: Object.fromEntries(
+									call.acts.map((act) => [`${act.model}.${act.verb}`, null])
+								),
+								records: []
+							}
+						: null
 			}));
-			const o = yield* runIn(automation(`function* (_, ctx) {
+			const o = yield* runIn(
+				automation(`function* (_, ctx) {
 				return (yield* ctx.transaction([ctx.create.a([{ x: 1 }]), ctx.update.b([])])).output;
-			}`), invocation(), bridge);
+			}`),
+				invocation(),
+				bridge
+			);
 			expect(ok(o)).toEqual([null, null]);
-			expect(crossings).toEqual([[{
-				_tag: 'act', acts: [
-					{ model: 'a', verb: 'create', input: [{ x: 1 }] },
-					{ model: 'b', verb: 'update', input: [] }
-				], outputs: ['a.create', 'b.update'], options: {}
-			}]]);
+			expect(crossings).toEqual([
+				[
+					{
+						_tag: 'act',
+						acts: [
+							{ model: 'a', verb: 'create', input: [{ x: 1 }] },
+							{ model: 'b', verb: 'update', input: [] }
+						],
+						outputs: ['a.create', 'b.update'],
+						options: {}
+					}
+				]
+			]);
 		})
 	);
 	it.live('a host refusal of a read request reaches the body as its typed failure', () =>
@@ -1024,7 +1129,9 @@ describe('next guest runner', () => {
 			const { bridge, started } = yield* slow(60, () => 'found');
 			const o = yield* answeredLate(
 				runIn(
-					automation('function* (_, ctx) { return yield* ctx.ai.sys_2.infer({ mode: "single", prompt: "q" }); }'),
+					automation(
+						'function* (_, ctx) { return yield* ctx.ai.sys_2.infer({ mode: "single", prompt: "q" }); }'
+					),
 					invocation(),
 					bridge,
 					{ call_wall_ms: 20 }
@@ -1101,24 +1208,26 @@ describe('next guest globals', () => {
 		})
 	);
 
-	it.live('guest uuidv7 hook mints deterministic, strictly ordered uuidv7 ids in guest invocations', () =>
-		Effect.gen(function* () {
-			const v7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-			const code = `const mint = globalThis[Symbol.for('norbital.fuselage.uuidv7')]; return [mint(), mint(), mint()];`;
-			const first = yield* Schema.decodeUnknownEffect(Schema.Array(Schema.String))(
-				yield* guest(code)
-			);
-			const second = yield* Schema.decodeUnknownEffect(Schema.Array(Schema.String))(
-				yield* guest(code)
-			);
-			expect(first).toEqual(second);
-			expect(first).toHaveLength(3);
-			for (const id of first) expect(id).toMatch(v7);
-			const [firstId, secondId, thirdId] = first;
-			expect(firstId !== undefined && secondId !== undefined && thirdId !== undefined).toBe(true);
-			expect((firstId ?? '') < (secondId ?? '')).toBe(true);
-			expect((secondId ?? '') < (thirdId ?? '')).toBe(true);
-		})
+	it.live(
+		'guest uuidv7 hook mints deterministic, strictly ordered uuidv7 ids in guest invocations',
+		() =>
+			Effect.gen(function* () {
+				const v7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+				const code = `const mint = globalThis[Symbol.for('norbital.fuselage.uuidv7')]; return [mint(), mint(), mint()];`;
+				const first = yield* Schema.decodeUnknownEffect(Schema.Array(Schema.String))(
+					yield* guest(code)
+				);
+				const second = yield* Schema.decodeUnknownEffect(Schema.Array(Schema.String))(
+					yield* guest(code)
+				);
+				expect(first).toEqual(second);
+				expect(first).toHaveLength(3);
+				for (const id of first) expect(id).toMatch(v7);
+				const [firstId, secondId, thirdId] = first;
+				expect(firstId !== undefined && secondId !== undefined && thirdId !== undefined).toBe(true);
+				expect((firstId ?? '') < (secondId ?? '')).toBe(true);
+				expect((secondId ?? '') < (thirdId ?? '')).toBe(true);
+			})
 	);
 
 	it.live('keeps a URL query written through searchParams in href', () =>
@@ -1199,22 +1308,20 @@ describe('next guest globals', () => {
 			})
 	);
 
-	it.live(
-		'decodes windows-1252 under its WHATWG labels, and still refuses other encodings',
-		() =>
-			Effect.gen(function* () {
-				const bytes = [0x43, 0x61, 0x66, 0xe9, 0x20, 0x80, 0x35, 0x20, 0x93, 0x71, 0x94, 0x81];
-				expect(
-					yield* guest(`const b = new Uint8Array(${JSON.stringify(bytes)});
+	it.live('decodes windows-1252 under its WHATWG labels, and still refuses other encodings', () =>
+		Effect.gen(function* () {
+			const bytes = [0x43, 0x61, 0x66, 0xe9, 0x20, 0x80, 0x35, 0x20, 0x93, 0x71, 0x94, 0x81];
+			expect(
+				yield* guest(`const b = new Uint8Array(${JSON.stringify(bytes)});
 			return [new TextDecoder('latin1').decode(b), new TextDecoder('Windows-1252').encoding, new TextDecoder('ascii').decode(b),
 				(() => { try { new TextDecoder('shift_jis'); return 'no'; } catch (e) { return e.name; } })()];`)
-				).toEqual([
-					new TextDecoder('latin1').decode(new Uint8Array(bytes)),
-					'windows-1252',
-					new TextDecoder('latin1').decode(new Uint8Array(bytes)),
-					'RangeError'
-				]);
-			})
+			).toEqual([
+				new TextDecoder('latin1').decode(new Uint8Array(bytes)),
+				'windows-1252',
+				new TextDecoder('latin1').decode(new Uint8Array(bytes)),
+				'RangeError'
+			]);
+		})
 	);
 
 	it.live('aborts through AbortController as the platform does', () =>
@@ -1325,7 +1432,9 @@ function* sourceBody(input) {
 export default automation({ description, on: [{ cron: '0 0 * * *' }], policies: ['runner'], run: sourceBody });`
 					);
 					const compile = () =>
-						compilerCheck(root, { timing: false, guest: true }).pipe(Effect.provide(NodeServices.layer));
+						compilerCheck(root, { timing: false, guest: true }).pipe(
+							Effect.provide(BunServices.layer)
+						);
 					const built = yield* compile();
 					expect((yield* compile()).guest?.source).toBe(built.guest?.source);
 					expect(built.errors).toEqual([]);
@@ -1388,7 +1497,7 @@ export default automation({ description, on: [{ cron: '0 0 * * *' }], policies: 
 						const { check } = yield* Effect.promise(() => import('../src/compiler/check/index.ts'));
 						// the release limit judges the bundler's own bytes
 						const large = yield* check(root, { timing: false, guest: true }).pipe(
-							Effect.provide(NodeServices.layer)
+							Effect.provide(BunServices.layer)
 						);
 						expect(large.errors.map((error) => error.code)).toEqual(['guest/size']);
 					} finally {

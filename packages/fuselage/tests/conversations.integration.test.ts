@@ -32,7 +32,12 @@ const TEAMS = {
 const runtime_accounts = [
 	{ id: 'customer_mail', integration: 'customer_notices', status: { state: 'connected' } },
 	// paused outside its own test: an active second customer_notices instance would mirror every notice
-	{ id: 'atomic_mail', integration: 'customer_notices', active: false, status: { state: 'connected' } },
+	{
+		id: 'atomic_mail',
+		integration: 'customer_notices',
+		active: false,
+		status: { state: 'connected' }
+	},
 	{ id: 'desk_wa', integration: 'whatsapp', status: { state: 'connected' } },
 	{ id: 'slack_a', integration: 'slack', status: { state: 'connected' } },
 	{ id: 'slack_b', integration: 'slack', status: { state: 'connected' } },
@@ -40,9 +45,19 @@ const runtime_accounts = [
 	{ id: 'repair_wa', integration: 'whatsapp', status: { state: 'connected' } },
 	{ id: 'envoy_wa', integration: 'whatsapp' },
 	{ id: 'recent_wa', integration: 'whatsapp' },
-	{ id: 'dedupes_wa', integration: 'whatsapp', status: { state: 'connected' } },
+	{ id: 'dedupes_wa', integration: 'whatsapp', status: { state: 'connected' } }
 ] as const;
-const runtime_envoys = [{ id: '0199a000-0000-7000-8000-0000000000e9', name: 'Repair desk', policies: ['staff'], audience: 'public', triage: false, group_messages: 'disabled', accounts: ['envoy_wa', 'atomic_mail'] }] as const;
+const runtime_envoys = [
+	{
+		id: '0199a000-0000-7000-8000-0000000000e9',
+		name: 'Repair desk',
+		policies: ['staff'],
+		audience: 'public',
+		triage: false,
+		group_messages: 'disabled',
+		accounts: ['envoy_wa', 'atomic_mail']
+	}
+] as const;
 
 const manifest = Result.getOrThrow(
 	decode_projected_manifest({
@@ -66,7 +81,12 @@ const manifest = Result.getOrThrow(
 					replied_at: { kind: 'instant', optional: true },
 					failed_reason: { kind: 'text', optional: true }
 				},
-				locks: { closed: { where: { status: { eq: 'closed' } }, except: ['sent_at', 'delivered_at', 'opened_at', 'replied_at', 'failed_reason'] } }
+				locks: {
+					closed: {
+						where: { status: { eq: 'closed' } },
+						except: ['sent_at', 'delivered_at', 'opened_at', 'replied_at', 'failed_reason']
+					}
+				}
 			},
 			supplier_mail: {
 				description: 'A supplier mail',
@@ -82,7 +102,9 @@ const manifest = Result.getOrThrow(
 			sent_emails: {
 				queries: { default: { sent_emails: { fields: 'all' } } },
 				create: { columns: { sent_emails: ['to', 'subject', 'body'] } },
-				syncs: { mail: { with: 'customer_notices', policies: ['mail_sync'], read: true, write: true } },
+				syncs: {
+					mail: { with: 'customer_notices', policies: ['mail_sync'], read: true, write: true }
+				},
 				update: {
 					columns: {
 						sent_emails: [
@@ -114,7 +136,7 @@ const manifest = Result.getOrThrow(
 				driver: 'email'
 			}
 		},
-		
+
 		policies: {
 			staff: {
 				description: 'Staff',
@@ -122,7 +144,10 @@ const manifest = Result.getOrThrow(
 					sent_emails: { queries: { default: {} }, create: {}, update: { moves: 'all' } }
 				}
 			},
-			mail_sync: { description: 'Records deliveries', grants: { sent_emails: { queries: { default: {} }, update: {} } } },
+			mail_sync: {
+				description: 'Records deliveries',
+				grants: { sent_emails: { queries: { default: {} }, update: {} } }
+			},
 			inbox_sync: {
 				description: 'Files supplier mail',
 				grants: { supplier_mail: { queries: { default: {} }, create: {}, update: {}, delete: {} } }
@@ -232,7 +257,13 @@ const workspace = Effect.runSync(
 	Effect.cached(
 		Effect.gen(function* () {
 			const context = yield* Layer.build(
-				with_envoys(with_accounts(TestWorkspace.layer({ manifest, guest: yield* guest, ports }), runtime_accounts), runtime_envoys)
+				with_envoys(
+					with_accounts(
+						TestWorkspace.layer({ manifest, guest: yield* guest, ports }),
+						runtime_accounts
+					),
+					runtime_envoys
+				)
 			);
 			return { context, route: yield* route_fixture(context) };
 		}).pipe(Scope.provide(fileScope))
@@ -403,88 +434,220 @@ const fixture = () =>
 	});
 
 describe('delivery status', () => {
-	it.live('commits an inbound reply, delivery correlation, sync hint and envoy admission together', () =>
-		Effect.scoped(Effect.gen(function* () {
-			const f = yield* fixture();
-			const thread = 'atomic-reply-thread';
-			const pause = (active: boolean) =>
-				f.t.db.write({ text: 'UPDATE sys_integration SET active = $1 WHERE id = $2', params: [active, 'atomic_mail'] });
-			yield* pause(true);
-			yield* Effect.addFinalizer(() => Effect.orDie(pause(false)));
-			const outbound = yield* f.conversations.send('atomic_mail', { to: ['carol@acme.com'], subject: 'Daily report', text: 'Report', thread }, {});
-			yield* f.deliver();
-			let refuse = true, intercepted = 0;
-			const db = TenantDb.typed({ ...f.t.db, write: (statement, lock) => {
-				if (refuse && statement.text.includes('channel.triage')) {
-					intercepted++;
-					return Effect.fail(new DbError({ sqlstate: '40001', message: 'injected inbound admission failure' }));
-				}
-				return f.t.db.write(statement, lock);
-			} });
-			const receiver = native_conversations({
-				crypto: Context.get(f.context, SecureRandom.SecureRandom),
-				engine: { manifest, db, live: Context.get(f.context, Live) },
-				files, filesReady: () => Effect.void, logs: Context.get(f.context, Logs),
-				clock: Effect.sync(() => f.t.clock.now()), outbound: f.outbound
-			});
-			const event = { kind: 'messages' as const, messages: [mail({ id: '<atomic-reply@acme.com>', thread, headers: { 'in-reply-to': f.provider('atomic_mail') } })] };
-			expect(yield* Effect.flip(receiver.receive('atomic_mail', event))).toMatchObject({ _tag: 'DbError', sqlstate: '40001' });
-			expect(intercepted).toBe(1);
-			expect(yield* f.rows(`SELECT status FROM sys_message WHERE id='${outbound}'`)).toEqual([{ status: 'sent' }]);
-			expect(yield* f.rows("SELECT id FROM sys_message WHERE provider_id='<atomic-reply@acme.com>'")).toEqual([]);
-			expect(yield* f.rows("SELECT id FROM sys_inbox WHERE instance='atomic_mail'")).toEqual([]);
-			expect(yield* f.rows(`SELECT id FROM sys_run r WHERE automation='channel.triage' AND ${f.fresh('sys_run', 'r')}`)).toEqual([]);
-			refuse = false;
-			yield* receiver.receive('atomic_mail', event);
-			yield* receiver.receive('atomic_mail', event);
-			expect(yield* f.rows(`SELECT status FROM sys_message WHERE id='${outbound}'`)).toEqual([{ status: 'replied' }]);
-			expect(yield* f.rows("SELECT id FROM sys_message WHERE provider_id='<atomic-reply@acme.com>'")).toHaveLength(1);
-			expect(yield* f.rows("SELECT id FROM sys_inbox WHERE instance='atomic_mail'")).toHaveLength(1);
-			expect(yield* f.rows(`SELECT id FROM sys_run r WHERE automation='channel.triage' AND ${f.fresh('sys_run', 'r')}`)).toHaveLength(1);
-		}))
+	it.live(
+		'commits an inbound reply, delivery correlation, sync hint and envoy admission together',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const f = yield* fixture();
+					const thread = 'atomic-reply-thread';
+					const pause = (active: boolean) =>
+						f.t.db.write({
+							text: 'UPDATE sys_integration SET active = $1 WHERE id = $2',
+							params: [active, 'atomic_mail']
+						});
+					yield* pause(true);
+					yield* Effect.addFinalizer(() => Effect.orDie(pause(false)));
+					const outbound = yield* f.conversations.send(
+						'atomic_mail',
+						{ to: ['carol@acme.com'], subject: 'Daily report', text: 'Report', thread },
+						{}
+					);
+					yield* f.deliver();
+					let refuse = true,
+						intercepted = 0;
+					const db = TenantDb.typed({
+						...f.t.db,
+						write: (statement, lock) => {
+							if (refuse && statement.text.includes('channel.triage')) {
+								intercepted++;
+								return Effect.fail(
+									new DbError({ sqlstate: '40001', message: 'injected inbound admission failure' })
+								);
+							}
+							return f.t.db.write(statement, lock);
+						}
+					});
+					const receiver = native_conversations({
+						crypto: Context.get(f.context, SecureRandom.SecureRandom),
+						engine: { manifest, db, live: Context.get(f.context, Live) },
+						files,
+						filesReady: () => Effect.void,
+						logs: Context.get(f.context, Logs),
+						clock: Effect.sync(() => f.t.clock.now()),
+						outbound: f.outbound
+					});
+					const event = {
+						kind: 'messages' as const,
+						messages: [
+							mail({
+								id: '<atomic-reply@acme.com>',
+								thread,
+								headers: { 'in-reply-to': f.provider('atomic_mail') }
+							})
+						]
+					};
+					expect(yield* Effect.flip(receiver.receive('atomic_mail', event))).toMatchObject({
+						_tag: 'DbError',
+						sqlstate: '40001'
+					});
+					expect(intercepted).toBe(1);
+					expect(yield* f.rows(`SELECT status FROM sys_message WHERE id='${outbound}'`)).toEqual([
+						{ status: 'sent' }
+					]);
+					expect(
+						yield* f.rows("SELECT id FROM sys_message WHERE provider_id='<atomic-reply@acme.com>'")
+					).toEqual([]);
+					expect(yield* f.rows("SELECT id FROM sys_inbox WHERE instance='atomic_mail'")).toEqual(
+						[]
+					);
+					expect(
+						yield* f.rows(
+							`SELECT id FROM sys_run r WHERE automation='channel.triage' AND ${f.fresh('sys_run', 'r')}`
+						)
+					).toEqual([]);
+					refuse = false;
+					yield* receiver.receive('atomic_mail', event);
+					yield* receiver.receive('atomic_mail', event);
+					expect(yield* f.rows(`SELECT status FROM sys_message WHERE id='${outbound}'`)).toEqual([
+						{ status: 'replied' }
+					]);
+					expect(
+						yield* f.rows("SELECT id FROM sys_message WHERE provider_id='<atomic-reply@acme.com>'")
+					).toHaveLength(1);
+					expect(
+						yield* f.rows("SELECT id FROM sys_inbox WHERE instance='atomic_mail'")
+					).toHaveLength(1);
+					expect(
+						yield* f.rows(
+							`SELECT id FROM sys_run r WHERE automation='channel.triage' AND ${f.fresh('sys_run', 'r')}`
+						)
+					).toHaveLength(1);
+				})
+			)
 	);
-	it.live('persists a provider reference before I/O and preserves an early reply across a later send acknowledgement', () =>
-		Effect.scoped(Effect.gen(function* () {
-			const f = yield* fixture();
-			const provider_id = '<early-reference@acme.com>', thread = 'early-reference-thread';
-			let outgoing = '';
-			f.setSend((instance, message) => Effect.gen(function* () {
-				outgoing = (yield* Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String }))(message)).id;
-				yield* f.conversations.receive(instance, { kind: 'outbound_ref', message: outgoing, provider_id });
-				expect(yield* f.rows(`SELECT provider_id,status,sent_at FROM sys_message WHERE id='${outgoing}'`)).toEqual([{ provider_id, status: 'sending', sent_at: null }]);
-				yield* f.conversations.receive(instance, { kind: 'messages', messages: [mail({ id: '<early-reply@acme.com>', thread, headers: { 'in-reply-to': provider_id }, text: 'Explain this report' })] });
-				expect(yield* f.rows(`SELECT status, sent_at = '2026-09-25T10:03:00.000Z'::timestamptz AS accepted_at_reply FROM sys_message WHERE id='${outgoing}'`)).toEqual([{ status: 'replied', accepted_at_reply: true }]);
-				return { provider_id };
-			}).pipe(Effect.mapError(Port.failure('link'))));
-			const id = yield* f.conversations.send('customer_mail', { to: ['carol@acme.com'], subject: 'Daily report', text: 'Daily report', thread }, {});
-			yield* f.deliver();
-			expect(id).toBe(outgoing);
-			expect(yield* f.outbox()).toMatchObject([{ id, provider_id, status: 'replied', attempts: 1 }]);
-			expect((yield* f.history()).filter((row) => row['provider_id'] === '<early-reply@acme.com>')).toHaveLength(1);
-			expect((yield* f.timeline())['delivery']).toMatchObject([{ kind: 'queued' }, { kind: 'replied' }, { kind: 'sent' }]);
-			expect(yield* Effect.flip(f.outbound.reference('customer_mail', { message: id, provider_id: '<conflicting@acme.com>' }))).toMatchObject({ code: 'conflict' });
-		}))
+	it.live(
+		'persists a provider reference before I/O and preserves an early reply across a later send acknowledgement',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const f = yield* fixture();
+					const provider_id = '<early-reference@acme.com>',
+						thread = 'early-reference-thread';
+					let outgoing = '';
+					f.setSend((instance, message) =>
+						Effect.gen(function* () {
+							outgoing = (yield* Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String }))(
+								message
+							)).id;
+							yield* f.conversations.receive(instance, {
+								kind: 'outbound_ref',
+								message: outgoing,
+								provider_id
+							});
+							expect(
+								yield* f.rows(
+									`SELECT provider_id,status,sent_at FROM sys_message WHERE id='${outgoing}'`
+								)
+							).toEqual([{ provider_id, status: 'sending', sent_at: null }]);
+							yield* f.conversations.receive(instance, {
+								kind: 'messages',
+								messages: [
+									mail({
+										id: '<early-reply@acme.com>',
+										thread,
+										headers: { 'in-reply-to': provider_id },
+										text: 'Explain this report'
+									})
+								]
+							});
+							expect(
+								yield* f.rows(
+									`SELECT status, sent_at = '2026-09-25T10:03:00.000Z'::timestamptz AS accepted_at_reply FROM sys_message WHERE id='${outgoing}'`
+								)
+							).toEqual([{ status: 'replied', accepted_at_reply: true }]);
+							return { provider_id };
+						}).pipe(Effect.mapError(Port.failure('link')))
+					);
+					const id = yield* f.conversations.send(
+						'customer_mail',
+						{ to: ['carol@acme.com'], subject: 'Daily report', text: 'Daily report', thread },
+						{}
+					);
+					yield* f.deliver();
+					expect(id).toBe(outgoing);
+					expect(yield* f.outbox()).toMatchObject([
+						{ id, provider_id, status: 'replied', attempts: 1 }
+					]);
+					expect(
+						(yield* f.history()).filter((row) => row['provider_id'] === '<early-reply@acme.com>')
+					).toHaveLength(1);
+					expect((yield* f.timeline())['delivery']).toMatchObject([
+						{ kind: 'queued' },
+						{ kind: 'replied' },
+						{ kind: 'sent' }
+					]);
+					expect(
+						yield* Effect.flip(
+							f.outbound.reference('customer_mail', {
+								message: id,
+								provider_id: '<conflicting@acme.com>'
+							})
+						)
+					).toMatchObject({ code: 'conflict' });
+				})
+			)
 	);
-	it.live('keeps an early delivery acknowledgement when the non-idempotent send ends without an answer', () =>
-		Effect.scoped(Effect.gen(function* () {
-			const f = yield* fixture();
-			let calls = 0;
-			const provider_id = 'ack-before-timeout';
-			f.setSend((instance, message) => Effect.gen(function* () {
-				calls++;
-				const { id } = yield* Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String }))(message);
-				yield* f.conversations.receive(instance, { kind: 'outbound_ref', message: id, provider_id });
-				expect(yield* f.rows(`SELECT sent_at FROM sys_message WHERE id='${id}'`)).toEqual([{ sent_at: null }]);
-				yield* f.conversations.receive(instance, { kind: 'delivery', provider_id, report: { kind: 'delivered', at: f.t.clock.now(), provider: 'fake' } });
-				expect(yield* f.rows(`SELECT status, sent_at = '${f.t.clock.now()}'::timestamptz AS accepted_at_report FROM sys_message WHERE id='${id}'`)).toEqual([{ status: 'delivered', accepted_at_report: true }]);
-				return yield* Effect.fail(new FacilityFailure({ kind: 'timeout', message: 'send acknowledgement lost' }));
-			}).pipe(Effect.mapError(Port.failure('link'))));
-			yield* f.conversations.send('desk_wa', { to: 'early-ack@s.whatsapp.net', text: 'Daily update' }, {});
-			f.t.clock.advance('1h');
-			yield* f.deliver();
-			expect(calls).toBe(1);
-			expect(yield* f.outbox()).toMatchObject([{ provider_id, status: 'delivered', attempts: 1 }]);
-		}))
+	it.live(
+		'keeps an early delivery acknowledgement when the non-idempotent send ends without an answer',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const f = yield* fixture();
+					let calls = 0;
+					const provider_id = 'ack-before-timeout';
+					f.setSend((instance, message) =>
+						Effect.gen(function* () {
+							calls++;
+							const { id } = yield* Schema.decodeUnknownEffect(
+								Schema.Struct({ id: Schema.String })
+							)(message);
+							yield* f.conversations.receive(instance, {
+								kind: 'outbound_ref',
+								message: id,
+								provider_id
+							});
+							expect(yield* f.rows(`SELECT sent_at FROM sys_message WHERE id='${id}'`)).toEqual([
+								{ sent_at: null }
+							]);
+							yield* f.conversations.receive(instance, {
+								kind: 'delivery',
+								provider_id,
+								report: { kind: 'delivered', at: f.t.clock.now(), provider: 'fake' }
+							});
+							expect(
+								yield* f.rows(
+									`SELECT status, sent_at = '${f.t.clock.now()}'::timestamptz AS accepted_at_report FROM sys_message WHERE id='${id}'`
+								)
+							).toEqual([{ status: 'delivered', accepted_at_report: true }]);
+							return yield* Effect.fail(
+								new FacilityFailure({ kind: 'timeout', message: 'send acknowledgement lost' })
+							);
+						}).pipe(Effect.mapError(Port.failure('link')))
+					);
+					yield* f.conversations.send(
+						'desk_wa',
+						{ to: 'early-ack@s.whatsapp.net', text: 'Daily update' },
+						{}
+					);
+					f.t.clock.advance('1h');
+					yield* f.deliver();
+					expect(calls).toBe(1);
+					expect(yield* f.outbox()).toMatchObject([
+						{ provider_id, status: 'delivered', attempts: 1 }
+					]);
+				})
+			)
 	);
 	it.live(
 		'every report lands on the timeline; a bounce is terminal: a later delivered neither moves the status nor maps; a redelivery is recorded once',
@@ -663,17 +826,41 @@ describe('inbound', () => {
 						t = f.t;
 					const root = '<keyed-root@acme.com>';
 					yield* t.receive('customer_mail', mail({ id: root, text: 'hello', authenticated: true }));
-					yield* t.receive('customer_mail', mail({ id: '<keyed-carol@acme.com>', headers: { references: root }, authenticated: true }));
-					yield* t.receive('customer_mail', mail({ id: '<keyed-stranger@evil.example>', from: { address: 'mallory@evil.example', name: null }, headers: { references: root }, authenticated: true }));
-					yield* t.receive('customer_mail', mail({ id: '<keyed-forged@acme.com>', headers: { references: root } }));
+					yield* t.receive(
+						'customer_mail',
+						mail({
+							id: '<keyed-carol@acme.com>',
+							headers: { references: root },
+							authenticated: true
+						})
+					);
+					yield* t.receive(
+						'customer_mail',
+						mail({
+							id: '<keyed-stranger@evil.example>',
+							from: { address: 'mallory@evil.example', name: null },
+							headers: { references: root },
+							authenticated: true
+						})
+					);
+					yield* t.receive(
+						'customer_mail',
+						mail({ id: '<keyed-forged@acme.com>', headers: { references: root } })
+					);
 					const of = (id: string) =>
-						f.rows(`SELECT conversation FROM sys_message WHERE provider_id = '${id}'`).pipe(Effect.map((rows) => rows[0]?.['conversation']));
+						f
+							.rows(`SELECT conversation FROM sys_message WHERE provider_id = '${id}'`)
+							.pipe(Effect.map((rows) => rows[0]?.['conversation']));
 					const carol = yield* of(root);
 					expect(yield* of('<keyed-carol@acme.com>')).toBe(carol);
 					expect(yield* of('<keyed-stranger@evil.example>')).not.toBe(carol);
 					expect(yield* of('<keyed-forged@acme.com>')).not.toBe(carol);
 					// one reconcile of the provider thread covers every sender's conversation in it
-					expect((yield* f.conversations.recent('customer_mail')).threads.filter((thread) => thread === root)).toHaveLength(1);
+					expect(
+						(yield* f.conversations.recent('customer_mail')).threads.filter(
+							(thread) => thread === root
+						)
+					).toHaveLength(1);
 				})
 			)
 	);
@@ -763,7 +950,10 @@ describe('inbound', () => {
 					expect(f.blobs.size).toBe(2);
 					expect(new Set(rows.map((r) => r['conversation'])).size).toBe(1);
 					// the engine logs a link's malformed message and moves on (the kit's `receive` refuses one outright)
-					yield* f.conversations.receive('desk_wa', { kind: 'messages', messages: [{ id: 'bad' }] });
+					yield* f.conversations.receive('desk_wa', {
+						kind: 'messages',
+						messages: [{ id: 'bad' }]
+					});
 					expect(
 						t.fakes.logs
 							.filter((r) => r.event === 'conversation.malformed')
@@ -834,7 +1024,11 @@ describe('inbound', () => {
 					yield* t.receive('supplier_inbox', { id: '<never@onsemi.com>', deleted: true });
 					t.clock.advance('2s');
 					yield* t.run_due();
-					expect((yield* runs()).map((run) => run['state'])).toEqual(['succeeded', 'succeeded', 'succeeded']);
+					expect((yield* runs()).map((run) => run['state'])).toEqual([
+						'succeeded',
+						'succeeded',
+						'succeeded'
+					]);
 					expect(yield* rows()).toEqual([]);
 				})
 			)

@@ -7,7 +7,14 @@ A checkbox, bindable `checked` (and `indeterminate`). `readonly` (or an enclosin
 	import type { HTMLButtonAttributes } from 'svelte/elements';
 	import { Inline } from '../../layout/index.js';
 	import CopyText from '../copy-text/copy-text.svelte';
-	import { claimFieldControl, cn, use_controls, ui_text, type WithElementRef, type WithoutChildrenOrChild } from '../utils.js';
+	import {
+		claimFieldControl,
+		cn,
+		use_controls,
+		ui_text,
+		type WithElementRef,
+		type WithoutChildrenOrChild
+	} from '../utils.js';
 	import Icon from '../icon/iconify.svelte';
 
 	let {
@@ -26,7 +33,10 @@ A checkbox, bindable `checked` (and `indeterminate`). `readonly` (or an enclosin
 		onkeydown,
 		id = claimFieldControl(),
 		...restProps
-	}: Omit<WithoutChildrenOrChild<WithElementRef<HTMLButtonAttributes, HTMLButtonElement>>, 'type' | 'name' | 'value'> & {
+	}: Omit<
+		WithoutChildrenOrChild<WithElementRef<HTMLButtonAttributes, HTMLButtonElement>>,
+		'type' | 'name' | 'value'
+	> & {
 		/** Whether the checkbox is checked; bindable. */
 		checked?: boolean;
 		/** Mixed / indeterminate state; bindable. */
@@ -61,9 +71,7 @@ A checkbox, bindable `checked` (and `indeterminate`). `readonly` (or an enclosin
 		on_checked_change?.(next);
 	}
 
-	function handleClick(
-		e: MouseEvent & { currentTarget: EventTarget & HTMLButtonElement }
-	): void {
+	function handleClick(e: MouseEvent & { currentTarget: EventTarget & HTMLButtonElement }): void {
 		onclick?.(e);
 		if (!e.defaultPrevented) toggle();
 	}
@@ -105,7 +113,10 @@ A checkbox, bindable `checked` (and `indeterminate`). `readonly` (or an enclosin
 	>
 		<Inline as="span" justify="center" class="size-4 text-current">
 			{#if indeterminate}
-				<Icon icon="lucide:minus" class="size-3.5 transition-transform duration-[var(--motion-fast)] ease-spring motion-reduce:transition-none" />
+				<Icon
+					icon="lucide:minus"
+					class="size-3.5 transition-transform duration-[var(--motion-fast)] ease-spring motion-reduce:transition-none"
+				/>
 			{:else}
 				<Icon
 					icon="lucide:check"
@@ -118,6 +129,16 @@ A checkbox, bindable `checked` (and `indeterminate`). `readonly` (or an enclosin
 		</Inline>
 	</button>
 	{#if name !== undefined}
-		<input type="checkbox" {name} {value} {checked} disabled={isDisabled} {required} tabindex="-1" aria-hidden="true" class="sr-only" />
+		<input
+			type="checkbox"
+			{name}
+			{value}
+			{checked}
+			disabled={isDisabled}
+			{required}
+			tabindex="-1"
+			aria-hidden="true"
+			class="sr-only"
+		/>
 	{/if}
 {/if}

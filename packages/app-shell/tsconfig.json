@@ -1,7 +1,7 @@
 {
 	"extends": "../../tsconfig.base.json",
 	"include": ["src/**/*.ts"],
-	"exclude": ["node_modules", "build"],
+	"exclude": ["node_modules", "build", "**/*.verify.tla.ts"],
 	"compilerOptions": {
 		"target": "ES2022",
 		"lib": ["ES2022"],

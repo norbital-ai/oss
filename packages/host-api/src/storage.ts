@@ -98,15 +98,19 @@ const admitted = (
 						)
 			)
 		);
-const decoded = <A>(row: Schema.Decoder<A>) => (answer: Rows | undefined) =>
-	Schema.decodeUnknownEffect(Schema.Array(row))(answer?.rows ?? []).pipe(
-		Effect.mapError((issue) => new UnknownStorage({ message: issue.message }))
-	);
+const decoded =
+	<A>(row: Schema.Decoder<A>) =>
+	(answer: Rows | undefined) =>
+		Schema.decodeUnknownEffect(Schema.Array(row))(answer?.rows ?? []).pipe(
+			Effect.mapError((issue) => new UnknownStorage({ message: issue.message }))
+		);
 
 /** The recovery storage contract's reads of one branch database; each is one snapshot and one round trip. */
 export const branch_storage = (db: RawDb) => {
 	const users = (statements: readonly Sql[]) =>
-		admitted(db, 'sys_user', Users, statements).pipe(Effect.flatMap(Effect.forEach(decoded(HostUser))));
+		admitted(db, 'sys_user', Users, statements).pipe(
+			Effect.flatMap(Effect.forEach(decoded(HostUser)))
+		);
 	return {
 		/** The active member `person` is: by email (any case), else by their number's digits; `null` for none. */
 		member: (person: { readonly email: string | null; readonly phone: string | null }) =>

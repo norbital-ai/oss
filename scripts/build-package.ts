@@ -22,13 +22,13 @@
  * `.building` (this process's pid, created exclusively: a second build of the package waits for it), so the realm's
  * overlay never packs a build missing their output and two builds never swap over each other.
  *
- * Usage: `node build-package.ts <command> [...args] [--then <command> [...args]]…`; `{}` in an argument expands to
+ * Usage: `bun build-package.ts <command> [...args] [--then <command> [...args]]…`; `{}` in an argument expands to
  * the staging directory.
  */
 import path from 'node:path';
 import process from 'node:process';
-import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunRuntime from '@effect/platform-bun/BunRuntime';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { Console, Effect, FileSystem, Runtime, Schedule, Schema } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { assertDeclarationEmit } from './lib/declaration-emit.ts';
@@ -195,6 +195,12 @@ const program = Effect.gen(function* () {
 	);
 	if (code !== 0)
 		return yield* new BuildFailed({ message: `${command} exited with code ${code}.` });
+	// Verification specs live beside pure kernels in `src/` and never ship in `build/`.
+	for (const entry of yield* fs.readDirectory(staging, { recursive: true })) {
+		if (/\.verify\.tla\.(?:js|mjs|cjs|d\.ts|d\.ts\.map|ts)$/.test(entry)) {
+			yield* fs.remove(path.join(staging, entry), { force: true });
+		}
+	}
 	if ((yield* fs.readDirectory(staging)).length === 0)
 		return yield* new BuildFailed({
 			message: `${command} produced no output at ${path.relative(packageRoot, staging)}`
@@ -220,6 +226,9 @@ const program = Effect.gen(function* () {
 		yield* fs.chmod(stagedTarget, 0o755);
 	}
 
+	// `makeTempDirectory` creates `staging` with mode 0700; normalize before swapping to `build/`.
+	yield* fs.chmod(staging, 0o755);
+
 	// Preserve recoverable retired output if either rename fails; only staging is always released.
 	const retired = `${staging}.retired`;
 	if (yield* fs.exists(output)) yield* fs.rename(output, retired);
@@ -243,9 +252,9 @@ const program = Effect.gen(function* () {
 	}
 }).pipe(Effect.scoped);
 
-NodeRuntime.runMain(
+BunRuntime.runMain(
 	program.pipe(
 		Effect.tapErrorTag('BuildFailed', (error) => Console.error(`[build] ${error.message}`)),
-		Effect.provide(NodeServices.layer)
+		Effect.provide(BunServices.layer)
 	)
 );

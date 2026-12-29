@@ -103,8 +103,15 @@ describe('`$sync` in a where', () => {
 						not: { number: { eq: 'refused' } }
 					})
 				).toEqual(['failed here', 'never sent']);
-				yield* script(pg, `UPDATE sys_outbox SET error='{"retired":{"by":"operator"}}'::jsonb WHERE status='skipped';`);
-				expect(yield* numbers({ $sync: { erp: { status: 'ok' } } })).toEqual(['delivered', 'recovered', 'refused']);
+				yield* script(
+					pg,
+					`UPDATE sys_outbox SET error='{"retired":{"by":"operator"}}'::jsonb WHERE status='skipped';`
+				);
+				expect(yield* numbers({ $sync: { erp: { status: 'ok' } } })).toEqual([
+					'delivered',
+					'recovered',
+					'refused'
+				]);
 				expect(yield* numbers({ $sync: { erp: { status: 'failed' } } })).toEqual(['failed here']);
 			})
 	);

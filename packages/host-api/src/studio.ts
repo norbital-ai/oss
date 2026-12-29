@@ -87,7 +87,9 @@ export type StudioTestRun = typeof StudioTestRun.Type;
  * shell and pages, and the workspace's secrets.
  */
 export const StudioManifest = Schema.Struct({
-	workspace: Schema.Struct({ secrets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) }),
+	workspace: Schema.Struct({
+		secrets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown))
+	}),
 	models: Schema.Record(Schema.String, Schema.Unknown),
 	apps: Schema.Record(
 		Schema.String,
@@ -343,12 +345,16 @@ const truncated = (max: number) =>
 const safePath = Schema.NonEmptyString.check(
 	Schema.makeFilter((p: string) => !p.startsWith('/') && !p.split(/[/\\]/).includes('..'))
 );
-const selectedRevision = Schema.optionalKey(Schema.Struct({ change: nonempty, revision: nonempty }));
-const draftBase = Schema.optionalKey(Schema.Struct({
-	change: Schema.NullOr(nonempty),
-	/** File contents when editing began. Null means creating a new file. */
-	text: Schema.NullOr(Schema.String)
-}));
+const selectedRevision = Schema.optionalKey(
+	Schema.Struct({ change: nonempty, revision: nonempty })
+);
+const draftBase = Schema.optionalKey(
+	Schema.Struct({
+		change: Schema.NullOr(nonempty),
+		/** File contents when editing began. Null means creating a new file. */
+		text: Schema.NullOr(Schema.String)
+	})
+);
 /**
  * `change.open` selects a shared change for one admin. `change.start` or the first edit starts one from live.
  * Each change has a shared working tree, commits, checks and an on-demand preview with its own copy of live data.
@@ -372,7 +378,12 @@ export const StudioOp = Schema.Union([
 			Schema.makeFilter((files) => Object.keys(files).every(Schema.is(safePath)))
 		)
 	}),
-	Schema.Struct({ op: Schema.Literal('draft'), path: safePath, content: Schema.String, base: draftBase }),
+	Schema.Struct({
+		op: Schema.Literal('draft'),
+		path: safePath,
+		content: Schema.String,
+		base: draftBase
+	}),
 	Schema.Struct({
 		op: Schema.Literal('draft'),
 		path: safePath,
@@ -383,7 +394,12 @@ export const StudioOp = Schema.Union([
 	/** One patch over the working tree, in OpenCode's patch language: its paths are checked as it applies. */
 	Schema.Struct({ op: Schema.Literal('draft'), patch_text: nonempty }),
 	Schema.Struct({ op: Schema.Literal('draft'), path: safePath, to: safePath }),
-	Schema.Struct({ op: Schema.Literal('draft'), path: safePath, remove: Schema.Literal(true), base: draftBase }),
+	Schema.Struct({
+		op: Schema.Literal('draft'),
+		path: safePath,
+		remove: Schema.Literal(true),
+		base: draftBase
+	}),
 	Schema.Struct({
 		op: Schema.Literal('commit'),
 		message: truncated(200),
@@ -433,7 +449,11 @@ export const StudioOp = Schema.Union([
 		summary: Schema.optionalKey(truncated(MERGE_SUMMARY))
 	}),
 	Schema.Struct({ op: Schema.Literal('change.unschedule'), id: nonempty }),
-	Schema.Struct({ op: Schema.Literal('change.discard'), id: nonempty, expected: Schema.optionalKey(nonempty) }),
+	Schema.Struct({
+		op: Schema.Literal('change.discard'),
+		id: nonempty,
+		expected: Schema.optionalKey(nonempty)
+	}),
 	Schema.Struct({ op: Schema.Literal('change.rebase'), expected: selectedRevision }),
 	Schema.Struct({
 		op: Schema.Literal('change.revert'),
@@ -561,9 +581,12 @@ export const StudioFrame = Schema.Union([
 export type StudioFrame = typeof StudioFrame.Type;
 const decodeStudioFrame = Schema.decodeUnknownResult(Schema.fromJsonString(StudioFrame));
 /** Foundry's event stream ended: an undecodable event or a dropped connection. */
-export class StudioStreamFailed extends Schema.TaggedError<StudioStreamFailed>()('StudioStreamFailed', {
-	message: Schema.String
-}) {}
+export class StudioStreamFailed extends Schema.TaggedError<StudioStreamFailed>()(
+	'StudioStreamFailed',
+	{
+		message: Schema.String
+	}
+) {}
 /**
  * Foundry's server-sent frames at `url` (the shell's `/__fuselage/shell/studio/events` under the workspace or a host's
  * endpoint) as a stream; the event source closes with the stream. On each open, including automatic reconnects,
@@ -587,7 +610,9 @@ export const studio_events = (url: string, onOpen?: () => void) =>
 						else
 							Queue.failCauseUnsafe(
 								queue,
-								Cause.fail(new StudioStreamFailed({ message: 'Foundry returned an invalid event.' }))
+								Cause.fail(
+									new StudioStreamFailed({ message: 'Foundry returned an invalid event.' })
+								)
 							);
 					};
 				})
@@ -642,9 +667,7 @@ const boundedText = Schema.String.check(Schema.isMaxLength(200));
 export const StudioInspectInput = Schema.Struct({
 	range: Schema.Literals(['24h', '7d', '30d']),
 	/** The pane the reader is looking at: when supplied, the host may scope reads to that pane; omitted reads the full snapshot. */
-	view: Schema.optionalKey(
-		Schema.Literals(['bundle', 'telemetry', 'logs', 'users', 'activity'])
-	),
+	view: Schema.optionalKey(Schema.Literals(['bundle', 'telemetry', 'logs', 'users', 'activity'])),
 	build: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isMaxLength(64)))),
 	run: Schema.optionalKey(Schema.NullOr(boundedText)),
 	level: Schema.optionalKey(Schema.NullOr(Schema.Literals(['info', 'warn', 'error']))),
@@ -767,7 +790,10 @@ export const StudioInspection = Schema.Struct({
 					sha256: Schema.String,
 					cached_bytes: count,
 					variants: Schema.Array(
-						Schema.Struct({ encoding: Schema.Literals(['identity', 'br', 'gzip']), bytes: count })
+						Schema.Struct({
+							encoding: Schema.Literals(['identity', 'zstd', 'br', 'gzip']),
+							bytes: count
+						})
 					)
 				})
 			)
@@ -845,7 +871,9 @@ export const StudioInspection = Schema.Struct({
 });
 export type StudioInspection = typeof StudioInspection.Type;
 
-const entries = Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.String, href: optional }));
+const entries = Schema.Array(
+	Schema.Struct({ name: Schema.String, path: Schema.String, href: optional })
+);
 /**
  * Projected manifest state for the browser: `unbuilt` before a build, `stale` when a declaration's source file is no
  * longer in the workbench (failing the projection closed so the pane never links into missing files), or `ready` with
@@ -922,120 +950,11 @@ export function suggest_message(
 }
 
 // ── Unified Foundry / Norbius Action Matrix (RFC 2 Pillar 2) ──
-/** The 5 active states of a Change plus terminal Discarded. */
-export type StudioLifecycleState =
-	| 'live'
-	| 'editing'
-	| 'committed'
-	| 'verified'
-	| 'merging'
-	| 'discarded';
-/** Actors operating on a Change across Foundry, Norbius, and Bulletin. */
-export type StudioActorKind = 'admin' | 'member' | 'norbius' | 'bulletin_agent';
-/** Normalized action verbs guarded by `canAct`. */
-export type StudioAction =
-	| 'edit'
-	| 'commit'
-	| 'diagnose'
-	| 'test'
-	| 'preview'
-	| 'merge'
-	| 'request_merge'
-	| 'discard'
-	| 'open'
-	| 'rollback';
-/**
- * Discriminated state projection evaluated by `isPreChecked` and `canAct`.
- * A committed change with all checks passing (`diag_passed: true`, `tests_passed: true`, `has_conflicts: false`)
- * is represented solely by `{ state: 'verified' }`.
- * Intentionally excludes preview-shelving and `behind` count so shelved previews or moved live never deadlock merge.
- */
-export type StudioChangeGateView =
-	| { readonly state: 'live' }
-	| { readonly state: 'editing'; readonly has_conflicts: boolean }
-	| {
-			readonly state: 'committed';
-			readonly diag_passed: false;
-			readonly tests_passed: boolean;
-			readonly has_conflicts: boolean;
-	  }
-	| {
-			readonly state: 'committed';
-			readonly diag_passed: true;
-			readonly tests_passed: false;
-			readonly has_conflicts: boolean;
-	  }
-	| {
-			readonly state: 'committed';
-			readonly diag_passed: true;
-			readonly tests_passed: true;
-			readonly has_conflicts: true;
-	  }
-	| { readonly state: 'verified' }
-	| { readonly state: 'merging' }
-	| { readonly state: 'discarded' };
-
-/**
- * Pure pre-check predicate: true iff the view is in the `verified` state
- * (clean committed head that passed diagnose and tests with zero conflicts).
- */
-export const isPreChecked = (
-	view: StudioChangeGateView
-): view is Extract<StudioChangeGateView, { readonly state: 'verified' }> => view.state === 'verified';
-
-/**
- * Single authoritative action gate shared by Foundry UI, Norbius tools, and backend mutations.
- * Returns `{ allowed: true }` or `{ allowed: false; reason: string }`.
- */
-export function canAct(
-	actor: StudioActorKind,
-	view: StudioChangeGateView,
-	action: StudioAction
-): { readonly allowed: true } | { readonly allowed: false; readonly reason: string } {
-	const ok = { allowed: true as const };
-	const deny = (reason: string) => ({ allowed: false as const, reason });
-	if (actor === 'member') return deny('Only workspace administrators or authorized agents may modify source.');
-	if (view.state === 'discarded') return deny('This change has been discarded.');
-	switch (action) {
-		case 'edit':
-			return view.state === 'merging'
-				? deny('Wait for the active merge to finish before editing.')
-				: ok;
-		case 'commit':
-			return view.state === 'editing'
-				? ok
-				: deny('There are no uncommitted edits to commit.');
-		case 'diagnose':
-		case 'test':
-			return view.state === 'merging'
-				? deny('Checks cannot run while a merge is in progress.')
-				: ok;
-		case 'preview':
-			return view.state === 'committed' || view.state === 'verified' || (actor === 'admin' && view.state === 'editing')
-				? ok
-				: deny('Preview a saved change before merging.');
-		case 'merge':
-			if (actor !== 'admin')
-				return deny('Only a workspace administrator may merge directly into live.');
-			return isPreChecked(view)
-				? ok
-				: deny('Commit all working changes and pass diagnose and tests with zero conflicts before merging.');
-		case 'request_merge':
-			return isPreChecked(view)
-				? ok
-				: deny('Commit all working changes and pass diagnose and tests before requesting merge.');
-		case 'discard':
-			if (actor !== 'admin') return deny('Only an administrator may discard a change.');
-			return view.state === 'editing' || view.state === 'committed' || view.state === 'verified'
-				? ok
-				: deny('Only open, non-merging changes may be discarded.');
-		case 'open':
-			if (actor !== 'admin') return deny('Only an administrator may select a shared change.');
-			return view.state === 'editing' || view.state === 'committed' || view.state === 'verified'
-				? ok
-				: deny('Select an open change in Foundry.');
-		case 'rollback':
-			if (actor !== 'admin') return deny('Only an administrator may roll back live.');
-			return view.state === 'live' ? ok : deny('Return to live before rolling back to an earlier release.');
-	}
-}
+export {
+	canAct,
+	isPreChecked,
+	type StudioAction,
+	type StudioActorKind,
+	type StudioChangeGateView,
+	type StudioLifecycleState
+} from './studio-gate.kernel.ts';

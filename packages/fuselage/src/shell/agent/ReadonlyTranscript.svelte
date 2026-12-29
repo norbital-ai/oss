@@ -6,7 +6,15 @@ requiring mutable `Chat` or `SidePanel` controllers. Shared by read-only session
 such as `/workspace/connection/envoys/<id>/sessions/<conv-id>`.
 -->
 <script lang="ts">
-	import { Badge, Button, EmptyState, Icon, Spinner, StructuredData, type UiContext } from '@norbital-ai/ui';
+	import {
+		Badge,
+		Button,
+		EmptyState,
+		Icon,
+		Spinner,
+		StructuredData,
+		type UiContext
+	} from '@norbital-ai/ui';
 	import { Scroll } from '@norbital-ai/ui/layout';
 	import { SvelteSet } from 'svelte/reactivity';
 	import type { AgentRow } from '../../protocol/wire.ts';
@@ -49,7 +57,10 @@ such as `/workspace/connection/envoys/<id>/sessions/<conv-id>`.
 
 <div class="flex h-full min-h-0 flex-1 flex-col" data-readonly-transcript>
 	{#if error !== null}
-		<p role="alert" class="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+		<p
+			role="alert"
+			class="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+		>
 			{error}
 		</p>
 	{:else if loading && rows.length === 0}
@@ -86,9 +97,14 @@ such as `/workspace/connection/envoys/<id>/sessions/<conv-id>`.
 							{t}
 						/>
 					{:else if item.kind === 'work'}
-						<li class="rounded-md border border-border/70 bg-muted/20 px-3 py-2 text-xs" data-role="work">
+						<li
+							class="rounded-md border border-border/70 bg-muted/20 px-3 py-2 text-xs"
+							data-role="work"
+						>
 							<details>
-								<summary class="flex cursor-pointer items-center gap-2 font-medium text-muted-foreground">
+								<summary
+									class="flex cursor-pointer items-center gap-2 font-medium text-muted-foreground"
+								>
 									<Icon name="lucide:wrench" class="size-3.5 shrink-0" />
 									<span>
 										{t('{count} tool steps').replace('{count}', String(item.steps.length))}
@@ -134,7 +150,9 @@ such as `/workspace/connection/envoys/<id>/sessions/<conv-id>`.
 									</p>
 								{/if}
 								{#if answers !== undefined}
-									<p class="truncate text-xs text-muted-foreground">{t('Replying to')}: {answers}</p>
+									<p class="truncate text-xs text-muted-foreground">
+										{t('Replying to')}: {answers}
+									</p>
 								{/if}
 								<ReplyText text={row.text} writing={row.state === 'streaming'} />
 								{#if row.tag === 'cut'}

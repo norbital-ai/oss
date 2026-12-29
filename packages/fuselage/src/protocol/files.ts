@@ -35,7 +35,9 @@ const fileHeaders = (mime: string, name: string) => ({
 	// (a drawing keeps the styles it is drawn with; opened by itself it downloads, and never runs)
 	...(INLINE_MEDIA.test(mime)
 		? {}
-		: { 'content-security-policy': `sandbox; default-src 'none'${mime === SVG ? "; style-src 'unsafe-inline'" : ''}` })
+		: {
+				'content-security-policy': `sandbox; default-src 'none'${mime === SVG ? "; style-src 'unsafe-inline'" : ''}`
+			})
 });
 
 const FileRow = Schema.Struct({
@@ -143,7 +145,9 @@ export const files_routes = (request: HttpServerRequest.HttpServerRequest) =>
 		});
 		// A reference index contains internal storage keys. Its entries are read through the agent.
 		if (Option.isNone(row) || row.value.mime === REFERENCE.mime)
-			return yield* Effect.fail(FuselageError.make('not_found', 'admission', 'Not found or no access.'));
+			return yield* Effect.fail(
+				FuselageError.make('not_found', 'admission', 'Not found or no access.')
+			);
 		const reads = yield* Reads;
 		if (
 			!(yield* readableFile(
@@ -152,7 +156,9 @@ export const files_routes = (request: HttpServerRequest.HttpServerRequest) =>
 				row.value.field
 			))
 		)
-			return yield* Effect.fail(FuselageError.make('not_found', 'admission', 'Not found or no access.'));
+			return yield* Effect.fail(
+				FuselageError.make('not_found', 'admission', 'Not found or no access.')
+			);
 		const preview = url.searchParams.get('preview');
 		if (preview !== null && preview !== '64' && preview !== '512' && preview !== '1024')
 			return yield* Effect.fail(invalid('An image preview takes 64, 512 or 1024.'));

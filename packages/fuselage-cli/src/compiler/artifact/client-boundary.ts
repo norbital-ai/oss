@@ -15,15 +15,23 @@ const CLIENT_ROLES: ReadonlySet<Discovered['role']> = new Set([
 	'integration_settings',
 	'integration_view',
 	'messages',
-	'locale'
+	'locale',
+	'service'
 ]);
 
-/** The `@norbital-ai/fuselage` entries workspace code resolves: the root, /errors and /page; the host entries do not resolve. */
-const WORKSPACE_ENTRIES = new Set(['@norbital-ai/fuselage', '@norbital-ai/fuselage/errors', '@norbital-ai/fuselage/page']);
+/** The `@norbital-ai/fuselage` entries workspace code resolves: the root, /errors, /page and /pure; the host entries do not resolve. */
+const WORKSPACE_ENTRIES = new Set([
+	'@norbital-ai/fuselage',
+	'@norbital-ai/fuselage/errors',
+	'@norbital-ai/fuselage/page',
+	'@norbital-ai/fuselage/pure'
+]);
 /** Throws on a host-only `@norbital-ai/fuselage/*` entry, so a workspace import of it fails to resolve in every bundle. */
 export const workspaceEntry = (id: string): void => {
 	if (id.startsWith('@norbital-ai/fuselage/') && !WORKSPACE_ENTRIES.has(id))
-		throw new Error(`'${id}' is no workspace entry: workspace code imports @norbital-ai/fuselage, /errors and /page`);
+		throw new Error(
+			`'${id}' is no workspace entry: workspace code imports @norbital-ai/fuselage, /errors, /page and /pure`
+		);
 };
 
 /** Vite queries describe how to load a file; they never grant access to the file's source. */
@@ -106,7 +114,7 @@ export const clientImportBoundary = (
 			convention(realRoot, actual)
 		)
 			throw new Error(
-				`Server-only module cannot be imported by the client: ${relative(root, path)}. Move shared browser values to an ordinary src/lib module, or use an import type.`
+				`Server-only module cannot be imported by the client: ${relative(root, path)}. Move shared pure logic to src/service/<domain>/+service.ts or browser values to src/lib/, or use an import type.`
 			);
 	};
 	return {

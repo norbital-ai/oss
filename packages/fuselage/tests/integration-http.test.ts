@@ -14,7 +14,11 @@ describe("an instance's ctx.request answer", () => {
 	const m: EngineManifest = {
 		...manifest,
 		integrations: {
-			api: { description: 'An API', driver: 'http', http: { base_url: 'https://api.example.test/' } }
+			api: {
+				description: 'An API',
+				driver: 'http',
+				http: { base_url: 'https://api.example.test/' }
+			}
 		}
 	};
 	const db = (active = true) =>
@@ -79,15 +83,30 @@ describe("an instance's ctx.request answer", () => {
 	);
 	it.effect('paces consecutive requests using the configured count and window', () =>
 		Effect.gen(function* () {
-			for (const [rate, spacing] of [['2/s', 500], ['5/10s', 2_000]] as const) {
+			for (const [rate, spacing] of [
+				['2/s', 500],
+				['5/10s', 2_000]
+			] as const) {
 				yield* TestClock.setTime(Date.parse('2026-09-25T00:00:00Z'));
-				const paced: EngineManifest = { ...m, integrations: { api: {
-					description: 'A paced API', driver: 'http', http: { base_url: 'https://api.example.test/' }, rate
-				} } };
-				const sent: Json[] = [], database = db();
-				const call = () => instanceRequest({ manifest: paced, db: database, links: links(200, {}, sent) }, 'api', {
-					method: 'GET', path: '/paced', output: { kind: 'json' }
-				});
+				const paced: EngineManifest = {
+					...m,
+					integrations: {
+						api: {
+							description: 'A paced API',
+							driver: 'http',
+							http: { base_url: 'https://api.example.test/' },
+							rate
+						}
+					}
+				};
+				const sent: Json[] = [],
+					database = db();
+				const call = () =>
+					instanceRequest({ manifest: paced, db: database, links: links(200, {}, sent) }, 'api', {
+						method: 'GET',
+						path: '/paced',
+						output: { kind: 'json' }
+					});
 				expect(yield* call()).toEqual({ ok: true, value: {} });
 				const second = yield* call().pipe(Effect.forkChild);
 				yield* TestClock.adjust(spacing - 1);
@@ -110,7 +129,10 @@ describe("an instance's ctx.request answer", () => {
 					output: { kind: 'object', fields: { total: { kind: 'decimal' } } }
 				}
 			);
-			expect(result).toMatchObject({ ok: false, error: { kind: 'fuselage', code: 'invalid_input' } });
+			expect(result).toMatchObject({
+				ok: false,
+				error: { kind: 'fuselage', code: 'invalid_input' }
+			});
 			expect(sent).toEqual([]);
 		})
 	);
@@ -367,7 +389,9 @@ describe('public_fetch: the hardened connector', () => {
 				);
 				yield* Effect.flip(
 					Port.attempt('test', () =>
-						public_fetch(run, { resolve, request: ok, reach: 'public_or_loopback' })('http://internal.test/')
+						public_fetch(run, { resolve, request: ok, reach: 'public_or_loopback' })(
+							'http://internal.test/'
+						)
 					)
 				).pipe(
 					Effect.tap((error) =>

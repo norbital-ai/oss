@@ -60,12 +60,12 @@ describe('WeChat', () => {
 			expect(
 				(yield* Effect.flip(required(h.link.pair)({ ...CRED, encodingAesKey: 'short' }))).message
 			).toMatch(/EncodingAESKey does not look right/);
-			expect((yield* Effect.flip(required(h.link.pair)({ ...CRED, appId: 'nope' }))).message).toMatch(
-				/AppID/
-			);
-			expect((yield* Effect.flip(required(h.link.pair)({ ...CRED, appSecret: 'wrong' }))).message).toMatch(
-				/invalid appsecret/
-			);
+			expect(
+				(yield* Effect.flip(required(h.link.pair)({ ...CRED, appId: 'nope' }))).message
+			).toMatch(/AppID/);
+			expect(
+				(yield* Effect.flip(required(h.link.pair)({ ...CRED, appSecret: 'wrong' }))).message
+			).toMatch(/invalid appsecret/);
 			expect(h.writes).toEqual([]);
 			yield* required(h.link.pair)(CRED);
 			expect(Object.fromEntries(h.values)).toEqual({ credential: CRED });
@@ -93,9 +93,9 @@ describe('WeChat', () => {
 			Effect.gen(function* () {
 				const h = yield* host(wechat(), api(), { credential: CRED });
 				expect((yield* required(h.link.webhook)(post(encrypt(text), 'bad'))).status).toBe(401);
-				expect((yield* required(h.link.webhook)(post(encrypt(text, 'wxffffffffffffffff')))).status).toBe(
-					401
-				);
+				expect(
+					(yield* required(h.link.webhook)(post(encrypt(text, 'wxffffffffffffffff')))).status
+				).toBe(401);
 				expect(h.events).toEqual([]);
 				const r = yield* required(h.link.webhook)(post(encrypt(text)));
 				expect(yield* Effect.tryPromise(() => r.text())).toBe('success');
@@ -204,10 +204,16 @@ describe('WeChat', () => {
 				}
 			]);
 			expect(h.events[0]).not.toHaveProperty('bins');
-			const down = yield* host(wechat(), media(new Response('<html>', { status: 502, headers: { 'content-type': 'text/html' } })), {
-				credential: CRED
-			});
-			yield* required(down.link.webhook)(post(encrypt(xml('image', '<MediaId><![CDATA[M5]]></MediaId>'))));
+			const down = yield* host(
+				wechat(),
+				media(new Response('<html>', { status: 502, headers: { 'content-type': 'text/html' } })),
+				{
+					credential: CRED
+				}
+			);
+			yield* required(down.link.webhook)(
+				post(encrypt(xml('image', '<MediaId><![CDATA[M5]]></MediaId>')))
+			);
 			expect(down.events[0]).not.toHaveProperty('bins');
 		})
 	);
@@ -227,7 +233,9 @@ describe('WeChat', () => {
 				}
 			]);
 			const h = yield* host(wechat(), f, { credential: CRED });
-			yield* required(h.link.webhook)(post(encrypt(xml('image', '<MediaId><![CDATA[M4]]></MediaId>'))));
+			yield* required(h.link.webhook)(
+				post(encrypt(xml('image', '<MediaId><![CDATA[M4]]></MediaId>')))
+			);
 			expect(h.events).toMatchObject([{ bins: [new Uint8Array([8])] }]);
 		})
 	);

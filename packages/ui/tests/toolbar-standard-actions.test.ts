@@ -265,7 +265,8 @@ it.live(
 it.live('a row its held delete keeps is listed in place, marked pending deletion', () =>
 	Effect.gen(function* () {
 		const $approval = {
-			revision: 1, request_id: 'r1',
+			revision: 1,
+			request_id: 'r1',
 			status: 'Pending',
 			step: 0,
 			steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }],
@@ -290,7 +291,10 @@ it.live('a row its held delete keeps is listed in place, marked pending deletion
 		assert.match(textOf(held), /B/);
 		assert.match(held.title, /^Pending deletion · Requested by Ada/);
 		// visible on the row itself, not only in its tooltip
-		assert.equal(textOf(element<HTMLElement>(held, '[data-row-change-badge=removed]')).trim(), 'Pending deletion');
+		assert.equal(
+			textOf(element<HTMLElement>(held, '[data-row-change-badge=removed]')).trim(),
+			'Pending deletion'
+		);
 		assert.equal(
 			target.querySelectorAll('[data-table-wide] tbody tr[data-pending-delete]').length,
 			1
@@ -307,26 +311,28 @@ it.live('the page size stays a control inside a readonly record view', () =>
 	})
 );
 
-it.live('bulk edit and delete stay visible and reflect denied, unsupported, and conditional grants', () =>
-	Effect.gen(function* () {
-		const mixedCatalog: NonNullable<KindsHost['catalog']> = {
-			jobs: {
-				record_label: 'record.name',
-				label: ['name'],
-				fields: { name: { kind: 'text' } },
-				update: { columns: ['name'] },
-				grants: { create: 'denied', update: 'conditional', delete: 'denied' }
-			}
-		};
-		const { target } = yield* browser(() => show({ catalog: mixedCatalog }));
-		yield* browser(() => selectAll(target));
-		const editBtn = element<HTMLButtonElement>(target, '[data-table-footer] [data-bulk-edit]');
-		const delBtn = element<HTMLButtonElement>(target, '[data-table-footer] [data-bulk-delete]');
-		assert.equal(editBtn.disabled, false);
-		assert.equal(editBtn.dataset.grant, 'conditional');
-		assert.equal(delBtn.disabled, true);
-		assert.equal(delBtn.dataset.grant, 'denied');
-	})
+it.live(
+	'bulk edit and delete stay visible and reflect denied, unsupported, and conditional grants',
+	() =>
+		Effect.gen(function* () {
+			const mixedCatalog: NonNullable<KindsHost['catalog']> = {
+				jobs: {
+					record_label: 'record.name',
+					label: ['name'],
+					fields: { name: { kind: 'text' } },
+					update: { columns: ['name'] },
+					grants: { create: 'denied', update: 'conditional', delete: 'denied' }
+				}
+			};
+			const { target } = yield* browser(() => show({ catalog: mixedCatalog }));
+			yield* browser(() => selectAll(target));
+			const editBtn = element<HTMLButtonElement>(target, '[data-table-footer] [data-bulk-edit]');
+			const delBtn = element<HTMLButtonElement>(target, '[data-table-footer] [data-bulk-delete]');
+			assert.equal(editBtn.disabled, false);
+			assert.equal(editBtn.dataset.grant, 'conditional');
+			assert.equal(delBtn.disabled, true);
+			assert.equal(delBtn.dataset.grant, 'denied');
+		})
 );
 
 it.live('translates model description keys in the toolbar info popover', () =>

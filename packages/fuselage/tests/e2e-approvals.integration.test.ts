@@ -18,7 +18,11 @@ import {
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { teams_sql } from './support/teams.ts';
 
-const TEAMS = { sales: { policies: ['sales', 'sales_approval'] }, finance: { policies: ['finance'] }, ops: { policies: [] } };
+const TEAMS = {
+	sales: { policies: ['sales', 'sales_approval'] },
+	finance: { policies: ['finance'] },
+	ops: { policies: [] }
+};
 
 const manifest: EngineManifest = {
 	needs: [],
@@ -117,10 +121,11 @@ const setup = Effect.gen(function* () {
 			text: 'SELECT record FROM approval_request WHERE id=$1',
 			params: [id]
 		});
-	const current = (id: string) => t.db.value(Schema.Struct({ id: Schema.String, revision: Schema.Int }), {
-		text: "SELECT jsonb_build_object('id',id,'revision',revision) FROM orders WHERE id=$1::uuid",
-		params: [id]
-	});
+	const current = (id: string) =>
+		t.db.value(Schema.Struct({ id: Schema.String, revision: Schema.Int }), {
+			text: "SELECT jsonb_build_object('id',id,'revision',revision) FROM orders WHERE id=$1::uuid",
+			params: [id]
+		});
 	const decide = (request_id: string, decision: 'approve' | 'reject' | 'request_changes') =>
 		approvals.decide({
 			request_id,
@@ -260,8 +265,9 @@ layer(workspace, { excludeTestServices: true })('an approval flow in the policy 
 					// the inbox lists newest first; a later request needs a later instant
 					t.clock.advance('1s');
 					const erased = request(
-						(yield* post(sales, 'orders.update', [{ target: yield* current(id), set: { note: 'Prospective' } }]))
-							.reply.outcome
+						(yield* post(sales, 'orders.update', [
+							{ target: yield* current(id), set: { note: 'Prospective' } }
+						])).reply.outcome
 					);
 					yield* settled;
 					expect(reviewer.value()).toMatchObject({ requests: [{ revision: 1 }, { revision: 1 }] });
@@ -303,7 +309,11 @@ layer(workspace, { excludeTestServices: true })('an approval flow in the policy 
 					});
 					expect(yield* held(id)).toBeUndefined();
 					expect(
-						Option.getOrNull(yield* approvals.view(erased, sales(), (refs) => Effect.succeed(refs.map(() => false))))
+						Option.getOrNull(
+							yield* approvals.view(erased, sales(), (refs) =>
+								Effect.succeed(refs.map(() => false))
+							)
+						)
 					).toBeNull();
 				} finally {
 					for (const view of [own, reviewer]) yield* Fiber.interrupt(view.fiber);
@@ -313,31 +323,42 @@ layer(workspace, { excludeTestServices: true })('an approval flow in the policy 
 	);
 
 	// an anonymised record stays, so no link to it reaches its request's notices: they go by the request's own keys
-	it.effect('an anonymise purges the request holding its record and every notice of that request', () =>
-		Effect.scoped(
-			Effect.gen(function* () {
-				const { t, sales, held, current, post, settled } = yield* setup;
-				const adminAuthority = (yield* t.as(t.admin)).authority;
-				const admin = () => adminAuthority;
-				const id = created((yield* post(admin, 'orders.create', [{ title: 'Anonymise fixture' }])).reply.outcome);
-				const pending = request(
-					(yield* post(sales, 'orders.update', [{ target: yield* current(id), set: { note: 'Prospective' } }])).reply.outcome
-				);
-				yield* settled;
-				const notices = t.db.value(Schema.Number, {
-					text: `SELECT count(*)::int FROM sys_notification
+	it.effect(
+		'an anonymise purges the request holding its record and every notice of that request',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { t, sales, held, current, post, settled } = yield* setup;
+					const adminAuthority = (yield* t.as(t.admin)).authority;
+					const admin = () => adminAuthority;
+					const id = created(
+						(yield* post(admin, 'orders.create', [{ title: 'Anonymise fixture' }])).reply.outcome
+					);
+					const pending = request(
+						(yield* post(sales, 'orders.update', [
+							{ target: yield* current(id), set: { note: 'Prospective' } }
+						])).reply.outcome
+					);
+					yield* settled;
+					const notices = t.db.value(Schema.Number, {
+						text: `SELECT count(*)::int FROM sys_notification
 						WHERE starts_with(once, 'approval-needed:' || $1 || ':') OR starts_with(once, 'approval:' || $1 || ':')`,
-					params: [pending]
-				});
-				expect(yield* notices).toBeGreaterThan(0);
-				expect(yield* post(admin, 'orders.erase', { target: yield* current(id), set: { title: 'Erased' } })).toMatchObject({
-					status: 200
-				});
-				yield* settled;
-				expect(yield* held(id)).toMatchObject({ title: 'Erased' });
-				expect(yield* notices).toBe(0);
-			})
-		)
+						params: [pending]
+					});
+					expect(yield* notices).toBeGreaterThan(0);
+					expect(
+						yield* post(admin, 'orders.erase', {
+							target: yield* current(id),
+							set: { title: 'Erased' }
+						})
+					).toMatchObject({
+						status: 200
+					});
+					yield* settled;
+					expect(yield* held(id)).toMatchObject({ title: 'Erased' });
+					expect(yield* notices).toBe(0);
+				})
+			)
 	);
 
 	it.effect('records a pure approval callback refusal even when no write callback runs', () =>
@@ -375,12 +396,18 @@ layer(workspace, { excludeTestServices: true })('an approval flow in the policy 
 							)
 						);
 					expect(yield* listed({})).toContain(request_id);
-					expect(yield* listed({ model: 'orders', records: [id], all: true })).toEqual([request_id]);
+					expect(yield* listed({ model: 'orders', records: [id], all: true })).toEqual([
+						request_id
+					]);
 					// an unknown filter is refused, never read as no filter
 					expect(yield* Effect.flip(listed({ record: id }))).toMatchObject({ code: 'invalid' });
 					// the same read on a page follows the request's moves
 					const viewed = yield* connect(finance(), 'requests', {
-						read: { kind: 'approvals', model: 'fus_approvals', filter: { records: [id], all: true } }
+						read: {
+							kind: 'approvals',
+							model: 'fus_approvals',
+							filter: { records: [id], all: true }
+						}
 					});
 					const statuses = () =>
 						viewed.frames.flatMap((frame) =>
@@ -405,20 +432,17 @@ layer(workspace, { excludeTestServices: true })('an approval flow in the policy 
 					const listedRows = (answer: typeof OrderPage.Type) =>
 						answer.orders.rows.filter((row) => row.title === 'listed');
 					expect(
-						(yield* reader.query.orders({ name: 'default' })).rows.filter((row) => 'title' in row && row.title === 'listed')
-					).toEqual([
-						expect.objectContaining({ title: 'listed', $approval })
-					]);
+						(yield* reader.query.orders({ name: 'default' })).rows.filter(
+							(row) => 'title' in row && row.title === 'listed'
+						)
+					).toEqual([expect.objectContaining({ title: 'listed', $approval })]);
 					// the same layer map built at runtime: checked host-side, answered as JSON rows
 					const dynamic = { orders: { fields: ['title'] } };
 					expect(
-						yield* reader.wire_query(dynamic).pipe(
-							Effect.flatMap(Schema.decodeUnknownEffect(OrderPage)),
-							Effect.map(listedRows)
-						)
-					).toEqual([
-						{ id: expect.any(String), title: 'listed', $approval }
-					]);
+						yield* reader
+							.wire_query(dynamic)
+							.pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrderPage)), Effect.map(listedRows))
+					).toEqual([{ id: expect.any(String), title: 'listed', $approval }]);
 				})
 			)
 	);
@@ -430,13 +454,14 @@ layer(workspace, { excludeTestServices: true })('an approval flow in the policy 
 				Effect.gen(function* () {
 					const { t, held, current, post } = yield* setup;
 					const adminAuthority = (yield* t.as(t.admin)).authority;
-				const admin = () => adminAuthority;
+					const admin = () => adminAuthority;
 					const id = created(
 						(yield* post(admin, 'orders.create', [{ title: 'desk', note: 'a' }])).reply.outcome
 					);
 					ok(
-						(yield* post(admin, 'orders.update', [{ target: yield* current(id), set: { note: 'b' } }])).reply
-							.outcome
+						(yield* post(admin, 'orders.update', [
+							{ target: yield* current(id), set: { note: 'b' } }
+						])).reply.outcome
 					);
 					const target = { model: 'orders', record: id, revision: 1 };
 					expect((yield* post(admin, 'history.preview', target)).reply.outcome).toMatchObject({

@@ -21,17 +21,21 @@ it('renders PDF bytes in a native iframe, downloads via download_blob, and revok
 	const revoked: string[] = [];
 	const clicks: string[] = [];
 	let seq = 0;
-	vi.spyOn(URL, 'createObjectURL').mockImplementation((blob: Parameters<typeof URL.createObjectURL>[0]) => {
-		assert.ok(blob instanceof Blob);
-		assert.equal(blob.type, 'application/pdf');
-		const href = frameUrl(++seq);
-		created.push(href);
-		return href;
-	});
+	vi.spyOn(URL, 'createObjectURL').mockImplementation(
+		(blob: Parameters<typeof URL.createObjectURL>[0]) => {
+			assert.ok(blob instanceof Blob);
+			assert.equal(blob.type, 'application/pdf');
+			const href = frameUrl(++seq);
+			created.push(href);
+			return href;
+		}
+	);
 	vi.spyOn(URL, 'revokeObjectURL').mockImplementation((href: string) => {
 		revoked.push(href);
 	});
-	vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+	vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+		this: HTMLAnchorElement
+	) {
 		clicks.push(this.download);
 	});
 
@@ -101,7 +105,9 @@ it('renders its source: a wait, then the pages; a new source drops the render be
 	});
 	vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
 	const closeEdge = mount_edge(ManagedRuntime.make(Layer.empty));
-	const props = new SvelteMap<'source', Effect.Effect<Uint8Array, Error> | null>([['source', null]]);
+	const props = new SvelteMap<'source', Effect.Effect<Uint8Array, Error> | null>([
+		['source', null]
+	]);
 	const target = document.body.appendChild(document.createElement('div'));
 	const app = mount(PdfPreview, {
 		target,
@@ -136,12 +142,17 @@ it('renders its source: a wait, then the pages; a new source drops the render be
 		Deferred.doneUnsafe(slow, Effect.succeed(new Uint8Array([1, 1])));
 		await settle();
 		assert.equal(target.querySelector<HTMLIFrameElement>('[data-pdf-frame]')?.src, frameUrl(1));
-		assert.deepEqual(saved.map((blob) => blob.size), [1]);
+		assert.deepEqual(
+			saved.map((blob) => blob.size),
+			[1]
+		);
 		assert.equal(target.querySelector<HTMLButtonElement>('[data-pdf-download]')?.disabled, false);
 
 		props.set('source', Effect.fail(new Error('No layout is published')));
 		await settle();
-		assert.ok(target.querySelector('[data-read="error"]')?.textContent?.includes('No layout is published'));
+		assert.ok(
+			target.querySelector('[data-read="error"]')?.textContent?.includes('No layout is published')
+		);
 		assert.equal(target.querySelector<HTMLButtonElement>('[data-pdf-download]')?.disabled, true);
 	} finally {
 		await unmount(app);

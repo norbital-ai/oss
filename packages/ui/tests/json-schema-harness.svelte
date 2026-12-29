@@ -53,7 +53,8 @@
 
 {#if cell}<CellValue {ctx} {kind} {value} name="input" dense {link} />
 {:else if kind !== undefined && view}<Show {ctx} readonly {kind} {value} name="input" />
-{:else if kind !== undefined}<Editor {ctx}
+{:else if kind !== undefined}<Editor
+		{ctx}
 		{kind}
 		{value}
 		on_change={update}
@@ -62,7 +63,8 @@
 		{errors}
 		raw_json={rawJson}
 	/>
-{:else if editor}<Editor {ctx}
+{:else if editor}<Editor
+		{ctx}
 		kind={{ kind: 'json' }}
 		json_schema={schema}
 		{value}
@@ -72,7 +74,8 @@
 		{errors}
 		raw_json={rawJson}
 	/>
-{:else if schema !== undefined}<StructuredData {ctx}
+{:else if schema !== undefined}<StructuredData
+		{ctx}
 		mode="edit"
 		{schema}
 		{value}

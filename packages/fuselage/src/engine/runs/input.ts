@@ -12,7 +12,9 @@ import { LIMITS } from '../contracts.ts';
 import { output_schema } from '../callables/output.ts';
 
 const Ids = Schema.Array(Schema.String).check(Schema.isBetweenLength(0, LIMITS.page.max));
-const Row = Schema.StructWithRest(Schema.Struct({ id: Schema.String }), [Schema.Record(Schema.String, Schema.Json)]);
+const Row = Schema.StructWithRest(Schema.Struct({ id: Schema.String }), [
+	Schema.Record(Schema.String, Schema.Json)
+]);
 const Page = Schema.Struct({ rows: Schema.Array(Row) });
 const Answer = Schema.Record(Schema.String, Page);
 export const loadInputRows = Effect.fn('Runs.loadInputRows')(function* (
@@ -24,7 +26,11 @@ export const loadInputRows = Effect.fn('Runs.loadInputRows')(function* (
 	const selected = Object.entries(fields ?? {}).filter((entry) => entry[1].kind === 'rows');
 	if (selected.length === 0) return input;
 	if (!Predicate.isObject(input))
-		return yield* FuselageError.make('invalid_input', 'decode', 'The automation input must be an object.');
+		return yield* FuselageError.make(
+			'invalid_input',
+			'decode',
+			'The automation input must be an object.'
+		);
 	const loaded: Record<string, Json> = { ...input };
 	const queries: ReadIR[] = [];
 	const wanted: { field: string; model: string; ids: readonly string[] }[] = [];
@@ -32,13 +38,25 @@ export const loadInputRows = Effect.fn('Runs.loadInputRows')(function* (
 	for (const [field, kind] of selected) {
 		if (kind.kind !== 'rows' || input[field] == null) continue;
 		const ids = yield* Schema.decodeUnknownEffect(Ids)(input[field]).pipe(
-			Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', `${field}: ${error.message}`))
+			Effect.mapError((error) =>
+				FuselageError.make('invalid_input', 'decode', `${field}: ${error.message}`)
+			)
 		);
-		if (ids.length === 0) { loaded[field] = []; continue; }
+		if (ids.length === 0) {
+			loaded[field] = [];
+			continue;
+		}
 		const level = yield* exposure_of(catalog, kind.of).pipe(Effect.mapError(from_store));
-		queries.push(yield* request(catalog, { [kind.of]: {
-			query: 'default', fields: default_fields(level, true), where: { id: { in: ids } }, limit: ids.length
-		} }));
+		queries.push(
+			yield* request(catalog, {
+				[kind.of]: {
+					query: 'default',
+					fields: default_fields(level, true),
+					where: { id: { in: ids } },
+					limit: ids.length
+				}
+			})
+		);
 		wanted.push({ field, model: kind.of, ids });
 	}
 	const answers = queries.length === 0 ? [] : yield* read(queries);
@@ -47,19 +65,33 @@ export const loadInputRows = Effect.fn('Runs.loadInputRows')(function* (
 			Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message))
 		);
 		const page = answer[selection.model];
-		if (page === undefined) return yield* FuselageError.make('corrupt', 'decode', 'The row-input read returned no model page.');
+		if (page === undefined)
+			return yield* FuselageError.make(
+				'corrupt',
+				'decode',
+				'The row-input read returned no model page.'
+			);
 		const byId = new Map(page.rows.map((row) => [row.id, row]));
 		const codec = yield* Effect.try({
 			try: () => output_schema(manifest, { kind: 'row', of: selection.model }),
-			catch: (error) => error instanceof FuselageError ? error : FuselageError.make('corrupt', 'decode', String(error), error)
+			catch: (error) =>
+				error instanceof FuselageError
+					? error
+					: FuselageError.make('corrupt', 'decode', String(error), error)
 		});
 		const rows: Json[] = [];
 		for (const [index, id] of selection.ids.entries()) {
 			const row = byId.get(id);
 			if (row === undefined)
-				return yield* FuselageError.make('not_found', 'admission', `${selection.field}[${index}]: no readable ${selection.model} has this id.`);
+				return yield* FuselageError.make(
+					'not_found',
+					'admission',
+					`${selection.field}[${index}]: no readable ${selection.model} has this id.`
+				);
 			const checked = yield* Schema.decodeUnknownEffect(codec)(row).pipe(
-				Effect.mapError((error) => FuselageError.make('corrupt', 'decode', `${selection.field}[${index}]: ${error.message}`))
+				Effect.mapError((error) =>
+					FuselageError.make('corrupt', 'decode', `${selection.field}[${index}]: ${error.message}`)
+				)
 			);
 			rows.push(checked ?? null);
 		}
@@ -72,6 +104,8 @@ const Image = Schema.Record(Schema.String, Schema.Json);
 /** An effect run stores the same change shape for every verb. */
 export const EffectInput = Schema.Struct({
 	ids: Schema.Array(Schema.String),
-	changes: Schema.Array(Schema.Struct({ before: Schema.NullOr(Image), set: Image, after: Schema.NullOr(Image) }))
+	changes: Schema.Array(
+		Schema.Struct({ before: Schema.NullOr(Image), set: Image, after: Schema.NullOr(Image) })
+	)
 });
 export const effectImages = Schema.decodeUnknownOption(EffectInput);

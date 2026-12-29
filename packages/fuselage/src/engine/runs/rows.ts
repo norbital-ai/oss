@@ -15,8 +15,7 @@ import { RunsRead, type ReadIR } from '../../protocol/reads.ts';
 import { RunAttempt, RunError } from './attempt.ts';
 
 /** A queued or running run still owns work; only its eventual settlement completes a watcher. */
-export const runPending = (state: string): boolean =>
-	state === 'queued' || state === 'running';
+export const runPending = (state: string): boolean => state === 'queued' || state === 'running';
 
 /**
  * Native run captures include the same timestamp and trigger-name projection as an authorized read, without the input:
@@ -24,9 +23,16 @@ export const runPending = (state: string): boolean =>
  * value. A runs view shows a run's brief or summary view from its image (`RunImageRow`) and reads a full one, which shows
  * the input, again (`fetch`).
  */
-export const runPiece = (c: Chain, name: string, statement: string, options: { readonly returning?: string } = {}): string =>
-	capturePiece(c, name, 'sys_run', statement, { ...options, image: (alias) =>
-		`(to_jsonb(${alias}) - 'input') || jsonb_build_object('due_at', ${alias}.due_at::text, 'alive_at', ${alias}.started_at::text, 'finished_at', ${alias}.finished_at::text,
+export const runPiece = (
+	c: Chain,
+	name: string,
+	statement: string,
+	options: { readonly returning?: string } = {}
+): string =>
+	capturePiece(c, name, 'sys_run', statement, {
+		...options,
+		image: (alias) =>
+			`(to_jsonb(${alias}) - 'input') || jsonb_build_object('due_at', ${alias}.due_at::text, 'alive_at', ${alias}.started_at::text, 'finished_at', ${alias}.finished_at::text,
 		'trigger_name', (SELECT coalesce(u.name, u.email) FROM sys_user u
 		WHERE u.id::text = coalesce(${alias}.trigger->'actor'->>'id', ${alias}.trigger->'actor'->>'member')))`
 	});
@@ -161,7 +167,10 @@ export type RunView =
 	  } & Unshown);
 export const RUN_VIEW_COLUMNS = `id, automation, cause, state, due_at::text AS due_at, started_at::text AS alive_at, finished_at::text AS finished_at, progress, output, error, attempts, results, input, actor, starter, trigger,
 	(SELECT coalesce(u.name, u.email) FROM sys_user u WHERE u.id::text = coalesce(trigger->'actor'->>'id', trigger->'actor'->>'member')) AS trigger_name`;
-const triggerView = ({ admin }: Authority, { trigger, trigger_name }: RunImageRow): RunTriggerView | null => {
+const triggerView = (
+	{ admin }: Authority,
+	{ trigger, trigger_name }: RunImageRow
+): RunTriggerView | null => {
 	if (trigger?.kind === 'person')
 		return {
 			kind: 'person',
@@ -203,10 +212,19 @@ const viewBase = (authority: Authority, row: RunImageRow): RunViewBase => ({
  * What `authority` sees of `row` short of its input: `full` when its full view is theirs (that shows the input), else the
  * brief or summary view, or `null` when they see nothing of it.
  */
-function shortView(authority: Authority, row: RunImageRow, brief: boolean): RunView | 'full' | null {
-	if (canInspectRun(authority, row)) return brief ? { ...viewBase(authority, row), detail: 'brief', error: row.error } : 'full';
+function shortView(
+	authority: Authority,
+	row: RunImageRow,
+	brief: boolean
+): RunView | 'full' | null {
+	if (canInspectRun(authority, row))
+		return brief ? { ...viewBase(authority, row), detail: 'brief', error: row.error } : 'full';
 	return row.actor === actor_ref(authority.actor)
-		? { ...viewBase(authority, row), detail: 'summary', error: row.error === null ? null : { code: row.error.code } }
+		? {
+				...viewBase(authority, row),
+				detail: 'summary',
+				error: row.error === null ? null : { code: row.error.code }
+			}
 		: null;
 }
 export function run_view(authority: Authority, row: RunViewRow, brief = false): RunView | null {
@@ -224,13 +242,22 @@ export function run_view(authority: Authority, row: RunViewRow, brief = false): 
 }
 type RunsIR = Extract<ReadIR, { readonly kind: 'runs' }>;
 /** A page's `next`: where its last run stands, newest first. */
-export const runsCursor = ({ due_at, id }: { readonly [key: string]: unknown }): string | undefined =>
+export const runsCursor = ({
+	due_at,
+	id
+}: {
+	readonly [key: string]: unknown;
+}): string | undefined =>
 	typeof due_at === 'string' && typeof id === 'string' ? JSON.stringify([due_at, id]) : undefined;
-const decodeAfter = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String])));
+const decodeAfter = Schema.decodeUnknownEffect(
+	Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String]))
+);
 /** The list's admission matches its SQL head before applying per-row result visibility. */
 const listable = (authority: Authority, row: RunImageRow): boolean =>
 	authority.actor.kind === 'member' &&
-	(authority.admin || row.actor === actor_ref(authority.actor) || visible_run_names(authority).includes(row.automation));
+	(authority.admin ||
+		row.actor === actor_ref(authority.actor) ||
+		visible_run_names(authority).includes(row.automation));
 export function listedRun(authority: Authority, row: RunViewRow, brief = false): RunView | null {
 	return listable(authority, row) ? run_view(authority, row, brief) : null;
 }
@@ -238,7 +265,11 @@ export function listedRun(authority: Authority, row: RunViewRow, brief = false):
  * A runs list's row from a run's captured image: `undefined` when only a read of the run shows it to `authority` (its
  * full view holds the input, which no image does).
  */
-export function listedImage(authority: Authority, row: RunImageRow, brief: boolean): RunView | null | undefined {
+export function listedImage(
+	authority: Authority,
+	row: RunImageRow,
+	brief: boolean
+): RunView | null | undefined {
 	if (!listable(authority, row)) return null;
 	const view = shortView(authority, row, brief);
 	return view === 'full' ? undefined : view;
@@ -248,7 +279,13 @@ export const lowerRuns = Effect.fn('Runs.lower')(function* (
 	authority: Authority,
 	asked: Json
 ): Effect.fn.Return<RunsIR, FuselageError> {
-	const { where: match, limit = 100, automation, id, ...read } = yield* Schema.decodeUnknownEffect(RunsRead, {
+	const {
+		where: match,
+		limit = 100,
+		automation,
+		id,
+		...read
+	} = yield* Schema.decodeUnknownEffect(RunsRead, {
 		onExcessProperty: 'error'
 	})(asked).pipe(
 		Effect.mapError((error) =>
@@ -298,7 +335,9 @@ export const runList = Effect.fn('Runs.list')(function* (
 		read.after === undefined
 			? null
 			: yield* decodeAfter(read.after).pipe(
-					Effect.mapError(() => FuselageError.make('invalid', 'decode', 'runs.list: after is the next a page answered.'))
+					Effect.mapError(() =>
+						FuselageError.make('invalid', 'decode', 'runs.list: after is the next a page answered.')
+					)
 				);
 	const limit = Math.min(Math.max(1, asked), 500);
 	// an input condition holds only where `canInspectRun` shows the input: the same test over the row's columns
@@ -332,7 +371,10 @@ export const runList = Effect.fn('Runs.list')(function* (
 	const last = rows.length > limit ? rows[limit - 1] : undefined;
 	return {
 		rows: rows.slice(0, limit).flatMap((row) => listedRun(auth, row, read.brief === true) ?? []),
-		next: last === undefined ? null : (runsCursor({ ...last, due_at: storedInstant(last.due_at) }) ?? null)
+		next:
+			last === undefined
+				? null
+				: (runsCursor({ ...last, due_at: storedInstant(last.due_at) }) ?? null)
 	};
 });
 

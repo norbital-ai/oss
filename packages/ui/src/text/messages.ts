@@ -7,6 +7,8 @@ export const humanize = (name: string) =>
 export const fill = (s: string, vars: { readonly [n: string]: string | number }) =>
 	s.replace(/\{(\w+)\}/g, (m, n: string) => (vars[n] === undefined ? m : String(vars[n])));
 export const MESSAGES = {
+	'accent.pendingApproval': 'Pending approval',
+	'accent.pendingApprovalStep': 'Pending approval · {k}/{n}',
 	'approval.action.recreated': 'recreated',
 	'approval.action.removed': 'removed',
 	'approval.action.restored': 'restored',
@@ -39,6 +41,21 @@ export const MESSAGES = {
 	'approval.pendingStep': 'Pending step {k}/{n}',
 	'approval.reasonOptional': 'reason (optional)',
 	'approval.reasonRequired': 'reason (required)',
+	'approval.rejectBulkBreakdown':
+		'{created} created will be removed, {updated} updated will revert, {deleted} deletions cancelled.',
+	'approval.rejectBulkImpact': 'All {n} records in this request will be rolled back.',
+	'approval.rejectChildrenImpact':
+		'Related items will also be rolled back ({created} removed, {updated} reverted, {deleted} restored).',
+	'approval.rejectConfirm': 'Confirm rejection',
+	'approval.rejectCreateImpact': 'This newly created record will be removed completely.',
+	'approval.rejectDeleteImpact':
+		'The pending deletion will be cancelled and the record will remain.',
+	'approval.rejectRebasedNote':
+		'The underlying baseline changed while this approval was in flight (for example via external sync). Rejecting reverts to the updated baseline.',
+	'approval.rejectTitle': 'Reject approval request?',
+	'approval.rejectUpdateFields': 'Fields to revert: {fields}',
+	'approval.rejectUpdateImpact':
+		'This record will revert to its original baseline before this edit.',
 	'approval.request': 'Request',
 	'approval.requested_by': 'Requested by {who}',
 	'approval.resubmitOnSave': 'Saving resubmits for approval',
@@ -97,6 +114,17 @@ export const MESSAGES = {
 	'child.reviewDraft': 'Review the related rows before saving.',
 	'child.unavailable': 'This relationship is not exposed.',
 	'child.unlink': 'Unlink',
+	'draft.badge': 'Draft',
+	'draft.changesWithDraft': 'Changes requested · Draft',
+	'draft.discard': 'Discard draft',
+	'draft.discardConfirm': 'Discard this saved draft?',
+	'draft.discarded': 'Draft discarded',
+	'draft.edit': 'Edit draft',
+	'draft.editSavedAt': 'Unsaved local edit draft · {when}',
+	'draft.local': 'Local draft',
+	'draft.open': 'Open draft',
+	'draft.saved': 'Draft saved',
+	'draft.savedAt': 'Saved locally · {when}',
 	'form.conflict': 'The record changed. Review your draft and try again.',
 	'form.discard': 'Discard',
 	'form.discardDraft': 'Discard unsaved changes?',
@@ -557,9 +585,7 @@ export function label(
 ): string {
 	const key = field === undefined ? `models.${model}.label` : `models.${model}.fields.${field}`;
 	const s = fuselage.t(key);
-	return s !== key
-		? s
-		: (declared ?? humanize((field ?? model).replace(/_id$/, '')));
+	return s !== key ? s : (declared ?? humanize((field ?? model).replace(/_id$/, '')));
 }
 /** A label inside a sentence: its first letter lowered unless it leads an acronym (`Jobs` → `jobs`, `SOW documents` stays). */
 export const lowerLead = (s: string) =>

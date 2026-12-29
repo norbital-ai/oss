@@ -15,6 +15,19 @@ import { Effect, Schema } from 'effect';
 import type { TeamPolicies } from '../identity/graph.ts';
 import type { NoticeInsert } from '../notifications/notify.ts';
 import { CommitAnswer } from './result.ts';
+import { planCommitLock } from './commit-lock.kernel.ts';
+import {
+	chunkItemsByBounds,
+	computeAffectedTables,
+	needsRestoreTriggerContext,
+	orderDeleteTables,
+	orderRollupTables,
+	planCascadeStages,
+	planPostCommitHooks,
+	planSplitWriteOrder,
+	requiresRevisionCountGuard,
+	type CascadeEdge
+} from './commit-plan.kernel.ts';
 export { CommitAnswer } from './result.ts';
 const decodeCommitAnswers = Schema.decodeUnknownEffect(Schema.Array(CommitAnswer));
 import { utf8Bytes, type EngineActor, type QueuedRun, type RowData } from '../contracts.ts';
@@ -188,21 +201,12 @@ const PART = { rows: 1_000, bytes: 1_048_576 };
  * exceed them), and at least one chunk (none is one empty statement's).
  */
 export function chunked<T>(items: readonly T[]): T[][] {
-	const chunks: T[][] = [[]];
-	let rows = 0,
-		bytes = 0;
-	for (const item of items) {
-		const size = utf8Bytes(JSON.stringify(item));
-		if (rows >= PART.rows || (rows > 0 && bytes + size > PART.bytes)) {
-			chunks.push([]);
-			rows = 0;
-			bytes = 0;
-		}
-		chunks.at(-1)?.push(item);
-		rows++;
-		bytes += size;
-	}
-	return chunks;
+	return chunkItemsByBounds(
+		items,
+		(item) => utf8Bytes(JSON.stringify(item)),
+		PART.rows,
+		PART.bytes
+	);
 }
 /**
  * A large act as bounded statements of one transaction, or `undefined` for one statement. Creates and updates go first,
@@ -214,45 +218,27 @@ export function chunked<T>(items: readonly T[]): T[][] {
  * checkpoint and lock outcome are one row and one answer over every row of the act.
  */
 export function parts(m: EngineManifest, cat: Catalog, x: Commit): readonly Commit[] | undefined {
-	if (x.writes.length <= PART.rows && utf8Bytes(JSON.stringify(x.writes)) <= PART.bytes)
-		return undefined;
-	if (
-		(x.mode !== undefined && x.mode.kind !== 'ordinary' && x.mode.kind !== 'sync') ||
-		(x.notices?.length ?? 0) > 0
-	)
-		return undefined;
+	const totalBytes = utf8Bytes(JSON.stringify(x.writes));
 	const written = new Set(x.writes.map((w) => w.model));
 	const deletes = new Map(
 		x.writes.flatMap((w) => (w.op === 'delete' ? [[w.model, w] as const] : []))
 	);
-	if (
-		[...deletes].some(([table, w]) =>
-			affectedTables(m, cat, [w]).some((t) => t !== table && written.has(t))
-		)
-	)
-		return undefined;
-	const edges = relations(m).all.flatMap((r) =>
-		written.has(r.from)
-			? r.targets.filter((to) => written.has(to)).map((to) => ({ from: r.from, to }))
-			: []
+	const deleteCrossConflict = [...deletes].some(([table, w]) =>
+		affectedTables(m, cat, [w]).some((t) => t !== table && written.has(t))
 	);
-	// a table's rows may name each other: only one statement checks them together
-	if (edges.some((edge) => edge.from === edge.to)) return undefined;
-	const depth = new Map<string, number>();
-	for (let moved = true, rounds = 0; moved; rounds++) {
-		if (rounds > written.size) return undefined; // a cycle: no order puts every parent first
-		moved = false;
-		for (const { from, to } of edges)
-			if ((depth.get(to) ?? 0) + 1 > (depth.get(from) ?? 0)) {
-				depth.set(from, (depth.get(to) ?? 0) + 1);
-				moved = true;
-			}
-	}
-	const rank = (w: Write) =>
-		w.op === 'delete'
-			? 2 * written.size + 1 - (depth.get(w.model) ?? 0)
-			: (depth.get(w.model) ?? 0);
-	const chunks = chunked([...x.writes].sort((a, b) => rank(a) - rank(b)));
+	const edges = relations(m).all.flatMap((r) => r.targets.map((to) => ({ from: r.from, to })));
+	const ordered = planSplitWriteOrder({
+		writes: x.writes,
+		modeKind: x.mode?.kind ?? 'ordinary',
+		hasNotices: (x.notices?.length ?? 0) > 0,
+		totalBytes,
+		maxRows: PART.rows,
+		maxBytes: PART.bytes,
+		edges,
+		deleteCrossConflict
+	});
+	if (ordered === undefined) return undefined;
+	const chunks = chunked(ordered);
 	if (chunks.length < 2) return undefined;
 	return chunks.map((writes) => {
 		const own = new Set(writes.map((w) => `${w.model}/${w.id}`));
@@ -496,8 +482,15 @@ function restoreContext(m: EngineManifest, x: Commit, c: Chain): string {
 				?.some((edge) => edge.targets.some(locked)) === true
 		);
 	};
-	const models = new Set(restored.map((row) => row.model));
-	if (!x.writes.some((write) => write.op === 'create') && ![...models].some(needsRestore))
+	const models = [...new Set(restored.map((row) => row.model))];
+	if (
+		!needsRestoreTriggerContext({
+			hasRestored: restored.length > 0,
+			hasCreateWrite: x.writes.some((write) => write.op === 'create'),
+			restoredModels: models,
+			isModelLockedOrStateful: needsRestore
+		})
+	)
 		return "'write'";
 	const keys = restored.map((row) => `${row.model}/${row.id}`);
 	return `'restore', 'rows', ${c.p(keys)}::jsonb`;
@@ -611,7 +604,10 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 				w.values['integration'] === 'personal_mcp' &&
 				typeof w.values['owner'] === 'string'
 			) {
-				personalMcpCounts.set(w.values['owner'], (personalMcpCounts.get(w.values['owner']) ?? 0) + 1);
+				personalMcpCounts.set(
+					w.values['owner'],
+					(personalMcpCounts.get(w.values['owner']) ?? 0) + 1
+				);
 			}
 		}
 		for (const [owner, adding] of personalMcpCounts) {
@@ -749,7 +745,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	const add = (table: string, op: Write['op'], sql: string, counted?: Group): string => {
 		const name = c.cte(`p${n++}`, sql);
 		pieces.push({ name, table, op, cascade: false });
-		if (counted !== undefined)
+		if (counted !== undefined && requiresRevisionCountGuard(op))
 			c.assertWith(
 				`(SELECT count(*) FROM ${name}) = (SELECT count(*) FROM input WHERE g = ${counted.g})`,
 				'conflict',
@@ -763,17 +759,13 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	// Deletes, then the referential actions they imply: explicit pieces, so every cascaded or unlinked row is in
 	// this statement's images and history. The foreign keys keep their declared actions as the raw-SQL path and a
 	// safety net; by the time they run at the end of the statement, no referencing row is left for them.
-	const deleteOrder: string[] = [];
 	const deleteTables = new Set(byOp('delete').map((group) => group.table));
-	const visitDelete = (table: string, seen: Set<string>) => {
-		if (deleteOrder.includes(table) || seen.has(table)) return;
-		seen.add(table);
-		for (const relation of relations(m).all)
-			if (relation.targets.includes(table) && deleteTables.has(relation.from))
-				visitDelete(relation.from, seen);
-		deleteOrder.push(table);
-	};
-	for (const table of deleteTables) visitDelete(table, new Set());
+	const deleteOrder = orderDeleteTables(
+		deleteTables,
+		relations(m).all.flatMap((relation) =>
+			relation.targets.map((to) => ({ from: relation.from, to }))
+		)
+	);
 	let previousDelete: string | undefined;
 	for (const table of deleteOrder)
 		for (const group of byOp('delete').filter((group) => group.table === table))
@@ -788,18 +780,11 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	cascades(m, cat, c, pieces, deleteTables, stamps, () => `p${n++}`, erasing);
 
 	// creates and updates, children before the parents whose roll-ups they feed
-	const order: string[] = [];
-	const visit = (t: string, seen: Set<string>) => {
-		if (order.includes(t) || seen.has(t)) return;
-		seen.add(t);
-		for (const r of rollups(m, cat, t)) visit(r.child, seen);
-		order.push(t);
-	};
 	// every model, so a parent the act does not write still takes its derived roll-up write
-	for (const t of new Set(
-		[...groups.values()].map((group) => group.table).concat(Object.keys(m.models))
-	))
-		visit(t, new Set());
+	const order = orderRollupTables(
+		[...new Set([...groups.values()].map((group) => group.table).concat(Object.keys(m.models)))],
+		(table) => rollups(m, cat, table).map((r) => r.child)
+	);
 	for (const table of order) {
 		// roll-up deltas from every piece on the child so far (cascades included), new minus old, each side under its `where`
 		const folds: Fold[] = [];
@@ -945,8 +930,12 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	);
 	// the approval lock (lock.ts); a decision's own rollback is the request's, and inbound remote sync rebases open
 	// approvals in place rather than blocking on them
+	const preHooks = planPostCommitHooks(
+		{ kind: mode.kind, stands: mode.kind === 'approvalDecision' ? mode.stands : undefined },
+		false
+	);
 	const hit =
-		mode.kind !== 'rollback' && mode.kind !== 'sync' && hasWrites
+		preHooks.runApprovalLock && hasWrites
 			? lockPieces(
 					m,
 					cat,
@@ -1075,7 +1064,11 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 					`SELECT * FROM effectp x WHERE NOT (${c.p(Object.fromEntries(carried.map((write) => [`${write.model}/${write.id}`, true])))}::jsonb ? (x.c || '/' || x.id))`
 				);
 	const written = new Set(pieces.map((piece) => piece.table));
-	if (mode.kind !== 'rollback' && (mode.kind !== 'approvalDecision' || mode.stands)) {
+	const postHooks = planPostCommitHooks(
+		{ kind: mode.kind, stands: mode.kind === 'approvalDecision' ? mode.stands : undefined },
+		hit !== null
+	);
+	if (postHooks.queueEffects) {
 		const requests = [
 			...(hit === null ? [] : [`SELECT id,records FROM ${hit}`]),
 			...(mode.kind === 'approval' ? ['SELECT id,records FROM ap_state'] : [])
@@ -1120,11 +1113,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	// a sync write is irreversible: a record an approval request holds queues only once it is approved (approvals.ts),
 	// generic rollback skips this hook; the sync rollback owner explicitly queues its peers' recovery images
 	// (a write on a held record queues what that request does not hold; a routed write that opened its own, nothing)
-	if (
-		mode.kind !== 'approvalDecision' &&
-		mode.kind !== 'rollback' &&
-		(mode.kind !== 'approval' || hit !== null)
-	)
+	if (postHooks.queueSyncOutbox)
 		syncOutboxPiece(
 			m,
 			c,
@@ -1254,25 +1243,14 @@ function cascades(
 		}));
 	});
 	const owned = edges.filter((edge) => edge.action === 'cascade');
-	// the tables the deletes reach, each after every other table that cascades into it
-	const reach = new Set<string>(deleted);
-	for (const table of reach)
-		for (const edge of owned) if (edge.parent === table) reach.add(edge.child);
-	const order: string[] = [];
-	const visit = (table: string, path: ReadonlySet<string>) => {
-		if (order.includes(table)) return;
-		if (path.has(table))
-			throw FuselageError.make(
-				'invalid_spec',
-				'decode',
-				`The owned relationships through '${table}' form a cycle a delete cannot follow.`
-			);
-		for (const edge of owned)
-			if (edge.child === table && edge.parent !== table && reach.has(edge.parent))
-				visit(edge.parent, new Set([...path, table]));
-		order.push(table);
-	};
-	for (const table of reach) visit(table, new Set());
+	const stagePlan = planCascadeStages(deleted, edges);
+	if (!stagePlan.ok)
+		throw FuselageError.make(
+			'invalid_spec',
+			'decode',
+			`The owned relationships through '${stagePlan.cycleAt}' form a cycle a delete cannot follow.`
+		);
+	const order = stagePlan.deleteOrder;
 
 	const removed = (table: string) => pieces.filter((p) => p.table === table && p.op === 'delete');
 	// in an act that erases, a row a referential action reaches from an erased one is erased too
@@ -1330,9 +1308,7 @@ function cascades(
 			`DELETE FROM ${q(table)} t USING ${target} x WHERE t.id = x.id AND ${GATED} ${RETURNING(table, 'delete', "'cascade'", erasing ? 'x.erased' : undefined)}`
 		);
 	}
-	for (const table of new Set(
-		edges.filter((edge) => edge.action === 'set_null').map((edge) => edge.child)
-	)) {
+	for (const table of stagePlan.setNullTables) {
 		const unlinked = edges.filter(
 			(edge) =>
 				edge.child === table && edge.action === 'set_null' && removed(edge.parent).length > 0
@@ -1362,36 +1338,15 @@ export function affectedTables(
 	cat: Catalog,
 	writes: readonly Write[]
 ): string[] {
-	const affected = new Set(writes.map((write) => write.model));
-	const deleted = new Set(
-		writes.filter((write) => write.op === 'delete').map((write) => write.model)
+	const cascadeEdges: CascadeEdge[] = relations(m).all.flatMap((relation) => {
+		const action =
+			relation.spec.on_delete ?? (relation.spec.owned === true ? 'cascade' : 'restrict');
+		if (action === 'restrict') return [];
+		return relation.targets.map((parent) => ({ child: relation.from, parent, action }));
+	});
+	return computeAffectedTables(writes, Object.keys(m.models), cascadeEdges, (table) =>
+		rollups(m, cat, table).map((rollup) => rollup.child)
 	);
-	for (let changed = true; changed;) {
-		changed = false;
-		for (const relation of relations(m).all) {
-			if (!relation.targets.some((target) => deleted.has(target))) continue;
-			const action =
-				relation.spec.on_delete ?? (relation.spec.owned === true ? 'cascade' : 'restrict');
-			if (action === 'restrict') continue;
-			if (!affected.has(relation.from)) {
-				affected.add(relation.from);
-				changed = true;
-			}
-			if (action === 'cascade' && !deleted.has(relation.from)) {
-				deleted.add(relation.from);
-				changed = true;
-			}
-		}
-		for (const table of Object.keys(m.models))
-			if (
-				!affected.has(table) &&
-				rollups(m, cat, table).some((rollup) => affected.has(rollup.child))
-			) {
-				affected.add(table);
-				changed = true;
-			}
-	}
-	return [...affected].sort();
 }
 
 /**
@@ -1679,22 +1634,16 @@ export const executeCommit = Effect.fn('Fuselage.executeCommit')(function* (
 	const guards = commit.readGuards;
 	const guarded =
 		guards !== undefined && (guards.fingerprints.length > 0 || guards.inconsistent === true);
-	// Table-wide SHARE ROW EXCLUSIVE locks apply only to tables participating in read fingerprints
-	// (`guards.tables` or declared `lock.tables`). Write-only tables and approval tables rely on row-level
-	// locks, revision CAS, and PostgreSQL's implicit ROW EXCLUSIVE (which conflicts with any concurrent
-	// reader's SHARE ROW EXCLUSIVE). Because plain writers do not unconditionally acquire per-record
-	// advisory locks, fingerprinted tables keep SHARE ROW EXCLUSIVE for phantom and point-read safety.
-	const tables = [...new Set([...(lock?.tables ?? []), ...(guarded ? guards.tables : [])])].sort();
-	const locked: Lock | undefined =
-		tables.length > 0
-			? {
-					...(lock?.advisory === undefined ? {} : { advisory: lock.advisory }),
-					tables,
-					mode: 'SHARE ROW EXCLUSIVE'
+	const locked: Lock | undefined = planCommitLock(
+		lock,
+		guards === undefined
+			? undefined
+			: {
+					tables: guards.tables,
+					fingerprintCount: guards.fingerprints.length,
+					...(guards.inconsistent === undefined ? {} : { inconsistent: guards.inconsistent })
 				}
-			: lock?.advisory !== undefined && lock.advisory.length > 0
-				? { advisory: lock.advisory }
-				: undefined;
+	);
 	const split = parts(manifest, catalog, commit) ?? [commit];
 	const part = (index: number): Part | undefined =>
 		split.length === 1

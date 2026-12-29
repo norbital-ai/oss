@@ -88,7 +88,8 @@ describe('mailbox import start', () => {
 					expect(
 						messagesOf(h.events).map(
 							(value) =>
-								Schema.decodeUnknownSync(Schema.Struct({ source_at: Schema.String }))(value).source_at
+								Schema.decodeUnknownSync(Schema.Struct({ source_at: Schema.String }))(value)
+									.source_at
 						)
 					).toEqual([
 						after,

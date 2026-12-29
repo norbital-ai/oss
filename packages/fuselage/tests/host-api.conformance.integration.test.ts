@@ -19,7 +19,7 @@ import {
 	Schema,
 	Scope
 } from 'effect';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { HttpServerResponse } from 'effect/http';
 import {
 	artifact_hash,
@@ -99,7 +99,7 @@ const deadlines = (calls: string[]): DeadlinesPort => ({
 const dir = mkdtempSync(join(tmpdir(), 'fuselage-host-api-')),
 	needsDir = mkdtempSync(join(tmpdir(), 'fuselage-host-api-needs-'));
 const databases: { dispose(): Promise<void> }[] = [];
-const native = ManagedRuntime.make(NodeServices.layer);
+const native = ManagedRuntime.make(BunServices.layer);
 afterAll(async () => {
 	for (const database of databases) await database.dispose();
 	await native.dispose();
@@ -128,8 +128,17 @@ const sliceManifest = {
 	},
 	automations: {
 		stamp: { description: 'Files a customer', on: [{ cron: '*/15 * * * *' }], policies: ['ops'] },
-		stray: { description: 'Files a customer without a batch', on: [{ cron: '*/15 * * * *' }], policies: ['ops'] },
-		peek: { description: 'Counts customers', on: [{ cron: '0 6 * * *' }], output: { kind: 'int' }, policies: ['ops'] }
+		stray: {
+			description: 'Files a customer without a batch',
+			on: [{ cron: '*/15 * * * *' }],
+			policies: ['ops']
+		},
+		peek: {
+			description: 'Counts customers',
+			on: [{ cron: '0 6 * * *' }],
+			output: { kind: 'int' },
+			policies: ['ops']
+		}
 	}
 } satisfies EngineManifest;
 const sliceSource = guest.source.replace(
@@ -166,7 +175,9 @@ const history = async (m: EngineManifest): Promise<string> => {
 				await native.runPromise(
 					// the generator reaches the engine's own objects by package import, which its closure does not follow
 					module_hash(
-						fileURLToPath(new URL('../../fuselage-cli/src/compiler/migrations.ts', import.meta.url)),
+						fileURLToPath(
+							new URL('../../fuselage-cli/src/compiler/migrations.ts', import.meta.url)
+						),
 						fileURLToPath(new URL('../src/engine/schema/engine.ts', import.meta.url))
 					)
 				),
@@ -307,13 +318,20 @@ const viaHostApi = async (
 	await branch.schema.migrate({ signal });
 	const founder = await branch.identity.founder(EMAIL, { at: new Date().toISOString(), signal });
 	if (founder._tag !== 'Founded') throw new Error('The fixture founder was not created.');
-	const workspace = await HOST_API.activate(portsOf(facilities, release, hostPorts, calls, scope), { signal });
+	const workspace = await HOST_API.activate(portsOf(facilities, release, hostPorts, calls, scope), {
+		signal
+	});
 	// Preview handoffs use the activated host's identity, outside the shell's sign-in handler.
 	const minted = await workspace.identity.mint(founder.user, { signal });
 	expect(minted?.user).toBe(founder.user);
 	// an administrator may use the browser: their host lets them sign in to sites by hand
-	const signedIn = new Request(PUBLIC_URL, { headers: { cookie: `__Secure-fuselage-session=${minted?.token}` } });
-	expect(await workspace.identity.authority(signedIn, { signal })).toMatchObject({ admin: true, browser: true });
+	const signedIn = new Request(PUBLIC_URL, {
+		headers: { cookie: `__Secure-fuselage-session=${minted?.token}` }
+	});
+	expect(await workspace.identity.authority(signedIn, { signal })).toMatchObject({
+		admin: true,
+		browser: true
+	});
 	return {
 		calls,
 		sent,
@@ -396,13 +414,20 @@ const frames = async (
 
 /** A page of `side` that its founder has open on its integration instances, as the settings page reads them. */
 const watching = async (side: Side) => {
-	expect((await call(side, '', 'POST', '/__fuselage/session/code', { address: EMAIL })).status).toBe(200);
+	expect(
+		(await call(side, '', 'POST', '/__fuselage/session/code', { address: EMAIL })).status
+	).toBe(200);
 	const code = /\b\d{6}\b/.exec(side.sent.at(-1) ?? '')?.[0] ?? '';
-	const { cookie } = await call(side, '', 'POST', '/__fuselage/session/verify', { address: EMAIL, code });
+	const { cookie } = await call(side, '', 'POST', '/__fuselage/session/verify', {
+		address: EMAIL,
+		code
+	});
 	const r = await side.handle(new Request(`${ORIGIN}/__fuselage/live`, { headers: { cookie } }));
 	const reader = (r.body ?? new ReadableStream<Uint8Array>()).getReader();
 	const hello = Schema.decodeUnknownSync(Schema.fromJsonString(Frame))(
-		(await frames(reader, (f) => f.some((x) => x.includes('"hello"')))).find((x) => x.includes('"hello"')) ?? '{}'
+		(await frames(reader, (f) => f.some((x) => x.includes('"hello"')))).find((x) =>
+			x.includes('"hello"')
+		) ?? '{}'
 	);
 	if (hello.t !== 'hello') throw new Error('The live stream did not greet its connection');
 	const read = { m: 'view', a: [{ sys_integration: { fields: ['active', 'revision'] } }] };
@@ -414,7 +439,9 @@ const watching = async (side: Side) => {
 			})
 		).status
 	).toBe(200);
-	expect((await frames(reader, (f) => f.some((x) => x.includes('"answer"')))).join()).toContain('"revision":');
+	expect((await frames(reader, (f) => f.some((x) => x.includes('"answer"')))).join()).toContain(
+		'"revision":'
+	);
 	return reader;
 };
 
@@ -476,104 +503,125 @@ describe('HOST_API conformance (D10a)', () => {
 						expect(defect).toMatchObject({ sqlstate: '58030' });
 					}
 				})
-			).pipe(Effect.provide(Pristine.layer), Effect.provide(NodeServices.layer))
+			).pipe(Effect.provide(Pristine.layer), Effect.provide(BunServices.layer))
 	);
 
-	it.live('passes the host-api conformance kit, its branch operator and recovery storage checks included, and refuses a release whose guest changed after its build', () =>
-		Effect.tryPromise({
-			try: async () => {
-				const at = mkdtempSync(join(tmpdir(), 'fuselage-host-api-kit-')),
-					tampered = mkdtempSync(join(tmpdir(), 'fuselage-host-api-kit-tampered-'));
-				try {
-					await built(at, kitManifest);
-					cpSync(at, tampered, { recursive: true });
-					writeFileSync(join(tampered, 'guest.mjs'), '// changed after the build\n', { flag: 'a' });
-					for (const check of conformance({
-						api: HOST_API,
-						release: { id: 'kit', artifact: artifact_port(at, fileURLToPath(DOCS_DIR)) },
-						tampered: { id: 'kit-tampered', artifact: artifact_port(tampered, fileURLToPath(DOCS_DIR)) },
-						branches: {
-							database: async () => {
-								const raw = PgliteDb.make(await freshClient());
-								return { raw, port: tenant_db_port(TenantDb.typed(raw)) };
-							},
-							keys: keys_port(randomBytes(32)),
-							instance: { integration: 'erp', configuration: {} }
-						}
-					}))
-						await check.run().catch((error: unknown) => {
-							throw new Error(`${check.name}: ${String(error)}`);
+	it.live(
+		'passes the host-api conformance kit, its branch operator and recovery storage checks included, and refuses a release whose guest changed after its build',
+		() =>
+			Effect.tryPromise({
+				try: async () => {
+					const at = mkdtempSync(join(tmpdir(), 'fuselage-host-api-kit-')),
+						tampered = mkdtempSync(join(tmpdir(), 'fuselage-host-api-kit-tampered-'));
+					try {
+						await built(at, kitManifest);
+						cpSync(at, tampered, { recursive: true });
+						writeFileSync(join(tampered, 'guest.mjs'), '// changed after the build\n', {
+							flag: 'a'
 						});
-				} finally {
-					rmSync(at, { recursive: true, force: true });
-					rmSync(tampered, { recursive: true, force: true });
-				}
-			},
-			catch: (error) => error
-		})
-	);
-	it.live("an operator's change on a branch reaches its own environment's open pages, and no page of another whose database is a copy", () =>
-		Effect.tryPromise({
-			try: async () => {
-				const at = mkdtempSync(join(tmpdir(), 'fuselage-host-api-operator-'));
-				try {
-					await built(at, kitManifest);
-					const release = { id: `${RELEASE_ID}-operator`, artifact: artifact_port(at, fileURLToPath(DOCS_DIR)) };
-					/** One environment of the release, its one integration instance at `revision`, and a page watching it. */
-					const environment = async (scope: string, revision: number) => {
-						const client = await freshClient();
-						const side = await viaHostApi(client, at, release.id, scope);
-						const tenant = TenantDb.typed(PgliteDb.make(client));
-						await Effect.runPromise(seed_accounts(tenant, [{ id: 'erp1', integration: 'erp' }]));
-						await Effect.runPromise(
-							tenant.write({ text: 'UPDATE sys_integration SET revision = $1', params: [revision] })
-						);
-						const reader = await watching(side);
-						// a copied database still names the environment it was copied from
-						await Effect.runPromise(
-							tenant.write({
-								text: "UPDATE sys_config SET value = 'acme/copied' WHERE key = 'integrations.epoch'",
-								params: []
-							})
-						);
-						return { side, tenant, reader };
-					};
-					/** An operator pauses or resumes the instance on a branch of the environment's own, outside its generation. */
-					const operate = async (tenant: TenantDb['Service'], scope: string, active: boolean) => {
-						const branch = await HOST_API.branch(
-							{ release, database: tenant_db_port(tenant), scope },
-							{ signal }
-						);
-						const { revision } = await branch.integrations.status('erp1', { signal });
-						return branch.integrations.configure('erp1', { active, revision }, { signal });
-					};
-					const acme = await environment('acme/live', 1),
-						globex = await environment('globex/live', 40);
-					/** The delta a page gets for the instance's `revision`, and its hub's count of the changes it was told of. */
-					const told = async ({ reader }: typeof acme, revision: number) => {
-						const about = (frame: string) =>
-							frame.includes('"view":"instances"') && frame.includes(`"revision":${revision}`);
-						const delta = (await frames(reader, (f) => f.some(about))).find(about) ?? '{}';
-						return Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ v: Schema.Int })))(delta).v;
-					};
-					expect(await operate(acme.tenant, 'acme/live', false)).toMatchObject({ revision: 2 });
-					const before = await told(acme, 2);
-					expect(await operate(globex.tenant, 'globex/live', false)).toMatchObject({ revision: 41 });
-					await told(globex, 41);
-					// a branch no environment serves yet is heard by nobody
-					expect(await operate(acme.tenant, 'acme/live (candidate)', true)).toMatchObject({ revision: 3 });
-					expect(await operate(acme.tenant, 'acme/live', false)).toMatchObject({ revision: 4 });
-					expect(await told(acme, 4)).toBe(before + 1);
-					for (const { reader, side } of [acme, globex]) {
-						await reader.cancel();
-						await side.close();
+						for (const check of conformance({
+							api: HOST_API,
+							release: { id: 'kit', artifact: artifact_port(at, fileURLToPath(DOCS_DIR)) },
+							tampered: {
+								id: 'kit-tampered',
+								artifact: artifact_port(tampered, fileURLToPath(DOCS_DIR))
+							},
+							branches: {
+								database: async () => {
+									const raw = PgliteDb.make(await freshClient());
+									return { raw, port: tenant_db_port(TenantDb.typed(raw)) };
+								},
+								keys: keys_port(randomBytes(32)),
+								instance: { integration: 'erp', configuration: {} }
+							}
+						}))
+							await check.run().catch((error: unknown) => {
+								throw new Error(`${check.name}: ${String(error)}`);
+							});
+					} finally {
+						rmSync(at, { recursive: true, force: true });
+						rmSync(tampered, { recursive: true, force: true });
 					}
-				} finally {
-					rmSync(at, { recursive: true, force: true });
-				}
-			},
-			catch: (error) => error
-		})
+				},
+				catch: (error) => error
+			})
+	);
+	it.live(
+		"an operator's change on a branch reaches its own environment's open pages, and no page of another whose database is a copy",
+		() =>
+			Effect.tryPromise({
+				try: async () => {
+					const at = mkdtempSync(join(tmpdir(), 'fuselage-host-api-operator-'));
+					try {
+						await built(at, kitManifest);
+						const release = {
+							id: `${RELEASE_ID}-operator`,
+							artifact: artifact_port(at, fileURLToPath(DOCS_DIR))
+						};
+						/** One environment of the release, its one integration instance at `revision`, and a page watching it. */
+						const environment = async (scope: string, revision: number) => {
+							const client = await freshClient();
+							const side = await viaHostApi(client, at, release.id, scope);
+							const tenant = TenantDb.typed(PgliteDb.make(client));
+							await Effect.runPromise(seed_accounts(tenant, [{ id: 'erp1', integration: 'erp' }]));
+							await Effect.runPromise(
+								tenant.write({
+									text: 'UPDATE sys_integration SET revision = $1',
+									params: [revision]
+								})
+							);
+							const reader = await watching(side);
+							// a copied database still names the environment it was copied from
+							await Effect.runPromise(
+								tenant.write({
+									text: "UPDATE sys_config SET value = 'acme/copied' WHERE key = 'integrations.epoch'",
+									params: []
+								})
+							);
+							return { side, tenant, reader };
+						};
+						/** An operator pauses or resumes the instance on a branch of the environment's own, outside its generation. */
+						const operate = async (tenant: TenantDb['Service'], scope: string, active: boolean) => {
+							const branch = await HOST_API.branch(
+								{ release, database: tenant_db_port(tenant), scope },
+								{ signal }
+							);
+							const { revision } = await branch.integrations.status('erp1', { signal });
+							return branch.integrations.configure('erp1', { active, revision }, { signal });
+						};
+						const acme = await environment('acme/live', 1),
+							globex = await environment('globex/live', 40);
+						/** The delta a page gets for the instance's `revision`, and its hub's count of the changes it was told of. */
+						const told = async ({ reader }: typeof acme, revision: number) => {
+							const about = (frame: string) =>
+								frame.includes('"view":"instances"') && frame.includes(`"revision":${revision}`);
+							const delta = (await frames(reader, (f) => f.some(about))).find(about) ?? '{}';
+							return Schema.decodeUnknownSync(
+								Schema.fromJsonString(Schema.Struct({ v: Schema.Int }))
+							)(delta).v;
+						};
+						expect(await operate(acme.tenant, 'acme/live', false)).toMatchObject({ revision: 2 });
+						const before = await told(acme, 2);
+						expect(await operate(globex.tenant, 'globex/live', false)).toMatchObject({
+							revision: 41
+						});
+						await told(globex, 41);
+						// a branch no environment serves yet is heard by nobody
+						expect(await operate(acme.tenant, 'acme/live (candidate)', true)).toMatchObject({
+							revision: 3
+						});
+						expect(await operate(acme.tenant, 'acme/live', false)).toMatchObject({ revision: 4 });
+						expect(await told(acme, 4)).toBe(before + 1);
+						for (const { reader, side } of [acme, globex]) {
+							await reader.cancel();
+							await side.close();
+						}
+					} finally {
+						rmSync(at, { recursive: true, force: true });
+					}
+				},
+				catch: (error) => error
+			})
 	);
 	it.live("checks an agent's script through the host's typing port", () =>
 		Effect.tryPromise({
@@ -582,7 +630,10 @@ describe('HOST_API conformance (D10a)', () => {
 				const typingScope = Effect.runSync(Scope.make());
 				try {
 					await built(at, sliceManifest);
-					const release = { id: `${RELEASE_ID}-linter`, artifact: artifact_port(at, fileURLToPath(DOCS_DIR)) };
+					const release = {
+						id: `${RELEASE_ID}-linter`,
+						artifact: artifact_port(at, fileURLToPath(DOCS_DIR))
+					};
 					const database = tenant_db_port(TenantDb.typed(PgliteDb.make(await freshClient())));
 					const types = await Effect.runPromise(typesClient().pipe(Scope.provide(typingScope)));
 					const typing = typing_port(types, scriptWorkspace(SCOPE));
@@ -594,10 +645,17 @@ describe('HOST_API conformance (D10a)', () => {
 							embed: off,
 							system2: {
 								models: ['default'],
-								catalog: async () => ({ models: [{ id: 'default', label: 'Default' }], default: 'default' }),
+								catalog: async () => ({
+									models: [{ id: 'default', label: 'Default' }],
+									default: 'default'
+								}),
 								infer: async (request) => {
 									asked.push(request);
-									const script = { id: 'call-1', name: 'run_js', input: { code: "return await ctx.nothing();" } };
+									const script = {
+										id: 'call-1',
+										name: 'run_js',
+										input: { code: 'return await ctx.nothing();' }
+									};
 									return {
 										content: asked.length === 1 ? '' : 'Done.',
 										tool_calls: asked.length === 1 ? [script] : [],
@@ -642,7 +700,10 @@ describe('HOST_API conformance (D10a)', () => {
 				try {
 					await built(at, sliceManifest);
 					// the activation is the release's first reader
-					const release = { id: `${RELEASE_ID}-held`, artifact: artifact_port(at, fileURLToPath(DOCS_DIR)) };
+					const release = {
+						id: `${RELEASE_ID}-held`,
+						artifact: artifact_port(at, fileURLToPath(DOCS_DIR))
+					};
 					const database = tenant_db_port(TenantDb.typed(PgliteDb.make(await freshClient())));
 					const closed = async () => {
 						const workspace = await HOST_API.activate(
@@ -653,9 +714,20 @@ describe('HOST_API conformance (D10a)', () => {
 						return new WeakRef(workspace);
 					};
 					const held = await closed();
+					const bunGc = Reflect.get(globalThis, 'Bun');
+					const runGc = () => {
+						if (
+							typeof bunGc === 'object' &&
+							bunGc !== null &&
+							'gc' in bunGc &&
+							typeof bunGc.gc === 'function'
+						)
+							bunGc.gc(true);
+						globalThis.gc?.();
+					};
 					for (let tries = 0; tries < 50 && held.deref() !== undefined; tries++) {
 						await new Promise((resolve) => setImmediate(resolve));
-						globalThis.gc?.();
+						runGc();
 					}
 					expect(held.deref()).toBeUndefined();
 				} finally {
@@ -802,14 +874,21 @@ describe('HOST_API conformance (D10a)', () => {
 					issued_at: issuedAt
 				};
 				expect(
-					(await post('/__fuselage/act', order, { 'Idempotency-Key': 'k3', 'Fuselage-Contract': contract }))
-						.status
+					(
+						await post('/__fuselage/act', order, {
+							'Idempotency-Key': 'k3',
+							'Fuselage-Contract': contract
+						})
+					).status
 				).not.toBe(200);
 
 				// the needs check refuses a bundle whose need the host leaves off, before it reads the database
 				await built(needsDir, { ...sliceManifest, needs: ['outbound'] }, dir);
 				// a release id names its contents: this bundle differs, so it is its own release
-				const release = { id: `${RELEASE_ID}-needs`, artifact: artifact_port(needsDir, fileURLToPath(DOCS_DIR)) };
+				const release = {
+					id: `${RELEASE_ID}-needs`,
+					artifact: artifact_port(needsDir, fileURLToPath(DOCS_DIR))
+				};
 				const database = tenant_db_port(TenantDb.typed(PgliteDb.make(client)));
 				const refused = await HOST_API.activate(
 					portsOf(facilitiesOf(database, []), release, hostPorts, []),

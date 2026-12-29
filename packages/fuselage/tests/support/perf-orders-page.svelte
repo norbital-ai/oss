@@ -3,7 +3,9 @@
 	import type { ShellPageContext } from '../../src/shell/runtime.ts';
 
 	const OrdersAnswer = Schema.Struct({
-		rows: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String, amount: Schema.Number })),
+		rows: Schema.Array(
+			Schema.Struct({ id: Schema.String, title: Schema.String, amount: Schema.Number })
+		),
 		next: Schema.NullOr(Schema.String),
 		total: Schema.Number
 	});

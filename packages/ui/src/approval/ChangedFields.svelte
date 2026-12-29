@@ -62,7 +62,10 @@ A field the model hides from every screen stays out.
 				{#snippet was()}{@render value(c.field, c.before ?? null, former)}{/snippet}
 				{#snippet now()}{@render value(c.field, c.after, row)}{/snippet}
 				{#if c.before === undefined}{@render now()}
-				{:else}<Changed was={told(c.before) ? was : undefined} now={told(c.after) ? now : undefined} />{/if}
+				{:else}<Changed
+						was={told(c.before) ? was : undefined}
+						now={told(c.after) ? now : undefined}
+					/>{/if}
 			</dd>
 		</div>
 	{/each}

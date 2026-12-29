@@ -40,9 +40,18 @@ const client = (behind: Promise<void>) =>
 		catalog,
 		answer: async (read) => {
 			if (read.m === 'history') return [];
-			const rows: { readonly [model: string]: readonly { readonly [field: string]: string | number }[] } = {
+			const rows: {
+				readonly [model: string]: readonly { readonly [field: string]: string | number }[];
+			} = {
 				jobs: [{ id: 'j1', revision: 3, title: 'Job', note: '', total: '' }],
-				lines: ['l1', 'l2'].map((id) => ({ id, revision: 7, name: NAME, amount: NAME, product: 'p1', job: 'j1' })),
+				lines: ['l1', 'l2'].map((id) => ({
+					id,
+					revision: 7,
+					name: NAME,
+					amount: NAME,
+					product: 'p1',
+					job: 'j1'
+				})),
 				products: [{ id: 'p1', name: NAME }]
 			};
 			const asked = Object.keys(roots(read.a[0]));
@@ -94,7 +103,9 @@ for (const mode of ['view', 'edit'] as const)
 			});
 			try {
 				const grid = () => target.querySelector<HTMLElement>('[data-child-grid]');
-				await expect.poll(() => target.querySelectorAll('[data-child-grid] tbody tr').length).toBe(2);
+				await expect
+					.poll(() => target.querySelectorAll('[data-child-grid] tbody tr').length)
+					.toBe(2);
 				behind.resolve();
 				// each line's name, product and amount, which a line being edited holds in an input and a picker
 				const shown = () => grid()?.textContent?.split(NAME).length;
@@ -106,7 +117,8 @@ for (const mode of ['view', 'edit'] as const)
 					])
 				);
 				// the name takes about 170px; a column of its heading, with its share of the panel, under 120
-				for (const column of ['name', 'product', 'amount']) expect(widths[column]).toBeGreaterThan(150);
+				for (const column of ['name', 'product', 'amount'])
+					expect(widths[column]).toBeGreaterThan(150);
 			} finally {
 				await unmount(view);
 				await fixture.dispose();

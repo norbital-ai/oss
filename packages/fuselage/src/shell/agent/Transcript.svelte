@@ -351,14 +351,22 @@
 						<div {@attach copyable} class="agent-reply">
 							<ReplyText text={row.text} writing={row.state === 'streaming'} />
 						</div>
-						{#if row.tag === 'cut' && open.status !== 'running'}<Badge variant="outline" class="mt-1.5 gap-1 font-normal" data-interrupted
-								><Icon name="lucide:circle-pause" class="size-3 shrink-0" />{t('Interrupted')}</Badge
+						{#if row.tag === 'cut' && open.status !== 'running'}<Badge
+								variant="outline"
+								class="mt-1.5 gap-1 font-normal"
+								data-interrupted
+								><Icon name="lucide:circle-pause" class="size-3 shrink-0" />{t(
+									'Interrupted'
+								)}</Badge
 							>{/if}
 						{#if row.detail}<p class="text-xs text-muted-foreground wrap-anywhere" data-detail>
 								{row.detail}
 							</p>{/if}
 						{#each (row.receipts ?? []).filter((r) => r.outcome === 'pending_approval') as r, i (i)}
-							<p class="mt-1 flex items-center gap-1.5 font-mono text-micro text-muted-foreground" data-receipt>
+							<p
+								class="mt-1 flex items-center gap-1.5 font-mono text-micro text-muted-foreground"
+								data-receipt
+							>
 								<span class="size-1.5 shrink-0 rounded-full bg-brand"></span>
 								<span>{t('Awaiting approval')}: {r.callable}</span>
 							</p>
@@ -374,7 +382,9 @@
 				data-spacer
 				style="height:{turns.after}px"
 			></li>{/if}
-		{#each holding as id (id)}<li class="empty:hidden" data-role="agent-cards"><AgentCards {chat} {id} named /></li>{/each}
+		{#each holding as id (id)}<li class="empty:hidden" data-role="agent-cards">
+				<AgentCards {chat} {id} named />
+			</li>{/each}
 		{#if tail !== 'answered'}<WorkingLine working={tail === 'working'} {t} />{/if}
 	</ol>
 </Scroll>
@@ -409,8 +419,16 @@
 
 <style>
 	.agent-transcript {
-		padding-left: max(1rem, calc((100% - var(--agent-column-width)) / 2 + 1rem), env(safe-area-inset-left));
-		padding-right: max(1rem, calc((100% - var(--agent-column-width)) / 2 + 1rem), env(safe-area-inset-right));
+		padding-left: max(
+			1rem,
+			calc((100% - var(--agent-column-width)) / 2 + 1rem),
+			env(safe-area-inset-left)
+		);
+		padding-right: max(
+			1rem,
+			calc((100% - var(--agent-column-width)) / 2 + 1rem),
+			env(safe-area-inset-right)
+		);
 	}
 	/* what the model no longer reads (summarized, or before an executed plan) stays, dimmed */
 	.agent-transcript :global([data-outside-context]) {

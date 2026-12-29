@@ -344,12 +344,7 @@ export function slack(): ProviderDef {
 }
 
 /** `X-Slack-Signature` over `v0:<timestamp>:<raw body>`; a timestamp more than five minutes off is a replay. */
-function slackVerified(
-	headers: Headers,
-	body: string,
-	secret: string,
-	nowMs: number
-): boolean {
+function slackVerified(headers: Headers, body: string, secret: string, nowMs: number): boolean {
 	const ts = headers.get('x-slack-request-timestamp') ?? '',
 		sig = headers.get('x-slack-signature') ?? '';
 	if (!/^\d+$/.test(ts) || Math.abs(nowMs / 1000 - Number(ts)) > SKEW_S) return false;

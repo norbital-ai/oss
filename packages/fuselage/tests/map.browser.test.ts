@@ -25,8 +25,20 @@ it('mounts MapLibre on a WebGL canvas, places the marks on it and opens a record
 		answer: () => ({
 			sites: {
 				rows: [
-					{ id: 'a', revision: 1, name: 'Alpha yard', location: { lat: 1.29, lng: 103.85 }, crew: 4 },
-					{ id: 'b', revision: 1, name: 'Bravo depot', location: { lat: 1.35, lng: 103.99 }, crew: 2 }
+					{
+						id: 'a',
+						revision: 1,
+						name: 'Alpha yard',
+						location: { lat: 1.29, lng: 103.85 },
+						crew: 4
+					},
+					{
+						id: 'b',
+						revision: 1,
+						name: 'Bravo depot',
+						location: { lat: 1.35, lng: 103.99 },
+						crew: 2
+					}
 				],
 				next: null,
 				total: 2
@@ -48,7 +60,15 @@ it('mounts MapLibre on a WebGL canvas, places the marks on it and opens a record
 			catalog,
 			part: 'map',
 			view: Map,
-			props: { of: 'sites', at: 'location', label: 'name', fields: ['crew'], badge: 'crew', list: true, toolbar: false }
+			props: {
+				of: 'sites',
+				at: 'location',
+				label: 'name',
+				fields: ['crew'],
+				badge: 'crew',
+				list: true,
+				toolbar: false
+			}
 		}
 	});
 	try {
@@ -56,9 +76,17 @@ it('mounts MapLibre on a WebGL canvas, places the marks on it and opens a record
 		const gl = required(target.querySelector<HTMLCanvasElement>('canvas.maplibregl-canvas'));
 		expect(gl.width).toBeGreaterThan(0);
 		const frame = required(target.querySelector('[data-map-overlay]')).getBoundingClientRect();
-		const box = (id: string) => required(target.querySelector(`[data-map-point="${id}"]`)).getBoundingClientRect();
+		const box = (id: string) =>
+			required(target.querySelector(`[data-map-point="${id}"]`)).getBoundingClientRect();
 		// fitted to both: inside the frame, west to east
-		await expect.poll(() => box('a').left > frame.left && box('b').right < frame.right && box('a').left < box('b').left).toBe(true);
+		await expect
+			.poll(
+				() =>
+					box('a').left > frame.left &&
+					box('b').right < frame.right &&
+					box('a').left < box('b').left
+			)
+			.toBe(true);
 		await page.getByRole('button', { name: 'Alpha yard' }).first().hover();
 		const card = required(target.querySelector('[data-map-card="a"]'));
 		expect(card.textContent).toContain('Alpha yard');

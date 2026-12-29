@@ -71,77 +71,79 @@ const Integrations = Schema.Struct({
 });
 
 layer(TestWorkspace.layer({ manifest }))('personal connections and integration scope', (it) => {
-	it.effect("enforces integration.scope: a definition is the workspace's or each member's, never both", () =>
-		Effect.gen(function* () {
-			const t = yield* TestWorkspace;
-			const alice = t.member(['connector']);
-			const admin = yield* t.as(t.admin);
-			yield* t.as(alice);
+	it.effect(
+		"enforces integration.scope: a definition is the workspace's or each member's, never both",
+		() =>
+			Effect.gen(function* () {
+				const t = yield* TestWorkspace;
+				const alice = t.member(['connector']);
+				const admin = yield* t.as(t.admin);
+				yield* t.as(alice);
 
-			// scope: 'personal' allows owner = member, refuses owner = null even as admin
-			expect(
-				yield* Effect.flip(
-					admin.wire_act({
-						'sys_integration.create': [{ integration: 'gcal', name: 'Shared Cal', owner: null }]
-					})
-				)
-			).toMatchObject({ _tag: 'ActRefused' });
-			const ownCal = yield* admin.wire_act({
-				'sys_integration.create': [{ integration: 'gcal', name: 'Alice Cal', owner: userId(alice.id) }]
-			});
-			expect(ownCal.kind).toBe('committed');
+				// scope: 'personal' allows owner = member, refuses owner = null even as admin
+				expect(
+					yield* Effect.flip(
+						admin.wire_act({
+							'sys_integration.create': [{ integration: 'gcal', name: 'Shared Cal', owner: null }]
+						})
+					)
+				).toMatchObject({ _tag: 'ActRefused' });
+				const ownCal = yield* admin.wire_act({
+					'sys_integration.create': [
+						{ integration: 'gcal', name: 'Alice Cal', owner: userId(alice.id) }
+					]
+				});
+				expect(ownCal.kind).toBe('committed');
 
-			// custom email without scope defaults to 'workspace': allows owner = null, refuses owner = member
-			const desk = yield* admin.wire_act({
-				'sys_integration.create': [{ integration: 'desk_mail', name: 'Support Desk', owner: null }]
-			});
-			expect(desk.kind).toBe('committed');
-			expect(
-				yield* Effect.flip(
-					admin.wire_act({
-						'sys_integration.create': [
-							{ integration: 'desk_mail', name: 'Personal Desk', owner: userId(alice.id) }
-						]
-					})
-				)
-			).toMatchObject({ _tag: 'ActRefused' });
+				// custom email without scope defaults to 'workspace': allows owner = null, refuses owner = member
+				const desk = yield* admin.wire_act({
+					'sys_integration.create': [
+						{ integration: 'desk_mail', name: 'Support Desk', owner: null }
+					]
+				});
+				expect(desk.kind).toBe('committed');
+				expect(
+					yield* Effect.flip(
+						admin.wire_act({
+							'sys_integration.create': [
+								{ integration: 'desk_mail', name: 'Personal Desk', owner: userId(alice.id) }
+							]
+						})
+					)
+				).toMatchObject({ _tag: 'ActRefused' });
 
-			// built-in whatsapp is the workspace's number: owner = null only; a member's own is personal_whatsapp, owner = member only
-			expect(
-				(
-					yield* admin.wire_act({
+				// built-in whatsapp is the workspace's number: owner = null only; a member's own is personal_whatsapp, owner = member only
+				expect(
+					(yield* admin.wire_act({
 						'sys_integration.create': [{ integration: 'whatsapp', name: 'Main WA', owner: null }]
-					})
-				).kind
-			).toBe('committed');
-			expect(
-				yield* Effect.flip(
-					admin.wire_act({
-						'sys_integration.create': [
-							{ integration: 'whatsapp', name: 'Alice WA', owner: userId(alice.id) }
-						]
-					})
-				)
-			).toMatchObject({ _tag: 'ActRefused' });
-			expect(
-				(
-					yield* admin.wire_act({
+					})).kind
+				).toBe('committed');
+				expect(
+					yield* Effect.flip(
+						admin.wire_act({
+							'sys_integration.create': [
+								{ integration: 'whatsapp', name: 'Alice WA', owner: userId(alice.id) }
+							]
+						})
+					)
+				).toMatchObject({ _tag: 'ActRefused' });
+				expect(
+					(yield* admin.wire_act({
 						'sys_integration.create': [
 							{ integration: 'personal_whatsapp', name: 'Alice WA', owner: userId(alice.id) }
 						]
-					})
-				).kind
-			).toBe('committed');
-			expect(
-				yield* Effect.flip(
-					admin.wire_act({
-						'sys_integration.create': [
-							{ integration: 'personal_whatsapp', name: 'Shared WA', owner: null }
-						]
-					})
-				)
-			).toMatchObject({ _tag: 'ActRefused' });
-		})
+					})).kind
+				).toBe('committed');
+				expect(
+					yield* Effect.flip(
+						admin.wire_act({
+							'sys_integration.create': [
+								{ integration: 'personal_whatsapp', name: 'Shared WA', owner: null }
+							]
+						})
+					)
+				).toMatchObject({ _tag: 'ActRefused' });
+			})
 	);
 
 	it.effect(
@@ -163,12 +165,13 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 					]
 				});
 				expect(createdWa.kind).toBe('committed');
-				const waId =
-					createdWa.kind === 'committed' ? createdWa.records[0]?.id : undefined;
+				const waId = createdWa.kind === 'committed' ? createdWa.records[0]?.id : undefined;
 				if (waId === undefined) throw new Error('Missing created whatsapp id');
 
 				const createdCal = yield* bobCaller.wire_act({
-					'sys_integration.create': [{ integration: 'gcal', name: 'Bob Cal', owner: userId(bob.id) }]
+					'sys_integration.create': [
+						{ integration: 'gcal', name: 'Bob Cal', owner: userId(bob.id) }
+					]
 				});
 				expect(createdCal.kind).toBe('committed');
 
@@ -185,9 +188,9 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 				// Carol (without reader policy) reads ONLY her own allowed rows
 				const carolRows = yield* Schema.decodeUnknownEffect(Integrations)(
 					yield* carolCaller.query.sys_integration({
-							name: 'default',
-							limit: 50
-						})
+						name: 'default',
+						limit: 50
+					})
 				);
 				expect(carolRows.rows.map((r) => [r.integration, r.owner])).toEqual([
 					['personal_whatsapp', carol.id]
@@ -197,7 +200,9 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 				expect(
 					yield* Effect.flip(
 						bobCaller.wire_act({
-							'sys_integration.create': [{ integration: 'personal_whatsapp', name: 'Shared', owner: null }]
+							'sys_integration.create': [
+								{ integration: 'personal_whatsapp', name: 'Shared', owner: null }
+							]
 						})
 					)
 				).toMatchObject({ _tag: 'ActRefused' });
@@ -213,7 +218,9 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 				expect(
 					yield* Effect.flip(
 						bobCaller.wire_act({
-							'sys_integration.create': [{ integration: 'email', name: 'Bob Mail', owner: userId(bob.id) }]
+							'sys_integration.create': [
+								{ integration: 'email', name: 'Bob Mail', owner: userId(bob.id) }
+							]
 						})
 					)
 				).toMatchObject({ _tag: 'ActRefused' });
@@ -259,22 +266,23 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 
 				// Bob CAN update his own account's name, active, and listening scope (`listen`), and delete it
 				expect(
-					(
-						yield* bobCaller.wire_act({
-							'sys_integration.update': [
-								{
-									target: { id: integrationId(waId) },
-									set: {
-										name: 'Bob Phone',
-										listen: {
-											dm: { mode: 'selected', handles: ['+65 9000 0010'] },
-											groups: { mode: 'selected', threads: [{ id: 'proj-grp@g.us', label: 'Project A' }] }
+					(yield* bobCaller.wire_act({
+						'sys_integration.update': [
+							{
+								target: { id: integrationId(waId) },
+								set: {
+									name: 'Bob Phone',
+									listen: {
+										dm: { mode: 'selected', handles: ['+65 9000 0010'] },
+										groups: {
+											mode: 'selected',
+											threads: [{ id: 'proj-grp@g.us', label: 'Project A' }]
 										}
 									}
 								}
-							]
-						})
-					).kind
+							}
+						]
+					})).kind
 				).toBe('committed');
 
 				// Ingest filter: allowed DM & allowed group are stored; unrelated chats are skipped yet recorded in fus_seen_thread
@@ -316,19 +324,21 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 						sent_at: t.clock.now()
 					}
 				]);
-				const storedTexts = (
-					yield* t.db.rows(Schema.Struct({ text: Schema.NullOr(Schema.String) }), {
+				const storedTexts = (yield* t.db.rows(
+					Schema.Struct({ text: Schema.NullOr(Schema.String) }),
+					{
 						text: 'SELECT text FROM sys_message WHERE integration = $1 ORDER BY text',
 						params: [waId]
-					})
-				).map((r) => r.text);
+					}
+				)).map((r) => r.text);
 				expect(storedTexts).toEqual(['Allowed DM', 'Allowed group']);
-				const seenThreads = (
-					yield* t.db.rows(Schema.Struct({ thread: Schema.String, kind: Schema.String }), {
+				const seenThreads = (yield* t.db.rows(
+					Schema.Struct({ thread: Schema.String, kind: Schema.String }),
+					{
 						text: 'SELECT thread, kind FROM fus_seen_thread WHERE instance = $1 ORDER BY thread',
 						params: [waId]
-					})
-				).map((r) => `${r.kind}:${r.thread}`);
+					}
+				)).map((r) => `${r.kind}:${r.thread}`);
 				expect(seenThreads).toEqual([
 					'dm:6590000010@s.whatsapp.net',
 					'dm:6599999999@s.whatsapp.net',
@@ -337,20 +347,16 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 				]);
 
 				expect(
-					(
-						yield* bobCaller.wire_act({
-							'sys_integration.update': [
-								{ target: { id: integrationId(waId) }, set: { active: false } }
-							]
-						})
-					).kind
+					(yield* bobCaller.wire_act({
+						'sys_integration.update': [
+							{ target: { id: integrationId(waId) }, set: { active: false } }
+						]
+					})).kind
 				).toBe('committed');
 				expect(
-					(
-						yield* bobCaller.wire_act({
-							'sys_integration.delete': [{ target: { id: integrationId(waId) } }]
-						})
-					).kind
+					(yield* bobCaller.wire_act({
+						'sys_integration.delete': [{ target: { id: integrationId(waId) } }]
+					})).kind
 				).toBe('committed');
 			})
 	);
@@ -358,7 +364,10 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 
 describe('integration scope is one kind', () => {
 	it('refuses a definition declared for both the workspace and its members, and keeps every built-in one kind', () => {
-		const both = { ...manifest, integrations: { mail: { description: 'x', driver: 'email', scope: 'both' } } };
+		const both = {
+			...manifest,
+			integrations: { mail: { description: 'x', driver: 'email', scope: 'both' } }
+		};
 		expect(Result.isFailure(decode_manifest(both))).toBe(true);
 		const kinds = Object.entries(SYSTEM.integrations).map(([name, d]) => [
 			name,
@@ -384,10 +393,12 @@ describe('shell personal connections route', () => {
 			kind: 'personal',
 			route: { kind: 'connection', sub: { kind: 'root' } }
 		});
-		expect(route(manifest, new URL('https://workspace.test/personal/connection/channels'))).toEqual({
-			kind: 'personal',
-			route: { kind: 'connection', sub: { kind: 'channels' } }
-		});
+		expect(route(manifest, new URL('https://workspace.test/personal/connection/channels'))).toEqual(
+			{
+				kind: 'personal',
+				route: { kind: 'connection', sub: { kind: 'channels' } }
+			}
+		);
 		expect(navigation_paths([], false, true)).toContain('/personal/connection/channels');
 		expect(navigation_paths([], false, false)).not.toContain('/personal/connection/channels');
 		expect(navigation_paths([], false, false)).toContain('/personal/connection/skills');

@@ -6,9 +6,9 @@
 import { spawn } from 'node:child_process';
 import { dirname, extname, join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
-import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
-import * as NodeServices from '@effect/platform-node/NodeServices';
-import * as NodeStream from '@effect/platform-node/NodeStream';
+import * as BunRuntime from '@effect/platform-bun/BunRuntime';
+import * as BunServices from '@effect/platform-bun/BunServices';
+import * as BunStream from '@effect/platform-bun/BunStream';
 import { sha256_hex } from '@norbital-ai/store';
 import {
 	mapperEnv,
@@ -16,7 +16,17 @@ import {
 	NO_COMPONENTS,
 	SHIMS
 } from '@norbital-ai/host-api/node/typing/process';
-import { Deferred, Effect, Fiber, FileSystem, Logger, RcMap, Schema, Semaphore, Stream } from 'effect';
+import {
+	Deferred,
+	Effect,
+	Fiber,
+	FileSystem,
+	Logger,
+	RcMap,
+	Schema,
+	Semaphore,
+	Stream
+} from 'effect';
 import { names } from '../compiler/check/index.ts';
 import { keptAnswers } from '../compiler/check/kept.ts';
 import { EDITOR_NAMES } from '../compiler/names.ts';
@@ -43,7 +53,7 @@ const File = Schema.Struct({ fileName: Schema.String, projectHandle: Schema.Stri
 
 /** The texts a stream carries, each after a head that says how long it is. */
 const texts = (from: Readable) =>
-	NodeStream.fromReadable<Buffer, ReaderFailed>({ evaluate: () => from, onError: failed }).pipe(
+	BunStream.fromReadable<Buffer, ReaderFailed>({ evaluate: () => from, onError: failed }).pipe(
 		Stream.mapAccum(
 			() => Buffer.alloc(0),
 			(before, bytes) => {
@@ -97,10 +107,7 @@ const components = Effect.fnUntraced(function* (root: string) {
 		child.stdin.write(text({ id: last, method, params }));
 		return yield* Effect.raceFirst(
 			Deferred.await(answer),
-			Effect.andThen(
-				Fiber.await(reading),
-				Effect.fail(failed('The reader of components stopped.'))
-			)
+			Effect.andThen(Fiber.await(reading), Effect.fail(failed('The reader of components stopped.')))
 		);
 	});
 	yield* ask('initialize', { positionEncodings: ['utf-8'] });
@@ -183,8 +190,8 @@ if (import.meta.main)
 	editor(process.stdin, process.stdout).pipe(
 		// (stdout is the editor's)
 		Effect.provide([
-			NodeServices.layer,
+			BunServices.layer,
 			Logger.layer([Logger.withConsoleError(Logger.formatLogFmt)])
 		]),
-		NodeRuntime.runMain
+		BunRuntime.runMain
 	);

@@ -19,7 +19,8 @@ A button (or a link, with `href`) in a variant and size.
 				brand:
 					'bg-brand text-brand-foreground hover:bg-brand/90 focus-visible:ring-brand-foreground',
 				destructive: 'bg-destructive text-destructive-foreground hover:bg-destructive/90',
-				outline: 'border-input bg-background hover:bg-accent hover:text-accent-foreground active:bg-muted border',
+				outline:
+					'border-input bg-background hover:bg-accent hover:text-accent-foreground active:bg-muted border',
 				secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
 				ghost: 'hover:bg-accent hover:text-accent-foreground active:bg-accent',
 				link: 'text-primary underline-offset-4 hover:underline focus-visible:ring-0 focus-visible:outline-none focus-visible:underline focus-visible:decoration-ring focus-visible:decoration-2 focus-visible:underline-offset-4'
@@ -148,7 +149,14 @@ A button (or a link, with `href`) in a variant and size.
 			},
 			props
 		)}
-		<a bind:this={ref} data-button data-button-size={size} data-button-variant={variant} {...mergedProps} href={isInteractive ? href : undefined}>
+		<a
+			bind:this={ref}
+			data-button
+			data-button-size={size}
+			data-button-variant={variant}
+			{...mergedProps}
+			href={isInteractive ? href : undefined}
+		>
 			{@render children?.()}
 		</a>
 	{:else}
@@ -161,7 +169,14 @@ A button (or a link, with `href`) in a variant and size.
 			},
 			props
 		)}
-		<button bind:this={ref} data-button-size={size} data-button-variant={variant} {...mergedProps} {type} {disabled}>
+		<button
+			bind:this={ref}
+			data-button-size={size}
+			data-button-variant={variant}
+			{...mergedProps}
+			{type}
+			{disabled}
+		>
 			{@render children?.()}
 		</button>
 	{/if}

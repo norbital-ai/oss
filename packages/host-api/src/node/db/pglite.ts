@@ -2,12 +2,7 @@
 // Every call is a complete SQL batch in one PGlite transaction, the only way to hold its connection exclusively.
 // The 20 s wall requests rollback between native statements. A running WASM statement cannot be forcibly cancelled;
 // interruption waits for its native transaction to settle before the database can be released.
-import {
-	parse as protocolResults,
-	PGlite,
-	protocol,
-	type Extensions
-} from '@electric-sql/pglite';
+import { parse as protocolResults, PGlite, protocol, type Extensions } from '@electric-sql/pglite';
 import { btree_gist } from '@electric-sql/pglite/contrib/btree_gist';
 import { vector } from '@electric-sql/pglite-pgvector';
 import { Context, Duration, Effect, Layer, Option, Predicate, Schema, type Scope } from 'effect';
@@ -16,7 +11,14 @@ import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'n
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { type DbBatch, DbError, HOST_LIMITS, type RawDb, type Rows, type Sql } from '../../index.ts';
+import {
+	type DbBatch,
+	DbError,
+	HOST_LIMITS,
+	type RawDb,
+	type Rows,
+	type Sql
+} from '../../index.ts';
 import {
 	cancelled,
 	copiedBatch,
@@ -35,8 +37,7 @@ export type PgliteClient = {
 	transaction<A>(body: (tx: Pick<PgliteClient, 'query' | 'exec'>) => Promise<A>): Promise<A>;
 } & Pick<PGlite, 'execProtocol' | 'parsers'>;
 /** A native data directory may be initialized from a dump; reopening uses that same directory. */
-type PgliteSource =
-	string | Blob | { readonly dataDir: string; readonly loadDataDir?: Blob };
+type PgliteSource = string | Blob | { readonly dataDir: string; readonly loadDataDir?: Blob };
 type Querier = Pick<PgliteClient, 'query' | 'exec'>;
 const parsers = Object.fromEntries(PARSED_OIDS.map((oid) => [oid, (s: string) => parse(oid, s)]));
 /**

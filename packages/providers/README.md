@@ -1,7 +1,8 @@
 # `@norbital-ai/providers`
 
 The integration, chat, push and inference providers a Fuselage host registers. A workspace names a driver (`whatsapp`,
-`http`, `sqlserver`); the host decides which providers serve it. Generic Node ports live in `@norbital-ai/host-api/node`.
+`http`, `sqlserver`); the host decides which providers serve it. Shared Node and Bun 1.5 host ports (including
+`BunSqlDb`, `PgliteDb`, and the `node:vm` guest runner) live in `@norbital-ai/host-api/node`.
 
 ```ts
 import { drivers } from '@norbital-ai/providers';

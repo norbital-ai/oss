@@ -43,6 +43,7 @@
 	import { untrack } from 'svelte';
 	import ApprovalAccent from '../approval/ApprovalAccent.svelte';
 	import { approvalOf, approvalText } from '../approval/row.js';
+	import { localEditDraftOf } from '../form/local-drafts.svelte.js';
 	import { watch as watchSource } from '../behaviors/index.js';
 	import Translated from '../cell/Translated.svelte';
 	import Value from '../cell/Value.svelte';
@@ -229,15 +230,25 @@
 		return read;
 	};
 	const tail = $derived.by(
-		(): { readonly pages: readonly (readonly CardRow[])[]; readonly next: string | null; readonly status: TailStatus } => {
+		(): {
+			readonly pages: readonly (readonly CardRow[])[];
+			readonly next: string | null;
+			readonly status: TailStatus;
+		} => {
 			void tailAttempt;
 			const pages: (readonly CardRow[])[] = [];
 			let next = activeHead?.next ?? null;
 			for (let i = 0; i < tailPages && next !== null; i++) {
 				const read = tailRead(next);
-				if (read.error !== undefined) return { pages, next, status: { kind: 'error', error: read.error } };
+				if (read.error !== undefined)
+					return { pages, next, status: { kind: 'error', error: read.error } };
 				const page = read.current;
-				if (page === undefined) return { pages, next: read.loading ? next : null, status: { kind: read.loading ? 'loading' : 'idle' } };
+				if (page === undefined)
+					return {
+						pages,
+						next: read.loading ? next : null,
+						status: { kind: read.loading ? 'loading' : 'idle' }
+					};
 				pages.push(page.rows);
 				next = page.next;
 			}
@@ -245,9 +256,7 @@
 		}
 	);
 	const loadingMore = $derived(
-		(headState.kind === 'loading' &&
-			settledHead !== null &&
-			settledHead.scope === queryScope) ||
+		(headState.kind === 'loading' && settledHead !== null && settledHead.scope === queryScope) ||
 			tail.status.kind === 'loading'
 	);
 	const displayState: ReadState<readonly CardRow[]> = $derived(
@@ -317,7 +326,13 @@
 		threshold: 25,
 		overscan: 6,
 		on_range: (range) => {
-			if (!grid && range.scrolled && more !== null && !loadingMore && range.remaining <= prefetchThreshold) {
+			if (
+				!grid &&
+				range.scrolled &&
+				more !== null &&
+				!loadingMore &&
+				range.remaining <= prefetchThreshold
+			) {
 				load();
 			}
 		}
@@ -349,7 +364,13 @@
 		threshold: 0,
 		overscan: 5,
 		on_range: (range) => {
-			if (virtualGridOn && range.scrolled && more !== null && !loadingMore && range.remaining <= 4) {
+			if (
+				virtualGridOn &&
+				range.scrolled &&
+				more !== null &&
+				!loadingMore &&
+				range.remaining <= 4
+			) {
 				load();
 			}
 		}
@@ -396,9 +417,17 @@
 		{@attach attachMeasure ? laneWin.measure(row.id) : () => {}}
 		class={[
 			'group text-card-foreground data-[dragging]:opacity-40 relative flex w-full flex-col gap-1 overflow-clip rounded-control max-md:rounded-overlay border p-[12px] text-left text-sm transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none',
-			grid ? 'min-h-24 cursor-pointer' : showMoves || touch.current ? 'mb-2 cursor-pointer' : 'mb-2 cursor-grab active:cursor-grabbing',
+			grid
+				? 'min-h-24 cursor-pointer'
+				: showMoves || touch.current
+					? 'mb-2 cursor-pointer'
+					: 'mb-2 cursor-grab active:cursor-grabbing',
 			// Reserve one rail for controls, including on custom card snippets.
-			showMoves && showCheck ? 'min-h-24 pr-12' : showMoves ? 'min-h-12 pr-12' : selectable && 'pr-9',
+			showMoves && showCheck
+				? 'min-h-24 pr-12'
+				: showMoves
+					? 'min-h-12 pr-12'
+					: selectable && 'pr-9',
 			isSelected
 				? 'border-brand/60 bg-[color-mix(in_oklab,var(--color-brand)_9%,var(--color-surface-raised))] shadow-[inset_2.5px_0_0_var(--color-brand)]'
 				: 'bg-surface-raised hover:border-border-control'
@@ -443,7 +472,7 @@
 			}
 		}}
 	>
-		<ApprovalAccent {ctx} {row} />
+		<ApprovalAccent {ctx} {row} draft={localEditDraftOf(fuselage.actor, of, row.id)} />
 		{#if showMoves && moves !== undefined}
 			<Popover.Root>
 				<Popover.Trigger
@@ -459,13 +488,19 @@
 					class="flex w-auto min-w-40 flex-col gap-0.5 p-1.5 [&>button]:justify-start"
 				>
 					{#if selectable && !showCheck}
-						<Popover.Close class="hover:bg-accent rounded-control px-3 text-left text-sm" onclick={() => on_select?.(row.id, true)}>
+						<Popover.Close
+							class="hover:bg-accent rounded-control px-3 text-left text-sm"
+							onclick={() => on_select?.(row.id, true)}
+						>
 							{msg(fuselage, 'table.select')}
 						</Popover.Close>
 					{/if}
 					<span class="text-label px-3 pt-1">{msg(fuselage, 'board.moveTo')}</span>
 					{#each moves as target}
-						<Popover.Close class="hover:bg-accent rounded-control px-3 text-left text-sm wrap-anywhere" onclick={() => target.move(row.id)}>
+						<Popover.Close
+							class="hover:bg-accent rounded-control px-3 text-left text-sm wrap-anywhere"
+							onclick={() => target.move(row.id)}
+						>
 							{target.label}
 						</Popover.Close>
 					{/each}
@@ -484,7 +519,13 @@
 		{#if typeof card === 'function'}{@render card({ row })}
 		{:else}
 			{#each fields as f, i (f)}
-				{@const title = i === 0 && (kinds.catalog?.[of]?.record_label !== undefined || typeof row['$label'] === 'string' || kinds.catalog?.[of]?.label.length === 0) ? recordText(kinds.catalog?.[of], row) : ''}
+				{@const title =
+					i === 0 &&
+					(kinds.catalog?.[of]?.record_label !== undefined ||
+						typeof row['$label'] === 'string' ||
+						kinds.catalog?.[of]?.label.length === 0)
+						? recordText(kinds.catalog?.[of], row)
+						: ''}
 				{@const written = title === '' ? row[f] : title}
 				{@const shown = title !== '' ? recordText(kinds.catalog?.[of], displayed) : displayed[f]}
 				{#snippet text()}{#if title !== ''}<span data-record-label>{shown}</span>{:else}<Value
@@ -513,7 +554,11 @@
 <span hidden {@attach reportRows} {@attach measureGridParent}></span>
 <ReadGate {ctx} state={displayState} what={label(fuselage, of)}>
 	{#snippet skeleton()}
-		<div class={grid ? 'col-span-full grid grid-cols-[repeat(auto-fill,minmax(min(16rem,100%),1fr))] gap-3' : 'flex flex-col gap-2'}>
+		<div
+			class={grid
+				? 'col-span-full grid grid-cols-[repeat(auto-fill,minmax(min(16rem,100%),1fr))] gap-3'
+				: 'flex flex-col gap-2'}
+		>
 			{#each [0, 1, 2] as i (i)}
 				<div class="bg-card flex h-20 flex-col gap-2 rounded-sm border p-2.5">
 					<div class="bg-muted h-3.5 w-3/4 animate-pulse rounded motion-reduce:animate-none"></div>
@@ -568,11 +613,7 @@
 		{#if tail.status.kind === 'error'}
 			{@const error = tail.status.error}
 			{@const errorCode = error._tag === 'ReadFailed' ? error.code : String(error.status)}
-			<Alert
-				variant="destructive"
-				class={grid ? 'col-span-full' : undefined}
-				data-lane-tail-error
-			>
+			<Alert variant="destructive" class={grid ? 'col-span-full' : undefined} data-lane-tail-error>
 				<Glyph name="alert" class="size-4" />
 				<div class="flex flex-1 flex-col gap-1.5 text-xs">
 					<p class="break-words">

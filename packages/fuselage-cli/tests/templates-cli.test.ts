@@ -1,6 +1,6 @@
 import { actualCounts, templateMetadata } from '../src/compiler/template.ts';
 import { it } from '@effect/vitest';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { Effect, FileSystem, Path, Schema } from 'effect';
 import { FIRST_PARTY_BUNFIG } from '@norbital-ai/host-api';
 import { describe, expect } from 'vitest';
@@ -12,7 +12,6 @@ import {
 	lockTemplates,
 	publishTemplates,
 	resolveLockfile,
-	testTemplates,
 	unsatisfiedFirstPartyPeers,
 	withoutThirdParty
 } from '../src/cli/templates.ts';
@@ -52,7 +51,7 @@ const template = Effect.fnUntraced(function* (
 		path.join(directory, 'package.json'),
 		JSON.stringify({
 			private: true,
-			scripts: { build: 'fuselage build', test: 'fuselage test' },
+			scripts: { build: 'fuselage build', verify: 'fuselage verify' },
 			dependencies: { '@norbital-ai/fuselage': fuselage ?? own }
 		})
 	);
@@ -81,7 +80,7 @@ describe('fuselage templates', () => {
 					`update the repository's @norbital-ai/fuselage-cli to ${sibling.fuselage} first`
 				);
 				expect(error.message).toContain('lockfile had changes, but lockfile is frozen');
-			}).pipe(Effect.provide(NodeServices.layer))
+			}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live('discovers metadata and resolves both a directory slug and a handle', () =>
 		Effect.gen(function* () {
@@ -93,7 +92,7 @@ describe('fuselage templates', () => {
 			expect(
 				(yield* discoverTemplates(root, 'no-such-template').pipe(Effect.flip)).message
 			).toContain('No template matched');
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live('refuses non-DNS underscore organization handles', () =>
 		Effect.gen(function* () {
@@ -103,15 +102,23 @@ describe('fuselage templates', () => {
 			expect((yield* discoverTemplates(root).pipe(Effect.flip)).message).toContain(
 				'invalid organization handle: norbital_bad'
 			);
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
-	it.live('tests only templates it can name, and names those it cannot', () =>
+	it.live('refuses legacy tests/ directories and vitest.config.ts in templates', () =>
 		Effect.gen(function* () {
-			const { root } = yield* fixture;
-			expect(
-				(yield* testTemplates(root, ['fixture', 'no-such-template']).pipe(Effect.flip)).message
-			).toBe('No template matched no-such-template.');
-		}).pipe(Effect.provide(NodeServices.layer))
+			const fs = yield* FileSystem.FileSystem;
+			const path = yield* Path.Path;
+			const { root, directory } = yield* fixture;
+			yield* fs.makeDirectory(path.join(directory, 'tests'));
+			expect((yield* checkTemplates(root).pipe(Effect.flip)).message).toContain(
+				'legacy tests/ directory'
+			);
+			yield* fs.remove(path.join(directory, 'tests'), { recursive: true });
+			yield* fs.writeFileString(path.join(directory, 'vitest.config.ts'), 'export default {};');
+			expect((yield* checkTemplates(root).pipe(Effect.flip)).message).toContain(
+				'legacy vitest.config.ts'
+			);
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live('derives catalogue counts from source roles while preserving authored copy', () =>
 		Effect.gen(function* () {
@@ -137,30 +144,36 @@ describe('fuselage templates', () => {
 			);
 			expect(updated).toEqual({ ...metadata, counts: { models: 2, apps: 1, automations: 1 } });
 			yield* checkTemplates(root);
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
-	it.live("a changed count changes its digits alone: every other byte stays as the repository's formatter left it", () =>
-		Effect.gen(function* () {
-			const fs = yield* FileSystem.FileSystem;
-			const path = yield* Path.Path;
-			const { directory } = yield* fixture;
-			const file = path.join(directory, 'norbital.template.json');
-			// as a formatter leaves it: a short list on one line, which a whole rewrite would spread over four
-			const authored = (models: number) =>
-				`{\n\t"schema_version": 1,\n\t"key": "norbital-fixture",\n\t"name": "Fixture",\n\t"industry": "Operations",\n\t"description": "Fixture workspace",\n\t"visibility": "public",\n\t"counts": {\n\t\t"models": ${models},\n\t\t"apps": 0,\n\t\t"automations": 0\n\t},\n\t"tags": ["Field", "Finance"]\n}\n`;
-			yield* fs.writeFileString(file, authored(12));
-			yield* fs.makeDirectory(path.join(directory, 'src/data/model/agreements'), { recursive: true });
-			yield* fs.writeFileString(path.join(directory, 'src/data/model/agreements/+model.ts'), '');
-			yield* templateMetadata(directory);
-			expect(yield* fs.readFileString(file)).toBe(authored(1));
-			// a file that names no counts yet gains them
-			const { counts: _, ...uncounted } = metadata;
-			yield* fs.writeFileString(file, JSON.stringify(uncounted));
-			yield* templateMetadata(directory);
-			expect(
-				yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))(yield* fs.readFileString(file))
-			).toEqual({ ...uncounted, counts: { models: 1, apps: 0, automations: 0 } });
-		}).pipe(Effect.provide(NodeServices.layer))
+	it.live(
+		"a changed count changes its digits alone: every other byte stays as the repository's formatter left it",
+		() =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const path = yield* Path.Path;
+				const { directory } = yield* fixture;
+				const file = path.join(directory, 'norbital.template.json');
+				// as a formatter leaves it: a short list on one line, which a whole rewrite would spread over four
+				const authored = (models: number) =>
+					`{\n\t"schema_version": 1,\n\t"key": "norbital-fixture",\n\t"name": "Fixture",\n\t"industry": "Operations",\n\t"description": "Fixture workspace",\n\t"visibility": "public",\n\t"counts": {\n\t\t"models": ${models},\n\t\t"apps": 0,\n\t\t"automations": 0\n\t},\n\t"tags": ["Field", "Finance"]\n}\n`;
+				yield* fs.writeFileString(file, authored(12));
+				yield* fs.makeDirectory(path.join(directory, 'src/data/model/agreements'), {
+					recursive: true
+				});
+				yield* fs.writeFileString(path.join(directory, 'src/data/model/agreements/+model.ts'), '');
+				yield* templateMetadata(directory);
+				expect(yield* fs.readFileString(file)).toBe(authored(1));
+				// a file that names no counts yet gains them
+				const { counts: _, ...uncounted } = metadata;
+				yield* fs.writeFileString(file, JSON.stringify(uncounted));
+				yield* templateMetadata(directory);
+				expect(
+					yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))(
+						yield* fs.readFileString(file)
+					)
+				).toEqual({ ...uncounted, counts: { models: 1, apps: 0, automations: 0 } });
+			}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live('requires an exact first-party pin, a committed bun.lock and no .npmrc', () =>
 		Effect.gen(function* () {
@@ -179,12 +192,12 @@ describe('fuselage templates', () => {
 				path.join(directory, 'package.json'),
 				JSON.stringify({
 					private: true,
-					scripts: { build: 'fuselage build', test: 'fuselage test' },
+					scripts: { build: 'fuselage build', verify: 'fuselage verify' },
 					dependencies: { '@norbital-ai/fuselage': '^0.0.1' }
 				})
 			);
 			expect((yield* checkTemplates(root).pipe(Effect.flip)).message).toContain('exact version');
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live('refuses source imports outside the template and misplaced committed migrations', () =>
 		Effect.gen(function* () {
@@ -202,7 +215,7 @@ describe('fuselage templates', () => {
 			expect((yield* checkTemplates(root).pipe(Effect.flip)).message).toBe(
 				'fixture: committed migrations belong in migrations/, beside src/'
 			);
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live('runs a sibling on another Fuselage release through its own toolchain, unread', () =>
 		Effect.gen(function* () {
@@ -236,7 +249,7 @@ describe('fuselage templates', () => {
 				['older', ['lock', '--check']],
 				['older', ['publish', `--out=${root}/out`]]
 			]);
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live(
 		'fails on a repo root bunfig.toml that drifts from FIRST_PARTY_BUNFIG, and writes it',
@@ -260,7 +273,7 @@ describe('fuselage templates', () => {
 				yield* lockTemplates({ root, check: false }, delegate);
 				expect(yield* fs.readFileString(file)).toBe(FIRST_PARTY_BUNFIG);
 				yield* lockTemplates({ root, check: true }, delegate);
-			}).pipe(Effect.provide(NodeServices.layer))
+			}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live(
 		'runs a delegated release with the repo root registry configuration and environment',
@@ -304,7 +317,7 @@ describe('fuselage templates', () => {
 					bunfig: '[install]\n',
 					extendEnv: true
 				});
-			}).pipe(Effect.provide(NodeServices.layer))
+			}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live('resolves a lockfile from the committed one without its first-party entries', () =>
 		Effect.gen(function* () {
@@ -332,7 +345,7 @@ describe('fuselage templates', () => {
 				})
 			);
 			expect(resolved).not.toContain('sha512-old');
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 });
 it.effect(

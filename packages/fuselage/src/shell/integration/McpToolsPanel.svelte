@@ -175,7 +175,9 @@ and JSON Schema via `<StructuredData>`.
 			<Scroll name="mcp-tool-detail" size="fill" layout="stack" gap="md">
 				<Stack gap="xs">
 					<Inline gap="xs" align="center">
-						<h3 class="font-mono text-sm font-semibold text-foreground wrap-anywhere">{openedTool.name}</h3>
+						<h3 class="font-mono text-sm font-semibold text-foreground wrap-anywhere">
+							{openedTool.name}
+						</h3>
 						{#if openedTool.read_only}
 							<Badge variant="outline">{t('Reads only')}</Badge>
 						{/if}
@@ -186,11 +188,15 @@ and JSON Schema via `<StructuredData>`.
 						{/if}
 					</Inline>
 					{#if openedTool.description !== ''}
-						<p class="whitespace-pre-wrap text-sm text-muted-foreground">{openedTool.description}</p>
+						<p class="whitespace-pre-wrap text-sm text-muted-foreground">
+							{openedTool.description}
+						</p>
 					{/if}
 				</Stack>
 				{#if openedTool.state !== 'seen' && can_edit}
-					<div class="flex items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/5 px-3 py-2 text-xs">
+					<div
+						class="flex items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/5 px-3 py-2 text-xs"
+					>
 						<span>
 							{openedTool.state === 'new'
 								? t('This tool is new and hidden from Norbius until approved.')
@@ -290,7 +296,9 @@ and JSON Schema via `<StructuredData>`.
 								onclick={() => on_select_tool?.(tool.name)}
 							>
 								<Inline gap="xs" align="center" class="min-w-0">
-									<span class="min-w-0 font-mono text-xs font-medium text-foreground [overflow-wrap:anywhere]">
+									<span
+										class="min-w-0 font-mono text-xs font-medium text-foreground [overflow-wrap:anywhere]"
+									>
 										{tool.name}
 									</span>
 									{#if tool.read_only}

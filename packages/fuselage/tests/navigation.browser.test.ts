@@ -144,9 +144,15 @@ it('account menu renders the multi-language Globe picker for declared languages 
 		expect(positions.length).toBeGreaterThan(0);
 		expect(Math.max(...positions.map((y) => Math.abs(y - bottom)))).toBeLessThanOrEqual(1);
 
-		await expect.element(page.getByRole('radio', { name: 'English' })).toHaveAttribute('aria-checked', 'true');
-		await expect.element(page.getByRole('radio', { name: '中文' })).toHaveAttribute('aria-checked', 'false');
-		await expect.element(page.getByRole('radio', { name: '日本語' })).toHaveAttribute('aria-checked', 'false');
+		await expect
+			.element(page.getByRole('radio', { name: 'English' }))
+			.toHaveAttribute('aria-checked', 'true');
+		await expect
+			.element(page.getByRole('radio', { name: '中文' }))
+			.toHaveAttribute('aria-checked', 'false');
+		await expect
+			.element(page.getByRole('radio', { name: '日本語' }))
+			.toHaveAttribute('aria-checked', 'false');
 
 		await page.getByRole('radio', { name: '日本語' }).click();
 		expect(picked).toEqual(['ja']);
@@ -171,7 +177,9 @@ it('account menu renders the multi-language Globe picker for declared languages 
 	});
 	try {
 		await page.getByRole('button', { name: 'Open account menu' }).click();
-		await expect.element(page.getByRole('button', { name: 'Switch language' })).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: 'Switch language' }))
+			.not.toBeInTheDocument();
 	} finally {
 		await unmount(single);
 		singleTarget.remove();
@@ -191,7 +199,7 @@ it('account menu names a build on the local Fuselage as the local build, and a p
 			workspace: '0.0.1',
 			fuselage: '0.0.22',
 			local,
-			node: '26.0.0'
+			bun: '1.5.0'
 		});
 		const target = document.body.appendChild(document.createElement('div'));
 		target.style.height = '700px';

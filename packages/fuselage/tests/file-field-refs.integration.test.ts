@@ -13,7 +13,11 @@ const manifest = {
 		reports: {
 			description: 'A report',
 			record_label: 'record.name',
-			fields: { name: { kind: 'text' }, cover: { ...file, optional: true }, pages: { ...file, many: true, optional: true } }
+			fields: {
+				name: { kind: 'text' },
+				cover: { ...file, optional: true },
+				pages: { ...file, many: true, optional: true }
+			}
 		}
 	},
 	relationships: {},
@@ -40,9 +44,17 @@ it.live('single- and multi-file fields accept an uploaded reference and store th
 				route = yield* route_fixture(context);
 			const admin = yield* t.as(t.admin);
 			const upload = (field: string, name: string) =>
-				admin.upload(`reports.${field}`, { name, mime: 'application/pdf', bytes: new Uint8Array([1, 2, 3]) }).pipe(
-					Effect.flatMap((answer) => (answer.kind === 'committed' ? Effect.succeed(answer.output) : Effect.die(answer)))
-				);
+				admin
+					.upload(`reports.${field}`, {
+						name,
+						mime: 'application/pdf',
+						bytes: new Uint8Array([1, 2, 3])
+					})
+					.pipe(
+						Effect.flatMap((answer) =>
+							answer.kind === 'committed' ? Effect.succeed(answer.output) : Effect.die(answer)
+						)
+					);
 			const cover = yield* upload('cover', 'cover.pdf');
 			const page = yield* upload('pages', 'page.pdf');
 			expect(cover).toMatchObject({ bytes: 3, sha256: expect.any(String) });
@@ -55,7 +67,12 @@ it.live('single- and multi-file fields accept an uploaded reference and store th
 				text: 'SELECT cover, pages FROM reports',
 				params: []
 			});
-			const stored = (ref: typeof cover) => ({ id: ref.id, name: ref.name, mime: ref.mime, size: 3 });
+			const stored = (ref: typeof cover) => ({
+				id: ref.id,
+				name: ref.name,
+				mime: ref.mime,
+				size: 3
+			});
 			expect(row).toEqual({ cover: stored(cover), pages: [stored(page)] });
 		})
 	)

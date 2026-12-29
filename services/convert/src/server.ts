@@ -96,6 +96,13 @@ import {
 	TransformBody
 } from './schemas.ts';
 import { transformer, type Transformer } from './transform.ts';
+import {
+	admitJob,
+	chargeByteBudget,
+	checkSignedTimestampWindow,
+	PREVIEW_BYTES,
+	SIGNED_WINDOW_MS
+} from './budget.kernel.ts';
 
 export type Options = {
 	/** API keys: shared secrets a caller sends as `Bearer`. */
@@ -124,9 +131,6 @@ const LEASE_MS = 15_000;
 const SWEEP_EVERY = 60;
 /** A watcher's check; a job this replica runs wakes it sooner. */
 const WATCH_MS = 1000;
-const PREVIEW_BYTES = 8 * 1024 * 1024;
-/** How far a signed request's own time may be from this server's. */
-const SIGNED_WINDOW_MS = 60_000;
 const StoredTransformJob = Schema.fromJsonString(StoredTransform);
 const digest = (s: string) => createHash('sha256').update(s).digest();
 const settled = (j: Job) => j.state === 'succeeded' || j.state === 'failed';
@@ -181,9 +185,9 @@ export function service(o: Options) {
 	const results = join(dirname(o.database), 'results');
 	mkdirSync(spool, { recursive: true });
 	mkdirSync(results, { recursive: true });
-	const roomy = () => {
+	const freeBytes = () => {
 		const { bavail, bsize } = statfsSync(spool);
-		return bavail * bsize >= reserveBytes;
+		return bavail * bsize;
 	};
 	const keptPath = (who: string, sha256: string) => join(spool, `kept-${who}-${sha256}`);
 	const unspool = (claimed: { readonly request: string }) => {
@@ -257,7 +261,8 @@ export function service(o: Options) {
 				}
 				const transform = Schema.decodeUnknownResult(StoredTransformJob)(claimed.request);
 				if (Result.isSuccess(transform)) {
-					if (!o.transform) return yield* Effect.fail(new Error('This replica does not transform.'));
+					if (!o.transform)
+						return yield* Effect.fail(new Error('This replica does not transform.'));
 					const made = yield* o.transform(transform.success);
 					yield* Effect.tryPromise(() => writeFile(out, JSON.stringify(made)));
 					return { mime: 'application/json' };
@@ -335,14 +340,17 @@ export function service(o: Options) {
 			return keys.some((k) => timingSafeEqual(k, d)) ? d.toString('hex').slice(0, 32) : undefined;
 		}
 		const [, at, nonce, signature] =
-			/^ML-DSA-65 (\d{1,15})\.([\w-]{16,64})\.([\w-]+)$/.exec(req.headers.authorization ?? '') ?? [];
+			/^ML-DSA-65 (\d{1,15})\.([\w-]{16,64})\.([\w-]+)$/.exec(req.headers.authorization ?? '') ??
+			[];
 		if (at === undefined || nonce === undefined || signature === undefined) return undefined;
 		const now = yield* Clock.currentTimeMillis;
-		if (Math.abs(now - Number(at)) > SIGNED_WINDOW_MS || (yield* Cache.has(work.nonces, nonce)))
-			return undefined;
+		const seenNonce = yield* Cache.has(work.nonces, nonce);
+		if (!checkSignedTimestampWindow(now, Number(at), SIGNED_WINDOW_MS, seenNonce)) return undefined;
 		const stated = req.headers['x-body-sha256'];
 		const text = Buffer.from(
-			['convert', req.method, req.url, at, nonce, typeof stated === 'string' ? stated : ''].join('\n')
+			['convert', req.method, req.url, at, nonce, typeof stated === 'string' ? stated : ''].join(
+				'\n'
+			)
 		);
 		const signed = Buffer.from(signature, 'base64url');
 		const client = clients.find(({ key }) => verify(null, text, key, signed));
@@ -380,8 +388,8 @@ export function service(o: Options) {
 				resume(Effect.fail(new HttpFailed({ status: 500, message: 'aborted' })));
 			};
 			const data = (chunk: Buffer) => {
-				size += chunk.length;
-				if (size > limit) {
+				const charged = chargeByteBudget(size, chunk.length, limit);
+				if (!charged.ok) {
 					cleanup();
 					req.resume();
 					resume(
@@ -392,7 +400,10 @@ export function service(o: Options) {
 							})
 						)
 					);
-				} else chunks.push(chunk);
+				} else {
+					size = charged.nextSeen;
+					chunks.push(chunk);
+				}
 			};
 			const end = () => {
 				cleanup();
@@ -485,7 +496,11 @@ export function service(o: Options) {
 				const subscription = yield* PubSub.subscribe(work.events);
 				yield* Effect.sync(() => {
 					if (!res.writableEnded) res.write(': ping\n\n');
-				}).pipe(Effect.repeat(Schedule.spaced('15 seconds')), Effect.delay('15 seconds'), Effect.forkScoped);
+				}).pipe(
+					Effect.repeat(Schedule.spaced('15 seconds')),
+					Effect.delay('15 seconds'),
+					Effect.forkScoped
+				);
 				let last = '';
 				while (!res.destroyed && !res.writableEnded) {
 					const job = queue.get(who, id);
@@ -540,21 +555,50 @@ export function service(o: Options) {
 					return send(
 						res,
 						401,
-						{ error: 'An API key (Authorization: Bearer <key>) or a signed request (Authorization: ML-DSA-65 <ms>.<nonce>.<signature>) is required.' },
+						{
+							error:
+								'An API key (Authorization: Bearer <key>) or a signed request (Authorization: ML-DSA-65 <ms>.<nonce>.<signature>) is required.'
+						},
 						{ 'www-authenticate': 'Bearer, ML-DSA-65' }
 					);
 				if (req.method === 'POST' && url.pathname === '/v1/convert/preview') {
-					if (yield* Ref.get(work.stopping))
+					const preCheck = admitJob({
+						kind: 'preview',
+						stopping: yield* Ref.get(work.stopping),
+						queuedDepth: 0,
+						maxQueued,
+						freeBytes: reserveBytes,
+						reserveBytes,
+						hasFreeSlot: true,
+						interactive: true
+					});
+					if (!preCheck.admitted && preCheck.status === 503)
 						return send(res, 503, { error: 'This replica is shutting down.' });
 					const decoded = Schema.decodeUnknownResult(ConvertBody)(yield* body(req, maxBytes));
 					if (Result.isFailure(decoded)) return send(res, 400, { error: decoded.failure.message });
 					const { reference, ...request } = decoded.success;
 					if (request.to !== 'pdf') return send(res, 400, { error: 'Preview requires PDF.' });
 					if (res.destroyed) return;
-					if (yield* Ref.get(work.stopping))
-						return send(res, 503, { error: 'This replica is shutting down.' });
-					if (queue.depth() > 0)
-						return send(res, 429, { error: 'The converter is busy.' }, { 'retry-after': '5' });
+					const admission = admitJob({
+						kind: 'preview',
+						stopping: yield* Ref.get(work.stopping),
+						queuedDepth: queue.depth(),
+						maxQueued,
+						freeBytes: reserveBytes,
+						reserveBytes,
+						hasFreeSlot: true,
+						interactive: true
+					});
+					if (!admission.admitted) {
+						return admission.status === 503
+							? send(res, 503, { error: 'This replica is shutting down.' })
+							: send(
+									res,
+									429,
+									{ error: 'The converter is busy.' },
+									{ 'retry-after': String(admission.retryAfterSeconds ?? 5) }
+								);
+					}
 					const ref = reference === undefined ? null : Buffer.from(reference, 'base64');
 					let cpuMs = 0;
 					const ran = yield* work.slots.withPermitsIfAvailable(1)(
@@ -566,7 +610,7 @@ export function service(o: Options) {
 									}),
 									Effect.tap((bytes) =>
 										Effect.sync(() => {
-											if (bytes.byteLength > PREVIEW_BYTES)
+											if (!chargeByteBudget(0, bytes.byteLength, PREVIEW_BYTES).ok)
 												return send(res, 413, { error: 'The PDF is too large.' });
 											res
 												.writeHead(200, {
@@ -596,31 +640,88 @@ export function service(o: Options) {
 						? send(res, 200, { kept: true })
 						: send(res, 404, { error: 'not kept' });
 				if (req.method === 'PUT' && keptSha !== undefined) {
-					if (!roomy()) return send(res, 429, { error: 'The queue is full.' }, { 'retry-after': '30' });
+					const keptAdmission = admitJob({
+						kind: 'queue',
+						stopping: false,
+						queuedDepth: 0,
+						maxQueued: 1,
+						freeBytes: freeBytes(),
+						reserveBytes,
+						hasFreeSlot: true,
+						interactive: true
+					});
+					if (!keptAdmission.admitted)
+						return send(
+							res,
+							429,
+							{ error: 'The queue is full.' },
+							{ 'retry-after': String(keptAdmission.retryAfterSeconds ?? 30) }
+						);
 					renameSync(yield* received(req, keptSha), keptPath(who, keptSha));
 					return send(res, 201, { kept: true });
 				}
 				if (req.method === 'POST' && url.pathname === '/v1/transform') {
-					if (yield* Ref.get(work.stopping))
-						return send(res, 503, { error: 'This replica is shutting down.' });
-					if (queue.depth() >= maxQueued || !roomy())
-						return send(res, 429, { error: 'The queue is full.' }, { 'retry-after': '30' });
+					const admission = admitJob({
+						kind: 'queue',
+						stopping: yield* Ref.get(work.stopping),
+						queuedDepth: queue.depth(),
+						maxQueued,
+						freeBytes: freeBytes(),
+						reserveBytes,
+						hasFreeSlot: true,
+						interactive: true
+					});
+					if (!admission.admitted)
+						return admission.status === 503
+							? send(res, 503, { error: 'This replica is shutting down.' })
+							: send(
+									res,
+									429,
+									{ error: 'The queue is full.' },
+									{ 'retry-after': String(admission.retryAfterSeconds ?? 30) }
+								);
 					const asked = Schema.decodeUnknownResult(TransformBody)(yield* body(req, maxBytes));
 					if (Result.isFailure(asked)) return send(res, 400, { error: asked.failure.message });
-					const files = asked.success.files.map(({ sha256, ...file }) => ({ ...file, path: keptPath(who, sha256) })),
+					const files = asked.success.files.map(({ sha256, ...file }) => ({
+							...file,
+							path: keptPath(who, sha256)
+						})),
 						missing = files.find(({ path }) => !keeps(path));
-					if (missing !== undefined) return send(res, 404, { error: `${missing.name} is not kept: send it first.` });
+					if (missing !== undefined)
+						return send(res, 404, { error: `${missing.name} is not kept: send it first.` });
 					// someone waits for it: ahead of any bulk read
-					const job = queue.submit(who, 'transform', JSON.stringify({ ...asked.success, files }), null, url.searchParams.get('lane') ?? '', 0);
+					const job = queue.submit(
+						who,
+						'transform',
+						JSON.stringify({ ...asked.success, files }),
+						null,
+						url.searchParams.get('lane') ?? '',
+						admission.priority
+					);
 					yield* pump;
 					return yield* watch(res, who, job.id, true);
 				}
 				// a file as the body, for a job: base64 in JSON cannot hold one past a few hundred MiB
 				if (req.method === 'POST' && url.pathname === '/v1/ingest/raw') {
-					if (yield* Ref.get(work.stopping))
-						return send(res, 503, { error: 'This replica is shutting down.' });
-					if (queue.depth() >= maxQueued || !roomy())
-						return send(res, 429, { error: 'The queue is full.' }, { 'retry-after': '30' });
+					const rawAdmission = admitJob({
+						kind: 'queue',
+						stopping: yield* Ref.get(work.stopping),
+						queuedDepth: queue.depth(),
+						maxQueued,
+						freeBytes: freeBytes(),
+						reserveBytes,
+						hasFreeSlot: true,
+						interactive: false
+					});
+					if (!rawAdmission.admitted)
+						return rawAdmission.status === 503
+							? send(res, 503, { error: 'This replica is shutting down.' })
+							: send(
+									res,
+									429,
+									{ error: 'The queue is full.' },
+									{ 'retry-after': String(rawAdmission.retryAfterSeconds ?? 30) }
+								);
 					const name = url.searchParams.get('name') ?? '',
 						mime = url.searchParams.get('mime') ?? '',
 						options = url.searchParams.get('options'),
@@ -645,9 +746,15 @@ export function service(o: Options) {
 						where = route(name, mime);
 					if (!where.ok) return send(res, 415, { error: 'unsupported', message: where.message });
 					if (where.kind === 'audio' && !o.transcribes)
-						return send(res, 503, { error: 'unavailable', message: 'this converter has no transcription model' });
+						return send(res, 503, {
+							error: 'unavailable',
+							message: 'this converter has no transcription model'
+						});
 					const sha256 = url.searchParams.get('sha256'),
-						keep = sha256 !== null && /^[0-9a-f]{64}$/.test(sha256) && (where.reader === 'pdf' || where.reader === 'archive');
+						keep =
+							sha256 !== null &&
+							/^[0-9a-f]{64}$/.test(sha256) &&
+							(where.reader === 'pdf' || where.reader === 'archive');
 					const kept = keep ? keptPath(who, sha256) : undefined;
 					let path = kept ?? '';
 					if (kept === undefined || !existsSync(kept)) {
@@ -657,6 +764,16 @@ export function service(o: Options) {
 							path = kept;
 						}
 					} else req.resume();
+					const priorityDecision = admitJob({
+						kind: 'queue',
+						stopping: false,
+						queuedDepth: 0,
+						maxQueued: 1,
+						freeBytes: reserveBytes,
+						reserveBytes,
+						hasFreeSlot: true,
+						interactive: asked.page !== undefined
+					});
 					const job = queue.submit(
 						who,
 						'ingest',
@@ -664,19 +781,36 @@ export function service(o: Options) {
 						null,
 						url.searchParams.get('lane') ?? '',
 						// a page looked at waits behind no bulk read of its tenant's
-						asked.page === undefined ? 1 : 0
+						priorityDecision.admitted ? priorityDecision.priority : 1
 					);
 					yield* pump;
 					return send(res, 202, job, { location: `/v1/jobs/${job.id}` });
 				}
 				if (
 					req.method === 'POST' &&
-					(url.pathname === '/v1/jobs' || url.pathname === '/v1/convert' || url.pathname === '/v1/ingest')
+					(url.pathname === '/v1/jobs' ||
+						url.pathname === '/v1/convert' ||
+						url.pathname === '/v1/ingest')
 				) {
-					if (yield* Ref.get(work.stopping))
-						return send(res, 503, { error: 'This replica is shutting down.' });
-					if (queue.depth() >= maxQueued || !roomy())
-						return send(res, 429, { error: 'The queue is full.' }, { 'retry-after': '30' });
+					const jobAdmission = admitJob({
+						kind: 'queue',
+						stopping: yield* Ref.get(work.stopping),
+						queuedDepth: queue.depth(),
+						maxQueued,
+						freeBytes: freeBytes(),
+						reserveBytes,
+						hasFreeSlot: true,
+						interactive: false
+					});
+					if (!jobAdmission.admitted)
+						return jobAdmission.status === 503
+							? send(res, 503, { error: 'This replica is shutting down.' })
+							: send(
+									res,
+									429,
+									{ error: 'The queue is full.' },
+									{ 'retry-after': String(jobAdmission.retryAfterSeconds ?? 30) }
+								);
 					const raw = yield* body(req, url.pathname === '/v1/convert' ? maxBytes : maxIngestBytes);
 					if (url.pathname === '/v1/ingest' || isIngest(raw)) {
 						const r = Schema.decodeUnknownResult(IngestBody)(raw);
@@ -687,10 +821,18 @@ export function service(o: Options) {
 						if (!where.ok) return send(res, 415, { error: 'unsupported', message: where.message });
 						const bytes = Buffer.from(base64, 'base64');
 						if (where.kind === 'audio' && !o.transcribes)
-							return send(res, 503, { error: 'unavailable', message: 'this converter has no transcription model' });
+							return send(res, 503, {
+								error: 'unavailable',
+								message: 'this converter has no transcription model'
+							});
 						const path = join(spool, randomUUID());
 						yield* Effect.tryPromise({ try: () => writeFile(path, bytes), catch: httpFailed });
-						const job = queue.submit(who, 'ingest', JSON.stringify({ op: 'ingest', ...stored, spool: path }), null);
+						const job = queue.submit(
+							who,
+							'ingest',
+							JSON.stringify({ op: 'ingest', ...stored, spool: path }),
+							null
+						);
 						yield* pump;
 						if (url.pathname === '/v1/ingest') return yield* watch(res, who, job.id, true);
 						return send(res, 202, job, { location: `/v1/jobs/${job.id}` });
@@ -714,7 +856,8 @@ export function service(o: Options) {
 				}
 				const m = /^\/v1\/jobs\/([0-9a-f-]{36})(\/events|\/result)?$/.exec(url.pathname);
 				const id = m?.[1];
-				if (req.method !== 'GET' || id === undefined) return send(res, 404, { error: 'No such route.' });
+				if (req.method !== 'GET' || id === undefined)
+					return send(res, 404, { error: 'No such route.' });
 				const part = m?.[2];
 				const job = queue.get(who, id);
 				if (!job) return send(res, 404, { error: 'No such job.' });
@@ -728,7 +871,10 @@ export function service(o: Options) {
 					'content-length': String(statSync(file).size),
 					'content-disposition': `attachment; filename="${id}.${out.mime === 'application/json' ? 'json' : out.target}"`
 				});
-				yield* Effect.tryPromise({ try: () => pipeline(createReadStream(file), res), catch: httpFailed });
+				yield* Effect.tryPromise({
+					try: () => pipeline(createReadStream(file), res),
+					catch: httpFailed
+				});
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Effect.sync(() => {
@@ -785,8 +931,12 @@ export function service(o: Options) {
 // CONVERT_CLIENT_KEYS.
 if (import.meta.main && process.argv[2] === 'keygen') {
 	const { privateKey, publicKey } = generateKeyPairSync('ml-dsa-65');
-	console.log(`credential (keep secret): ${privateKey.export({ format: 'raw-seed' }).toString('base64url')}`);
-	console.log(`CONVERT_CLIENT_KEYS:      ${publicKey.export({ format: 'raw-public' }).toString('base64url')}`);
+	console.log(
+		`credential (keep secret): ${privateKey.export({ format: 'raw-seed' }).toString('base64url')}`
+	);
+	console.log(
+		`CONVERT_CLIENT_KEYS:      ${publicKey.export({ format: 'raw-public' }).toString('base64url')}`
+	);
 } else if (import.meta.main) {
 	const env = process.env;
 	const int = (name: string) => (env[name] ? Number(env[name]) : undefined);
@@ -808,7 +958,10 @@ if (import.meta.main && process.argv[2] === 'keygen') {
 		keys: list(env['CONVERT_API_KEYS']),
 		clients: list(env['CONVERT_CLIENT_KEYS']),
 		database: join(env['CONVERT_DATA'] ?? '/var/lib/convert', 'jobs.db'),
-		convert: (request, reference) => request.from === 'layout-html' && print ? print(request, reference) : document(request, reference),
+		convert: (request, reference) =>
+			request.from === 'layout-html' && print
+				? print(request, reference)
+				: document(request, reference),
 		transform: transformer(timeoutMs),
 		ingest: spawned((int('CONVERT_INGEST_TIMEOUT_S') ?? 1800) * 1000),
 		transcribes: Boolean(env['CONVERT_AI_API_KEY'] && env['CONVERT_TRANSCRIBE_MODEL']),

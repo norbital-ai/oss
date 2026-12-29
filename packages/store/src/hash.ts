@@ -47,16 +47,22 @@ const scalar = (data: Uint8Array | string): Uint8Array => {
 		for (let t = 16; t < 64; t++) {
 			const x = w.getUint32((t - 15) * 4),
 				y = w.getUint32((t - 2) * 4);
-			w.setUint32(t * 4,
+			w.setUint32(
+				t * 4,
 				w.getUint32((t - 16) * 4) +
-				(rotr(x, 7) ^ rotr(x, 18) ^ (x >>> 3)) +
-				w.getUint32((t - 7) * 4) +
-				(rotr(y, 17) ^ rotr(y, 19) ^ (y >>> 10)));
+					(rotr(x, 7) ^ rotr(x, 18) ^ (x >>> 3)) +
+					w.getUint32((t - 7) * 4) +
+					(rotr(y, 17) ^ rotr(y, 19) ^ (y >>> 10))
+			);
 		}
 		let [a, bb, c, d, e, f, g, hh] = h;
 		for (const [t, k] of K256.entries()) {
 			const t1 =
-				(hh + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + k + w.getUint32(t * 4)) |
+				(hh +
+					(rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) +
+					((e & f) ^ (~e & g)) +
+					k +
+					w.getUint32(t * 4)) |
 				0;
 			const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & bb) ^ (a & c) ^ (bb & c))) | 0;
 			hh = g;

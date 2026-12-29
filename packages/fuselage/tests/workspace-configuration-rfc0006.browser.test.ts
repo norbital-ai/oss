@@ -186,7 +186,13 @@ const makeFuselage = async (
 	runtime.runPromise(
 		shell_fuselage(
 			{
-				workspace: { name: 'Acme', handle: 'acme', locale: 'en', tz: 'UTC', languages: ['en', 'zh'] },
+				workspace: {
+					name: 'Acme',
+					handle: 'acme',
+					locale: 'en',
+					tz: 'UTC',
+					languages: ['en', 'zh']
+				},
 				actor: null,
 				policies: [],
 				name: null,
@@ -211,7 +217,15 @@ const makeFuselage = async (
 					opts?.fetch ??
 					(async () =>
 						Response.json({
-							answers: [{ sys_workspace: { rows: [{ id: 'ws', revision: 1, name: 'Acme' }], next: null, total: 1 } }]
+							answers: [
+								{
+									sys_workspace: {
+										rows: [{ id: 'ws', revision: 1, name: 'Acme' }],
+										next: null,
+										total: 1
+									}
+								}
+							]
 						})),
 				open_stream: () => ({ onmessage: null, onerror: null, close() {} })
 			}
@@ -372,19 +386,23 @@ it('General: unified name + logo save updates reactively without reload, renders
 		await nameInput.fill('Acme Corp');
 		await page.getByRole('button', { name: 'Remove logo' }).click();
 		await page.getByRole('button', { name: 'Save', exact: true }).click();
-		await expect.poll(() => acts).toEqual([
-			{
-				'sys_workspace.update': [
-					{ target: { id: WORKSPACE_SETTINGS_ID, revision: 2 }, set: { name: 'Acme Corp' } }
-				]
-			}
-		]);
+		await expect
+			.poll(() => acts)
+			.toEqual([
+				{
+					'sys_workspace.update': [
+						{ target: { id: WORKSPACE_SETTINGS_ID, revision: 2 }, set: { name: 'Acme Corp' } }
+					]
+				}
+			]);
 		await expect.poll(() => logos).toEqual([null]);
 		await expect.poll(() => logoCallbacks).toEqual([null]);
 
 		// Guarded Change workspace address dialog
 		await page.getByRole('button', { name: 'Change workspace address…' }).click();
-		await expect.element(page.getByRole('heading', { name: 'Change workspace address' })).toBeVisible();
+		await expect
+			.element(page.getByRole('heading', { name: 'Change workspace address' }))
+			.toBeVisible();
 		const handleInput = page.getByLabelText(/^New workspace handle/);
 		await handleInput.fill('acme-ops');
 		await expect.poll(() => checks).toContain('acme-ops');
@@ -515,7 +533,9 @@ it('Retention: lazy preview fetches once, preset switching is instant, and short
 	try {
 		await expect.poll(() => previewCalls).toBe(1);
 		await expect.element(page.getByText('Last daily cleanup: 2026-04-01 (auto)')).toBeVisible();
-		await expect.element(page.getByText('What stays safe & what the platform manages')).toBeVisible();
+		await expect
+			.element(page.getByText('What stays safe & what the platform manages'))
+			.toBeVisible();
 
 		// Switch Quick Profile to Compact (30d / 7d) -> zero extra preview calls
 		await page.getByRole('button', { name: /Compact/ }).click();
@@ -530,9 +550,9 @@ it('Retention: lazy preview fetches once, preset switching is instant, and short
 		await expect.element(dialog.getByText(/25 finished runs older than/)).toBeVisible();
 		expect(writes).toEqual([]);
 		await dialog.getByRole('button', { name: 'Save retention policy' }).click();
-		await expect.poll(() => writes).toEqual([
-			{ name: 'set_retention', input: { notifications_days: 7, runs_days: 30 } }
-		]);
+		await expect
+			.poll(() => writes)
+			.toEqual([{ name: 'set_retention', input: { notifications_days: 7, runs_days: 30 } }]);
 		// Preview refreshes after save
 		await expect.poll(() => previewCalls).toBe(2);
 	} finally {
@@ -591,10 +611,12 @@ it('Access & People: setSignup lives in Access with bot-check badge, Sign out al
 		await expect.element(dialog).toBeVisible();
 		await expect.element(dialog.getByLabelText('Keep my current session signed in')).toBeChecked();
 		await dialog.getByRole('button', { name: 'Sign out all members' }).click();
-		await expect.poll(() => writes).toContainEqual({
-			name: 'endAllSessions',
-			input: { keep_current: true }
-		});
+		await expect
+			.poll(() => writes)
+			.toContainEqual({
+				name: 'endAllSessions',
+				input: { keep_current: true }
+			});
 	} finally {
 		await unmount(accessView);
 	}
@@ -667,7 +689,10 @@ it('Assistant: spend bar + inline alert sync, Paused confirm dialog, Auto-transl
 					mcp: [],
 					admin: {
 						catalog: [],
-						deciders: { models: [{ id: 'fast-1', label: 'Fast 1', in: 0.1, out: 0.2 }], default: 'fast-1' },
+						deciders: {
+							models: [{ id: 'fast-1', label: 'Fast 1', in: 0.1, out: 0.2 }],
+							default: 'fast-1'
+						},
 						settings: {
 							monthly: 100,
 							member: null,
@@ -713,7 +738,9 @@ it('Assistant: spend bar + inline alert sync, Paused confirm dialog, Auto-transl
 
 		// Toggle in-app triage and personal_mcp off, pause workspace AI + translation
 		await page.getByRole('switch', { name: 'In-app Norbius burst batching' }).click();
-		await page.getByRole('switch', { name: 'Allow members to connect personal MCP servers' }).click();
+		await page
+			.getByRole('switch', { name: 'Allow members to connect personal MCP servers' })
+			.click();
 		// Pause Workspace monthly limit and Auto-translate
 		await page.getByRole('radio', { name: 'Paused', exact: true }).first().click();
 		await page.getByRole('radio', { name: 'Paused', exact: true }).nth(1).click();
@@ -726,23 +753,25 @@ it('Assistant: spend bar + inline alert sync, Paused confirm dialog, Auto-transl
 		expect(writes).toEqual([]);
 		await confirm.getByRole('button', { name: 'Pause workspace AI' }).click();
 
-		await expect.poll(() => writes).toEqual([
-			{
-				name: 'set_agent',
-				input: {
-					monthly: 0,
-					member: null,
-					translation: 0,
-					policies: {},
-					models: [],
-					system1: 'fast-1',
-					system2: null,
-					system: { automations: true, monthly: 10, task: 1 },
-					triage: false,
-					personal_mcp: false
+		await expect
+			.poll(() => writes)
+			.toEqual([
+				{
+					name: 'set_agent',
+					input: {
+						monthly: 0,
+						member: null,
+						translation: 0,
+						policies: {},
+						models: [],
+						system1: 'fast-1',
+						system2: null,
+						system: { automations: true, monthly: 10, task: 1 },
+						triage: false,
+						personal_mcp: false
+					}
 				}
-			}
-		]);
+			]);
 		expect(savedAlerts).toEqual([]);
 	} finally {
 		await unmount(view);
@@ -761,7 +790,9 @@ it('Queue Automations tab: fetches queue_automations (not settings), toggles On/
 		fetch: async (input, init) => {
 			const req = new Request(input, init);
 			if (new URL(req.url).pathname.endsWith('/act')) {
-				actBodies.push(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(await req.text()));
+				actBodies.push(
+					Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(await req.text())
+				);
 				return Response.json({ outcome: { kind: 'committed', output: {}, records: [] }, v: 0 });
 			}
 			return Response.json({ answers: [] });
@@ -859,7 +890,9 @@ it('Queue Automations tab: fetches queue_automations (not settings), toggles On/
 		await page.getByRole('dialog').getByRole('button', { name: 'Run now', exact: true }).click();
 		const runOnceDialog = page.getByRole('alertdialog');
 		await expect.element(runOnceDialog).toBeVisible();
-		await expect.element(runOnceDialog.getByText('This automation is off — run once anyway?')).toBeVisible();
+		await expect
+			.element(runOnceDialog.getByText('This automation is off — run once anyway?'))
+			.toBeVisible();
 		await runOnceDialog.getByRole('button', { name: 'Run once' }).click();
 		await expect.poll(() => actBodies.length).toBe(1);
 		expect(actBodies[0]).toMatchObject({
@@ -888,8 +921,17 @@ it('EnvoyFields: defaults triage=true when has_system1, sets triage_scope=all wh
 		audience: { kind: 'enum', values: ['private', 'public'], default: 'private' },
 		task: { kind: 'text', optional: true },
 		policies: { kind: 'text', many: true },
-		group_messages: { kind: 'enum', values: ['disabled', 'mention_or_reply', 'all'], default: 'mention_or_reply' },
-		delegation: { kind: 'enum', values: ['enabled', 'disabled'], optional: true, default: 'disabled' },
+		group_messages: {
+			kind: 'enum',
+			values: ['disabled', 'mention_or_reply', 'all'],
+			default: 'mention_or_reply'
+		},
+		delegation: {
+			kind: 'enum',
+			values: ['enabled', 'disabled'],
+			optional: true,
+			default: 'disabled'
+		},
 		dm: { kind: 'enum', values: ['union', 'envoy'], default: 'union' },
 		triage: { kind: 'bool', default: false },
 		triage_scope: { kind: 'enum', values: ['all', 'non_members'], optional: true, default: 'all' },
@@ -968,7 +1010,9 @@ it('EnvoyFields: defaults triage=true when has_system1, sets triage_scope=all wh
 		await expect.element(triageSwitch).toHaveAttribute('aria-checked', 'true');
 
 		// Private audience shows DM control; switching to Public hides it
-		await expect.element(page.getByRole('radiogroup', { name: 'In direct messages' })).toBeVisible();
+		await expect
+			.element(page.getByRole('radiogroup', { name: 'In direct messages' }))
+			.toBeVisible();
 		await page.getByRole('combobox', { name: /^Audience/ }).click();
 		await page.getByRole('option', { name: /public/i }).click();
 		await expect
@@ -1030,7 +1074,12 @@ it('Queue Runs tab: renders roots inside integrated Table and expands child exec
 								alive_at: '2026-12-28T06:00:10.000Z',
 								finished_at: '2026-12-28T06:00:10.000Z',
 								attempt_count: 1,
-								trigger: { kind: 'system', cause: 'cron', zone: 'UTC', at: '2026-12-28T06:00:00.000Z' },
+								trigger: {
+									kind: 'system',
+									cause: 'cron',
+									zone: 'UTC',
+									at: '2026-12-28T06:00:00.000Z'
+								},
 								error: null,
 								progress: null,
 								detail: 'summary'
@@ -1081,7 +1130,12 @@ it('Queue Runs tab: renders roots inside integrated Table and expands child exec
 				alive_at: '2026-12-28T06:00:05.000Z',
 				finished_at: '2026-12-28T06:00:05.000Z',
 				attempt_count: 1,
-				trigger: { kind: 'system', cause: 'schedule', key: null, by: { run: 'run-parent', automation: 'daily_sync' } },
+				trigger: {
+					kind: 'system',
+					cause: 'schedule',
+					key: null,
+					by: { run: 'run-parent', automation: 'daily_sync' }
+				},
 				error: { code: 'upstream' },
 				progress: null,
 				detail: 'full' as const,
@@ -1110,7 +1164,9 @@ it('Queue Runs tab: renders roots inside integrated Table and expands child exec
 	try {
 		await expect.element(page.getByText('Daily sync', { exact: true })).toBeVisible();
 		expect(target.querySelector('[data-nested-table]')).toBeNull();
-		const expandBtn = target.querySelector<HTMLButtonElement>('tbody button[aria-expanded="false"]');
+		const expandBtn = target.querySelector<HTMLButtonElement>(
+			'tbody button[aria-expanded="false"]'
+		);
 		expect(expandBtn).not.toBeNull();
 		expandBtn?.click();
 		await expect.poll(() => target.querySelector('[data-nested-table]')).not.toBeNull();

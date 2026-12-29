@@ -71,9 +71,13 @@ export const acceptOf = (parsers: readonly Parser[]): string =>
 
 export type ColumnCaptions = Readonly<Record<string, string>>;
 /** A column's header: its resolved catalogue caption, else its field identifier. */
-export const headerOf = (field: string, captions: ColumnCaptions): string => captions[field] ?? field;
+export const headerOf = (field: string, captions: ColumnCaptions): string =>
+	captions[field] ?? field;
 /** A header or key's column, by name or caption, any case (a name wins over another column's caption). */
-function columnOf(columns: Fields, captions: ColumnCaptions): (header: string) => string | undefined {
+function columnOf(
+	columns: Fields,
+	captions: ColumnCaptions
+): (header: string) => string | undefined {
 	const names = new Map<string, string>();
 	for (const f of Object.keys(columns)) names.set(headerOf(f, captions).trim().toLowerCase(), f);
 	for (const f of Object.keys(columns)) names.set(f.toLowerCase(), f);
@@ -123,8 +127,16 @@ function valueOf(k: Kind, c: Exclude<Cell | Dated, null>, tz: string): Json {
 	}
 	if (k.kind === 'instant' && typeof c === 'number') {
 		const date = new Date(EXCEL_EPOCH + Math.floor(c) * DAY).toISOString().slice(0, 10);
-		const wall = new Date(Date.parse(`${date}T00:00:00Z`) + Math.round((c % 1) * 86_400) * 1000).toISOString().slice(0, -1);
-		return DateTime.formatIso(DateTime.makeZonedUnsafe(wall, { timeZone: tz, adjustForTimeZone: true, disambiguation: 'compatible' }));
+		const wall = new Date(Date.parse(`${date}T00:00:00Z`) + Math.round((c % 1) * 86_400) * 1000)
+			.toISOString()
+			.slice(0, -1);
+		return DateTime.formatIso(
+			DateTime.makeZonedUnsafe(wall, {
+				timeZone: tz,
+				adjustForTimeZone: true,
+				disambiguation: 'compatible'
+			})
+		);
 	}
 	return text;
 }
@@ -247,7 +259,13 @@ function icsValue(p: { params: ReadonlyMap<string, string>; value: string }, tz:
 		const wall = new Date(Date.parse(`${date}T00:00:00Z`) + ms).toISOString();
 		return t[7] === 'Z'
 			? wall
-			: DateTime.formatIso(DateTime.makeZonedUnsafe(wall.slice(0, -1), { timeZone: p.params.get('TZID') ?? tz, adjustForTimeZone: true, disambiguation: 'compatible' }));
+			: DateTime.formatIso(
+					DateTime.makeZonedUnsafe(wall.slice(0, -1), {
+						timeZone: p.params.get('TZID') ?? tz,
+						adjustForTimeZone: true,
+						disambiguation: 'compatible'
+					})
+				);
 	}
 	return p.value.replace(/\\([\\;,nN])/g, (_, c: string) => (c === 'n' || c === 'N' ? '\n' : c));
 }
@@ -298,7 +316,11 @@ export function parseBuiltin(
 	parser: BuiltinParser,
 	bytes: Uint8Array,
 	columns: Fields,
-	options: { readonly required: readonly string[]; readonly tz: string; readonly captions?: ColumnCaptions }
+	options: {
+		readonly required: readonly string[];
+		readonly tz: string;
+		readonly captions?: ColumnCaptions;
+	}
 ): Parsed {
 	const captions = options.captions ?? {};
 	const parsed = Result.try(() => {
@@ -325,7 +347,10 @@ export function parseBuiltin(
 				const lines = csv_text(bytes)
 					.split(/\r?\n/)
 					.filter((line) => line !== '');
-				return { records: lines.map((line, index) => ({ [field]: line, $at: index + 1 })), findings: [] };
+				return {
+					records: lines.map((line, index) => ({ [field]: line, $at: index + 1 })),
+					findings: []
+				};
 			}
 		}
 	});

@@ -6,7 +6,19 @@ import { Authorities } from '../identity/actor.ts';
 import { acting_member, actor_ref } from '../access/actor.ts';
 import { runPiece } from './rows.ts';
 // One body execution path for queued attempts and request calls. Only a durable attempt supplies ledger controls.
-import { Cause, Clock, Deferred, Effect, Exit, Layer, Option, Predicate, Result, Schema, Semaphore } from 'effect';
+import {
+	Cause,
+	Clock,
+	Deferred,
+	Effect,
+	Exit,
+	Layer,
+	Option,
+	Predicate,
+	Result,
+	Schema,
+	Semaphore
+} from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import * as EffectArray from 'effect/Array';
 import { canonical, sha256_hex } from '@norbital-ai/store';
@@ -54,8 +66,27 @@ import { RenderGrants, render_record } from '../render.ts';
 import { Ai, Browser, Drivers, Files, GuestIsolates, Logs, Render } from '../ports.ts';
 import { ReadDeps } from '../query/engine.ts';
 import { bindingsAt } from '../query/reader.ts';
-import { Activation, AgentHost, Automations, Callables, Facilities, Guest, Identity, Live, Manifest, Reads, Turns, Wake,
- type AutomationExecution, type AutomationJob, type AutomationRequest, type CrossCall, type FacilityCall, type ScheduleIntent, acts_json } from '../services.ts';
+import {
+	Activation,
+	AgentHost,
+	Automations,
+	Callables,
+	Facilities,
+	Guest,
+	Identity,
+	Live,
+	Manifest,
+	Reads,
+	Turns,
+	Wake,
+	type AutomationExecution,
+	type AutomationJob,
+	type AutomationRequest,
+	type CrossCall,
+	type FacilityCall,
+	type ScheduleIntent,
+	acts_json
+} from '../services.ts';
 
 import { mayUpdate } from '../write/act.ts';
 import { Chain, makeReadGuards, noticeInsert } from '../write/sql.ts';
@@ -65,10 +96,25 @@ import { disabledAutomations } from './disabled.ts';
 import { given } from '../agent/json.ts';
 import { effectImages, loadInputRows } from './input.ts';
 import { parseGrainSeconds, timerCurrent } from './timers.ts';
-import { scheduleChanges, scheduleKey, scheduleWrite, scheduleConflict, staleSchedule } from './schedules.ts';
+import {
+	scheduleChanges,
+	scheduleKey,
+	scheduleWrite,
+	scheduleConflict,
+	staleSchedule
+} from './schedules.ts';
 import { iso } from './time.ts';
 type Starter = Holder;
-const EFFECTS = new Set(['act', 'schedule', 'unschedule', 'notify', 'send', 'request', 'sync_control', 'progress']);
+const EFFECTS = new Set([
+	'act',
+	'schedule',
+	'unschedule',
+	'notify',
+	'send',
+	'request',
+	'sync_control',
+	'progress'
+]);
 /** A `TransientFile` as a crossing carries it: its bytes in the call's `bins`. */
 const TransientAttachment = Schema.Struct({
 	name: Schema.String,
@@ -95,7 +141,9 @@ const decodeNamedInfer = Schema.decodeUnknownOption(
 );
 const decodeProgressInput = Schema.decodeUnknownEffect(
 	Schema.Struct({
-		ratio: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 })))),
+		ratio: Schema.optionalKey(
+			Schema.NullOr(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 })))
+		),
 		text: Schema.optionalKey(Schema.NullOr(Schema.String))
 	})
 );
@@ -175,67 +223,89 @@ function scheduledBy(
 				by: { automation: run.automation, run: run.id }
 			};
 }
-export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* () {
-	const m = yield* Manifest, db = yield* TenantDb, activation = yield* Activation,
-		guest = yield* Guest, reads = yield* Reads, calls = yield* Callables, identity = yield* Identity,
-		live = yield* Live, facilities = yield* Facilities, browser = yield* Browser,
-		drivers = yield* Drivers, wake = yield* Wake, ai = yield* Ai, logs = yield* Logs, agentHost = yield* AgentHost, turns = yield* Turns,
-		guestIsolates = yield* Effect.serviceOption(GuestIsolates),
-		render = yield* Render, grants = yield* RenderGrants, files = yield* Files;
-	const crypto = yield* SecureRandom.SecureRandom;
-	const newId = crypto.uuidV7();
-	const parking = makeParking();
-	const mcp = yield* mcpConnections(db, LIMITS.callMs.tool);
-	const members = new Authorities(m, activation.release);
-	/**
-	 * A message's or notice's attachments with the run's bytes (`TransientFile`: `{ name, mime, bytes: { $bin } }`) stored
-	 * for `owner`, the delivery: the outbox's own file, never a record's.
-	 */
-	// ponytail: a retried attempt stores its bytes again; the delivery's files are never collected, as converted notice documents
-	const hold = (value: Json, bins: readonly Uint8Array[], owner: string): Effect.Effect<Json, FuselageError> => {
-		const object = decodeJsonRecord(value);
-		const list = Option.flatMap(object, (o) => decodeJsonArray(o['attachments']));
-		if (Option.isNone(object) || Option.isNone(list)) return Effect.succeed(value);
-		return Effect.forEach(list.value, (attachment): Effect.Effect<Json, FuselageError> => {
-			const held = decodeTransientAttachment(attachment);
-			if (Option.isNone(held)) return Effect.succeed(attachment);
-			const bytes = bins[held.value.bytes.$bin];
-			if (bytes === undefined)
-				return Effect.fail(FuselageError.make('invalid_input', 'guest', 'an attachment names bytes its call did not carry'));
-			return storeFile({ db, manifest: m, files })(
-				bytes,
-				{ name: held.value.name, mime: held.value.mime, for: owner },
-				owner,
-				LIMITS.crossingBytes
-			).pipe(
-				Effect.map((file): Json => ({ id: file.id, name: file.name, mime: file.mime })),
-				Effect.mapError((error) =>
-					FuselageError.make(
-						error._tag === 'Unavailable' ? 'unavailable' : 'upstream',
-						'facility',
-						error._tag === 'Unavailable' ? error.reason : error.message
+export const AutomationsLive = Layer.effect(
+	Automations,
+	Effect.gen(function* () {
+		const m = yield* Manifest,
+			db = yield* TenantDb,
+			activation = yield* Activation,
+			guest = yield* Guest,
+			reads = yield* Reads,
+			calls = yield* Callables,
+			identity = yield* Identity,
+			live = yield* Live,
+			facilities = yield* Facilities,
+			browser = yield* Browser,
+			drivers = yield* Drivers,
+			wake = yield* Wake,
+			ai = yield* Ai,
+			logs = yield* Logs,
+			agentHost = yield* AgentHost,
+			turns = yield* Turns,
+			guestIsolates = yield* Effect.serviceOption(GuestIsolates),
+			render = yield* Render,
+			grants = yield* RenderGrants,
+			files = yield* Files;
+		const crypto = yield* SecureRandom.SecureRandom;
+		const newId = crypto.uuidV7();
+		const parking = makeParking();
+		const mcp = yield* mcpConnections(db, LIMITS.callMs.tool);
+		const members = new Authorities(m, activation.release);
+		/**
+		 * A message's or notice's attachments with the run's bytes (`TransientFile`: `{ name, mime, bytes: { $bin } }`) stored
+		 * for `owner`, the delivery: the outbox's own file, never a record's.
+		 */
+		// ponytail: a retried attempt stores its bytes again; the delivery's files are never collected, as converted notice documents
+		const hold = (
+			value: Json,
+			bins: readonly Uint8Array[],
+			owner: string
+		): Effect.Effect<Json, FuselageError> => {
+			const object = decodeJsonRecord(value);
+			const list = Option.flatMap(object, (o) => decodeJsonArray(o['attachments']));
+			if (Option.isNone(object) || Option.isNone(list)) return Effect.succeed(value);
+			return Effect.forEach(list.value, (attachment): Effect.Effect<Json, FuselageError> => {
+				const held = decodeTransientAttachment(attachment);
+				if (Option.isNone(held)) return Effect.succeed(attachment);
+				const bytes = bins[held.value.bytes.$bin];
+				if (bytes === undefined)
+					return Effect.fail(
+						FuselageError.make(
+							'invalid_input',
+							'guest',
+							'an attachment names bytes its call did not carry'
+						)
+					);
+				return storeFile({ db, manifest: m, files })(
+					bytes,
+					{ name: held.value.name, mime: held.value.mime, for: owner },
+					owner,
+					LIMITS.crossingBytes
+				).pipe(
+					Effect.map((file): Json => ({ id: file.id, name: file.name, mime: file.mime })),
+					Effect.mapError((error) =>
+						FuselageError.make(
+							error._tag === 'Unavailable' ? 'unavailable' : 'upstream',
+							'facility',
+							error._tag === 'Unavailable' ? error.reason : error.message
+						)
 					)
-				)
-			);
-		}).pipe(Effect.map((attachments): Json => ({ ...object.value, attachments })));
-	};
-		const invoke = (
-			run: AutomationExecution,
-			holder: Holder,
-			input: Json,
-			job?: AutomationJob
-		) => {
+				);
+			}).pipe(Effect.map((attachments): Json => ({ ...object.value, attachments })));
+		};
+		const invoke = (run: AutomationExecution, holder: Holder, input: Json, job?: AutomationJob) => {
 			// a call keeps no run row: its lines name the call by its invocation
 			const { run: row, ...origin } = originOfRun(run, true);
 			return Effect.gen(function* () {
 				const modelEffect = effectOf(m, run.automation);
-				const timer = run.trigger?.kind === 'system' && run.trigger.cause === 'time'
-					? { id: run.id, attempt: run.attempts, records: run.trigger.records } : undefined;
+				const timer =
+					run.trigger?.kind === 'system' && run.trigger.cause === 'time'
+						? { id: run.id, attempt: run.attempts, records: run.trigger.records }
+						: undefined;
 				const starter = run.trigger?.kind === 'person' ? run.trigger.actor : undefined;
 				const identityModels = new Set(['sys_user', 'sys_team', ...membershipModels(m.workspace)]);
 				let verifiedStarter:
-					| { readonly epoch: number; readonly writes: number; readonly today: string }
-					| undefined;
+					{ readonly epoch: number; readonly writes: number; readonly today: string } | undefined;
 				// A queued or resumed workflow may still carry its starter's previous role in the audit snapshot.
 				const checkStarter = Effect.fnUntraced(function* () {
 					if (!m.workspace.memberships || starter?.kind !== 'member') return;
@@ -268,15 +338,29 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 				yield* checkStarter();
 				// `ctx.starter`: the member the start's actor acts as, the one `actor.*` reads; an envoy's is resolved here
 				const asker = starter === undefined ? null : (acting_member(starter)?.id ?? null);
-				const asked = starter?.kind === 'envoy' && asker !== null
-					? yield* members.member(db, live.publish, asker)
-					: (run.caller ?? run.starter);
+				const asked =
+					starter?.kind === 'envoy' && asker !== null
+						? yield* members.member(db, live.publish, asker)
+						: (run.caller ?? run.starter);
 				// A run's browser tab is its own: closed by this scope on success, failure or interruption.
 				const browseProfile = automationBrowserProfile(run.automation, run.id);
-				yield* browser.scoped(browseProfile).pipe(Effect.mapError((error) => FuselageError.make(error._tag === 'Unavailable' ? 'unavailable' : 'upstream', 'facility', error.message, error)));
+				yield* browser
+					.scoped(browseProfile)
+					.pipe(
+						Effect.mapError((error) =>
+							FuselageError.make(
+								error._tag === 'Unavailable' ? 'unavailable' : 'upstream',
+								'facility',
+								error.message,
+								error
+							)
+						)
+					);
 				const record = job?.record ?? Effect.succeed(true);
 				const restoredScan: Json | undefined =
-					job !== undefined && Predicate.isObject(run.progress) && !EffectArray.isArray(run.progress)
+					job !== undefined &&
+					Predicate.isObject(run.progress) &&
+					!EffectArray.isArray(run.progress)
 						? (run.progress['$scan'] ?? undefined)
 						: undefined;
 				const stagedSchedules: ScheduleIntent[] = job?.schedules ?? [];
@@ -352,11 +436,23 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 						)
 					);
 				});
-				const hydrated = yield* Effect.result(loadInputRows(m, m.automations[run.automation]?.input, input, readCaller));
+				const hydrated = yield* Effect.result(
+					loadInputRows(m, m.automations[run.automation]?.input, input, readCaller)
+				);
 				if (Result.isFailure(hydrated)) {
 					const error = hydrated.failure;
-					return { kind: 'failed' as const, error: error._tag === 'FuselageError' ? error
-						: FuselageError.make(is_transient(error) ? 'upstream' : 'internal', 'admission', error.message, error) };
+					return {
+						kind: 'failed' as const,
+						error:
+							error._tag === 'FuselageError'
+								? error
+								: FuselageError.make(
+										is_transient(error) ? 'upstream' : 'internal',
+										'admission',
+										error.message,
+										error
+									)
+					};
 				}
 				input = hydrated.success;
 				const createdFiles = new Set<string>();
@@ -376,7 +472,10 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 						c.cte('idem', 'SELECT 1 AS active');
 						if (timer) c.assert(timerCurrent(c, timer), 'fingerprint');
 						pieces(c);
-						const result = yield* nativeCommit(db.write, live.publish, c,
+						const result = yield* nativeCommit(
+							db.write,
+							live.publish,
+							c,
 							Schema.Struct({
 								...CapturedResult.fields,
 								outcome: Schema.Json,
@@ -393,7 +492,11 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 						// a FileRef, or an ingest's stored images
 						const created = yield* decodeCreatedFiles(answer.value).pipe(
 							Effect.mapError(() =>
-								FuselageError.make('corrupt', 'guest', 'a file creation answered an invalid FileRef')
+								FuselageError.make(
+									'corrupt',
+									'guest',
+									'a file creation answered an invalid FileRef'
+								)
 							)
 						);
 						for (const file of 'images' in created ? created.images : [created])
@@ -415,7 +518,11 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 							(id) => stored.get(id) ?? ''
 						)) {
 							if (!field.includes('.')) {
-								if (!(authority.admin || field === run.automation || authority.automations.includes(field)))
+								if (!(
+									authority.admin ||
+									field === run.automation ||
+									authority.automations.includes(field)
+								))
 									return false;
 								continue;
 							}
@@ -432,21 +539,26 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 				const facility = (call: FacilityCall, facts: CallFacts, key: string) =>
 					Effect.gen(function* (): Effect.fn.Return<CrossAnswer, PortFailure> {
 						if (call._tag === 'convert.record')
-							return yield* render_record({ manifest: m, render, grants }, call.args, authority, readCaller).pipe(
-								Port.call('convert.record', LIMITS.callMs.render)
-							);
+							return yield* render_record(
+								{ manifest: m, render, grants },
+								call.args,
+								authority,
+								readCaller
+							).pipe(Port.call('convert.record', LIMITS.callMs.render));
 						const withProfile = call._tag.startsWith('browser.')
 							? { ...call, args: [browseProfile, ...call.args] }
 							: call;
-						if (call._tag === 'ai.sys_1.decide')
-							return yield* facilities.dispatch(call);
+						if (call._tag === 'ai.sys_1.decide') return yield* facilities.dispatch(call);
 						if (call._tag === 'ai.sys_2.task') {
 							if (job === undefined) return TASK_NEEDS_RUN;
 							const request = decodeTaskRequest(call.args[0]);
 							if (Option.isNone(request))
 								return {
 									ok: false,
-									error: { kind: 'invalid', message: 'task takes { description, prompt, key?, files? }' }
+									error: {
+										kind: 'invalid',
+										message: 'task takes { description, prompt, key?, files? }'
+									}
 								};
 							let taskFiles: readonly Json[] | undefined;
 							const givenFiles = request.value.files ?? [];
@@ -491,7 +603,10 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									if (!readable.has(id))
 										return {
 											ok: false,
-											error: { kind: 'invalid', message: `This automation cannot read file '${id}'.` }
+											error: {
+												kind: 'invalid',
+												message: `This automation cannot read file '${id}'.`
+											}
 										};
 									resolved.push({ id: row.id, name: row.name, mime: row.mime, bytes: row.size });
 								}
@@ -634,20 +749,22 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 						// administrators (the run's own `session` names it)
 						const named = decodeNamedInfer(call.args[0]);
 						const label = Option.isSome(named) ? named.value.label : undefined;
-						if (job !== undefined) yield* db
-							.write({
-								text: "INSERT INTO sys_conversation (id, title, run, status, model) VALUES ($1, $2, $3, 'running', $4) ON CONFLICT (id) DO UPDATE SET status = 'running', updated_at = now()",
-								params: [
-									session,
-									label === undefined ? run.automation : `${run.automation} · ${label}`,
-									run.id,
-									(Option.isSome(named) ? named.value.model : undefined) ?? 'default'
-								]
-							})
-							.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
+						if (job !== undefined)
+							yield* db
+								.write({
+									text: "INSERT INTO sys_conversation (id, title, run, status, model) VALUES ($1, $2, $3, 'running', $4) ON CONFLICT (id) DO UPDATE SET status = 'running', updated_at = now()",
+									params: [
+										session,
+										label === undefined ? run.automation : `${run.automation} · ${label}`,
+										run.id,
+										(Option.isSome(named) ? named.value.model : undefined) ?? 'default'
+									]
+								})
+								.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
 						// a tool row carries the call's input as the panel shows a step (its query, address or path), as an
 						// agent's does; the model's own messages keep it once, in its call
-						const asked = new Map<string, string>(), parents = new Map<string, string>();
+						const asked = new Map<string, string>(),
+							parents = new Map<string, string>();
 						const transcribe = (
 							message: AiMessage,
 							index: number,
@@ -664,10 +781,14 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 										? undefined
 										: Option.getOrUndefined(saidOf(message.content));
 							if (typeof words === 'object' && words !== null)
-								for (const c of words.toolCalls ?? []) { asked.set(c.id, JSON.stringify(c.input)); parents.set(c.id, stableId(session, String(index))); }
+								for (const c of words.toolCalls ?? []) {
+									asked.set(c.id, JSON.stringify(c.input));
+									parents.set(c.id, stableId(session, String(index)));
+								}
 							const args = step === undefined ? undefined : asked.get(step.id);
 							const parent = step === undefined ? undefined : parents.get(step.id);
-							if (message.role === 'tool' && (step === undefined || parent === undefined)) return Effect.logWarning('An inference tool result has no valid assistant call.');
+							if (message.role === 'tool' && (step === undefined || parent === undefined))
+								return Effect.logWarning('An inference tool result has no valid assistant call.');
 							const content: Json =
 								step === undefined
 									? message.content
@@ -676,7 +797,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 											behavior,
 											...(args === undefined ? {} : { args }),
 											...(parent === undefined ? {} : { assistant: parent }),
-											...(meta?.ms === undefined ? {} : { ms: meta.ms }),
+											...(meta?.ms === undefined ? {} : { ms: meta.ms })
 										};
 							const text =
 								typeof words === 'string'
@@ -704,7 +825,9 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 						return yield* infer_facility(ai, {
 							load: facilities.modelFiles,
 							...(Option.isSome(guestIsolates) ? { guest: guestIsolates.value } : {}),
-							...(agentHost.typeService === undefined ? {} : { typeService: agentHost.typeService }),
+							...(agentHost.typeService === undefined
+								? {}
+								: { typeService: agentHost.typeService }),
 							onDraft: recorded,
 							...(job === undefined ? {} : { onMessage: transcribe })
 						})(call, [...records, ...tools].map(traced)).pipe(
@@ -742,7 +865,8 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 				): Effect.Effect<CrossAnswer, EngineError> => {
 					const work = Effect.gen(function* (): Effect.fn.Return<CrossAnswer, EngineError> {
 						if (job?.stopped() === true) return cross_failure('stopped', 'The run was stopped.');
-						if (job?.suspension?._tag === 'Continued') return cross_failure('continued', 'The run yielded to continue its scan.');
+						if (job?.suspension?._tag === 'Continued')
+							return cross_failure('continued', 'The run yielded to continue its scan.');
 						if ((EFFECTS.has(call._tag) || call._tag.startsWith('ai.')) && !(yield* record))
 							return cross_failure('stopped', 'This cron slot already ran.');
 						switch (call._tag) {
@@ -758,10 +882,16 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									)
 								);
 								const c = new Chain();
-								runPiece(c, 'progressed', `UPDATE sys_run SET progress = CASE WHEN state = 'running' THEN coalesce(progress, '{}'::jsonb) || ${c.p({
-										ratio: decoded.ratio ?? null,
-										text: decoded.text?.slice(0, 500) ?? null
-									})}::jsonb ELSE progress END WHERE id = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(job.ids)}::jsonb)))`);
+								runPiece(
+									c,
+									'progressed',
+									`UPDATE sys_run SET progress = CASE WHEN state = 'running' THEN coalesce(progress, '{}'::jsonb) || ${c.p(
+										{
+											ratio: decoded.ratio ?? null,
+											text: decoded.text?.slice(0, 500) ?? null
+										}
+									)}::jsonb ELSE progress END WHERE id = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(job.ids)}::jsonb)))`
+								);
 								const result = yield* nativeCommit(db.write, live.publish, c, CapturedResult);
 								if (result.captured.some((row) => row.new?.['state'] === 'stopped')) {
 									job.stop();
@@ -795,7 +925,10 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 							}
 							case 'act': {
 								yield* checkStarter();
-								const proposed = keyOf('act', 'act', { acts: acts_json(call.acts), outputs: call.outputs });
+								const proposed = keyOf('act', 'act', {
+									acts: acts_json(call.acts),
+									outputs: call.outputs
+								});
 								const key = call.options.key ?? proposed;
 								const observedRead = priorReads.snapshot();
 								const guards = observedRead.guards;
@@ -803,7 +936,9 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									name: 'act',
 									acts: call.acts,
 									outputs: call.outputs,
-									...(guards.fingerprints.length === 0 && guards.inconsistent !== true ? {} : { readGuards: guards }),
+									...(guards.fingerprints.length === 0 && guards.inconsistent !== true
+										? {}
+										: { readGuards: guards }),
 									key,
 									issuedAt: b.now,
 									authority,
@@ -838,13 +973,22 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								} else {
 									const day = PlainDate.parse(when.day);
 									if (day === undefined)
-										return cross_failure('invalid_input', `schedule: '${when.day}' is not a valid calendar date (YYYY-MM-DD)`);
+										return cross_failure(
+											'invalid_input',
+											`schedule: '${when.day}' is not a valid calendar date (YYYY-MM-DD)`
+										);
 									const time = when.time ?? '00:00';
 									if (!TIME_OF_DAY_RE.test(time))
-										return cross_failure('invalid_input', `schedule: '${time}' is not a valid time of day (HH:MM)`);
+										return cross_failure(
+											'invalid_input',
+											`schedule: '${time}' is not a valid time of day (HH:MM)`
+										);
 									const zone = when.zone ?? m.workspace.tz;
 									if (!is_zone(zone))
-										return cross_failure('invalid_input', `schedule: '${zone}' is not a valid IANA time zone`);
+										return cross_failure(
+											'invalid_input',
+											`schedule: '${zone}' is not a valid IANA time zone`
+										);
 									const resolved = yield* db.value(Schema.NullOr(Schema.String), {
 										text: `SELECT (($1::date + $2::time) AT TIME ZONE $3::text)::text`,
 										params: [day, time, zone]
@@ -857,7 +1001,10 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								if (call.grain !== undefined) {
 									const parsed = parseGrainSeconds(call.grain);
 									if (parsed === undefined)
-										return cross_failure('invalid_input', `schedule: '${call.grain}' is not a valid grain`);
+										return cross_failure(
+											'invalid_input',
+											`schedule: '${call.grain}' is not a valid grain`
+										);
 									grainSeconds = parsed;
 								}
 								// Validate target input when declared
@@ -904,7 +1051,9 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								const target = m.automations[call.automation];
 								if (target === undefined || target.mode === 'call')
 									return cross_failure('invalid_input', `no automation '${call.automation}'`);
-								const prior = stagedSchedules.findLast((s) => s.automation === call.automation && s.key === call.key);
+								const prior = stagedSchedules.findLast(
+									(s) => s.automation === call.automation && s.key === call.key
+								);
 								if (prior?.kind === 'cancel') return { ok: true, value: { cancelled: false } };
 								// Match the precise version we observed. A later replacement must survive our settlement.
 								const version = yield* db.value(Schema.NullOr(Schema.String), {
@@ -912,7 +1061,12 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 										WHERE key=$1 AND state='queued' AND attempts=0)`,
 									params: [scheduleKey(call.automation, call.key)]
 								});
-								stagedSchedules.push({ kind: 'cancel', automation: call.automation, key: call.key, version });
+								stagedSchedules.push({
+									kind: 'cancel',
+									automation: call.automation,
+									key: call.key,
+									version
+								});
 								return { ok: true, value: { cancelled: version !== null || prior !== undefined } };
 							}
 							case 'notify': {
@@ -920,7 +1074,9 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								const bins = call.bins ?? [];
 								const many = decodeJsonArray(call.notices);
 								const notices: Json = Option.isSome(many)
-									? yield* Effect.forEach(many.value, (notice) => hold(notice, bins, NOTICE_DELIVER))
+									? yield* Effect.forEach(many.value, (notice) =>
+											hold(notice, bins, NOTICE_DELIVER)
+										)
 									: yield* hold(call.notices, bins, NOTICE_DELIVER);
 								const rows = yield* noticeRows(notices, {
 									manifest: m,
@@ -929,12 +1085,23 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								}).pipe(Effect.provideService(TenantDb, db));
 								const teams = teamPolicies(yield* teamGraph(db));
 								// a large batch as bounded statements of one transaction
-								const answers = yield* nativeCommits(db.transaction, live.publish,
+								const answers = yield* nativeCommits(
+									db.transaction,
+									live.publish,
 									chunked(rows).map((chunk) => {
 										const c = new Chain();
 										c.cte('idem', 'SELECT 1 AS active');
 										if (timer) c.assert(timerCurrent(c, timer), 'fingerprint');
-										noticeInsert(c, 'n', chunk, b.now, undefined, teams, m.workspace.signup?.policies, m.workspace);
+										noticeInsert(
+											c,
+											'n',
+											chunk,
+											b.now,
+											undefined,
+											teams,
+											m.workspace.signup?.policies,
+											m.workspace
+										);
 										return c;
 									}),
 									Schema.Struct({
@@ -943,34 +1110,54 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 										channels: Schema.Array(Schema.String),
 										next_due: Schema.NullOr(Schema.String)
 									}),
-									(c) => `(SELECT coalesce(jsonb_agg(title), '[]'::jsonb) FROM n_to WHERE member IS NULL AND coalesce("to"->>'channel', 'inbox') = 'inbox') AS unaddressed,
+									(
+										c
+									) => `(SELECT coalesce(jsonb_agg(title), '[]'::jsonb) FROM n_to WHERE member IS NULL AND coalesce("to"->>'channel', 'inbox') = 'inbox') AS unaddressed,
 									(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM n_to WHERE member IS NULL AND "to"->>'channel' <> 'inbox') AS channels,
 									(${next_due(c)})::text AS next_due`
 								);
-								yield* Effect.forEach(answers, (answer) => (answer.next_due === null ? Effect.void : wake.at(answer.next_due)), { discard: true });
+								yield* Effect.forEach(
+									answers,
+									(answer) => (answer.next_due === null ? Effect.void : wake.at(answer.next_due)),
+									{ discard: true }
+								);
 								for (const title of answers.flatMap((answer) => answer.unaddressed))
 									job?.warnings.push(`notify: '${title}' reached no member`);
 								// the messages its channel deliveries will queue, by the ids that delivery gives them
 								const channels = answers.flatMap((answer) => answer.channels);
-								const { sends } = channels.length > 0 ? yield* notice_sends(m, db, channels, activation.public_url) : { sends: [] };
+								const { sends } =
+									channels.length > 0
+										? yield* notice_sends(m, db, channels, activation.public_url)
+										: { sends: [] };
 								return { ok: true, value: { messages: sends.map((sent) => sent.id) } };
 							}
 							case 'send': {
 								if (call.to === null)
-									return cross_failure('invalid_input', 'ctx.send names its connection or instance');
+									return cross_failure(
+										'invalid_input',
+										'ctx.send names its connection or instance'
+									);
 								const message = yield* hold(call.message, call.bins ?? [], DELIVER);
 								const prepared = yield* prepareSend(m, db, call.to, message, crypto);
 								if ('error' in prepared) return cross_failure('invalid_input', prepared.error);
-								const id = job === undefined ? yield* newId : stableId('send', keyOf('send', call.to, call.message));
+								const id =
+									job === undefined
+										? yield* newId
+										: stableId('send', keyOf('send', call.to, call.message));
 								const value = yield* effect(
-									(c) => { sendPiece(c, { ...prepared, id }, b.now, true); },
+									(c) => {
+										sendPiece(c, { ...prepared, id }, b.now, true);
+									},
 									(c) => `to_jsonb(${c.p(id)}::text)`
 								);
 								return { ok: true, value };
 							}
 							case 'request': {
 								if (call.to === null)
-									return cross_failure('invalid_input', 'ctx.request names its connection or instance');
+									return cross_failure(
+										'invalid_input',
+										'ctx.request names its connection or instance'
+									);
 								const { to } = call;
 								return yield* instanceRequest(
 									{
@@ -1004,16 +1191,23 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 											logs,
 											db,
 											manages: (connection) =>
-												mayUpdate({ manifest: m, db, guest }, 'sys_integration', connection, authority, b).pipe(
-													Effect.map((may) => may === true)
-												)
+												mayUpdate(
+													{ manifest: m, db, guest },
+													'sys_integration',
+													connection,
+													authority,
+													b
+												).pipe(Effect.map((may) => may === true))
 										},
 										authority,
 										call.read
 									)
 								};
 							case 'file.emit':
-								return cross_failure('unsupported', 'file.emit is only available in file sync exports.');
+								return cross_failure(
+									'unsupported',
+									'file.emit is only available in file sync exports.'
+								);
 							default: {
 								const facts = factsOf(call);
 								if (facts.stores && !(yield* record))
@@ -1024,7 +1218,11 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 										error: { kind: 'invalid', message: 'this run cannot read file' }
 									};
 								// an inference's session is per attempt: a rerun's transcript is its own
-								const got = yield* facility(call, facts, `${run.attempts}:${keyOf(call._tag, '', call.args)}`);
+								const got = yield* facility(
+									call,
+									facts,
+									`${run.attempts}:${keyOf(call._tag, '', call.args)}`
+								);
 								yield* rememberFile(facts, got);
 								return got;
 							}
@@ -1032,100 +1230,112 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 					});
 					return call._tag === 'act' ? writeLane.withPermit(work) : work;
 				};
-				const outcome = yield* guest
-					.invoke(
-						{
-							id: `${run.id}:${run.attempts}`,
-							kind: modelEffect === undefined ? 'automation' : 'effect',
-							target: run.automation,
-							input:
-								modelEffect === undefined
-									? withInputDefaults(m.automations[run.automation]?.input, input, b)
-									: input,
-							ctx: {
-								actor: holder.actor,
-								now: b.now,
-								today: b.today,
-								tz: b.tz,
-								seed: run.id,
-								attempt: run.attempts,
-								...(restoredScan === undefined ? {} : { $scan: restoredScan }),
-								...(modelEffect === undefined &&
-								m.automations[run.automation] !== undefined
-									? {
-											run: {
-												...(job === undefined ? {} : { id: run.id }),
-												// a run enqueued with no trigger (a seed pack's start) reads as the system's schedule
-												trigger: run.trigger ?? { kind: 'system' as const, cause: 'schedule' as const, key: null, at: b.now },
-												starter: asker === null ? null : {
-													id: asker,
-													policies: asked === null ? [] : asked.admin ? Object.keys(m.policies) : asked.policies
-												}
-											}
+				const outcome = yield* guest.invoke(
+					{
+						id: `${run.id}:${run.attempts}`,
+						kind: modelEffect === undefined ? 'automation' : 'effect',
+						target: run.automation,
+						input:
+							modelEffect === undefined
+								? withInputDefaults(m.automations[run.automation]?.input, input, b)
+								: input,
+						ctx: {
+							actor: holder.actor,
+							now: b.now,
+							today: b.today,
+							tz: b.tz,
+							seed: run.id,
+							attempt: run.attempts,
+							...(restoredScan === undefined ? {} : { $scan: restoredScan }),
+							...(modelEffect === undefined && m.automations[run.automation] !== undefined
+								? {
+										run: {
+											...(job === undefined ? {} : { id: run.id }),
+											// a run enqueued with no trigger (a seed pack's start) reads as the system's schedule
+											trigger: run.trigger ?? {
+												kind: 'system' as const,
+												cause: 'schedule' as const,
+												key: null,
+												at: b.now
+											},
+											starter:
+												asker === null
+													? null
+													: {
+															id: asker,
+															policies:
+																asked === null
+																	? []
+																	: asked.admin
+																		? Object.keys(m.policies)
+																		: asked.policies
+														}
 										}
-									: {})
-							},
-							budget: {
-								crossings: LIMITS.crossings.automation,
-								readBytes: LIMITS.readBytes
-							}
+									}
+								: {})
 						},
-						{
-							cross: (all) =>
-								Effect.gen(function* () {
-									const requests = all.flatMap((call) =>
-										call._tag === 'read' ? [call.read] : []
-									);
-									const answers = yield* readCaller(requests).pipe(
-										Effect.map((values) =>
-											values.map((value): CrossAnswer => ({ ok: true, value }))
-										),
-										Effect.catch((error): Effect.Effect<readonly CrossAnswer[]> =>
-											Effect.succeed(requests.map(() => failure(error)))
-										)
-									);
-									let index = 0;
-									return yield* Effect.forEach(all, (call): Effect.Effect<CrossAnswer> =>
-										call._tag === 'read'
-											? Effect.succeed(
-													answers[index++] ?? cross_failure('internal', 'the read returned no answer')
-												)
-											: crossing(call).pipe(
-													Effect.catch((error) => Effect.succeed(failure(error))),
-													(work) =>
-														job === undefined
-															? work
-															: Effect.raceFirst(
-																	work,
-																	Deferred.await(job.halt).pipe(
-																		Effect.as(cross_failure('stopped', 'The run was stopped.'))
-																	)
-																)
-												)
-									);
-								}).pipe(
-									Effect.catch((error) => Effect.succeed(all.map(() => failure(error))))
-								)
+						budget: {
+							crossings: LIMITS.crossings.automation,
+							readBytes: LIMITS.readBytes
 						}
-					);
+					},
+					{
+						cross: (all) =>
+							Effect.gen(function* () {
+								const requests = all.flatMap((call) => (call._tag === 'read' ? [call.read] : []));
+								const answers = yield* readCaller(requests).pipe(
+									Effect.map((values) => values.map((value): CrossAnswer => ({ ok: true, value }))),
+									Effect.catch((error): Effect.Effect<readonly CrossAnswer[]> =>
+										Effect.succeed(requests.map(() => failure(error)))
+									)
+								);
+								let index = 0;
+								return yield* Effect.forEach(all, (call): Effect.Effect<CrossAnswer> =>
+									call._tag === 'read'
+										? Effect.succeed(
+												answers[index++] ?? cross_failure('internal', 'the read returned no answer')
+											)
+										: crossing(call).pipe(
+												Effect.catch((error) => Effect.succeed(failure(error))),
+												(work) =>
+													job === undefined
+														? work
+														: Effect.raceFirst(
+																work,
+																Deferred.await(job.halt).pipe(
+																	Effect.as(cross_failure('stopped', 'The run was stopped.'))
+																)
+															)
+											)
+								);
+							}).pipe(Effect.catch((error) => Effect.succeed(all.map(() => failure(error)))))
+					}
+				);
 				if (outcome.kind !== 'ok') return outcome;
 				const retained = stagedSchedules.length > 0 ? priorReads.snapshot().guards : undefined;
 				if (job !== undefined) {
 					if (retained) job.scheduleReads = retained;
 					return outcome;
 				}
-				const output = yield* decodeOutput(m, m.automations[run.automation]?.output, outcome.output);
+				const output = yield* decodeOutput(
+					m,
+					m.automations[run.automation]?.output,
+					outcome.output
+				);
 				if (stagedSchedules.length > 0) {
 					const c = new Chain();
 					const next = scheduleChanges(c, stagedSchedules, yield* Clock.currentTimeMillis, 'true');
 					const write = scheduleWrite(c, db, retained, 'true');
-					const flushed = yield* nativeCommit(write, live.publish, c,
+					const flushed = yield* nativeCommit(
+						write,
+						live.publish,
+						c,
 						Schema.Struct({ ...CapturedResult.fields, next_due: Schema.NullOr(Schema.String) }),
-						`${next}::text AS next_due`).pipe(
-							Effect.catchIf(scheduleConflict, () => Effect.succeed(undefined))
-						);
+						`${next}::text AS next_due`
+					).pipe(Effect.catchIf(scheduleConflict, () => Effect.succeed(undefined)));
 					if (!flushed) return staleSchedule;
-					if (flushed.next_due === null || stagedSchedules.some((s) => s.kind === 'cancel')) yield* wake.settle(flushed.next_due);
+					if (flushed.next_due === null || stagedSchedules.some((s) => s.kind === 'cancel'))
+						yield* wake.settle(flushed.next_due);
 					else yield* wake.at(flushed.next_due);
 				}
 				return { kind: 'ok' as const, output };
@@ -1138,64 +1348,129 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 				})
 			);
 		};
-	const execute = Effect.fn('Automations.callBody')(function* (automation: string, input: Json, caller: Authority, trigger: RunTrigger): Effect.fn.Return<Outcome, EngineError> {
-		const spec = m.automations[automation];
-		if (spec === undefined || spec.mode !== 'call')
-			return yield* Effect.fail(FuselageError.make('invalid_input', 'admission', `'${automation}' is not a call-mode automation.`));
-		const decoded = decodeAutomationInput(spec.input, input);
-		if (decoded.problems.length > 0) return yield* Effect.fail(FuselageError.make('invalid_input', 'decode', decoded.problems.map((problem) => `${problem.path}: ${problem.message}`).join('; ')));
-		input = decoded.value ?? null;
-		const id = yield* newId;
-		const holder: Holder = { actor: { kind: 'system', run: id, by: { automation } }, policies: spec.policies, admin: false };
-		const outcome = yield* invoke({ id, automation, input, cause: 'start', depth: 0, attempts: 1, starter: null, trigger, caller }, holder, input).pipe(
-			// an answer that breaks its declared `output`, or a guest that never ran, fails here: a failed call all the same
-			Effect.catch((error) => Effect.succeed({ kind: 'failed' as const, error }))
-		);
-		if (outcome.kind === 'failed') {
-			// a call keeps no run row, so this line is all that is left of its failure
-			yield* logs.write({
-				event: 'call.failed',
-				severity: is_transient(outcome.error) ? 'warn' : 'error',
-				attributes: { automation, message: outcome.error.message.slice(0, 500) }
-			});
-			return yield* Effect.fail(outcome.error);
-		}
-		// a write that conflicted or is unknown ended the body as a refusal naming which (`finalOf`)
-		if (outcome.kind === 'refused')
-			return yield* decodeWriteOutcome(
-				outcome.code === 'conflict' || outcome.code === 'unknown'
-					? { ...outcome, kind: outcome.code }
-					: { ...outcome, code: outcome.code ?? 'refused' }
-			).pipe(Effect.mapError((error) => FuselageError.make('corrupt', 'guest', error.message, error)));
-		return { kind: 'committed' as const, output: outcome.output, records: [] };
-	});
-	const callBody = Effect.fn('Automations.callBodyAdmission')(function* (request: AutomationRequest): Effect.fn.Return<Outcome, EngineError> {
-		const spec = m.automations[request.automation];
-		if (spec === undefined || spec.mode !== 'call')
-			return yield* Effect.fail(FuselageError.make('invalid_input', 'admission', `'${request.automation}' is not a call-mode automation.`));
-		const admitted = yield* calls.admitAutomation({ ...request, inputs: [request.input] });
-		if ('kind' in admitted) return admitted;
-		const input = admitted[0];
-		if (input === undefined) return yield* Effect.fail(FuselageError.make('internal', 'admission', 'The admitted call has no input.'));
-		const answer = execute(
-			request.automation,
-			input,
-			request.authority,
-			triggerOf(request.authority, request.agent ?? request.authority.agent, request.bindings.now)
-		);
-		// a visitor learns that its call failed and how, never what its body threw
-		return yield* request.authority.actor.kind === 'visitor'
-			? Effect.catchTag(answer, 'FuselageError', (error) =>
-					Effect.fail(FuselageError.make(error.code, error.phase, '', error)))
-			: answer;
-	});
-	const call = Effect.fn('Automations.call')(function* (request: AutomationRequest) {
-		const id = yield* newId;
-		return yield* Effect.acquireUseRelease(
-			Effect.sync(() => { if (parking.parked) return false; parking.enter(id); return true; }),
-			(entered): Effect.Effect<Outcome, EngineError> => entered ? callBody(request).pipe(madeByCaller(request.authority, id)) : Effect.succeed({ kind: 'refused', code: 'release_changed', message: 'The workspace is switching release; try again.' }),
-			(entered) => Effect.sync(() => { if (entered) parking.leave(id); })
-		);
-	});
-	return { invoke, call, park: parking.park };
-}));
+		const execute = Effect.fn('Automations.callBody')(function* (
+			automation: string,
+			input: Json,
+			caller: Authority,
+			trigger: RunTrigger
+		): Effect.fn.Return<Outcome, EngineError> {
+			const spec = m.automations[automation];
+			if (spec === undefined || spec.mode !== 'call')
+				return yield* Effect.fail(
+					FuselageError.make(
+						'invalid_input',
+						'admission',
+						`'${automation}' is not a call-mode automation.`
+					)
+				);
+			const decoded = decodeAutomationInput(spec.input, input);
+			if (decoded.problems.length > 0)
+				return yield* Effect.fail(
+					FuselageError.make(
+						'invalid_input',
+						'decode',
+						decoded.problems.map((problem) => `${problem.path}: ${problem.message}`).join('; ')
+					)
+				);
+			input = decoded.value ?? null;
+			const id = yield* newId;
+			const holder: Holder = {
+				actor: { kind: 'system', run: id, by: { automation } },
+				policies: spec.policies,
+				admin: false
+			};
+			const outcome = yield* invoke(
+				{
+					id,
+					automation,
+					input,
+					cause: 'start',
+					depth: 0,
+					attempts: 1,
+					starter: null,
+					trigger,
+					caller
+				},
+				holder,
+				input
+			).pipe(
+				// an answer that breaks its declared `output`, or a guest that never ran, fails here: a failed call all the same
+				Effect.catch((error) => Effect.succeed({ kind: 'failed' as const, error }))
+			);
+			if (outcome.kind === 'failed') {
+				// a call keeps no run row, so this line is all that is left of its failure
+				yield* logs.write({
+					event: 'call.failed',
+					severity: is_transient(outcome.error) ? 'warn' : 'error',
+					attributes: { automation, message: outcome.error.message.slice(0, 500) }
+				});
+				return yield* Effect.fail(outcome.error);
+			}
+			// a write that conflicted or is unknown ended the body as a refusal naming which (`finalOf`)
+			if (outcome.kind === 'refused')
+				return yield* decodeWriteOutcome(
+					outcome.code === 'conflict' || outcome.code === 'unknown'
+						? { ...outcome, kind: outcome.code }
+						: { ...outcome, code: outcome.code ?? 'refused' }
+				).pipe(
+					Effect.mapError((error) => FuselageError.make('corrupt', 'guest', error.message, error))
+				);
+			return { kind: 'committed' as const, output: outcome.output, records: [] };
+		});
+		const callBody = Effect.fn('Automations.callBodyAdmission')(function* (
+			request: AutomationRequest
+		): Effect.fn.Return<Outcome, EngineError> {
+			const spec = m.automations[request.automation];
+			if (spec === undefined || spec.mode !== 'call')
+				return yield* Effect.fail(
+					FuselageError.make(
+						'invalid_input',
+						'admission',
+						`'${request.automation}' is not a call-mode automation.`
+					)
+				);
+			const admitted = yield* calls.admitAutomation({ ...request, inputs: [request.input] });
+			if ('kind' in admitted) return admitted;
+			const input = admitted[0];
+			if (input === undefined)
+				return yield* Effect.fail(
+					FuselageError.make('internal', 'admission', 'The admitted call has no input.')
+				);
+			const answer = execute(
+				request.automation,
+				input,
+				request.authority,
+				triggerOf(request.authority, request.agent ?? request.authority.agent, request.bindings.now)
+			);
+			// a visitor learns that its call failed and how, never what its body threw
+			return yield* request.authority.actor.kind === 'visitor'
+				? Effect.catchTag(answer, 'FuselageError', (error) =>
+						Effect.fail(FuselageError.make(error.code, error.phase, '', error))
+					)
+				: answer;
+		});
+		const call = Effect.fn('Automations.call')(function* (request: AutomationRequest) {
+			const id = yield* newId;
+			return yield* Effect.acquireUseRelease(
+				Effect.sync(() => {
+					if (parking.parked) return false;
+					parking.enter(id);
+					return true;
+				}),
+				(entered): Effect.Effect<Outcome, EngineError> =>
+					entered
+						? callBody(request).pipe(madeByCaller(request.authority, id))
+						: Effect.succeed({
+								kind: 'refused',
+								code: 'release_changed',
+								message: 'The workspace is switching release; try again.'
+							}),
+				(entered) =>
+					Effect.sync(() => {
+						if (entered) parking.leave(id);
+					})
+			);
+		});
+		return { invoke, call, park: parking.park };
+	})
+);

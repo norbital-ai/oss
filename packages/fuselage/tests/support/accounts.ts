@@ -5,7 +5,12 @@ import type { Row } from '../../src/engine/system/rows.ts';
 
 /** Explicit native test rows, never a public seed pack; omitted status stays unpaired. */
 export type RuntimeAccount = Pick<Row<'sys_integration'>, 'id' | 'integration'> &
-	Partial<Pick<Row<'sys_integration'>, 'name' | 'owner' | 'active' | 'listen' | 'configuration' | 'status'>>;
+	Partial<
+		Pick<
+			Row<'sys_integration'>,
+			'name' | 'owner' | 'active' | 'listen' | 'configuration' | 'status'
+		>
+	>;
 
 export const seed_accounts = Effect.fn('Test.seed_accounts')(function* (
 	db: TenantDbShape,
@@ -28,7 +33,10 @@ export const seed_accounts = Effect.fn('Test.seed_accounts')(function* (
 		});
 });
 
-export const with_accounts = <A, E, R>(base: Layer.Layer<A, E, R>, accounts: readonly RuntimeAccount[]) =>
+export const with_accounts = <A, E, R>(
+	base: Layer.Layer<A, E, R>,
+	accounts: readonly RuntimeAccount[]
+) =>
 	Layer.effectDiscard(Effect.flatMap(TestWorkspace, ({ db }) => seed_accounts(db, accounts))).pipe(
 		Layer.provideMerge(base)
 	);

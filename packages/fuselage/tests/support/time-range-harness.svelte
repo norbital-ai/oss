@@ -2,11 +2,7 @@
 	import { untrack } from 'svelte';
 	import { TimeRangeInput, type UiContext, type Value } from '@norbital-ai/ui';
 
-	let {
-		ctx,
-		initial,
-		changes
-	}: { ctx: UiContext; initial: Value; changes: Value[] } = $props();
+	let { ctx, initial, changes }: { ctx: UiContext; initial: Value; changes: Value[] } = $props();
 	let value = $state(untrack(() => initial));
 </script>
 

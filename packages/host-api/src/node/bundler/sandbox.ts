@@ -55,15 +55,29 @@ export const confined = (
 	const reads = readable(script),
 		node = realpathSync(process.execPath),
 		prefix = dirname(dirname(node));
-	const argv = [
-		node,
-		...flags,
-		'--permission',
-		'--allow-addons',
-		...reads.map((path) => `--allow-fs-read=${path}`),
-		script
-	];
-	if (tool === SANDBOX)
+	const isBun = 'Bun' in globalThis;
+	const argv = isBun
+		? [node, ...flags, script]
+		: [
+				node,
+				...flags,
+				'--permission',
+				'--allow-addons',
+				...reads.map((path) => `--allow-fs-read=${path}`),
+				script
+			];
+	if (tool === SANDBOX) {
+		const ancestors: string[] = [];
+		for (let dir = dirname(script); dir !== dirname(dir); dir = dirname(dir)) {
+			ancestors.push(dir);
+			if (existsSync(join(dir, 'node_modules', 'rolldown'))) break;
+		}
+		const ancestorRules = ancestors
+			.flatMap((dir) => [
+				`(literal ${quote(dir)})`,
+				`(literal ${quote(join(dir, 'package.json'))})`
+			])
+			.join(' ');
 		return [
 			tool,
 			'-p',
@@ -74,10 +88,11 @@ export const confined = (
 (deny process-exec*)
 (allow process-exec* (literal ${quote(node)}))
 (deny file-read* (subpath "/Users") (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/private/etc") (subpath "/Volumes") (subpath "/opt"))
-(allow file-read* (subpath "/opt/homebrew/Cellar") (subpath "/opt/homebrew/opt") (subpath ${quote(prefix)}) ${reads.map((path) => `(subpath ${quote(path)})`).join(' ')})
+(allow file-read* (subpath "/opt/homebrew/Cellar") (subpath "/opt/homebrew/opt") (subpath ${quote(prefix)}) ${ancestorRules} ${reads.map((path) => `(subpath ${quote(path)})`).join(' ')})
 (allow file-read-metadata)`,
 			...argv
 		];
+	}
 	return [
 		tool,
 		'--unshare-all',

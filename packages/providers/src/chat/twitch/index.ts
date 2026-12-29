@@ -238,7 +238,9 @@ export const twitch: ChatPlatform<'webhook'> = {
 				}
 				if (type === 'user.whisper.message') {
 					const message = await Schema.decodeUnknownPromise(Whisper)(event);
-					return message.from_user_id === me ? nothing() : { messages: [whisper(message, sent_at)] };
+					return message.from_user_id === me
+						? nothing()
+						: { messages: [whisper(message, sent_at)] };
 				}
 				return nothing();
 			},

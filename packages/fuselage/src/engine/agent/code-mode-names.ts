@@ -49,18 +49,38 @@ const sharedParts = (m: EngineManifest): ReadonlyMap<string, string> => {
 	const own = <T>(of: { readonly [name: string]: T }, system: { readonly [name: string]: T }) =>
 		Object.entries(of).filter(([name, spec]) => system[name] !== spec);
 	const parts = new Map([
-		['models', record(own(m.models, SYSTEM.models).map(([name, spec]) => [name, literal(spec, `${INDENT}\t`)]))],
+		[
+			'models',
+			record(
+				own(m.models, SYSTEM.models).map(([name, spec]) => [name, literal(spec, `${INDENT}\t`)])
+			)
+		],
 		[
 			'relationships',
-			record(own(m.relationships, SYSTEM.relationships).map(([name, spec]) => [name, literal(spec, `${INDENT}\t`)]))
+			record(
+				own(m.relationships, SYSTEM.relationships).map(([name, spec]) => [
+					name,
+					literal(spec, `${INDENT}\t`)
+				])
+			)
 		],
 		[
 			'custom_fields',
-			record(Object.entries(m.custom_fields).map(([name, spec]) => [name, `{ spec: ${literal(spec, `${INDENT}\t`)} }`]))
+			record(
+				Object.entries(m.custom_fields).map(([name, spec]) => [
+					name,
+					`{ spec: ${literal(spec, `${INDENT}\t`)} }`
+				])
+			)
 		],
 		[
 			'integrations',
-			record(own(m.integrations, SYSTEM.integrations).map(([name, spec]) => [name, `{ spec: ${literal(spec, `${INDENT}\t`)} }`]))
+			record(
+				own(m.integrations, SYSTEM.integrations).map(([name, spec]) => [
+					name,
+					`{ spec: ${literal(spec, `${INDENT}\t`)} }`
+				])
+			)
 		],
 		['policies', record(Object.keys(m.policies).map((name) => [name, '{}']))],
 		['workspace', literal(m.workspace, INDENT)]
@@ -99,7 +119,9 @@ export function scriptNames(m: EngineManifest, a: Authority, scope: WorkspaceSco
 					create !== undefined && scope.acts.has(`${root}.create`)
 						? {
 								columns: granted(create.columns, may('create')),
-								...(create.filled === undefined ? {} : { filled: granted(create.filled, may('create')) })
+								...(create.filled === undefined
+									? {}
+									: { filled: granted(create.filled, may('create')) })
 							}
 						: undefined,
 				update:
@@ -108,11 +130,18 @@ export function scriptNames(m: EngineManifest, a: Authority, scope: WorkspaceSco
 						: undefined,
 				delete: removed !== undefined && scope.acts.has(`${root}.delete`) ? {} : undefined
 			},
-			held = Object.fromEntries(Object.entries(syncs).filter(([sync]) => scope.syncs.has(`${root}.${sync}`)));
+			held = Object.fromEntries(
+				Object.entries(syncs).filter(([sync]) => scope.syncs.has(`${root}.${sync}`))
+			);
 		// (a layer only a write names leads somewhere too)
 		for (const [path, model] of Object.entries(layers(m)[root] ?? {})) models.set(path, model);
 		// (a model that is neither read nor written here is none a script may name)
-		if (queries.length === 0 && Object.values(writes).every((write) => write === undefined) && Object.keys(held).length === 0) continue;
+		if (
+			queries.length === 0 &&
+			Object.values(writes).every((write) => write === undefined) &&
+			Object.keys(held).length === 0
+		)
+			continue;
 		exposures.push([
 			root,
 			`{ queries: { ${queries.map(([query, type]) => `${key(query)}: ${type}`).join('; ')} } } & ${literal({ ...writes, syncs: held })}`

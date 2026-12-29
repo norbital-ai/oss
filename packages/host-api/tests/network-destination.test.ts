@@ -61,17 +61,25 @@ it.effect(
 		})
 );
 
-it.effect('normalizes bracketed IPv6 at TCP and HTTP admission without weakening the loopback guard', () =>
-	Effect.gen(function* () {
-		const address = '2606:4700:4700::1111';
-		expect(yield* public_destination(`[${address}]`, 443)).toMatchObject({
-			hostname: address,
-			addresses: [{ address, family: 6 }]
-		});
-		expect(yield* public_addresses(new URL(`https://[${address}]/`))).toEqual([{ address, family: 6 }]);
-		expect(yield* Effect.flip(public_addresses(new URL('https://[::1]/')))).toMatchObject({ kind: 'invalid' });
-		expect(yield* public_addresses(new URL('http://[::1]:8000/'), undefined, true)).toEqual([{ address: '::1', family: 6 }]);
-	})
+it.effect(
+	'normalizes bracketed IPv6 at TCP and HTTP admission without weakening the loopback guard',
+	() =>
+		Effect.gen(function* () {
+			const address = '2606:4700:4700::1111';
+			expect(yield* public_destination(`[${address}]`, 443)).toMatchObject({
+				hostname: address,
+				addresses: [{ address, family: 6 }]
+			});
+			expect(yield* public_addresses(new URL(`https://[${address}]/`))).toEqual([
+				{ address, family: 6 }
+			]);
+			expect(yield* Effect.flip(public_addresses(new URL('https://[::1]/')))).toMatchObject({
+				kind: 'invalid'
+			});
+			expect(yield* public_addresses(new URL('http://[::1]:8000/'), undefined, true)).toEqual([
+				{ address: '::1', family: 6 }
+			]);
+		})
 );
 
 it.effect(
@@ -115,7 +123,9 @@ it.effect("refuses the platform's own public address on every port, published or
 			['9.9.9.9', 5432],
 			['2620:fe::fe', 22]
 		] as const)
-			expect(yield* Effect.flip(public_destination(address, port))).toMatchObject({ kind: 'invalid' });
+			expect(yield* Effect.flip(public_destination(address, port))).toMatchObject({
+				kind: 'invalid'
+			});
 		expect((yield* public_destination('9.9.9.10', 3000)).address.address).toBe('9.9.9.10');
 	})
 );

@@ -15,17 +15,18 @@ import './support/shell.css';
 
 // Print readiness includes lazy chart imports, drawing and font loading.
 // Observe the same signal as the host instead of racing Vite's first transform.
-const printReady = () => new Promise<void>((resolve) => {
-	const root = document.documentElement;
-	const check = () => {
-		if (!root.dataset['fuselagePrint']) return;
-		observer.disconnect();
-		resolve();
-	};
-	const observer = new MutationObserver(check);
-	observer.observe(root, { attributes: true, attributeFilter: ['data-fuselage-print'] });
-	check();
-});
+const printReady = () =>
+	new Promise<void>((resolve) => {
+		const root = document.documentElement;
+		const check = () => {
+			if (!root.dataset['fuselagePrint']) return;
+			observer.disconnect();
+			resolve();
+		};
+		const observer = new MutationObserver(check);
+		observer.observe(root, { attributes: true, attributeFilter: ['data-fuselage-print'] });
+		check();
+	});
 
 const catalog = {
 	jobs: {

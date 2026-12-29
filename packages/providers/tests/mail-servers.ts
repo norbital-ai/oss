@@ -51,7 +51,9 @@ export async function fakeImap(o: {
 				.map((m) => m.uid)
 				.filter((uid) =>
 					set.split(',').some((part) => {
-						const [a = Number.NaN, b = a] = part.split(':').map((x) => (x === '*' ? max : Number(x)));
+						const [a = Number.NaN, b = a] = part
+							.split(':')
+							.map((x) => (x === '*' ? max : Number(x)));
 						const [lo, hi] = [Math.min(a, b), Math.max(a, b)];
 						return uid >= lo && uid <= hi;
 					})

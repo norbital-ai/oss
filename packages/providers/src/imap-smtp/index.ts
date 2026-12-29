@@ -232,7 +232,9 @@ const open = Effect.fn('Mailbox.open')(function* (
 		| { readonly state: 'connected'; readonly box: Mailbox }
 		| { readonly state: 'reconnecting'; readonly box: Mailbox; readonly detail: string }
 		| { readonly state: 'error'; readonly error: string; readonly box: Mailbox | null };
-	const initialBox = Option.getOrNull(Schema.decodeUnknownOption(Mailbox)(stored.get('credential')));
+	const initialBox = Option.getOrNull(
+		Schema.decodeUnknownOption(Mailbox)(stored.get('credential'))
+	);
 	let phase: Phase =
 		initialBox === null ? { state: 'unpaired' } : { state: 'connecting', box: initialBox };
 	const currentBox = (): Mailbox | null => ('box' in phase ? phase.box : null);
@@ -566,11 +568,15 @@ const open = Effect.fn('Mailbox.open')(function* (
 			query.get('state') ?? '',
 			() => (phase.state === 'pairing' ? phase.pending : null),
 			() =>
-				page("This sign-in is unknown or has expired. Start again from the integration's setup.", false),
+				page(
+					"This sign-in is unknown or has expired. Start again from the integration's setup.",
+					false
+				),
 			(pairing) =>
 				Effect.gen(function* () {
 					const existing = currentBox();
-					phase = existing === null ? { state: 'unpaired' } : { state: 'connecting', box: existing };
+					phase =
+						existing === null ? { state: 'unpaired' } : { state: 'connecting', box: existing };
 					return yield* Effect.gen(function* () {
 						const error = query.get('error');
 						if (error !== null)
@@ -671,9 +677,7 @@ const open = Effect.fn('Mailbox.open')(function* (
 			),
 		close: FiberHandle.clear(supervisor),
 		reconcile: (thread: string, since: string) =>
-			reconciling === null
-				? Effect.fail(notConnected('the mailbox'))
-				: reconciling(thread, since),
+			reconciling === null ? Effect.fail(notConnected('the mailbox')) : reconciling(thread, since),
 		send: (message: Json, files: readonly OutboundAttachment[] = []) =>
 			Effect.gen(function* () {
 				if (personal)

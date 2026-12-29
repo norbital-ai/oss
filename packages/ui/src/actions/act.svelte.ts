@@ -8,7 +8,8 @@ import { notify } from './outcome.js';
 
 /** What a held or queued write answers; any other success is a commit. */
 const held = (value: unknown): value is { kind: 'pending_approval' | 'running' } =>
-	Predicate.hasProperty(value, 'kind') && (value.kind === 'pending_approval' || value.kind === 'running');
+	Predicate.hasProperty(value, 'kind') &&
+	(value.kind === 'pending_approval' || value.kind === 'running');
 
 /**
  * A page's writes in one call each (call it while the component initializes): `const save = use_act(ctx)`, then
@@ -49,7 +50,11 @@ export function use_act(ctx: UiContext) {
 						Effect.sync(() => {
 							notify(
 								fuselage,
-								held(success) ? success : starts_run(effect) ? { kind: 'running' } : { kind: 'committed' },
+								held(success)
+									? success
+									: starts_run(effect)
+										? { kind: 'running' }
+										: { kind: 'committed' },
 								options.saved
 							);
 							if (starts_run(effect)) follow_run(ctx, effect);

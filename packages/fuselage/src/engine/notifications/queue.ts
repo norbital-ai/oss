@@ -28,8 +28,10 @@ export function noticePiece(c: Chain, name: string, statement: string): string {
 		returning: 'id, member, to_jsonb(sys_notification) AS image'
 	});
 	for (const [automation, where] of Object.entries({
-		[NOTICE_DELIVER]: "coalesce(n.image->'recipient'->>'channel', 'inbox') <> 'inbox' AND n.member IS NULL",
-		[NOTICE_PUSH]: "coalesce(n.image->'recipient'->>'channel', 'inbox') = 'inbox' AND EXISTS (SELECT 1 FROM fus_push_subscriptions)",
+		[NOTICE_DELIVER]:
+			"coalesce(n.image->'recipient'->>'channel', 'inbox') <> 'inbox' AND n.member IS NULL",
+		[NOTICE_PUSH]:
+			"coalesce(n.image->'recipient'->>'channel', 'inbox') = 'inbox' AND EXISTS (SELECT 1 FROM fus_push_subscriptions)",
 		[NOTICE_MAIL]: `coalesce(n.image->'recipient'->>'channel', 'inbox') = 'inbox' AND (n.image->'recipient'->>'email')::boolean IS TRUE AND n.member IS NOT NULL AND EXISTS (SELECT 1 FROM sys_user u WHERE u.id = n.member AND u.active AND ${MAILABLE})`,
 		[NOTICE_SMS]: `coalesce(n.image->'recipient'->>'channel', 'inbox') = 'inbox' AND (n.image->'recipient'->>'sms')::boolean IS TRUE AND n.member IS NOT NULL AND EXISTS (SELECT 1 FROM sys_user u WHERE u.id = n.member AND u.active AND ${TEXTABLE})`
 	}))

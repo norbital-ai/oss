@@ -5,7 +5,9 @@ import { After } from './read-request.ts';
 import type { Id, Json } from '../decl/values.ts';
 import type { AuditDetail, AuditLine, LogLine, Settings } from '../decl/workspace-client.ts';
 
-const Instant = Schema.String.check(Schema.makeFilter((v) => !Number.isNaN(Date.parse(v)) || 'an ISO instant'));
+const Instant = Schema.String.check(
+	Schema.makeFilter((v) => !Number.isNaN(Date.parse(v)) || 'an ISO instant')
+);
 /** What `ctx.audit.list` is asked. */
 export const AuditRead = Schema.Struct({ ...AuditQuery.fields, after: After });
 const Level = Schema.Literals(['info', 'warn', 'error']);
@@ -49,8 +51,13 @@ export const LogsAnswer = Schema.Struct({
 	next: Schema.NullOr(Schema.String)
 });
 
-const InvitationId = Schema.declare((value: unknown): value is Id<'sys_invitation'> => typeof value === 'string');
-export const InvitedAnswer = Schema.Struct({ ids: Schema.Array(InvitationId), failed: Schema.Array(InvitationId) });
+const InvitationId = Schema.declare(
+	(value: unknown): value is Id<'sys_invitation'> => typeof value === 'string'
+);
+export const InvitedAnswer = Schema.Struct({
+	ids: Schema.Array(InvitationId),
+	failed: Schema.Array(InvitationId)
+});
 export const InvitationAnswer = Schema.Struct({ id: InvitationId });
 /** What `ctx.settings` does, by the name of its method. */
 export const SETTINGS_OPS = [
@@ -74,8 +81,10 @@ const line = {
 	record: Schema.NullOr(Schema.String),
 	revision: Schema.NullOr(Schema.Number)
 };
-export const AuditLinesAnswer: Schema.Decoder<{ readonly rows: readonly AuditLine[]; readonly next: string | null }> =
-	Schema.Struct({ rows: Schema.Array(Schema.Struct(line)), next: Schema.NullOr(Schema.String) });
+export const AuditLinesAnswer: Schema.Decoder<{
+	readonly rows: readonly AuditLine[];
+	readonly next: string | null;
+}> = Schema.Struct({ rows: Schema.Array(Schema.Struct(line)), next: Schema.NullOr(Schema.String) });
 export const AuditDetailAnswer: Schema.Decoder<AuditDetail | null> = Schema.NullOr(
 	Schema.Struct({ ...line, payload: AuditRecord.fields.payload })
 );

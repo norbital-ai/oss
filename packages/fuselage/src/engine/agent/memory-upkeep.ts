@@ -20,7 +20,13 @@ import { Ai, Logs } from '../ports.ts';
 import { iso } from '../runs/time.ts';
 import { Wake, type RunHandler } from '../services.ts';
 import { infer_facility } from './infer.ts';
-import { MEMORY_UPKEEP_RUN, announceQueued, memoryUpkeep, queueRuns, recordPass } from './memory.ts';
+import {
+	MEMORY_UPKEEP_RUN,
+	announceQueued,
+	memoryUpkeep,
+	queueRuns,
+	recordPass
+} from './memory.ts';
 
 const { notes: PASS, related: RELATED, chars: CHARS } = LIMITS.memory.upkeep;
 const CONCEPTS = 6,
@@ -77,7 +83,11 @@ const BRIEF = `You keep a team assistant's memory tidy. Each note is a short tit
 For each note you review, name 1 to ${CONCEPTS} concepts it is about: short phrases a colleague might ask with, including words the note itself does not use (for "Net 30 for Acme": "payment terms", "when Acme pays", "invoice due date"). "reason" says why in one sentence. When unsure, keep. Never decide on a note not marked "review", and never name a "by" from another group.`;
 
 /** A decision checked against what the pass read, as it applies to the note it is about. */
-type Verdict = { readonly note: Read; readonly concepts: readonly string[]; readonly reason: string } & (
+type Verdict = {
+	readonly note: Read;
+	readonly concepts: readonly string[];
+	readonly reason: string;
+} & (
 	| { readonly kind: 'keep' }
 	| { readonly kind: 'obsolete' }
 	| { readonly kind: 'superseded'; readonly by: Read; readonly merged: string | null }
@@ -85,12 +95,21 @@ type Verdict = { readonly note: Read; readonly concepts: readonly string[]; read
 /** The concepts a decision names, once each, as many and as long as a note keeps. */
 const conceptsOf = (named: readonly string[]): readonly string[] =>
 	EffectArray.dedupeWith(
-		named.map((concept) => concept.trim()).filter((concept) => concept !== '' && concept.length <= CONCEPT),
+		named
+			.map((concept) => concept.trim())
+			.filter((concept) => concept !== '' && concept.length <= CONCEPT),
 		(a, b) => a.toLowerCase() === b.toLowerCase()
 	).slice(0, CONCEPTS);
 /** What a decision does, given the notes shown by ref and those under review not yet decided; else why it is set aside. */
 const verdictOf = (
-	{ note: ref, verdict, by: replacement, merged: text, concepts: named, reason }: typeof Decision.Type,
+	{
+		note: ref,
+		verdict,
+		by: replacement,
+		merged: text,
+		concepts: named,
+		reason
+	}: typeof Decision.Type,
 	refs: ReadonlyMap<string, Read>,
 	review: readonly Read[],
 	decided: ReadonlyMap<string, Verdict>
@@ -146,7 +165,9 @@ type Reading = {
 	/** Notes this pass leaves unread. */
 	readonly left: boolean;
 };
-const reading = Effect.fnUntraced(function* (db: TenantDbShape): Effect.fn.Return<Reading, DbError | FuselageError> {
+const reading = Effect.fnUntraced(function* (
+	db: TenantDbShape
+): Effect.fn.Return<Reading, DbError | FuselageError> {
 	const unread = yield* db.rows(
 		Read,
 		sql(`SELECT m.id::text AS id, m.owner, m.title, m.text, m.revision, to_json(m.updated_at)#>>'{}' AS at
@@ -177,7 +198,9 @@ const reading = Effect.fnUntraced(function* (db: TenantDbShape): Effect.fn.Retur
 		review: Read[] = [];
 	let chars = 0;
 	for (const note of oldest) {
-		const added = [note, ...related.filter((r) => r.near === note.id)].filter((n) => !shown.has(n.id));
+		const added = [note, ...related.filter((r) => r.near === note.id)].filter(
+			(n) => !shown.has(n.id)
+		);
 		chars += added.reduce((sum, n) => sum + n.title.length + n.text.length, 0);
 		if (review.length > 0 && chars > CHARS) break;
 		for (const n of added) shown.set(n.id, n);
@@ -219,7 +242,9 @@ const decide = Effect.fnUntraced(function* (
 				output: { json_schema: OUTPUT }
 			}
 		]
-	}).pipe(Effect.mapError((failure) => FuselageError.make(failure.kind, 'facility', failure.message)));
+	}).pipe(
+		Effect.mapError((failure) => FuselageError.make(failure.kind, 'facility', failure.message))
+	);
 	if (!answer.ok)
 		return yield* answer.error.kind === 'unavailable'
 			? FuselageError.make('unavailable', 'facility', answer.error.reason)
@@ -278,7 +303,10 @@ type PassPorts = {
 	readonly wake: Wake['Service'];
 	readonly infer: ReturnType<typeof infer_facility>;
 };
-const upkeepPass = Effect.fnUntraced(function* ({ db, audit, logs, wake, infer }: PassPorts, run: string) {
+const upkeepPass = Effect.fnUntraced(function* (
+	{ db, audit, logs, wake, infer }: PassPorts,
+	run: string
+) {
 	if (!(yield* memoryUpkeep(db)).on) return { off: true };
 	const { review, shown, left } = yield* reading(db);
 	if (review.length === 0) return { reviewed: 0 };

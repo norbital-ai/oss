@@ -16,45 +16,24 @@ import {
 import { lookup } from 'node:dns/promises';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import { BlockList, isIP, Socket, type LookupFunction } from 'node:net';
+import { Socket, type LookupFunction } from 'node:net';
 import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
+import {
+	isLoopbackIp,
+	isPublicWebAddress,
+	parseIpAddress,
+	stepRedirectHop,
+	type ParsedIp
+} from './net.kernel.ts';
 
 /** The most one public web page may send; a longer one is refused. */
 export const WEB_PAGE_BYTE_LIMIT = 2 * 1024 * 1024;
 
-const excluded = new BlockList();
-for (const [network, prefix] of [
-	['0.0.0.0', 8],
-	['10.0.0.0', 8],
-	['100.64.0.0', 10],
-	['127.0.0.0', 8],
-	['169.254.0.0', 16],
-	['172.16.0.0', 12],
-	['192.0.0.0', 24],
-	['192.0.2.0', 24],
-	['192.168.0.0', 16],
-	['198.18.0.0', 15],
-	['198.51.100.0', 24],
-	['203.0.113.0', 24],
-	['224.0.0.0', 3]
-] as const)
-	excluded.addSubnet(network, prefix, 'ipv4');
-const globalV6 = new BlockList();
-globalV6.addSubnet('2000::', 3, 'ipv6');
-for (const [network, prefix] of [
-	['2001::', 32],
-	['2001:db8::', 32],
-	['2002::', 16]
-] as const)
-	excluded.addSubnet(network, prefix, 'ipv6');
+const refusedPlatform: ParsedIp[] = [];
 
-export const is_public_web_address = (address: string): boolean => {
-	const family = isIP(address);
-	return family === 4
-		? !excluded.check(address, 'ipv4')
-		: family === 6 && globalV6.check(address, 'ipv6') && !excluded.check(address, 'ipv6');
-};
+export const is_public_web_address = (address: string): boolean =>
+	isPublicWebAddress(address, refusedPlatform);
 
 /**
  * The host's own public addresses: once refused, no outbound request, redirect hop, tunnel or TCP connection reaches
@@ -62,9 +41,10 @@ export const is_public_web_address = (address: string): boolean => {
  */
 export const refuse_platform_addresses = (addresses: Iterable<string>): void => {
 	for (const address of addresses) {
-		const family = isIP(address);
-		if (family === 0) throw new Error(`A platform address must be an IP address: ${address}`);
-		excluded.addAddress(address, family === 4 ? 'ipv4' : 'ipv6');
+		const parsed = parseIpAddress(address);
+		if (parsed === undefined)
+			throw new Error(`A platform address must be an IP address: ${address}`);
+		refusedPlatform.push(parsed);
 	}
 };
 
@@ -89,12 +69,16 @@ export const public_destination = Effect.fn('Network.public_destination')(functi
 		/[\s\/\\@%?#\x00-\x1f]/.test(host)
 	)
 		return yield* Effect.fail(FacilityFailure.invalid('The outbound hostname or port is invalid.'));
-	const addresses = isIP(host)
-		? [{ address: host, family: isIP(host) }]
-		: yield* Port.attempt('network', () => resolve(host));
+	const hostIp = parseIpAddress(host);
+	const addresses =
+		hostIp !== undefined
+			? [{ address: host, family: hostIp.family }]
+			: yield* Port.attempt('network', () => resolve(host));
 	if (
 		addresses.some(
-			(entry) => isIP(entry.address) !== entry.family || !is_public_web_address(entry.address)
+			(entry) =>
+				parseIpAddress(entry.address)?.family !== entry.family ||
+				!is_public_web_address(entry.address)
 		)
 	)
 		return yield* Effect.fail(
@@ -102,7 +86,9 @@ export const public_destination = Effect.fn('Network.public_destination')(functi
 		);
 	const address = addresses.find((entry) => entry.family === 4) ?? addresses[0];
 	if (address === undefined)
-		return yield* Effect.fail(FacilityFailure.invalid('The outbound hostname resolved to no addresses.'));
+		return yield* Effect.fail(
+			FacilityFailure.invalid('The outbound hostname resolved to no addresses.')
+		);
 	return { hostname: host, port, address, addresses };
 });
 
@@ -181,8 +167,6 @@ export const connect_public = Effect.fn('Network.connect_public')(function* (
 
 const isLoopbackName = (host: string): boolean =>
 	host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1' || host === '::1';
-const isLoopbackAddress = (address: string): boolean =>
-	address === '::1' || address.startsWith('127.');
 
 /**
  * The addresses `url` may be reached on: HTTPS on 443 without credentials, every resolved address public. `allowLoopback`
@@ -206,16 +190,17 @@ export const public_addresses = (
 			(!loopback && (url.protocol !== 'https:' || (url.port && url.port !== '443')))
 		)
 			return yield* Effect.fail(
-				FacilityFailure.invalid('Outbound requests require HTTPS without credentials or custom ports.')
+				FacilityFailure.invalid(
+					'Outbound requests require HTTPS without credentials or custom ports.'
+				)
 			);
 		if (!loopback) return (yield* public_destination(hostname, 443, resolve)).addresses;
-		const addresses = isIP(hostname)
-			? [{ address: hostname, family: isIP(hostname) }]
-			: yield* Port.attempt('web', () => resolve(hostname));
-		if (
-			addresses.length === 0 ||
-			addresses.some((entry) => !isLoopbackAddress(entry.address))
-		)
+		const loopbackIp = parseIpAddress(hostname);
+		const addresses =
+			loopbackIp !== undefined
+				? [{ address: hostname, family: loopbackIp.family }]
+				: yield* Port.attempt('web', () => resolve(hostname));
+		if (addresses.length === 0 || addresses.some((entry) => !isLoopbackIp(entry.address)))
 			return yield* Effect.fail(
 				FacilityFailure.invalid('Outbound requests cannot reach private or reserved networks.')
 			);
@@ -445,7 +430,9 @@ const guarded = (
 			catch: failed
 		});
 		if (Object.keys(headers).some((name) => RESERVED.has(name) || name.startsWith('proxy-')))
-			return yield* Effect.fail(FacilityFailure.invalid('An http request cannot set transport headers.'));
+			return yield* Effect.fail(
+				FacilityFailure.invalid('An http request cannot set transport headers.')
+			);
 		let target = yield* Effect.try({
 			try: () => new URL(request.url),
 			catch: () => FacilityFailure.invalid('The request URL is invalid.')
@@ -453,7 +440,8 @@ const guarded = (
 		const reach = options.reach ?? 'public';
 		let method = request.method.toUpperCase(),
 			body = request.body;
-		for (let hop = 0; hop <= limits.redirects; hop++) {
+		let hop = 0;
+		for (;;) {
 			if (reach === 'loopback_only' && !isLoopbackName(unbracket(target.hostname)))
 				return yield* Effect.fail(
 					FacilityFailure.invalid(`This host reaches loopback only, not ${target.hostname}.`)
@@ -466,23 +454,39 @@ const guarded = (
 				method === 'GET' ? undefined : { method, ...(body === undefined ? {} : { body }) },
 				limits.max_bytes
 			);
-			if (response.status >= 300 && response.status < 400 && response.location) {
-				const location = response.location;
-				const next = yield* Effect.try({
-					try: () => new URL(location, target),
-					catch: failed
-				});
-				if (next.origin !== target.origin)
+			const next =
+				response.status >= 300 && response.status < 400 && response.location
+					? yield* Effect.try({
+							try: () => new URL(response.location ?? '', target),
+							catch: failed
+						})
+					: undefined;
+			const step = stepRedirectHop({
+				hop,
+				maxRedirects: limits.redirects,
+				status: response.status,
+				hasLocation: next !== undefined,
+				sameOrigin: next !== undefined && next.origin === target.origin,
+				method
+			});
+			if (step.kind === 'exceeded') {
+				return yield* Effect.fail(
+					FacilityFailure.invalid(`The request exceeded ${limits.redirects} redirects.`)
+				);
+			}
+			if (step.kind === 'redirect' && next !== undefined) {
+				if (step.stripCrossOriginHeaders)
 					headers = headers['accept'] === undefined ? {} : { accept: headers['accept'] };
-				if (response.status !== 307 && response.status !== 308 && method !== 'GET') {
-					method = 'GET';
+				if (step.dropBody) {
 					body = undefined;
 					delete headers['content-type'];
 				}
+				method = step.nextMethod;
 				target = next;
+				hop = step.nextHop;
 				continue;
 			}
-			const empty = response.status === 204 || response.status === 205 || response.status === 304;
+			const empty = step.kind === 'respond' && step.emptyBody;
 			return {
 				status: response.status,
 				headers: Object.entries(response.headers ?? {}),
@@ -493,7 +497,6 @@ const guarded = (
 						: response.body
 			};
 		}
-		return yield* Effect.fail(FacilityFailure.invalid(`The request exceeded ${limits.redirects} redirects.`));
 	});
 };
 
@@ -568,15 +571,30 @@ export const read_public_page = Effect.fn('Network.read_public_page')(function* 
 		try: () => new URL(url),
 		catch: () => unreadable('A public page needs a valid URL.')
 	});
-	for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
+	let redirects = 0;
+	for (;;) {
 		const addresses = yield* public_addresses(target, options.resolve);
 		const response = yield* (options.request ?? request_page)(target, addresses);
-		if (response.status >= 300 && response.status < 400 && response.location) {
-			const location = response.location;
-			target = yield* Effect.try({
-				try: () => new URL(location, target),
-				catch: () => unreadable('The public page returned an invalid redirect URL.')
-			});
+		const next =
+			response.status >= 300 && response.status < 400 && response.location
+				? yield* Effect.try({
+						try: () => new URL(response.location ?? '', target),
+						catch: () => unreadable('The public page returned an invalid redirect URL.')
+					})
+				: undefined;
+		const step = stepRedirectHop({
+			hop: redirects,
+			maxRedirects: MAX_REDIRECTS,
+			status: response.status,
+			hasLocation: next !== undefined,
+			sameOrigin: next !== undefined && next.origin === target.origin,
+			method: 'GET'
+		});
+		if (step.kind === 'exceeded')
+			return yield* Effect.fail(unreadable('Public page exceeded five redirects.'));
+		if (step.kind === 'redirect' && next !== undefined) {
+			target = next;
+			redirects = step.nextHop;
 			continue;
 		}
 		if (response.status < 200 || response.status >= 300)
@@ -587,5 +605,4 @@ export const read_public_page = Effect.fn('Network.read_public_page')(function* 
 			return yield* Effect.fail(unreadable('Public page exceeds the 2 MiB limit.'));
 		return { url: target.toString(), contentType: response.contentType, bytes };
 	}
-	return yield* Effect.fail(unreadable('Public page exceeded five redirects.'));
 });

@@ -209,7 +209,8 @@ it.live(
 			Effect.gen(function* () {
 				const f = yield* fixture();
 				// a generated write over HTTP is a one-entry map: its replay rereads the moved source, as a batch's does
-				const direct = (yield* f.act('orders.create', [{ title: 'priced against old source' }])).outcome;
+				const direct = (yield* f.act('orders.create', [{ title: 'priced against old source' }]))
+					.outcome;
 				if (direct.kind !== 'refused') throw new Error(JSON.stringify(direct));
 				assert.equal(direct.message, 'source changed');
 				assert.equal(f.moved(), true);

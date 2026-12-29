@@ -164,7 +164,9 @@ A value an open request changed, or a proposal would, stands beside the one it r
 	const held = use_held_changes();
 	/** The stored record this form shows; none for a new one, or a past version of it. */
 	const stored = $derived(
-		form?.spec.target.of === 'model' && form.spec.target.mode === 'update' && recordScope?.historical !== true
+		form?.spec.target.of === 'model' &&
+			form.spec.target.mode === 'update' &&
+			recordScope?.historical !== true
 			? form.spec.target
 			: undefined
 	);
@@ -185,7 +187,13 @@ A value an open request changed, or a proposal would, stands beside the one it r
 	});
 	const told = $derived.by(() => {
 		const op = stored?.id === undefined ? undefined : held?.op(stored.model, stored.id);
-		return op === undefined ? undefined : op !== 'update' ? 'row' : asked === undefined ? undefined : 'field';
+		return op === undefined
+			? undefined
+			: op !== 'update'
+				? 'row'
+				: asked === undefined
+					? undefined
+					: 'field';
 	});
 	const drawn = $derived(
 		told === undefined || stored?.id === undefined
@@ -224,15 +232,41 @@ A value an open request changed, or a proposal would, stands beside the one it r
 	{/if}
 {/snippet}
 
-{#snippet authored(kind: Kind, value: Value, valueId: string)}{@render view?.({ value, kind, name, id: valueId })}{/snippet}
+{#snippet authored(kind: Kind, value: Value, valueId: string)}{@render view?.({
+		value,
+		kind,
+		name,
+		id: valueId
+	})}{/snippet}
 {#snippet former()}
 	{#if was && field}
 		{#if view}{@render authored(field.kind, was.value, `${id}-${name}-was`)}
-		{:else if field.relation}<Show {ctx} readonly dense kind={field.kind} value={was.value} {name} row={was.row} relation={field.relation} />
-		{:else}<CellValue {ctx} value={was.value} kind={field.kind} row={was.row} {name} dense link={false} />{/if}
+		{:else if field.relation}<Show
+				{ctx}
+				readonly
+				dense
+				kind={field.kind}
+				value={was.value}
+				{name}
+				row={was.row}
+				relation={field.relation}
+			/>
+		{:else}<CellValue
+				{ctx}
+				value={was.value}
+				kind={field.kind}
+				row={was.row}
+				{name}
+				dense
+				link={false}
+			/>{/if}
 	{/if}
 {/snippet}
-{#snippet current()}{#if form && field}{@render authored(field.kind, form.get(name), `${id}-${name}`)}{/if}{/snippet}
+{#snippet current()}{#if form && field}{@render authored(
+			field.kind,
+			form.get(name),
+			`${id}-${name}`
+		)}{/if}{/snippet}
 
 {#if form === undefined}
 	<p class="text-xs text-destructive">Field "{name}" is outside a Form.</p>
@@ -253,7 +287,9 @@ A value an open request changed, or a proposal would, stands beside the one it r
 			id={`${id}-${name}`}
 			class="text-muted-foreground inline-flex items-center gap-1.5 text-sm select-none"
 			data-redacted
-		><Glyph name="eyeOff" class="size-3.5 shrink-0 opacity-70" /><span>{t('redacted')}</span></span>
+			><Glyph name="eyeOff" class="size-3.5 shrink-0 opacity-70" /><span>{t('redacted')}</span
+			></span
+		>
 	</FieldControl>
 {:else if field === undefined || !form.readable(name)}
 	<!-- not exposed to this caller in this mode (e.g. create-only omission): nothing to edit -->
@@ -273,11 +309,16 @@ A value an open request changed, or a proposal would, stands beside the one it r
 		{@attach drawn}
 	>
 		{#if view && was}
-			<Changed {dense} was={was.value === null ? undefined : former} now={form.get(name) === null ? undefined : current} />
+			<Changed
+				{dense}
+				was={was.value === null ? undefined : former}
+				now={form.get(name) === null ? undefined : current}
+			/>
 		{:else if view}{@render current()}
 		{:else if field.kind.kind === 'text' && field.kind.format === 'markdown'}
 			<div class="min-h-24">
-				<Show {ctx}
+				<Show
+					{ctx}
 					readonly
 					kind={field.kind}
 					value={form.get(name)}
@@ -289,7 +330,8 @@ A value an open request changed, or a proposal would, stands beside the one it r
 				/>
 			</div>
 		{:else}
-			<Show {ctx}
+			<Show
+				{ctx}
 				readonly
 				dense={dense === true && was !== undefined}
 				kind={field.kind}
@@ -304,7 +346,9 @@ A value an open request changed, or a proposal would, stands beside the one it r
 		{@render beside()}
 		{#if form.mode !== 'view' && form.spec.readonly !== true}
 			<!-- a value the person's policies never let them change reads as one; only a reason that may pass is said -->
-			{#each [...new Set( [...form.restrictions(name).filter((reason) => reason !== 'no_grant'), ...(field.reason === undefined ? [] : [field.reason])] )] as reason (reason)}<p
+			{#each [...new Set([...form
+						.restrictions(name)
+						.filter((reason) => reason !== 'no_grant'), ...(field.reason === undefined ? [] : [field.reason])])] as reason (reason)}<p
 					class="text-meta"
 					data-field-restriction={reason}
 				>
@@ -340,7 +384,8 @@ A value an open request changed, or a proposal would, stands beside the one it r
 				form
 			})}
 		{:else}
-			<Editor {ctx}
+			<Editor
+				{ctx}
 				kind={field.kind}
 				value={form.get(name)}
 				on_change={(v) => form.set(name, v)}

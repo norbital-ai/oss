@@ -7,7 +7,15 @@
 // judgment's context. So each record judged keeps that statement's snapshot (`Judged`), and a later capture of it the
 // snapshot already held reads its views again; so does a delivery whose image the statement contradicts.
 import { Effect, Predicate, Schema } from 'effect';
-import { literal, OUTBOX_STATUS, q, SYNC_STATUS, sync_visible, type Catalog, type SyncStatus } from '@norbital-ai/store';
+import {
+	literal,
+	OUTBOX_STATUS,
+	q,
+	SYNC_STATUS,
+	sync_visible,
+	type Catalog,
+	type SyncStatus
+} from '@norbital-ai/store';
 import type { Json } from '../../decl/values.ts';
 import type { Captured, RowData } from '../contracts.ts';
 import type { EngineManifest } from '../manifest.ts';
@@ -42,7 +50,11 @@ const Delivery = Schema.Struct({
 	status: Schema.String,
 	visible: Schema.Boolean
 });
-const Found = Schema.Struct({ k: Schema.Literals(['e', 'r', 's']), m: Schema.NullOr(Schema.String), j: Schema.Json });
+const Found = Schema.Struct({
+	k: Schema.Literals(['e', 'r', 's']),
+	m: Schema.NullOr(Schema.String),
+	j: Schema.Json
+});
 /** A record's key in the flush (`recordKey`). */
 const keyOf = (model: string, id: string) => `${model}\u0000${id}`;
 const decodeDelivery = Schema.decodeUnknownOption(Delivery);
@@ -52,24 +64,33 @@ const decodeText = Schema.decodeUnknownOption(Schema.String);
 /** A captured outbox image as the statement reads a delivery (`undefined`: an image that is not one). */
 const entryOf = (image: RowData): (Entry & { readonly record: string }) | undefined => {
 	const error = image['error'];
-	const retired = Predicate.isObject(error) && !Array.isArray(error) && Object.hasOwn(error, 'retired');
+	const retired =
+		Predicate.isObject(error) && !Array.isArray(error) && Object.hasOwn(error, 'retired');
 	const status = image['status'];
 	const found = decodeDelivery({ ...image, visible: status !== 'skipped' || !retired });
 	return found._tag === 'Some' ? found.value : undefined;
 };
-const stateOf = (status: string): SyncStatus => SYNC_STATUS.find((state) => OUTBOX_STATUS[state].includes(status)) ?? 'failed';
+const stateOf = (status: string): SyncStatus =>
+	SYNC_STATUS.find((state) => OUTBOX_STATUS[state].includes(status)) ?? 'failed';
 /** A record's state with each sync (`names`: a sync's name to its key), as `syncState` reads it from its deliveries. */
 const state = (entries: Iterable<Entry>, names: ReadonlyMap<string, string>): SyncState => {
 	const latest = new Map<string, Entry>();
 	for (const entry of entries) {
 		if (!entry.visible || !names.has(entry.sync)) continue;
-		const at = `${entry.sync}\u0000${entry.instance}`, held = latest.get(at);
+		const at = `${entry.sync}\u0000${entry.instance}`,
+			held = latest.get(at);
 		if (held === undefined || held.seq < entry.seq) latest.set(at, entry);
 	}
 	const out: { [sync: string]: SyncStatus } = {};
 	for (const entry of latest.values()) {
-		const key = names.get(entry.sync), given = stateOf(entry.status), held = key === undefined ? undefined : out[key];
-		if (key !== undefined && (held === undefined || SYNC_STATUS.indexOf(given) < SYNC_STATUS.indexOf(held))) out[key] = given;
+		const key = names.get(entry.sync),
+			given = stateOf(entry.status),
+			held = key === undefined ? undefined : out[key];
+		if (
+			key !== undefined &&
+			(held === undefined || SYNC_STATUS.indexOf(given) < SYNC_STATUS.indexOf(held))
+		)
+			out[key] = given;
 	}
 	return out;
 };
@@ -108,11 +129,18 @@ export const syncAt = Effect.fn('Live.syncAt')(function* (
 		const walk = (leaf: ViewPlan): void => {
 			if (leaf.kind === 'request') return leaf.roots.forEach((root) => walk(root.plan));
 			if ((leaf.kind !== 'read' && leaf.kind !== 'count') || leaf.syncs.length === 0) return;
-			const filter = reads.get(leaf.key)?.filter.get(leaf.model), seen = new Set<string>();
+			const filter = reads.get(leaf.key)?.filter.get(leaf.model),
+				seen = new Set<string>();
 			for (const c of captured) {
-				if (c.model === 'sys_outbox') for (const image of [c.old, c.new]) if (image?.['model'] === leaf.model) want(leaf.model, image['record']);
+				if (c.model === 'sys_outbox')
+					for (const image of [c.old, c.new])
+						if (image?.['model'] === leaf.model) want(leaf.model, image['record']);
 				// a row change moves the row only by a column its filter reads, or after an earlier change of it
-				if (c.model === leaf.model && (filter === undefined || touches(c, changed(c), filter) || seen.has(c.id))) want(c.model, c.id);
+				if (
+					c.model === leaf.model &&
+					(filter === undefined || touches(c, changed(c), filter) || seen.has(c.id))
+				)
+					want(c.model, c.id);
 				if (c.model === leaf.model) seen.add(c.id);
 			}
 		};
@@ -121,8 +149,17 @@ export const syncAt = Effect.fn('Live.syncAt')(function* (
 	if (wanted.size === 0) return undefined;
 	const of = (c: Captured): readonly string[] =>
 		c.model === 'sys_outbox'
-			? [...new Set([c.old, c.new].flatMap((image) => image === null || typeof image['record'] !== 'string' || typeof image['model'] !== 'string'
-				? [] : [keyOf(image['model'], image['record'])]))]
+			? [
+					...new Set(
+						[c.old, c.new].flatMap((image) =>
+							image === null ||
+							typeof image['record'] !== 'string' ||
+							typeof image['model'] !== 'string'
+								? []
+								: [keyOf(image['model'], image['record'])]
+						)
+					)
+				]
 			: [keyOf(c.model, c.id)];
 	const concerning = new Map<string, Captured[]>();
 	for (const c of batch)
@@ -136,7 +173,8 @@ export const syncAt = Effect.fn('Live.syncAt')(function* (
 	const syncs = [...syncs_of(m).values()].filter((s) => s.write && wanted.has(s.model));
 	const params: Json[] = [];
 	const p = (value: Json) => `$${params.push(JSON.stringify(value))}::jsonb`;
-	const list = (value: readonly string[], pg = 'text') => `ANY(ARRAY(SELECT jsonb_array_elements_text(${p(value)})::${pg}))`;
+	const list = (value: readonly string[], pg = 'text') =>
+		`ANY(ARRAY(SELECT jsonb_array_elements_text(${p(value)})::${pg}))`;
 	const parts = [
 		`SELECT 'e' AS k, NULL::text AS m, jsonb_build_object('id', o.id, 'sync', o.sync, 'instance', o.instance, 'record', o.record, 'seq', o.seq,
 			'status', o.status, 'visible', ${sync_visible('o.status', 'o.error')}) AS j FROM sys_outbox o
@@ -145,15 +183,19 @@ export const syncAt = Effect.fn('Live.syncAt')(function* (
 			AND o.record = ${list([...wanted.values()].flatMap((ids) => [...ids]))}`
 	];
 	for (const [model, ids] of wanted) {
-		const bare = [...ids].filter((id) => !(concerning.get(keyOf(model, id)) ?? []).some((c) => c.model === model));
-		const info = cat.models.get(model), key = info?.key[0] ?? 'id';
+		const bare = [...ids].filter(
+			(id) => !(concerning.get(keyOf(model, id)) ?? []).some((c) => c.model === model)
+		);
+		const info = cat.models.get(model),
+			key = info?.key[0] ?? 'id';
 		if (bare.length > 0)
 			parts.push(`SELECT 'r', ${literal(model)}, ${storedRowSql(cat, model, 't')} FROM ${q(model)} t
 				WHERE t.${q(key)} = ${list(bare, info?.fields.get(key)?.pg ?? 'text')}`);
 	}
 	parts.push(`SELECT 's', NULL, to_jsonb(pg_current_snapshot()::text)`);
 	const found = yield* db.rows(Found, { text: parts.join('\nUNION ALL\n'), params });
-	const entries = new Map<string, Map<string, Entry>>(), rows = new Map<string, RowData>();
+	const entries = new Map<string, Map<string, Entry>>(),
+		rows = new Map<string, RowData>();
 	let snapshot: string | undefined;
 	const names = new Map(syncs.map((s) => [s.name, s.sync]));
 	const models = new Map(syncs.map((s) => [s.name, s.model]));
@@ -162,20 +204,36 @@ export const syncAt = Effect.fn('Live.syncAt')(function* (
 			const text = decodeText(j);
 			if (text._tag === 'Some') snapshot = text.value;
 		} else if (k === 'e') {
-			const entry = decodeDelivery(j), owner = entry._tag === 'Some' ? models.get(entry.value.sync) : undefined;
+			const entry = decodeDelivery(j),
+				owner = entry._tag === 'Some' ? models.get(entry.value.sync) : undefined;
 			if (entry._tag === 'None' || owner === undefined) continue;
 			const key = keyOf(owner, entry.value.record);
 			entries.set(key, (entries.get(key) ?? new Map()).set(entry.value.id, entry.value));
 		} else {
-			const row = decodeRow(j), id = row._tag === 'Some' ? row.value['id'] : undefined;
-			if (row._tag === 'Some' && model !== null && typeof id === 'string') rows.set(keyOf(model, id), storedRow(cat, model, row.value));
+			const row = decodeRow(j),
+				id = row._tag === 'Some' ? row.value['id'] : undefined;
+			if (row._tag === 'Some' && model !== null && typeof id === 'string')
+				rows.set(keyOf(model, id), storedRow(cat, model, row.value));
 		}
 	}
 	const seen = snapshot;
-	if (seen === undefined) return yield* FuselageError.make('corrupt', 'decode', 'The live `$sync` statement returned no snapshot.');
+	if (seen === undefined)
+		return yield* FuselageError.make(
+			'corrupt',
+			'decode',
+			'The live `$sync` statement returned no snapshot.'
+		);
 	const taken = yield* Effect.try({
 		try: () => readSnapshot(seen),
-		catch: (error) => error instanceof FuselageError ? error : FuselageError.make('corrupt', 'decode', 'The live `$sync` snapshot did not decode.', error)
+		catch: (error) =>
+			error instanceof FuselageError
+				? error
+				: FuselageError.make(
+						'corrupt',
+						'decode',
+						'The live `$sync` snapshot did not decode.',
+						error
+					)
 	});
 	const out = new Map<Captured, SyncAt>();
 	for (const [key, captures] of concerning) {
@@ -187,11 +245,17 @@ export const syncAt = Effect.fn('Live.syncAt')(function* (
 		const now = new Map(entries.get(key) ?? []);
 		// each delivery the flush changed stands as its last image left it, or a later commit changed it since
 		const last = new Map<string, RowData | null>();
-		for (const c of captures) if (c.model === 'sys_outbox') last.set(String((c.new ?? c.old)?.['id']), c.new);
+		for (const c of captures)
+			if (c.model === 'sys_outbox') last.set(String((c.new ?? c.old)?.['id']), c.new);
 		const contradicted = [...last].some(([id, image]) => {
-			const held = now.get(id), entry = image === null ? undefined : entryOf(image);
-			return held === undefined || entry === undefined ? held !== entry
-				: held.status !== entry.status || held.seq !== entry.seq || held.visible !== entry.visible || held.instance !== entry.instance;
+			const held = now.get(id),
+				entry = image === null ? undefined : entryOf(image);
+			return held === undefined || entry === undefined
+				? held !== entry
+				: held.status !== entry.status ||
+						held.seq !== entry.seq ||
+						held.visible !== entry.visible ||
+						held.instance !== entry.instance;
 		});
 		if (contradicted) continue;
 		// from the deliveries as they stand back through the flush's captures: each one's state after it, then before
@@ -200,7 +264,8 @@ export const syncAt = Effect.fn('Live.syncAt')(function* (
 		for (const c of [...captures].reverse()) {
 			const after = state(now.values(), names);
 			if (c.model === 'sys_outbox') {
-				const id = String((c.new ?? c.old)?.['id']), entry = c.old === null ? undefined : entryOf(c.old);
+				const id = String((c.new ?? c.old)?.['id']),
+					entry = c.old === null ? undefined : entryOf(c.old);
 				if (entry === undefined) now.delete(id);
 				else now.set(id, entry);
 			}
@@ -209,8 +274,16 @@ export const syncAt = Effect.fn('Live.syncAt')(function* (
 		for (const { c, before, after } of steps) {
 			const at = captures.indexOf(c);
 			// a delivery's record as its row stood there: the last change of it before, else the first after, else as it stands
-			const prior = own.filter((x) => captures.indexOf(x) < at).at(-1), next = own.find((x) => captures.indexOf(x) > at);
-			const row = c.model === model ? c.new : prior !== undefined ? prior.new : next !== undefined ? next.old : (rows.get(key) ?? null);
+			const prior = own.filter((x) => captures.indexOf(x) < at).at(-1),
+				next = own.find((x) => captures.indexOf(x) > at);
+			const row =
+				c.model === model
+					? c.new
+					: prior !== undefined
+						? prior.new
+						: next !== undefined
+							? next.old
+							: (rows.get(key) ?? null);
 			out.set(c, { record, row, before, after });
 		}
 		judged.delete(key);

@@ -100,7 +100,12 @@ overnight and is marked `+1`.
 		<div
 			bind:this={fieldAnchor}
 			{id}
-			class={cn(SEGMENTS, 'w-auto pr-1 max-md:h-auto max-md:flex-wrap', invalid && 'border-destructive', className)}
+			class={cn(
+				SEGMENTS,
+				'w-auto pr-1 max-md:h-auto max-md:flex-wrap',
+				invalid && 'border-destructive',
+				className
+			)}
 			role="group"
 			aria-label={ariaLabel}
 			data-time-range

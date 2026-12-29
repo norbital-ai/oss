@@ -1,11 +1,7 @@
 // The member record is authoritative. fuselage.theme is the before-paint cache and the signed-out choice.
 import { Effect, Schema } from 'effect';
 import { APPEARANCES } from '../decl/preferences.ts';
-import {
-	theme_css,
-	WORKSPACE_THEME_STYLE_ID,
-	type WorkspaceThemeDataType
-} from '../decl/theme.ts';
+import { theme_css, WORKSPACE_THEME_STYLE_ID, type WorkspaceThemeDataType } from '../decl/theme.ts';
 import { base } from './nav.ts';
 
 class ThemeStorageFailed extends Schema.TaggedError<ThemeStorageFailed>()('ThemeStorageFailed', {
@@ -49,8 +45,11 @@ const SURFACE_DARK = '#08090a';
 /** Sets `.dark`, native colour scheme and mobile status-bar `theme-color` on the document. */
 export function applyTheme(theme: Theme, systemDark: boolean): void {
 	const dark = theme === 'dark' || (theme === 'system' && systemDark);
+	const wasDark = document.documentElement.classList.contains('dark');
 	document.documentElement.classList.toggle('dark', dark);
 	document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+	if (dark !== wasDark && typeof window !== 'undefined')
+		window.dispatchEvent(new Event('fuselage:theme'));
 	const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
 	if (metas.length === 0) return;
 	const active = dark ? SURFACE_DARK : SURFACE_LIGHT;
@@ -74,18 +73,25 @@ export const workspaceThemeStorageKey = (): string => `${WORKSPACE_THEME_PREFIX}
 function writeWorkspaceThemeCss(css: string): void {
 	if (typeof document === 'undefined') return;
 	const existing = document.getElementById(WORKSPACE_THEME_STYLE_ID);
+	let changed = false;
 	if (css === '') {
-		existing?.remove();
-		return;
+		if (existing !== null) {
+			existing.remove();
+			changed = true;
+		}
+	} else if (existing instanceof HTMLStyleElement) {
+		if (existing.textContent !== css) {
+			existing.textContent = css;
+			changed = true;
+		}
+	} else {
+		const style = document.createElement('style');
+		style.id = WORKSPACE_THEME_STYLE_ID;
+		style.textContent = css;
+		document.head.appendChild(style);
+		changed = true;
 	}
-	if (existing instanceof HTMLStyleElement) {
-		if (existing.textContent !== css) existing.textContent = css;
-		return;
-	}
-	const style = document.createElement('style');
-	style.id = WORKSPACE_THEME_STYLE_ID;
-	style.textContent = css;
-	document.head.appendChild(style);
+	if (changed && typeof window !== 'undefined') window.dispatchEvent(new Event('fuselage:theme'));
 }
 
 /**

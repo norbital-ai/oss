@@ -1,5 +1,10 @@
 // Immutable definitions and field identities shared by revisions. Historical payloads keep their original bytes.
-import { canonical, HistoryTableMetadata, type SchemaObject, type SchemaSpec } from '@norbital-ai/store';
+import {
+	canonical,
+	HistoryTableMetadata,
+	type SchemaObject,
+	type SchemaSpec
+} from '@norbital-ai/store';
 import { Effect, Schema } from 'effect';
 import { literal } from '@norbital-ai/store';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -87,7 +92,8 @@ end $fus_history_purge$`;
 
 /** Native identity/seed writes carry their own revision column; audited workspace rows receive it from Store. */
 const historied = (table: HistoryTableMetadata): boolean =>
-	table.audit === true || (is_json_object(table.fields['revision']) && table.fields['revision']['kind'] === 'int');
+	table.audit === true ||
+	(is_json_object(table.fields['revision']) && table.fields['revision']['kind'] === 'int');
 const decode_tables = Schema.decodeUnknownEffect(
 	Schema.Record(Schema.String, HistoryTableMetadata),
 	{ onExcessProperty: 'error' }
@@ -99,7 +105,9 @@ export const history_schema_objects = (
 	currency?: string | null
 ): Effect.Effect<readonly SchemaObject[], FuselageError> =>
 	decode_tables(tables).pipe(
-		Effect.mapError((error) => FuselageError.make('migration_invalid', 'decode', error.message, error)),
+		Effect.mapError((error) =>
+			FuselageError.make('migration_invalid', 'decode', error.message, error)
+		),
 		Effect.map((metadata) => history_objects(metadata, currency))
 	);
 const history_objects = (
@@ -115,10 +123,14 @@ const history_objects = (
 						...table,
 						fields: Object.fromEntries(
 							Object.entries(table.fields).map(([field, kind]) => {
-								const object: Schema.JsonObject | undefined = is_json_object(kind) ? kind : undefined;
+								const object: Schema.JsonObject | undefined = is_json_object(kind)
+									? kind
+									: undefined;
 								return [
 									field,
-									object?.['kind'] === 'money' && object['currency'] === undefined ? { ...object, currency } : kind
+									object?.['kind'] === 'money' && object['currency'] === undefined
+										? { ...object, currency }
+										: kind
 								];
 							})
 						)

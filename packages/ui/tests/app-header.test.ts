@@ -46,7 +46,10 @@ it('the sheet an action opens closes the popover the action was in', () => {
 	trigger?.click();
 	flushSync();
 	expect(trigger?.getAttribute('data-state')).toBe('open');
-	const sheet = mount(Sheet, { target, props: { open: true, title: 'Enroll face', children: text('Camera') } });
+	const sheet = mount(Sheet, {
+		target,
+		props: { open: true, title: 'Enroll face', children: text('Camera') }
+	});
 	flushSync();
 	expect(trigger?.getAttribute('data-state')).toBe('closed');
 	unmount(sheet);

@@ -125,7 +125,10 @@ async function fake(
 	} = { gets: [], history: 0, acts: [], historyViews: [] };
 	const fixture = await viewFixture({
 		// the host's catalogue also exposes the people a record's history names
-		catalog: { ...cat, sys_user: { label: ['name'], fields: { name: { kind: 'text' } }, audit: false } },
+		catalog: {
+			...cat,
+			sys_user: { label: ['name'], fields: { name: { kind: 'text' } }, audit: false }
+		},
 		get: (c, id, layers, options) => {
 			// a past revision is read as of the instant its history entry was written
 			const revision = HISTORY.find((entry) => entry.at === options?.as_of)?.revision;
@@ -337,7 +340,10 @@ async function throughQueries(answer: (query: string | undefined) => Value | Res
 	const asked: (string | undefined)[] = [];
 	const { fuselage } = await viewFixture({
 		catalog: shown,
-		read_catalog: { ...base, queries: { ...base.queries, jobs: { default: view, crew_view: view, mine: view } } },
+		read_catalog: {
+			...base,
+			queries: { ...base.queries, jobs: { default: view, crew_view: view, mine: view } }
+		},
 		get: (_c, _id, _layers, options) => {
 			asked.push(options?.query);
 			return answer(options?.query);
@@ -604,7 +610,10 @@ it.live(
 			const rules: NonNullable<KindsHost['catalog']> = {
 				jobs: {
 					...catalog.jobs,
-					locks: [{ where: { status: { eq: 'confirmed' } }, except: ['crew', 'status'] }, { where: { status: { eq: 'closed' } } }],
+					locks: [
+						{ where: { status: { eq: 'confirmed' } }, except: ['crew', 'status'] },
+						{ where: { status: { eq: 'closed' } } }
+					],
 					fields: {
 						...catalog.jobs.fields,
 						status: {
@@ -685,9 +694,15 @@ it.live('native history merges scoped related records and keeps its scrubber', (
 	Effect.gen(function* () {
 		const related: NonNullable<KindsHost['catalog']> = {
 			...catalog,
-			activities: { record_label: 'record.title', label: ['title'], fields: { title: { kind: 'text' } } }
+			activities: {
+				record_label: 'record.title',
+				label: ['title'],
+				fields: { title: { kind: 'text' } }
+			}
 		};
-		const { fuselage, script, setCapabilities, calls } = yield* browser(() => fake(LIVE, [], related));
+		const { fuselage, script, setCapabilities, calls } = yield* browser(() =>
+			fake(LIVE, [], related)
+		);
 		let query: import('./view-fixture.ts').ReadOptions | undefined;
 		script.read = (c, o) => {
 			query = o;
@@ -791,7 +806,10 @@ it.live(
 				new Event('submit', { bubbles: true, cancelable: true })
 			);
 			yield* browser(() => settle());
-			assert.deepEqual(jsonRecord(required(jsonArray(required(v.calls.acts[0]).input)[0])).target, { id: 'j1', revision: 3 });
+			assert.deepEqual(jsonRecord(required(jsonArray(required(v.calls.acts[0]).input)[0])).target, {
+				id: 'j1',
+				revision: 3
+			});
 			assert.deepEqual(required(v.calls.acts[0]).input, [
 				{ target: { id: 'j1', revision: 3 }, set: { title: 'A changed title' } }
 			]);
@@ -837,7 +855,16 @@ it.live('custom representation forms share the shell view/edit mode, draft and o
 		const { fuselage, script, setCapabilities, calls } = yield* browser(() => fake(LIVE));
 		const target = document.body.appendChild(document.createElement('div'));
 		let resets = 0;
-		const app = mount(Custom, { target, props: { fuselage, catalog, on_reset: () => { resets++; } } });
+		const app = mount(Custom, {
+			target,
+			props: {
+				fuselage,
+				catalog,
+				on_reset: () => {
+					resets++;
+				}
+			}
+		});
 		mounted.push(async () => {
 			await unmount(app);
 			target.remove();
@@ -880,13 +907,18 @@ it.live('custom representation forms share the shell view/edit mode, draft and o
 		assert.deepEqual(required(calls.acts[0]).input, [
 			{ target: { id: 'j1', revision: 3 }, set: { title: 'Shared title', crew: 'Shared crew' } }
 		]);
-		assert.deepEqual(jsonRecord(required(jsonArray(required(calls.acts[0]).input)[0])).target, { id: 'j1', revision: 3 });
+		assert.deepEqual(jsonRecord(required(jsonArray(required(calls.acts[0]).input)[0])).target, {
+			id: 'j1',
+			revision: 3
+		});
 		assert.equal(target.querySelector('input'), null, 'committed save returns every form to view');
 		assert.equal(element<HTMLElement>(target, '[data-record-mode]').dataset.recordMode, 'view');
 		assert.equal(resets, 1, 'Save resets external drafts through the authored form');
 		required(edit(target)).click();
 		yield* browser(() => settle());
-		const cancel = [...target.querySelectorAll<HTMLButtonElement>('[data-record-foot] button')].find((button) => textOf(button).trim() === 'Cancel');
+		const cancel = [
+			...target.querySelectorAll<HTMLButtonElement>('[data-record-foot] button')
+		].find((button) => textOf(button).trim() === 'Cancel');
 		assert.ok(cancel);
 		cancel.click();
 		yield* browser(() => settle());
@@ -918,7 +950,13 @@ it.live(
 			const target = document.body.appendChild(document.createElement('div'));
 			const app = mount(Harness, {
 				target,
-				props: { fuselage, catalog, part: 'record', view: RecordShell, props: { of: 'jobs', id: 'j1' } }
+				props: {
+					fuselage,
+					catalog,
+					part: 'record',
+					view: RecordShell,
+					props: { of: 'jobs', id: 'j1' }
+				}
 			});
 			mounted.push(async () => {
 				await unmount(app);
@@ -947,7 +985,11 @@ it.live(
 			);
 			yield* browser(() => settle());
 			assert.deepEqual(
-				jsonRecord(required(jsonArray(required(calls.acts.find((a) => a.callable === 'jobs.update')).input)[0])).target,
+				jsonRecord(
+					required(
+						jsonArray(required(calls.acts.find((a) => a.callable === 'jobs.update')).input)[0]
+					)
+				).target,
 				{ id: 'j1', revision: 3 }
 			);
 		})
@@ -1023,7 +1065,10 @@ it.live(
 			assert.ok(request);
 			request.click();
 			yield* browser(() => settle());
-			assert.deepEqual(jsonRecord(required(jsonArray(required(v.calls.acts[0]).input)[0])).target, { id: 'j1', revision: 3 });
+			assert.deepEqual(jsonRecord(required(jsonArray(required(v.calls.acts[0]).input)[0])).target, {
+				id: 'j1',
+				revision: 3
+			});
 			assert.deepEqual(required(v.calls.acts[0]).input, [
 				{ target: { id: 'j1', revision: 3 }, set: { title: 'Proposed title' } }
 			]);
@@ -1032,55 +1077,59 @@ it.live(
 		})
 );
 
-it.live(
-	"a record's permissions arrive in the order its rows changed: the last decides",
-	() =>
-		Effect.gen(function* () {
-			let current = LIVE;
-			const readers = new Set<() => void>();
-			const answers: ((answer: RecordCapabilities | null) => void)[] = [];
-			const { fuselage, script, setCapabilities } = yield* browser(() => fake(current));
-			setCapabilities(() => new Promise((resolve) => answers.push(resolve)));
-			const originalLiveGet = script.get;
-			script.get = (c, id, select, options) =>
-				c === 'jobs' && options?.as_of === undefined
-					? current
-					: originalLiveGet(c, id, select, options);
-			script.changes = (read, emit) => {
-				if (recordRootsOf(read).includes('jobs')) {
-					readers.add(emit);
-					return () => {
-						readers.delete(emit);
-					};
-				}
-				return () => {};
-			};
-			const target = document.body.appendChild(document.createElement('div'));
-			const app = mount(Harness, {
-				target,
-				props: { fuselage, catalog, part: 'record', view: RecordShell, props: { of: 'jobs', id: 'j1' } }
-			});
-			mounted.push(async () => {
-				await unmount(app);
-				target.remove();
-			});
-			yield* browser(() => settle());
-			assert.equal(answers.length, 1);
-			current = { ...LIVE, revision: 4 };
-			for (const reader of readers) reader();
-			yield* browser(() => settle());
-			// one pass at a time: the change is judged once the pass before it has answered
-			assert.equal(answers.length, 1);
-			required(answers[0])(nativeCapabilities);
-			yield* browser(() => settle());
-			assert.ok(edit(target));
-			assert.equal(answers.length, 2);
-			required(answers[1])(null);
-			yield* browser(() => settle());
-			assert.equal(target.querySelector('[data-field]'), null);
-			assert.equal(edit(target), undefined);
-			assert.match(textOf(target), /Not found or no access/);
-		})
+it.live("a record's permissions arrive in the order its rows changed: the last decides", () =>
+	Effect.gen(function* () {
+		let current = LIVE;
+		const readers = new Set<() => void>();
+		const answers: ((answer: RecordCapabilities | null) => void)[] = [];
+		const { fuselage, script, setCapabilities } = yield* browser(() => fake(current));
+		setCapabilities(() => new Promise((resolve) => answers.push(resolve)));
+		const originalLiveGet = script.get;
+		script.get = (c, id, select, options) =>
+			c === 'jobs' && options?.as_of === undefined
+				? current
+				: originalLiveGet(c, id, select, options);
+		script.changes = (read, emit) => {
+			if (recordRootsOf(read).includes('jobs')) {
+				readers.add(emit);
+				return () => {
+					readers.delete(emit);
+				};
+			}
+			return () => {};
+		};
+		const target = document.body.appendChild(document.createElement('div'));
+		const app = mount(Harness, {
+			target,
+			props: {
+				fuselage,
+				catalog,
+				part: 'record',
+				view: RecordShell,
+				props: { of: 'jobs', id: 'j1' }
+			}
+		});
+		mounted.push(async () => {
+			await unmount(app);
+			target.remove();
+		});
+		yield* browser(() => settle());
+		assert.equal(answers.length, 1);
+		current = { ...LIVE, revision: 4 };
+		for (const reader of readers) reader();
+		yield* browser(() => settle());
+		// one pass at a time: the change is judged once the pass before it has answered
+		assert.equal(answers.length, 1);
+		required(answers[0])(nativeCapabilities);
+		yield* browser(() => settle());
+		assert.ok(edit(target));
+		assert.equal(answers.length, 2);
+		required(answers[1])(null);
+		yield* browser(() => settle());
+		assert.equal(target.querySelector('[data-field]'), null);
+		assert.equal(edit(target), undefined);
+		assert.match(textOf(target), /Not found or no access/);
+	})
 );
 
 it.live(
@@ -1164,7 +1213,10 @@ async function showFooter(
 	props: Partial<Omit<RecordFooterHarnessProps, 'fuselage'>> = {}
 ) {
 	const target = document.body.appendChild(document.createElement('div'));
-	const app = mount(FooterHarness, { target, props: { fuselage: fixture.fuselage, catalog, ...props } });
+	const app = mount(FooterHarness, {
+		target,
+		props: { fuselage: fixture.fuselage, catalog, ...props }
+	});
 	mounted.push(async () => {
 		await unmount(app);
 		target.remove();
@@ -1190,7 +1242,8 @@ it.live('loading, readonly, missing and failed records retain one native footer'
 		assert.equal(nativeFooter(loading), foot, 'settling the read keeps the native frame');
 
 		const readonly = await showFooter(await fake(LIVE), {
-			representation: 'generated', catalog: { jobs: { label: catalog.jobs.label, fields: catalog.jobs.fields } }
+			representation: 'generated',
+			catalog: { jobs: { label: catalog.jobs.label, fields: catalog.jobs.fields } }
 		});
 		nativeFooter(readonly);
 		assert.equal(edit(readonly), undefined);
@@ -1201,7 +1254,8 @@ it.live('loading, readonly, missing and failed records retain one native footer'
 		assert.ok(missing.querySelector('[data-read=not_found]'));
 
 		const failed = await fake(null);
-		failed.script.get = () => Response.json({ error: { code: 'internal', message: 'Read unavailable' } }, { status: 500 });
+		failed.script.get = () =>
+			Response.json({ error: { code: 'internal', message: 'Read unavailable' } }, { status: 500 });
 		const error = await showFooter(failed, { representation: 'generated' });
 		await vi.waitFor(() => assert.ok(error.querySelector('[data-read=error]')));
 		nativeFooter(error);
@@ -1209,18 +1263,23 @@ it.live('loading, readonly, missing and failed records retain one native footer'
 	})
 );
 
-it.live("Edit's place is kept beside a page's own action until whether it may be edited is read", () =>
-	browser(async () => {
-		const asked = Promise.withResolvers<RecordCapabilities>();
-		const fixture = await fake(LIVE);
-		fixture.setCapabilities(() => asked.promise);
-		const target = await showFooter(fixture, { representation: 'decorated' });
-		await represented(target);
-		const kept = () => nativeFooter(target).querySelector('[data-native-action] ~ button[aria-hidden=true]');
-		assert.ok(kept(), 'the place is kept');
-		asked.resolve(nativeCapabilities);
-		await vi.waitFor(() => assert.ok(kept() === null && edit(target) !== undefined, 'Edit takes it'));
-	})
+it.live(
+	"Edit's place is kept beside a page's own action until whether it may be edited is read",
+	() =>
+		browser(async () => {
+			const asked = Promise.withResolvers<RecordCapabilities>();
+			const fixture = await fake(LIVE);
+			fixture.setCapabilities(() => asked.promise);
+			const target = await showFooter(fixture, { representation: 'decorated' });
+			await represented(target);
+			const kept = () =>
+				nativeFooter(target).querySelector('[data-native-action] ~ button[aria-hidden=true]');
+			assert.ok(kept(), 'the place is kept');
+			asked.resolve(nativeCapabilities);
+			await vi.waitFor(() =>
+				assert.ok(kept() === null && edit(target) !== undefined, 'Edit takes it')
+			);
+		})
 );
 
 it.live('while a request waits to be decided the footer holds its decision alone', () =>
@@ -1228,7 +1287,9 @@ it.live('while a request waits to be decided the footer holds its decision alone
 		const buttons = async (request: Parameters<typeof approvalView>[0]) => {
 			const target = await showFooter(await fake(LIVE, [request]), { representation: 'decorated' });
 			await represented(target);
-			return [...nativeFooter(target).querySelectorAll('button')].map((b) => textOf(b).trim() || b.getAttribute('aria-label'));
+			return [...nativeFooter(target).querySelectorAll('button')].map(
+				(b) => textOf(b).trim() || b.getAttribute('aria-label')
+			);
 		};
 		const moves = [
 			{ decision: 'approve', reason: 'optional' },
@@ -1238,40 +1299,54 @@ it.live('while a request waits to be decided the footer holds its decision alone
 		// one who decides nothing is told the record is held
 		assert.equal((await buttons({ id: 'theirs' })).length, 1);
 		// asked for changes, whoever raised it edits and saves; the page's own actions wait for the decision still
-		assert.deepEqual(await buttons({ id: 'back', status: 'ChangesRequested', mine: true }), ['Edit']);
-		assert.deepEqual(await buttons({ id: 'done', status: 'Approved', moves: [] }), ['Native action', 'Edit']);
+		assert.deepEqual(await buttons({ id: 'back', status: 'ChangesRequested', mine: true }), [
+			'Edit'
+		]);
+		assert.deepEqual(await buttons({ id: 'done', status: 'Approved', moves: [] }), [
+			'Native action',
+			'Edit'
+		]);
 	})
 );
 
-it.live('raw and decorated registered representations share one native frame and footer across tabs', () =>
-	browser(async () => {
-		for (const representation of ['raw', 'decorated'] as const) {
-			let actions = 0;
-			const target = await showFooter(await fake(LIVE), { representation, on_native_action: () => actions++ });
-			await represented(target);
-			const foot = nativeFooter(target);
-			assert.equal(target.querySelectorAll('[data-view=record]').length, 1);
-			assert.equal(target.querySelectorAll('[data-record-head]').length, 1);
-			if (representation === 'decorated') {
-				assert.equal(element<HTMLElement>(target, '[role=dialog]').getAttribute('aria-label'), 'Authored job');
-				assert.match(textOf(foot), /Authored footer/);
-				element<HTMLButtonElement>(foot, '[data-native-action]').click();
-				assert.equal(actions, 1);
-				const tabs = [...target.querySelectorAll<HTMLButtonElement>('[role=tab]')];
-				required(tabs.find((tab) => textOf(tab).trim() === 'Extra detail')).click();
-				await settle();
-				assert.ok(target.querySelector('[data-extra-detail]'));
-				assert.equal(nativeFooter(target), foot);
-				assert.ok(edit(foot), 'record edit remains available on an authored tab');
-				required(tabs.find((tab) => textOf(tab).trim() === 'Record')).click();
-				await settle();
+it.live(
+	'raw and decorated registered representations share one native frame and footer across tabs',
+	() =>
+		browser(async () => {
+			for (const representation of ['raw', 'decorated'] as const) {
+				let actions = 0;
+				const target = await showFooter(await fake(LIVE), {
+					representation,
+					on_native_action: () => actions++
+				});
+				await represented(target);
+				const foot = nativeFooter(target);
+				assert.equal(target.querySelectorAll('[data-view=record]').length, 1);
+				assert.equal(target.querySelectorAll('[data-record-head]').length, 1);
+				if (representation === 'decorated') {
+					assert.equal(
+						element<HTMLElement>(target, '[role=dialog]').getAttribute('aria-label'),
+						'Authored job'
+					);
+					assert.match(textOf(foot), /Authored footer/);
+					element<HTMLButtonElement>(foot, '[data-native-action]').click();
+					assert.equal(actions, 1);
+					const tabs = [...target.querySelectorAll<HTMLButtonElement>('[role=tab]')];
+					required(tabs.find((tab) => textOf(tab).trim() === 'Extra detail')).click();
+					await settle();
+					assert.ok(target.querySelector('[data-extra-detail]'));
+					assert.equal(nativeFooter(target), foot);
+					assert.ok(edit(foot), 'record edit remains available on an authored tab');
+					required(tabs.find((tab) => textOf(tab).trim() === 'Record')).click();
+					await settle();
+				}
 			}
-		}
-	})
+		})
 );
 
 // the DOM fixture does not apply a disabled fieldset to its controls; a browser disables (and stops clicks on) them
-const disabled = (button: HTMLButtonElement) => button.matches(':disabled') || button.closest('fieldset[disabled]') !== null;
+const disabled = (button: HTMLButtonElement) =>
+	button.matches(':disabled') || button.closest('fieldset[disabled]') !== null;
 const past = async (target: HTMLElement) => {
 	element<HTMLButtonElement>(target, 'header [data-timeline-trigger]').click();
 	await settle();
@@ -1302,7 +1377,9 @@ it.live('registered historical content and footer actions are readonly', () =>
 it.live('an approval decision stays enabled while a past version is shown', () =>
 	browser(async () => {
 		const held = await showFooter(
-			await fake(LIVE, [{ id: 'footer-approval', moves: [{ decision: 'approve', reason: 'optional' }] }])
+			await fake(LIVE, [
+				{ id: 'footer-approval', moves: [{ decision: 'approve', reason: 'optional' }] }
+			])
 		);
 		await represented(held);
 		await past(held);
@@ -1310,229 +1387,332 @@ it.live('an approval decision stays enabled while a past version is shown', () =
 		assert.equal(disabled(approve), false);
 		approve.click();
 		await settle();
-		assert.ok(held.querySelector('form[data-decision=approve]'), 'approval decision can advance while viewing history');
-	})
-);
-
-it.live('a custom create keeps one native submit label and preserves local and independent form ownership', () =>
-	browser(async () => {
-		const fixture = await fake(null);
-		const target = await showFooter(fixture, {
-			mode: 'create', form_actions: true, independent_form: true, on_done: () => {},
-			catalog: {
-				jobs: { ...catalog.jobs, create: { columns: ['title', 'crew'] } },
-				notes: { label: ['title'], fields: { title: { kind: 'text' } }, create: { columns: ['title'] } }
-			}
-		});
-		await represented(target);
-		const foot = nativeFooter(target);
-		assert.equal([...target.querySelectorAll('button')].filter((button) => textOf(button).trim() === 'Create named job').length, 1);
-		assert.match(textOf(foot), /Create named job/);
-		const local = element<HTMLButtonElement>(target, '[data-form-action]');
-		const matching = element<HTMLFormElement>(target, '[data-long-detail] form');
-		assert.equal(local.form, matching, 'authored submit remains associated with its original form');
-		const independent = [...target.querySelectorAll<HTMLButtonElement>('button')].find((button) => textOf(button).trim() === 'Create independent note');
-		assert.ok(independent);
-		assert.ok(independent.form);
-		assert.notEqual(independent.form, matching);
-		assert.equal(foot.contains(independent), false);
-		const title = element<HTMLInputElement>(matching, '[data-field=title] input');
-		title.value = 'Named job';
-		title.dispatchEvent(new Event('input', { bubbles: true }));
-		await settle();
-		element<HTMLButtonElement>(foot, '[data-record-save]').click();
-		await settle();
-		assert.equal(fixture.calls.acts.length, 1);
-		assert.equal(required(fixture.calls.acts[0]).callable, 'jobs.create');
-		assert.deepEqual(required(fixture.calls.acts[0]).input, [{ title: 'Named job' }]);
-	})
-);
-
-it.live('a view that creates its own way owns the footer: one button, ⌘S too, and the record’s own create is never sent', () =>
-	browser(async () => {
-		const created = {
-			jobs: { ...catalog.jobs, create: { columns: ['title', 'crew'] } }
-		};
-		const fixture = await fake(null);
-		const booked: string[] = [];
-		const target = await showFooter(fixture, {
-			mode: 'create',
-			catalog: created,
-			create: { label: 'Book', run: () => booked.push('book') }
-		});
-		await represented(target);
-		const buttons = () => [...nativeFooter(target).querySelectorAll('button')].map((button) => textOf(button).trim());
-		const save = () =>
-			target.dispatchEvent(
-				new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })
-			);
-		assert.deepEqual(buttons(), ['Native action', 'Book']);
-		element<HTMLButtonElement>(nativeFooter(target), '[data-record-save]').click();
-		assert.deepEqual(booked, ['book']);
-		save();
-		await settle();
-		assert.deepEqual(booked, ['book', 'book']);
-		assert.equal(fixture.calls.acts.length, 0);
-
-		const waiting = await showFooter(fixture, {
-			mode: 'create',
-			catalog: created,
-			create: { label: 'Book', pending: true, run: () => booked.push('again') }
-		});
-		await represented(waiting);
-		assert.equal(element<HTMLButtonElement>(waiting, '[data-record-foot] [data-record-save]').disabled, true);
-
-		// a choice before the form: nothing to create yet
-		const choosing = await showFooter(fixture, { mode: 'create', catalog: created, create: false });
-		await represented(choosing);
-		assert.equal(choosing.querySelector('[data-record-foot] [data-record-save]'), null);
-		save();
-		await settle();
-		assert.equal(fixture.calls.acts.length, 0);
-	})
-);
-
-it.live('a record its rejected create removed keeps its label, its outcome, history trigger and no separate approval panel', () =>
-	browser(async () => {
-		const { target } = await show(null, catalog, undefined, undefined, [
-			{
-				id: 'gone',
-				action: 'create',
-				status: 'Rejected',
-				label: 'Duplicate buyer',
-				records: [{ model: 'jobs', id: 'j1', op: 'create' }],
-				log: [
-					{ move: 'request', by: { ref: 'member:ada', name: 'Ada' }, at: '2026-09-01T00:00:00Z', from: null, to: 'Pending', step: 0, reason: null },
-					{ move: 'reject', by: { ref: 'member:sam', name: 'Sam' }, at: '2026-09-02T00:00:00Z', from: 'Pending', to: 'Rejected', step: 0, reason: 'Already on file' }
-				]
-			}
-		]);
-		assert.match(textOf(element<HTMLElement>(target, '[data-record-head] h2')), /Duplicate buyer/);
-		assert.equal(target.querySelector('[data-view=approval-badge]'), null);
-		assert.equal(target.querySelector('[data-view=approval]'), null, 'no separate approval panel UI');
-		assert.ok(target.querySelector('[data-timeline-trigger]'), 'history timeline stays available');
-		assert.match(
-			textOf(element<HTMLElement>(target, '[data-view=approval-outcome][data-action=reject]')),
-			/Rejected · Sam.*Already on file/s
+		assert.ok(
+			held.querySelector('form[data-decision=approve]'),
+			'approval decision can advance while viewing history'
 		);
-		// one its request never named reads as its model, never as its id
-		const unnamed = await show(null, catalog, undefined, undefined, [
-			{ id: 'gone', action: 'create', status: 'Rejected', records: [{ model: 'jobs', id: 'j1', op: 'create' }] }
-		]);
-		assert.equal(textOf(element<HTMLElement>(unnamed.target, '[data-record-head] h2')).trim(), 'Job');
 	})
 );
-it.live('a rejected create with no schema drift renders inside the current decorated representation', () =>
-	browser(async () => {
-		const fixture = await fake(null, [
-			{
-				id: 'gone-valid',
-				action: 'create',
-				status: 'Rejected',
-				label: 'Paint v3',
-				records: [{ model: 'jobs', id: 'j1', op: 'create' }],
-				log: [
-					{ move: 'reject', by: { ref: 'member:sam', name: 'Sam' }, at: '2026-09-02T00:00:00Z', from: 'Pending', to: 'Rejected', step: 0, reason: 'Below floor' }
-				]
-			}
-		]);
-		fixture.script.history = (_model, _id, options) => {
-			if (options?.view === true) {
-				return {
-					model: 'jobs',
-					record: 'j1',
-					revision: 1,
-					at: '2026-09-01T00:00:00Z',
-					schema_version: 'v1',
-					fields: catalog.jobs.fields,
-					values: { ...LIVE, revision: 1 },
-					compatible: { ...LIVE, revision: 1 },
-					incompatible: []
-				};
-			}
-			return [
+
+it.live(
+	'a custom create keeps one native submit label and preserves local and independent form ownership',
+	() =>
+		browser(async () => {
+			const fixture = await fake(null);
+			const target = await showFooter(fixture, {
+				mode: 'create',
+				form_actions: true,
+				independent_form: true,
+				on_done: () => {},
+				catalog: {
+					jobs: { ...catalog.jobs, create: { columns: ['title', 'crew'] } },
+					notes: {
+						label: ['title'],
+						fields: { title: { kind: 'text' } },
+						create: { columns: ['title'] }
+					}
+				}
+			});
+			await represented(target);
+			const foot = nativeFooter(target);
+			assert.equal(
+				[...target.querySelectorAll('button')].filter(
+					(button) => textOf(button).trim() === 'Create named job'
+				).length,
+				1
+			);
+			assert.match(textOf(foot), /Create named job/);
+			const local = element<HTMLButtonElement>(target, '[data-form-action]');
+			const matching = element<HTMLFormElement>(target, '[data-long-detail] form');
+			assert.equal(
+				local.form,
+				matching,
+				'authored submit remains associated with its original form'
+			);
+			const independent = [...target.querySelectorAll<HTMLButtonElement>('button')].find(
+				(button) => textOf(button).trim() === 'Create independent note'
+			);
+			assert.ok(independent);
+			assert.ok(independent.form);
+			assert.notEqual(independent.form, matching);
+			assert.equal(foot.contains(independent), false);
+			const title = element<HTMLInputElement>(matching, '[data-field=title] input');
+			title.value = 'Named job';
+			title.dispatchEvent(new Event('input', { bubbles: true }));
+			await settle();
+			element<HTMLButtonElement>(foot, '[data-record-save]').click();
+			await settle();
+			assert.equal(fixture.calls.acts.length, 1);
+			assert.equal(required(fixture.calls.acts[0]).callable, 'jobs.create');
+			assert.deepEqual(required(fixture.calls.acts[0]).input, [{ title: 'Named job' }]);
+		})
+);
+
+it.live(
+	'a view that creates its own way owns the footer: one button, ⌘S too, and the record’s own create is never sent',
+	() =>
+		browser(async () => {
+			const created = {
+				jobs: { ...catalog.jobs, create: { columns: ['title', 'crew'] } }
+			};
+			const fixture = await fake(null);
+			const booked: string[] = [];
+			const target = await showFooter(fixture, {
+				mode: 'create',
+				catalog: created,
+				create: { label: 'Book', run: () => booked.push('book') }
+			});
+			await represented(target);
+			const buttons = () =>
+				[...nativeFooter(target).querySelectorAll('button')].map((button) => textOf(button).trim());
+			const save = () =>
+				target.dispatchEvent(
+					new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })
+				);
+			assert.deepEqual(buttons(), ['Native action', 'Book']);
+			element<HTMLButtonElement>(nativeFooter(target), '[data-record-save]').click();
+			assert.deepEqual(booked, ['book']);
+			save();
+			await settle();
+			assert.deepEqual(booked, ['book', 'book']);
+			assert.equal(fixture.calls.acts.length, 0);
+
+			const waiting = await showFooter(fixture, {
+				mode: 'create',
+				catalog: created,
+				create: { label: 'Book', pending: true, run: () => booked.push('again') }
+			});
+			await represented(waiting);
+			assert.equal(
+				element<HTMLButtonElement>(waiting, '[data-record-foot] [data-record-save]').disabled,
+				true
+			);
+
+			// a choice before the form: nothing to create yet
+			const choosing = await showFooter(fixture, {
+				mode: 'create',
+				catalog: created,
+				create: false
+			});
+			await represented(choosing);
+			assert.equal(choosing.querySelector('[data-record-foot] [data-record-save]'), null);
+			save();
+			await settle();
+			assert.equal(fixture.calls.acts.length, 0);
+		})
+);
+
+it.live(
+	'a record its rejected create removed keeps its label, its outcome, history trigger and no separate approval panel',
+	() =>
+		browser(async () => {
+			const { target } = await show(null, catalog, undefined, undefined, [
 				{
-					revision: 1,
-					at: '2026-09-01T00:00:00Z',
-					actor: { kind: 'member', id: 'ada' },
-					cause: 'direct',
-					restored_from: null,
-					approval: { request: 'gone-valid', status: 'Rejected' },
-					changed: { title: 'Paint v3', crew: 'B' },
-					schema_version: 'v1',
-					incompatible: [],
-					valid: true
+					id: 'gone',
+					action: 'create',
+					status: 'Rejected',
+					label: 'Duplicate buyer',
+					records: [{ model: 'jobs', id: 'j1', op: 'create' }],
+					log: [
+						{
+							move: 'request',
+							by: { ref: 'member:ada', name: 'Ada' },
+							at: '2026-09-01T00:00:00Z',
+							from: null,
+							to: 'Pending',
+							step: 0,
+							reason: null
+						},
+						{
+							move: 'reject',
+							by: { ref: 'member:sam', name: 'Sam' },
+							at: '2026-09-02T00:00:00Z',
+							from: 'Pending',
+							to: 'Rejected',
+							step: 0,
+							reason: 'Already on file'
+						}
+					]
+				}
+			]);
+			assert.match(
+				textOf(element<HTMLElement>(target, '[data-record-head] h2')),
+				/Duplicate buyer/
+			);
+			assert.equal(target.querySelector('[data-view=approval-badge]'), null);
+			assert.equal(
+				target.querySelector('[data-view=approval]'),
+				null,
+				'no separate approval panel UI'
+			);
+			assert.ok(
+				target.querySelector('[data-timeline-trigger]'),
+				'history timeline stays available'
+			);
+			assert.match(
+				textOf(element<HTMLElement>(target, '[data-view=approval-outcome][data-action=reject]')),
+				/Rejected · Sam.*Already on file/s
+			);
+			// one its request never named reads as its model, never as its id
+			const unnamed = await show(null, catalog, undefined, undefined, [
+				{
+					id: 'gone',
+					action: 'create',
+					status: 'Rejected',
+					records: [{ model: 'jobs', id: 'j1', op: 'create' }]
+				}
+			]);
+			assert.equal(
+				textOf(element<HTMLElement>(unnamed.target, '[data-record-head] h2')).trim(),
+				'Job'
+			);
+		})
+);
+it.live(
+	'a rejected create with no schema drift renders inside the current decorated representation',
+	() =>
+		browser(async () => {
+			const fixture = await fake(null, [
+				{
+					id: 'gone-valid',
+					action: 'create',
+					status: 'Rejected',
+					label: 'Paint v3',
+					records: [{ model: 'jobs', id: 'j1', op: 'create' }],
+					log: [
+						{
+							move: 'reject',
+							by: { ref: 'member:sam', name: 'Sam' },
+							at: '2026-09-02T00:00:00Z',
+							from: 'Pending',
+							to: 'Rejected',
+							step: 0,
+							reason: 'Below floor'
+						}
+					]
+				}
+			]);
+			fixture.script.history = (_model, _id, options) => {
+				if (options?.view === true) {
+					return {
+						model: 'jobs',
+						record: 'j1',
+						revision: 1,
+						at: '2026-09-01T00:00:00Z',
+						schema_version: 'v1',
+						fields: catalog.jobs.fields,
+						values: { ...LIVE, revision: 1 },
+						compatible: { ...LIVE, revision: 1 },
+						incompatible: []
+					};
+				}
+				return [
+					{
+						revision: 1,
+						at: '2026-09-01T00:00:00Z',
+						actor: { kind: 'member', id: 'ada' },
+						cause: 'direct',
+						restored_from: null,
+						approval: { request: 'gone-valid', status: 'Rejected' },
+						changed: { title: 'Paint v3', crew: 'B' },
+						schema_version: 'v1',
+						incompatible: [],
+						valid: true
+					}
+				];
+			};
+			const target = await showFooter(fixture, { representation: 'decorated' });
+			assert.equal(target.querySelector('[data-read=not_found]'), null);
+			assert.equal(target.querySelector('[data-history-invalid]'), null);
+			assert.ok(target.querySelector('[data-view=approval-outcome][data-action=reject]'));
+			assert.match(textOf(target), /Paint v3/);
+		})
+);
+it.live(
+	'the approval badge says "Changes requested" in words and follows the live row, not stale capabilities',
+	() =>
+		browser(async () => {
+			const asked = await show(LIVE, catalog, undefined, undefined, [
+				{ id: 'asked', status: 'ChangesRequested' }
+			]);
+			assert.equal(
+				textOf(element<HTMLElement>(asked.target, '[data-view=approval-badge]')).trim(),
+				'Changes requested'
+			);
+			// a withdrawn request's record: its capabilities were read while it was held, its row carries no `$approval`
+			const withdrawn = await show(
+				LIVE,
+				catalog,
+				undefined,
+				async () => ({
+					...nativeCapabilities,
+					update: { allowed: false, proposal: false, reasons: ['under_approval'] }
+				}),
+				[{ id: 'withdrawn', status: 'Withdrawn' }]
+			);
+			assert.equal(withdrawn.target.querySelector('[data-view=approval-badge]'), null);
+		})
+);
+it.live(
+	'a held change shows in its own field what it was and what it is asked to become; a decided one no longer does',
+	() =>
+		browser(async () => {
+			const records: ApprovalView['records'] = [
+				{
+					model: 'jobs',
+					id: 'j1',
+					op: 'update',
+					changes: [
+						{ field: 'crew', before: 'A', after: 'B' },
+						{ field: 'fingerprint', before: null, after: '117b712d' }
+					]
 				}
 			];
-		};
-		const target = await showFooter(fixture, { representation: 'decorated' });
-		assert.equal(target.querySelector('[data-read=not_found]'), null);
-		assert.equal(target.querySelector('[data-history-invalid]'), null);
-		assert.ok(target.querySelector('[data-view=approval-outcome][data-action=reject]'));
-		assert.match(textOf(target), /Paint v3/);
-	})
-);
-it.live('the approval badge says "Changes requested" in words and follows the live row, not stale capabilities', () =>
-	browser(async () => {
-		const asked = await show(LIVE, catalog, undefined, undefined, [{ id: 'asked', status: 'ChangesRequested' }]);
-		assert.equal(textOf(element<HTMLElement>(asked.target, '[data-view=approval-badge]')).trim(), 'Changes requested');
-		// a withdrawn request's record: its capabilities were read while it was held, its row carries no `$approval`
-		const withdrawn = await show(
-			LIVE,
-			catalog,
-			undefined,
-			async () => ({
-				...nativeCapabilities,
-				update: { allowed: false, proposal: false, reasons: ['under_approval'] }
-			}),
-			[{ id: 'withdrawn', status: 'Withdrawn' }]
-		);
-		assert.equal(withdrawn.target.querySelector('[data-view=approval-badge]'), null);
-	})
-);
-it.live('a held change shows in its own field what it was and what it is asked to become; a decided one no longer does', () =>
-	browser(async () => {
-		const records: ApprovalView['records'] = [
-			{
-				model: 'jobs',
-				id: 'j1',
-				op: 'update',
-				changes: [
-					{ field: 'crew', before: 'A', after: 'B' },
-					{ field: 'fingerprint', before: null, after: '117b712d' }
-				]
-			}
-		];
-		const jobs = {
-			...catalog.jobs,
-			fields: { ...catalog.jobs.fields, fingerprint: { kind: 'text', hidden: true, optional: true } as const }
-		};
-		const held = await show(LIVE, { jobs }, undefined, undefined, [{ id: 'held', records }]);
-		// a field no screen shows is not told as a change either
-		const crew = element<HTMLElement>(held.target, '[data-field=crew]');
-		assert.equal(textOf(element<HTMLElement>(crew, '[data-before]')).trim(), 'A');
-		assert.equal(textOf(element<HTMLElement>(crew, '[data-after]')).trim(), 'B');
-		assert.equal(held.target.querySelectorAll('[data-before]').length, 1, 'an unchanged field is plain');
-		// the badge opens History on the request, whose step holds the same change field by field
-		element<HTMLButtonElement>(held.target, 'button[data-view=approval-badge]').click();
-		await settle();
-		const raw = element<HTMLElement>(document, '[data-record-timeline] [data-request-changes]');
-		assert.deepEqual(
-			[...raw.querySelectorAll<HTMLElement>('[data-changed]')].map((row) => row.dataset['changed']),
-			['crew']
-		);
-		assert.equal(textOf(element<HTMLElement>(raw, '[data-before]')).trim(), 'A');
-		element<HTMLButtonElement>(document, '[data-timeline-trigger]').click();
-		await settle();
-		const decided = await show(LIVE, catalog, undefined, undefined, [{ id: 'decided', status: 'Approved', records }]);
-		assert.equal(decided.target.querySelector('[data-before]'), null);
-	})
+			const jobs = {
+				...catalog.jobs,
+				fields: {
+					...catalog.jobs.fields,
+					fingerprint: { kind: 'text', hidden: true, optional: true } as const
+				}
+			};
+			const held = await show(LIVE, { jobs }, undefined, undefined, [{ id: 'held', records }]);
+			// a field no screen shows is not told as a change either
+			const crew = element<HTMLElement>(held.target, '[data-field=crew]');
+			assert.equal(textOf(element<HTMLElement>(crew, '[data-before]')).trim(), 'A');
+			assert.equal(textOf(element<HTMLElement>(crew, '[data-after]')).trim(), 'B');
+			assert.equal(
+				held.target.querySelectorAll('[data-before]').length,
+				1,
+				'an unchanged field is plain'
+			);
+			// the badge opens History on the request, whose step holds the same change field by field
+			element<HTMLButtonElement>(held.target, 'button[data-view=approval-badge]').click();
+			await settle();
+			const raw = element<HTMLElement>(document, '[data-record-timeline] [data-request-changes]');
+			assert.deepEqual(
+				[...raw.querySelectorAll<HTMLElement>('[data-changed]')].map(
+					(row) => row.dataset['changed']
+				),
+				['crew']
+			);
+			assert.equal(textOf(element<HTMLElement>(raw, '[data-before]')).trim(), 'A');
+			element<HTMLButtonElement>(document, '[data-timeline-trigger]').click();
+			await settle();
+			const decided = await show(LIVE, catalog, undefined, undefined, [
+				{ id: 'decided', status: 'Approved', records }
+			]);
+			assert.equal(decided.target.querySelector('[data-before]'), null);
+		})
 );
 it.live('a closed section opens when an open request changed one of its fields', () =>
 	browser(async () => {
 		const jobs = {
 			...catalog.jobs,
-			fields: { ...catalog.jobs.fields, note: { kind: 'text', optional: true }, site: { kind: 'text', optional: true } }
+			fields: {
+				...catalog.jobs.fields,
+				note: { kind: 'text', optional: true },
+				site: { kind: 'text', optional: true }
+			}
 		} as const;
 		const opened = async (field: string) => {
 			const { fuselage } = await fake(
@@ -1540,7 +1720,14 @@ it.live('a closed section opens when an open request changed one of its fields',
 				[
 					{
 						id: 'held',
-						records: [{ model: 'jobs', id: 'j1', op: 'update', changes: [{ field, before: 'A', after: 'B' }] }]
+						records: [
+							{
+								model: 'jobs',
+								id: 'j1',
+								op: 'update',
+								changes: [{ field, before: 'A', after: 'B' }]
+							}
+						]
 					}
 				],
 				{ jobs }
@@ -1556,7 +1743,9 @@ it.live('a closed section opens when an open request changed one of its fields',
 					props: {
 						of: 'jobs',
 						id: 'j1',
-						sections: [{ name: 'more', title: 'More', fields: ['note', 'site'], default_open: false }]
+						sections: [
+							{ name: 'more', title: 'More', fields: ['note', 'site'], default_open: false }
+						]
 					}
 				}
 			});
@@ -1587,7 +1776,10 @@ it.live('History tells a held change to the lines of the record, each under its 
 			jobs: {
 				...catalog.jobs,
 				many: ['parts', 'visits'],
-				children: { parts: { model: 'parts', parent: 'job', owned: true }, visits: { model: 'visits', parent: 'job' } }
+				children: {
+					parts: { model: 'parts', parent: 'job', owned: true },
+					visits: { model: 'visits', parent: 'job' }
+				}
 			},
 			parts,
 			visits: parts
@@ -1605,10 +1797,18 @@ it.live('History tells a held change to the lines of the record, each under its 
 		});
 		const asked = async (records: ApprovalView['records']) =>
 			(
-				await show(LIVE, held, undefined, undefined, [{ id: 'held', records }], undefined, (model) => ({
-					rows: model === 'parts' ? lines : [],
-					next: null
-				}))
+				await show(
+					LIVE,
+					held,
+					undefined,
+					undefined,
+					[{ id: 'held', records }],
+					undefined,
+					(model) => ({
+						rows: model === 'parts' ? lines : [],
+						next: null
+					})
+				)
 			).target;
 		const target = await asked([
 			change('jobs', 'j1', 'crew'),
@@ -1619,7 +1819,9 @@ it.live('History tells a held change to the lines of the record, each under its 
 			change('visits', 'v1', 'quantity')
 		]);
 		// this view shows its crew and lists no lines, so the badge says how many changes it leaves out
-		await vi.waitFor(() => assert.equal(textOf(element<HTMLElement>(target, '[data-untold]')).trim(), '+3'));
+		await vi.waitFor(() =>
+			assert.equal(textOf(element<HTMLElement>(target, '[data-untold]')).trim(), '+3')
+		);
 		const requested = async (shown: HTMLElement) => {
 			element<HTMLButtonElement>(shown, 'button[data-view=approval-badge]').click();
 			await settle();
@@ -1630,7 +1832,12 @@ it.live('History tells a held change to the lines of the record, each under its 
 			await settle();
 			return rows;
 		};
-		assert.deepEqual(await requested(target), ['Crew 15', 'Roller Quantity 15', 'New Tray', 'Visits Quantity 15']);
+		assert.deepEqual(await requested(target), [
+			'Crew 15',
+			'Roller Quantity 15',
+			'New Tray',
+			'Visits Quantity 15'
+		]);
 		// a request that makes the record is the record itself: its lines are not told a second time
 		const made = await asked([
 			{ model: 'jobs', id: 'j1', op: 'create' },
@@ -1642,145 +1849,209 @@ it.live('History tells a held change to the lines of the record, each under its 
 it.live('blank text reads as the one empty "—"', () =>
 	browser(async () => {
 		const { target } = await show({ ...LIVE, crew: '  ' });
-		assert.equal(textOf(element<HTMLElement>(target, '[data-field=crew]')).replace('Crew', '').trim(), '—');
+		assert.equal(
+			textOf(element<HTMLElement>(target, '[data-field=crew]')).replace('Crew', '').trim(),
+			'—'
+		);
 	})
 );
 
-it.live('a failed decision keeps the footer approval controls, its error and its form while the requests reload', () =>
-	browser(async () => {
-		const busy = 'This workspace is busy. Please try again shortly.';
-		const fixture = await fake(LIVE, [{ id: 'busy', moves: [{ decision: 'reject', reason: 'required' }] }]);
-		const answered = fixture.script.approval;
-		let hang = false;
-		// the reload after the decision waits on a host that is still busy
-		fixture.script.approval = (params) => (hang ? new Promise(() => {}) : (answered?.(params) ?? []));
-		fixture.script.act = () => ({ kind: 'refused', code: 'rate_limited', message: busy });
-		const target = await showFooter(fixture, { representation: 'generated' });
-		element<HTMLButtonElement>(nativeFooter(target), 'button[data-decision=reject]').click();
-		await settle();
-		const reason = element<HTMLTextAreaElement>(target, '[data-view=approval-controls] textarea');
-		reason.value = 'Too costly';
-		reason.dispatchEvent(new Event('input', { bubbles: true }));
-		await settle();
-		hang = true;
-		element<HTMLButtonElement>(target, '[data-confirm]').click();
-		await settle();
-		assert.equal(textOf(element<HTMLElement>(target, '[data-view=approval-notice][role=alert]')).trim(), busy);
-		assert.ok(target.querySelector('form[data-decision=reject]'), 'the request stays decidable');
-		assert.ok(target.querySelector('[data-view=approval-badge]'));
-	})
+it.live(
+	'a failed decision keeps the footer approval controls, its error and its form while the requests reload',
+	() =>
+		browser(async () => {
+			const busy = 'This workspace is busy. Please try again shortly.';
+			const fixture = await fake(LIVE, [
+				{ id: 'busy', moves: [{ decision: 'reject', reason: 'required' }] }
+			]);
+			const answered = fixture.script.approval;
+			let hang = false;
+			// the reload after the decision waits on a host that is still busy
+			fixture.script.approval = (params) =>
+				hang ? new Promise(() => {}) : (answered?.(params) ?? []);
+			fixture.script.act = () => ({ kind: 'refused', code: 'rate_limited', message: busy });
+			const target = await showFooter(fixture, { representation: 'generated' });
+			element<HTMLButtonElement>(nativeFooter(target), 'button[data-decision=reject]').click();
+			await settle();
+			const dialog = element<HTMLElement>(document.body, '[data-view=approval-reject-dialog]');
+			const reason = element<HTMLTextAreaElement>(dialog, 'textarea');
+			reason.value = 'Too costly';
+			reason.dispatchEvent(new Event('input', { bubbles: true }));
+			await settle();
+			hang = true;
+			element<HTMLButtonElement>(dialog, '[data-confirm]').click();
+			await settle();
+			assert.equal(
+				textOf(element<HTMLElement>(dialog, '[data-view=approval-notice][role=alert]')).trim(),
+				busy
+			);
+			assert.ok(dialog.querySelector('form[data-decision=reject]'), 'the request stays decidable');
+			assert.ok(target.querySelector('[data-view=approval-badge]'));
+		})
 );
 
-it.live('Withdraw clears the header badge at once, in a represented record too, though the row still carries `$approval`', () =>
-	browser(async () => {
-		let status: ApprovalView['status'] = 'Pending';
-		const fixture = await fake({
-			...LIVE,
-			$approval: { revision: 1, request_id: 'mine', status: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }], requester: 'Ada' }
-		});
-		fixture.script.approval = () => [
-			approvalView({ id: 'mine', status, mine: true, moves: status === 'Pending' ? [{ decision: 'withdraw', reason: 'optional' }] : [] })
-		];
-		fixture.script.act = (body) => {
-			status = 'Withdrawn';
-			return committed(body);
-		};
-		// a page keeps the record on screen after the decision; a sheet closes
-		const target = await showFooter(fixture, { layout: 'page' });
-		await represented(target);
-		assert.ok(target.querySelector('[data-view=approval-badge]'));
-		element<HTMLButtonElement>(nativeFooter(target), 'button[data-decision=withdraw]').click();
-		await settle();
-		element<HTMLButtonElement>(target, '[data-confirm]').click();
-		// a boolean: a failing assert would format the whole DOM node on every poll
-		await vi.waitFor(() => assert.ok(target.querySelector('[data-view=approval-badge]') === null, 'the badge is gone'));
-	})
+it.live(
+	'Withdraw clears the header badge at once, in a represented record too, though the row still carries `$approval`',
+	() =>
+		browser(async () => {
+			let status: ApprovalView['status'] = 'Pending';
+			const fixture = await fake({
+				...LIVE,
+				$approval: {
+					revision: 1,
+					request_id: 'mine',
+					status: 'Pending',
+					step: 0,
+					steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }],
+					requester: 'Ada'
+				}
+			});
+			fixture.script.approval = () => [
+				approvalView({
+					id: 'mine',
+					status,
+					mine: true,
+					moves: status === 'Pending' ? [{ decision: 'withdraw', reason: 'optional' }] : []
+				})
+			];
+			fixture.script.act = (body) => {
+				status = 'Withdrawn';
+				return committed(body);
+			};
+			// a page keeps the record on screen after the decision; a sheet closes
+			const target = await showFooter(fixture, { layout: 'page' });
+			await represented(target);
+			assert.ok(target.querySelector('[data-view=approval-badge]'));
+			element<HTMLButtonElement>(nativeFooter(target), 'button[data-decision=withdraw]').click();
+			await settle();
+			element<HTMLButtonElement>(target, '[data-confirm]').click();
+			// a boolean: a failing assert would format the whole DOM node on every poll
+			await vi.waitFor(() =>
+				assert.ok(target.querySelector('[data-view=approval-badge]') === null, 'the badge is gone')
+			);
+		})
 );
 
 it.live('a committed decision closes the record’s sheet and says what was decided', () =>
 	browser(async () => {
-		const fixture = await fake(LIVE, [{ id: 'open', moves: [{ decision: 'approve', reason: 'optional' }] }]);
+		const fixture = await fake(LIVE, [
+			{ id: 'open', moves: [{ decision: 'approve', reason: 'optional' }] }
+		]);
 		fixture.script.act = committed;
 		const said = vi.spyOn(toast, 'success');
 		let closed = 0;
 		try {
-			const target = await showFooter(fixture, { representation: 'generated', on_close: () => closed++ });
+			const target = await showFooter(fixture, {
+				representation: 'generated',
+				on_close: () => closed++
+			});
 			element<HTMLButtonElement>(nativeFooter(target), 'button[data-decision=approve]').click();
 			await settle();
 			element<HTMLButtonElement>(target, '[data-confirm]').click();
 			await vi.waitFor(() => assert.equal(closed, 1));
-			assert.deepEqual(said.mock.calls.map(([text]) => text), ['Approved']);
+			assert.deepEqual(
+				said.mock.calls.map(([text]) => text),
+				['Approved']
+			);
 		} finally {
 			said.mockRestore();
 		}
 	})
 );
 
-it.live('record history lists a request for changes and says where a request stands in plain words', () =>
-	Effect.gen(function* () {
-		const v = yield* browser(() =>
-			show(
-				LIVE,
-				catalog,
-				undefined,
-				undefined,
-				[
-					{
-						id: 'asked',
-						status: 'ChangesRequested',
-						log: [
-							{ move: 'request', by: { ref: 'member:ada', name: 'Ada' }, at: '2026-09-03T00:00:00Z', from: null, to: 'Pending', step: 0, reason: null },
-							{ move: 'request_changes', by: { ref: 'member:sam', name: 'Sam' }, at: '2026-09-04T00:00:00Z', from: 'Pending', to: 'ChangesRequested', step: 0, reason: 'Add the quote' }
-						]
-					}
-				],
-				() =>
-					HISTORY.map((entry) =>
-						entry.revision === 3 ? { ...entry, approval: { request: 'asked', status: 'Pending' } } : entry
-					)
-			)
-		);
-		yield* browser(() => v.openHistory());
-		const events = required(v.history());
-		assert.match(textOf(element<HTMLElement>(events, '[data-history-revision="3"]')), /Waiting for approval/);
-		assert.doesNotMatch(textOf(events), /approval Pending/);
-		const asked = element<HTMLElement>(events, '[data-history-decision]');
-		assert.match(textOf(asked), /Requested changes · Sam.*“Add the quote”/s);
-	})
+it.live(
+	'record history lists a request for changes and says where a request stands in plain words',
+	() =>
+		Effect.gen(function* () {
+			const v = yield* browser(() =>
+				show(
+					LIVE,
+					catalog,
+					undefined,
+					undefined,
+					[
+						{
+							id: 'asked',
+							status: 'ChangesRequested',
+							log: [
+								{
+									move: 'request',
+									by: { ref: 'member:ada', name: 'Ada' },
+									at: '2026-09-03T00:00:00Z',
+									from: null,
+									to: 'Pending',
+									step: 0,
+									reason: null
+								},
+								{
+									move: 'request_changes',
+									by: { ref: 'member:sam', name: 'Sam' },
+									at: '2026-09-04T00:00:00Z',
+									from: 'Pending',
+									to: 'ChangesRequested',
+									step: 0,
+									reason: 'Add the quote'
+								}
+							]
+						}
+					],
+					() =>
+						HISTORY.map((entry) =>
+							entry.revision === 3
+								? { ...entry, approval: { request: 'asked', status: 'Pending' } }
+								: entry
+						)
+				)
+			);
+			yield* browser(() => v.openHistory());
+			const events = required(v.history());
+			assert.match(
+				textOf(element<HTMLElement>(events, '[data-history-revision="3"]')),
+				/Waiting for approval/
+			);
+			assert.doesNotMatch(textOf(events), /approval Pending/);
+			const asked = element<HTMLElement>(events, '[data-history-decision]');
+			assert.match(textOf(asked), /Requested changes · Sam.*“Add the quote”/s);
+		})
 );
 
 it.live('record history weaves current and future approval steps above the current revision', () =>
 	Effect.gen(function* () {
 		const v = yield* browser(() =>
-			show(
-				LIVE,
-				catalog,
-				undefined,
-				undefined,
-				[
-					{
-						id: 'multi',
-						status: 'Pending',
-						step: 0,
-						steps: [
-							{ name: 'Treasury review', teams: ['treasury'], users: [], required: 1 },
-							{ name: 'CFO sign-off', teams: [], users: ['u2'], required: 1 }
-						],
-						team_names: { treasury: 'Treasury' },
-						user_names: { u2: 'Lee' },
-						log: [
-							{ move: 'request', by: { ref: 'member:ada', name: 'Ada' }, at: '2026-09-03T00:00:00Z', from: null, to: 'Pending', step: 0, reason: null }
-						]
-					}
-				]
-			)
+			show(LIVE, catalog, undefined, undefined, [
+				{
+					id: 'multi',
+					status: 'Pending',
+					step: 0,
+					steps: [
+						{ name: 'Treasury review', teams: ['treasury'], users: [], required: 1 },
+						{ name: 'CFO sign-off', teams: [], users: ['u2'], required: 1 }
+					],
+					team_names: { treasury: 'Treasury' },
+					user_names: { u2: 'Lee' },
+					log: [
+						{
+							move: 'request',
+							by: { ref: 'member:ada', name: 'Ada' },
+							at: '2026-09-03T00:00:00Z',
+							from: null,
+							to: 'Pending',
+							step: 0,
+							reason: null
+						}
+					]
+				}
+			])
 		);
 		yield* browser(() => v.openHistory());
 		const events = required(v.history());
 		const steps = [...events.querySelectorAll<HTMLElement>('[data-history-step]')];
 		assert.deepEqual(
 			steps.map((el) => [el.dataset['historyStep'], el.dataset['look']]),
-			[['1', 'later'], ['0', 'active']]
+			[
+				['1', 'later'],
+				['0', 'active']
+			]
 		);
 		assert.match(textOf(steps[0]), /CFO sign-off · Later.*Lee/s);
 		assert.match(textOf(steps[1]), /Treasury review · Waiting.*Treasury/s);
@@ -1791,319 +2062,232 @@ it.live('record history weaves current and future approval steps above the curre
 	})
 );
 
-it.live('under approval: viewer without approval access sees only the footer seal; approver sees readonly body and the decision alone; ungranted record shows no access', () =>
-	browser(async () => {
-		const lockedCaps = async (): Promise<RecordCapabilities> => ({
-			...nativeCapabilities,
-			update: { allowed: false, proposal: false, reasons: ['under_approval'] }
-		});
-		const sealed = await show(
-			{
-				...LIVE,
-				$approval: { revision: 1, request_id: 'r1', status: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }], requester: 'Ada' }
-			},
-			catalog,
-			undefined,
-			lockedCaps,
-			[{ id: 'r1', status: 'Pending', moves: [] }]
-		);
-		assert.ok(sealed.target.querySelector('[data-record-lock]'), 'seal shown when locked');
-		assert.equal(sealed.target.querySelector('[data-view=approval-controls]'), null, 'no approval controls');
-		assert.equal(sealed.target.querySelector('[data-record-toggle]'), null, 'no approval tab');
-		assert.equal(sealed.target.querySelector('input'), null, 'readonly representation');
-
-		const readonlyCat = { jobs: { ...catalog.jobs, update: undefined } };
-		const readonlyViewer = await show(
-			{
-				...LIVE,
-				$approval: { revision: 1, request_id: 'r1', status: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }], requester: 'Ada' }
-			},
-			readonlyCat,
-			undefined,
-			async () => ({
+it.live(
+	'under approval: viewer without approval access sees only the footer seal; approver sees readonly body and the decision alone; ungranted record shows no access',
+	() =>
+		browser(async () => {
+			const lockedCaps = async (): Promise<RecordCapabilities> => ({
 				...nativeCapabilities,
-				update: { allowed: false, proposal: false, reasons: ['no_grant'] }
-			}),
-			[{ id: 'r1', status: 'Pending', moves: [] }]
-		);
-		assert.ok(readonlyViewer.target.querySelector('[data-record-lock]'), 'readonly viewer still sees seal under approval');
-		assert.equal(readonlyViewer.target.querySelector('[data-view=approval-controls]'), null);
-
-		const approver = await show(
-			{
-				...LIVE,
-				$approval: { revision: 1, request_id: 'r1', status: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }], requester: 'Ada' }
-			},
-			catalog,
-			undefined,
-			lockedCaps,
-			[{
-				id: 'r1',
-				status: 'Pending',
-				moves: [
-					{ decision: 'approve', reason: 'optional' },
-					{ decision: 'reject', reason: 'required' },
-					{ decision: 'request_changes', reason: 'required' }
-				]
-			}]
-		);
-		const foot = nativeFooter(approver.target);
-		assert.equal(foot.querySelector('[data-record-lock]'), null, 'the decision is all the footer holds');
-		assert.deepEqual(
-			[...foot.querySelectorAll<HTMLButtonElement>('[data-view=approval-controls] button')].map((b) => b.dataset['decision']),
-			['approve', 'reject', 'request_changes']
-		);
-		assert.equal(approver.target.querySelector('input'), null, 'representation stays readonly by default');
-
-		const forbiddenFixture = await viewFixture({
-			catalog: {},
-			get: () =>
-				Response.json(
-					{ error: { code: 'forbidden', message: 'You may not read this record.' } },
-					{ status: 403 }
-				)
-		});
-		const container = document.body.appendChild(document.createElement('div'));
-		const noAccess = mount(Harness, {
-			target: container,
-			props: {
-				fuselage: forbiddenFixture.fuselage,
-				catalog: {},
-				part: 'record',
-				view: RecordShell,
-				props: { of: 'drawdown', id: '7ea50000-0008-4000-8000-000000035565' }
-			}
-		});
-		await settle();
-		assert.match(textOf(element<HTMLElement>(container, '[data-read=not_found]')), /Not found or no access/);
-		await unmount(noAccess);
-		container.remove();
-	})
-);
-
-it.live('a live push on the open record updates fields, the Under approval badge and footer controls without navigating', () =>
-	browser(async () => {
-		let current: Record<string, Value> = { ...LIVE, revision: 3, title: 'Paint v3' };
-		let approvals: ApprovalView[] = [];
-		let emitLive: (() => void) | undefined;
-		let locked = false;
-		const fixture = await viewFixture({
-			catalog,
-			get: () => current,
-			approval: () => approvals.map(approvalView),
-			capabilities: () => ({
-				...nativeCapabilities,
-				update: locked
-					? { allowed: false, proposal: false, reasons: ['under_approval'] }
-					: { allowed: true, proposal: false, reasons: [] }
-			}),
-			changes: (_read, emit) => {
-				emitLive = emit;
-				return () => {};
-			}
-		});
-		const target = document.body.appendChild(document.createElement('div'));
-		const app = mount(Harness, {
-			target,
-			props: {
-				fuselage: fixture.fuselage,
-				catalog,
-				part: 'record',
-				view: RecordShell,
-				props: { of: 'jobs', id: 'j1' }
-			}
-		});
-		mounted.push(async () => {
-			await unmount(app);
-			target.remove();
-		});
-		await settle();
-		assert.match(textOf(element<HTMLElement>(target, '[data-field=title]')), /Paint v3/);
-		assert.equal(target.querySelector('[data-view=approval-badge]'), null);
-
-		// Simulate background automation extracting fields and holding for approval
-		locked = true;
-		current = {
-			...LIVE,
-			revision: 4,
-			title: 'Extracted & held',
-			$approval: { revision: 1, request_id: 'r2', status: 'Pending', step: 0, steps: [{ name: 'Finance', teams: ['finance'], users: [], required: 1 }], requester: 'System' }
-		};
-		approvals = [approvalView({
-			id: 'r2',
-			status: 'Pending',
-			moves: [{ decision: 'approve', reason: 'optional' }]
-		})];
-		emitLive?.();
-		await vi.waitFor(() => {
-			assert.match(textOf(element<HTMLElement>(target, '[data-field=title]')), /Extracted & held/);
-			assert.ok(target.querySelector('[data-view=approval-badge]'));
-			assert.ok(nativeFooter(target).querySelector('button[data-decision=approve]'));
-		});
-	})
-);
-
-it.live('auto_save opens a decorated record in edit mode, debounces saves, stays editable, and supports a single-line custom header', () =>
-	browser(async () => {
-		const acts: SentAct[] = [];
-		let revision = 3;
-		const fixture = await viewFixture({
-			catalog,
-			get: () => ({ ...LIVE, revision }),
-			capabilities: () => ({ ...nativeCapabilities, revision }),
-			act: (body, key) => {
-				acts.push({ ...single_act(body), key });
-				revision += 1;
-				return { ...committed(body), records: [{ model: 'jobs', id: 'j1', revision }] };
-			}
-		});
-		const target = document.body.appendChild(document.createElement('div'));
-		const app = mount(FooterHarness, {
-			target,
-			props: {
-				fuselage: fixture.fuselage,
-				catalog,
-				layout: 'sheet',
-				representation: 'decorated',
-				auto_save: 40,
-				custom_header: true
-			}
-		});
-		mounted.push(async () => {
-			await unmount(app);
-			target.remove();
-		});
-		await settle();
-
-		// Custom header snippet sits inside Sheet header while keeping accessible dialog name from `title`
-		const dialog = element<HTMLElement>(target, '[role=dialog]');
-		assert.equal(dialog.getAttribute('aria-label'), 'Authored job');
-		assert.ok(dialog.querySelector('header [data-custom-breadcrumb]'));
-		assert.equal(dialog.querySelector('[data-sheet-eyebrow]'), null);
-
-		// Auto-save opens directly in edit mode with status in footer and no Edit / Save buttons
-		const footer = nativeFooter(target);
-		await vi.waitFor(() => {
-			assert.equal(footer.querySelector('[data-record-autosave]')?.getAttribute('data-record-autosave'), 'idle');
-			assert.ok(target.querySelector('[data-field=title] input'));
-		});
-		assert.equal(footer.querySelector('[data-record-save]'), null);
-		assert.equal(
-			[...footer.querySelectorAll('button')].some((b) => textOf(b) === 'Edit'),
-			false
-		);
-
-		// Rapid edits debounce into a single act, stay in edit mode, and show Saved in the footer
-		const input = element<HTMLInputElement>(target, '[data-field=title] input');
-		input.value = 'Paint v4';
-		input.dispatchEvent(new Event('input', { bubbles: true }));
-		input.value = 'Paint v5';
-		input.dispatchEvent(new Event('input', { bubbles: true }));
-		flushSync();
-		assert.equal(footer.querySelector('[data-record-autosave]')?.getAttribute('data-record-autosave'), 'pending');
-
-		await vi.waitFor(() => {
-			assert.equal(acts.length, 1);
-			assert.equal(footer.querySelector('[data-record-autosave]')?.getAttribute('data-record-autosave'), 'saved');
-		});
-		assert.deepEqual(acts[0]?.input, [{ target: { id: 'j1', revision: 3 }, set: { title: 'Paint v5' } }]);
-		// Remains in edit mode after commit
-		assert.ok(target.querySelector('[data-field=title] input'));
-	})
-);
-
-it.live('auto_save pauses after a save failure and exposes Retry in the footer without looping', () =>
-	browser(async () => {
-		let attempts = 0;
-		const fixture = await viewFixture({
-			catalog,
-			get: () => LIVE,
-			capabilities: () => nativeCapabilities,
-			act: (body) => {
-				attempts += 1;
-				if (attempts === 1) return { kind: 'conflict', records: [] } satisfies WireOutcome;
-				return { ...committed(body), records: [{ model: 'jobs', id: 'j1', revision: 4 }] };
-			}
-		});
-		const target = document.body.appendChild(document.createElement('div'));
-		const app = mount(FooterHarness, {
-			target,
-			props: {
-				fuselage: fixture.fuselage,
-				catalog,
-				layout: 'sheet',
-				representation: 'decorated',
-				auto_save: 30
-			}
-		});
-		mounted.push(async () => {
-			await unmount(app);
-			target.remove();
-		});
-		await settle();
-
-		const footer = nativeFooter(target);
-		const input = element<HTMLInputElement>(target, '[data-field=title] input');
-		const timers = vi.spyOn(globalThis, 'setTimeout');
-		try {
-			input.value = 'Conflicting edit';
-			input.dispatchEvent(new Event('input', { bubbles: true }));
-			flushSync();
-
-			await vi.waitFor(() => {
-				assert.equal(attempts, 1);
-				assert.equal(footer.querySelector('[data-record-autosave]')?.getAttribute('data-record-autosave'), 'error');
-				assert.ok(footer.querySelector('[data-record-retry]'));
+				update: { allowed: false, proposal: false, reasons: ['under_approval'] }
 			});
-
-			// Does not reschedule auto_save in a loop while untouched
-			await settle();
-			assert.equal(attempts, 1);
-			assert.equal(
-				timers.mock.calls.filter(([, delay]) => delay === 30).length,
-				1
+			const sealed = await show(
+				{
+					...LIVE,
+					$approval: {
+						revision: 1,
+						request_id: 'r1',
+						status: 'Pending',
+						step: 0,
+						steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }],
+						requester: 'Ada'
+					}
+				},
+				catalog,
+				undefined,
+				lockedCaps,
+				[{ id: 'r1', status: 'Pending', moves: [] }]
 			);
-		} finally {
-			timers.mockRestore();
-		}
+			assert.ok(sealed.target.querySelector('[data-record-lock]'), 'seal shown when locked');
+			assert.equal(
+				sealed.target.querySelector('[data-view=approval-controls]'),
+				null,
+				'no approval controls'
+			);
+			assert.equal(sealed.target.querySelector('[data-record-toggle]'), null, 'no approval tab');
+			assert.equal(sealed.target.querySelector('input'), null, 'readonly representation');
 
-		// Clicking Retry succeeds and returns footer to saved
-		element<HTMLButtonElement>(footer, '[data-record-retry]').click();
-		await vi.waitFor(() => {
-			assert.equal(attempts, 2);
-			assert.equal(footer.querySelector('[data-record-autosave]')?.getAttribute('data-record-autosave'), 'saved');
-			assert.equal(footer.querySelector('[data-record-retry]'), null);
-		});
-		// Failure notice lives in the footer, not duplicated as an Alert inside FormBody
-		assert.equal(target.querySelector('[data-form-content] [role=alert]'), null);
-	})
+			const readonlyCat = { jobs: { ...catalog.jobs, update: undefined } };
+			const readonlyViewer = await show(
+				{
+					...LIVE,
+					$approval: {
+						revision: 1,
+						request_id: 'r1',
+						status: 'Pending',
+						step: 0,
+						steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }],
+						requester: 'Ada'
+					}
+				},
+				readonlyCat,
+				undefined,
+				async () => ({
+					...nativeCapabilities,
+					update: { allowed: false, proposal: false, reasons: ['no_grant'] }
+				}),
+				[{ id: 'r1', status: 'Pending', moves: [] }]
+			);
+			assert.ok(
+				readonlyViewer.target.querySelector('[data-record-lock]'),
+				'readonly viewer still sees seal under approval'
+			);
+			assert.equal(readonlyViewer.target.querySelector('[data-view=approval-controls]'), null);
+
+			const approver = await show(
+				{
+					...LIVE,
+					$approval: {
+						revision: 1,
+						request_id: 'r1',
+						status: 'Pending',
+						step: 0,
+						steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }],
+						requester: 'Ada'
+					}
+				},
+				catalog,
+				undefined,
+				lockedCaps,
+				[
+					{
+						id: 'r1',
+						status: 'Pending',
+						moves: [
+							{ decision: 'approve', reason: 'optional' },
+							{ decision: 'reject', reason: 'required' },
+							{ decision: 'request_changes', reason: 'required' }
+						]
+					}
+				]
+			);
+			const foot = nativeFooter(approver.target);
+			assert.equal(
+				foot.querySelector('[data-record-lock]'),
+				null,
+				'the decision is all the footer holds'
+			);
+			assert.deepEqual(
+				[...foot.querySelectorAll<HTMLButtonElement>('[data-view=approval-controls] button')].map(
+					(b) => b.dataset['decision']
+				),
+				['approve', 'reject', 'request_changes']
+			);
+			assert.equal(
+				approver.target.querySelector('input'),
+				null,
+				'representation stays readonly by default'
+			);
+
+			const forbiddenFixture = await viewFixture({
+				catalog: {},
+				get: () =>
+					Response.json(
+						{ error: { code: 'forbidden', message: 'You may not read this record.' } },
+						{ status: 403 }
+					)
+			});
+			const container = document.body.appendChild(document.createElement('div'));
+			const noAccess = mount(Harness, {
+				target: container,
+				props: {
+					fuselage: forbiddenFixture.fuselage,
+					catalog: {},
+					part: 'record',
+					view: RecordShell,
+					props: { of: 'drawdown', id: '7ea50000-0008-4000-8000-000000035565' }
+				}
+			});
+			await settle();
+			assert.match(
+				textOf(element<HTMLElement>(container, '[data-read=not_found]')),
+				/Not found or no access/
+			);
+			await unmount(noAccess);
+			container.remove();
+		})
 );
 
-it.live('auto_save keeps inputs enabled during in-flight save, suppresses stale capability conflict banners, and flushes on unmount without toasting', () =>
-	browser(async () => {
-		let revision = 3;
-		let actCount = 0;
-		const gate = Effect.runSync(Deferred.make<void>());
-		const acts: SentAct[] = [];
-		const toastSuccess = vi.spyOn(toast, 'success');
-		let emitLive: (() => void) | undefined;
-		try {
+it.live(
+	'a live push on the open record updates fields, the Under approval badge and footer controls without navigating',
+	() =>
+		browser(async () => {
+			let current: Record<string, Value> = { ...LIVE, revision: 3, title: 'Paint v3' };
+			let approvals: ApprovalView[] = [];
+			let emitLive: (() => void) | undefined;
+			let locked = false;
 			const fixture = await viewFixture({
 				catalog,
-				get: () => ({ ...LIVE, revision }),
-				capabilities: () => ({ ...nativeCapabilities, revision: revision - 1 }),
+				get: () => current,
+				approval: () => approvals.map(approvalView),
+				capabilities: () => ({
+					...nativeCapabilities,
+					update: locked
+						? { allowed: false, proposal: false, reasons: ['under_approval'] }
+						: { allowed: true, proposal: false, reasons: [] }
+				}),
 				changes: (_read, emit) => {
 					emitLive = emit;
 					return () => {};
-				},
-				act: (body, key) =>
-					Effect.gen(function* () {
-						actCount += 1;
-						acts.push({ ...single_act(body), key });
-						if (actCount === 1) yield* Deferred.await(gate);
-						revision += 1;
-						return { ...committed(body), records: [{ model: 'jobs', id: 'j1', revision }] };
-					})
+				}
+			});
+			const target = document.body.appendChild(document.createElement('div'));
+			const app = mount(Harness, {
+				target,
+				props: {
+					fuselage: fixture.fuselage,
+					catalog,
+					part: 'record',
+					view: RecordShell,
+					props: { of: 'jobs', id: 'j1' }
+				}
+			});
+			mounted.push(async () => {
+				await unmount(app);
+				target.remove();
+			});
+			await settle();
+			assert.match(textOf(element<HTMLElement>(target, '[data-field=title]')), /Paint v3/);
+			assert.equal(target.querySelector('[data-view=approval-badge]'), null);
+
+			// Simulate background automation extracting fields and holding for approval
+			locked = true;
+			current = {
+				...LIVE,
+				revision: 4,
+				title: 'Extracted & held',
+				$approval: {
+					revision: 1,
+					request_id: 'r2',
+					status: 'Pending',
+					step: 0,
+					steps: [{ name: 'Finance', teams: ['finance'], users: [], required: 1 }],
+					requester: 'System'
+				}
+			};
+			approvals = [
+				approvalView({
+					id: 'r2',
+					status: 'Pending',
+					moves: [{ decision: 'approve', reason: 'optional' }]
+				})
+			];
+			emitLive?.();
+			await vi.waitFor(() => {
+				assert.match(
+					textOf(element<HTMLElement>(target, '[data-field=title]')),
+					/Extracted & held/
+				);
+				assert.ok(target.querySelector('[data-view=approval-badge]'));
+				assert.ok(nativeFooter(target).querySelector('button[data-decision=approve]'));
+			});
+		})
+);
+
+it.live(
+	'auto_save opens a decorated record in edit mode, debounces saves, stays editable, and supports a single-line custom header',
+	() =>
+		browser(async () => {
+			const acts: SentAct[] = [];
+			let revision = 3;
+			const fixture = await viewFixture({
+				catalog,
+				get: () => ({ ...LIVE, revision }),
+				capabilities: () => ({ ...nativeCapabilities, revision }),
+				act: (body, key) => {
+					acts.push({ ...single_act(body), key });
+					revision += 1;
+					return { ...committed(body), records: [{ model: 'jobs', id: 'j1', revision }] };
+				}
 			});
 			const target = document.body.appendChild(document.createElement('div'));
 			const app = mount(FooterHarness, {
@@ -2113,7 +2297,8 @@ it.live('auto_save keeps inputs enabled during in-flight save, suppresses stale 
 					catalog,
 					layout: 'sheet',
 					representation: 'decorated',
-					auto_save: 25
+					auto_save: 40,
+					custom_header: true
 				}
 			});
 			mounted.push(async () => {
@@ -2122,58 +2307,227 @@ it.live('auto_save keeps inputs enabled during in-flight save, suppresses stale 
 			});
 			await settle();
 
-			// Stale capability revision during auto_save never renders a destructive conflict alert
-			assert.equal(target.querySelector('[role=alert]'), null);
+			// Custom header snippet sits inside Sheet header while keeping accessible dialog name from `title`
+			const dialog = element<HTMLElement>(target, '[role=dialog]');
+			assert.equal(dialog.getAttribute('aria-label'), 'Authored job');
+			assert.ok(dialog.querySelector('header [data-custom-breadcrumb]'));
+			assert.equal(dialog.querySelector('[data-sheet-eyebrow]'), null);
 
-			const input = element<HTMLInputElement>(target, '[data-field=title] input');
-			input.focus();
-			input.value = 'Draft A';
-			input.dispatchEvent(new Event('input', { bubbles: true }));
-			flushSync();
-
-			// Wait until first save is actively in flight
+			// Auto-save opens directly in edit mode with status in footer and no Edit / Save buttons
+			const footer = nativeFooter(target);
 			await vi.waitFor(() => {
-				assert.equal(actCount, 1);
 				assert.equal(
-					nativeFooter(target).querySelector('[data-record-autosave]')?.getAttribute('data-record-autosave'),
-					'saving'
+					footer.querySelector('[data-record-autosave]')?.getAttribute('data-record-autosave'),
+					'idle'
 				);
+				assert.ok(target.querySelector('[data-field=title] input'));
 			});
+			assert.equal(footer.querySelector('[data-record-save]'), null);
+			assert.equal(
+				[...footer.querySelectorAll('button')].some((b) => textOf(b) === 'Edit'),
+				false
+			);
 
-			// Input stays enabled while background auto-save is in flight and accepts continued typing
-			assert.equal(input.disabled, false);
-			input.value = 'Draft A + B';
+			// Rapid edits debounce into a single act, stay in edit mode, and show Saved in the footer
+			const input = element<HTMLInputElement>(target, '[data-field=title] input');
+			input.value = 'Paint v4';
+			input.dispatchEvent(new Event('input', { bubbles: true }));
+			input.value = 'Paint v5';
 			input.dispatchEvent(new Event('input', { bubbles: true }));
 			flushSync();
+			assert.equal(
+				footer.querySelector('[data-record-autosave]')?.getAttribute('data-record-autosave'),
+				'pending'
+			);
 
-			// Complete first save and emit live update; second edit stays intact and debounces cleanly
-			await Effect.runPromise(Deferred.succeed(gate, undefined));
-			emitLive?.();
 			await vi.waitFor(() => {
-				assert.equal(actCount, 2);
+				assert.equal(acts.length, 1);
 				assert.equal(
-					nativeFooter(target).querySelector('[data-record-autosave]')?.getAttribute('data-record-autosave'),
+					footer.querySelector('[data-record-autosave]')?.getAttribute('data-record-autosave'),
 					'saved'
 				);
 			});
-			assert.equal(input.value, 'Draft A + B');
-			assert.equal(target.querySelector('[role=alert]'), null);
+			assert.deepEqual(acts[0]?.input, [
+				{ target: { id: 'j1', revision: 3 }, set: { title: 'Paint v5' } }
+			]);
+			// Remains in edit mode after commit
+			assert.ok(target.querySelector('[data-field=title] input'));
+		})
+);
 
-			// Make another edit and unmount before debounce expires: flushes silently without "Saved" toast
-			input.value = 'Flush on close';
-			input.dispatchEvent(new Event('input', { bubbles: true }));
-			flushSync();
-			await unmount(app);
-			target.remove();
-			mounted.pop();
-
-			await vi.waitFor(() => {
-				assert.equal(actCount, 3);
+it.live(
+	'auto_save pauses after a save failure and exposes Retry in the footer without looping',
+	() =>
+		browser(async () => {
+			let attempts = 0;
+			const fixture = await viewFixture({
+				catalog,
+				get: () => LIVE,
+				capabilities: () => nativeCapabilities,
+				act: (body) => {
+					attempts += 1;
+					if (attempts === 1) return { kind: 'conflict', records: [] } satisfies WireOutcome;
+					return { ...committed(body), records: [{ model: 'jobs', id: 'j1', revision: 4 }] };
+				}
+			});
+			const target = document.body.appendChild(document.createElement('div'));
+			const app = mount(FooterHarness, {
+				target,
+				props: {
+					fuselage: fixture.fuselage,
+					catalog,
+					layout: 'sheet',
+					representation: 'decorated',
+					auto_save: 30
+				}
+			});
+			mounted.push(async () => {
+				await unmount(app);
+				target.remove();
 			});
 			await settle();
-			assert.equal(toastSuccess.mock.calls.length, 0);
-		} finally {
-			toastSuccess.mockRestore();
-		}
-	})
+
+			const footer = nativeFooter(target);
+			const input = element<HTMLInputElement>(target, '[data-field=title] input');
+			const timers = vi.spyOn(globalThis, 'setTimeout');
+			try {
+				input.value = 'Conflicting edit';
+				input.dispatchEvent(new Event('input', { bubbles: true }));
+				flushSync();
+
+				await vi.waitFor(() => {
+					assert.equal(attempts, 1);
+					assert.equal(
+						footer.querySelector('[data-record-autosave]')?.getAttribute('data-record-autosave'),
+						'error'
+					);
+					assert.ok(footer.querySelector('[data-record-retry]'));
+				});
+
+				// Does not reschedule auto_save in a loop while untouched
+				await settle();
+				assert.equal(attempts, 1);
+				assert.equal(timers.mock.calls.filter(([, delay]) => delay === 30).length, 1);
+			} finally {
+				timers.mockRestore();
+			}
+
+			// Clicking Retry succeeds and returns footer to saved
+			element<HTMLButtonElement>(footer, '[data-record-retry]').click();
+			await vi.waitFor(() => {
+				assert.equal(attempts, 2);
+				assert.equal(
+					footer.querySelector('[data-record-autosave]')?.getAttribute('data-record-autosave'),
+					'saved'
+				);
+				assert.equal(footer.querySelector('[data-record-retry]'), null);
+			});
+			// Failure notice lives in the footer, not duplicated as an Alert inside FormBody
+			assert.equal(target.querySelector('[data-form-content] [role=alert]'), null);
+		})
+);
+
+it.live(
+	'auto_save keeps inputs enabled during in-flight save, suppresses stale capability conflict banners, and flushes on unmount without toasting',
+	() =>
+		browser(async () => {
+			let revision = 3;
+			let actCount = 0;
+			const gate = Effect.runSync(Deferred.make<void>());
+			const acts: SentAct[] = [];
+			const toastSuccess = vi.spyOn(toast, 'success');
+			let emitLive: (() => void) | undefined;
+			try {
+				const fixture = await viewFixture({
+					catalog,
+					get: () => ({ ...LIVE, revision }),
+					capabilities: () => ({ ...nativeCapabilities, revision: revision - 1 }),
+					changes: (_read, emit) => {
+						emitLive = emit;
+						return () => {};
+					},
+					act: (body, key) =>
+						Effect.gen(function* () {
+							actCount += 1;
+							acts.push({ ...single_act(body), key });
+							if (actCount === 1) yield* Deferred.await(gate);
+							revision += 1;
+							return { ...committed(body), records: [{ model: 'jobs', id: 'j1', revision }] };
+						})
+				});
+				const target = document.body.appendChild(document.createElement('div'));
+				const app = mount(FooterHarness, {
+					target,
+					props: {
+						fuselage: fixture.fuselage,
+						catalog,
+						layout: 'sheet',
+						representation: 'decorated',
+						auto_save: 25
+					}
+				});
+				mounted.push(async () => {
+					await unmount(app);
+					target.remove();
+				});
+				await settle();
+
+				// Stale capability revision during auto_save never renders a destructive conflict alert
+				assert.equal(target.querySelector('[role=alert]'), null);
+
+				const input = element<HTMLInputElement>(target, '[data-field=title] input');
+				input.focus();
+				input.value = 'Draft A';
+				input.dispatchEvent(new Event('input', { bubbles: true }));
+				flushSync();
+
+				// Wait until first save is actively in flight
+				await vi.waitFor(() => {
+					assert.equal(actCount, 1);
+					assert.equal(
+						nativeFooter(target)
+							.querySelector('[data-record-autosave]')
+							?.getAttribute('data-record-autosave'),
+						'saving'
+					);
+				});
+
+				// Input stays enabled while background auto-save is in flight and accepts continued typing
+				assert.equal(input.disabled, false);
+				input.value = 'Draft A + B';
+				input.dispatchEvent(new Event('input', { bubbles: true }));
+				flushSync();
+
+				// Complete first save and emit live update; second edit stays intact and debounces cleanly
+				await Effect.runPromise(Deferred.succeed(gate, undefined));
+				emitLive?.();
+				await vi.waitFor(() => {
+					assert.equal(actCount, 2);
+					assert.equal(
+						nativeFooter(target)
+							.querySelector('[data-record-autosave]')
+							?.getAttribute('data-record-autosave'),
+						'saved'
+					);
+				});
+				assert.equal(input.value, 'Draft A + B');
+				assert.equal(target.querySelector('[role=alert]'), null);
+
+				// Make another edit and unmount before debounce expires: flushes silently without "Saved" toast
+				input.value = 'Flush on close';
+				input.dispatchEvent(new Event('input', { bubbles: true }));
+				flushSync();
+				await unmount(app);
+				target.remove();
+				mounted.pop();
+
+				await vi.waitFor(() => {
+					assert.equal(actCount, 3);
+				});
+				await settle();
+				assert.equal(toastSuccess.mock.calls.length, 0);
+			} finally {
+				toastSuccess.mockRestore();
+			}
+		})
 );

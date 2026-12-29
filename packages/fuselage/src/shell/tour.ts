@@ -114,7 +114,8 @@ export function tourTargets(
 			parent: 'command-center'
 		});
 	}
-	if (b.surfaces.inbox && b.preview === null) utility('improvements', 'Bulletin', '/workspace/bulletin');
+	if (b.surfaces.inbox && b.preview === null)
+		utility('improvements', 'Bulletin', '/workspace/bulletin');
 	if (b.surfaces.studio) utility('studio', 'Foundry', '/workspace/foundry');
 	if (b.personal_connections?.length) {
 		targets.push(
@@ -386,19 +387,17 @@ export function overview(catalogue: readonly TourTarget[], locale = 'en'): TourS
 	const candidates = [
 		...catalogue.filter((t) => t.groups?.length === 0),
 		...catalogue.filter((t) => t.id.startsWith('page:') && !t.id.includes('#'))
-	].map(
-		(t): TourStep => ({
-			id: t.id,
-			caption:
-				t.path === undefined
-					? zh
-						? `侧边栏中的“${t.label}”。`
-						: `${t.label}, in the sidebar.`
-					: zh
-						? `“${t.label}”页面。`
-						: `The ${t.label} page.`
-		})
-	);
+	].map((t): TourStep => ({
+		id: t.id,
+		caption:
+			t.path === undefined
+				? zh
+					? `侧边栏中的“${t.label}”。`
+					: `${t.label}, in the sidebar.`
+				: zh
+					? `“${t.label}”页面。`
+					: `The ${t.label} page.`
+	}));
 	const proposal: TourStep[] = [];
 	let steps: TourStep[] = [];
 	for (const candidate of candidates) {

@@ -49,7 +49,9 @@ export type ProcessOptions = {
 const spawnMessage = (binary: string, cause: unknown) =>
 	typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'ENOENT'
 		? `Required program unavailable: ${binary}`
-		: cause instanceof Error ? cause.message : String(cause);
+		: cause instanceof Error
+			? cause.message
+			: String(cause);
 
 const isMissingProcess = (cause: unknown): boolean =>
 	typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'ESRCH';

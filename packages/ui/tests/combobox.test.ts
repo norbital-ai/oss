@@ -83,7 +83,7 @@ it('arrow keys move the active option and Enter chooses it', async () => {
 	if (search === null) throw new Error('no search input');
 	search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
 	await settle();
-	expect(option('b').className).toContain('bg-accent');
+	expect(document.querySelector('[data-value="b"]')?.className).toContain('bg-accent');
 	search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
 	await settle();
 	expect(changes).toEqual(['b']);
@@ -148,7 +148,7 @@ it('group headings keep filtered keyboard rows and the clear choice aligned', as
 	await unmount(view);
 });
 
-it('a trigger snippet replaces the trigger content and lead prefixes each row', async () => {
+it('a trigger snippet replaces the trigger content, lead prefixes each row, and actions sit at the start inside the full-row highlight without a check', async () => {
 	const target = document.body.appendChild(document.createElement('div'));
 	const view = mount(Chrome, { target, props: { onChange: () => {} } });
 	flushSync();
@@ -159,6 +159,13 @@ it('a trigger snippet replaces the trigger content and lead prefixes each row', 
 		'Acme',
 		'Beta'
 	]);
+	const activeRow = document.querySelector<HTMLLIElement>('[data-value="a"]');
+	expect(activeRow?.className).toContain('bg-accent');
+	expect(activeRow?.getAttribute('data-selected')).toBe('true');
+	expect(activeRow?.querySelector('.text-brand-text')?.textContent).toBe('Acme');
+	expect(activeRow?.firstElementChild?.hasAttribute('data-combobox-actions')).toBe(true);
+	expect(activeRow?.querySelector('[data-action="a"]')?.textContent).toBe('...');
+	expect(activeRow?.querySelector('[data-icon="lucide:check"]')).toBeNull();
 	await unmount(view);
 });
 

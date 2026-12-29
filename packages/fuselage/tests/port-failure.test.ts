@@ -19,9 +19,9 @@ it.effect('a rejected HostFailure object keeps its message', () =>
 
 it.effect('a rejection with no message names its facility', () =>
 	Effect.gen(function* () {
-		const failure = yield* Port.attempt('workspace_write', () => Promise.reject(new Error(''))).pipe(
-			Effect.flip
-		);
+		const failure = yield* Port.attempt('workspace_write', () =>
+			Promise.reject(new Error(''))
+		).pipe(Effect.flip);
 		expect(failure.message).toBe('workspace_write failed');
 	})
 );

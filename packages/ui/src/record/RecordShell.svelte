@@ -161,12 +161,18 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import { fields_text, format, type Value as FieldValue } from '../kinds/kind.js';
 	import { recordText } from '../kinds/record-text.js';
 	import {
+		create_draft_id,
 		create_values,
 		on_created_callback,
 		open_record,
 		remember_create,
-		remembered_create
+		remembered_create,
+		remembered_create_draft
 	} from './navigation.js';
+	import { actorKeyOf } from '../form/local-drafts.kernel.js';
+	import { readLocalDraft } from '../form/local-drafts.svelte.js';
+	import { randomId } from '../utilities/url.js';
+	import { toast } from '../toast/toast.svelte.js';
 	import { provide_model } from '../model/context.js';
 	import { provideRecordView, representations } from './context.js';
 	import { fuselage_of } from '../client/context.js';
@@ -177,7 +183,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import { humanize } from '../text/messages.js';
 	import { actOutcome, notify } from '../actions/outcome.js';
 	import ApprovalControls from '../approval/ApprovalControls.svelte';
-	import { HeldChanges, provide_held_changes, use_held_changes } from '../approval/changed.svelte.js';
+	import {
+		HeldChanges,
+		provide_held_changes,
+		use_held_changes
+	} from '../approval/changed.svelte.js';
 	import { approvalOf, approvalStatus, lockText, moveText } from '../approval/row.js';
 	import { matchesLock } from './lock.js';
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
@@ -289,6 +299,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		refetch(): Effect.Effect<void>;
 	};
 	const carriedCreateValues = create_values<Record<string, FieldValue | undefined>>();
+	const carriedDraftId = create_draft_id();
 	const carriedOnCreated = on_created_callback();
 	const parent = getContext<
 		| {
@@ -699,8 +710,12 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const requestedChanges = $derived.by(() => {
 		const held = shownPast === null ? (openRequest?.records ?? []) : [];
 		if (held.some((r) => r.model === of && r.id === id && r.op === 'create')) return [];
-		const lines = new Set(Object.values(kinds.catalog?.[of]?.children ?? {}).map((child) => child.model));
-		return held.filter((r) => (r.model === of ? r.id === id && r.op === 'update' : lines.has(r.model)));
+		const lines = new Set(
+			Object.values(kinds.catalog?.[of]?.children ?? {}).map((child) => child.model)
+		);
+		return held.filter((r) =>
+			r.model === of ? r.id === id && r.op === 'update' : lines.has(r.model)
+		);
 	});
 	let historyView = $state<HistoryView>('closed');
 	const aroundChanges = untrack(() => sameRecord) ? use_held_changes() : undefined;
@@ -903,9 +918,22 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				!proposing &&
 				mode !== 'create' &&
 				resolveAutoSave(decoration?.auto_save ?? auto_save) !== null;
-			// a create's prefill (the opener's contexts) is kept in the history entry: a reload has no contexts to carry it
+			// a create's prefill and draft id are kept in the history entry: a reload has no contexts to carry them
+			const actorKey = actorKeyOf(fuselage.actor);
+			const createDraftId =
+				mode === 'create' && !proposing
+					? (carriedDraftId ?? remembered_create_draft(of) ?? 'default')
+					: undefined;
+			const savedCreateDraft =
+				createDraftId !== undefined &&
+				(carriedDraftId !== undefined || remembered_create_draft(of) !== undefined)
+					? readLocalDraft(actorKey, of, 'create', createDraftId)
+					: null;
 			const given: Readonly<Record<string, FieldValue | undefined>> = {
-				...(mode === 'create' && !proposing ? remembered_create(of) : {}),
+				...(savedCreateDraft?.prefill ?? {}),
+				...(mode === 'create' && !proposing && carriedDraftId === undefined
+					? remembered_create(of)
+					: {}),
 				...(mode === 'create' && !proposing ? carriedCreateValues : {}),
 				...values
 			};
@@ -914,7 +942,27 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					value === undefined ? [] : [[field, value]]
 				)
 			);
-			if (mode === 'create' && !proposing) remember_create(of, prefill);
+			if (mode === 'create' && !proposing) remember_create(of, prefill, createDraftId);
+			const localDraftTarget =
+				proposal !== undefined
+					? undefined
+					: mode === 'create' && createDraftId !== undefined
+						? {
+								actor: actorKey,
+								model: of,
+								kind: 'create' as const,
+								id: createDraftId,
+								prefill
+							}
+						: mode !== 'create' && id !== undefined
+							? {
+									actor: actorKey,
+									model: of,
+									kind: 'update' as const,
+									id,
+									prefill: {}
+								}
+							: undefined;
 			localController = new FormState(
 				spec,
 				live,
@@ -930,7 +978,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				(field) => locked(exposure?.fields ?? {}, live, exposure?.locks)(field),
 				undefined,
 				proposal === undefined
-					? { kind: 'save', draft: draftKey(fuselage.actor, spec, prefill) }
+					? {
+							kind: 'save',
+							draft: draftKey(fuselage.actor, spec, prefill),
+							...(localDraftTarget === undefined ? {} : { local: localDraftTarget })
+						}
 					: { kind: 'proposal', values: proposal.values, children: proposal.children }
 			);
 			localController.on_outcome(done);
@@ -1171,6 +1223,22 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		sameRecord && parent?.auto_save !== undefined ? parent.auto_save : ownAutoSave
 	);
 
+	function saveAsDraft(target: FormState) {
+		if (target.save_draft() === null) return;
+		toast.success(msg(fuselage, 'draft.saved'));
+		if (closeSheet !== undefined && (!nested || sameRecord)) closeSheet();
+	}
+
+	function discardSavedDraft(target: FormState) {
+		target.discard_draft();
+		toast.success(msg(fuselage, 'draft.discarded'));
+		if (mode === 'create' && closeSheet !== undefined && (!nested || sameRecord)) {
+			closeSheet();
+		} else if (mode !== 'create') {
+			target.view();
+		}
+	}
+
 	function done(o: Outcome) {
 		const auto = latchedAutoSave || (autoSaveDelay !== null && mode !== 'create');
 		if (!auto || o.kind === 'pending_approval') notify(fuselage, o);
@@ -1392,11 +1460,27 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 						class={deleting
 							? undefined
 							: 'border-tone-warning-border bg-tone-warning-bg text-tone-warning-text'}
-						>{stands}{#if untold.current > 0}<span class="tabular-nums" data-untold>+{untold.current}</span>{/if}</Badge
+						>{stands}{#if untold.current > 0}<span class="tabular-nums" data-untold
+								>+{untold.current}</span
+							>{/if}</Badge
 					>
 				</button>
 			{/snippet}
 		</Tooltip>
+	{/if}
+{/snippet}
+
+<!-- badge shown when this record or create form holds an explicitly saved local draft -->
+{#snippet localDraftBadge()}
+	{#if shownPast === null && controller?.has_saved_draft === true}
+		<Badge
+			variant="outline"
+			class="border-tone-info-border bg-tone-info-bg text-tone-info-text shrink-0 gap-1"
+			data-view="local-draft-badge"
+		>
+			<Icon icon="lucide:file-pen-line" class="size-3 shrink-0" />
+			{msg(fuselage, mode === 'create' ? 'draft.local' : 'draft.edit')}
+		</Badge>
 	{/if}
 {/snippet}
 
@@ -1406,6 +1490,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			<div class="mr-auto flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
 				{@render headerSnippet()}
 				{@render requestBadge()}
+				{@render localDraftBadge()}
 				{#if trailing}{@render trailing()}{/if}
 			</div>
 			{#if actions}{@render actions()}{/if}
@@ -1426,7 +1511,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 							></div>{:else}<h2
 								class={[
 									'min-w-0 truncate text-sm leading-5 font-semibold',
-									held?.pending_delete === true && shownPast === null && 'text-muted-foreground line-through'
+									held?.pending_delete === true &&
+										shownPast === null &&
+										'text-muted-foreground line-through'
 								]}
 							>
 								{titled}
@@ -1437,6 +1524,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 								</span>
 							</Badge>{/if}
 						{@render requestBadge()}
+						{@render localDraftBadge()}
 						{#if trailing}{@render trailing()}{/if}
 					</div>
 					{#if subline}<p class="text-muted-foreground truncate text-sm">{subline}</p>{/if}
@@ -1636,25 +1724,39 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				variant="ghost"
 				disabled={draft.pending}
 				onclick={() => {
-					if (!draft.dirty) return void draft.view();
+					if (!draft.dirty && !draft.has_saved_draft) return void draft.view();
 					fork(
 						confirm_action({
-							title: formText('discardDraft'),
+							title: draft.has_saved_draft
+								? msg(fuselage, 'draft.discardConfirm')
+								: formText('discardDraft'),
 							confirm_label: formText('discard'),
 							cancel_label: formText('cancel'),
 							destructive: true
 						}).pipe(
 							Effect.tap((confirmed) =>
 								Effect.sync(() => {
-									if (confirmed) draft.view();
+									if (confirmed) discardSavedDraft(draft);
 								})
 							)
 						)
 					);
 				}}
 			>
-				<Icon icon="lucide:undo-2" class="size-3.5" />{msg(fuselage, 'record.cancel')}
+				<Icon icon="lucide:undo-2" class="size-3.5" />{draft.has_saved_draft
+					? formText('discardLocalDraft')
+					: msg(fuselage, 'record.cancel')}
 			</Button>
+			{#if draft.can_save_draft}
+				<Button
+					variant="outline"
+					disabled={draft.pending || (!draft.dirty && !draft.has_saved_draft)}
+					onclick={() => saveAsDraft(draft)}
+					data-record-save-draft
+				>
+					<Icon icon="lucide:file-pen-line" class="size-3.5" />{formText('saveAsDraft')}
+				</Button>
+			{/if}
 			<Button
 				disabled={!draft.can_save || !draft.dirty || formDisabled}
 				onclick={() => fork(draft.submit())}
@@ -1691,13 +1793,34 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			role="group"
 			aria-label={formText('create')}
 		>
-			<Button
-				variant="outline"
-				disabled={draft.pending || formDisabled}
-				onclick={() => draft.reset()}
-			>
-				{formText('clear')}
-			</Button>
+			{#if draft.has_saved_draft}
+				<Button
+					variant="ghost"
+					disabled={draft.pending || formDisabled}
+					onclick={() => discardSavedDraft(draft)}
+					data-record-discard-draft
+				>
+					{formText('discardLocalDraft')}
+				</Button>
+			{:else}
+				<Button
+					variant="outline"
+					disabled={draft.pending || formDisabled}
+					onclick={() => draft.reset()}
+				>
+					{formText('clear')}
+				</Button>
+			{/if}
+			{#if draft.can_save_draft}
+				<Button
+					variant="outline"
+					disabled={draft.pending || formDisabled}
+					onclick={() => saveAsDraft(draft)}
+					data-record-save-draft
+				>
+					<Icon icon="lucide:file-pen-line" class="size-3.5" />{formText('saveAsDraft')}
+				</Button>
+			{/if}
 			<Button
 				disabled={!draft.can_save || formDisabled}
 				onclick={() => fork(draft.submit())}

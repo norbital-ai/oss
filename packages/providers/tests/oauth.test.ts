@@ -43,24 +43,29 @@ it.effect(
 		})
 );
 
-it.effect('a finished sign-in closes its window or goes back to the workspace; a refused one says why', () =>
-	Effect.gen(function* () {
-		const html = (response: Response) => Effect.promise(() => response.text());
-		const done = signInPage(
-			{ webhook_url: HOOK },
-			'/workspace/connection/integrations',
-			'Signed in',
-			true
-		);
-		expect([done.status, done.headers.get('content-type')]).toEqual([200, 'text/html; charset=utf-8']);
-		const page = yield* html(done);
-		expect(page).toContain('window.close()');
-		expect(page).toContain('href="https://ws.example/acme/workspace/connection/integrations"');
-		const refused = signInPage({ webhook_url: HOOK }, '/', 'Not signed in: <b>no</b>', false);
-		expect(refused.status).toBe(400);
-		const reason = yield* html(refused);
-		expect(reason).toContain('Not signed in: &#60;b&#62;no&#60;/b&#62;');
-		expect(reason).toContain('href="https://ws.example/acme/"');
-		expect(reason).not.toContain('<script>');
-	})
+it.effect(
+	'a finished sign-in closes its window or goes back to the workspace; a refused one says why',
+	() =>
+		Effect.gen(function* () {
+			const html = (response: Response) => Effect.promise(() => response.text());
+			const done = signInPage(
+				{ webhook_url: HOOK },
+				'/workspace/connection/integrations',
+				'Signed in',
+				true
+			);
+			expect([done.status, done.headers.get('content-type')]).toEqual([
+				200,
+				'text/html; charset=utf-8'
+			]);
+			const page = yield* html(done);
+			expect(page).toContain('window.close()');
+			expect(page).toContain('href="https://ws.example/acme/workspace/connection/integrations"');
+			const refused = signInPage({ webhook_url: HOOK }, '/', 'Not signed in: <b>no</b>', false);
+			expect(refused.status).toBe(400);
+			const reason = yield* html(refused);
+			expect(reason).toContain('Not signed in: &#60;b&#62;no&#60;/b&#62;');
+			expect(reason).toContain('href="https://ws.example/acme/"');
+			expect(reason).not.toContain('<script>');
+		})
 );

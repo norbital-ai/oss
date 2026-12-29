@@ -17,14 +17,14 @@ const manifest: EngineManifest = {
 			description: 'A parent named after a PostgreSQL type, with its child roll-up.',
 			record_label: 'record.code',
 			key: ['code'],
-            unique: [{ fields: ['code'], import_key: true }],
+			unique: [{ fields: ['code'], import_key: true }],
 			fields: { code: { kind: 'text' }, total: { kind: 'sum', of: 'lines.amount' } }
 		},
 		line: {
 			description: 'A child named after a PostgreSQL type, with row alias collisions.',
 			record_label: 'record.code',
 			key: ['code'],
-            unique: [{ fields: ['code'], import_key: true }],
+			unique: [{ fields: ['code'], import_key: true }],
 			fields: {
 				code: { kind: 'text' },
 				amount: { kind: 'int' },

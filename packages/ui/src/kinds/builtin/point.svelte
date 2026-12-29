@@ -29,7 +29,8 @@ when shown; one OpenStreetMap link in a dense line.
 {/snippet}
 
 {#if view.mode === 'edit'}
-	<PointInput {ctx}
+	<PointInput
+		{ctx}
 		value={view.value}
 		on_change={view.on_change}
 		address={where}

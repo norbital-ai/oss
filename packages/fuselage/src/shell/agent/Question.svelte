@@ -51,7 +51,8 @@
 	const choose = (index: number, { kind }: AgentQuestionItem, option: string) => {
 		const { chosen } = draft_of(index);
 		if (kind === 'single') patch(index, { chosen: [option], other: false });
-		else if (chosen.includes(option)) patch(index, { chosen: chosen.filter((one) => one !== option) });
+		else if (chosen.includes(option))
+			patch(index, { chosen: chosen.filter((one) => one !== option) });
 		else patch(index, { chosen: [...chosen, option] });
 	};
 	const choose_other = (index: number, { kind }: AgentQuestionItem, other: boolean) =>
@@ -143,8 +144,7 @@
 			{/if}
 			<span>{item.prompt}</span>
 			{#if item.kind === 'multiple'}
-				<span class="text-xs font-normal text-muted-foreground"
-					>({t('Select all that apply')})</span
+				<span class="text-xs font-normal text-muted-foreground">({t('Select all that apply')})</span
 				>
 			{/if}
 		</legend>
@@ -234,10 +234,7 @@
 		>
 			{#snippet form()}
 				{#if headed}
-					<p
-						id="question-{id}"
-						class="mb-3 text-sm font-medium whitespace-pre-wrap wrap-anywhere"
-					>
+					<p id="question-{id}" class="mb-3 text-sm font-medium whitespace-pre-wrap wrap-anywhere">
 						{question.question}
 					</p>
 				{/if}

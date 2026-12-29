@@ -9,7 +9,13 @@ export const acting_member = (a: EngineActor): MemberActor | null =>
 
 /** Native attribution columns name members, anonymous visitors and an envoy's linked member. */
 export const actor_id = (a: EngineActor): string | null =>
-	a.kind === 'member' ? a.id : a.kind === 'envoy' ? a.member : a.kind === 'visitor' && a.anonymous === true ? a.visitor : null;
+	a.kind === 'member'
+		? a.id
+		: a.kind === 'envoy'
+			? a.member
+			: a.kind === 'visitor' && a.anonymous === true
+				? a.visitor
+				: null;
 
 /**
  * Whether someone not signed in caused this work: a visitor, an envoy's correspondent no member is, or a run or agent

@@ -184,7 +184,10 @@ const open = (steps: readonly Step[]) =>
 	});
 const clerk = (t: Kit) => t.as(t.member(['clerk'])).pipe(Effect.map((clerk) => clerk.authority));
 const create = (t: Kit, route: FixtureRoute, callable: string, input: Json) =>
-	clerk(t).pipe(Effect.flatMap((authority) => act_reply(route, authority, { acts: { [callable]: input }, issued_at: t.clock.now() })),
+	clerk(t).pipe(
+		Effect.flatMap((authority) =>
+			act_reply(route, authority, { acts: { [callable]: input }, issued_at: t.clock.now() })
+		),
 		Effect.map((reply) => {
 			const outcome: Outcome = reply.outcome;
 			if (outcome.kind !== 'committed') throw new Error(JSON.stringify(outcome));
@@ -192,9 +195,12 @@ const create = (t: Kit, route: FixtureRoute, callable: string, input: Json) =>
 		})
 	);
 const note = (t: Kit, route: FixtureRoute, id: string) =>
-	clerk(t).pipe(Effect.flatMap((authority) => q_reply(route, authority, {
-		reads: [{ m: 'view', a: [{ invoices: { where: { id: { eq: id } }, fields: ['note'] } }] }]
-	})),
+	clerk(t).pipe(
+		Effect.flatMap((authority) =>
+			q_reply(route, authority, {
+				reads: [{ m: 'view', a: [{ invoices: { where: { id: { eq: id } }, fields: ['note'] } }] }]
+			})
+		),
 		Effect.map(
 			(reply) =>
 				Schema.decodeUnknownSync(
@@ -225,7 +231,10 @@ describe("sys_2.infer tools: ['read']", () => {
 							{
 								id: 'r1',
 								name: 'read',
-								input: { model: 'purchase_orders', read: { name: 'matching', where: { supplier: { eq: 'Acme' } } } }
+								input: {
+									model: 'purchase_orders',
+									read: { name: 'matching', where: { supplier: { eq: 'Acme' } } }
+								}
 							}
 						]),
 						use([

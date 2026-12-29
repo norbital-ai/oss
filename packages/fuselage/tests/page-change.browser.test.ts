@@ -64,7 +64,12 @@ const boot: ShellBoot = {
 	push: null,
 	visitor: null,
 	automations: {},
-	read_catalog: { models: { orders: { fields: { id: { kind: 'text' }, title: { kind: 'text' } }, always: [], heavy: [] } }, queries: { orders: { default: { orders: { model: 'orders', fields: 'all' } } } } },
+	read_catalog: {
+		models: {
+			orders: { fields: { id: { kind: 'text' }, title: { kind: 'text' } }, always: [], heavy: [] }
+		},
+		queries: { orders: { default: { orders: { model: 'orders', fields: 'all' } } } }
+	},
 	operation_outputs: { automations: {} },
 	surfaces: { inbox: true, runs: true, settings: true, agent: false, studio: false },
 	catalog: {
@@ -103,7 +108,11 @@ let booting: Promise<void> | undefined;
 let language: string | undefined;
 const personalViews: string[] = [];
 const personal = (locale: string): Json => ({
-	sys_user: { rows: [{ id: 'u1', revision: 1, name: 'Ada', preferences: { locale } }], next: null, total: 1 },
+	sys_user: {
+		rows: [{ id: 'u1', revision: 1, name: 'Ada', preferences: { locale } }],
+		next: null,
+		total: 1
+	},
 	sys_workspace: { rows: [], next: null, total: 0 }
 });
 /** Pages whose read waits, with the answer it gets on `release`. */
@@ -130,7 +139,9 @@ const fetchFixture: typeof globalThis.fetch = async (input, init) => {
 		const value: Json =
 			read.m === 'inbox'
 				? { rows: [], unread: 0, requests: [] }
-				: own ? personal(language ?? 'en') : { rows: [], next: null, total: 0 };
+				: own
+					? personal(language ?? 'en')
+					: { rows: [], next: null, total: 0 };
 		const answer = () => source?.push({ t: 'answer', view, v: 1, value });
 		const held = [...waiting].find(([name]) => JSON.stringify(read).includes(`"${name}"`));
 		if (held === undefined) queueMicrotask(answer);
@@ -196,7 +207,12 @@ const mountShell = async (
 		manifest,
 		fetch: fetchFixture,
 		...(locale_loaders === undefined ? {} : { locale_loaders }),
-		pages: { 'sales/orders': loads, 'sales/customers': loads, 'stock/bins': loads, 'kiosk/door/clock': loads }
+		pages: {
+			'sales/orders': loads,
+			'sales/customers': loads,
+			'stock/bins': loads,
+			'kiosk/door/clock': loads
+		}
 	});
 	cleanup = async () => {
 		await close();

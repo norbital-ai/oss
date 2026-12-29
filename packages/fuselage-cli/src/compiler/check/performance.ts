@@ -15,15 +15,22 @@ import { Finding } from './rules.ts';
 import {
 	collectColumnArrays,
 	findAttr,
-	isRecord,
-	isSuppressed,
 	propName,
 	readControlledColumns,
 	scriptVariableBindings,
-	staticAttr,
-	unwrapExpr
+	staticAttr
 } from './source.ts';
-import { resolveImport, syntaxOf, type Sources } from './syntax.ts';
+import {
+	dotted,
+	isRecord,
+	isSuppressed,
+	resolveImport,
+	syntaxOf,
+	unwrap as unwrapExpr,
+	walk,
+	type AstNode as Node,
+	type Sources
+} from './syntax.ts';
 
 /** A list this long is no screen's: it is a page (`after`), an `aggregate` or a narrower `where`. */
 const PAGE_ROWS = 1000;
@@ -42,40 +49,15 @@ const LOOPS = new Set([
 ]);
 const FUNCTIONS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
 
-type Node = Record<string, unknown>;
 type Span = { readonly start: number; readonly end: number };
 type Emit = (rule: string, at: number, message: string) => void;
 type FragmentNode = AST.Fragment['nodes'][number];
 
-const SKIP = new Set(['type', 'start', 'end', 'loc', 'range', 'parent', 'metadata']);
-/** Every node under `node`, depth first; `enter` answering `false` skips that node's children. */
-const walk = (node: unknown, enter: (n: Node) => boolean | void): void => {
-	if (Array.isArray(node)) {
-		for (const item of node) walk(item, enter);
-		return;
-	}
-	if (!isRecord(node)) return;
-	if (typeof node.type === 'string' && enter(node) === false) return;
-	for (const [k, v] of Object.entries(node)) if (!SKIP.has(k)) walk(v, enter);
-};
 const startOf = (n: unknown): number => (isRecord(n) && typeof n.start === 'number' ? n.start : 0);
 const spanOf = (n: Node): Span => ({
 	start: startOf(n),
 	end: typeof n.end === 'number' ? n.end : startOf(n)
 });
-/** `a.b.c` for a plain member chain, `undefined` for anything computed. */
-const dotted = (n: unknown): string | undefined => {
-	if (!isRecord(n)) return undefined;
-	if (n.type === 'Identifier' && typeof n.name === 'string') return n.name;
-	if (n.type === 'ChainExpression' || n.type === 'ParenthesizedExpression')
-		return dotted(n.expression);
-	if (n.type !== 'MemberExpression' || n.computed === true || !isRecord(n.property))
-		return undefined;
-	const object = dotted(n.object);
-	return object === undefined || typeof n.property.name !== 'string'
-		? undefined
-		: `${object}.${n.property.name}`;
-};
 const args = (n: Node): readonly unknown[] => (Array.isArray(n.arguments) ? n.arguments : []);
 const literal = (n: unknown): unknown => {
 	const v = unwrapExpr(n);
@@ -287,9 +269,9 @@ const pageReads = (bindings: readonly Binding[], text: string): ReadonlyMap<stri
 		if (at !== undefined) reads.set(b.name, at);
 		else if (
 			helper &&
-			new RegExp(`(?<![\\w$])${b.name.replaceAll('$', '\\$')}\\??\\.(?:current|loading|error)\\b`).test(
-				text
-			)
+			new RegExp(
+				`(?<![\\w$])${b.name.replaceAll('$', '\\$')}\\??\\.(?:current|loading|error)\\b`
+			).test(text)
 		)
 			reads.set(b.name, b.at);
 	}
@@ -497,12 +479,7 @@ function tableLabels(m: EngineManifest, root: AST.Root, emit: Emit): void {
 		collectColumnArrays(columns.value.expression, bindings, arrays);
 		for (const column of arrays.flatMap((a) => readControlledColumns(a, columns.start))) {
 			const field = column.field;
-			if (
-				field === undefined ||
-				column.hasCell ||
-				field.includes('.') ||
-				`${of}.${field}` in query
-			)
+			if (field === undefined || column.hasCell || field.includes('.') || `${of}.${field}` in query)
 				continue;
 			if (own !== undefined && own !== 'all' && !own.includes(field)) continue;
 			const to = m.relationships[`${of}.${field}`]?.to;
@@ -721,8 +698,10 @@ export function performanceRules(
 	eagerOverlays(sources, kept, out);
 	const code = [...sources.keys()].filter((path) => path.endsWith('.ts'));
 	out.push(
-		...kept.answer(Schema.Array(Finding), ['serial-ai', ...code.flatMap((path) => [path, digestOf(path)])], () =>
-			serialAi(m, sources)
+		...kept.answer(
+			Schema.Array(Finding),
+			['serial-ai', ...code.flatMap((path) => [path, digestOf(path)])],
+			() => serialAi(m, sources)
 		)
 	);
 	return out;

@@ -63,7 +63,11 @@ const manifest = Result.getOrThrow(
 			},
 			orders: {
 				queries: { default: { orders: { fields: 'all' }, 'orders.product': { fields: ['name'] } } },
-				create: { columns: { orders: ['code', 'status', 'placed_on', 'due', 'hire', 'left', 'product', 'spare'] } }
+				create: {
+					columns: {
+						orders: ['code', 'status', 'placed_on', 'due', 'hire', 'left', 'product', 'spare']
+					}
+				}
 			}
 		},
 		integrations: {},
@@ -184,8 +188,24 @@ it.live(
 					untyped({
 						'products.create': [{ id: product, name: 'Resin' }],
 						'orders.create': [
-							{ code: 'A-1', status: 'open', placed_on: '2026-09-01', due: '2026-09-25T09:00:00Z', hire: { from: '2026-09-02', to: null }, left: '5.00', product },
-							{ code: 'A-2', status: 'open', placed_on: '2026-09-03', due: '2026-09-25T11:00:00Z', hire: { from: '2026-09-04', to: '2026-12-01' }, left: '0.00', product }
+							{
+								code: 'A-1',
+								status: 'open',
+								placed_on: '2026-09-01',
+								due: '2026-09-25T09:00:00Z',
+								hire: { from: '2026-09-02', to: null },
+								left: '5.00',
+								product
+							},
+							{
+								code: 'A-2',
+								status: 'open',
+								placed_on: '2026-09-03',
+								due: '2026-09-25T11:00:00Z',
+								hire: { from: '2026-09-04', to: '2026-12-01' },
+								left: '0.00',
+								product
+							}
 						]
 					})
 				);
@@ -223,7 +243,9 @@ it.live(
 				expect((yield* send('And which are closed?', look)).notes).toEqual([]);
 				const change = yield* send('Close A-1.', { ...look, yes: ['model:orders', 'changes'] });
 				expect(change.notes).toEqual([
-					expect.stringMatching(/ctx\.create\.orders\(\(?\{ code, .*\bspare\?: null \| Id<"products">/)
+					expect.stringMatching(
+						/ctx\.create\.orders\(\(?\{ code, .*\bspare\?: null \| Id<"products">/
+					)
 				]);
 				// and the rows its links may point to, by label and id
 				expect(change.notes[0]).toContain(`nothing to look up:\n  products: Resin ${product}`);
@@ -243,7 +265,9 @@ it.live(
 				});
 				expect(work.request?.reasoning_effort).toBe('low');
 				expect(work.notes).toEqual([
-					expect.stringMatching(/orders: What a customer ordered\. empty, 0 rows[^]*\[Skill analysis\]\n/)
+					expect.stringMatching(
+						/orders: What a customer ordered\. empty, 0 rows[^]*\[Skill analysis\]\n/
+					)
 				]);
 				const build = yield* send('Add a page for late orders.', {
 					yes: [],

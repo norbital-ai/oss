@@ -2,11 +2,7 @@
 import { Cause, Effect, Option, Queue, Schema, Stream } from 'effect';
 import { ActRefused, ProtocolFailed } from '../decl/errors.ts';
 import type { Json } from '../decl/values.ts';
-import {
-	type ImportStartInput,
-	type InstanceStatus,
-	McpLinkTools
-} from '@norbital-ai/host-api';
+import { type ImportStartInput, type InstanceStatus, McpLinkTools } from '@norbital-ai/host-api';
 import { decode_status } from '../protocol/instance-status.ts';
 import { InstanceMessage, IntegrationOffer, WireError } from '../protocol/schema.ts';
 import { browserTransport } from '../protocol/client.ts';
@@ -147,7 +143,10 @@ export function integration_client(instance: string, options: Options = {}) {
 				)
 			),
 		messages: (before?: string) =>
-			call('GET', before === undefined ? 'messages' : `messages?before=${encodeURIComponent(before)}`).pipe(
+			call(
+				'GET',
+				before === undefined ? 'messages' : `messages?before=${encodeURIComponent(before)}`
+			).pipe(
 				Effect.flatMap((value) =>
 					decodeInstanceMessages(value).pipe(
 						Effect.mapError(
@@ -262,7 +261,9 @@ export function integration_clients(options: Options = {}) {
 								return subscriber;
 							},
 							catch: () =>
-								new ProtocolFailed({ message: 'The integration status stream could not be opened.' })
+								new ProtocolFailed({
+									message: 'The integration status stream could not be opened.'
+								})
 						}),
 						(subscriber) =>
 							Effect.sync(() => {

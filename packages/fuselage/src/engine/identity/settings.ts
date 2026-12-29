@@ -3,7 +3,11 @@
 import { Effect, Option, Schema } from 'effect';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 
-import { AccessSettings, ACCESS_DEFAULTS, StoredAccessSettings } from '../../protocol/shell-schemas.ts';
+import {
+	AccessSettings,
+	ACCESS_DEFAULTS,
+	StoredAccessSettings
+} from '../../protocol/shell-schemas.ts';
 export { AccessSettings, ACCESS_DEFAULTS, StoredAccessSettings };
 export const ACCESS_KEY = 'access';
 export const ACCESS_CONFIG = {
@@ -14,7 +18,9 @@ export const ACCESS_CONFIG = {
 export const accessSettings = (db: Pick<TenantDbShape, 'one'>) =>
 	db
 		.one(Schema.Struct({ value: Schema.fromJsonString(StoredAccessSettings) }), ACCESS_CONFIG)
-		.pipe(Effect.map(Option.match({ onNone: () => ACCESS_DEFAULTS, onSome: ({ value }) => value })));
+		.pipe(
+			Effect.map(Option.match({ onNone: () => ACCESS_DEFAULTS, onSome: ({ value }) => value }))
+		);
 
 export const saveAccessSettings = (db: TenantDbShape, s: AccessSettings) =>
 	db.write({

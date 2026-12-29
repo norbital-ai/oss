@@ -113,7 +113,9 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 		if (rows.length === 0) return;
 		const cols = [x, ...ys];
 		const header = cols.join('\t');
-		const body = rows.map((r) => cols.map((c) => String(r[c] ?? '').replaceAll('\t', ' ')).join('\t'));
+		const body = rows.map((r) =>
+			cols.map((c) => String(r[c] ?? '').replaceAll('\t', ' ')).join('\t')
+		);
 		const tsv = [header, ...body].join('\n');
 		const write = typeof navigator !== 'undefined' ? navigator.clipboard?.writeText : undefined;
 		if (typeof write === 'function') {
@@ -261,7 +263,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 	const useCustomLineMarks = $derived(
 		Boolean(
 			reference_lines?.length ||
-				(series_styles && Object.values(series_styles).some((s) => s.dashed === true))
+			(series_styles && Object.values(series_styles).some((s) => s.dashed === true))
 		)
 	);
 </script>
@@ -279,7 +281,8 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 			{@const xAxis = { ...spaced, format: axisText(data, x, fuselage.locale) }}
 			{#if title || (copyable && data.length > 0)}
 				<div class="flex items-center justify-between gap-2">
-					{#if title}<span class="truncate text-sm font-semibold">{title}</span>{:else}<span></span>{/if}
+					{#if title}<span class="truncate text-sm font-semibold">{title}</span>{:else}<span
+						></span>{/if}
 					{#if copyable && data.length > 0}
 						<button
 							type="button"
@@ -294,7 +297,12 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 				</div>
 			{/if}
 			{#if on_select && bucket_buttons && data.length > 0}
-				<div class="flex flex-wrap items-center gap-1" role="group" aria-label={msg(fuselage, 'chart.filterBuckets')} data-chart-buckets>
+				<div
+					class="flex flex-wrap items-center gap-1"
+					role="group"
+					aria-label={msg(fuselage, 'chart.filterBuckets')}
+					data-chart-buckets
+				>
 					{#each data as row (String(row[x]))}
 						{@const key = String(row[x])}
 						{@const active = selected === key}
@@ -356,7 +364,9 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 									{...chartSize}
 									{data}
 									{x}
-									padding={plotPadding(axisInset(data, x, ys, { flush: false, stack: false, locale: fuselage.locale }))}
+									padding={plotPadding(
+										axisInset(data, x, ys, { flush: false, stack: false, locale: fuselage.locale })
+									)}
 									series={lines}
 									props={{ svg: svgProps, xAxis, yAxis: axis }}
 									legend
@@ -378,10 +388,18 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 													Math.max(80, ...data.map((row) => String(row[x] ?? '').length * 7 + 16))
 												)
 											}
-										: plotPadding(axisInset(data, x, ys, { flush: false, stack, locale: fuselage.locale }))}
+										: plotPadding(
+												axisInset(data, x, ys, { flush: false, stack, locale: fuselage.locale })
+											)}
 									series={lines}
 									seriesLayout={stack ? 'stack' : 'group'}
-									props={{ svg: svgProps, xAxis: orientation === 'horizontal' ? spaced : xAxis, yAxis: axis, tooltip, bars: { strokeWidth: 0 } }}
+									props={{
+										svg: svgProps,
+										xAxis: orientation === 'horizontal' ? spaced : xAxis,
+										yAxis: axis,
+										tooltip,
+										bars: { strokeWidth: 0 }
+									}}
 									legend
 								/>
 							{:else if kind === 'line'}<LineChart
@@ -389,7 +407,9 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 									{data}
 									{x}
 									xScale={scalePoint()}
-									padding={plotPadding(axisInset(data, x, ys, { flush: true, stack: false, locale: fuselage.locale }))}
+									padding={plotPadding(
+										axisInset(data, x, ys, { flush: true, stack: false, locale: fuselage.locale })
+									)}
 									series={lines}
 									onPointClick={on_select
 										? (_event, details) => {
@@ -411,9 +431,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 										{#if useCustomLineMarks}
 											{#each reference_lines ?? [] as rule, idx (`${rule.axis}:${String(rule.value)}:${idx}`)}
 												<Rule
-													{...(rule.axis === 'y'
-														? { y: rule.value }
-														: { x: rule.value })}
+													{...rule.axis === 'y' ? { y: rule.value } : { x: rule.value }}
 													stroke={ruleStroke(rule.tone)}
 													stroke-width={1}
 													stroke-opacity={0.8}
@@ -449,7 +467,9 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 									{data}
 									{x}
 									xScale={scalePoint()}
-									padding={plotPadding(axisInset(data, x, ys, { flush: true, stack, locale: fuselage.locale }))}
+									padding={plotPadding(
+										axisInset(data, x, ys, { flush: true, stack, locale: fuselage.locale })
+									)}
 									series={lines}
 									seriesLayout={stack ? 'stack' : 'overlap'}
 									props={{ svg: svgProps, xAxis, yAxis: axis, tooltip }}

@@ -71,40 +71,62 @@ const LONG_CALL = 500;
 
 /** The members of `ctx` beside records, with what their types cannot say: `about` is for who holds a call that answers `answer`. */
 const MEMBERS: readonly {
-	readonly group: 'runs' | 'logs' | 'audit' | 'settings' | 'web' | 'browser' | 'signed_in' | 'files' | 'convert' | 'geo';
+	readonly group:
+		| 'runs'
+		| 'logs'
+		| 'audit'
+		| 'settings'
+		| 'web'
+		| 'browser'
+		| 'signed_in'
+		| 'files'
+		| 'convert'
+		| 'geo';
 	readonly answer?: keyof typeof CLIENT_ANSWERS;
 	readonly about: string;
 }[] = [
 	{
 		group: 'runs',
 		answer: 'Run',
-		about: 'Automation runs, newest first, limit ≤500, no total; automation stands beside where, not in it: list({ automation: "close_month", where: { status: { eq: "failed" } }, limit: 5 }).'
+		about:
+			'Automation runs, newest first, limit ≤500, no total; automation stands beside where, not in it: list({ automation: "close_month", where: { status: { eq: "failed" } }, limit: 5 }).'
 	},
 	{
 		group: 'logs',
 		answer: 'LogLine',
-		about: "The log, newest first, of that level or worse, limit ≤200; its words are in event and attributes. Without admin: your own connection's, or a run's you see in full."
+		about:
+			"The log, newest first, of that level or worse, limit ≤200; its words are in event and attributes. Without admin: your own connection's, or a run's you see in full."
 	},
-	{ group: 'audit', answer: 'AuditLine', about: 'Who did what, newest first, limit ≤200: each write, start, approval and sign-in. All that anyone changed is one list({ category: "write", since }): no line, no change. Rows loaded with the workspace have no line. What was written is in get(id).payload.' },
+	{
+		group: 'audit',
+		answer: 'AuditLine',
+		about:
+			'Who did what, newest first, limit ≤200: each write, start, approval and sign-in. All that anyone changed is one list({ category: "write", since }): no line, no change. Rows loaded with the workspace have no line. What was written is in get(id).payload.'
+	},
 	{
 		group: 'settings',
 		answer: 'Settings',
-		about: 'get answers { agent, retention, access, signup, disabled_automations }. A set_* takes the keys it changes; the person confirms each.'
+		about:
+			'get answers { agent, retention, access, signup, disabled_automations }. A set_* takes the keys it changes; the person confirms each.'
 	},
 	{ group: 'web', about: 'A public page as text; raw: its markup and links too.' },
 	{
 		group: 'browser',
 		answer: 'BrowserSnapshot',
 		about:
-			"A browser of its own, unseen by the person, open until close, with its own sign-ins. text is the page with a [ref] on each control; find and from narrow it."
+			'A browser of its own, unseen by the person, open until close, with its own sign-ins. text is the page with a [ref] on each control; find and from narrow it.'
 	},
 	{
 		group: 'signed_in',
 		answer: 'BrowserSnapshot',
 		about:
-			"The sites the person signed in to by hand and allowed, sites(), read as them; no other address opens, and it runs no script. The person confirms every act that is more than hover, scroll and wait: act([{ click: \"e5\" }], { site, what: \"Confirm order 1042\" }), one change to a call, what in their words; press takes { ref, key }. A sign-in page, or a page not shown: ask them to sign in again under My connections."
+			'The sites the person signed in to by hand and allowed, sites(), read as them; no other address opens, and it runs no script. The person confirms every act that is more than hover, scroll and wait: act([{ click: "e5" }], { site, what: "Confirm order 1042" }), one change to a call, what in their words; press takes { ref, key }. A sign-in page, or a page not shown: ask them to sign in again under My connections.'
 	},
-	{ group: 'files', about: "Stored files, by the value a file field holds. get ≤4 MiB; put keeps a file as the person's." },
+	{
+		group: 'files',
+		about:
+			"Stored files, by the value a file field holds. get ≤4 MiB; put keeps a file as the person's."
+	},
 	{
 		group: 'convert',
 		about:
@@ -115,8 +137,10 @@ const MEMBERS: readonly {
 type Member = (typeof MEMBERS)[number];
 /** What one call's types cannot say, by its path. */
 const NOTES: { readonly [path: string]: string } = {
-	'browser.download': "keeps the file at a URL (media, PDF, HTML, CAD, data, ≤100 MiB) as the person's",
-	'audit.list': 'the assistant is no actor_kind: what it did stands under the member who asked, list({ category: "write", actor_id: ctx.actor.id })'
+	'browser.download':
+		"keeps the file at a URL (media, PDF, HTML, CAD, data, ≤100 MiB) as the person's",
+	'audit.list':
+		'the assistant is no actor_kind: what it did stands under the member who asked, list({ category: "write", actor_id: ctx.actor.id })'
 };
 /** Whether the step holds the member of `ctx` at a path (`runs.stop`). */
 type Held = (path: string) => boolean;
@@ -125,8 +149,10 @@ const REQUEST = `/**
  * op: { method, path (under the connection's address), query?, headers?, body?, output: { kind: "json" } }, a database's { op: "read", table: { schema, name }, columns, where?, max_rows }, or an MCP server's { tool, input }. The person confirms each that changes something.
  */
 ctx.request(to: InstanceId, op: object): Promise<Json>;`;
-const parametersOf = ({ parameters }: ToolCall, said: (parameter: ToolCall['parameters'][number]) => string) =>
-	parameters.map((one) => `${one.name}${one.optional ? '?' : ''}: ${said(one)}`).join(', ');
+const parametersOf = (
+	{ parameters }: ToolCall,
+	said: (parameter: ToolCall['parameters'][number]) => string
+) => parameters.map((one) => `${one.name}${one.optional ? '?' : ''}: ${said(one)}`).join(', ');
 /** `ctx.logs.list`, `ctx.audit.list`, …: the call as its types have it, or of `ctx.settings` every one; undefined for another path. */
 export const memberCall = (path: string): string | undefined => {
 	const [, group = '', name] = path.split('.'),
@@ -136,7 +162,9 @@ export const memberCall = (path: string): string | undefined => {
 				? of.map((call) => `ctx.${key}(${parametersOf(call, ({ type }) => type)}): ${call.answer}`)
 				: []
 		);
-	return calls.length === 0 ? undefined : `${calls.join('\n')}${answer === undefined ? '' : `; ${answer} = ${CLIENT_ANSWERS[answer]}`}`;
+	return calls.length === 0
+		? undefined
+		: `${calls.join('\n')}${answer === undefined ? '' : `; ${answer} = ${CLIENT_ANSWERS[answer]}`}`;
 };
 /** `set_agent(change: { … })`: a call of `settings` by its name, for the note of a request that changes one. */
 export const settingCall = (name: string): string => {
@@ -147,7 +175,9 @@ export const settingCall = (name: string): string => {
 const answers = (held: Held, { group, answer }: Member): boolean =>
 	Object.entries(CLIENT_MEMBERS).some(
 		([path, of]) =>
-			path.startsWith(`${group}.`) && held(path) && of.some((call) => answer === undefined || call.answer.includes(answer))
+			path.startsWith(`${group}.`) &&
+			held(path) &&
+			of.some((call) => answer === undefined || call.answer.includes(answer))
 	);
 /**
  * A member of `ctx` as this step holds it, as its types have it; a long input by its keys. A very long one, and what
@@ -172,14 +202,19 @@ const memberLines = (held: Held, of: Member): readonly string[] => {
 			return note === undefined ? line : `${line} // ${note}`;
 		});
 	});
-	if (named.length > 0) calls.push(`${named.join(' | ')}(input: Input /* describe_workspace 'ctx.settings' */): Promise<object>;`);
+	if (named.length > 0)
+		calls.push(
+			`${named.join(' | ')}(input: Input /* describe_workspace 'ctx.settings' */): Promise<object>;`
+		);
 	if (calls.length === 0) return [];
 	return [
 		...(whole ? [`/** ${about} */`] : []),
 		`ctx.${group}: {`,
 		...calls.map((call) => `  ${call}`),
 		'};',
-		...(!whole || answer === undefined || answer === 'Settings' ? [] : [`type ${answer} = ${CLIENT_ANSWERS[answer]};`])
+		...(!whole || answer === undefined || answer === 'Settings'
+			? []
+			: [`type ${answer} = ${CLIENT_ANSWERS[answer]};`])
 	];
 };
 
@@ -212,7 +247,10 @@ const PARTS: { readonly [name: string]: { readonly use: string; readonly ask?: s
 		use: 'making or reading a document',
 		ask: 'Does the request ask for a document such as a PDF or a report file?'
 	},
-	geo: { use: 'places and coordinates', ask: 'Does the request need the coordinates of an address?' },
+	geo: {
+		use: 'places and coordinates',
+		ask: 'Does the request need the coordinates of an address?'
+	},
 	request: {
 		use: 'a live request through a connection',
 		ask: 'Does the request name an outside service, API or connected system to call?'
@@ -224,7 +262,9 @@ const APPROVALS = (held: Held): string =>
 		'  list(filter?: { model?: Model; records?: string[]; ids?: string[]; all?: boolean; limit?: number }): Promise<Approval[]>; // open ones unless all, no rows or total',
 		'  get(id: string): Promise<Approval | null>;',
 		...(held('approvals.decide')
-			? ['  decide(id: string, decision: { revision: number; decision: "approve" | "reject" | "request_changes" | "withdraw"; reason?: string }): Promise<object>; // the person confirms']
+			? [
+					'  decide(id: string, decision: { revision: number; decision: "approve" | "reject" | "request_changes" | "withdraw"; reason?: string }): Promise<object>; // the person confirms'
+				]
 			: []),
 		'};',
 		`type Approval = ${CLIENT_ANSWERS.Approval};`
@@ -252,10 +292,13 @@ export const partOf = (held: Held, name: string): string | undefined => {
 		}
 	}
 };
-const partsHeld = (held: Held) => Object.entries(PARTS).filter(([name]) => partOf(held, name) !== undefined);
+const partsHeld = (held: Held) =>
+	Object.entries(PARTS).filter(([name]) => partOf(held, name) !== undefined);
 /** The parts this step holds and tells on demand, by name, with the question whether a request takes each. */
 export const partsOf = (held: Held): { readonly [name: string]: string } =>
-	Object.fromEntries(partsHeld(held).flatMap(([name, { ask }]) => (ask === undefined ? [] : [[name, ask]])));
+	Object.fromEntries(
+		partsHeld(held).flatMap(([name, { ask }]) => (ask === undefined ? [] : [[name, ask]]))
+	);
 
 /** The reference in the system prompt: `ctx` as this step holds it, no call of it that the step does not. */
 export const codeModeApi = (held: Held): string =>

@@ -2,7 +2,9 @@
 	import type { ComponentProps } from 'svelte';
 	import Root from '../src/primitives/dialog/dialog.svelte';
 	import Content from '../src/primitives/dialog/dialog-primitive-content.svelte';
-	let { options }: {
+	let {
+		options
+	}: {
 		options: Omit<ComponentProps<typeof Content>, 'ref' | 'children'>;
 	} = $props();
 	let open = $state(false);

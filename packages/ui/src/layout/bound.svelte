@@ -73,7 +73,7 @@ A region with a height contract (`content`, `fill`, `viewport`), optional paddin
 		// The caller's class last: floors, layers and colours it names win; layout itself is props.
 		className
 	)}
-	style:height={height}
+	style:height
 	style:min-height={size === 'fill' && height === undefined ? min_height : undefined}
 	data-layout="bound"
 	data-bound-clip={clip || undefined}

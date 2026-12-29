@@ -50,13 +50,15 @@ const headers = (body: string, signing: Buffer = key, at = Math.floor(Date.now()
 const delivery = (body: string) => webhook(body, headers(body));
 const history = (since: string) =>
 	Effect.promise(async () =>
-		required((
-			await velt.connect(settings, {
-				fetch,
-				webhook_url: 'https://hook.test/',
-				receive: async () => {}
-			} satisfies ChatHost)
-		).history)(thread, since)
+		required(
+			(
+				await velt.connect(settings, {
+					fetch,
+					webhook_url: 'https://hook.test/',
+					receive: async () => {}
+				} satisfies ChatHost)
+			).history
+		)(thread, since)
 	);
 
 describe('Velt', () => {

@@ -1,31 +1,63 @@
 // Filter nodes and Where literals share one round-trip conversion boundary.
-import { type FilterClock, varOf, type Arg, type Node, complete, isManyScope, type Op, jsonObject, OpSchema, AggSchema, CmpSchema, type Quant } from './node.js';
+import {
+	type FilterClock,
+	varOf,
+	type Arg,
+	type Node,
+	complete,
+	isManyScope,
+	type Op,
+	jsonObject,
+	OpSchema,
+	AggSchema,
+	CmpSchema,
+	type Quant
+} from './node.js';
 import { type Json, likePattern, isPoint } from '../kinds/kind.js';
 import { compile_var, evaluate_var } from '@norbital-ai/store/vars';
 import { DateTime, Match, Result, Schema } from 'effect';
 
-import { type Catalog, childOf, resolve, type Resolved, INDEX, filterable, isInlineField, unwrapShape } from './catalog.js';
+import {
+	type Catalog,
+	childOf,
+	resolve,
+	type Resolved,
+	INDEX,
+	filterable,
+	isInlineField,
+	unwrapShape
+} from './catalog.js';
 import { type Kind, type Where, input_schema } from '@norbital-ai/store/kind';
-import { type FilterVariables, varError, operandsFor, valueKind, litKind, grammarOps } from './operators.js';
+import {
+	type FilterVariables,
+	varError,
+	operandsFor,
+	valueKind,
+	litKind,
+	grammarOps
+} from './operators.js';
+
+import {
+	canCollapseNotIn,
+	combineGroupWhere,
+	combineManyScopeWhere,
+	extractTopClauses,
+	lowerEmptyArrayWhere,
+	lowerHasListWhere,
+	recognizeEmptyArrayWhere,
+	recognizeHasListGroup,
+	unlikePattern,
+	wrapInlinePath,
+	wrapRelationPath
+} from './where.kernel.js';
 
 // ── literals ──
-/** A `like` pattern as its words: an unescaped `%` inside separates them; an unescaped `_` is not text. */
-const unlike = (p: string): string | null => {
-	if (!/^%.*%$/s.test(p) || /(^|[^\\])(\\\\)*_/.test(p.slice(1, -1))) return null;
-	return p
-		.slice(1, -1)
-		.split(/(?<!\\)%/)
-		.map((w) => w.replace(/\\(.)/g, '$1'))
-		.filter((w) => w !== '')
-		.join(' ');
-};
 
 /** A `{ var }` as the literal it is at `clock` (a date on an instant position is its midnight in the zone), or as
  * itself when it reads only the requestor (the host binds it) or without a clock (the URL). */
 export function evaluated(text: string, clock: FilterClock | undefined, instant: boolean): Json {
 	const c = compile_var(text);
-	if (clock === undefined || 'error' in c || !c.time || c.actor.length > 0)
-		return { var: text };
+	if (clock === undefined || 'error' in c || !c.time || c.actor.length > 0) return { var: text };
 	const v = evaluate_var(c, clock);
 	return instant && typeof v === 'string' && v.length === 10
 		? DateTime.formatIso(
@@ -97,10 +129,7 @@ function lowerWhere(cat: Catalog, model: string, n: Node, clock?: FilterClock): 
 		const parts = n.of
 			.map((x) => lowerWhere(cat, model, x, clock))
 			.filter((x): x is Where => x !== null);
-		if (parts.length === 0) return null;
-		const body: Where =
-			parts.length === 1 && n.join === 'and' ? (parts[0] ?? {}) : { [n.join]: parts };
-		return n.not ? { not: body } : body;
+		return combineGroupWhere(n.join, parts, n.not === true);
 	}
 	if (n.t === 'many') {
 		const steps = n.rel.split('.'),
@@ -110,15 +139,15 @@ function lowerWhere(cat: Catalog, model: string, n: Node, clock?: FilterClock): 
 			const inner = n.of
 				.map((x) => lowerWhere(cat, child, x, clock))
 				.filter((x): x is Where => x !== null);
-			return wrap(steps, {
+			return wrapRelationPath(steps, {
 				[name]: {
-					[n.q]: inner.length === 0 ? {} : inner.length === 1 ? (inner[0] ?? {}) : { and: inner }
+					[n.q]: combineManyScopeWhere(inner)
 				}
 			});
 		}
 		if (n.n === null) return null;
 		const cmp = { [n.op]: n.n };
-		return wrap(steps, {
+		return wrapRelationPath(steps, {
 			[name]: { [n.q]: n.q === 'count' ? cmp : { of: n.field, ...cmp } }
 		});
 	}
@@ -145,28 +174,17 @@ function lowerWhere(cat: Catalog, model: string, n: Node, clock?: FilterClock): 
 	if (inlineSteps.length > 0 || (r.leaf === 'field' && arm !== undefined)) {
 		const body = leafOps(n, clock, instant);
 		if (body === null) return null;
-		let inner: Where;
-		if (inlineSteps.length > 0) {
-			const [leafName = '', leafArm] = (inlineSteps.at(-1) ?? '').split(':');
-			const leaf: Where = { [leafName]: leafArm === undefined ? body : { [leafArm]: body } };
-			inner = n.op === 'not_in' ? { not: leaf } : leaf;
-			for (let j = inlineSteps.length - 2; j >= 0; j--) {
-				const [sn = '', sa] = (inlineSteps[j] ?? '').split(':');
-				inner = { [sn]: sa === undefined ? inner : { [sa]: inner } };
-			}
-			inner = { [name]: arm === undefined ? inner : { [arm]: inner } };
-		} else {
-			inner = { [name]: arm === undefined ? body : { [arm]: body } };
-		}
-		return wrap(relSteps, inner);
+		return wrapRelationPath(
+			relSteps,
+			wrapInlinePath(name, arm, inlineSteps, body, n.op === 'not_in')
+		);
 	}
-	if (n.op === 'is_empty' || n.op === 'not_empty') return wrap(relSteps, n.op === 'is_empty'
-		? { or: [{ [name]: { is_null: true } }, { [name]: { eq: [] } }] }
-		: { and: [{ [name]: { is_null: false } }, { [name]: { ne: [] } }] });
+	if (n.op === 'is_empty' || n.op === 'not_empty')
+		return wrapRelationPath(relSteps, lowerEmptyArrayWhere(name, n.op));
 	if (n.op === 'has_any' || n.op === 'has_all') {
 		if (n.arg?._tag !== 'list') return null;
-		const join = n.op === 'has_all' ? 'and' : 'or';
-		return wrap(relSteps, { [join]: n.arg.list.map((value) => ({ [name]: { has: value } })) });
+		const body = lowerHasListWhere(name, n.op, n.arg.list);
+		return body === null ? null : wrapRelationPath(relSteps, body);
 	}
 	let body = leafOps(n, clock, instant);
 	if (body === null) return null;
@@ -175,7 +193,7 @@ function lowerWhere(cat: Catalog, model: string, n: Node, clock?: FilterClock): 
 	if (r.leaf === 'rel' && n.arg !== null && ('lit' in n.arg || 'list' in n.arg))
 		body = { is: { id: body } };
 	const field = { [name]: arm === undefined ? body : { [arm]: body } };
-	return wrap(relSteps, n.op === 'not_in' ? { not: field } : field);
+	return wrapRelationPath(relSteps, n.op === 'not_in' ? { not: field } : field);
 }
 
 /** A `Where` the builder can read back is the only one a read may receive. */
@@ -192,13 +210,6 @@ export function toWhere(
 		: where;
 }
 
-function wrap(steps: readonly string[], inner: Where): Where {
-	return steps.reduceRight<Where>((acc, s) => {
-		const [name = '', arm] = s.split(':');
-		return { [name]: arm === undefined ? { is: acc } : { [arm]: { is: acc } } };
-	}, inner);
-}
-
 /** The viewer's rows as one `Where` (each top-level row a conjunct, so a URL clause drops alone). */
 export function rowsWhere(
 	cat: Catalog,
@@ -210,7 +221,7 @@ export function rowsWhere(
 	const parts = rows
 		.map((r) => toWhere(cat, model, r, clock, variables))
 		.filter((x): x is Where => x !== null);
-	return parts.length === 0 ? null : parts.length === 1 ? (parts[0] ?? {}) : { and: parts };
+	return combineGroupWhere('and', parts);
 }
 
 // ── parsing: Where → Node (the popover shows `initial_filter`, a URL and an AI answer as rows) ──
@@ -276,7 +287,8 @@ export function fieldNodes(
 	for (const [k, v] of Object.entries(rest)) {
 		if (!Schema.is(OpSchema)(k)) return null;
 		// the read's own spellings: null tests are booleans, and a span is the gte/lt pair above
-		if (['not_null', 'is_empty', 'not_empty', 'during', 'not_in', 'has_any', 'has_all'].includes(k)) return null;
+		if (['not_null', 'is_empty', 'not_empty', 'during', 'not_in', 'has_any', 'has_all'].includes(k))
+			return null;
 		let op: Op = k,
 			arg: Arg | null = null;
 		if (k === 'is_null') {
@@ -286,7 +298,7 @@ export function fieldNodes(
 			arg = argOf(r, op, v, variables);
 			if (arg === null) return null;
 		} else if (k === 'like') {
-			const text = typeof v === 'string' ? unlike(v) : null;
+			const text = typeof v === 'string' ? unlikePattern(v) : null;
 			if (text === null) return null;
 			arg = { _tag: 'lit', lit: text };
 		} else if (k === 'near') {
@@ -333,19 +345,15 @@ export function fromWhere(
 	for (const [key, v] of Object.entries(w)) {
 		if (key === 'and' || key === 'or') {
 			if (!Array.isArray(v) || v.length === 0) return null;
-			if (v.length === 2) {
-				const [left, right] = v;
-				const [field] = jsonObject(left) ? Object.keys(left) : [];
-				const equality = key === 'or' ? 'eq' : 'ne';
-				const null_test = field !== undefined && jsonObject(left) ? left[field] : undefined;
-				const array_test = field !== undefined && jsonObject(right) ? right[field] : undefined;
-				const empty = jsonObject(array_test) ? array_test[equality] : undefined;
-				const resolved = field === undefined ? null : resolve(cat, root, prefix + field);
-				if (field !== undefined && jsonObject(left) && Object.keys(left).length === 1 && jsonObject(right) && Object.keys(right).length === 1 &&
-					jsonObject(null_test) && Object.keys(null_test).length === 1 && null_test['is_null'] === (key === 'or') &&
-					jsonObject(array_test) && Object.keys(array_test).length === 1 && Array.isArray(empty) && empty.length === 0 &&
-					resolved?.leaf === 'field' && resolved.kind.many === true && (resolved.kind.kind === 'text' || resolved.kind.kind === 'enum')) {
-					out.push({ t: 'cond', path: prefix + field, op: key === 'or' ? 'is_empty' : 'not_empty', arg: null });
+			const emptyMatch = recognizeEmptyArrayWhere(key, v);
+			if (emptyMatch !== null) {
+				const resolved = resolve(cat, root, prefix + emptyMatch.field);
+				if (
+					resolved?.leaf === 'field' &&
+					resolved.kind.many === true &&
+					(resolved.kind.kind === 'text' || resolved.kind.kind === 'enum')
+				) {
+					out.push({ t: 'cond', path: prefix + emptyMatch.field, op: emptyMatch.op, arg: null });
 					continue;
 				}
 			}
@@ -354,10 +362,14 @@ export function fromWhere(
 			const flat: Node[] = of.flatMap((part): Node[] =>
 				part === null ? [] : part.length === 1 ? part : [{ t: 'group', join: 'and', of: part }]
 			);
-			const first = flat[0];
-			if (first?.t === 'cond' && first.op === 'has' && flat.every((node) => node.t === 'cond' && node.op === 'has' && node.path === first.path && node.arg?._tag === 'lit')) {
-				const list = flat.flatMap((node) => node.t === 'cond' && node.arg?._tag === 'lit' ? [node.arg.lit] : []);
-				out.push({ t: 'cond', path: first.path, op: key === 'and' ? 'has_all' : 'has_any', arg: { _tag: 'list', list } });
+			const hasGroup = recognizeHasListGroup(key, flat);
+			if (hasGroup !== null) {
+				out.push({
+					t: 'cond',
+					path: hasGroup.path,
+					op: hasGroup.op,
+					arg: { _tag: 'list', list: hasGroup.list }
+				});
 			} else if (key === 'and' && prefix === '') out.push(...flat);
 			else out.push({ t: 'group', join: key, of: flat });
 		} else if (key === 'not') {
@@ -366,7 +378,7 @@ export function fromWhere(
 			if (of === null) return null;
 			const sole = of.length === 1 ? of[0] : undefined;
 			// Collapse only a leaf at this record scope. Moving `not` across `is` changes null-relation semantics.
-			if (sole?.t === 'cond' && sole.op === 'in' && !sole.path.slice(prefix.length).includes('.'))
+			if (sole?.t === 'cond' && canCollapseNotIn(sole, prefix.length))
 				out.push({ ...sole, op: 'not_in' });
 			else if (prefix === '') out.push({ t: 'group', join: 'and', not: true, of });
 			else return null;
@@ -432,7 +444,8 @@ export function fromWhere(
 				let nodes: Node[] | null;
 				if ('is' in body) {
 					const is = body['is'];
-					if (Object.keys(body).length !== 1 || !jsonObject(is) || Object.keys(is).length === 0) return null;
+					if (Object.keys(body).length !== 1 || !jsonObject(is) || Object.keys(is).length === 0)
+						return null;
 					if ('id' in is && Object.keys(is).length !== 1) return null;
 					const idOps = Object.keys(is).length === 1 && jsonObject(is['id']) ? is['id'] : null;
 					nodes =
@@ -506,7 +519,15 @@ function inlineFromWhere(
 			out.push(...nodes);
 		} else if (k.kind === 'record') {
 			if (!jsonObject(val)) return null;
-			const nodes = inlineFromWhere(cat, root, `${basePath}.${op}`, k.of, val, insideArm, variables);
+			const nodes = inlineFromWhere(
+				cat,
+				root,
+				`${basePath}.${op}`,
+				k.of,
+				val,
+				insideArm,
+				variables
+			);
 			if (nodes === null) return null;
 			out.push(...nodes);
 		} else if (k.kind === 'union' && 'arms' in k) {
@@ -561,9 +582,4 @@ function aggregable(cat: Catalog, child: string, q: Quant): string[] {
 }
 
 /** Top-level conjuncts: each is kept or dropped alone. */
-export const clauses = (w: Json): Json[] =>
-	!jsonObject(w) || Object.keys(w).length === 0
-		? []
-		: Object.keys(w).length === 1 && Array.isArray(w['and'])
-			? [...w['and']]
-			: Object.entries(w).map(([k, v]) => ({ [k]: v }));
+export const clauses = (w: Json): Json[] => extractTopClauses(w);

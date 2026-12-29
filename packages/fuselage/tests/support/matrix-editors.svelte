@@ -22,18 +22,36 @@
 		file: { kind: 'file', accept: ['*/*'], max: '1MiB' },
 		note: { kind: 'text', max: 500 }
 	};
-	const rows = $state<Record<string, Value>[]>(['a', 'b'].map((id) => ({
-		id, amount: '42', month: '2026-04-01', status: 'open', done: false
-	})));
+	const rows = $state<Record<string, Value>[]>(
+		['a', 'b'].map((id) => ({
+			id,
+			amount: '42',
+			month: '2026-04-01',
+			status: 'open',
+			done: false
+		}))
+	);
 </script>
 
 {#snippet cell({ field, row }: { field: string; row: Record<string, Value> })}
 	{@const kind = fields[field]}
 	{#if kind}
-		<Editor {ctx} {kind} name={field} value={row[field] ?? null} on_change={(next) => (row[field] = next)} />
+		<Editor
+			{ctx}
+			{kind}
+			name={field}
+			value={row[field] ?? null}
+			on_change={(next) => (row[field] = next)}
+		/>
 	{/if}
 {/snippet}
 
-<Table {ctx} of={rows} layout="grid" embedded controlled
-	columns={Object.keys(fields).map((field) => ({ field, cell }))} />
+<Table
+	{ctx}
+	of={rows}
+	layout="grid"
+	embedded
+	controlled
+	columns={Object.keys(fields).map((field) => ({ field, cell }))}
+/>
 <button type="button" data-after-grid>After</button>

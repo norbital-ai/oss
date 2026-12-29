@@ -87,7 +87,16 @@ const boot: ShellBoot = {
 	push: null,
 	visitor: null,
 	automations: {},
-	read_catalog: { models: { orders: { fields: { id: { kind: 'text' }, title: { kind: 'text' }, amount: { kind: 'int' } }, always: [], heavy: [] } }, queries: { orders: { default: { orders: { model: 'orders', fields: 'all' } } } } },
+	read_catalog: {
+		models: {
+			orders: {
+				fields: { id: { kind: 'text' }, title: { kind: 'text' }, amount: { kind: 'int' } },
+				always: [],
+				heavy: []
+			}
+		},
+		queries: { orders: { default: { orders: { model: 'orders', fields: 'all' } } } }
+	},
 	operation_outputs: { automations: {} },
 	surfaces: { inbox: true, runs: true, settings: true, agent: true, studio: true },
 	catalog: {
@@ -171,10 +180,14 @@ function createHarness() {
 				}
 				if (entry.known === payloadHash) {
 					if (isOrders) sameAnswers++;
-					queueMicrotask(() => push({ t: 'same', view: entry.view, v: ++version, known: payloadHash }));
+					queueMicrotask(() =>
+						push({ t: 'same', view: entry.view, v: ++version, known: payloadHash })
+					);
 				} else {
 					if (isOrders) fullAnswers++;
-					queueMicrotask(() => push({ t: 'answer', view: entry.view, v: ++version, value: payload }));
+					queueMicrotask(() =>
+						push({ t: 'answer', view: entry.view, v: ++version, value: payload })
+					);
 				}
 			}
 			return Response.json({ errors: [] });

@@ -78,73 +78,75 @@ describe('ImportStartSchema & message import helpers', () => {
 		expect(
 			Result.isFailure(parse_import_start({ kind: 'native', selectedAt: '2026-01-01T08:00:00Z' }))
 		).toBe(true);
-		expect(
-			Result.isFailure(parse_import_start({ ...since, at: '2026-01-01T00:00:00' }))
-		).toBe(true);
-		expect(
-			Result.isFailure(parse_import_start({ ...since, at: '2026-99-99T00:00:00Z' }))
-		).toBe(true);
+		expect(Result.isFailure(parse_import_start({ ...since, at: '2026-01-01T00:00:00' }))).toBe(
+			true
+		);
+		expect(Result.isFailure(parse_import_start({ ...since, at: '2026-99-99T00:00:00Z' }))).toBe(
+			true
+		);
 		expect(Result.isFailure(parse_import_start('invalid'))).toBe(true);
 		expect(Schema.is(ImportStartSchema)({ kind: 'all' })).toBe(true);
 	});
 
-	it.effect('message_import_allows evaluates all, since, native, and refuses malformed boundaries', () =>
-		Effect.gen(function* () {
-			const id = integrationId('int_1');
-			const msg = { source_at: '2026-06-10T10:00:00Z', created_at: '2026-06-10T10:05:00Z' };
-			const since = (at: string) => ({ kind: 'since', at, zone: 'UTC', origin: 'date' });
-			// the native boundary exactly as the host stores it when an operator picks a provider position
-			const native = (now: string) =>
-				resolveImportStart(
-					{ kind: 'native', provider: 'mail', values: { cursor: '42' } },
-					Date.parse(now)
+	it.effect(
+		'message_import_allows evaluates all, since, native, and refuses malformed boundaries',
+		() =>
+			Effect.gen(function* () {
+				const id = integrationId('int_1');
+				const msg = { source_at: '2026-06-10T10:00:00Z', created_at: '2026-06-10T10:05:00Z' };
+				const since = (at: string) => ({ kind: 'since', at, zone: 'UTC', origin: 'date' });
+				// the native boundary exactly as the host stores it when an operator picks a provider position
+				const native = (now: string) =>
+					resolveImportStart(
+						{ kind: 'native', provider: 'mail', values: { cursor: '42' } },
+						Date.parse(now)
+					);
+
+				expect(yield* message_import_allows({ id, import_start: null }, msg, refuser)).toBe(true);
+				expect(
+					yield* message_import_allows({ id, import_start: { kind: 'all' } }, msg, refuser)
+				).toBe(true);
+				expect(
+					yield* message_import_allows(
+						{ id, import_start: since('2026-06-10T10:00:00Z') },
+						msg,
+						refuser
+					)
+				).toBe(true);
+				expect(
+					yield* message_import_allows(
+						{ id, import_start: since('2026-06-10T10:00:01Z') },
+						msg,
+						refuser
+					)
+				).toBe(false);
+				expect(
+					yield* message_import_allows(
+						{ id, import_start: since('2026-06-01T00:00:00Z') },
+						{ source_at: null, created_at: msg.created_at },
+						refuser
+					)
+				).toBe(false);
+				expect(
+					yield* message_import_allows(
+						{ id, import_start: yield* native('2026-06-10T18:05:00+08:00') },
+						msg,
+						refuser
+					)
+				).toBe(true);
+				expect(
+					yield* message_import_allows(
+						{ id, import_start: yield* native('2026-06-10T18:05:01+08:00') },
+						msg,
+						refuser
+					)
+				).toBe(false);
+
+				const bad = yield* Effect.exit(
+					message_import_allows({ id, import_start: since('bad') }, msg, refuser)
 				);
-
-			expect(yield* message_import_allows({ id, import_start: null }, msg, refuser)).toBe(true);
-			expect(yield* message_import_allows({ id, import_start: { kind: 'all' } }, msg, refuser)).toBe(
-				true
-			);
-			expect(
-				yield* message_import_allows(
-					{ id, import_start: since('2026-06-10T10:00:00Z') },
-					msg,
-					refuser
-				)
-			).toBe(true);
-			expect(
-				yield* message_import_allows(
-					{ id, import_start: since('2026-06-10T10:00:01Z') },
-					msg,
-					refuser
-				)
-			).toBe(false);
-			expect(
-				yield* message_import_allows(
-					{ id, import_start: since('2026-06-01T00:00:00Z') },
-					{ source_at: null, created_at: msg.created_at },
-					refuser
-				)
-			).toBe(false);
-			expect(
-				yield* message_import_allows(
-					{ id, import_start: yield* native('2026-06-10T18:05:00+08:00') },
-					msg,
-					refuser
-				)
-			).toBe(true);
-			expect(
-				yield* message_import_allows(
-					{ id, import_start: yield* native('2026-06-10T18:05:01+08:00') },
-					msg,
-					refuser
-				)
-			).toBe(false);
-
-			const bad = yield* Effect.exit(
-				message_import_allows({ id, import_start: since('bad') }, msg, refuser)
-			);
-			expect(Exit.isFailure(bad)).toBe(true);
-		})
+				expect(Exit.isFailure(bad)).toBe(true);
+			})
 	);
 
 	it.effect('message_import_where builds canonical UTC sys_message filters across accounts', () =>
@@ -187,14 +189,16 @@ describe('ImportStartSchema & message import helpers', () => {
 });
 
 describe('classifier_of', () => {
-	it.effect('reads a stored setting with its words; one that is absent or cannot be read is on', () =>
-		Effect.gen(function* () {
-			const stored = { enabled: true, guidance: 'Orders', let_in: ['quote'], keep_out: ['sale'] };
-			expect(yield* classifier_of(stored)).toEqual(stored);
-			expect(yield* classifier_of({ enabled: false })).toEqual({ enabled: false });
-			for (const value of [null, undefined, 42, 'off', {}, { enabled: 'yes' }])
-				expect(yield* classifier_of(value)).toEqual({ enabled: true });
-		})
+	it.effect(
+		'reads a stored setting with its words; one that is absent or cannot be read is on',
+		() =>
+			Effect.gen(function* () {
+				const stored = { enabled: true, guidance: 'Orders', let_in: ['quote'], keep_out: ['sale'] };
+				expect(yield* classifier_of(stored)).toEqual(stored);
+				expect(yield* classifier_of({ enabled: false })).toEqual({ enabled: false });
+				for (const value of [null, undefined, 42, 'off', {}, { enabled: 'yes' }])
+					expect(yield* classifier_of(value)).toEqual({ enabled: true });
+			})
 	);
 });
 
@@ -206,8 +210,11 @@ describe('classifier_keeps_out', () => {
 			created_at: `2026-06-10T08:${String(minute).padStart(2, '0')}:00.000Z`,
 			addressed
 		}),
-		out = (message: ReturnType<typeof said>, earlier: ReturnType<typeof said>[] = [], email = false) =>
-			classifier_keeps_out(words, message, { earlier, email });
+		out = (
+			message: ReturnType<typeof said>,
+			earlier: ReturnType<typeof said>[] = [],
+			email = false
+		) => classifier_keeps_out(words, message, { earlier, email });
 	it('lets in what follows a message that got through, for half an hour in a chat and always in a mail thread', () => {
 		const quote = said('A quote, please', 0);
 		expect(out(said('For 40 chairs', 0))).toBe(true);

@@ -11,13 +11,19 @@ import { Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip, createInflateRaw } from 'node:zlib';
 import { Effect } from 'effect';
+import {
+	ARCHIVE_LIMITS,
+	chargeByteBudget,
+	checkArchiveNesting,
+	checkZipEntryBudget
+} from '../budget.kernel.ts';
 
 const MiB = 1024 * 1024;
 /**
  * The files one archive may list, one entry's inflated size, a tar's whole inflated size, the inflation a zip entry may
  * declare (a bomb's is thousands to one), and how deep archives nest.
  */
-export const ARCHIVE = { entries: 50_000, entryBytes: 256 * MiB, bytes: 2048 * MiB, ratio: 1000, depth: 4 } as const;
+export const ARCHIVE = ARCHIVE_LIMITS;
 
 export type Listed = { readonly path: string; readonly size: number };
 export class ArchiveError extends Error {}
@@ -28,52 +34,76 @@ const u32 = (b: Uint8Array, at: number) => (u16(b, at) | (u16(b, at + 2) << 16))
 const handle = (file: string, mode: 'r' | 'w') =>
 	Effect.acquireRelease(
 		Effect.tryPromise({ try: () => open(file, mode), catch: (cause) => cause }),
-		(fd) => Effect.tryPromise({ try: () => fd.close(), catch: (cause) => cause }).pipe(
-			Effect.tapError((cause) => Effect.logWarning('archive file handle close failed', cause)),
-			Effect.ignore
-		)
+		(fd) =>
+			Effect.tryPromise({ try: () => fd.close(), catch: (cause) => cause }).pipe(
+				Effect.tapError((cause) => Effect.logWarning('archive file handle close failed', cause)),
+				Effect.ignore
+			)
 	);
 /** `length` bytes at `position` of the file. */
 const range = (file: string, position: number, length: number): Promise<Uint8Array> =>
-	Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-		const fd = yield* handle(file, 'r');
-		const bytes = new Uint8Array(length);
-		const { bytesRead } = yield* Effect.tryPromise({
-			try: () => fd.read(bytes, 0, length, position),
-			catch: (cause) => cause
-		});
-		return bytes.subarray(0, bytesRead);
-	})));
+	Effect.runPromise(
+		Effect.scoped(
+			Effect.gen(function* () {
+				const fd = yield* handle(file, 'r');
+				const bytes = new Uint8Array(length);
+				const { bytesRead } = yield* Effect.tryPromise({
+					try: () => fd.read(bytes, 0, length, position),
+					catch: (cause) => cause
+				});
+				return bytes.subarray(0, bytesRead);
+			})
+		)
+	);
 /** Stored entries need no inflation. Reuse one buffer and finish each write before reading more. */
 const copyStored = (file: string, start: number, size: number, to: string) =>
-	Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-		const source = yield* handle(file, 'r');
-		const target = yield* handle(to, 'w');
-		const buffer = new Uint8Array(Math.min(size, 256 * 1024));
-		yield* Effect.tryPromise({
-			try: async () => {
-				for (let at = 0; at < size;) {
-					const { bytesRead } = await source.read(buffer, 0, Math.min(size - at, buffer.length), start + at);
-					if (!bytesRead) throw new ArchiveError('truncated stored entry');
-					await target.writeFile(buffer.subarray(0, bytesRead));
-					at += bytesRead;
-				}
-			},
-			catch: (cause) => cause
-		});
-	})));
+	Effect.runPromise(
+		Effect.scoped(
+			Effect.gen(function* () {
+				const source = yield* handle(file, 'r');
+				const target = yield* handle(to, 'w');
+				const buffer = new Uint8Array(Math.min(size, 256 * 1024));
+				yield* Effect.tryPromise({
+					try: async () => {
+						for (let at = 0; at < size;) {
+							const { bytesRead } = await source.read(
+								buffer,
+								0,
+								Math.min(size - at, buffer.length),
+								start + at
+							);
+							if (!bytesRead) throw new ArchiveError('truncated stored entry');
+							await target.writeFile(buffer.subarray(0, bytesRead));
+							at += bytesRead;
+						}
+					},
+					catch: (cause) => cause
+				});
+			})
+		)
+	);
 /** A stream that passes at most `max` bytes, failing past them. */
 const capped = (max: number, what: string) => {
 	let seen = 0;
 	return new Transform({
 		transform(chunk: Buffer, _, done) {
-			seen += chunk.length;
-			done(seen > max ? new ArchiveError(`${what} unpacks past ${max.toLocaleString('en-US')} bytes`) : null, chunk);
+			const charged = chargeByteBudget(seen, chunk.length, max);
+			if (!charged.ok) {
+				done(new ArchiveError(`${what} unpacks past ${max.toLocaleString('en-US')} bytes`), chunk);
+				return;
+			}
+			seen = charged.nextSeen;
+			done(null, chunk);
 		}
 	});
 };
 
-type ZipEntry = Listed & { readonly method: number; readonly packed: number; readonly local: number; readonly flags: number };
+type ZipEntry = Listed & {
+	readonly method: number;
+	readonly packed: number;
+	readonly local: number;
+	readonly flags: number;
+};
 /** A zip's files from its central directory: the end record and the directory, two ranged reads. */
 const zipDirectory = async (file: string): Promise<ZipEntry[]> => {
 	const handle = await open(file, 'r');
@@ -91,8 +121,10 @@ const zipDirectory = async (file: string): Promise<ZipEntry[]> => {
 	const count = u16(tail, end + 10),
 		size = u32(tail, end + 12),
 		offset = u32(tail, end + 16);
-	if (count === 0xffff || offset === 0xffffffff) throw new ArchiveError('a zip64 archive is not supported');
-	if (count > ARCHIVE.entries) throw new ArchiveError(`the archive has over ${ARCHIVE.entries} files`);
+	if (count === 0xffff || offset === 0xffffffff)
+		throw new ArchiveError('a zip64 archive is not supported');
+	if (!checkArchiveNesting(count, 0, false, ARCHIVE).ok)
+		throw new ArchiveError(`the archive has over ${ARCHIVE.entries} files`);
 	const b = await range(file, offset, size);
 	const entries: ZipEntry[] = [];
 	for (let at = 0, n = 0; n < count; n++) {
@@ -114,28 +146,34 @@ const zipDirectory = async (file: string): Promise<ZipEntry[]> => {
 };
 /** One zip entry inflated as a stream into `to`: its local header by range, then its data, counted as it flows. */
 const zipExtract = async (file: string, entry: ZipEntry, to: string) => {
-	if ((entry.flags & 1) === 1) throw new ArchiveError(`${entry.path} is encrypted`);
-	if (entry.method !== 0 && entry.method !== 8)
-		throw new ArchiveError(`${entry.path} uses compression method ${entry.method}`);
-	if (entry.size > ARCHIVE.entryBytes) throw new ArchiveError(`${entry.path} is over ${ARCHIVE.entryBytes / MiB} MiB unpacked`);
-	if (entry.method === 8 && entry.size > Math.max(entry.packed, 1) * ARCHIVE.ratio)
-		throw new ArchiveError(`${entry.path} inflates over ${ARCHIVE.ratio} times: refused as a zip bomb`);
+	const verdict = checkZipEntryBudget(entry, ARCHIVE);
+	if (!verdict.ok) {
+		switch (verdict.reason) {
+			case 'encrypted':
+				throw new ArchiveError(`${entry.path} is encrypted`);
+			case 'unsupported_method':
+				throw new ArchiveError(`${entry.path} uses compression method ${entry.method}`);
+			case 'entry_too_large':
+				throw new ArchiveError(`${entry.path} is over ${ARCHIVE.entryBytes / MiB} MiB unpacked`);
+			case 'zip_bomb':
+				throw new ArchiveError(
+					`${entry.path} inflates over ${ARCHIVE.ratio} times: refused as a zip bomb`
+				);
+			case 'inconsistent_stored':
+				throw new ArchiveError(`${entry.path} has inconsistent stored sizes`);
+		}
+	}
 	const local = await range(file, entry.local, 30);
 	if (u32(local, 0) !== 0x04034b50) throw new ArchiveError(`${entry.path} is damaged`);
 	const start = entry.local + 30 + u16(local, 26) + u16(local, 28);
-	if (entry.method === 0) {
-		if (entry.packed !== entry.size) throw new ArchiveError(`${entry.path} has inconsistent stored sizes`);
-		return copyStored(file, start, entry.size, to);
-	}
+	if (entry.method === 0) return copyStored(file, start, entry.size, to);
 	if (entry.packed === 0) return writeFile(to, '');
 	const source = createReadStream(file, { start, end: start + entry.packed - 1 }),
-		limit = capped(Math.min(entry.size, ARCHIVE.entryBytes), entry.path),
+		limit = capped(verdict.inflateLimit, entry.path),
 		out = createWriteStream(to);
-	await pipeline(source, createInflateRaw(), limit, out).catch(
-		(cause: unknown) => {
-			throw cause instanceof ArchiveError ? cause : new ArchiveError(`${entry.path} is damaged`);
-		}
-	);
+	await pipeline(source, createInflateRaw(), limit, out).catch((cause: unknown) => {
+		throw cause instanceof ArchiveError ? cause : new ArchiveError(`${entry.path} is damaged`);
+	});
 };
 
 const field = (b: Uint8Array, at: number, length: number) => {
@@ -200,16 +238,22 @@ const tarWalk = (visit: (entry: Listed) => Sink | undefined) => {
 					const size = parseInt(field(block, 124, 12).trim() || '0', 8),
 						type = String.fromCharCode(block[156] ?? 0);
 					if (!Number.isSafeInteger(size)) throw new ArchiveError('the tar is damaged');
-					if ((type === 'x' || type === 'L') && size > MiB) throw new ArchiveError('the tar is damaged');
+					if ((type === 'x' || type === 'L') && size > MiB)
+						throw new ArchiveError('the tar is damaged');
 					const prefix = field(block, 345, 155),
-						path = (type === 'x' || type === 'L' ? '' : (long ?? (prefix === '' ? '' : `${prefix}/`) + field(block, 0, 100))).replace(/^\.\//, '');
+						path = (
+							type === 'x' || type === 'L'
+								? ''
+								: (long ?? (prefix === '' ? '' : `${prefix}/`) + field(block, 0, 100))
+						).replace(/^\.\//, '');
 					if (type !== 'x' && type !== 'L') long = undefined;
 					header = { path, size, type };
 					left = size;
 					pad = (512 - (size % 512)) % 512;
 					sink = undefined;
 					if ((type === '0' || type === '\0') && path !== '' && !path.endsWith('/')) {
-						if (++files > ARCHIVE.entries) throw new ArchiveError(`the archive has over ${ARCHIVE.entries} files`);
+						if (!checkArchiveNesting(++files, 0, false, ARCHIVE).ok)
+							throw new ArchiveError(`the archive has over ${ARCHIVE.entries} files`);
 						sink = visit({ path, size });
 					}
 				}
@@ -231,7 +275,11 @@ const tarPipe = (file: string, format: string, walk: Writable) =>
 	).catch(fail('the tar'));
 const tarList = async (file: string, format: string) => {
 	const listed: Listed[] = [];
-	await tarPipe(file, format, tarWalk((entry) => void listed.push(entry)));
+	await tarPipe(
+		file,
+		format,
+		tarWalk((entry) => void listed.push(entry))
+	);
 	return listed;
 };
 const fail = (what: string) => (cause: unknown) => {
@@ -247,7 +295,12 @@ export const archiveFormat = (name: string): string | undefined => {
 	return ext === 'gz' ? 'tgz' : ext;
 };
 /** Entry `path` of the archive at `file`, streamed into `to`; false when it has no such file. */
-const extract = async (file: string, format: string, path: string, to: string): Promise<boolean> => {
+const extract = async (
+	file: string,
+	format: string,
+	path: string,
+	to: string
+): Promise<boolean> => {
 	if (format === 'zip') {
 		const entry = (await zipDirectory(file)).find((one) => one.path === path);
 		if (entry === undefined) return false;
@@ -267,7 +320,9 @@ const extract = async (file: string, format: string, path: string, to: string): 
 							tarWalk((entry) => {
 								if (found || entry.path !== path) return undefined;
 								if (entry.size > ARCHIVE.entryBytes)
-									throw new ArchiveError(`${path} is over ${ARCHIVE.entryBytes / MiB} MiB unpacked`);
+									throw new ArchiveError(
+										`${path} is over ${ARCHIVE.entryBytes / MiB} MiB unpacked`
+									);
 								found = true;
 								return { write: (chunk) => void writeSync(fd, chunk), end: () => {} };
 							})
@@ -305,12 +360,21 @@ export async function find(
 		await extract(file, format, exact.path, to);
 		return { file: { name: name(exact.path), path: to } };
 	}
-	const inner = all.find((entry) => archiveFormat(entry.path) !== undefined && wanted.startsWith(`${entry.path}/`));
+	const inner = all.find(
+		(entry) => archiveFormat(entry.path) !== undefined && wanted.startsWith(`${entry.path}/`)
+	);
 	if (inner !== undefined) {
-		if (depth >= ARCHIVE.depth) throw new ArchiveError(`archives nest over ${ARCHIVE.depth} deep`);
+		if (!checkArchiveNesting(all.length, depth, true, ARCHIVE).ok)
+			throw new ArchiveError(`archives nest over ${ARCHIVE.depth} deep`);
 		const to = await scratch(name(inner.path));
 		await extract(file, format, inner.path, to);
-		return find(to, archiveFormat(inner.path) ?? '', wanted.slice(inner.path.length + 1), scratch, depth + 1);
+		return find(
+			to,
+			archiveFormat(inner.path) ?? '',
+			wanted.slice(inner.path.length + 1),
+			scratch,
+			depth + 1
+		);
 	}
 	const under = all.filter((entry) => entry.path.startsWith(`${wanted}/`));
 	if (wanted === '' || under.length > 0) return { folder: wanted === '' ? all : under };

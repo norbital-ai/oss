@@ -30,7 +30,20 @@ import { TestDb } from '../../fuselage-cli/src/test/database.ts';
 import { TenantDb, type TenantDbShape } from '../src/engine/db/tenant-db.ts';
 import { EngineLive, type EngineHost, type EngineServices } from '../src/engine/host.ts';
 import { bare_host, browser_probe } from './effect-engine.ts';
-import { Agents, Callables, Guest, Identity, RunHandlers, Runs, type CrossCall, type GuestShape, type IdentityShape, type RunHandler, type RunsShape, type CallablesShape } from '../src/engine/services.ts';
+import {
+	Agents,
+	Callables,
+	Guest,
+	Identity,
+	RunHandlers,
+	Runs,
+	type CrossCall,
+	type GuestShape,
+	type IdentityShape,
+	type RunHandler,
+	type RunsShape,
+	type CallablesShape
+} from '../src/engine/services.ts';
 import { DeadlinePort, Keys } from '../src/engine/ports.ts';
 import { Secrets, type SecretsShape } from '../src/engine/secrets.ts';
 import { RunsLive } from '../src/engine/runs/index.ts';
@@ -45,7 +58,11 @@ import { one_act } from './support/act-one.ts';
 import { with_each } from './support/guest-each.ts';
 import { teams_sql } from './support/teams.ts';
 
-const TEAMS = { ops: { policies: ['ops'] }, branch: { parent: 'ops', policies: [] }, nobody: { policies: [] } };
+const TEAMS = {
+	ops: { policies: ['ops'] },
+	branch: { parent: 'ops', policies: [] },
+	nobody: { policies: [] }
+};
 const base: EngineManifest = {
 	needs: [],
 	workspace: {
@@ -76,7 +93,6 @@ const base: EngineManifest = {
 		}
 	},
 	integrations: {},
-
 
 	apps: {},
 	custom_fields: {},
@@ -151,7 +167,11 @@ const base: EngineManifest = {
 		},
 		pair: { description: 'Two independent reviews', policies: ['ops'], concurrency: { max: 2 } },
 		wide: { description: 'A research batch', policies: ['ops'], concurrency: { max: 64 } },
-		classify: { description: 'Re-queues itself while work is left', policies: ['ops'], output: { kind: 'json' } },
+		classify: {
+			description: 'Re-queues itself while work is left',
+			policies: ['ops'],
+			output: { kind: 'json' }
+		},
 		flaky: {
 			description: 'Fails transiently twice',
 			policies: ['ops'],
@@ -255,7 +275,9 @@ function fakeGuest(
 							const parsed = yield* decode_acts(manifest, acts, options ?? {});
 							const value = yield* cross({ _tag: 'act', ...parsed });
 							const outcome = yield* Schema.decodeUnknownEffect(Outcome)(value).pipe(
-								Effect.mapError(() => FuselageError.make('bad_answer', 'guest', 'Malformed act result'))
+								Effect.mapError(() =>
+									FuselageError.make('bad_answer', 'guest', 'Malformed act result')
+								)
 							);
 							if (outcome.kind !== 'committed')
 								return yield* Effect.fail(
@@ -335,7 +357,9 @@ const shared: {
 	fail?: ((text: string) => boolean) | undefined;
 } = { inner: undefined, clock: { ms: T0 }, statements: [], next: null };
 const lostConnection = (texts: readonly string[]) =>
-	texts.some((text) => shared.fail?.(text) === true) ? Effect.fail(DbError.make('08006', 'the connection was lost')) : undefined;
+	texts.some((text) => shared.fail?.(text) === true)
+		? Effect.fail(DbError.make('08006', 'the connection was lost'))
+		: undefined;
 const current = () => {
 	if (shared.inner === undefined) throw new Error('no test database');
 	return shared.inner;
@@ -452,7 +476,12 @@ const world = Effect.fn('TestRuns.world')(function* (
 					? Effect.orDie(
 							db.write({
 								text: 'INSERT INTO sys_user (id, name, kind, admin, team) VALUES ($1, $1, $2, $3, $4) ON CONFLICT DO NOTHING',
-								params: [holder.actor.id, holder.actor.external ? 'external' : 'staff', holder.admin, holder.actor.teams[0] ?? null]
+								params: [
+									holder.actor.id,
+									holder.actor.external ? 'external' : 'staff',
+									holder.admin,
+									holder.actor.teams[0] ?? null
+								]
 							})
 						)
 					: Effect.void,
@@ -491,20 +520,22 @@ const world = Effect.fn('TestRuns.world')(function* (
 		clock,
 		act: (model: string, verb: Verb, input: Json) =>
 			Effect.gen(function* () {
-				return (yield* e.acts(one_act({
-					model,
-					verb,
-					input,
-					key: randomUUID(),
-					issuedAt: iso(clock.ms),
-					authority: yield* e.authority(admin),
-					bindings: {
-						now: iso(clock.ms),
-						today: iso(clock.ms).slice(0, 10),
-						tz: 'UTC'
-					},
-					invocationId: randomUUID()
-				}))).outcome;
+				return (yield* e.acts(
+					one_act({
+						model,
+						verb,
+						input,
+						key: randomUUID(),
+						issuedAt: iso(clock.ms),
+						authority: yield* e.authority(admin),
+						bindings: {
+							now: iso(clock.ms),
+							today: iso(clock.ms).slice(0, 10),
+							tz: 'UTC'
+						},
+						invocationId: randomUUID()
+					})
+				)).outcome;
 			}),
 		until: (end: number) =>
 			Effect.gen(function* () {
@@ -633,27 +664,33 @@ describe('run browser scope', () => {
 				VALUES ('orphan', 'classify', '{}'::jsonb, $1::timestamptz, 'manual', 0, 'running', 3, $1::timestamptz, $2::jsonb)`,
 				params: [iso(T0), JSON.stringify({ kind: 'person', agent: { conversation } })]
 			});
-			const notes = w.sql(`SELECT text, state FROM sys_message WHERE conversation = $1 AND meta->>'run' = 'orphan'`, [
-				conversation
-			]);
+			const notes = w.sql(
+				`SELECT text, state FROM sys_message WHERE conversation = $1 AND meta->>'run' = 'orphan'`,
+				[conversation]
+			);
 			yield* runs.boot();
 			yield* until(Effect.map(notes, (rows) => rows.length > 0));
 			yield* runs.boot();
 			yield* Effect.yieldNow;
 			expect(yield* notes).toEqual([
-				{ text: '[run orphan failed] automation classify: The run lost its lease 3 times.', state: expect.any(String) }
+				{
+					text: '[run orphan failed] automation classify: The run lost its lease 3 times.',
+					state: expect.any(String)
+				}
 			]);
 		})
 	);
-	it.effect("a copy of another environment stops that one's runs and conversations: nothing it inherited runs here", () =>
-		Effect.gen(function* () {
-			const w = yield* world(base);
-			const agents = Context.get(w.context, Agents),
-				runs = Context.get(w.context, Runs),
-				conversation = yield* agents.start({ owner: randomUUID() });
-			const running = (id: string) =>
-				w.db.write({
-					text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth, state, leases, started_at)
+	it.effect(
+		"a copy of another environment stops that one's runs and conversations: nothing it inherited runs here",
+		() =>
+			Effect.gen(function* () {
+				const w = yield* world(base);
+				const agents = Context.get(w.context, Agents),
+					runs = Context.get(w.context, Runs),
+					conversation = yield* agents.start({ owner: randomUUID() });
+				const running = (id: string) =>
+					w.db.write({
+						text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth, state, leases, started_at)
 					VALUES ($1, 'classify', '{}'::jsonb, $2::timestamptz, 'manual', 0, 'running', 0, $2::timestamptz)`,
 						params: [id, iso(T0)]
 					});
@@ -714,7 +751,9 @@ describe('run browser scope', () => {
 			);
 			expect(reports).toHaveLength(1);
 			expect(String(reports[0]?.['text'])).toMatch(
-				new RegExp(`^<task id="${child}" state="error">\n<summary>Background task failed: Count quotes</summary>\n<task_error>\n`)
+				new RegExp(
+					`^<task id="${child}" state="error">\n<summary>Background task failed: Count quotes</summary>\n<task_error>\n`
+				)
 			);
 		})
 	);
@@ -863,16 +902,19 @@ describe('work someone not signed in caused', () => {
 
 /** The effect's selected writer-visible row is still a proper observed target. */
 const EffectRow = Schema.Struct({ id: Schema.String, revision: Schema.Number });
-const EffectImages = Schema.Array(Schema.Struct({
-	before: Schema.NullOr(EffectRow),
-	set: Schema.Record(Schema.String, Schema.Json),
-	after: Schema.NullOr(EffectRow)
-}));
-const effectTargets = (input: Json) => Schema.decodeUnknownSync(EffectImages)(input).map((change) => {
-	const row = change.after ?? change.before;
-	if (row === null) throw new Error('An effect must carry a stored row image.');
-	return row;
-});
+const EffectImages = Schema.Array(
+	Schema.Struct({
+		before: Schema.NullOr(EffectRow),
+		set: Schema.Record(Schema.String, Schema.Json),
+		after: Schema.NullOr(EffectRow)
+	})
+);
+const effectTargets = (input: Json) =>
+	Schema.decodeUnknownSync(EffectImages)(input).map((change) => {
+		const row = change.after ?? change.before;
+		if (row === null) throw new Error('An effect must carry a stored row image.');
+		return row;
+	});
 describe('model effects and starts', () => {
 	it.effect(
 		'each committed verb queues one effect run as its writer, due at its commit, its rows the writer’s view query; its schedule needs no start grant and records the effect as its trigger; a write that changes nothing queues none; a manual start keeps its rows',
@@ -916,21 +958,27 @@ describe('model effects and starts', () => {
 				const clerk = member(['clerk']);
 				const as = (verb: Verb, input: Json) =>
 					Effect.gen(function* () {
-						return (yield* w.e.acts(one_act({
-							model: 'quotes',
-							verb,
-							input,
-							key: randomUUID(),
-							issuedAt: iso(w.clock.ms),
-							authority: yield* w.e.authority(clerk),
-							bindings: { now: iso(w.clock.ms), today: '2026-09-25', tz: 'UTC' },
-							invocationId: randomUUID()
-						}))).outcome;
+						return (yield* w.e.acts(
+							one_act({
+								model: 'quotes',
+								verb,
+								input,
+								key: randomUUID(),
+								issuedAt: iso(w.clock.ms),
+								authority: yield* w.e.authority(clerk),
+								bindings: { now: iso(w.clock.ms), today: '2026-09-25', tz: 'UTC' },
+								invocationId: randomUUID()
+							})
+						)).outcome;
 					});
 				const at = T0 + 6 * 60000;
 				yield* setNow(w, at + 17000);
 				const created = yield* as('create', [{ title: 'a' }, { title: 'c' }]);
-				if (created.kind !== 'committed' || created.records[0] === undefined || created.records[1] === undefined)
+				if (
+					created.kind !== 'committed' ||
+					created.records[0] === undefined ||
+					created.records[1] === undefined
+				)
 					throw new Error('Missing quotes');
 				const first = created.records[0].id,
 					second = created.records[1].id;
@@ -960,26 +1008,36 @@ describe('model effects and starts', () => {
 				const made = { ...stamped(at + 17000), id: first, revision: 1, title: 'a' };
 				const changed = { ...stamped(at + 23000), id: first, revision: 2, title: 'b' };
 				expect(input('create')).toEqual(
-					[
-						made,
-						{ ...stamped(at + 17000), id: second, revision: 1, title: 'c' }
-					].sort((x, y) => x.id.localeCompare(y.id)).map((after) => ({
-						before: null, set: expect.objectContaining({ title: after.title }), after
-					}))
+					[made, { ...stamped(at + 17000), id: second, revision: 1, title: 'c' }]
+						.sort((x, y) => x.id.localeCompare(y.id))
+						.map((after) => ({
+							before: null,
+							set: expect.objectContaining({ title: after.title }),
+							after
+						}))
 				);
-				expect(input('update')).toEqual([{
-					before: made,
-					set: expect.objectContaining({ title: 'b' }),
-					after: changed
-				}]);
-				expect(input('delete')).toEqual([{
-					before: changed, set: {}, after: null
-				}]);
+				expect(input('update')).toEqual([
+					{
+						before: made,
+						set: expect.objectContaining({ title: 'b' }),
+						after: changed
+					}
+				]);
+				expect(input('delete')).toEqual([
+					{
+						before: changed,
+						set: {},
+						after: null
+					}
+				]);
 				// what the writer sent is never the write's own stamps
 				for (const effect of effects) {
 					const changes = Schema.decodeUnknownSync(EffectImages)(effect.input);
-					expect(changes.flatMap((change) => Object.keys(change.set)).every((field) =>
-						['id', 'revision', 'title'].includes(field))).toBe(true);
+					expect(
+						changes
+							.flatMap((change) => Object.keys(change.set))
+							.every((field) => ['id', 'revision', 'title'].includes(field))
+					).toBe(true);
 				}
 				expect(effects.every((c) => canonical(c.ctx.actor) === canonical(clerk.actor))).toBe(true);
 				expect(
@@ -1034,9 +1092,9 @@ describe('model effects and starts', () => {
 					'quotes.effect.update': (input, ctx) =>
 						Effect.gen(function* () {
 							for (const target of effectTargets(input))
-								yield* ctx.act({ 'quotes.update': [
-									{ target, set: { title: `loop ${randomUUID()}` } }
-								] });
+								yield* ctx.act({
+									'quotes.update': [{ target, set: { title: `loop ${randomUUID()}` } }]
+								});
 						}),
 					classify: (_, ctx) => ctx.act({ 'quotes.create': [{ title: 'by a run' }] })
 				});
@@ -1084,13 +1142,19 @@ describe('a run is the system holding its policies; its trigger records who star
 		() =>
 			Effect.gen(function* () {
 				const quote = (input: Json) => {
-					const selected = Schema.decodeUnknownSync(Schema.Struct({ quote: Schema.String, revision: Schema.Number }))(input);
+					const selected = Schema.decodeUnknownSync(
+						Schema.Struct({ quote: Schema.String, revision: Schema.Number })
+					)(input);
 					return { id: selected.quote, revision: selected.revision };
 				};
 				const w = yield* world(base, {
 					// the writer holds no start grant: its effect's code schedules all the same
 					'quotes.effect.create': (input, ctx) =>
-						Effect.forEach(effectTargets(input), (row) => ctx.schedule('retitle', { quote: row.id, revision: row.revision }), { discard: true }),
+						Effect.forEach(
+							effectTargets(input),
+							(row) => ctx.schedule('retitle', { quote: row.id, revision: row.revision }),
+							{ discard: true }
+						),
 					'quotes.effect.update': () => Effect.void,
 					retitle: (input, ctx) =>
 						ctx.act({ 'quotes.update': [{ target: quote(input), set: { title: 'retitled' } }] })
@@ -1098,20 +1162,23 @@ describe('a run is the system holding its policies; its trigger records who star
 				const writer = member(['writer']),
 					starter = member(['starter']);
 				const bindings = { now: iso(T0), today: '2026-09-25', tz: 'UTC' };
-				const created = yield* w.e.acts(one_act({
-					model: 'quotes',
-					verb: 'create',
-					input: [{ title: 'mine' }],
-					key: randomUUID(),
-					issuedAt: iso(T0),
-					authority: yield* w.e.authority(writer),
-					bindings,
-					invocationId: randomUUID()
-				}));
+				const created = yield* w.e.acts(
+					one_act({
+						model: 'quotes',
+						verb: 'create',
+						input: [{ title: 'mine' }],
+						key: randomUUID(),
+						issuedAt: iso(T0),
+						authority: yield* w.e.authority(writer),
+						bindings,
+						invocationId: randomUUID()
+					})
+				);
 				if (created.outcome.kind !== 'committed') throw new Error('Missing quote');
 				const selected = created.outcome.records[0];
 				if (selected === undefined) throw new Error('Missing quote identity');
-				const id = selected.id, revision = selected.revision;
+				const id = selected.id,
+					revision = selected.revision;
 				yield* w.until(T0 + 60000);
 				const start = (holder: Holder, run: string) =>
 					Effect.gen(function* () {
@@ -1195,7 +1262,10 @@ describe('re-queues, attempts and notices', () => {
 								yield* ctx.schedule(
 									'classify',
 									{},
-									{ at: new Date(Date.parse(ctx.now) + 60_000).toISOString(), key: 'classify_retry' }
+									{
+										at: new Date(Date.parse(ctx.now) + 60_000).toISOString(),
+										key: 'classify_retry'
+									}
 								);
 						}),
 					flaky: (input, ctx) =>
@@ -1265,26 +1335,36 @@ describe('re-queues, attempts and notices', () => {
 				]);
 			})
 	);
-	it.effect('a model effect that fails for good is told to administrators as a failed automation is, by its model and verb', () =>
-		Effect.gen(function* () {
-			const w = yield* world(base, {
-				'quotes.effect.create': () => Effect.fail(FuselageError.make('guest_error', 'guest', 'The effect broke'))
-			});
-			// the kit's writer is an administrator on file
-			expect((yield* w.act('quotes', 'create', [{ title: 'kept' }])).kind).toBe('committed');
-			yield* w.until(T0 + 60_000);
-			expect(yield* w.sql(`SELECT state FROM sys_run WHERE automation = 'quotes.effect.create'`)).toEqual([{ state: 'failed' }]);
-			expect(yield* w.sql('SELECT title, body FROM sys_notification')).toEqual([
-				{ title: 'Automation failed: quotes.effect.create', body: 'The effect broke' }
-			]);
-		})
+	it.effect(
+		'a model effect that fails for good is told to administrators as a failed automation is, by its model and verb',
+		() =>
+			Effect.gen(function* () {
+				const w = yield* world(base, {
+					'quotes.effect.create': () =>
+						Effect.fail(FuselageError.make('guest_error', 'guest', 'The effect broke'))
+				});
+				// the kit's writer is an administrator on file
+				expect((yield* w.act('quotes', 'create', [{ title: 'kept' }])).kind).toBe('committed');
+				yield* w.until(T0 + 60_000);
+				expect(
+					yield* w.sql(`SELECT state FROM sys_run WHERE automation = 'quotes.effect.create'`)
+				).toEqual([{ state: 'failed' }]);
+				expect(yield* w.sql('SELECT title, body FROM sys_notification')).toEqual([
+					{ title: 'Automation failed: quotes.effect.create', body: 'The effect broke' }
+				]);
+			})
 	);
 	it.effect('a large notice batch commits as bounded statements of one transaction', () =>
 		Effect.gen(function* () {
 			const w = yield* world(base, {
 				classify: (_input, ctx) =>
 					// one notice past two full statements (1,000 rows each)
-					ctx.notify(Array.from({ length: 2_001 }, (_, i) => ({ to: [{ user: 'bulk_holder' }], title: `bulk ${i}` })))
+					ctx.notify(
+						Array.from({ length: 2_001 }, (_, i) => ({
+							to: [{ user: 'bulk_holder' }],
+							title: `bulk ${i}`
+						}))
+					)
 			});
 			yield* w.db.write({
 				text: `INSERT INTO sys_user(id,name,active,kind) VALUES ('bulk_holder','Holder',true,'staff')`,
@@ -1297,7 +1377,9 @@ describe('re-queues, attempts and notices', () => {
 			w.statements.length = 0;
 			yield* w.r.boot();
 			yield* w.until(T0 + 60000);
-			expect(w.statements.filter((statement) => statement.text.includes('INSERT INTO sys_notification'))).toHaveLength(3);
+			expect(
+				w.statements.filter((statement) => statement.text.includes('INSERT INTO sys_notification'))
+			).toHaveLength(3);
 			expect(
 				yield* w.sql(
 					`SELECT count(*)::int AS notices, count(DISTINCT xmin::text)::int AS transactions FROM sys_notification WHERE member = 'bulk_holder'`
@@ -1310,7 +1392,8 @@ describe('re-queues, attempts and notices', () => {
 describe('run visibility', () => {
 	it.effect(
 		'a run is readable in full by holders and admins; its causing actor sees status and error code only',
-		() => Effect.gen(function* () {
+		() =>
+			Effect.gen(function* () {
 				const w = yield* world(base, {
 					'quotes.effect.update': () =>
 						Effect.fail(FuselageError.make('guest_error', 'guest', 'secret detail'))
@@ -1319,16 +1402,18 @@ describe('run visibility', () => {
 				if (holder.actor.kind !== 'member') throw new Error('Expected a member actor');
 				const as = (verb: Verb, input: Json) =>
 					Effect.gen(function* () {
-						return (yield* w.e.acts(one_act({
-							model: 'quotes',
-							verb,
-							input,
-							key: randomUUID(),
-							issuedAt: iso(T0),
-							authority: yield* w.e.authority(holder),
-							bindings: { now: iso(T0), today: '2026-09-25', tz: 'UTC' },
-							invocationId: randomUUID()
-						}))).outcome;
+						return (yield* w.e.acts(
+							one_act({
+								model: 'quotes',
+								verb,
+								input,
+								key: randomUUID(),
+								issuedAt: iso(T0),
+								authority: yield* w.e.authority(holder),
+								bindings: { now: iso(T0), today: '2026-09-25', tz: 'UTC' },
+								invocationId: randomUUID()
+							})
+						)).outcome;
 					});
 				const created = yield* as('create', [{ title: 'x', status: 'draft' }]);
 				if (created.kind !== 'committed' || created.records[0] === undefined)
@@ -1351,7 +1436,11 @@ describe('run visibility', () => {
 					actor: { ...holder.actor, id: randomUUID() }
 				});
 				expect(Option.getOrNull(yield* w.r.view(other, runId))).toBeNull();
-				const admin = yield* w.e.authority({ ...holder, actor: { ...holder.actor, id: randomUUID(), admin: true }, admin: true });
+				const admin = yield* w.e.authority({
+					...holder,
+					actor: { ...holder.actor, id: randomUUID(), admin: true },
+					admin: true
+				});
 				expect(Option.getOrNull(yield* w.r.view(admin, runId))).toMatchObject({
 					error: { code: 'guest_error', message: 'secret detail' },
 					input: { ids: [id] }
@@ -1389,40 +1478,51 @@ describe('lanes', () => {
 				{ state: 'running', n: 64 }
 			]);
 			// one claim took all sixty-four: no claim per lane
-			expect(w.statements.filter((x) => x.text.includes('row_number() OVER (PARTITION BY q.automation')).length).toBe(1);
+			expect(
+				w.statements.filter((x) => x.text.includes('row_number() OVER (PARTITION BY q.automation'))
+					.length
+			).toBe(1);
 			yield* Deferred.succeed(release, undefined);
 			yield* Fiber.join(ticking);
 			expect(most).toBe(64);
 		})
 	);
-	it.effect('a claim takes stored input up to its bound past its first run and claims again at once: big runs still start side by side', () =>
-		Effect.gen(function* () {
-			const all = yield* Deferred.make<void>(),
-				release = yield* Deferred.make<void>();
-			let running = 0;
-			const w = yield* world(base, {
-				wide: () =>
-					Effect.gen(function* () {
-						if (++running === 3) yield* Deferred.succeed(all, undefined);
-						yield* Deferred.await(release);
-					})
-			});
-			// 1.6 MB of hex each, which no compression shrinks under the 1 MiB bound
-			for (let at = 0; at < 3; at++)
-				yield* w.db.write({
-					text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth)
-					VALUES ($1, 'wide', jsonb_build_object('blob', (SELECT string_agg(md5($1 || i), '') FROM generate_series(1, 50000) i)), $2::timestamptz, 'schedule', 0)`,
-					params: [`big-${at}`, iso(T0 - 20_000 + at)]
+	it.effect(
+		'a claim takes stored input up to its bound past its first run and claims again at once: big runs still start side by side',
+		() =>
+			Effect.gen(function* () {
+				const all = yield* Deferred.make<void>(),
+					release = yield* Deferred.make<void>();
+				let running = 0;
+				const w = yield* world(base, {
+					wide: () =>
+						Effect.gen(function* () {
+							if (++running === 3) yield* Deferred.succeed(all, undefined);
+							yield* Deferred.await(release);
+						})
 				});
-			const ticking = yield* Effect.forkChild(w.r.tick);
-			yield* Deferred.await(all);
-			expect(w.statements.filter((x) => x.text.includes('row_number() OVER (PARTITION BY q.automation')).length).toBe(3);
-			yield* Deferred.succeed(release, undefined);
-			yield* Fiber.join(ticking);
-			expect(yield* w.sql(`SELECT state, count(*)::int AS n FROM sys_run WHERE automation = 'wide' GROUP BY state`)).toEqual([
-				{ state: 'succeeded', n: 3 }
-			]);
-		})
+				// 1.6 MB of hex each, which no compression shrinks under the 1 MiB bound
+				for (let at = 0; at < 3; at++)
+					yield* w.db.write({
+						text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth)
+					VALUES ($1, 'wide', jsonb_build_object('blob', (SELECT string_agg(md5($1 || i), '') FROM generate_series(1, 50000) i)), $2::timestamptz, 'schedule', 0)`,
+						params: [`big-${at}`, iso(T0 - 20_000 + at)]
+					});
+				const ticking = yield* Effect.forkChild(w.r.tick);
+				yield* Deferred.await(all);
+				expect(
+					w.statements.filter((x) =>
+						x.text.includes('row_number() OVER (PARTITION BY q.automation')
+					).length
+				).toBe(3);
+				yield* Deferred.succeed(release, undefined);
+				yield* Fiber.join(ticking);
+				expect(
+					yield* w.sql(
+						`SELECT state, count(*)::int AS n FROM sys_run WHERE automation = 'wide' GROUP BY state`
+					)
+				).toEqual([{ state: 'succeeded', n: 3 }]);
+			})
 	);
 	it.effect(
 		'a long automation never holds a triage or another automation, while its own runs stay one at a time; declared concurrency admits two and drains the rest',
@@ -1516,30 +1616,38 @@ describe('leases, settles, keys and wakes', () => {
 			text: `UPDATE sys_run SET state = 'running', attempts = 1, started_at = $2::timestamptz WHERE id = $1`,
 			params: [id, iso(started)]
 		});
-	it.effect('a run stuck running past its lease goes back to the queue at the next claim and runs, at the cost of one lease', () =>
-		Effect.gen(function* () {
-			const w = yield* world(base, { classify: done });
-			yield* queue(w, 'stuck', 'classify', T0 - RUN_LEASE_MS - 60_000);
-			yield* running(w, 'stuck', T0 - RUN_LEASE_MS - 1);
-			yield* w.r.tick;
-			expect(yield* w.sql(`SELECT state, leases FROM sys_run WHERE id = 'stuck'`)).toEqual([{ state: 'queued', leases: 1 }]);
-			expect(shared.next).toBe(T0);
-			yield* w.until(T0);
-			expect(yield* w.sql(`SELECT state, attempts, leases FROM sys_run WHERE id = 'stuck'`)).toEqual([
-				{ state: 'succeeded', attempts: 2, leases: 1 }
-			]);
-		})
+	it.effect(
+		'a run stuck running past its lease goes back to the queue at the next claim and runs, at the cost of one lease',
+		() =>
+			Effect.gen(function* () {
+				const w = yield* world(base, { classify: done });
+				yield* queue(w, 'stuck', 'classify', T0 - RUN_LEASE_MS - 60_000);
+				yield* running(w, 'stuck', T0 - RUN_LEASE_MS - 1);
+				yield* w.r.tick;
+				expect(yield* w.sql(`SELECT state, leases FROM sys_run WHERE id = 'stuck'`)).toEqual([
+					{ state: 'queued', leases: 1 }
+				]);
+				expect(shared.next).toBe(T0);
+				yield* w.until(T0);
+				expect(
+					yield* w.sql(`SELECT state, attempts, leases FROM sys_run WHERE id = 'stuck'`)
+				).toEqual([{ state: 'succeeded', attempts: 2, leases: 1 }]);
+			})
 	);
-	it.effect('a due run behind one its automation still runs wakes at that run’s lease, never at once', () =>
-		Effect.gen(function* () {
-			const w = yield* world(base, { classify: done });
-			yield* queue(w, 'ahead', 'classify', T0 - 2000);
-			yield* queue(w, 'behind', 'classify', T0 - 1000);
-			yield* running(w, 'ahead', T0);
-			yield* w.r.tick;
-			expect(yield* w.sql(`SELECT state FROM sys_run WHERE id = 'behind'`)).toEqual([{ state: 'queued' }]);
-			expect(shared.next).toBe(T0 + RUN_LEASE_MS);
-		})
+	it.effect(
+		'a due run behind one its automation still runs wakes at that run’s lease, never at once',
+		() =>
+			Effect.gen(function* () {
+				const w = yield* world(base, { classify: done });
+				yield* queue(w, 'ahead', 'classify', T0 - 2000);
+				yield* queue(w, 'behind', 'classify', T0 - 1000);
+				yield* running(w, 'ahead', T0);
+				yield* w.r.tick;
+				expect(yield* w.sql(`SELECT state FROM sys_run WHERE id = 'behind'`)).toEqual([
+					{ state: 'queued' }
+				]);
+				expect(shared.next).toBe(T0 + RUN_LEASE_MS);
+			})
 	);
 	it.effect('a settle the database fails is retried until it lands', () =>
 		Effect.gen(function* () {
@@ -1548,127 +1656,179 @@ describe('leases, settles, keys and wakes', () => {
 			let failures = 2;
 			shared.fail = (text) => text.includes('results = s.results') && failures-- > 0;
 			const ticking = yield* Effect.forkChild(w.r.tick);
-			const clock = yield* Effect.forkChild(Effect.forever(TestClock.adjust('1 second').pipe(
-				Effect.andThen(Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0))))
-			)));
+			const clock = yield* Effect.forkChild(
+				Effect.forever(
+					TestClock.adjust('1 second').pipe(
+						Effect.andThen(
+							Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+						)
+					)
+				)
+			);
 			yield* Fiber.join(ticking);
 			yield* Fiber.interrupt(clock);
 			expect(failures).toBeLessThan(0);
-			expect(yield* w.sql(`SELECT state FROM sys_run WHERE id = 'settles'`)).toEqual([{ state: 'succeeded' }]);
-		})
-	);
-	it.effect('only the attempt that runs settles its row: one its lease handed on stays as the later attempt left it', () =>
-		Effect.gen(function* () {
-			const entered = yield* Deferred.make<void>(),
-				release = yield* Deferred.make<void>();
-			const w = yield* world(base, {
-				classify: () => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as({ done: true }))
-			});
-			yield* queue(w, 'handed', 'classify', T0);
-			const ticking = yield* Effect.forkChild(w.r.tick);
-			yield* Deferred.await(entered);
-			yield* w.db.write({ text: `UPDATE sys_run SET attempts = attempts + 1 WHERE id = 'handed'`, params: [] });
-			yield* Deferred.succeed(release, undefined);
-			yield* Fiber.join(ticking);
-			expect(yield* w.sql(`SELECT state, attempts, results FROM sys_run WHERE id = 'handed'`)).toEqual([
-				{ state: 'running', attempts: 2, results: [] }
+			expect(yield* w.sql(`SELECT state FROM sys_run WHERE id = 'settles'`)).toEqual([
+				{ state: 'succeeded' }
 			]);
 		})
 	);
-	it.effect('a retried run’s act answers from the commit its first attempt made, never writing again', () =>
-		Effect.gen(function* () {
-			const w = yield* world(base, {
-				flaky: (_, ctx) =>
-					Effect.gen(function* () {
-						yield* ctx.act({ 'quotes.create': [{ title: 'once' }] });
-						if (ctx.attempt === 1) return yield* Effect.fail(FuselageError.make('upstream', 'guest', '502'));
-						return 'done';
-					})
-			});
-			yield* queue(w, 'twice', 'flaky', T0);
-			yield* w.r.tick;
-			yield* w.until(T0 + 10 * 60_000);
-			expect(yield* w.sql(`SELECT state, attempts FROM sys_run WHERE id = 'twice'`)).toEqual([{ state: 'succeeded', attempts: 2 }]);
-			expect(yield* w.sql(`SELECT count(*)::int AS n FROM quotes WHERE title = 'once'`)).toEqual([{ n: 1 }]);
-		})
+	it.effect(
+		'only the attempt that runs settles its row: one its lease handed on stays as the later attempt left it',
+		() =>
+			Effect.gen(function* () {
+				const entered = yield* Deferred.make<void>(),
+					release = yield* Deferred.make<void>();
+				const w = yield* world(base, {
+					classify: () =>
+						Deferred.succeed(entered, undefined).pipe(
+							Effect.andThen(Deferred.await(release)),
+							Effect.as({ done: true })
+						)
+				});
+				yield* queue(w, 'handed', 'classify', T0);
+				const ticking = yield* Effect.forkChild(w.r.tick);
+				yield* Deferred.await(entered);
+				yield* w.db.write({
+					text: `UPDATE sys_run SET attempts = attempts + 1 WHERE id = 'handed'`,
+					params: []
+				});
+				yield* Deferred.succeed(release, undefined);
+				yield* Fiber.join(ticking);
+				expect(
+					yield* w.sql(`SELECT state, attempts, results FROM sys_run WHERE id = 'handed'`)
+				).toEqual([{ state: 'running', attempts: 2, results: [] }]);
+			})
 	);
-	it.effect('a job that schedules itself once more under its key, with no time, continues at its own depth for every link', () =>
-		Effect.gen(function* () {
-			let left = 10;
-			const w = yield* world(base, {
-				classify: (_, ctx) => (--left > 0 ? ctx.schedule('classify', { left }, { key: 'backlog' }) : Effect.void)
-			});
-			yield* queue(w, 'loop', 'classify', T0);
-			yield* w.r.tick;
-			yield* w.until(T0 + 60_000);
-			expect(yield* w.sql(`SELECT depth, state FROM sys_run WHERE automation = 'classify' ORDER BY due_at`)).toEqual(
-				Array.from({ length: 10 }, () => ({ depth: 0, state: 'succeeded' }))
-			);
-		})
+	it.effect(
+		'a retried run’s act answers from the commit its first attempt made, never writing again',
+		() =>
+			Effect.gen(function* () {
+				const w = yield* world(base, {
+					flaky: (_, ctx) =>
+						Effect.gen(function* () {
+							yield* ctx.act({ 'quotes.create': [{ title: 'once' }] });
+							if (ctx.attempt === 1)
+								return yield* Effect.fail(FuselageError.make('upstream', 'guest', '502'));
+							return 'done';
+						})
+				});
+				yield* queue(w, 'twice', 'flaky', T0);
+				yield* w.r.tick;
+				yield* w.until(T0 + 10 * 60_000);
+				expect(yield* w.sql(`SELECT state, attempts FROM sys_run WHERE id = 'twice'`)).toEqual([
+					{ state: 'succeeded', attempts: 2 }
+				]);
+				expect(yield* w.sql(`SELECT count(*)::int AS n FROM quotes WHERE title = 'once'`)).toEqual([
+					{ n: 1 }
+				]);
+			})
 	);
-	it.effect('a second schedule of its own automation, or one of another, is a child one deeper, so such a chain ends at the chain depth', () =>
-		Effect.gen(function* () {
-			let twice = true;
-			const w = yield* world(base, {
-				pair: (_, ctx) =>
-					twice
-						? Effect.andThen(ctx.schedule('pair', { n: 1 }), ctx.schedule('pair', { n: 2 })).pipe(Effect.ensuring(Effect.sync(() => (twice = false))))
-						: Effect.void,
-				classify: (_, ctx) => ctx.schedule('flaky', {}),
-				flaky: (_, ctx) => ctx.schedule('classify', {})
-			});
-			yield* queue(w, 'fan', 'pair', T0);
-			yield* queue(w, 'loop', 'classify', T0);
-			yield* w.r.tick;
-			yield* w.until(T0 + 60_000);
-			expect(yield* w.sql(`SELECT depth FROM sys_run WHERE automation = 'pair' ORDER BY depth`)).toEqual([{ depth: 0 }, { depth: 0 }, { depth: 1 }]);
-			const runs = yield* w.sql(`SELECT depth, state, error->>'code' AS code FROM sys_run WHERE automation IN ('classify', 'flaky') ORDER BY depth`);
-			expect(runs.map((run) => run['depth'])).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
-			expect(runs.slice(0, 8).every((run) => run['state'] === 'succeeded')).toBe(true);
-			expect(runs[8]).toMatchObject({ depth: 8, state: 'failed' });
-		})
+	it.effect(
+		'a job that schedules itself once more under its key, with no time, continues at its own depth for every link',
+		() =>
+			Effect.gen(function* () {
+				let left = 10;
+				const w = yield* world(base, {
+					classify: (_, ctx) =>
+						--left > 0 ? ctx.schedule('classify', { left }, { key: 'backlog' }) : Effect.void
+				});
+				yield* queue(w, 'loop', 'classify', T0);
+				yield* w.r.tick;
+				yield* w.until(T0 + 60_000);
+				expect(
+					yield* w.sql(
+						`SELECT depth, state FROM sys_run WHERE automation = 'classify' ORDER BY due_at`
+					)
+				).toEqual(Array.from({ length: 10 }, () => ({ depth: 0, state: 'succeeded' })));
+			})
 	);
-	it.effect('a job that keeps starting itself is held back a minute by the pace guard, its one brake, and administrators are told once', () =>
-		Effect.gen(function* () {
-			const w = yield* world(base, { classify: (_, ctx) => ctx.schedule('classify', {}, { key: 'backlog' }) });
-			yield* w.db.write({
-				text: `INSERT INTO sys_user (id, name, kind, admin) VALUES ('boss', 'Boss', 'staff', true)`,
-				params: []
-			});
-			yield* queue(w, 'loop', 'classify', T0);
-			yield* w.r.tick;
-			// two holds in these two minutes: thirty quick starts, a minute's wait, and thirty more
-			yield* w.until(T0 + 2 * 60_000);
-			const runs = yield* w.sql(`SELECT depth, state, (extract(epoch FROM due_at - lag(due_at) OVER (ORDER BY due_at)))::int AS waited
+	it.effect(
+		'a second schedule of its own automation, or one of another, is a child one deeper, so such a chain ends at the chain depth',
+		() =>
+			Effect.gen(function* () {
+				let twice = true;
+				const w = yield* world(base, {
+					pair: (_, ctx) =>
+						twice
+							? Effect.andThen(ctx.schedule('pair', { n: 1 }), ctx.schedule('pair', { n: 2 })).pipe(
+									Effect.ensuring(Effect.sync(() => (twice = false)))
+								)
+							: Effect.void,
+					classify: (_, ctx) => ctx.schedule('flaky', {}),
+					flaky: (_, ctx) => ctx.schedule('classify', {})
+				});
+				yield* queue(w, 'fan', 'pair', T0);
+				yield* queue(w, 'loop', 'classify', T0);
+				yield* w.r.tick;
+				yield* w.until(T0 + 60_000);
+				expect(
+					yield* w.sql(`SELECT depth FROM sys_run WHERE automation = 'pair' ORDER BY depth`)
+				).toEqual([{ depth: 0 }, { depth: 0 }, { depth: 1 }]);
+				const runs = yield* w.sql(
+					`SELECT depth, state, error->>'code' AS code FROM sys_run WHERE automation IN ('classify', 'flaky') ORDER BY depth`
+				);
+				expect(runs.map((run) => run['depth'])).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+				expect(runs.slice(0, 8).every((run) => run['state'] === 'succeeded')).toBe(true);
+				expect(runs[8]).toMatchObject({ depth: 8, state: 'failed' });
+			})
+	);
+	it.effect(
+		'a job that keeps starting itself is held back a minute by the pace guard, its one brake, and administrators are told once',
+		() =>
+			Effect.gen(function* () {
+				const w = yield* world(base, {
+					classify: (_, ctx) => ctx.schedule('classify', {}, { key: 'backlog' })
+				});
+				yield* w.db.write({
+					text: `INSERT INTO sys_user (id, name, kind, admin) VALUES ('boss', 'Boss', 'staff', true)`,
+					params: []
+				});
+				yield* queue(w, 'loop', 'classify', T0);
+				yield* w.r.tick;
+				// two holds in these two minutes: thirty quick starts, a minute's wait, and thirty more
+				yield* w.until(T0 + 2 * 60_000);
+				const runs =
+					yield* w.sql(`SELECT depth, state, (extract(epoch FROM due_at - lag(due_at) OVER (ORDER BY due_at)))::int AS waited
 				FROM sys_run WHERE automation = 'classify' ORDER BY due_at`);
-			expect(runs.every((run) => run['depth'] === 0 && run['state'] !== 'failed')).toBe(true);
-			expect(runs.filter((run) => run['waited'] === 60)).toHaveLength(2);
-			expect(yield* w.sql('SELECT member, title, body FROM sys_notification')).toEqual([
-				{ member: 'boss', title: 'Automation slowed: classify', body: 'Keeps starting itself; slowed to once every 60 s' }
-			]);
-		})
+				expect(runs.every((run) => run['depth'] === 0 && run['state'] !== 'failed')).toBe(true);
+				expect(runs.filter((run) => run['waited'] === 60)).toHaveLength(2);
+				expect(yield* w.sql('SELECT member, title, body FROM sys_notification')).toEqual([
+					{
+						member: 'boss',
+						title: 'Automation slowed: classify',
+						body: 'Keeps starting itself; slowed to once every 60 s'
+					}
+				]);
+			})
 	);
-	it.effect('a writer that reads no query of the model sees its own write in its effect, as stored', () =>
-		Effect.gen(function* () {
-			const w = yield* world(base, { 'quotes.effect.create': () => Effect.void });
-			const outcome = (yield* w.e.acts(one_act({
-				model: 'quotes',
-				verb: 'create',
-				input: [{ title: 'unseen' }],
-				key: randomUUID(),
-				issuedAt: iso(T0),
-				authority: yield* w.e.authority(member(['blind'])),
-				bindings: { now: iso(T0), today: '2026-09-25', tz: 'UTC' },
-				invocationId: randomUUID()
-			}))).outcome;
-			expect(outcome.kind).toBe('committed');
-			yield* w.until(T0 + 60_000);
-			expect(w.calls.find((call) => call.target === 'quotes.effect.create')?.input).toEqual([{
-				before: null,
-				set: expect.objectContaining({ title: 'unseen', status: 'draft' }),
-				after: expect.objectContaining({ title: 'unseen', status: 'draft' })
-			}]);
-		})
+	it.effect(
+		'a writer that reads no query of the model sees its own write in its effect, as stored',
+		() =>
+			Effect.gen(function* () {
+				const w = yield* world(base, { 'quotes.effect.create': () => Effect.void });
+				const outcome = (yield* w.e.acts(
+					one_act({
+						model: 'quotes',
+						verb: 'create',
+						input: [{ title: 'unseen' }],
+						key: randomUUID(),
+						issuedAt: iso(T0),
+						authority: yield* w.e.authority(member(['blind'])),
+						bindings: { now: iso(T0), today: '2026-09-25', tz: 'UTC' },
+						invocationId: randomUUID()
+					})
+				)).outcome;
+				expect(outcome.kind).toBe('committed');
+				yield* w.until(T0 + 60_000);
+				expect(w.calls.find((call) => call.target === 'quotes.effect.create')?.input).toEqual([
+					{
+						before: null,
+						set: expect.objectContaining({ title: 'unseen', status: 'draft' }),
+						after: expect.objectContaining({ title: 'unseen', status: 'draft' })
+					}
+				]);
+			})
 	);
 	it.effect('a wake lost after its commit is announced again while the database is awake', () =>
 		Effect.gen(function* () {

@@ -93,9 +93,9 @@ layer(Pristine.layer)('recovery storage contract', (it) => {
 		it.effect('projects every member only for an active administrator', () =>
 			Effect.gen(function* () {
 				const storage = branch_storage(yield* branch());
-				expect((yield* storage.administered('boss@people.test'))?.map((member) => member.id)).toEqual(
-					['p-admin', 'p-email', 'p-inactive', 'p-phone']
-				);
+				expect(
+					(yield* storage.administered('boss@people.test'))?.map((member) => member.id)
+				).toEqual(['p-admin', 'p-email', 'p-inactive', 'p-phone']);
 				expect(yield* storage.administered('match@people.test')).toBeNull();
 				// an inactive administrator holds no recovery access
 				expect(yield* storage.administered('old@people.test')).toBeNull();
@@ -106,7 +106,10 @@ layer(Pristine.layer)('recovery storage contract', (it) => {
 				const db = yield* branch();
 				const storage = branch_storage(db);
 				expect(yield* storage.paired).toBe(false);
-				yield* db.write({ text: "INSERT INTO fus_credential VALUES ('paired', 'creds')", params: [] });
+				yield* db.write({
+					text: "INSERT INTO fus_credential VALUES ('paired', 'creds')",
+					params: []
+				});
 				expect(yield* storage.paired).toBe(true);
 			}).pipe(Effect.scoped)
 		);
@@ -140,7 +143,9 @@ layer(Pristine.layer)('recovery storage contract', (it) => {
 					expect(yield* Effect.flip(storage.administered('boss@people.test'))).toMatchObject({
 						_tag: 'UnknownStorage'
 					});
-					expect(yield* Effect.flip(storage.member({ email: 'boss@people.test', phone: null }))).toMatchObject({
+					expect(
+						yield* Effect.flip(storage.member({ email: 'boss@people.test', phone: null }))
+					).toMatchObject({
 						_tag: 'UnknownStorage'
 					});
 				}

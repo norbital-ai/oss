@@ -7,10 +7,25 @@ import { relations as manifestRelations } from '../manifest.ts';
 import { computed_kind, type LayerColumns } from '../../decl/model.ts';
 import { FieldsSchema } from '../../protocol/public-page.ts';
 import { SYSTEM } from '../../system/index.ts';
-import { grantedArms, historyArms, queriesOf, recordQueries, sync_owned, viewQuery } from './authority.ts';
+import {
+	grantedArms,
+	historyArms,
+	queriesOf,
+	recordQueries,
+	sync_owned,
+	viewQuery
+} from './authority.ts';
 import { label_paths } from '@norbital-ai/store/label';
 import { catalog_of } from './pred.ts';
-import { default_fields, HEAVY, query_fields, query_of, SYSTEM_COLUMNS, type ExposureInfo, type ModelInfo } from '@norbital-ai/store';
+import {
+	default_fields,
+	HEAVY,
+	query_fields,
+	query_of,
+	SYSTEM_COLUMNS,
+	type ExposureInfo,
+	type ModelInfo
+} from '@norbital-ai/store';
 import type { Fields as KindFields, Kind } from '@norbital-ai/store/kind';
 import { customShape } from '../callables/kinds.ts';
 import type { ReadCatalog } from '../../protocol/read-answer.ts';
@@ -19,26 +34,45 @@ import { FuselageError } from '../../protocol/errors.ts';
 /** A catalogue fault: the validated manifest does not hold what its own catalogue names. */
 const fault = (message: string) => Effect.fail(FuselageError.make('internal', 'derive', message));
 /** What the caller's client decodes reads by; a query they do not hold is not in it. */
-export const read_catalog = Effect.fn('fuselage.read_catalog')(function* (m: EngineManifest, a: Authority) {
-	const cat = catalog_of(m), models = { ...SYSTEM.models, ...m.models }, relationships = { ...SYSTEM.relationships, ...m.relationships };
+export const read_catalog = Effect.fn('fuselage.read_catalog')(function* (
+	m: EngineManifest,
+	a: Authority
+) {
+	const cat = catalog_of(m),
+		models = { ...SYSTEM.models, ...m.models },
+		relationships = { ...SYSTEM.relationships, ...m.relationships };
 	const expand = (kind: Kind, seen: ReadonlySet<string>): Effect.Effect<Kind, FuselageError> => {
 		const fields = (members: KindFields): Effect.Effect<KindFields, FuselageError> =>
 			Effect.map(
-				Effect.forEach(Object.entries(members), ([name, child]) => Effect.map(expand(child, seen), (expanded) => [name, expanded] as const)),
+				Effect.forEach(Object.entries(members), ([name, child]) =>
+					Effect.map(expand(child, seen), (expanded) => [name, expanded] as const)
+				),
 				(entries) => Object.fromEntries(entries)
 			);
 		switch (kind.kind) {
 			case 'custom': {
 				const shape = customShape(m.custom_fields, kind.of);
-				if (shape === undefined || seen.has(kind.of)) return fault(`Invalid custom read field '${kind.of}'.`);
+				if (shape === undefined || seen.has(kind.of))
+					return fault(`Invalid custom read field '${kind.of}'.`);
 				const { kind: _kind, of: _of, ...common } = kind;
-				return Effect.map(expand(shape, new Set([...seen, kind.of])), (resolved): Kind => ({ kind: 'json', shape: resolved, ...common }));
+				return Effect.map(expand(shape, new Set([...seen, kind.of])), (resolved): Kind => ({
+					kind: 'json',
+					shape: resolved,
+					...common
+				}));
 			}
 			case 'object': {
 				const object = kind;
 				return Effect.map(
-					Effect.all([fields(object.fields), object.rest === undefined ? Effect.succeed(undefined) : expand(object.rest, seen)]),
-					([members, rest]): Kind => ({ ...object, fields: members, ...(rest === undefined ? {} : { rest }) })
+					Effect.all([
+						fields(object.fields),
+						object.rest === undefined ? Effect.succeed(undefined) : expand(object.rest, seen)
+					]),
+					([members, rest]): Kind => ({
+						...object,
+						fields: members,
+						...(rest === undefined ? {} : { rest })
+					})
 				);
 			}
 			case 'record': {
@@ -47,7 +81,9 @@ export const read_catalog = Effect.fn('fuselage.read_catalog')(function* (m: Eng
 			}
 			case 'json': {
 				const json = kind;
-				return json.shape === undefined ? Effect.succeed(json) : Effect.map(expand(json.shape, seen), (shape): Kind => ({ ...json, shape }));
+				return json.shape === undefined
+					? Effect.succeed(json)
+					: Effect.map(expand(json.shape, seen), (shape): Kind => ({ ...json, shape }));
 			}
 			case 'union': {
 				const union = kind;
@@ -55,11 +91,14 @@ export const read_catalog = Effect.fn('fuselage.read_catalog')(function* (m: Eng
 				return 'of' in union
 					? Effect.succeed(union)
 					: Effect.map(
-						Effect.forEach(Object.entries(union.arms), ([tag, members]) => Effect.map(fields(members), (expanded) => [tag, expanded] as const)),
-						(arms): Kind => ({ ...union, arms: Object.fromEntries(arms) })
-					);
+							Effect.forEach(Object.entries(union.arms), ([tag, members]) =>
+								Effect.map(fields(members), (expanded) => [tag, expanded] as const)
+							),
+							(arms): Kind => ({ ...union, arms: Object.fromEntries(arms) })
+						);
 			}
-			default: return Effect.succeed(kind);
+			default:
+				return Effect.succeed(kind);
 		}
 	};
 	/** Every field of a model a read may answer, whatever query shows it. */
@@ -68,33 +107,52 @@ export const read_catalog = Effect.fn('fuselage.read_catalog')(function* (m: Eng
 		if (model === undefined) return yield* fault(`Missing read model '${info.name}'.`);
 		const relations: (readonly [string, unknown])[] = [];
 		for (const [path, relation] of Object.entries(relationships)) {
-			if (!path.startsWith(`${info.name}.`) || path.slice(info.name.length + 1).includes('.')) continue;
+			if (!path.startsWith(`${info.name}.`) || path.slice(info.name.length + 1).includes('.'))
+				continue;
 			const targets = typeof relation.to === 'string' ? [relation.to] : relation.to;
 			const first = targets[0];
 			if (first === undefined) return yield* fault(`Read relation '${path}' has no target.`);
-			relations.push([path.slice(info.name.length + 1), { kind: 'ref', ...relation, to: targets.length === 1 ? first : targets }]);
+			relations.push([
+				path.slice(info.name.length + 1),
+				{ kind: 'ref', ...relation, to: targets.length === 1 ? first : targets }
+			]);
 		}
 		const fields = yield* fieldsOf([
 			...Object.entries(model.fields),
-			...Object.entries(model.computed ?? {}).map(([name, computed]) => [name, computed_kind(computed, model)] as const),
+			...Object.entries(model.computed ?? {}).map(
+				([name, computed]) => [name, computed_kind(computed, model)] as const
+			),
 			...relations,
 			...(!info.fields.has('id') ? [] : [['id', { kind: 'ref', to: info.name }] as const]),
-			...(info.audit !== true ? [] : [
-				['revision', { kind: 'int' }],
-				['created_at', { kind: 'instant' }], ['updated_at', { kind: 'instant' }],
-				['created_by', { kind: 'ref', to: 'sys_user', optional: true }], ['updated_by', { kind: 'ref', to: 'sys_user', optional: true }]
-			] as const)
+			...(info.audit !== true
+				? []
+				: ([
+						['revision', { kind: 'int' }],
+						['created_at', { kind: 'instant' }],
+						['updated_at', { kind: 'instant' }],
+						['created_by', { kind: 'ref', to: 'sys_user', optional: true }],
+						['updated_by', { kind: 'ref', to: 'sys_user', optional: true }]
+					] as const))
 		]);
 		return fields;
 	});
-	const queries: { [root: string]: { [name: string]: ReadCatalog['queries'][string][string] } } = {};
+	const queries: { [root: string]: { [name: string]: ReadCatalog['queries'][string][string] } } =
+		{};
 	const described = new Map<string, { readonly info: ModelInfo; readonly named: Set<string> }>();
 	/** A level as a client decodes it, its model's fields noted for the model's own entry. */
-	const level_of = (level: ExposureInfo, many: boolean): ReadCatalog['queries'][string][string][string] => {
-		const shown = query_fields(level), held = described.get(level.name) ?? { info: level.model, named: new Set<string>() };
+	const level_of = (
+		level: ExposureInfo,
+		many: boolean
+	): ReadCatalog['queries'][string][string][string] => {
+		const shown = query_fields(level),
+			held = described.get(level.name) ?? { info: level.model, named: new Set<string>() };
 		described.set(level.name, held);
 		for (const field of default_fields(level, true)) held.named.add(field);
-		return { model: level.name, ...(many ? { many: true as const } : {}), fields: level.fields === 'all' ? 'all' : shown };
+		return {
+			model: level.name,
+			...(many ? { many: true as const } : {}),
+			fields: level.fields === 'all' ? 'all' : shown
+		};
 	};
 	for (const root of cat.exposures.keys()) {
 		if (root === 'sys_run') continue;
@@ -104,15 +162,20 @@ export const read_catalog = Effect.fn('fuselage.read_catalog')(function* (m: Eng
 			(queries[root] ??= {})[name] = Object.fromEntries([
 				[root, level_of(query.root, false)],
 				...[...query.layers].map(([path, level]) => {
-					const at = path.lastIndexOf('.'), parent = path.slice(0, at) === root ? query.root : query.layers.get(path.slice(0, at));
-					return [path, level_of(level, parent?.model.many.has(path.slice(at + 1)) === true)] as const;
+					const at = path.lastIndexOf('.'),
+						parent = path.slice(0, at) === root ? query.root : query.layers.get(path.slice(0, at));
+					return [
+						path,
+						level_of(level, parent?.model.many.has(path.slice(at + 1)) === true)
+					] as const;
 				})
 			]);
 		}
 	}
 	const known: { [model: string]: ReadCatalog['models'][string] } = {};
 	for (const [name, { info, named }] of described) {
-		const kinds = yield* fields_of(info), fields: Record<string, Kind> = {};
+		const kinds = yield* fields_of(info),
+			fields: Record<string, Kind> = {};
 		for (const field of named) {
 			const kind = kinds[field];
 			if (kind === undefined) return yield* fault(`Missing read field '${name}.${field}'.`);
@@ -220,8 +283,9 @@ function childInputs(
 		const remote = syncFields(m, child);
 		const own = columns.filter((field) => !remote.includes(field) && field !== fk);
 		const free = !relationSpec.owned && !remote.includes(fk);
-		const supplied = [...new Set([...(filled?.[at] ?? []), ...initialStamps(m, child)])]
-			.filter((field) => own.includes(field));
+		const supplied = [...new Set([...(filled?.[at] ?? []), ...initialStamps(m, child)])].filter(
+			(field) => own.includes(field)
+		);
 		out[inverse] = {
 			model: child,
 			parent: fk,
@@ -240,7 +304,9 @@ function childInputs(
 
 /** Model field kinds as the ui catalog (stored FieldKind is Kind structurally). */
 const decodeFieldsSchema = Schema.decodeUnknownEffect(FieldsSchema);
-const fieldsOf = (entries: readonly (readonly [string, unknown])[]): Effect.Effect<Fields, FuselageError> =>
+const fieldsOf = (
+	entries: readonly (readonly [string, unknown])[]
+): Effect.Effect<Fields, FuselageError> =>
 	decodeFieldsSchema(Object.fromEntries(entries)).pipe(
 		Effect.mapError((error) => FuselageError.make('internal', 'derive', error.message, error))
 	);
@@ -404,16 +470,16 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 				if (from !== c || fk === undefined || !(readable(fk) || written.has(fk)))
 					return Effect.succeed([]);
 				return Effect.map(pickerWhere(r.where), (where) => [
-						[
-							fk,
-							{
-								targets: [r.to].flat(),
-								...(r.optional === true ? { optional: true as const } : {}),
-								...(r.inverse === undefined ? {} : { inverse: r.inverse }),
-								// what a picker for this reference offers, as a write would accept it
-								...(where === undefined ? {} : { where })
-							}
-						] as const
+					[
+						fk,
+						{
+							targets: [r.to].flat(),
+							...(r.optional === true ? { optional: true as const } : {}),
+							...(r.inverse === undefined ? {} : { inverse: r.inverse }),
+							// what a picker for this reference offers, as a write would accept it
+							...(where === undefined ? {} : { where })
+						}
+					] as const
 				]);
 			}
 		)).flat();
@@ -424,7 +490,9 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 					const rel = path.startsWith(`${c}.`) ? path.slice(c.length + 1) : '';
 					return rel === '' ? [] : [rel];
 				});
-		const many = layers.filter((rel) => !rel.includes('.') && manifestRelations(m).inverse.has(`${c}.${rel}`));
+		const many = layers.filter(
+			(rel) => !rel.includes('.') && manifestRelations(m).inverse.has(`${c}.${rel}`)
+		);
 		const children = Object.fromEntries(
 			Object.entries(m.relationships).flatMap(([key, relation]) =>
 				relation.inverse !== undefined &&
@@ -464,33 +532,35 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 		const isWide = (k: Kind): boolean =>
 			['object', 'record', 'union', 'json', 'custom', 'point'].includes(k.kind) ||
 			(k.kind === 'text' && (k.format === 'cel' || k.format === 'markdown'));
-		const redactedEntries: (readonly [string, { readonly wide?: true; readonly label?: string }])[] =
-			reads
-				? [
-						...Object.entries(model.fields).flatMap(([f, k]) =>
-							k.hidden === true || !inDefault(f) || readable(f) || written.has(f)
-								? []
-								: [
-										[
-											f,
-											{
-												...(isWide(k) ? { wide: true as const } : {}),
-												...(k.label === undefined ? {} : { label: k.label })
-											}
-										] as const
-									]
-						),
-						...Object.entries(model.computed ?? {}).flatMap(([f]) =>
-							!inDefault(f) || readable(f) || written.has(f) ? [] : ([[f, {}]] as const)
-						),
-						...Object.entries(m.relationships).flatMap(([key]) => {
-							const [from, fk] = key.split('.');
-							if (from !== c || fk === undefined || !inDefault(fk) || readable(fk) || written.has(fk))
-								return [];
-							return [[fk, {}]] as const;
-						})
-					]
-				: [];
+		const redactedEntries: (readonly [
+			string,
+			{ readonly wide?: true; readonly label?: string }
+		])[] = reads
+			? [
+					...Object.entries(model.fields).flatMap(([f, k]) =>
+						k.hidden === true || !inDefault(f) || readable(f) || written.has(f)
+							? []
+							: [
+									[
+										f,
+										{
+											...(isWide(k) ? { wide: true as const } : {}),
+											...(k.label === undefined ? {} : { label: k.label })
+										}
+									] as const
+								]
+					),
+					...Object.entries(model.computed ?? {}).flatMap(([f]) =>
+						!inDefault(f) || readable(f) || written.has(f) ? [] : ([[f, {}]] as const)
+					),
+					...Object.entries(m.relationships).flatMap(([key]) => {
+						const [from, fk] = key.split('.');
+						if (from !== c || fk === undefined || !inDefault(fk) || readable(fk) || written.has(fk))
+							return [];
+						return [[fk, {}]] as const;
+					})
+				]
+			: [];
 		const redacted = Object.fromEntries(redactedEntries);
 		const others = recordQueries(m, a, c).slice(1);
 		out[c] = {
@@ -512,10 +582,12 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 			...Object.fromEntries(
 				writes.map((v) => {
 					const filled = v === 'create' ? spec.create?.filled : undefined;
-					const supplied = v === 'create'
-						? [...new Set([...(filled?.[c] ?? []), ...initialStamps(m, c)])]
-							.filter((field) => columns(v).includes(field))
-						: [];
+					const supplied =
+						v === 'create'
+							? [...new Set([...(filled?.[c] ?? []), ...initialStamps(m, c)])].filter((field) =>
+									columns(v).includes(field)
+								)
+							: [];
 					const children = childInputs(m, a, c, spec[v]?.columns ?? {}, c, c, v, filled);
 					return [
 						v,
@@ -533,7 +605,9 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 			...(spec.delete !== undefined && (a.admin || (ca?.delete.length ?? 0) > 0)
 				? { delete: true }
 				: {}),
-			...(spec.erase !== undefined && (a.admin || (ca?.erase.length ?? 0) > 0) ? { erase: true } : {}),
+			...(spec.erase !== undefined && (a.admin || (ca?.erase.length ?? 0) > 0)
+				? { erase: true }
+				: {}),
 			grants: (() => {
 				const conditionalCols = a.admin
 					? []
@@ -544,10 +618,9 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 				const stateFields = Object.entries(model.fields)
 					.filter(([f, k]) => k.kind === 'state' && readable(f))
 					.map(([f]) => f);
-				const movesEntries: (readonly [string, 'all' | readonly string[]])[] = stateFields.map((f) => [
-					f,
-					a.admin ? ('all' as const) : (ca?.moves[f] ?? [])
-				]);
+				const movesEntries: (readonly [string, 'all' | readonly string[]])[] = stateFields.map(
+					(f) => [f, a.admin ? ('all' as const) : (ca?.moves[f] ?? [])]
+				);
 				return {
 					create: verbGrant(spec.create !== undefined, a.admin, ca?.create ?? []),
 					update: verbGrant(spec.update !== undefined, a.admin, ca?.update ?? []),
@@ -564,8 +637,10 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 	for (const c of TARGETS) {
 		const query = viewQuery(m, a, c);
 		if (query === undefined) continue;
-		const model = SYSTEM.models[c], spec = SYSTEM.exposures[c];
-		if (model === undefined || spec === undefined) return yield* fault(`The native catalogue is missing '${c}'.`);
+		const model = SYSTEM.models[c],
+			spec = SYSTEM.exposures[c];
+		if (model === undefined || spec === undefined)
+			return yield* fault(`The native catalogue is missing '${c}'.`);
 		const read = spec.queries[query]?.[c]?.fields ?? [];
 		const shown = (f: string) => read === 'all' || read.includes(f);
 		const readable = Object.entries(model.fields).filter(([f]) => shown(f));

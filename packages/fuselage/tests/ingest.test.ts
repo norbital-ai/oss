@@ -110,7 +110,11 @@ describe('windows', () => {
 		expect(lone.to).toBeLessThan(7);
 	});
 	it('names a PDF hit by its page, and the pages with no text as ranges', () => {
-		const scan = (n: number) => [`<section data-page="${n}">`, '<p>No text on this page.</p>', '</section>'];
+		const scan = (n: number) => [
+			`<section data-page="${n}">`,
+			'<p>No text on this page.</p>',
+			'</section>'
+		];
 		const pdf = [
 			...scan(1),
 			...scan(2),
@@ -210,12 +214,21 @@ describe('what the HTML holds', () => {
 	});
 	it('flags saved formula values and previews only five original addresses', () => {
 		const formulas = Array.from({ length: 6 }, (_, i) => ({ cell: 'B' + (i + 2), formula: '1+1' }));
-		const input = { sheets: [{ name: 'Rates', hidden: true, columns: ['A', 'B'], rows: [[1, null]], formulas }] };
-		expect(dataSummary(input)).toEqual([{
-			name: 'Rates', hidden: true, columns: ['A', 'B'], row_count: 1, first_rows: [[1, null]],
-			formula_count: 6, first_formula_cells: ['B2', 'B3', 'B4', 'B5', 'B6'],
-			formula_values: 'cached or missing, never recalculated. See formulas in data.json'
-		}]);
+		const input = {
+			sheets: [{ name: 'Rates', hidden: true, columns: ['A', 'B'], rows: [[1, null]], formulas }]
+		};
+		expect(dataSummary(input)).toEqual([
+			{
+				name: 'Rates',
+				hidden: true,
+				columns: ['A', 'B'],
+				row_count: 1,
+				first_rows: [[1, null]],
+				formula_count: 6,
+				first_formula_cells: ['B2', 'B3', 'B4', 'B5', 'B6'],
+				formula_values: 'cached or missing, never recalculated. See formulas in data.json'
+			}
+		]);
 		expect(dataLine(input)).toBe('Rates (hidden, 1 row, 6 formulas)');
 	});
 	it("summarises a data ingest's sheets, and any other JSON by its start", () => {

@@ -13,7 +13,12 @@
 	import { Button, Dialog, Icon, Popover, Spinner, TabStrip } from '../primitives/index.js';
 	import { Cluster, Inline, Stack } from '../layout/index.js';
 	import { Option, Schema } from 'effect';
-	import { create_resize_box, create_toggle_group, PersistedState, watch } from '../behaviors/index.js';
+	import {
+		create_resize_box,
+		create_toggle_group,
+		PersistedState,
+		watch
+	} from '../behaviors/index.js';
 	import type { Snippet } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { StudioTestRun } from '@norbital-ai/host-api';
@@ -107,7 +112,12 @@
 	let frame = $state<HTMLDivElement | null>(null);
 	let reloads = $state(0);
 	type PreviewLoad =
-		| { readonly kind: 'loading'; readonly key: string; readonly since: number; readonly now: number }
+		| {
+				readonly kind: 'loading';
+				readonly key: string;
+				readonly since: number;
+				readonly now: number;
+		  }
 		| { readonly kind: 'ready'; readonly key: string }
 		| { readonly kind: 'failed'; readonly key: string; readonly message: string };
 	// the frame's own load: a spinner over it until this address and build have loaded, so it never looks stuck
@@ -161,7 +171,10 @@
 				},
 				(error: unknown) => {
 					if (cancelled || key !== loadKey) return;
-					if ((error instanceof DOMException || error instanceof Error) && error.name === 'AbortError')
+					if (
+						(error instanceof DOMException || error instanceof Error) &&
+						error.name === 'AbortError'
+					)
 						return;
 					loadState = {
 						kind: 'failed',
@@ -214,7 +227,8 @@
 		'radial-gradient(circle, color-mix(in oklab, var(--color-muted-foreground) 45%, transparent) 1px, transparent 1px)';
 	const HANDLE = 'absolute touch-none bg-border/0 transition-colors hover:bg-primary/30';
 	const activePreset = $derived(
-		PRESETS.find((preset) => size.width === preset.size.width && size.height === preset.size.height)?.name
+		PRESETS.find((preset) => size.width === preset.size.width && size.height === preset.size.height)
+			?.name
 	);
 	const deviceToggle = create_toggle_group({
 		items: () => PRESETS.map((preset) => preset.name),
@@ -228,245 +242,267 @@
 </script>
 
 <Dialog.Root bind:open={expanded}>
-	<Dialog.ContentPrimitive force_mount prevent_scroll={expanded} on_close_auto_focus={(event) => {
-		event.preventDefault();
-		expandButton?.focus();
-	}}>
+	<Dialog.ContentPrimitive
+		force_mount
+		prevent_scroll={expanded}
+		on_close_auto_focus={(event) => {
+			event.preventDefault();
+			expandButton?.focus();
+		}}
+	>
 		{#snippet child({ props })}
-		<div {...props} bind:this={previewShell} popover={expanded ? 'manual' : undefined}
-			role={expanded ? 'dialog' : undefined} aria-modal={expanded ? true : undefined}
-			data-preview-expanded={expanded || undefined}
-			class={expanded
-				? 'preview-frame fixed inset-4 z-50 m-0 flex min-h-0 min-w-0 max-w-none flex-col overflow-hidden rounded-lg border border-border bg-popover p-0 shadow-deep'
-				: 'preview-frame flex min-h-0 min-w-0 flex-1 flex-col'}>
-		<Dialog.Title class="sr-only">{t(title)}</Dialog.Title>
-		<Dialog.Description class="sr-only">{t('Interactive preview. Close the expanded view to return to your work.')}</Dialog.Description>
-<Stack gap="none" size="fill">
-	<TabStrip
-		level={2}
-		class="px-4"
-		label={t('Preview panels')}
-		value={pane}
-		on_value_change={(value) => (pane = value)}
-		items={[
-			{ name: 'preview', title: t('Preview'), icon: 'lucide:monitor' },
-			{
-				name: 'tests',
-				title:
-					tests === undefined
-						? t('Tests')
-						: `${t('Tests')} · ${t(tests.state === 'running' ? 'Running' : tests.state === 'passed' ? 'Passed' : tests.state === 'failed' ? 'Failed' : 'Empty')}`,
-				icon: 'lucide:flask-conical',
-				icon_class: testColor
-			}
-		]}
-	/>
-	<Row
-		gap="xs"
-		class="min-h-9 border-b border-border/60 px-4 text-micro text-muted-foreground pointer-coarse:min-h-9"
-	>
-		<strong class="min-w-0 truncate text-xs font-medium text-foreground"
-			>{label ?? t('Preview')}</strong
-		>
-		{#if pane === 'preview'}
-			{#if status !== undefined}
-				<span role="status" class="inline-flex shrink-0 items-center gap-1 text-foreground"
-					><Spinner class="size-3" />{status}</span
-				>
-			{/if}
-			<span class="flex-1"></span>
-			{#if !narrow.current}
-				<span
-					class="inline-flex shrink-0 rounded-md bg-muted/60 p-0.5"
-					{...deviceToggle.root_attrs()}
-					aria-label={t('Device')}
-				>
-					{#each PRESETS as preset (preset.name)}
-						{@const on = activePreset === preset.name}
-						<button
-							{...deviceToggle.item_attrs(preset.name)}
-							{@attach deviceToggle.item(preset.name)}
-							class="grid size-6 place-items-center rounded {on
-								? 'bg-background text-foreground'
-								: 'hover:text-foreground'}"
-							aria-label={t(preset.name)}
-							title={t(preset.name)}
-						>
-							<Icon name={preset.icon} class="size-3.5" />
-						</button>
-					{/each}
-				</span>
-			{/if}
-			{#if details !== undefined}
-				<Popover.Root>
-					<Popover.Trigger
-						class="grid size-7 shrink-0 place-items-center rounded-md hover:bg-accent hover:text-foreground"
-						aria-label={t('Details')}
-						title={t('Details')}
-					>
-						<Icon name="lucide:info" class="size-3.5" />
-					</Popover.Trigger>
-					<Popover.Content align="end" class="w-72 p-3 text-micro text-muted-foreground"
-						>{@render details()}</Popover.Content
-					>
-				</Popover.Root>
-			{/if}
-			{#if menu !== undefined}
-				<Popover.Root bind:open={menuOpen}>
-					<Popover.Trigger
-						class="grid size-7 shrink-0 place-items-center rounded-md hover:bg-accent hover:text-foreground"
-						aria-label={t('More')}
-						title={t('More')}
-					>
-						<Icon name="lucide:ellipsis" class="size-3.5" />
-					</Popover.Trigger>
-					<Popover.Content align="end" class="grid w-56 gap-0.5 p-1"
-						>{@render menu(() => (menuOpen = false))}</Popover.Content
-					>
-				</Popover.Root>
-			{/if}
-			<Button
-				variant="ghost"
-				class="size-7 shrink-0 p-0"
-				aria-label={t('Reload')}
-				title={t('Reload')}
-				onclick={() => reloads++}
-			>
-				<Icon name="lucide:rotate-cw" class="size-3.5" />
-			</Button>
-		{:else}<span class="flex-1"></span>{/if}
-		<Button bind:ref={expandButton} variant="ghost" class="size-7 shrink-0 p-0"
-			aria-label={t(expanded ? 'Collapse preview' : 'Expand preview')}
-			title={t(expanded ? 'Collapse preview' : 'Expand preview')}
-			onclick={() => (expanded = !expanded)}>
-			<Icon name={expanded ? 'lucide:minimize-2' : 'lucide:maximize-2'} class="size-3.5" />
-		</Button>
-		{#if on_close !== undefined}
-			<Button
-				variant="ghost"
-				class="size-7 shrink-0 p-0"
-				aria-label={t('Close preview')}
-				title={t('Close preview')}
-				onclick={on_close}
-				data-preview-close
-			>
-				<Icon name={expanded ? 'lucide:x' : 'lucide:panel-right-close'} class="size-3.5" />
-			</Button>
-		{/if}
-	</Row>
-	{#if pane === 'tests'}<TestResults run={tests} {t} />{/if}
-	<div
-		class={pane === 'preview' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
-		aria-hidden={pane !== 'preview'}
-	>
-		{#if src === null}
-			<p class="grid min-h-40 flex-1 place-items-center p-4 text-xs text-muted-foreground">
-				{t('Build a preview to view the app.')}
-			</p>
-		{:else}
-			<!-- a canvas: the page is a device on a dotted canvas, never part of the app around it -->
 			<div
-				class="relative grid min-h-0 flex-1 place-items-center overflow-hidden bg-background p-3"
-				style:background-image={GRID}
-				style:background-size="20px 20px"
-				bind:clientWidth={
-					null, (w: number | null | undefined) => (roomWidth = Math.max(0, (w ?? 0) - BEZEL))
-				}
-				bind:clientHeight={
-					null, (h: number | null | undefined) => (roomHeight = Math.max(0, (h ?? 0) - BEZEL))
-				}
+				{...props}
+				bind:this={previewShell}
+				popover={expanded ? 'manual' : undefined}
+				role={expanded ? 'dialog' : undefined}
+				aria-modal={expanded ? true : undefined}
+				data-preview-expanded={expanded || undefined}
+				class={expanded
+					? 'preview-frame fixed inset-4 z-50 m-0 flex min-h-0 min-w-0 max-w-none flex-col overflow-hidden rounded-lg border border-border bg-popover p-0 shadow-deep'
+					: 'preview-frame flex min-h-0 min-w-0 flex-1 flex-col'}
 			>
-				<!-- the bezel; inside it the box is the scaled size, the page laid out at the full size and drawn at `zoom` -->
-				<div
-					class="relative mx-auto w-fit rounded-lg border border-border bg-card p-1.5 shadow-deep"
+				<Dialog.Title class="sr-only">{t(title)}</Dialog.Title>
+				<Dialog.Description class="sr-only"
+					>{t(
+						'Interactive preview. Close the expanded view to return to your work.'
+					)}</Dialog.Description
 				>
-					<div
-						bind:this={frame}
-						class="relative overflow-hidden rounded-md bg-background ring-1 ring-border/60"
-						style:width={`${size.width * zoom}px`}
-						style:height={`${size.height * zoom}px`}
+				<Stack gap="none" size="fill">
+					<TabStrip
+						level={2}
+						class="px-4"
+						label={t('Preview panels')}
+						value={pane}
+						on_value_change={(value) => (pane = value)}
+						items={[
+							{ name: 'preview', title: t('Preview'), icon: 'lucide:monitor' },
+							{
+								name: 'tests',
+								title:
+									tests === undefined
+										? t('Verify')
+										: `${t('Verify')} · ${t(tests.state === 'running' ? 'Running' : tests.state === 'passed' ? 'Passed' : tests.state === 'failed' ? 'Failed' : 'Empty')}`,
+								icon: 'lucide:shield-check',
+								icon_class: testColor
+							}
+						]}
+					/>
+					<Row
+						gap="xs"
+						class="min-h-9 border-b border-border/60 px-4 text-micro text-muted-foreground pointer-coarse:min-h-9"
 					>
-						{#key loadKey}
-							<iframe
-								title={t(title)}
-								{src}
-								onload={() => {
-									if (loadState.kind !== 'failed' || loadState.key !== loadKey) {
-										loadState = { kind: 'ready', key: loadKey };
-									}
-								}}
-								sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"
-								class="origin-top-left border-0 bg-background {dragging
-									? 'pointer-events-none'
-									: ''}"
-								style:width={`${size.width}px`}
-								style:height={`${size.height}px`}
-								style:transform={zoom < 1 ? `scale(${zoom})` : undefined}
-							></iframe>
-						{/key}
-						{#if loadState.kind !== 'ready' || loadState.key !== loadKey}
-							<!-- never a blank frame: a calm card over the canvas says what is happening, or why it failed -->
+						<strong class="min-w-0 truncate text-xs font-medium text-foreground"
+							>{label ?? t('Preview')}</strong
+						>
+						{#if pane === 'preview'}
+							{#if status !== undefined}
+								<span role="status" class="inline-flex shrink-0 items-center gap-1 text-foreground"
+									><Spinner class="size-3" />{status}</span
+								>
+							{/if}
+							<span class="flex-1"></span>
+							{#if !narrow.current}
+								<span
+									class="inline-flex shrink-0 rounded-md bg-muted/60 p-0.5"
+									{...deviceToggle.root_attrs()}
+									aria-label={t('Device')}
+								>
+									{#each PRESETS as preset (preset.name)}
+										{@const on = activePreset === preset.name}
+										<button
+											{...deviceToggle.item_attrs(preset.name)}
+											{@attach deviceToggle.item(preset.name)}
+											class="grid size-6 place-items-center rounded {on
+												? 'bg-background text-foreground'
+												: 'hover:text-foreground'}"
+											aria-label={t(preset.name)}
+											title={t(preset.name)}
+										>
+											<Icon name={preset.icon} class="size-3.5" />
+										</button>
+									{/each}
+								</span>
+							{/if}
+							{#if details !== undefined}
+								<Popover.Root>
+									<Popover.Trigger
+										class="grid size-7 shrink-0 place-items-center rounded-md hover:bg-accent hover:text-foreground"
+										aria-label={t('Details')}
+										title={t('Details')}
+									>
+										<Icon name="lucide:info" class="size-3.5" />
+									</Popover.Trigger>
+									<Popover.Content align="end" class="w-72 p-3 text-micro text-muted-foreground"
+										>{@render details()}</Popover.Content
+									>
+								</Popover.Root>
+							{/if}
+							{#if menu !== undefined}
+								<Popover.Root bind:open={menuOpen}>
+									<Popover.Trigger
+										class="grid size-7 shrink-0 place-items-center rounded-md hover:bg-accent hover:text-foreground"
+										aria-label={t('More')}
+										title={t('More')}
+									>
+										<Icon name="lucide:ellipsis" class="size-3.5" />
+									</Popover.Trigger>
+									<Popover.Content align="end" class="grid w-56 gap-0.5 p-1"
+										>{@render menu(() => (menuOpen = false))}</Popover.Content
+									>
+								</Popover.Root>
+							{/if}
+							<Button
+								variant="ghost"
+								class="size-7 shrink-0 p-0"
+								aria-label={t('Reload')}
+								title={t('Reload')}
+								onclick={() => reloads++}
+							>
+								<Icon name="lucide:rotate-cw" class="size-3.5" />
+							</Button>
+						{:else}<span class="flex-1"></span>{/if}
+						<Button
+							bind:ref={expandButton}
+							variant="ghost"
+							class="size-7 shrink-0 p-0"
+							aria-label={t(expanded ? 'Collapse preview' : 'Expand preview')}
+							title={t(expanded ? 'Collapse preview' : 'Expand preview')}
+							onclick={() => (expanded = !expanded)}
+						>
+							<Icon name={expanded ? 'lucide:minimize-2' : 'lucide:maximize-2'} class="size-3.5" />
+						</Button>
+						{#if on_close !== undefined}
+							<Button
+								variant="ghost"
+								class="size-7 shrink-0 p-0"
+								aria-label={t('Close preview')}
+								title={t('Close preview')}
+								onclick={on_close}
+								data-preview-close
+							>
+								<Icon name={expanded ? 'lucide:x' : 'lucide:panel-right-close'} class="size-3.5" />
+							</Button>
+						{/if}
+					</Row>
+					{#if pane === 'tests'}<TestResults run={tests} {t} />{/if}
+					<div
+						class={pane === 'preview' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
+						aria-hidden={pane !== 'preview'}
+					>
+						{#if src === null}
+							<p class="grid min-h-40 flex-1 place-items-center p-4 text-xs text-muted-foreground">
+								{t('Build a preview to view the app.')}
+							</p>
+						{:else}
+							<!-- a canvas: the page is a device on a dotted canvas, never part of the app around it -->
 							<div
-								class="absolute inset-0 grid place-items-center bg-background p-4"
+								class="relative grid min-h-0 flex-1 place-items-center overflow-hidden bg-background p-3"
 								style:background-image={GRID}
 								style:background-size="20px 20px"
-								role={loadState.kind === 'failed' ? 'alert' : 'status'}
-								data-preview-loading={loadState.kind !== 'failed' || undefined}
-								data-preview-failed={loadState.kind === 'failed' || undefined}
+								bind:clientWidth={
+									null,
+									(w: number | null | undefined) => (roomWidth = Math.max(0, (w ?? 0) - BEZEL))
+								}
+								bind:clientHeight={
+									null,
+									(h: number | null | undefined) => (roomHeight = Math.max(0, (h ?? 0) - BEZEL))
+								}
 							>
-								<Stack
-									gap="xs"
-									align="center"
-									class="max-w-64 rounded-lg border border-border bg-card px-4 py-3 text-center"
+								<!-- the bezel; inside it the box is the scaled size, the page laid out at the full size and drawn at `zoom` -->
+								<div
+									class="relative mx-auto w-fit rounded-lg border border-border bg-card p-1.5 shadow-deep"
 								>
-									{#if loadState.kind === 'failed'}
-										<Icon name="lucide:circle-alert" class="size-4 text-destructive" />
-										<p class="text-sm font-medium text-foreground">
-											{t('The preview could not load')}
-										</p>
-										<p class="text-meta">{loadState.message}</p>
-										<Button variant="outline" onclick={() => reloads++}>{t('Retry')}</Button>
-									{:else}
-										<Spinner class="size-4" />
-										<p class="text-sm font-medium text-foreground">{t('Starting the preview…')}</p>
-										<p class="text-meta">
-											{label ?? t('Preview')} · {elapsed_text(
-												loadState.kind === 'loading' ? loadState.now - loadState.since : 0
-											)}
-										</p>
-									{/if}
-								</Stack>
+									<div
+										bind:this={frame}
+										class="relative overflow-hidden rounded-md bg-background ring-1 ring-border/60"
+										style:width={`${size.width * zoom}px`}
+										style:height={`${size.height * zoom}px`}
+									>
+										{#key loadKey}
+											<iframe
+												title={t(title)}
+												{src}
+												onload={() => {
+													if (loadState.kind !== 'failed' || loadState.key !== loadKey) {
+														loadState = { kind: 'ready', key: loadKey };
+													}
+												}}
+												sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"
+												class="origin-top-left border-0 bg-background {dragging
+													? 'pointer-events-none'
+													: ''}"
+												style:width={`${size.width}px`}
+												style:height={`${size.height}px`}
+												style:transform={zoom < 1 ? `scale(${zoom})` : undefined}
+											></iframe>
+										{/key}
+										{#if loadState.kind !== 'ready' || loadState.key !== loadKey}
+											<!-- never a blank frame: a calm card over the canvas says what is happening, or why it failed -->
+											<div
+												class="absolute inset-0 grid place-items-center bg-background p-4"
+												style:background-image={GRID}
+												style:background-size="20px 20px"
+												role={loadState.kind === 'failed' ? 'alert' : 'status'}
+												data-preview-loading={loadState.kind !== 'failed' || undefined}
+												data-preview-failed={loadState.kind === 'failed' || undefined}
+											>
+												<Stack
+													gap="xs"
+													align="center"
+													class="max-w-64 rounded-lg border border-border bg-card px-4 py-3 text-center"
+												>
+													{#if loadState.kind === 'failed'}
+														<Icon name="lucide:circle-alert" class="size-4 text-destructive" />
+														<p class="text-sm font-medium text-foreground">
+															{t('The preview could not load')}
+														</p>
+														<p class="text-meta">{loadState.message}</p>
+														<Button variant="outline" onclick={() => reloads++}>{t('Retry')}</Button
+														>
+													{:else}
+														<Spinner class="size-4" />
+														<p class="text-sm font-medium text-foreground">
+															{t('Starting the preview…')}
+														</p>
+														<p class="text-meta">
+															{label ?? t('Preview')} · {elapsed_text(
+																loadState.kind === 'loading' ? loadState.now - loadState.since : 0
+															)}
+														</p>
+													{/if}
+												</Stack>
+											</div>
+										{/if}
+									</div>
+									<!-- the bezel's edges drag with a pointer or nudge with arrow keys via `create_resize_box` -->
+									<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+									<span
+										{...resizer.handle_attrs('x', t('Resize width'))}
+										class="{HANDLE} top-0 -right-1 h-full w-2 cursor-ew-resize"
+									></span>
+									<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+									<span
+										{...resizer.handle_attrs('y', t('Resize height'))}
+										class="{HANDLE} -bottom-1 left-0 h-2 w-full cursor-ns-resize"
+									></span>
+									<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+									<span
+										{...resizer.handle_attrs('xy', t('Resize preview'))}
+										class="{HANDLE} -right-1 -bottom-1 size-3 cursor-nwse-resize"
+									></span>
+								</div>
+								<span
+									class="absolute right-2 bottom-1 font-mono text-micro text-muted-foreground tabular-nums"
+									aria-live="polite"
+									>{size.width} × {size.height}{#if zoom < 1}
+										· {Math.round(zoom * 100)}%{/if}</span
+								>
 							</div>
 						{/if}
 					</div>
-					<!-- the bezel's edges drag with a pointer or nudge with arrow keys via `create_resize_box` -->
-					<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-					<span
-						{...resizer.handle_attrs('x', t('Resize width'))}
-						class="{HANDLE} top-0 -right-1 h-full w-2 cursor-ew-resize"
-					></span>
-					<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-					<span
-						{...resizer.handle_attrs('y', t('Resize height'))}
-						class="{HANDLE} -bottom-1 left-0 h-2 w-full cursor-ns-resize"
-					></span>
-					<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-					<span
-						{...resizer.handle_attrs('xy', t('Resize preview'))}
-						class="{HANDLE} -right-1 -bottom-1 size-3 cursor-nwse-resize"
-					></span>
-				</div>
-				<span
-					class="absolute right-2 bottom-1 font-mono text-micro text-muted-foreground tabular-nums"
-					aria-live="polite"
-					>{size.width} × {size.height}{#if zoom < 1}
-						· {Math.round(zoom * 100)}%{/if}</span
-				>
+				</Stack>
 			</div>
-		{/if}
-	</div>
-</Stack>
-		</div>
 		{/snippet}
 	</Dialog.ContentPrimitive>
 </Dialog.Root>

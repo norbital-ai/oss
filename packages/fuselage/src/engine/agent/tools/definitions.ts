@@ -2,10 +2,7 @@ import { Predicate, Schema } from 'effect';
 import type { Json } from 'effect/Schema';
 import { ApprovalFilter } from '../../../protocol/reads.ts';
 import { SystemUiRequest } from '../../../protocol/system-ui.ts';
-import {
-	model_schema,
-	type ToolBehavior
-} from '@norbital-ai/host-api';
+import { model_schema, type ToolBehavior } from '@norbital-ai/host-api';
 import { LIMITS } from '../../contracts.ts';
 import { AuditRead, LogsRead } from '../../../protocol/workspace-client.ts';
 import { FACILITIES, SIGNED_IN } from '../client-calls.ts';
@@ -146,25 +143,31 @@ export const settingsTool = defineTool('settings', {
 	parameters: SettingsInput
 });
 
-const connection = (manage: boolean) => defineTool('connect', {
-	caller: 'direct',
-	policy: { audiences: ['staff'], child: false },
-	behavior: { data: true },
-	description: manage ? 'Open a listed form or pair an account. No secrets.' : 'Pair an account. No secrets.',
-	parameters: Schema.Struct({
-		request: Schema.Union([
-			...(manage ? SystemUiRequest.members : []),
-			Schema.Struct({ instance: Schema.NonEmptyString, integration: Schema.optionalKey(Schema.NonEmptyString) }),
-			Schema.Struct({
-				integration: Schema.NonEmptyString,
-				owner: Schema.optionalKey(Schema.Literals(['me', 'workspace'])),
-				name: Schema.optionalKey(Schema.String),
-				configuration: Schema.optionalKey(ToolJson),
-				envoy: Schema.optionalKey(Schema.NonEmptyString)
-			})
-		])
-	})
-});
+const connection = (manage: boolean) =>
+	defineTool('connect', {
+		caller: 'direct',
+		policy: { audiences: ['staff'], child: false },
+		behavior: { data: true },
+		description: manage
+			? 'Open a listed form or pair an account. No secrets.'
+			: 'Pair an account. No secrets.',
+		parameters: Schema.Struct({
+			request: Schema.Union([
+				...(manage ? SystemUiRequest.members : []),
+				Schema.Struct({
+					instance: Schema.NonEmptyString,
+					integration: Schema.optionalKey(Schema.NonEmptyString)
+				}),
+				Schema.Struct({
+					integration: Schema.NonEmptyString,
+					owner: Schema.optionalKey(Schema.Literals(['me', 'workspace'])),
+					name: Schema.optionalKey(Schema.String),
+					configuration: Schema.optionalKey(ToolJson),
+					envoy: Schema.optionalKey(Schema.NonEmptyString)
+				})
+			])
+		})
+	});
 
 export const connectTool = connection(true);
 export const pairTool = connection(false);
@@ -172,16 +175,14 @@ export const pairTool = connection(false);
 export const walkthroughTool = defineTool('walkthrough', {
 	caller: 'direct',
 	policy: { audiences: ['staff'], child: false },
-	description:
-		"Open 'Show me around' in the app for a goal or a general tour.",
+	description: "Open 'Show me around' in the app for a goal or a general tour.",
 	parameters: Schema.Struct({ goal: Schema.optionalKey(Schema.NonEmptyString) })
 });
 
 export const notifyMeTool = defineTool('notify_me', {
 	caller: 'direct',
 	policy: { audiences: ['staff'], child: false },
-	description:
-		'Notify on completion or required input. Defaults to the preferred channel.',
+	description: 'Notify on completion or required input. Defaults to the preferred channel.',
 	parameters: Schema.Struct({
 		via: Schema.optionalKey(Schema.Literals(['email', 'sms']))
 	})
@@ -237,7 +238,9 @@ const facility = <const G extends string>(group: G, description: string, policy:
 		description,
 		parameters: Schema.Struct({
 			member: Schema.Literals(
-				FACILITIES.filter((member): member is Extract<Facility, `${G}.${string}`> => member.startsWith(`${group}.`))
+				FACILITIES.filter((member): member is Extract<Facility, `${G}.${string}`> =>
+					member.startsWith(`${group}.`)
+				)
 			),
 			args: Schema.Array(ToolJson)
 		})
@@ -245,7 +248,9 @@ const facility = <const G extends string>(group: G, description: string, policy:
 export const webTool = facility('web', 'Reads a public web page.');
 export const browserTool = facility('browser', 'Drives a browser of its own.');
 export const filesTool = facility('files', 'Reads and keeps files.');
-export const convertTool = facility('convert', 'Makes documents, and reads them.', { audiences: PEOPLE });
+export const convertTool = facility('convert', 'Makes documents, and reads them.', {
+	audiences: PEOPLE
+});
 export const geoTool = facility('geo', 'Finds places.', { audiences: PEOPLE });
 
 export const signedInTool = defineTool('signed_in', {
@@ -275,7 +280,9 @@ export const viewPageTool = defineTool('view_page', {
 			Schema.Struct({
 				environment: Schema.String.annotate({ description: 'live or a preview name' }),
 				path: Schema.optionalKey(
-					Schema.String.check(Schema.makeFilter((path) => path.startsWith('/') && !path.startsWith('//')))
+					Schema.String.check(
+						Schema.makeFilter((path) => path.startsWith('/') && !path.startsWith('//'))
+					)
 				),
 				device: Schema.optionalKey(Schema.Literals(['desktop', 'tablet', 'phone']))
 			})
@@ -383,8 +390,7 @@ export const readSource = defineTool('workspace_read', {
 	caller: 'direct',
 	policy: { audiences: ['staff', 'system'], needs: 'source' },
 	behavior: { pure: true, data: true },
-	description:
-		'Numbered workspace lines or entries. Use workspace_lang for package types.',
+	description: 'Numbered workspace lines or entries. Use workspace_lang for package types.',
 	parameters: Schema.Struct({
 		path: Schema.String.annotate({ description: 'File or directory to read' }),
 		offset: Schema.optionalKey(Schema.Int).annotate({
@@ -400,8 +406,7 @@ export const grepSource = defineTool('workspace_grep', {
 	caller: 'direct',
 	policy: { audiences: ['staff', 'system'], needs: 'source' },
 	behavior: { pure: true, data: true },
-	description:
-		'Search workspace files. count returns match/file totals. limit caps excerpts.',
+	description: 'Search workspace files. count returns match/file totals. limit caps excerpts.',
 	parameters: Schema.Struct({
 		count: Schema.optionalKey(Schema.Boolean),
 		pattern: Schema.NonEmptyString.annotate({
@@ -456,7 +461,8 @@ export const taskTool = defineTool('task', {
 	caller: 'direct',
 	policy: { child: false, needs: 'delegation' },
 	behavior: { data: true },
-	description: 'Up to 4 subagents (general or active envoy): start, message, read (no id: all), stop. Wakes on completion. They read and write as you; you alone commit, merge, test.',
+	description:
+		'Up to 4 subagents (general or active envoy): start, message, read (no id: all), stop. Wakes on completion. They read and write as you; you alone commit, merge, test.',
 	parameters: Schema.Struct({
 		action: Schema.optionalKey(Schema.Literals(['start', 'read', 'stop'])),
 		task_id: Schema.optionalKey(Schema.String),
@@ -482,13 +488,14 @@ const inline = {
 };
 const bundled = (modules: boolean) => ({
 	file: Schema.optionalKey(Schema.String).annotate({
-		description: (modules ? `Private .ts id. Imports: .ts files, ${MODULE_NAMES}. No HTTP/tools. Or ` : '') +
+		description:
+			(modules ? `Private .ts id. Imports: .ts files, ${MODULE_NAMES}. No HTTP/tools. Or ` : '') +
 			"'<skill or reference>/<path>' with args, /in and /out."
 	}),
 	args: Schema.optionalKey(Schema.Array(Schema.String))
 });
 const httpAccess = Schema.Union([Schema.Boolean, Schema.Literal('send')]).annotate({
-	description: "A file's fetch: true for GET/HEAD, or \"send\" for other methods with confirmation."
+	description: 'A file\'s fetch: true for GET/HEAD, or "send" for other methods with confirmation.'
 });
 // Keep decoding the full contract for precise refusals on replay. Show only this step's options.
 const Script = Schema.Struct({ ...inline, ...bundled(true), http: Schema.optionalKey(httpAccess) });
@@ -505,7 +512,9 @@ export const runJsTool = (grant: {
 		...(grant.bundler === 'off' ? [] : ['Choose code or file.']),
 		'TypeScript ≤128 KiB over the ctx of # Code Mode. No imports, fences, disk, timers, try or .catch: a failed call ends it and says why. Return a value.',
 		'Read input.files[0].bytes.',
-		...(grant.files ? ['Attach requested files: return { files: [{ name, text }] } or use base64.'] : []),
+		...(grant.files
+			? ['Attach requested files: return { files: [{ name, text }] } or use base64.']
+			: []),
 		...(grant.bundler === 'module' && grant.files
 			? ['Reusable .ts: save export default input => value. Test via { file: id, input }.']
 			: []),
@@ -517,19 +526,22 @@ export const runJsTool = (grant: {
 		'Write last: a hold stops the script, and approval runs only that write. Only similar writes may be allowed for the session.',
 		`${RUN_JS.wallMs / 1000} s wall, ${RUN_JS.toolCalls} host calls.`
 	].join('\n'),
-	input: model_schema(Schema.Struct({
-		...inline,
-		...(grant.bundler === 'off' ? {} : bundled(grant.bundler === 'module')),
-		...(grant.bundler === 'off' || grant.http === 'off' ? {} : { http: Schema.optionalKey(grant.http === 'send' ? httpAccess : Schema.Boolean) })
-	})),
+	input: model_schema(
+		Schema.Struct({
+			...inline,
+			...(grant.bundler === 'off' ? {} : bundled(grant.bundler === 'module')),
+			...(grant.bundler === 'off' || grant.http === 'off'
+				? {}
+				: { http: Schema.optionalKey(grant.http === 'send' ? httpAccess : Schema.Boolean) })
+		})
+	),
 	decode: decodeScript
 });
 
 export const askTool = defineTool('ask', {
 	caller: 'direct',
 	policy: { audiences: PEOPLE },
-	description:
-		'Ask, then end turn. Omit options for free text. multiple allows several choices.',
+	description: 'Ask, then end turn. Omit options for free text. multiple allows several choices.',
 	parameters: Schema.Struct({
 		question: Schema.optionalKey(Schema.String),
 		options: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -626,9 +638,19 @@ const allTools = (manage: boolean) => [
 ];
 
 /** The fixed tool list of an audience (a sub-agent's when `child`) on a host that gives what `has` says. */
-export const fixedTools = (audience: Audience, child: boolean, has: HostGives): readonly AgentTool[] =>
-	allTools(audience === 'staff').filter((tool) => offers(tool, audience, child, has)).map(
-		({ name, description, input, caller, behavior }) => ({ name, description, input, caller, behavior })
-	);
+export const fixedTools = (
+	audience: Audience,
+	child: boolean,
+	has: HostGives
+): readonly AgentTool[] =>
+	allTools(audience === 'staff')
+		.filter((tool) => offers(tool, audience, child, has))
+		.map(({ name, description, input, caller, behavior }) => ({
+			name,
+			description,
+			input,
+			caller,
+			behavior
+		}));
 
 export const FIXED_NAMES: ReadonlySet<string> = new Set(allTools(true).map((tool) => tool.name));

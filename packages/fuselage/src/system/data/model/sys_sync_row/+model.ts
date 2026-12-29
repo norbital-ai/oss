@@ -19,7 +19,10 @@ export default bind_system_model('sys_sync_row')({
 		acked_revision: { kind: 'int', optional: true }
 	},
 	constraints: {
-		one_remote_id: { unique: ['sync', 'instance', 'remote_id'], where: { remote_id: { is_null: false } } },
+		one_remote_id: {
+			unique: ['sync', 'instance', 'remote_id'],
+			where: { remote_id: { is_null: false } }
+		},
 		one_record: { unique: ['sync', 'instance', 'record'] }
 	},
 

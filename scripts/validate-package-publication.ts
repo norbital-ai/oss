@@ -1,7 +1,7 @@
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
+import * as BunRuntime from '@effect/platform-bun/BunRuntime';
 import { Console, Effect, FileSystem, Predicate, Schema, type PlatformError } from 'effect';
 import { readChangelog } from './lib/changelog.ts';
 import { assertDeclarationEmit } from './lib/declaration-emit.ts';
@@ -170,7 +170,7 @@ const consumeArchives = Effect.fn('Publication.consume')(function* (
 		return yield* new PublicationFailed({ message: 'No packed package depends on effect.' });
 	const family = [
 		'effect',
-		'@effect/platform-node',
+		'@effect/platform-bun',
 		'@effect/platform-node-shared',
 		'@effect/vitest'
 	].map((name) => [name, effect] as const);
@@ -185,15 +185,15 @@ const consumeArchives = Effect.fn('Publication.consume')(function* (
 			overrides: Object.fromEntries([...packed, ...family])
 		})
 	);
-	yield* capture('bun', ['install', '--ignore-scripts'], consumer);
+	// Isolate the cache per consumer check so scratch `file:` tarballs neither read nor pollute the global Bun cache.
 	yield* capture(
-		'node',
-		[
-			'--input-type=module',
-			'-e',
-			PROBE,
-			JSON.stringify(archives.flatMap(({ manifest }) => entriesOf(manifest)))
-		],
+		'bun',
+		['install', '--ignore-scripts', '--cache-dir', path.join(consumer, '.bun-cache')],
+		consumer
+	);
+	yield* capture(
+		'bun',
+		['-e', PROBE, JSON.stringify(archives.flatMap(({ manifest }) => entriesOf(manifest)))],
 		consumer
 	);
 	yield* capture(path.join(consumer, 'node_modules', '.bin', 'fuselage'), ['--help'], consumer);
@@ -283,4 +283,4 @@ export const validatePackagePublication = Effect.scoped(
 	})
 ).pipe(Effect.mapError(PublicationFailed.from));
 if (import.meta.main)
-	NodeRuntime.runMain(validatePackagePublication.pipe(Effect.provide(ScriptLive)));
+	BunRuntime.runMain(validatePackagePublication.pipe(Effect.provide(ScriptLive)));

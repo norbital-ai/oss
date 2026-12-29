@@ -12,12 +12,16 @@ export type SchemaSnapshot = {
 };
 
 /** Decode current metadata without changing the object its original fingerprint identifies. */
-export const schema_snapshot = Effect.fn('Store.schema_snapshot')(function* (raw: unknown): Effect.fn.Return<SchemaSnapshot, StoreError> {
+export const schema_snapshot = Effect.fn('Store.schema_snapshot')(function* (
+	raw: unknown
+): Effect.fn.Return<SchemaSnapshot, StoreError> {
 	const original = yield* Schema.decodeUnknownEffect(ObjectJson)(raw).pipe(
 		Effect.mapError((error) => StoreError.of('migration_invalid', 'decode', error.message, error))
 	);
 	const fingerprint = sha256_hex(canonical(original));
-	const schema = yield* Schema.decodeUnknownEffect(SchemaSpec, { onExcessProperty: 'error' })(original).pipe(
+	const schema = yield* Schema.decodeUnknownEffect(SchemaSpec, { onExcessProperty: 'error' })(
+		original
+	).pipe(
 		Effect.mapError((error) => StoreError.of('migration_invalid', 'decode', error.message, error))
 	);
 	return { fingerprint, original, schema };

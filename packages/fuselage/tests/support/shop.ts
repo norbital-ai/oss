@@ -8,7 +8,11 @@ export const shop = {
 		orders: {
 			description: 'An order',
 			record_label: 'record.title',
-			fields: { title: { kind: 'text' }, net: { kind: 'number' }, due_on: { kind: 'date', optional: true } }
+			fields: {
+				title: { kind: 'text' },
+				net: { kind: 'number' },
+				due_on: { kind: 'date', optional: true }
+			}
 		},
 		lines: {
 			description: 'A line of an order',

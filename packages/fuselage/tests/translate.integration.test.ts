@@ -287,37 +287,41 @@ layer(workspace, { excludeTestServices: true })('translate', (it) => {
 			expect(yield* run).toEqual({ translated: 0 });
 			expect(calls).toEqual([['水泵阀门漏水', 'ACME-7']]);
 			// translations made for other marks or languages are made again
-			yield* sql(`UPDATE sys_config SET value = '{"jobs":"title en,zh"}' WHERE key = 'translate.marks'`);
+			yield* sql(
+				`UPDATE sys_config SET value = '{"jobs":"title en,zh"}' WHERE key = 'translate.marks'`
+			);
 			expect(yield* run).toEqual({ translated: 1 });
 			expect(yield* kept(id)).toEqual(translated);
 			expect(calls).toHaveLength(2);
 		})
 	);
 
-	it.effect('search finds a row in either language, and never by a word the reader may not read', () =>
-		Effect.gen(function* () {
-			const { t, create, run, page } = yield* setup;
-			yield* create({ title: 'Water pump valve leaking' });
-			yield* create({ title: '大门铰链断裂', summary: '已换新锁' });
-			yield* run;
-			const brief = (yield* t.as(t.member(['brief']))).authority;
-			const found = (search: string, authority?: Authority) =>
-				page(authority === undefined ? { search } : { search, query: 'brief' }, authority).pipe(
-					Effect.map((rows) => rows.map(({ title }) => title))
-				);
-			for (const reader of [undefined, brief]) {
-				expect(yield* found('water pump', reader)).toEqual(['Water pump valve leaking']);
-				expect(yield* found('水泵', reader)).toEqual(['Water pump valve leaking']);
-				expect(yield* found('hinge', reader)).toEqual(['大门铰链断裂']);
-			}
-			for (const word of ['新锁', 'padlock']) {
-				expect(yield* found(word)).toEqual(['大门铰链断裂']);
-				expect(yield* found(word, brief)).toEqual([]);
-			}
-			expect(yield* page({ query: 'brief', search: 'hinge' }, brief)).toEqual([
-				expect.objectContaining({ $i18n: { title: { of: 'zh', en: 'Gate hinge broken' } } })
-			]);
-		})
+	it.effect(
+		'search finds a row in either language, and never by a word the reader may not read',
+		() =>
+			Effect.gen(function* () {
+				const { t, create, run, page } = yield* setup;
+				yield* create({ title: 'Water pump valve leaking' });
+				yield* create({ title: '大门铰链断裂', summary: '已换新锁' });
+				yield* run;
+				const brief = (yield* t.as(t.member(['brief']))).authority;
+				const found = (search: string, authority?: Authority) =>
+					page(authority === undefined ? { search } : { search, query: 'brief' }, authority).pipe(
+						Effect.map((rows) => rows.map(({ title }) => title))
+					);
+				for (const reader of [undefined, brief]) {
+					expect(yield* found('water pump', reader)).toEqual(['Water pump valve leaking']);
+					expect(yield* found('水泵', reader)).toEqual(['Water pump valve leaking']);
+					expect(yield* found('hinge', reader)).toEqual(['大门铰链断裂']);
+				}
+				for (const word of ['新锁', 'padlock']) {
+					expect(yield* found(word)).toEqual(['大门铰链断裂']);
+					expect(yield* found(word, brief)).toEqual([]);
+				}
+				expect(yield* page({ query: 'brief', search: 'hinge' }, brief)).toEqual([
+					expect.objectContaining({ $i18n: { title: { of: 'zh', en: 'Gate hinge broken' } } })
+				]);
+			})
 	);
 
 	it.effect(
@@ -438,20 +442,22 @@ layer(workspace, { excludeTestServices: true })('translate', (it) => {
 			})
 	);
 
-	it.effect('a model that answers nothing usable is asked about five texts, not again and again', () =>
-		Effect.gen(function* () {
-			const { sql, create, run, queued } = yield* setup;
-			const usable = reply;
-			yield* Effect.addFinalizer(() => Effect.sync(() => (reply = usable)));
-			reply = () => ({ texts: 'none' });
-			// a call takes one text of this length
-			for (let n = 0; n < 6; n++) yield* create({ title: `${n} ${'Water pump '.repeat(1_200)}` });
-			yield* sql('DELETE FROM sys_run');
-			expect(yield* Effect.flip(run)).toMatchObject({ code: 'no_progress' });
-			// each text with the repairs its answer is asked for
-			expect(new Set(calls.flat()).size).toBe(5);
-			expect(yield* queued).toBe(0);
-		}).pipe(Effect.scoped)
+	it.effect(
+		'a model that answers nothing usable is asked about five texts, not again and again',
+		() =>
+			Effect.gen(function* () {
+				const { sql, create, run, queued } = yield* setup;
+				const usable = reply;
+				yield* Effect.addFinalizer(() => Effect.sync(() => (reply = usable)));
+				reply = () => ({ texts: 'none' });
+				// a call takes one text of this length
+				for (let n = 0; n < 6; n++) yield* create({ title: `${n} ${'Water pump '.repeat(1_200)}` });
+				yield* sql('DELETE FROM sys_run');
+				expect(yield* Effect.flip(run)).toMatchObject({ code: 'no_progress' });
+				// each text with the repairs its answer is asked for
+				expect(new Set(calls.flat()).size).toBe(5);
+				expect(yield* queued).toBe(0);
+			}).pipe(Effect.scoped)
 	);
 
 	it.effect('a text of blanks alone is never asked about', () =>

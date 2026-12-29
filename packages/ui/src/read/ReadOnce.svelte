@@ -3,7 +3,11 @@
 	import type { Snippet } from 'svelte';
 	import { observe_once } from '../effect/index.js';
 
-	let { effect, pending, ready }: {
+	let {
+		effect,
+		pending,
+		ready
+	}: {
 		/** The read, run once per change of it; a failure throws to the nearest boundary. */
 		effect: Effect.Effect<T, E>;
 		/** Shown until the read answers. */

@@ -41,16 +41,18 @@ const page = Effect.gen(function* () {
 	const { fuselage } = yield* browser(() =>
 		viewFixture({
 			uuid: () => `run-${++minted}`,
-			runs: { list: ({ automation, where }) =>
-				SubscriptionRef.changes(ledger).pipe(
-					Stream.map((rows) => ({
-						rows: rows.filter(
-							(row) =>
-								row.automation === automation && row.id === idOf(jsonRecord(where ?? {})['id']).eq
-						),
-						next: null
-					}))
-				) }
+			runs: {
+				list: ({ automation, where }) =>
+					SubscriptionRef.changes(ledger).pipe(
+						Stream.map((rows) => ({
+							rows: rows.filter(
+								(row) =>
+									row.automation === automation && row.id === idOf(jsonRecord(where ?? {})['id']).eq
+							),
+							next: null
+						}))
+					)
+			}
 		})
 	);
 	close = mount_edge(ManagedRuntime.make(Layer.empty));

@@ -57,7 +57,7 @@ A loading spinner.
 	}
 
 	.loader-node {
-		fill: var(--product-icon-accent, var(--color-brand));
+		fill: var(--product-icon-accent, var(--brand));
 	}
 
 	.loader-satellite {

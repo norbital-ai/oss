@@ -25,7 +25,9 @@ const bucketObject = (
 	predicate: (daysParam: string) => string
 ): string =>
 	`jsonb_build_object(${buckets
-		.map((days) => `${c.p(String(days))}::text, count(*) FILTER (WHERE ${predicate(c.p(days))})::int`)
+		.map(
+			(days) => `${c.p(String(days))}::text, count(*) FILTER (WHERE ${predicate(c.p(days))})::int`
+		)
 		.join(', ')})`;
 
 /**

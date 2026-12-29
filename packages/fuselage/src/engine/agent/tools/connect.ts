@@ -75,8 +75,7 @@ const openForm = Effect.fnUntraced(function* (
 	}
 	const blocked = setupBlock(manifest, capability, 'record' in form ? form.record : undefined);
 	if (blocked) return err(blocked);
-	if (form.capability !== 'integration.manage')
-		return { confirm: true, input } as const;
+	if (form.capability !== 'integration.manage') return { confirm: true, input } as const;
 	const { text, missing } = TARGETS[form.capability];
 	const [target] = yield* db.rows(Schema.Struct({ name: Schema.String }), {
 		text,

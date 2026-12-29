@@ -23,7 +23,8 @@ const MODEL_IMAGE = /^image\/(jpeg|png|webp|gif)$/;
 const TEXT_CHARS = 64 * 1024;
 /** Images one triage decision sees at most. */
 const TRIAGE_IMAGES = 4;
-const refused = (message: string) => Effect.fail(FuselageError.make('invalid_input', 'decode', message));
+const refused = (message: string) =>
+	Effect.fail(FuselageError.make('invalid_input', 'decode', message));
 
 /** Only the member's own panel uploads can be attached, with one query for the whole set. */
 export const attachmentsFor = Effect.fn('Agents.attachments')(function* (
@@ -33,7 +34,12 @@ export const attachmentsFor = Effect.fn('Agents.attachments')(function* (
 ) {
 	const decoded = yield* decodeRefs(refs).pipe(
 		Effect.mapError((error) =>
-			FuselageError.make('invalid_input', 'decode', 'An attachment is a stored file reference.', error)
+			FuselageError.make(
+				'invalid_input',
+				'decode',
+				'An attachment is a stored file reference.',
+				error
+			)
 		)
 	);
 	if (decoded.length > MODEL_FILES.count)
@@ -64,7 +70,9 @@ export function file_attachments(
 	return {
 		read: Effect.fn('Agents.readAttachment')(function* (file: Json) {
 			const ref = yield* decodeRef(file).pipe(
-				Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', error.message, error))
+				Effect.mapError((error) =>
+					FuselageError.make('invalid_input', 'decode', error.message, error)
+				)
 			);
 			const stored = yield* db.one(Content, {
 				text: 'SELECT key, mime FROM sys_file WHERE id = $1',
@@ -130,13 +138,21 @@ export const triageAttachments = Effect.fn('Agents.triageAttachments')(function*
 	let bytes = 0,
 		images = 0;
 	/** An image as the parts a decision reads, under the label its metadata names; none past the images and bytes one takes. */
-	const imageOf = Effect.fn('Agents.triageImage')(function* (message: string, file: typeof StoredMedia.Type) {
-		if (file.size > MODEL_FILES.fileBytes || (bytes += file.size) > MODEL_FILES.bytes || ++images > TRIAGE_IMAGES)
+	const imageOf = Effect.fn('Agents.triageImage')(function* (
+		message: string,
+		file: typeof StoredMedia.Type
+	) {
+		if (
+			file.size > MODEL_FILES.fileBytes ||
+			(bytes += file.size) > MODEL_FILES.bytes ||
+			++images > TRIAGE_IMAGES
+		)
 			return undefined;
 		const label = `message-${message}-image-${images}`;
-		const jpeg = yield* image_jpeg(yield* ports.files.get(file.key, MODEL_FILES.fileBytes), 1024).pipe(
-			Effect.provideService(Images, ports.images)
-		);
+		const jpeg = yield* image_jpeg(
+			yield* ports.files.get(file.key, MODEL_FILES.fileBytes),
+			1024
+		).pipe(Effect.provideService(Images, ports.images));
 		const url = `data:image/jpeg;base64,${Buffer.from(jpeg).toString('base64')}`;
 		return { label, parts: [imageLabel(label, jpeg), { type: 'image_url', image_url: { url } }] };
 	});
@@ -161,7 +177,13 @@ export const triageAttachments = Effect.fn('Agents.triageAttachments')(function*
 				Effect.timeoutOrElse({
 					duration: '10 seconds',
 					orElse: () =>
-						Effect.fail(FuselageError.make('timeout', 'facility', 'Attachment preparation exceeded its time budget.'))
+						Effect.fail(
+							FuselageError.make(
+								'timeout',
+								'facility',
+								'Attachment preparation exceeded its time budget.'
+							)
+						)
 				}),
 				Effect.catch((error) =>
 					ports.logs
@@ -171,14 +193,21 @@ export const triageAttachments = Effect.fn('Agents.triageAttachments')(function*
 							attributes: { file: file.id, mime: file.mime, reason: error.message.slice(0, 300) }
 						})
 						.pipe(
-							madeBy({ by: 'assistant', conversation: context.conversation, invocation: message.id }),
+							madeBy({
+								by: 'assistant',
+								conversation: context.conversation,
+								invocation: message.id
+							}),
 							Effect.as(undefined)
 						)
 				)
 			);
 			if (image === undefined) unread = true;
 			else parts.push(...image.parts);
-			attachments.push({ ...metadata, ...(image === undefined ? { unread: true } : { image: image.label }) });
+			attachments.push({
+				...metadata,
+				...(image === undefined ? { unread: true } : { image: image.label })
+			});
 		}
 		read.set(message.id, { attachments, parts, unread });
 	}

@@ -55,7 +55,9 @@ it('keeps an unknown email on the address step and accepts a corrected email', a
 			.toHaveTextContent('This address has no invitation to this workspace.');
 		await expect.element(page.getByLabelText('Email address')).toBeEnabled();
 		await expect.element(page.getByLabelText('Email address')).toHaveFocus();
-		await expect.element(page.getByLabelText('Email address')).toHaveAttribute('aria-invalid', 'true');
+		await expect
+			.element(page.getByLabelText('Email address'))
+			.toHaveAttribute('aria-invalid', 'true');
 		await expect
 			.element(page.getByRole('heading', { name: 'Enter your code' }))
 			.not.toBeInTheDocument();
@@ -269,7 +271,15 @@ it('keeps the address, primary action and workspace switch readable and reachabl
 		const input = required(target.querySelector('input'));
 		const send = required(target.querySelector('button[type=submit]'));
 		const change = required(target.querySelector('.access-switch a'));
-		for (const [width, height] of [[320, 568], [360, 740], [390, 844], [430, 932], [639, 600], [640, 600], [1064, 768]] as const) {
+		for (const [width, height] of [
+			[320, 568],
+			[360, 740],
+			[390, 844],
+			[430, 932],
+			[639, 600],
+			[640, 600],
+			[1064, 768]
+		] as const) {
 			await page.viewport(width, height);
 			await tick();
 			expect(innerWidth).toBe(width);
@@ -311,7 +321,9 @@ it('keeps sign-in text and actions at AA contrast in light and dark', async () =
 				const canvas = alpha(page_color) === 255 ? page_color : dark ? 'black' : 'white';
 				const check_visible_text = (step: string) => {
 					const texts = [
-						...target.querySelectorAll<HTMLElement>('h1, h2, p, label, a, button, input, span, legend')
+						...target.querySelectorAll<HTMLElement>(
+							'h1, h2, p, label, a, button, input, span, legend'
+						)
 					].filter(
 						(element) =>
 							element.checkVisibility() &&
@@ -336,7 +348,9 @@ it('keeps sign-in text and actions at AA contrast in light and dark', async () =
 				};
 				check_visible_text('address');
 				await page.getByRole('button', { name: 'Send sign-in code' }).click();
-				await expect.element(page.getByRole('heading', { name: 'Enter your code' })).toBeInTheDocument();
+				await expect
+					.element(page.getByRole('heading', { name: 'Enter your code' }))
+					.toBeInTheDocument();
 				for (const animation of document.getAnimations()) animation.finish();
 				await tick();
 				check_visible_text('code');
@@ -353,7 +367,11 @@ it('keeps sign-in text and actions at AA contrast in light and dark', async () =
 
 it('keeps the language choices usable with touch, a keyboard and large text', async () => {
 	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
-	const previous = { width: innerWidth, height: innerHeight, size: document.documentElement.style.fontSize };
+	const previous = {
+		width: innerWidth,
+		height: innerHeight,
+		size: document.documentElement.style.fontSize
+	};
 	const target = document.createElement('div');
 	document.body.replaceChildren(target);
 	const view = mount(AccessCard, { target, props: { api } });
@@ -394,15 +412,21 @@ it('links the code label to the field and returns to the saved address for corre
 		const address = page.getByLabelText('Email address');
 		await address.fill('ada@x.test');
 		await page.getByRole('button', { name: 'Send sign-in code' }).click();
-		await expect.element(page.getByRole('heading', { name: 'Enter your code' })).toBeInTheDocument();
-		const code = required(target.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'));
+		await expect
+			.element(page.getByRole('heading', { name: 'Enter your code' }))
+			.toBeInTheDocument();
+		const code = required(
+			target.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')
+		);
 		expect(code.labels?.[0]?.textContent?.trim()).toBe('Six-digit code');
 		await expect.element(code).toHaveFocus();
 		const panel = required(target.querySelector('.access-panel-body'));
 		const cells = target.querySelectorAll('[data-pin-cell]');
 		expect(cells).toHaveLength(6);
 		expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth + 1);
-		expect(required(cells[5]).getBoundingClientRect().right).toBeLessThanOrEqual(panel.getBoundingClientRect().right + 1);
+		expect(required(cells[5]).getBoundingClientRect().right).toBeLessThanOrEqual(
+			panel.getBoundingClientRect().right + 1
+		);
 		expect(code.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
 		await page.getByRole('button', { name: 'Change email' }).click();
 		await expect.element(address).toHaveValue('ada@x.test');
@@ -416,7 +440,10 @@ it('links the code label to the field and returns to the saved address for corre
 });
 
 it('renders Gmail-style saved accounts on sign-in, supports 1-tap code send and account pill switching', async () => {
-	localStorage.setItem('fuselage.signin.recent', JSON.stringify(['dion@norbital.ai', 'alt@norbital.ai']));
+	localStorage.setItem(
+		'fuselage.signin.recent',
+		JSON.stringify(['dion@norbital.ai', 'alt@norbital.ai'])
+	);
 	const sent: string[] = [];
 	const localApi: ShellApi = {
 		...api,
@@ -478,7 +505,9 @@ it('an email sign-in is the host’s, and only a mobile number is asked for here
 		await page.getByRole('button', { name: 'Use email instead' }).click();
 		await expect
 			.poll(() => handed)
-			.toEqual(['https://colony.example/__colony/auth?from=acme&lang=zh&prompt=select_account&phone=1']);
+			.toEqual([
+				'https://colony.example/__colony/auth?from=acme&lang=zh&prompt=select_account&phone=1'
+			]);
 		await expect.element(page.getByLabelText('Email address')).not.toBeInTheDocument();
 	} finally {
 		await unmount(view);

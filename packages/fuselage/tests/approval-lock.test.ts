@@ -51,13 +51,17 @@ const manifest = (
 });
 
 const locked_edges = (m: EngineManifest, catalog: Catalog) => {
- const statement = new Chain();
- lockPieces(m, catalog, statement, member, 'allp', false);
- const sql = statement.sql('1').text;
- const touch = sql.slice(sql.indexOf('ap_touch AS'), sql.indexOf('ap_hit AS'));
- // the relationship names are manifest constants: literals in the statement text, never per-act parameters
- const edges = [...touch.matchAll(/SELECT '([^']+)'::text, image\.j ->> '([^']+)' FROM allp[\s\S]*?WHERE c = '([^']+)' AND/g)];
- return edges.map((match) => [match[3], match[2], match[1]]);
+	const statement = new Chain();
+	lockPieces(m, catalog, statement, member, 'allp', false);
+	const sql = statement.sql('1').text;
+	const touch = sql.slice(sql.indexOf('ap_touch AS'), sql.indexOf('ap_hit AS'));
+	// the relationship names are manifest constants: literals in the statement text, never per-act parameters
+	const edges = [
+		...touch.matchAll(
+			/SELECT '([^']+)'::text, image\.j ->> '([^']+)' FROM allp[\s\S]*?WHERE c = '([^']+)' AND/g
+		)
+	];
+	return edges.map((match) => [match[3], match[2], match[1]]);
 };
 
 describe('approval relationship traversal', () => {

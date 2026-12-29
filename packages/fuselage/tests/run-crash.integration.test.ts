@@ -9,11 +9,18 @@ import type { EngineManifest } from '../src/engine/manifest.ts';
 const manifest = {
 	workspace: { tz: 'UTC', locale: 'en' },
 	models: {
-		logs: { description: 'A log line', record_label: 'record.note', fields: { note: { kind: 'text' } } }
+		logs: {
+			description: 'A log line',
+			record_label: 'record.note',
+			fields: { note: { kind: 'text' } }
+		}
 	},
 	relationships: {},
 	exposures: {
-		logs: { queries: { default: { logs: { fields: 'all' } } }, create: { columns: { logs: ['note'] } } }
+		logs: {
+			queries: { default: { logs: { fields: 'all' } } },
+			create: { columns: { logs: ['note'] } }
+		}
 	},
 	policies: {
 		ops: {
@@ -43,7 +50,11 @@ it.live('a crashed run is left running, then its lease reclaims and reruns it', 
 		Effect.gen(function* () {
 			const t = Context.get(
 				yield* Layer.build(
-					TestWorkspace.layer({ manifest, guest: yield* program(guestSource), now: '2026-09-25T10:00:00.000Z' })
+					TestWorkspace.layer({
+						manifest,
+						guest: yield* program(guestSource),
+						now: '2026-09-25T10:00:00.000Z'
+					})
 				),
 				TestWorkspace
 			);
@@ -75,7 +86,11 @@ it.live('a run behind a crashed run waits for its lease, then both run', () =>
 		Effect.gen(function* () {
 			const t = Context.get(
 				yield* Layer.build(
-					TestWorkspace.layer({ manifest, guest: yield* program(guestSource), now: '2026-09-25T10:00:00.000Z' })
+					TestWorkspace.layer({
+						manifest,
+						guest: yield* program(guestSource),
+						now: '2026-09-25T10:00:00.000Z'
+					})
 				),
 				TestWorkspace
 			);
@@ -85,7 +100,8 @@ it.live('a run behind a crashed run waits for its lease, then both run', () =>
 			// the second queues a second later, so the claim takes the first
 			t.clock.advance('1s');
 			const second = yield* ops.run(automation, {}, JobResult);
-			if (first.kind !== 'committed' || second.kind !== 'committed') throw new Error('note was not admitted');
+			if (first.kind !== 'committed' || second.kind !== 'committed')
+				throw new Error('note was not admitted');
 			const states = t.db.rows(Schema.Struct({ id: Schema.String, state: Schema.String }), {
 				text: 'SELECT id::text AS id, state FROM sys_run WHERE id::text IN (SELECT jsonb_array_elements_text($1::jsonb))',
 				params: [[first.output.id, second.output.id]]

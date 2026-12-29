@@ -20,7 +20,8 @@ The built-in `file` custom field's renderer: an upload input when edited and a c
 </script>
 
 {#if view.mode === 'edit'}
-	<FileInput {ctx}
+	<FileInput
+		{ctx}
 		{kind}
 		value={view.value}
 		on_change={view.on_change}

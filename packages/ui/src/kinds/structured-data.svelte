@@ -536,7 +536,8 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 					})
 				)
 			: itemKind.kind === 'object' ||
-				(itemKind.kind === 'json' && (itemKind.shape === undefined || itemKind.shape.kind === 'object'))) &&
+				(itemKind.kind === 'json' &&
+					(itemKind.shape === undefined || itemKind.shape.kind === 'object'))) &&
 			(visiblePairs.length > 0
 				? visiblePairs.every((pair) =>
 						[pair.before, pair.value]
@@ -577,8 +578,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 			const spec = structuredSchema(itemSpec.properties?.[field] ?? true, document);
 			const colKind = itemObjectKind?.fields[field] ?? json_schema_kind(spec);
 			const numeric =
-				colKind.many !== true &&
-				['int', 'number', 'decimal', 'money'].includes(colKind.kind);
+				colKind.many !== true && ['int', 'number', 'decimal', 'money'].includes(colKind.kind);
 			const colLabel = recordList
 				? title(field, spec, itemObjectKind?.fields[field]) +
 					(!locked && itemSpec.required?.includes(field) ? '*' : '')
@@ -894,10 +894,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		{#snippet cellValue()}
 			{@render dataSelf(entry, field, next, previous, nativeKind, child, index, held, heldBefore)}
 		{/snippet}
-		<div
-			class="group/cell relative w-full min-w-0"
-			class:structured-cell-end={numericCell}
-		>
+		<div class="group/cell relative w-full min-w-0" class:structured-cell-end={numericCell}>
 			{#if !complex}<label class="sr-only" for={`${controlId}-${entry.at}-${field}`}
 					>{recordList ? title(field, child, nativeKind) : t('itemLabel')} {index + 1}</label
 				>{/if}
@@ -1047,10 +1044,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 					</div>
 				{/if}
 				<div class="structured-card">
-					<div
-						class="structured-fields"
-						class:structured-fields-compact={currentMode !== 'diff'}
-					>
+					<div class="structured-fields" class:structured-fields-compact={currentMode !== 'diff'}>
 						{#each orderedLeaves as field (field.key)}
 							{@const child = node(field.schema)}
 							<div
@@ -1277,7 +1271,8 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 					type="button"
 					class="structured-header-action"
 					disabled={controls.disabled || (bounds.max !== undefined && list.length >= bounds.max)}
-					onclick={appendListItem}><Icon icon="lucide:plus" class="size-3" /><span>{t('add')}</span></button
+					onclick={appendListItem}
+					><Icon icon="lucide:plus" class="size-3" /><span>{t('add')}</span></button
 				>
 			</div>
 		{/if}
@@ -1295,7 +1290,11 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 					row_trailing={locked ? undefined : trailing}
 				/>
 			{:else}<p class="structured-empty text-xs text-muted-foreground">
-					{currentMode === 'diff' ? (changes_only ? t('noChanges') : t('emptyArray')) : t('noItemsAdded')}
+					{currentMode === 'diff'
+						? changes_only
+							? t('noChanges')
+							: t('emptyArray')
+						: t('noItemsAdded')}
 				</p>{/if}
 			{@render rest(visiblePairs.length)}
 		</div>
@@ -1322,11 +1321,20 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		>
 	{:else if held === ''}<span class="text-sm text-muted-foreground">{t('emptyText')}</span>
 	{:else if typeof held === 'boolean'}<span class="structured-boolean"
-			><Checkbox checked={held} readonly={false} disabled aria-label={name || t('schemaValue')} /></span
+			><Checkbox
+				checked={held}
+				readonly={false}
+				disabled
+				aria-label={name || t('schemaValue')}
+			/></span
 		>
 	{:else if (entries || Array.isArray(held)) && (declared.many === true || ['json', 'custom', 'object', 'record', 'union'].includes(declared.kind))}
 		{#if depth >= 24}
-			{@const source = JSON.stringify(visible(held, shape(declaredKind, held), host, t('details')), null, 2)}
+			{@const source = JSON.stringify(
+				visible(held, shape(declaredKind, held), host, t('details')),
+				null,
+				2
+			)}
 			<div style:height={code_height(source)} data-code-box>
 				<CodeEditor
 					language="json"
@@ -1533,14 +1541,19 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 						{:else if depth === 1 && isSubObjectCollection}
 							<Icon icon="lucide:layers" class="size-3.5 shrink-0 text-muted-foreground" />
 						{:else if depth === 1 && variants.length >= 2}
-							<Icon icon="lucide:sliders-horizontal" class="size-3.5 shrink-0 text-muted-foreground" />
+							<Icon
+								icon="lucide:sliders-horizontal"
+								class="size-3.5 shrink-0 text-muted-foreground"
+							/>
 						{/if}
 						{#if keyBadge !== undefined}
 							<span class="structured-key-badge">{keyBadge}</span>
 						{/if}
 						<span class="structured-block-title">{heading}</span>
 						{#if layout === 'array'}
-							<span class="structured-count-pill">{value === undefined ? previousList.length : list.length}</span>
+							<span class="structured-count-pill"
+								>{value === undefined ? previousList.length : list.length}</span
+							>
 						{/if}
 					</span>
 					<span class="structured-summary-meta">
@@ -1575,7 +1588,11 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 			</details>
 		{:else}
 			{#if !locked && variants.length >= 2}
-				<div class="structured-variant-bar" class:structured-card={depth === 0 && frame} data-structured-variant>
+				<div
+					class="structured-variant-bar"
+					class:structured-card={depth === 0 && frame}
+					data-structured-variant
+				>
 					<span class="text-label shrink-0">{t('variant')}</span>
 					<div class="min-w-0 flex-1">{@render variantSelect(t('variant'))}</div>
 				</div>
@@ -1583,7 +1600,10 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 			{#if layout === 'object'}{@render fieldsBody()}{:else}{@render listBody()}{/if}
 		{/if}
 	{:else if currentMode === 'diff' && changed}
-		<Changed was={before === undefined ? undefined : earlier} now={value === undefined ? undefined : current} />
+		<Changed
+			was={before === undefined ? undefined : earlier}
+			now={value === undefined ? undefined : current}
+		/>
 	{:else if locked || currentMode === 'diff'}{@render shown(value)}
 	{:else if variants.length >= 2 && activeVariant < 0}
 		<div class="w-full min-w-0" data-structured-variant>

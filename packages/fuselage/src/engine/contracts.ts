@@ -10,7 +10,12 @@ import type {
 	Written as WrittenSchema
 } from '../protocol/schema.ts';
 import type { FuselageError } from '../protocol/errors.ts';
-import { HOST_LIMITS, type FacilityFailure, type PortFailure, type Unavailable } from '@norbital-ai/host-api';
+import {
+	HOST_LIMITS,
+	type FacilityFailure,
+	type PortFailure,
+	type Unavailable
+} from '@norbital-ai/host-api';
 import type { MessageValues } from '../decl/errors/refusal.ts';
 import type { Json } from '../decl/values.ts';
 import type { Pred } from '@norbital-ai/store';
@@ -73,16 +78,26 @@ export const LIMITS = {
 } as const;
 
 /** A facility's native wall; the guest may tighten ordinary crossings, while ingest and inference keep their own liveness. */
-export function facility_wall_ms(member: FacilityMember, crossing_wall_ms?: number): number | undefined {
+export function facility_wall_ms(
+	member: FacilityMember,
+	crossing_wall_ms?: number
+): number | undefined {
 	switch (member) {
-		case 'ai.sys_2.infer': return undefined;
-		case 'convert.ingest': return LIMITS.callMs.ingest;
-		case 'files.image': return crossing_wall_ms ?? LIMITS.callMs.image;
+		case 'ai.sys_2.infer':
+			return undefined;
+		case 'convert.ingest':
+			return LIMITS.callMs.ingest;
+		case 'files.image':
+			return crossing_wall_ms ?? LIMITS.callMs.image;
 		case 'ai.sys_1.decide':
-		case 'ai.embed': return crossing_wall_ms ?? LIMITS.callMs.ai;
-		case 'convert.document': return crossing_wall_ms ?? LIMITS.callMs.database;
-		case 'convert.record': return LIMITS.callMs.render;
-		default: return crossing_wall_ms ?? LIMITS.callMs.other;
+		case 'ai.embed':
+			return crossing_wall_ms ?? LIMITS.callMs.ai;
+		case 'convert.document':
+			return crossing_wall_ms ?? LIMITS.callMs.database;
+		case 'convert.record':
+			return LIMITS.callMs.render;
+		default:
+			return crossing_wall_ms ?? LIMITS.callMs.other;
 	}
 }
 
@@ -281,7 +296,11 @@ export type Invocation = {
 		seed: string;
 		attempt?: number;
 		/** An automation run's trigger and, for a job, its id (`ctx.trigger`). */
-		run?: { id?: string; trigger?: RunTrigger; starter?: { readonly id: string; readonly policies: readonly string[] } | null };
+		run?: {
+			id?: string;
+			trigger?: RunTrigger;
+			starter?: { readonly id: string; readonly policies: readonly string[] } | null;
+		};
 		admin?: boolean;
 		policies?: readonly string[];
 		/** The approving decision asks a held write's callback again, for its `on_approved`. */
@@ -305,7 +324,17 @@ export type CrossAnswer =
 			ok: false;
 			error:
 				| FacilityError
-				| { kind: 'refused'; code: string; message: string; key?: string; values?: MessageValues; field?: string; row?: number; rows?: readonly number[]; rule?: string }
+				| {
+						kind: 'refused';
+						code: string;
+						message: string;
+						key?: string;
+						values?: MessageValues;
+						field?: string;
+						row?: number;
+						rows?: readonly number[];
+						rule?: string;
+				  }
 				| { kind: 'fuselage'; code: string; message: string };
 	  };
 /** A Fuselage failure crossing back to a guest; facility and authored refusal envelopes remain distinct. */

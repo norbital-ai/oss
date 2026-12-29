@@ -54,7 +54,10 @@ const STEPS: Json = {
 		additionalProperties: false
 	}
 };
-const outcome = (name: GuideAnswer['outcome'], fields: { readonly [field: string]: Json }): Json => ({
+const outcome = (
+	name: GuideAnswer['outcome'],
+	fields: { readonly [field: string]: Json }
+): Json => ({
 	type: 'object',
 	properties: { outcome: { type: 'string', enum: [name] }, ...fields },
 	required: ['outcome', ...Object.keys(fields)],
@@ -110,7 +113,9 @@ function readOnlyTools(register: (add: AddTool) => void): readonly InferTool[] {
 			behavior,
 			call: Effect.fnUntraced(function* (raw: Json): Effect.fn.Return<Json, PortFailure> {
 				const parsed = yield* decode(raw).pipe(
-					Effect.mapError((cause) => FacilityFailure.invalid(`Invalid input for ${name}: ${cause.message}`))
+					Effect.mapError((cause) =>
+						FacilityFailure.invalid(`Invalid input for ${name}: ${cause.message}`)
+					)
 				);
 				const answer = yield* Effect.gen(() => handler(parsed, `guide:${name}`)).pipe(
 					Effect.mapError((cause) => FacilityFailure.invalid(cause.message))
@@ -209,9 +214,7 @@ export function makeGuidePlanner(
 			bindSourceTools(
 				{
 					authority,
-					...(staff && search !== undefined
-						? { search: (req) => search(authority, req) }
-						: {})
+					...(staff && search !== undefined ? { search: (req) => search(authority, req) } : {})
 				},
 				source,
 				add
@@ -282,6 +285,10 @@ export function makeGuidePlanner(
 		const decoded = decodeAnswer(answer.value);
 		return Option.isSome(decoded)
 			? decoded.value
-			: yield* FuselageError.make('invalid', 'facility', 'Walkthrough planner returned an invalid outline.');
+			: yield* FuselageError.make(
+					'invalid',
+					'facility',
+					'Walkthrough planner returned an invalid outline.'
+				);
 	});
 }

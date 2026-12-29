@@ -11,7 +11,11 @@ import {
 } from '../src/shell/runs/queue-tree.ts';
 
 const run = (
-	over: Partial<Extract<RunView, { detail: 'brief' }>> & { id: string; automation: string; due_at: string }
+	over: Partial<Extract<RunView, { detail: 'brief' }>> & {
+		id: string;
+		automation: string;
+		due_at: string;
+	}
 ): RunView => ({
 	detail: 'brief',
 	cause: 'schedule',
@@ -166,7 +170,9 @@ describe('unified Queue causation tree', () => {
 		const filtered = flattenQueueTree(
 			tree.roots,
 			new Set(),
-			(n) => n.kind === 'conversation' && (n.conversation.title ?? '').includes('statutory_contribution_catalog')
+			(n) =>
+				n.kind === 'conversation' &&
+				(n.conversation.title ?? '').includes('statutory_contribution_catalog')
 		);
 		expect(filtered.map((row) => [row.node.key, row.depth])).toEqual([
 			[convKey('conv-root'), 0],

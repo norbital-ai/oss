@@ -22,7 +22,17 @@
 	} = $props();
 	// svelte-ignore state_referenced_locally
 	const ui = view_client(fuselage, {}, {});
-	const ctx: UiContext = { ui: { fuselage: ui, kinds: { locale: 'en', get zone() { return fuselage.tz; } } } };
+	const ctx: UiContext = {
+		ui: {
+			fuselage: ui,
+			kinds: {
+				locale: 'en',
+				get zone() {
+					return fuselage.tz;
+				}
+			}
+		}
+	};
 	let inboxSub = $state<PersonalApprovalsSubRoute>({ kind: 'ongoing' });
 	const navigateInbox = (href: string) => {
 		const path = href.split('?')[0] ?? href;

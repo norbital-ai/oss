@@ -6,7 +6,8 @@ export const workspaceChoice = (definition: {
 	readonly personal?: boolean;
 }) => !definition.personal && definition.scope !== 'personal';
 
-export const envoyPolicyHint = 'No workspace policies exist. Define a workspace policy to limit what the envoy can access.';
+export const envoyPolicyHint =
+	'No workspace policies exist. Define a workspace policy to limit what the envoy can access.';
 
 /** Shared by discovery and the native client. Opening a form never submits it. */
 const standalone = {
@@ -77,7 +78,9 @@ const Filled = Schema.Struct({
 });
 /** A link carries them, so together they stay small. */
 const FILLED_MAX = 2000;
-const filledJson = Schema.decodeUnknownOption(Schema.fromJsonString(Filled.fields.configuration.schema));
+const filledJson = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Filled.fields.configuration.schema)
+);
 export const SystemUiRequest = Schema.Union([
 	Schema.Struct({
 		capability: Schema.Literals(Struct.keys(provider)),
@@ -101,7 +104,8 @@ export function setupRequest(
 	filled: { readonly name?: unknown; readonly configuration?: unknown } = {}
 ): SystemUiRequest | undefined {
 	const { name, configuration } = filled;
-	if (configuration !== undefined && JSON.stringify(configuration).length > FILLED_MAX) return undefined;
+	if (configuration !== undefined && JSON.stringify(configuration).length > FILLED_MAX)
+		return undefined;
 	return Option.getOrUndefined(
 		decode({
 			capability: setup,
@@ -113,7 +117,15 @@ export function setupRequest(
 	);
 }
 
-const CHANNEL_INTEGRATIONS = new Set(['email', 'whatsapp', 'telegram', 'slack', 'discord', 'wechat', 'chat']);
+const CHANNEL_INTEGRATIONS = new Set([
+	'email',
+	'whatsapp',
+	'telegram',
+	'slack',
+	'discord',
+	'wechat',
+	'chat'
+]);
 
 export function systemUiPath(request: SystemUiRequest): string {
 	const params = new URLSearchParams({ setup: request.capability });
@@ -147,7 +159,8 @@ export function systemUiIntent(url: URL): SystemUiIntent | null {
 			: // what does not read as settings fits no form: the link then opens nothing
 				{ configuration: Option.getOrNull(filledJson(configuration)) })
 	});
-	if (request === undefined || !matchesCapabilityPath(request.capability, url.pathname)) return null;
+	if (request === undefined || !matchesCapabilityPath(request.capability, url.pathname))
+		return null;
 	return {
 		key: url.searchParams.get('setupRequest') ?? `${capability}:${record ?? integration ?? ''}`,
 		request

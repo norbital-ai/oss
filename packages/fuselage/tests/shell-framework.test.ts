@@ -8,6 +8,7 @@ import {
 	ui_text_with_overrides,
 	use_framework_zh
 } from '../src/shell/i18n.ts';
+import { resolveViewerLocale } from '../src/shell/locale.kernel.ts';
 import * as shellZh from '../src/shell/i18n-zh.ts';
 import * as uiZh from '@norbital-ai/ui/i18n-zh';
 
@@ -60,12 +61,26 @@ describe('languageLabel', () => {
 		expect(Object.entries(SHELL_ZH).filter(([, v]) => v.trim() === '')).toEqual([]);
 
 		// Workspace ui.<key> overrides take precedence over framework defaults
-		const overridden = ui_text_with_overrides('ja', { 'ui.save': '保存する', 'ui.cancel': 'キャンセル' });
+		const overridden = ui_text_with_overrides('ja', {
+			'ui.save': '保存する',
+			'ui.cancel': 'キャンセル'
+		});
 		expect(overridden.save).toBe('保存する');
 		expect(overridden.cancel).toBe('キャンセル');
 		const zhOverridden = ui_text_with_overrides('zh', { 'ui.save': '存储' });
 		expect(zhOverridden.save).toBe('存储');
 		expect(zhOverridden.cancel).toBe('取消');
+	});
+
+	it('resolves viewer locale from stored preference, else browser languages matching workspace languages, else workspace default', () => {
+		expect(resolveViewerLocale('en', ['zh-CN', 'zh'], 'en', ['en', 'zh'])).toBe('en');
+		expect(resolveViewerLocale(null, ['zh-CN', 'en-US'], 'en', ['en', 'zh'])).toBe('zh');
+		expect(resolveViewerLocale(null, ['fr-FR', 'zh_SG'], 'en', ['en', 'zh'])).toBe('zh');
+		expect(resolveViewerLocale(null, ['zh-TW', 'zh-CN'], 'en', ['en', 'zh', 'zh-TW'])).toBe(
+			'zh-TW'
+		);
+		expect(resolveViewerLocale(null, ['zh-CN'], 'en', ['en'])).toBe('en');
+		expect(resolveViewerLocale(null, ['fr-FR', 'de-DE'], 'en', ['en', 'zh'])).toBe('en');
 	});
 });
 
@@ -202,7 +217,9 @@ describe('finder', () => {
 					['/customers/Acme West', '@'],
 					['customers/Acme West', '/']
 				] as const)
-					expect(yield* recordMentions(catalog, read, query, (key) => key, { nav, prefix })).toEqual([]);
+					expect(
+						yield* recordMentions(catalog, read, query, (key) => key, { nav, prefix })
+					).toEqual([]);
 				expect(requests).toHaveLength(2);
 			})
 	);

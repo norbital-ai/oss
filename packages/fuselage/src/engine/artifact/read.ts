@@ -53,13 +53,19 @@ export const ArtifactJson = Schema.Struct({
 		Schema.Struct({
 			entry: Schema.String,
 			css: Schema.Array(Schema.String),
-			server: Schema.Struct({ file: Schema.String, sha256: Schema.String })
+			server: Schema.Struct({
+				file: Schema.String,
+				sha256: Schema.String,
+				script: Schema.optionalKey(Schema.String),
+				script_sha256: Schema.optionalKey(Schema.String)
+			})
 		})
 	),
-	/** sha256 of manifest.json, guest.mjs and every client/server file; `hash` covers all of it. */
+	/** sha256 of manifest.json, guest.mjs, optional pre-lowered guest.script.js, and every client/server file; `hash` covers all of it. */
 	hashes: Schema.Struct({
 		manifest: Schema.String,
 		guest: Schema.String,
+		guest_script: Schema.optionalKey(Schema.String),
 		client: Schema.String,
 		server: Schema.String
 	}),
@@ -199,8 +205,12 @@ export const read_artifact = Effect.fn('fuselage.readArtifact')(function* (
 			'manifest.json does not match the artifact schema hash'
 		);
 	const map = join(dir, 'guest.mjs.map');
+	const guestScriptPath = join(dir, 'guest.script.js');
+	const guestScript =
+		artifact.hashes.guest_script !== undefined ? yield* text(guestScriptPath) : undefined;
 	const guest: GuestProgram = {
 		source: yield* text(join(dir, 'guest.mjs')),
+		...(guestScript === undefined ? {} : { script: guestScript }),
 		...(digests !== 'executed' && (yield* fs.exists(map)) ? { source_map: yield* text(map) } : {})
 	};
 	const assets = join(dir, 'guest-assets');
@@ -218,10 +228,12 @@ export const read_artifact = Effect.fn('fuselage.readArtifact')(function* (
 		}
 		guest.assets = held;
 	}
-	const { format, contract, host_api, handle, name, schema, timers, client, pages, hashes } = artifact;
+	const { format, contract, host_api, handle, name, schema, timers, client, pages, hashes } =
+		artifact;
 	const actual = {
 		manifest: sha256_hex(manifestText),
 		guest: sha256_hex(guest.source),
+		...(guestScript === undefined ? {} : { guest_script: sha256_hex(guestScript) }),
 		...(digests === 'executed'
 			? {}
 			: {
@@ -298,6 +310,25 @@ export const read_artifact = Effect.fn('fuselage.readArtifact')(function* (
 			);
 		const map = `${absolute}.map`;
 		const program: GuestProgram = { source };
+		if (page.server.script !== undefined || page.server.script_sha256 !== undefined) {
+			if (
+				page.server.script !== `server/${route}.script.js` ||
+				page.server.script_sha256 === undefined
+			)
+				return yield* FuselageError.make(
+					'artifact_digest',
+					'admission',
+					`the public page ${route} has an invalid pre-lowered server script path; rebuild it`
+				);
+			const lowered = yield* text(join(dir, page.server.script));
+			if (sha256_hex(lowered) !== page.server.script_sha256)
+				return yield* FuselageError.make(
+					'artifact_digest',
+					'admission',
+					`the public page ${route} does not match its pre-lowered script digest; rebuild it`
+				);
+			program.script = lowered;
+		}
 		if (digests !== 'executed' && (yield* fs.exists(map))) program.source_map = yield* text(map);
 		const assets = join(dir, `server/${route}.assets`);
 		if (yield* fs.exists(assets)) {

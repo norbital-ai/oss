@@ -48,7 +48,8 @@ export function inboxPiece(
 	const rows = source();
 	readSoon(
 		c,
-		capturePiece(c,
+		capturePiece(
+			c,
 			name,
 			'sys_inbox',
 			`INSERT INTO sys_inbox (id, sync, instance, delivery, received_at, body)
@@ -74,7 +75,8 @@ export function reportRowsPiece(
 	const syncs = [...syncs_of(m).values()].filter((s) => s.read && s.write).map((s) => s.name);
 	if (syncs.length === 0) return;
 	const rows = source();
-	const stored = capturePiece(c,
+	const stored = capturePiece(
+		c,
 		'report_inbox',
 		'sys_inbox',
 		`INSERT INTO sys_inbox (id, sync, instance, delivery, received_at, body)
@@ -112,7 +114,8 @@ export function makeHint(e: SyncEngine) {
 				now
 			);
 			// health compares hints with what reads find ("webhooks quiet while reads find changes")
-			capturePiece(c,
+			capturePiece(
+				c,
 				'hinted',
 				'sys_sync',
 				`UPDATE sys_sync SET last_hint_at = ${c.p(now)}::timestamptz WHERE instance = ${c.p(instance)}

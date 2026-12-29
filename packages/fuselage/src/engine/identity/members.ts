@@ -68,13 +68,7 @@ function write<A extends typeof CapturedResult.Type>(
 				actor,
 				payload: { parameters: safe }
 			},
-			nativeCommit(
-				h.db.write,
-				h.publication,
-				s,
-				schema,
-				select
-			).pipe(
+			nativeCommit(h.db.write, h.publication, s, schema, select).pipe(
 				Effect.tap((answer) =>
 					Effect.sync(() => {
 						out = answer;
@@ -582,10 +576,18 @@ export function prepareSysUserUpdates(
 		const set: Record<string, Json> = { ...c.set };
 		if (Object.hasOwn(set, 'name')) {
 			if (typeof set['name'] !== 'string')
-				return refused('check', 'A display name must have 1–120 characters.', [...c.path, 'set', 'name']);
+				return refused('check', 'A display name must have 1–120 characters.', [
+					...c.path,
+					'set',
+					'name'
+				]);
 			const name = set['name'].trim();
 			if (name.length === 0 || name.length > 120)
-				return refused('check', 'A display name must have 1–120 characters.', [...c.path, 'set', 'name']);
+				return refused('check', 'A display name must have 1–120 characters.', [
+					...c.path,
+					'set',
+					'name'
+				]);
 			set['name'] = name;
 		}
 		if (Object.hasOwn(set, 'kind')) {
@@ -593,14 +595,22 @@ export function prepareSysUserUpdates(
 				return refused('check', 'A member must be staff or external.', [...c.path, 'set', 'kind']);
 			if (set['kind'] === 'external') {
 				if (set['admin'] === true)
-					return refused('check', 'Only staff members can be administrators.', [...c.path, 'set', 'admin']);
+					return refused('check', 'Only staff members can be administrators.', [
+						...c.path,
+						'set',
+						'admin'
+					]);
 				set['admin'] = false;
 				needsAdminGuard = true;
 			}
 		}
 		const effectiveKind = (Object.hasOwn(set, 'kind') ? set['kind'] : before?.['kind']) ?? 'staff';
 		if (set['admin'] === true && effectiveKind !== 'staff')
-			return refused('check', 'Only staff members can be administrators.', [...c.path, 'set', 'admin']);
+			return refused('check', 'Only staff members can be administrators.', [
+				...c.path,
+				'set',
+				'admin'
+			]);
 		if (set['admin'] === false) needsAdminGuard = true;
 		if (set['active'] === false) {
 			needsAdminGuard = true;
@@ -627,7 +637,8 @@ export function prepareSysUserUpdates(
 		}
 		if (Object.hasOwn(set, 'slack')) {
 			const raw = set['slack'];
-			const slack = typeof raw === 'string' ? raw.trim().replace(/^@/, '').toUpperCase() || null : null;
+			const slack =
+				typeof raw === 'string' ? raw.trim().replace(/^@/, '').toUpperCase() || null : null;
 			if (slack !== null && !/^[UW][A-Z0-9]{2,}$/.test(slack))
 				return refused(
 					'check',

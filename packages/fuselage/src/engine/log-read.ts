@@ -16,10 +16,19 @@ const attribute = (row: LogRow, name: string): string | undefined => {
 };
 const Named = Schema.Struct({ id: Schema.String, name: Schema.NullOr(Schema.String) });
 /** The attributes that hold a row by its id, and the one its name is read into. */
-const NAMES = { person: 'person_name', envoy: 'envoy_name', connection: 'connection_name' } as const;
+const NAMES = {
+	person: 'person_name',
+	envoy: 'envoy_name',
+	connection: 'connection_name'
+} as const;
 /** Each line with the names its ids have now; one whose row is gone keeps what it was written with. */
-const named = Effect.fnUntraced(function* (db: Pick<TenantDbShape, 'rows'>, rows: readonly LogRow[]) {
-	const ids = new Set(rows.flatMap((row) => Object.keys(NAMES).map((name) => attribute(row, name) ?? [])).flat());
+const named = Effect.fnUntraced(function* (
+	db: Pick<TenantDbShape, 'rows'>,
+	rows: readonly LogRow[]
+) {
+	const ids = new Set(
+		rows.flatMap((row) => Object.keys(NAMES).map((name) => attribute(row, name) ?? [])).flat()
+	);
 	if (ids.size === 0) return rows;
 	const found = yield* db.rows(Named, {
 		text: `WITH asked AS (SELECT jsonb_array_elements_text($1::jsonb) AS id)
@@ -41,9 +50,14 @@ const named = Effect.fnUntraced(function* (db: Pick<TenantDbShape, 'rows'>, rows
 });
 /** A stored line with who and what it is of beside it, as it is asked for. */
 const line = (row: LogRow): LogLine => {
-	const { by, person: _p, automation: _a, envoy: _e, connection: _c, ...attributes } = Predicate.isObject(row.attributes)
-		? row.attributes
-		: {};
+	const {
+		by,
+		person: _p,
+		automation: _a,
+		envoy: _e,
+		connection: _c,
+		...attributes
+	} = Predicate.isObject(row.attributes) ? row.attributes : {};
 	return {
 		id: row.id,
 		at: row.at,
@@ -64,12 +78,18 @@ const ConnectionRow = Schema.Struct({
 	id: Schema.String,
 	owner: Schema.NullOr(Schema.String)
 });
-type LogStore = { readonly logs: Pick<LogsShape, 'query'>; readonly db: Pick<TenantDbShape, 'rows'> };
+type LogStore = {
+	readonly logs: Pick<LogsShape, 'query'>;
+	readonly db: Pick<TenantDbShape, 'rows'>;
+};
 /**
  * Lines of the host's store, newest first, with the names they hold by id; the caller has checked the reader may see them.
  * A line the query did not ask for is never shown, whatever the store answers.
  */
-const matchesFilter = (asked: string | readonly string[] | undefined, value: string | undefined): boolean => {
+const matchesFilter = (
+	asked: string | readonly string[] | undefined,
+	value: string | undefined
+): boolean => {
 	if (asked === undefined) return true;
 	if (value === undefined) return false;
 	return Array.isArray(asked) ? asked.includes(value) : asked === value;
@@ -91,7 +111,9 @@ const readLog = Effect.fn('Logs.read')(function* ({ logs, db }: LogStore, query:
 		rows.filter(
 			(row) =>
 				LOG_INDEX.every((name) => matchesFilter(query[name], attribute(row, name))) &&
-				(query.levels === undefined || query.levels.length === 0 || query.levels.includes(row.severity)) &&
+				(query.levels === undefined ||
+					query.levels.length === 0 ||
+					query.levels.includes(row.severity)) &&
 				matchesFilter(query.event, row.event) &&
 				(query.exclude_events === undefined ||
 					query.exclude_events.length === 0 ||
@@ -107,7 +129,9 @@ const readLog = Effect.fn('Logs.read')(function* ({ logs, db }: LogStore, query:
  * update it). A connection is named by its id or its name.
  */
 export const logPage = Effect.fn('Logs.page')(function* (
-	from: LogStore & { readonly manages?: (connection: string) => Effect.Effect<boolean, EngineError> },
+	from: LogStore & {
+		readonly manages?: (connection: string) => Effect.Effect<boolean, EngineError>;
+	},
 	authority: Authority,
 	{ level, after, limit = 50, connection: asked, ...read }: LogsRead
 ) {
@@ -117,7 +141,8 @@ export const logPage = Effect.fn('Logs.page')(function* (
 			person &&
 			(admin ||
 				(read.run !== undefined &&
-					(yield* runList(from.db, authority, { id: read.run, limit: 1 })).rows[0]?.detail === 'full'));
+					(yield* runList(from.db, authority, { id: read.run, limit: 1 })).rows[0]?.detail ===
+						'full'));
 	const found =
 		asked === undefined
 			? []
@@ -134,7 +159,7 @@ export const logPage = Effect.fn('Logs.page')(function* (
 		return yield* FuselageError.make(
 			'forbidden',
 			'admission',
-			"Only an administrator reads the log; anyone else that of their own connection, or of a run they see in full, and an automation that of a connection its policies may update."
+			'Only an administrator reads the log; anyone else that of their own connection, or of a run they see in full, and an automation that of a connection its policies may update.'
 		);
 	if (connections.length > 1)
 		return yield* FuselageError.make(
@@ -145,14 +170,8 @@ export const logPage = Effect.fn('Logs.page')(function* (
 	// a line outlives its connection, whose id still finds it
 	const connection = connections[0]?.id ?? asked;
 	const { levels, ...restRead } = read;
-	const levelFilter =
-		levels !== undefined
-			? { levels }
-			: level !== undefined
-				? { min: level }
-				: {};
-	const cursorFilter =
-		after !== undefined && after !== null ? { before: after } : {};
+	const levelFilter = levels !== undefined ? { levels } : level !== undefined ? { min: level } : {};
+	const cursorFilter = after !== undefined && after !== null ? { before: after } : {};
 	const rows = yield* readLog(from, {
 		...restRead,
 		...(connection === undefined ? {} : { connection }),

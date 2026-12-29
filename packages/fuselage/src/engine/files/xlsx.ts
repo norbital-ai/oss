@@ -89,8 +89,15 @@ function xlsxEntries(zip: Uint8Array): Map<string, () => string> {
 	return entries;
 }
 
-const attr = (xml: string, name: string) =>
-	new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(xml)?.[1];
+const xlsxAttrReCache = new Map<string, RegExp>();
+const attr = (xml: string, name: string) => {
+	let re = xlsxAttrReCache.get(name);
+	if (re === undefined) {
+		re = new RegExp(`(?:^|\\s)${name}="([^"]*)"`);
+		xlsxAttrReCache.set(name, re);
+	}
+	return re.exec(xml)?.[1];
+};
 function worksheetPaths(read: (name: string) => string): string[] {
 	const rels = [
 		...read('xl/_rels/workbook.xml.rels').matchAll(/<(?:[\w.-]+:)?Relationship\b([^>]*?)\/?\s*>/g)
@@ -118,7 +125,8 @@ function datedStyles(styles: string): (Dated['shows'] | undefined)[] {
 			unxml(attr(m[0], 'formatCode') ?? '')
 		])
 	);
-	const xfs = /<(?:[\w.-]+:)?cellXfs\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?cellXfs>/.exec(styles)?.[1] ?? '';
+	const xfs =
+		/<(?:[\w.-]+:)?cellXfs\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?cellXfs>/.exec(styles)?.[1] ?? '';
 	return [...xfs.matchAll(/<(?:[\w.-]+:)?xf\b[^>]*>/g)].map((m) => {
 		const id = Number(attr(m[0], 'numFmtId') ?? 0),
 			code = codes.get(String(id))?.replace(/"[^"]*"|\\.|[_*].|\[(?![hms]+\])[^\]]*\]/gi, '');
@@ -140,8 +148,7 @@ export function xlsxCells(zip: Uint8Array, sheet = 0): (Cell | Dated)[][] {
 	const entries = xlsxEntries(zip);
 	const read = (name: string) => entries.get(name)?.() ?? '';
 	const path = Number.isInteger(sheet) && sheet >= 0 ? worksheetPaths(read)[sheet] : undefined;
-	if (path === undefined)
-		throw new Error(`worksheet ${sheet} does not exist`);
+	if (path === undefined) throw new Error(`worksheet ${sheet} does not exist`);
 	const shared = [
 		...read('xl/sharedStrings.xml').matchAll(
 			/<(?:[\w.-]+:)?si\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?si>/g
@@ -154,7 +161,8 @@ export function xlsxCells(zip: Uint8Array, sheet = 0): (Cell | Dated)[][] {
 	/** Counts `n` more cells before any is allocated. */
 	const hold = (n: number) => {
 		held += n;
-		if (held > XLSX_LIMITS.cells) throw new Error(`the worksheet holds over ${XLSX_LIMITS.cells} cells`);
+		if (held > XLSX_LIMITS.cells)
+			throw new Error(`the worksheet holds over ${XLSX_LIMITS.cells} cells`);
 	};
 	for (const row of read(path).matchAll(
 		/<(?:[\w.-]+:)?row\b[^>]*?\br="(\d+)"[^>]*?(?:\/>|>([\s\S]*?)<\/(?:[\w.-]+:)?row>)/g
@@ -188,13 +196,15 @@ export function xlsxCells(zip: Uint8Array, sheet = 0): (Cell | Dated)[][] {
 									: shows === undefined
 										? Number(raw)
 										: { serial: Number(raw), shows };
-			if (col >= XLSX_LIMITS.columns) throw new Error(`the worksheet is over ${XLSX_LIMITS.columns} columns wide`);
+			if (col >= XLSX_LIMITS.columns)
+				throw new Error(`the worksheet is over ${XLSX_LIMITS.columns} columns wide`);
 			hold(Math.max(col + 1 - cells.length, 0));
 			while (cells.length < col) cells.push(null);
 			cells[col] = value;
 		}
 		const at = Number(row[1]) - 1;
-		if (at >= XLSX_LIMITS.rows) throw new Error(`the worksheet is over ${XLSX_LIMITS.rows} rows long`);
+		if (at >= XLSX_LIMITS.rows)
+			throw new Error(`the worksheet is over ${XLSX_LIMITS.rows} rows long`);
 		hold(Math.max(at + 1 - out.length, 0));
 		while (out.length < at) out.push(gap); // missing rows share one empty row
 		out[at] = cells;
@@ -202,7 +212,12 @@ export function xlsxCells(zip: Uint8Array, sheet = 0): (Cell | Dated)[][] {
 	return out;
 }
 
-const xml = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+const xml = (s: string) =>
+	s
+		.replaceAll('&', '&amp;')
+		.replaceAll('<', '&lt;')
+		.replaceAll('>', '&gt;')
+		.replaceAll('"', '&quot;');
 const column = (i: number): string =>
 	(i >= 26 ? column(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + (i % 26));
 

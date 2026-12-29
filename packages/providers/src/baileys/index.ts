@@ -20,7 +20,12 @@ import {
 	Predicate,
 	Stream
 } from 'effect';
-import type { DriverEvent, DriverOpen, LinkStatus, OutboundAttachment } from '@norbital-ai/host-api';
+import type {
+	DriverEvent,
+	DriverOpen,
+	LinkStatus,
+	OutboundAttachment
+} from '@norbital-ai/host-api';
 import type { Json } from 'effect/Schema';
 import { createHash } from 'node:crypto';
 import type { GroupMetadata } from '@whiskeysockets/baileys';
@@ -754,8 +759,9 @@ const link = Effect.fn('WhatsApp.open')(function* (
 			const phone = sender.endsWith('@lid') ? yield* resolvePhone(got.socket, sender) : sender;
 			const media = yield* hostCall('read WhatsApp media', () => got.media(raw, live));
 			if (found.text === '' && media === null) return null;
-			const resolvedFrom =
-				phone?.endsWith('@s.whatsapp.net') ? { ...found.from, handle: phone } : found.from;
+			const resolvedFrom = phone?.endsWith('@s.whatsapp.net')
+				? { ...found.from, handle: phone }
+				: found.from;
 			const resolvedThread =
 				phone?.endsWith('@s.whatsapp.net') && !found.group
 					? phone.replace(/:\d+(?=@s\.whatsapp\.net$)/, '')
@@ -900,14 +906,16 @@ const link = Effect.fn('WhatsApp.open')(function* (
 																phase._tag === 'Terminal' ||
 																active === undefined
 																? Effect.void
-																: hostCall('end WhatsApp socket after credential write failure', () =>
-																		Promise.resolve(
-																			active.socket.end(
-																				Object.assign(new Error(error.message), {
-																					output: { statusCode: 428 }
-																				})
+																: hostCall(
+																		'end WhatsApp socket after credential write failure',
+																		() =>
+																			Promise.resolve(
+																				active.socket.end(
+																					Object.assign(new Error(error.message), {
+																						output: { statusCode: 428 }
+																					})
+																				)
 																			)
-																		)
 																	).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
 														})
 													)
@@ -1807,7 +1815,9 @@ export const baileysSocket: WaOpen = async (c) => {
 			const key = Predicate.isObject(message) ? message['key'] : undefined;
 			const id = Predicate.isObject(key) && typeof key['id'] === 'string' ? key['id'] : undefined;
 			return {
-				name: m.fileName ?? `whatsapp${id === undefined ? '' : `-${id}`}.${mime.split('/')[1] ?? 'bin'}`,
+				name:
+					m.fileName ??
+					`whatsapp${id === undefined ? '' : `-${id}`}.${mime.split('/')[1] ?? 'bin'}`,
 				mime,
 				bytes: data?.byteLength ?? declared,
 				data

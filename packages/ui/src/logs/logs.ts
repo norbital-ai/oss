@@ -151,7 +151,20 @@ export const tagOf = (entry: Pick<LogViewerEntry, 'level' | 'tag'>): string =>
 export const timestampMs = (at: string | number): number =>
 	typeof at === 'number' ? at : Date.parse(at);
 
-const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'] as const;
+const MONTHS = [
+	'JAN',
+	'FEB',
+	'MAR',
+	'APR',
+	'MAY',
+	'JUN',
+	'JUL',
+	'AUG',
+	'SEP',
+	'OCT',
+	'NOV',
+	'DEC'
+] as const;
 
 const pad2 = (n: number): string => String(n).padStart(2, '0');
 
@@ -323,10 +336,7 @@ export function entriesToCsv(
 
 /** Builds a flat field map for local `ViewPopover` condition matching on a `LogViewerEntry`. */
 export function entryFilterFields(entry: LogViewerEntry): Readonly<Record<string, Value>> {
-	const iso =
-		typeof entry.at === 'number'
-			? new Date(entry.at).toISOString()
-			: String(entry.at);
+	const iso = typeof entry.at === 'number' ? new Date(entry.at).toISOString() : String(entry.at);
 	const base: Record<string, Value> = {
 		level: entry.level,
 		at: iso,

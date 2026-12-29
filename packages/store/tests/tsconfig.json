@@ -3,9 +3,9 @@
 	"compilerOptions": {
 		"allowImportingTsExtensions": true,
 		"noEmit": true,
-		"rootDir": "..",
+		"rootDir": "../..",
 		"types": ["node"]
 	},
-	"include": ["./**/*.ts"],
+	"include": ["./**/*.ts", "../src/**/*.verify.tla.ts"],
 	"exclude": []
 }

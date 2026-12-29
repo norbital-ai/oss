@@ -22,7 +22,12 @@ export type MoveOptions = {
 	readonly on_commit?: (final: MovePoint) => void;
 	readonly step?: number;
 	readonly grid?: number;
-	readonly bounds?: () => { readonly min_x: number; readonly max_x: number; readonly min_y: number; readonly max_y: number };
+	readonly bounds?: () => {
+		readonly min_x: number;
+		readonly max_x: number;
+		readonly min_y: number;
+		readonly max_y: number;
+	};
 	readonly scale?: () => number;
 	readonly label?: string;
 };
@@ -287,7 +292,9 @@ export function is_span_free(
 export function stack_spans<S extends Span>(
 	spans: readonly S[]
 ): readonly (S & { readonly lane: number; readonly lanes: number })[] {
-	const sorted = [...spans].sort((a, b) => (a.start === b.start ? a.end - b.end : a.start - b.start));
+	const sorted = [...spans].sort((a, b) =>
+		a.start === b.start ? a.end - b.end : a.start - b.start
+	);
 	const laneEnds: number[] = [];
 	const assigned = sorted.map((span) => {
 		let lane = laneEnds.findIndex((end) => end <= span.start);
@@ -311,7 +318,11 @@ export type SpansOptions<S extends Span = Span> = {
 	readonly max: number;
 	readonly step?: number;
 	readonly min_duration?: number;
-	readonly on_commit: (next: readonly S[], action: 'draw' | 'move' | 'resize' | 'delete', id: string) => void;
+	readonly on_commit: (
+		next: readonly S[],
+		action: 'draw' | 'move' | 'resize' | 'delete',
+		id: string
+	) => void;
 	readonly create_span?: (draft: Span) => S;
 };
 
@@ -325,13 +336,23 @@ export type SpansBehavior<S extends Span = Span> = ReturnType<typeof create_span
 export function create_spans<S extends Span = Span>(options: SpansOptions<S>) {
 	const step = options.step ?? 15;
 	const minDuration = options.min_duration ?? step;
-	let editing = $state.raw<{ readonly activeId: string; readonly draft: readonly S[] } | null>(null);
+	let editing = $state.raw<{ readonly activeId: string; readonly draft: readonly S[] } | null>(
+		null
+	);
 
 	const spans = $derived(editing?.draft ?? options.spans());
 	const snapUnit = (v: number) =>
-		Math.max(options.min, Math.min(options.max, Math.round((v - options.min) / step) * step + options.min));
+		Math.max(
+			options.min,
+			Math.min(options.max, Math.round((v - options.min) / step) * step + options.min)
+		);
 
-	function updateSpan(id: string, patch: Partial<Pick<Span, 'track' | 'start' | 'end'>>, action: 'move' | 'resize', commitNow = true): void {
+	function updateSpan(
+		id: string,
+		patch: Partial<Pick<Span, 'track' | 'start' | 'end'>>,
+		action: 'move' | 'resize',
+		commitNow = true
+	): void {
 		const list = spans;
 		const existing = list.find((s) => s.id === id);
 		if (existing === undefined) return;
@@ -382,12 +403,22 @@ export function create_spans<S extends Span = Span>(options: SpansOptions<S>) {
 					} else if (event.key === 'ArrowRight' && tracks[tIdx + 1] !== undefined) {
 						updateSpan(span.id, { track: tracks[tIdx + 1] }, 'move', true);
 					} else {
-						updateSpan(span.id, { start: span.start + step, end: span.start + step + dur }, 'move', true);
+						updateSpan(
+							span.id,
+							{ start: span.start + step, end: span.start + step + dur },
+							'move',
+							true
+						);
 					}
 				} else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
 					event.preventDefault();
 					if (event.shiftKey) {
-						updateSpan(span.id, { end: Math.max(span.start + minDuration, span.end - step) }, 'resize', true);
+						updateSpan(
+							span.id,
+							{ end: Math.max(span.start + minDuration, span.end - step) },
+							'resize',
+							true
+						);
 					} else if (event.key === 'ArrowLeft' && tracks[tIdx - 1] !== undefined) {
 						updateSpan(span.id, { track: tracks[tIdx - 1] }, 'move', true);
 					} else {
@@ -417,7 +448,12 @@ export function create_spans<S extends Span = Span>(options: SpansOptions<S>) {
 }
 
 /** Marquee rectangle in container-relative coordinates. */
-export type LassoRect = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+export type LassoRect = {
+	readonly x: number;
+	readonly y: number;
+	readonly width: number;
+	readonly height: number;
+};
 
 /** Options for `create_lasso`. */
 export type LassoOptions = {
@@ -641,7 +677,8 @@ export function create_connect(options: ConnectOptions) {
 	let mode = $state.raw<ConnectMode>({ kind: 'idle' });
 	const portEls = new Map<string, HTMLElement>();
 
-	const allow = (from: string, to: string) => from !== to && (options.can_connect?.(from, to) ?? true);
+	const allow = (from: string, to: string) =>
+		from !== to && (options.can_connect?.(from, to) ?? true);
 
 	function hitPort(x: number, y: number, from: string): string | null {
 		for (const [id, el] of portEls.entries()) {
@@ -656,7 +693,10 @@ export function create_connect(options: ConnectOptions) {
 		const drag = bind_drag({
 			threshold: 2,
 			on_start: (down) => {
-				mode = { kind: 'pointer', draft: { from: id, x: down.clientX, y: down.clientY, over: null } };
+				mode = {
+					kind: 'pointer',
+					draft: { from: id, x: down.clientX, y: down.clientY, over: null }
+				};
 				return true;
 			},
 			on_move: (sample) => {
@@ -759,7 +799,12 @@ export function create_swipe_actions(options: SwipeActionsOptions = {}) {
 	type SwipeState =
 		| { readonly kind: 'closed' }
 		| { readonly kind: 'open'; readonly key: string; readonly side: SwipeSide }
-		| { readonly kind: 'dragging'; readonly key: string; readonly x: number; readonly prev: SwipeOpen | null };
+		| {
+				readonly kind: 'dragging';
+				readonly key: string;
+				readonly x: number;
+				readonly prev: SwipeOpen | null;
+		  };
 
 	let state = $state.raw<SwipeState>({ kind: 'closed' });
 
@@ -784,9 +829,7 @@ export function create_swipe_actions(options: SwipeActionsOptions = {}) {
 				if (Math.abs(sample.dy) > Math.abs(sample.dx) * 1.5 && state.kind !== 'dragging') return;
 				const raw = baseOffset + sample.dx;
 				const damped =
-					Math.abs(raw) > tray
-						? Math.sign(raw) * (tray + (Math.abs(raw) - tray) * 0.35)
-						: raw;
+					Math.abs(raw) > tray ? Math.sign(raw) * (tray + (Math.abs(raw) - tray) * 0.35) : raw;
 				state = { kind: 'dragging', key, x: Math.round(damped), prev: prevOpen };
 			},
 			on_end: (_event, canceled) => {
@@ -794,7 +837,8 @@ export function create_swipe_actions(options: SwipeActionsOptions = {}) {
 				const cur = state.x;
 				const prev = state.prev;
 				if (canceled) {
-					state = prev === null ? { kind: 'closed' } : { kind: 'open', key: prev.key, side: prev.side };
+					state =
+						prev === null ? { kind: 'closed' } : { kind: 'open', key: prev.key, side: prev.side };
 					return;
 				}
 				if (Math.abs(cur) >= fullPx && options.on_full_swipe !== undefined) {

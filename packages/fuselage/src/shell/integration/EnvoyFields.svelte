@@ -32,11 +32,7 @@
 
 	const form = use_form();
 	const currentAudience = $derived(
-		form === undefined
-			? 'private'
-			: form.get('audience') === 'public'
-				? 'public'
-				: 'private'
+		form === undefined ? 'private' : form.get('audience') === 'public' ? 'public' : 'private'
 	);
 	const currentTriage = $derived(form !== undefined && form.get('triage') === true);
 	const currentGroupMessages = $derived(

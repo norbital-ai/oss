@@ -23,9 +23,7 @@ describe('run time and the one enqueue builder', () => {
 			const run = enqueue(chain, { select: "SELECT 'work'::text AS automation" });
 			const statement = chain.sql(`${next_due(chain)} AS next_due`);
 			expect(run).toBe('run0');
-			expect(statement.text).toContain(
-				"coalesce(r.j->>'due_at', 'now')::timestamptz"
-			);
+			expect(statement.text).toContain("coalesce(r.j->>'due_at', 'now')::timestamptz");
 			expect(statement.text).toContain(
 				"CASE WHEN state = 'queued' THEN due_at ELSE NULL END AS due_at"
 			);

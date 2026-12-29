@@ -119,7 +119,7 @@ import { Checkpoint, stepGates, StoredSnapshot } from './snapshot.ts';
 import { readGuardBaseline, still_reads } from './read-guards.ts';
 import { checkpoint } from './lock.ts';
 import { approvalList, LogEntry, STORED, StoredRow, toStored, type Stored } from './list.ts';
-import { moveOf, OPEN, transition, type ApprovalDecision, type Step } from './machine.ts';
+import { moveOf, OPEN, transition, type ApprovalDecision, type Step } from './machine.kernel.ts';
 import { modelRemoved, rollbackPlan } from './rollback.ts';
 import { Authorities } from '../identity/actor.ts';
 
@@ -528,7 +528,10 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 						: `${c.p(fallbackSingleI18n)}::jsonb`;
 		const link =
 			bulk !== undefined
-				? { path: `/personal/approvals/${encodeURIComponent(params.request)}`, label: 'Review approval' }
+				? {
+						path: `/personal/approvals/${encodeURIComponent(params.request)}`,
+						label: 'Review approval'
+					}
 				: { model: params.model, id: params.record, label: 'Review approval' };
 		noticePiece(
 			c,
@@ -1216,10 +1219,8 @@ ON CONFLICT (once) DO NOTHING`
 		}
 		const answer = result.success[0];
 		if (answer?.approval_decided !== 1) return conflict(a.id);
-		yield* (
-			options.committed?.({ ...answer, captured: storedCaptures(cat, answer.captured) }) ??
-			Effect.void
-		);
+		yield* options.committed?.({ ...answer, captured: storedCaptures(cat, answer.captured) }) ??
+			Effect.void;
 		return { kind: 'decided', request_id: a.id, status: next.status, skipped };
 	});
 

@@ -61,9 +61,7 @@ export function create_pagination(options: PaginationOptions) {
 
 	const current = $derived(Math.max(1, options.page ? options.page() : internal));
 	const total = $derived(options.total_pages());
-	const has_previous = $derived(
-		options.has_previous ? options.has_previous() : current > 1
-	);
+	const has_previous = $derived(options.has_previous ? options.has_previous() : current > 1);
 	const has_next = $derived(
 		options.has_next ? options.has_next() : total !== null ? current < total : false
 	);

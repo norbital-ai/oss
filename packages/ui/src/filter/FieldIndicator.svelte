@@ -13,19 +13,16 @@
 	const fuselage = $derived(words_of(ctx));
 	const info = $derived.by((): { name: GlyphName; label: string } => {
 		if (many) return { name: 'links', label: msg(fuselage, 'view.type.many') };
-		if (resolved?.leaf === 'rel')
-			return { name: 'link', label: msg(fuselage, 'view.type.record') };
+		if (resolved?.leaf === 'rel') return { name: 'link', label: msg(fuselage, 'view.type.record') };
 		if (resolved === null) return { name: 'panel', label: msg(fuselage, 'view.field') };
 		const kind = resolved?.leaf === 'field' ? resolved.kind.kind : undefined;
 		let field: { name: GlyphName; label: string };
-		if (kind === 'date')
-			field = { name: 'fieldDate', label: msg(fuselage, 'view.type.date') };
+		if (kind === 'date') field = { name: 'fieldDate', label: msg(fuselage, 'view.type.date') };
 		else if (kind === 'period')
 			field = { name: 'fieldPeriod', label: msg(fuselage, 'view.type.period') };
 		else if (kind === 'instant' || kind === 'time')
 			field = { name: 'fieldTime', label: msg(fuselage, 'view.type.time') };
-		else if (kind === 'bool')
-			field = { name: 'fieldBool', label: msg(fuselage, 'view.type.bool') };
+		else if (kind === 'bool') field = { name: 'fieldBool', label: msg(fuselage, 'view.type.bool') };
 		else if (kind === 'json' || kind === 'object' || kind === 'custom')
 			field = { name: 'fieldObject', label: msg(fuselage, 'view.type.structured') };
 		else if (kind === 'enum' || kind === 'state' || kind === 'currency')

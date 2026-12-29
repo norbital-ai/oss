@@ -217,7 +217,9 @@ export const xchat: ChatPlatform<'history'> = {
 			encoded: string,
 			keys: ConversationKeyMap,
 			signing: SigningKeyEntry[]
-		): { readonly ok: true; readonly event: Event } | { readonly ok: false; readonly error: unknown } => {
+		):
+			| { readonly ok: true; readonly event: Event }
+			| { readonly ok: false; readonly error: unknown } => {
 			try {
 				return {
 					ok: true,

@@ -25,8 +25,13 @@ export type RunsWhere<A> = {
 };
 /** Which runs, and a page of them: at most `limit` (100, up to 500), going on from the `next` of the page before. */
 export type RunsRead = { readonly limit?: number; readonly after?: string | null } & (
-	| { readonly automation?: AutomationName; readonly where?: Omit<RunsWhere<never>, 'input'> & { readonly input?: never } }
-	| { [A in AutomationName]: { readonly automation: A; readonly where?: RunsWhere<A> } }[AutomationName]
+	| {
+			readonly automation?: AutomationName;
+			readonly where?: Omit<RunsWhere<never>, 'input'> & { readonly input?: never };
+	  }
+	| {
+			[A in AutomationName]: { readonly automation: A; readonly where?: RunsWhere<A> };
+	  }[AutomationName]
 );
 /** The run ledger, live, newest first. */
 export interface Runs {
@@ -147,7 +152,11 @@ export type NoticeChoice = {
  */
 export interface Settings {
 	get(): Call<SettingsNow>;
-	set_agent(change: Partial<Omit<AgentChoice, 'system'>> & { readonly system?: Partial<AgentChoice['system']> }): Call<AgentChoice>;
+	set_agent(
+		change: Partial<Omit<AgentChoice, 'system'>> & {
+			readonly system?: Partial<AgentChoice['system']>;
+		}
+	): Call<AgentChoice>;
 	set_retention(change: Partial<Retention>): Call<Retention>;
 	set_access(change: Partial<AccessSettings>): Call<AccessSettings>;
 	/** Updates or resets (`{ reset: true }`) the workspace's runtime visual theme. */
@@ -163,8 +172,12 @@ export interface Settings {
 		readonly ids: readonly Id<'sys_invitation'>[];
 		readonly failed: readonly Id<'sys_invitation'>[];
 	}>;
-	revokeInvitation(input: { readonly id: Given<Id<'sys_invitation'>> }): Call<{ readonly id: Id<'sys_invitation'> }>;
-	resendInvitation(input: { readonly id: Given<Id<'sys_invitation'>> }): Call<{ readonly id: Id<'sys_invitation'> }>;
+	revokeInvitation(input: {
+		readonly id: Given<Id<'sys_invitation'>>;
+	}): Call<{ readonly id: Id<'sys_invitation'> }>;
+	resendInvitation(input: {
+		readonly id: Given<Id<'sys_invitation'>>;
+	}): Call<{ readonly id: Id<'sys_invitation'> }>;
 	notifications(change: Partial<NoticeChoice>): Call<NoticeChoice>;
 }
 
@@ -178,11 +191,15 @@ export interface WorkspaceClient {
 	 * const { rows } = yield* ctx.logs.list({ level: 'error', since: '2026-12-01T00:00:00Z' });
 	 */
 	readonly logs: {
-		list(read?: LogsRead): Call<{ readonly rows: readonly LogLine[]; readonly next: string | null }>;
+		list(
+			read?: LogsRead
+		): Call<{ readonly rows: readonly LogLine[]; readonly next: string | null }>;
 	};
 	/** Who did what, newest first, for 30 days: an administrator's. `get` adds what the event was given. */
 	readonly audit: {
-		list(query?: AuditRead): Call<{ readonly rows: readonly AuditLine[]; readonly next: string | null }>;
+		list(
+			query?: AuditRead
+		): Call<{ readonly rows: readonly AuditLine[]; readonly next: string | null }>;
 		get(id: string): Call<AuditDetail | null>;
 	};
 	readonly settings: Settings;

@@ -5,7 +5,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { expect, it } from '@effect/vitest';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { Deferred, Effect, Schema } from 'effect';
 import { scratchPath } from '../../../scripts/lib/scratch.ts';
 import { editor } from '../src/cli/editor.ts';
@@ -109,5 +109,5 @@ it.live(
 			);
 			expect(component.text).toContain('total: number');
 			expect((yield* ask('nothing', {})).error?.message).toContain('nothing');
-		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+		}).pipe(Effect.scoped, Effect.provide(BunServices.layer))
 );

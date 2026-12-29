@@ -32,7 +32,8 @@ export function sendPiece(c: Chain, s: Send, now: string, gated = false): string
 			: typeof s.message['subject'] === 'string'
 				? s.message['subject']
 				: '';
-	capturePiece(c,
+	capturePiece(
+		c,
 		'sconv',
 		'sys_conversation',
 		`INSERT INTO sys_conversation (id, integration, thread, kind) SELECT ${c.p(conv)}, ${c.p(s.instance)}, ${c.p(s.thread)}, ${c.p(s.kind ?? 'dm')}
@@ -61,9 +62,13 @@ export const prepareSend = Effect.fn('Agents.prepareSend')(function* (
 	message: Json,
 	crypto: SecureRandom.SecureRandom['Service']
 ) {
-	const found = yield* db.one(Schema.Struct({ integration: Schema.String, owner: Schema.NullOr(Schema.String) }), {
-		text: 'SELECT integration,owner FROM sys_integration WHERE id=$1', params: [to]
-	});
+	const found = yield* db.one(
+		Schema.Struct({ integration: Schema.String, owner: Schema.NullOr(Schema.String) }),
+		{
+			text: 'SELECT integration,owner FROM sys_integration WHERE id=$1',
+			params: [to]
+		}
+	);
 	if (Option.isNone(found)) return { error: `no integration instance '${to}'` };
 	const inst = found.value;
 	const def = definitionOf(m, inst.integration);
@@ -71,8 +76,7 @@ export const prepareSend = Effect.fn('Agents.prepareSend')(function* (
 	const conv = conversationOf(def);
 	if (conv === undefined)
 		return { error: `'${to}' is a ${driver_name(def)} instance; it sends no messages` };
-	if (inst.owner !== null)
-		return { error: `'${to}' imports personal activity and cannot send` };
+	if (inst.owner !== null) return { error: `'${to}' imports personal activity and cannot send` };
 	const checked = yield* Schema.decodeUnknownEffect(send_input_schema(conv.kind))(message).pipe(
 		Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', error.message, error))
 	);

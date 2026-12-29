@@ -62,12 +62,20 @@
 	<p class="text-sm font-medium text-foreground [overflow-wrap:anywhere]">
 		{t(SYSTEM_UI[request.capability].label)}
 		{#if 'integration' in request}<bdi>{driverLabel(request.integration, t)}</bdi>{/if}
-		{#if 'name' in request && request.name !== undefined}<bdi class="text-muted-foreground">{request.name}</bdi>{/if}
+		{#if 'name' in request && request.name !== undefined}<bdi class="text-muted-foreground"
+				>{request.name}</bdi
+			>{/if}
 		{#if 'record' in request}
-			<bdi class="text-muted-foreground">{Predicate.isObject(input) && typeof input['target'] === 'string' ? input['target'] : request.record}</bdi>
+			<bdi class="text-muted-foreground"
+				>{Predicate.isObject(input) && typeof input['target'] === 'string'
+					? input['target']
+					: request.record}</bdi
+			>
 		{/if}
 	</p>
-	<p class="mt-1 text-sm text-muted-foreground">{t('Complete setup in the new tab, then return here. Keep credentials out of chat.')}</p>
+	<p class="mt-1 text-sm text-muted-foreground">
+		{t('Complete setup in the new tab, then return here. Keep credentials out of chat.')}
+	</p>
 {:else if client !== undefined}
 	<p class="text-sm font-medium text-foreground">
 		{t('Connect {integration}').replace('{integration}', driverLabel(held?.integration ?? '', t))}
@@ -92,6 +100,8 @@
 		<Button variant="outline" onclick={() => answer(true)}>{t('Resume chat')}</Button>
 	{/if}
 	<Button variant="ghost" disabled={busy} onclick={() => answer(false)}>{t('Decline')}</Button>
-	{#if busy}<span class="text-xs text-muted-foreground" role="status">{t('Working on it… you can keep using the app.')}</span>{/if}
+	{#if busy}<span class="text-xs text-muted-foreground" role="status"
+			>{t('Working on it… you can keep using the app.')}</span
+		>{/if}
 </Cluster>
 {#if problem !== null}<p class="mt-2 text-sm text-destructive" role="alert">{problem}</p>{/if}

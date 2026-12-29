@@ -26,8 +26,7 @@ it('names the product Fuselage everywhere', () => {
 		let text = readFileSync(path.join(root, file), 'utf8');
 		for (const allowed of ALLOWED) text = text.replace(allowed, '');
 		text.split('\n').forEach((line, index) => {
-			if (/bolt/i.test(line))
-				missed.push(`${file}:${index + 1}: ${line.trim().slice(0, 120)}`);
+			if (/bolt/i.test(line)) missed.push(`${file}:${index + 1}: ${line.trim().slice(0, 120)}`);
 		});
 	}
 	expect(missed).toEqual([]);

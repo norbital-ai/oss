@@ -13,17 +13,23 @@ const data: WorkspaceOperationsData = {
 		{
 			title: 'Memory held',
 			unit: 'MiB',
-			lines: [{ label: 'Memory held', bound: false, points: [{ at: 1_764_000_000_000, value: 42 }] }]
+			lines: [
+				{ label: 'Memory held', bound: false, points: [{ at: 1_764_000_000_000, value: 42 }] }
+			]
 		},
 		{
 			title: 'Total AI spend',
 			unit: 'micro-SGD',
-			lines: [{ label: 'Total AI spend', bound: false, points: [{ at: 1_764_000_000_000, value: 1200 }] }]
+			lines: [
+				{ label: 'Total AI spend', bound: false, points: [{ at: 1_764_000_000_000, value: 1200 }] }
+			]
 		},
 		{
 			title: 'Database size',
 			unit: 'bytes',
-			lines: [{ label: 'Database size', bound: false, points: [{ at: 1_764_000_000_000, value: 1024 }] }]
+			lines: [
+				{ label: 'Database size', bound: false, points: [{ at: 1_764_000_000_000, value: 1024 }] }
+			]
 		},
 		{
 			title: 'Cron runs',
@@ -51,10 +57,7 @@ const data: WorkspaceOperationsData = {
 	}
 };
 
-const shown = async (
-	view: 'activity' | 'telemetry',
-	check: () => Promise<void>
-) => {
+const shown = async (view: 'activity' | 'telemetry', check: () => Promise<void>) => {
 	document.body.replaceChildren();
 	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
 	const target = document.createElement('div');
@@ -88,7 +91,9 @@ it('Activity renders Pages inside an integrated bounded table ordered by views a
 		await page.viewport(1200, 900);
 		try {
 			await expect.element(page.getByText('People who opened a page: 4')).toBeInTheDocument();
-			await expect.element(page.getByRole('row', { name: /\/app\/sales\/orders/ })).toBeInTheDocument();
+			await expect
+				.element(page.getByRole('row', { name: /\/app\/sales\/orders/ }))
+				.toBeInTheDocument();
 			const cells = page
 				.getByRole('row')
 				.elements()
@@ -109,7 +114,9 @@ it('Telemetry splits KPI charts into Runtime, AI, Storage and Schedules tabs', (
 		const previous = { width: window.innerWidth, height: window.innerHeight };
 		await page.viewport(1200, 900);
 		try {
-			await expect.element(page.getByRole('tab', { name: /Runtime/ })).toHaveAttribute('aria-selected', 'true');
+			await expect
+				.element(page.getByRole('tab', { name: /Runtime/ }))
+				.toHaveAttribute('aria-selected', 'true');
 			await expect.element(page.getByText('Memory held', { exact: true }).first()).toBeVisible();
 			await page.getByRole('tab', { name: /AI/ }).click();
 			await expect.element(page.getByText('Total AI spend', { exact: true }).first()).toBeVisible();

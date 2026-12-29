@@ -42,7 +42,7 @@ const manifest: EngineManifest = {
 			create: { columns: { runs: ['period'], 'runs.entries': ['code', 'amount'] }, transform: true }
 		}
 	},
-	policies: {},
+	policies: {}
 };
 const guest =
 	program(`export default { model: { runs: { bodies: { create: function* (changes, ctx) {
@@ -101,16 +101,18 @@ it.live(
 					texts.length = 0;
 					const key = randomUUID(),
 						now = t.clock.now();
-					const { outcome } = yield* writes.acts(one_act({
-						model: 'runs',
-						verb: 'create',
-						input: [{ period }],
-						authority: admin,
-						key,
-						issuedAt: now,
-						invocationId: key,
-						bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
-					}));
+					const { outcome } = yield* writes.acts(
+						one_act({
+							model: 'runs',
+							verb: 'create',
+							input: [{ period }],
+							authority: admin,
+							key,
+							issuedAt: now,
+							invocationId: key,
+							bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+						})
+					);
 					expect(outcome, JSON.stringify(outcome)).toMatchObject({ kind: 'committed' });
 					const commit = texts.find((text) => text.includes('fus_idem'));
 					if (commit === undefined) throw new Error('no commit statement');
@@ -155,7 +157,7 @@ const labelled: EngineManifest = {
 			queries: { default: { entry: { fields: 'all' }, 'entry.contract': { fields: 'all' } } }
 		}
 	},
-	policies: {},
+	policies: {}
 };
 const PlanNode: Schema.Codec<{
 	readonly 'Relation Name'?: string;

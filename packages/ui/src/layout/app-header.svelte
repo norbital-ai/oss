@@ -173,10 +173,7 @@
 		<Stack gap="none" size="fill" class="min-w-0">
 			{#if title}
 				<h1
-					class={cn(
-						'truncate text-base font-semibold',
-						scrim ? 'text-white' : 'text-foreground'
-					)}
+					class={cn('truncate text-base font-semibold', scrim ? 'text-white' : 'text-foreground')}
 				>
 					{title}
 				</h1>
@@ -268,11 +265,16 @@
 	>
 		{@render banner()}
 		<!-- Dark scrim: strong at the copy edge, lighter toward the top; the copy sits on its bottom edge. -->
-		<div class="relative flex min-h-28 w-full flex-col justify-end bg-linear-to-t from-black/80 via-black/50 to-black/25">
-			<div class={cn('flex flex-wrap items-end justify-between gap-x-4 gap-y-2 py-3', INSET_X_CLASS)}>
+		<div
+			class="relative flex min-h-28 w-full flex-col justify-end bg-linear-to-t from-black/80 via-black/50 to-black/25"
+		>
+			<div
+				class={cn('flex flex-wrap items-end justify-between gap-x-4 gap-y-2 py-3', INSET_X_CLASS)}
+			>
 				<div class="flex min-w-48 flex-1 items-center gap-3">{@render identity()}</div>
 				{#if actions}
-					<Cluster justify="end" class={cn('shrink-0', onScrim)} data-app-actions>{@render actions()}</Cluster
+					<Cluster justify="end" class={cn('shrink-0', onScrim)} data-app-actions
+						>{@render actions()}</Cluster
 					>
 				{/if}
 			</div>

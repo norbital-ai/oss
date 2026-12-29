@@ -46,7 +46,11 @@ const failureOf =
 export const Port = {
 	/** Bounds one port call by its wall: past `wallMs` the call is interrupted and fails `timeout`. */
 	call:
-		(facility: string, wallMs: number, message = `${facility} did not answer within ${wallMs} ms`) =>
+		(
+			facility: string,
+			wallMs: number,
+			message = `${facility} did not answer within ${wallMs} ms`
+		) =>
 		<A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E | FacilityFailure, R> =>
 			Effect.timeoutOrElse(self, {
 				duration: Duration.millis(wallMs),

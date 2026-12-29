@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/fuselage",
-	"version": "0.0.148",
+	"version": "0.0.149",
 	"description": "Fuselage: the business OS framework \u2014 declarations, page SDK, protocol and the engine hosts run.",
 	"type": "module",
 	"sideEffects": [
@@ -15,6 +15,10 @@
 		"./errors": {
 			"types": "./build/decl/errors.d.ts",
 			"default": "./build/decl/errors.js"
+		},
+		"./pure": {
+			"types": "./build/pure.d.ts",
+			"default": "./build/pure.js"
 		},
 		"./page": {
 			"types": "./build/page/index.d.ts",
@@ -52,16 +56,16 @@
 		"package.json"
 	],
 	"scripts": {
-		"build": "node scripts/agent-skills.ts && node scripts/system-names.ts && node scripts/tool-signatures.ts && node ../../scripts/build-package.ts svelte-package -i src -o {} --tsconfig tsconfig.json --then node scripts/docs.ts --then node scripts/script-types.ts",
-		"bench:resources": "node --expose-gc bench/run.ts --budget=bench/budget.json",
-		"bench:permissions": "node bench/run.ts permissions",
-		"lint": "node scripts/agent-skills.ts && node scripts/system-names.ts && node scripts/tool-signatures.ts && svelte-check-native --tsconfig tsconfig.json src && tsrs -p tests/tsconfig.json --noEmit",
-		"types:compat": "node scripts/agent-skills.ts && node scripts/system-names.ts && node scripts/tool-signatures.ts && tsc -p tests/tsconfig.json --noEmit",
+		"build": "bun scripts/agent-skills.ts && bun scripts/system-names.ts && bun scripts/tool-signatures.ts && bun ../../scripts/build-package.ts svelte-package -i src -o {} --tsconfig tsconfig.json --then bun scripts/docs.ts --then bun scripts/script-types.ts",
+		"bench:resources": "bun bench/run.ts --budget=bench/budget.json",
+		"bench:permissions": "bun bench/run.ts permissions",
+		"lint": "bun scripts/agent-skills.ts && bun scripts/system-names.ts && bun scripts/tool-signatures.ts && svelte-check-native --tsconfig tsconfig.json src && tsrs -p tests/tsconfig.json --noEmit",
+		"types:compat": "bun scripts/agent-skills.ts && bun scripts/system-names.ts && bun scripts/tool-signatures.ts && tsc -p tests/tsconfig.json --noEmit",
 		"prepack": "bun run turbo run build --filter=@norbital-ai/fuselage"
 	},
 	"dependencies": {
 		"@cfworker/json-schema": "4.1.7",
-		"@effect/platform-node": "catalog:",
+		"@effect/platform-bun": "catalog:",
 		"@electric-sql/pglite": "^0.6.1",
 		"@iconify/svelte": "catalog:",
 		"@jridgewell/trace-mapping": "^0.3.31",
@@ -82,12 +86,11 @@
 		"@sveltejs/package": "^3.0.3",
 		"@sveltejs/vite-plugin-svelte": "^7.3.2",
 		"@tailwindcss/vite": "4.3.5",
+		"@types/bun": "1.5.0",
 		"@types/node": "^26.6.11",
-		"@types/pg": "^8.23.1",
 		"effect": "catalog:",
 		"fast-png": "8.0.0",
 		"jpeg-js": "0.4.4",
-		"pg": "^8.23.1",
 		"rolldown": "1.3.4",
 		"svelte": "catalog:",
 		"typescript": "catalog:",

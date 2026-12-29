@@ -15,7 +15,14 @@ const order_model = base.models.orders;
 if (order_model === undefined) throw new Error('The callback fixture needs the orders model.');
 const manifest: EngineManifest = {
 	...base,
-	models: { ...base.models, orders: { ...order_model, key: ['title'], unique: [{ fields: ['title'], name: 'orders_title_key', import_key: true }] } },
+	models: {
+		...base.models,
+		orders: {
+			...order_model,
+			key: ['title'],
+			unique: [{ fields: ['title'], name: 'orders_title_key', import_key: true }]
+		}
+	},
 	exposures: Object.fromEntries(
 		Object.entries(base.exposures).map(([name, model]) => [
 			name,
@@ -23,10 +30,16 @@ const manifest: EngineManifest = {
 				...model,
 				...(model.create === undefined
 					? {}
-					: { create: { ...model.create, transform: true as const, ...(name === 'lines' ? { effect: true as const } : {}) } }),
+					: {
+							create: {
+								...model.create,
+								transform: true as const,
+								...(name === 'lines' ? { effect: true as const } : {})
+							}
+						}),
 				...(model.update === undefined
 					? {}
-					: { update: { ...model.update, transform: true as const } }),
+					: { update: { ...model.update, transform: true as const } })
 			}
 		])
 	)
@@ -58,7 +71,9 @@ const setup = Effect.gen(function* () {
 			invoke: (invocation) =>
 				Effect.gen(function* () {
 					calls.push(invocation);
-                    const rows = (yield* Schema.decodeUnknownEffect(Changes)(invocation.input).pipe(Effect.orDie)).map((change) => change.set);
+					const rows = (yield* Schema.decodeUnknownEffect(Changes)(invocation.input).pipe(
+						Effect.orDie
+					)).map((change) => change.set);
 					return {
 						kind: 'ok' as const,
 						output: rows.map((values) => {
@@ -104,16 +119,24 @@ describe('per-verb write callbacks', () => {
 					['orders', 'create'],
 					['lines', 'create']
 				]);
-                const changes = yield* Schema.decodeUnknownEffect(Changes)(calls[0]?.input).pipe(Effect.orDie);
-                const root = changes[0];
-                if (root === undefined) throw new Error('The root callback needs its change.');
-                expect(root.before).toBeNull();
-                expect(root.set).toMatchObject({ title: 'desk', lines: [{ label: 'tile' }] });
-                expect(root.after).toMatchObject({ id: expect.any(String), title: 'desk', lines: [{ id: expect.any(String), label: 'tile' }] });
-                expect(root.after['number']).toBeUndefined();
-                expect(root.after['total']).toBeUndefined();
-                const children = yield* Schema.decodeUnknownEffect(Schema.Array(Row))(root.after['lines']).pipe(Effect.orDie);
-                expect(children[0]).not.toHaveProperty('revision');
+				const changes = yield* Schema.decodeUnknownEffect(Changes)(calls[0]?.input).pipe(
+					Effect.orDie
+				);
+				const root = changes[0];
+				if (root === undefined) throw new Error('The root callback needs its change.');
+				expect(root.before).toBeNull();
+				expect(root.set).toMatchObject({ title: 'desk', lines: [{ label: 'tile' }] });
+				expect(root.after).toMatchObject({
+					id: expect.any(String),
+					title: 'desk',
+					lines: [{ id: expect.any(String), label: 'tile' }]
+				});
+				expect(root.after['number']).toBeUndefined();
+				expect(root.after['total']).toBeUndefined();
+				const children = yield* Schema.decodeUnknownEffect(Schema.Array(Row))(
+					root.after['lines']
+				).pipe(Effect.orDie);
+				expect(children[0]).not.toHaveProperty('revision');
 				expect(writes()).toBe(1);
 				const order = created.find((record) => record.model === 'orders');
 				if (order === undefined)
@@ -125,7 +148,11 @@ describe('per-verb write callbacks', () => {
 					Effect.orDie
 				);
 				expect(update).toMatchObject([
-					{ before: { id: order.id, title: 'desk', lines: [{ label: 'TILE' }] }, set: { title: 'measured' }, after: { id: order.id, title: 'measured', lines: [{ label: 'TILE' }] } }
+					{
+						before: { id: order.id, title: 'desk', lines: [{ label: 'TILE' }] },
+						set: { title: 'measured' },
+						after: { id: order.id, title: 'measured', lines: [{ label: 'TILE' }] }
+					}
 				]);
 				expect(
 					yield* db.rows(Schema.Struct({ label: Schema.String }), {
@@ -136,25 +163,40 @@ describe('per-verb write callbacks', () => {
 				const callback_count = calls.length;
 				ids(yield* run({ verb: 'delete', input: [{ target: order.id }] }));
 				expect(calls).toHaveLength(callback_count);
-				expect(yield* db.rows(Schema.Struct({ id: Schema.String }), { text: 'SELECT id FROM orders UNION ALL SELECT id FROM lines', params: [] })).toEqual([]);
+				expect(
+					yield* db.rows(Schema.Struct({ id: Schema.String }), {
+						text: 'SELECT id FROM orders UNION ALL SELECT id FROM lines',
+						params: []
+					})
+				).toEqual([]);
 			})
 	);
 
-	it.effect('a child written through its parent is input: it runs its own transform and queues its own effect', () =>
-		Effect.gen(function* () {
-			const { run, calls, db } = yield* setup;
-			ids(yield* run({ verb: 'create', input: [{ title: 'nesting', lines: [{ label: 'nested', amount: '1' }] }] }));
-			expect(calls.map((call) => call.target)).toEqual(['orders', 'lines']);
-			expect(
-				yield* db.rows(Schema.Struct({ label: Schema.String }), { text: "SELECT label FROM lines WHERE label = 'NESTED'", params: [] })
-			).toEqual([{ label: 'NESTED' }]);
-			expect(
-				yield* db.rows(Schema.Struct({ automation: Schema.String }), {
-					text: "SELECT automation FROM sys_run WHERE automation = 'lines.effect.create'",
-					params: []
-				})
-			).toEqual([{ automation: 'lines.effect.create' }]);
-		})
+	it.effect(
+		'a child written through its parent is input: it runs its own transform and queues its own effect',
+		() =>
+			Effect.gen(function* () {
+				const { run, calls, db } = yield* setup;
+				ids(
+					yield* run({
+						verb: 'create',
+						input: [{ title: 'nesting', lines: [{ label: 'nested', amount: '1' }] }]
+					})
+				);
+				expect(calls.map((call) => call.target)).toEqual(['orders', 'lines']);
+				expect(
+					yield* db.rows(Schema.Struct({ label: Schema.String }), {
+						text: "SELECT label FROM lines WHERE label = 'NESTED'",
+						params: []
+					})
+				).toEqual([{ label: 'NESTED' }]);
+				expect(
+					yield* db.rows(Schema.Struct({ automation: Schema.String }), {
+						text: "SELECT automation FROM sys_run WHERE automation = 'lines.effect.create'",
+						params: []
+					})
+				).toEqual([{ automation: 'lines.effect.create' }]);
+			})
 	);
 
 	it.effect(
@@ -267,38 +309,74 @@ describe('per-verb write callbacks', () => {
 				);
 				const child = calls.find((call) => call.target === 'lines' && call.kind === 'update');
 				expect(child?.input).toMatchObject([
-					{ before: { id: line.id, label: 'TILE' }, set: { label: 'oak' }, after: { id: line.id, label: 'oak' } }
+					{
+						before: { id: line.id, label: 'TILE' },
+						set: { label: 'oak' },
+						after: { id: line.id, label: 'oak' }
+					}
 				]);
 			})
 	);
- it.effect('a changed native callback input replays once, then conflicts, even when the callback makes no query', () =>
-  Effect.gen(function* () {
-   const {db} = yield* open(manifest);
-   let armed=false, moved=0;
-   const engine: WriteEngine={manifest,db,guest:with_each({
-    invokeProgram:()=>Effect.die('This case invokes only native callbacks.'),
-    invoke:(inv)=>Effect.gen(function*(){
-     const changes=yield* Schema.decodeUnknownEffect(Changes)(inv.input).pipe(Effect.orDie);
-     // An independent writer commits after each native input snapshot has crossed into the guest, the replay's too.
-     if(armed){
-      moved++;
-      yield* db.write({text:"UPDATE orders SET note='concurrent',revision=revision+1",params:[]}).pipe(Effect.orDie);
-     }
-     return {kind:'ok',output:changes.map(({set})=>set)};
-    })
-   })};
-   const write=(verb:'create'|'update',input:Json,key:string)=>act_one(engine,{
-    model:'orders',verb,input,key,invocationId:key,issuedAt:NOW,authority:admin,
-    bindings:{now:NOW,today:TODAY,tz:'UTC'}
-   });
-   const made=ids(yield* write('create',[{title:'snapshot'}],'input-baseline'));
-   const order=made.find(({model})=>model==='orders');
-   if(order===undefined)throw new Error('The baseline order is required.');
-   armed=true;
-   expect((yield* write('update',[{target:order.id,set:{title:'stale proposal'}}],'input-race')).outcome).toMatchObject({kind:'conflict'});
-   expect(moved).toBe(2);
-   expect(yield* db.rows(Schema.Struct({title:Schema.String,note:Schema.String}),{text:'SELECT title,note FROM orders',params:[]})).toEqual([{title:'snapshot',note:'concurrent'}]);
-  })
- );
-
+	it.effect(
+		'a changed native callback input replays once, then conflicts, even when the callback makes no query',
+		() =>
+			Effect.gen(function* () {
+				const { db } = yield* open(manifest);
+				let armed = false,
+					moved = 0;
+				const engine: WriteEngine = {
+					manifest,
+					db,
+					guest: with_each({
+						invokeProgram: () => Effect.die('This case invokes only native callbacks.'),
+						invoke: (inv) =>
+							Effect.gen(function* () {
+								const changes = yield* Schema.decodeUnknownEffect(Changes)(inv.input).pipe(
+									Effect.orDie
+								);
+								// An independent writer commits after each native input snapshot has crossed into the guest, the replay's too.
+								if (armed) {
+									moved++;
+									yield* db
+										.write({
+											text: "UPDATE orders SET note='concurrent',revision=revision+1",
+											params: []
+										})
+										.pipe(Effect.orDie);
+								}
+								return { kind: 'ok', output: changes.map(({ set }) => set) };
+							})
+					})
+				};
+				const write = (verb: 'create' | 'update', input: Json, key: string) =>
+					act_one(engine, {
+						model: 'orders',
+						verb,
+						input,
+						key,
+						invocationId: key,
+						issuedAt: NOW,
+						authority: admin,
+						bindings: { now: NOW, today: TODAY, tz: 'UTC' }
+					});
+				const made = ids(yield* write('create', [{ title: 'snapshot' }], 'input-baseline'));
+				const order = made.find(({ model }) => model === 'orders');
+				if (order === undefined) throw new Error('The baseline order is required.');
+				armed = true;
+				expect(
+					(yield* write(
+						'update',
+						[{ target: order.id, set: { title: 'stale proposal' } }],
+						'input-race'
+					)).outcome
+				).toMatchObject({ kind: 'conflict' });
+				expect(moved).toBe(2);
+				expect(
+					yield* db.rows(Schema.Struct({ title: Schema.String, note: Schema.String }), {
+						text: 'SELECT title,note FROM orders',
+						params: []
+					})
+				).toEqual([{ title: 'snapshot', note: 'concurrent' }]);
+			})
+	);
 });

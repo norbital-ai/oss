@@ -27,7 +27,10 @@ describe('browser profiles', () => {
 		expect(automationBrowserProfile('drift', 'r1')).toBe(`${BROWSER_RUN_PROFILE}drift\u0000r1`);
 		expect(browserProfile({ kind: 'visitor', app: 'a', visitor: 'v' }, 'c1')).toBeUndefined();
 		expect(
-			browserProfile({ kind: 'envoy', envoy: 'reports', instance: 'desk', sender: 'reader', member: null }, 'c1')
+			browserProfile(
+				{ kind: 'envoy', envoy: 'reports', instance: 'desk', sender: 'reader', member: null },
+				'c1'
+			)
 		).toBeUndefined();
 	});
 	it.effect('closes the tab when its scope ends, and only then', () =>

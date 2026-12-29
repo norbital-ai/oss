@@ -20,7 +20,7 @@ if [ ! -d "$graph" ]; then
 	# on the machine Convert runs on, so bun keeps that platform's native packages (calamine-node's binding)
 	bun install --frozen-lockfile --ignore-scripts --production --backend=hardlink --no-progress \
 		--cache-dir=/packages/registry-v1/data/store
-	node --input-type=module --eval "await import('calamine-node')"
+	bun -e "await import('calamine-node')"
 	cd /
 	# whole or not at all
 	mv "$stage" "$graph"

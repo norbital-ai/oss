@@ -37,7 +37,10 @@ const manifest = Result.getOrThrow(
 				grants: {},
 				capabilities: { automations: ['track', 'resync'] }
 			},
-			tracker: { description: 'What tracking reads', grants: { deliveries: { queries: { default: {} } } } }
+			tracker: {
+				description: 'What tracking reads',
+				grants: { deliveries: { queries: { default: {} } } }
+			}
 		},
 		automations: {
 			track: {
@@ -90,7 +93,12 @@ const workspace = Layer.unwrap(
 				host: { public_url: ORIGIN },
 				seed: {
 					deliveries: [
-						{ id: '0199a000-0000-4000-8000-0000000000d1', number: 'D-1', token: 'tok-1', consignee: 'Ada' }
+						{
+							id: '0199a000-0000-4000-8000-0000000000d1',
+							number: 'D-1',
+							token: 'tok-1',
+							consignee: 'Ada'
+						}
 					]
 				}
 			})
@@ -101,7 +109,11 @@ const workspace = Layer.unwrap(
 const send = (
 	path: string,
 	address: string,
-	init: { readonly method?: string; readonly headers?: Record<string, string>; readonly body?: Json }
+	init: {
+		readonly method?: string;
+		readonly headers?: Record<string, string>;
+		readonly body?: Json;
+	}
 ) =>
 	Effect.gen(function* () {
 		const t = yield* TestWorkspace;
@@ -122,7 +134,10 @@ const send = (
 			status: res.status,
 			body,
 			retry_after: res.headers.get('retry-after'),
-			cookie: res.headers.getSetCookie().map((cookie) => cookie.split(';')[0] ?? '').join('; ')
+			cookie: res.headers
+				.getSetCookie()
+				.map((cookie) => cookie.split(';')[0] ?? '')
+				.join('; ')
 		};
 	});
 /** A visitor on the tracking app's page, at one address: its boot, and what its browser sends from there. */
@@ -156,40 +171,44 @@ const Boot = Schema.Struct({
 const FORBIDDEN = { status: 403, body: { error: { code: 'forbidden' } } };
 
 layer(workspace, { excludeTestServices: true })("a public page's calls", (it) => {
-	it.effect('answer exactly the declared output of a call its public policy names, and grant no read', () =>
-		Effect.gen(function* () {
-			const v = yield* visitor('203.0.113.1');
-			const { value } = yield* Schema.decodeUnknownEffect(Boot)(v.boot.body);
-			expect(Object.keys(value.operation_outputs.automations)).toEqual(['track']);
-			expect(value.startable).toEqual([]);
+	it.effect(
+		'answer exactly the declared output of a call its public policy names, and grant no read',
+		() =>
+			Effect.gen(function* () {
+				const v = yield* visitor('203.0.113.1');
+				const { value } = yield* Schema.decodeUnknownEffect(Boot)(v.boot.body);
+				expect(Object.keys(value.operation_outputs.automations)).toEqual(['track']);
+				expect(value.startable).toEqual([]);
 
-			// the body returns the consignee too, which the declared output leaves out
-			expect((yield* v.run('track', { token: 'tok-1' })).body).toEqual({
-				outcome: { kind: 'committed', output: { number: 'D-1' }, records: [] },
-				v: expect.any(Number)
-			});
-			expect(yield* v.run('track', { token: 7 })).toMatchObject({
-				status: 400,
-				body: { outcome: { kind: 'refused', code: 'invalid_input' } }
-			});
-			expect(yield* v.post('/__fuselage/q', { reads: [{ m: 'view', a: [{ deliveries: {} }] }] })).toMatchObject(
-				FORBIDDEN
-			);
-		})
+				// the body returns the consignee too, which the declared output leaves out
+				expect((yield* v.run('track', { token: 'tok-1' })).body).toEqual({
+					outcome: { kind: 'committed', output: { number: 'D-1' }, records: [] },
+					v: expect.any(Number)
+				});
+				expect(yield* v.run('track', { token: 7 })).toMatchObject({
+					status: 400,
+					body: { outcome: { kind: 'refused', code: 'invalid_input' } }
+				});
+				expect(
+					yield* v.post('/__fuselage/q', { reads: [{ m: 'view', a: [{ deliveries: {} }] }] })
+				).toMatchObject(FORBIDDEN);
+			})
 	);
 
-	it.effect('start no job, no automation the policy leaves out, and no sync: each refused alike', () =>
-		Effect.gen(function* () {
-			const t = yield* TestWorkspace,
-				v = yield* visitor('203.0.113.2'),
-				id = uuidv7(Date.parse(t.clock.now()));
-			expect(yield* v.run('resync', {}, id)).toMatchObject(FORBIDDEN);
-			expect(yield* v.run('list', {})).toMatchObject(FORBIDDEN);
-			expect(yield* v.run('nothing_by_this_name', {})).toMatchObject(FORBIDDEN);
-			expect(
-				yield* v.post('/__fuselage/sync', { model: 'deliveries', sync: 'carrier', id, input: {} })
-			).toMatchObject(FORBIDDEN);
-		})
+	it.effect(
+		'start no job, no automation the policy leaves out, and no sync: each refused alike',
+		() =>
+			Effect.gen(function* () {
+				const t = yield* TestWorkspace,
+					v = yield* visitor('203.0.113.2'),
+					id = uuidv7(Date.parse(t.clock.now()));
+				expect(yield* v.run('resync', {}, id)).toMatchObject(FORBIDDEN);
+				expect(yield* v.run('list', {})).toMatchObject(FORBIDDEN);
+				expect(yield* v.run('nothing_by_this_name', {})).toMatchObject(FORBIDDEN);
+				expect(
+					yield* v.post('/__fuselage/sync', { model: 'deliveries', sync: 'carrier', id, input: {} })
+				).toMatchObject(FORBIDDEN);
+			})
 	);
 
 	it.effect('start nothing else in the engine, whatever reaches it past the page', () =>
@@ -209,7 +228,12 @@ layer(workspace, { excludeTestServices: true })("a public page's calls", (it) =>
 			).toMatchObject(refused);
 			expect(
 				yield* calls.sync_control({
-					model: 'deliveries', sync: 'carrier', id, input: {}, authority, bindings
+					model: 'deliveries',
+					sync: 'carrier',
+					id,
+					input: {},
+					authority,
+					bindings
 				})
 			).toMatchObject(refused);
 			const runs = yield* t.db.read([
@@ -219,22 +243,26 @@ layer(workspace, { excludeTestServices: true })("a public page's calls", (it) =>
 		})
 	);
 
-	it.effect('tell the visitor that one failed, never what it threw; the host and the workspace hear it', () =>
-		Effect.gen(function* () {
-			const t = yield* TestWorkspace;
-			const v = yield* visitor('203.0.113.5');
-			const told: unknown[] = [];
-			const answer = yield* v
-				.run('track', { token: 'boom' })
-				.pipe(Effect.provide(Logger.layer([Logger.make(({ message }) => told.push(message))])));
-			expect(answer.status).toBe(500);
-			expect(answer.body).toEqual({ error: { code: 'guest_error', message: 'Workspace code failed.' } });
-			expect(told).toMatchObject([[{ _tag: 'FuselageError', code: 'guest_error' }]]);
-			expect(t.fakes.logs.at(-1)).toMatchObject({
-				event: 'call.failed',
-				attributes: { automation: 'track', message: 'the courier database is at 10.0.0.5' }
-			});
-		})
+	it.effect(
+		'tell the visitor that one failed, never what it threw; the host and the workspace hear it',
+		() =>
+			Effect.gen(function* () {
+				const t = yield* TestWorkspace;
+				const v = yield* visitor('203.0.113.5');
+				const told: unknown[] = [];
+				const answer = yield* v
+					.run('track', { token: 'boom' })
+					.pipe(Effect.provide(Logger.layer([Logger.make(({ message }) => told.push(message))])));
+				expect(answer.status).toBe(500);
+				expect(answer.body).toEqual({
+					error: { code: 'guest_error', message: 'Workspace code failed.' }
+				});
+				expect(told).toMatchObject([[{ _tag: 'FuselageError', code: 'guest_error' }]]);
+				expect(t.fakes.logs.at(-1)).toMatchObject({
+					event: 'call.failed',
+					attributes: { automation: 'track', message: 'the courier database is at 10.0.0.5' }
+				});
+			})
 	);
 
 	it.effect("count against the public policy's act limit, per address", () =>

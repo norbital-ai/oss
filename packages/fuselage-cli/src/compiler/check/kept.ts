@@ -8,7 +8,11 @@ import { sha256_hex } from '@norbital-ai/store';
 
 export type Kept = {
 	/** The answer to what was `read` before; else `work`'s, kept. */
-	readonly answer: <A>(schema: Schema.Codec<A, unknown>, read: readonly string[], work: () => A) => A;
+	readonly answer: <A>(
+		schema: Schema.Codec<A, unknown>,
+		read: readonly string[],
+		work: () => A
+	) => A;
 	/** An answer an Effect works out: what is held of `read`, and how to hold it. */
 	readonly held: <A>(schema: Schema.Codec<A, unknown>, read: readonly string[]) => A | undefined;
 	readonly hold: (read: readonly string[], answer: unknown) => void;

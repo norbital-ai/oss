@@ -15,10 +15,7 @@ type Getter<T> = () => T;
 type GetterValues<S extends readonly Getter<unknown>[]> = {
 	[K in keyof S]: S[K] extends Getter<infer T> ? T : never;
 };
-type WatchCallback<V> = (
-	current: V,
-	previous: V | undefined
-) => void | (() => void);
+type WatchCallback<V> = (current: V, previous: V | undefined) => void | (() => void);
 
 function runWatch<V>(
 	pre: boolean,
@@ -222,7 +219,11 @@ export class PersistedState<T> {
 	#deserialize: (raw: string) => T;
 	#value: T;
 
-	constructor(key: string | (() => string), initialValue: T, options: PersistedStateOptions<T> = {}) {
+	constructor(
+		key: string | (() => string),
+		initialValue: T,
+		options: PersistedStateOptions<T> = {}
+	) {
 		const initialKey = typeof key === 'function' ? untrack(key) : key;
 		this.#key = initialKey;
 		this.#storage = options.storage ?? 'local';

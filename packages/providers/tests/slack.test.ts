@@ -22,9 +22,7 @@ const api = () =>
 				? json({ ok: true, channel: 'C1', ts: '1790000001.000200' })
 				: undefined,
 		(c) =>
-			c.url.endsWith('/conversations.open')
-				? json({ ok: true, channel: { id: 'D9' } })
-				: undefined,
+			c.url.endsWith('/conversations.open') ? json({ ok: true, channel: { id: 'D9' } }) : undefined,
 		(c) =>
 			c.url.endsWith('/files.getUploadURLExternal')
 				? json({ ok: true, upload_url: 'https://files.slack.com/upload/v1/abc', file_id: 'F1' })
@@ -97,14 +95,17 @@ describe('Slack', () => {
 			yield* TestClock.setTime(NOW);
 			const f = api(),
 				h = yield* host(slack(), f);
-			expect((yield* Effect.flip(required(h.link.pair)({ botToken: 'xoxb-good' }))).message).toMatch(
-				/signing secret is required/
-			);
 			expect(
-				(yield* Effect.flip(required(h.link.pair)({ botToken: 'xoxp-user', signingSecret: SECRET }))).message
+				(yield* Effect.flip(required(h.link.pair)({ botToken: 'xoxb-good' }))).message
+			).toMatch(/signing secret is required/);
+			expect(
+				(yield* Effect.flip(
+					required(h.link.pair)({ botToken: 'xoxp-user', signingSecret: SECRET })
+				)).message
 			).toMatch(/bot token does not look right/);
 			expect(
-				(yield* Effect.flip(required(h.link.pair)({ botToken: 'xoxb-bad', signingSecret: SECRET }))).message
+				(yield* Effect.flip(required(h.link.pair)({ botToken: 'xoxb-bad', signingSecret: SECRET })))
+					.message
 			).toMatch(/invalid_auth/);
 			expect(h.writes).toEqual([]);
 			yield* required(h.link.pair)({ botToken: 'xoxb-good', signingSecret: SECRET });
@@ -134,17 +135,17 @@ describe('Slack', () => {
 				const bad = signed(event({}));
 				bad.headers.set('x-slack-signature', 'v0=00');
 				expect((yield* required(h.link.webhook)(bad)).status).toBe(401);
-				expect((yield* required(h.link.webhook)(signed(event({}), undefined, 'b'.repeat(32)))).status).toBe(
-					401
-				);
-				expect((yield* required(h.link.webhook)(signed(event({}), String(NOW / 1000 - 600)))).status).toBe(
-					401
-				);
+				expect(
+					(yield* required(h.link.webhook)(signed(event({}), undefined, 'b'.repeat(32)))).status
+				).toBe(401);
+				expect(
+					(yield* required(h.link.webhook)(signed(event({}), String(NOW / 1000 - 600)))).status
+				).toBe(401);
 				expect(h.events).toEqual([]);
 				expect(
-					yield* required(h.link.webhook)(signed({ type: 'url_verification', challenge: 'c-1' })).pipe(
-						Effect.flatMap((response) => Effect.tryPromise(() => response.json()))
-					)
+					yield* required(h.link.webhook)(
+						signed({ type: 'url_verification', challenge: 'c-1' })
+					).pipe(Effect.flatMap((response) => Effect.tryPromise(() => response.json())))
 				).toEqual({ challenge: 'c-1' });
 			})
 	);
@@ -486,13 +487,17 @@ describe('Slack', () => {
 					]
 				});
 				expect(whole.messages).toHaveLength(1);
-				expect(Object.fromEntries(new URLSearchParams(required(thread.calls.at(-1)).body))).toMatchObject({
+				expect(
+					Object.fromEntries(new URLSearchParams(required(thread.calls.at(-1)).body))
+				).toMatchObject({
 					channel: 'C1',
 					ts: parent
 				});
-				const dm = yield* required((yield* open(
-					answering(() => ({ ok: true, messages: [{ type: 'message', user: 'U7', ts: parent }] }))
-				)).link.reconcile)('D9', since);
+				const dm = yield* required(
+					(yield* open(
+						answering(() => ({ ok: true, messages: [{ type: 'message', user: 'U7', ts: parent }] }))
+					)).link.reconcile
+				)('D9', since);
 				expect(dm.messages).toEqual([
 					expect.objectContaining({ group: false, invocation: 'direct' })
 				]);
@@ -500,8 +505,9 @@ describe('Slack', () => {
 					{ has_more: true },
 					{ has_more: false, response_metadata: { next_cursor: 'bmV4dA==' } }
 				]) {
-					const partial = yield* required((yield* open(answering(() => ({ ok: true, messages, ...more }))))
-						.link.reconcile)(`C1:${parent}`, since);
+					const partial = yield* required(
+						(yield* open(answering(() => ({ ok: true, messages, ...more })))).link.reconcile
+					)(`C1:${parent}`, since);
 					expect(partial.complete).toBe(false);
 					expect(partial.messages).toHaveLength(1);
 				}
@@ -512,7 +518,9 @@ describe('Slack', () => {
 					complete: false
 				});
 				const busy = answering(() => ({ ok: false, error: 'internal_error' }));
-				expect(yield* Effect.flip(required((yield* open(busy)).link.reconcile)('C1', since))).toMatchObject({
+				expect(
+					yield* Effect.flip(required((yield* open(busy)).link.reconcile)('C1', since))
+				).toMatchObject({
 					_tag: 'ProviderUnavailable'
 				});
 			})
@@ -529,11 +537,11 @@ describe('Slack', () => {
 				filename: 'report.pdf',
 				length: '6'
 			});
-			expect([required(bytes).url, required(bytes).headers['content-type'], required(bytes).body]).toEqual([
-				'https://files.slack.com/upload/v1/abc',
-				'application/pdf',
-				'%PDF r'
-			]);
+			expect([
+				required(bytes).url,
+				required(bytes).headers['content-type'],
+				required(bytes).body
+			]).toEqual(['https://files.slack.com/upload/v1/abc', 'application/pdf', '%PDF r']);
 			expect(Object.fromEntries(new URLSearchParams(required(done).body))).toEqual({
 				files: '[{"id":"F1","title":"report.pdf"}]',
 				channel_id: 'C1',
@@ -545,9 +553,9 @@ describe('Slack', () => {
 		Effect.gen(function* () {
 			yield* TestClock.setTime(NOW);
 			const { f, h } = yield* paired();
-			expect(yield* required(h.link.send)({ to: 'C1:1790000000.000100', text: 'on it' }, undefined)).toEqual(
-				{ provider_id: 'C1:1790000001.000200' }
-			);
+			expect(
+				yield* required(h.link.send)({ to: 'C1:1790000000.000100', text: 'on it' }, undefined)
+			).toEqual({ provider_id: 'C1:1790000001.000200' });
 			const call = required(f.calls.at(-1));
 			expect(call.headers['authorization']).toBe('Bearer xoxb-good');
 			expect(JSON.parse(call.body)).toEqual({

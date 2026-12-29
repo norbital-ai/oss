@@ -4,9 +4,9 @@ import { duration_seconds } from '@norbital-ai/store/vars';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { compile_var, evaluate_var, type ActorVars } from '@norbital-ai/store/vars';
+import { scheduleDueAt, selfScheduleDueAt } from './timers.kernel.ts';
 
 export const BUCKET_MS = 300_000;
-const EXACT_FLOOR_MS = 1_000;
 export function duration(value: string): Result.Result<number, FuselageError> {
 	const seconds = duration_seconds(value, true);
 	if (seconds === undefined)
@@ -17,23 +17,11 @@ export function duration(value: string): Result.Result<number, FuselageError> {
 export const due_at = (now: number, at: number): number =>
 	at - now < BUCKET_MS ? at : Math.ceil(at / BUCKET_MS) * BUCKET_MS;
 /** Schedule due time: exact (1s resolution, never earlier than `at`) unless `grainSeconds > 0`, which rounds up to the next grain multiple. */
-export const schedule_due_at = (
-	now: number,
-	at: number,
-	grainSeconds: number = 0
-): number => {
-	const target =
-		grainSeconds > 0
-			? Math.ceil(at / (grainSeconds * 1_000)) * (grainSeconds * 1_000)
-			: Math.ceil(at / 1_000) * 1_000;
-	return Math.max(target, now);
-};
+export const schedule_due_at = (now: number, at: number, grainSeconds: number = 0): number =>
+	scheduleDueAt(now, at, grainSeconds);
 /** Self-continuation floor so rapid self-schedules cannot spin synchronously. */
-export const self_schedule_due_at = (
-	now: number,
-	at: number,
-	grainSeconds: number = 0
-): number => Math.max(schedule_due_at(now, at, grainSeconds), now + EXACT_FLOOR_MS);
+export const self_schedule_due_at = (now: number, at: number, grainSeconds: number = 0): number =>
+	selfScheduleDueAt(now, at, grainSeconds);
 export const iso = (ms: number): string => new Date(ms).toISOString();
 /** What an edge evaluates a read's time variables at: its day and instant, and its actor where it is known. */
 type VarsAt = {

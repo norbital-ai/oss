@@ -425,8 +425,7 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 				close: FiberHandle.clear(supervisor),
 				send: (message: Json, files: readonly OutboundAttachment[] = []) =>
 					Effect.gen(function* () {
-						if (currentCred() === null)
-							return yield* Effect.fail(notConnected('the Discord bot'));
+						if (currentCred() === null) return yield* Effect.fail(notConnected('the Discord bot'));
 						const m = yield* Schema.decodeUnknownEffect(Message)(message).pipe(
 							Effect.mapError(() => answerFailure('a Discord message needs `to` and `text`', 400))
 						);
@@ -458,7 +457,9 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 						}
 						// `@<user id>`: a direct message, in the DM channel Discord opens (or reopens) with that person
 						const channel = m.to.startsWith('@')
-							? (yield* rest(Opened, 'POST', '/users/@me/channels', { recipient_id: m.to.slice(1) })).id
+							? (yield* rest(Opened, 'POST', '/users/@me/channels', {
+									recipient_id: m.to.slice(1)
+								})).id
 							: m.to;
 						return {
 							provider_id: (yield* rest(
@@ -472,8 +473,7 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 				reconcile: (thread: string, since: string) =>
 					Effect.gen(function* () {
 						const cred = currentCred();
-						if (cred === null)
-							return yield* Effect.fail(notConnected('the Discord bot'));
+						if (cred === null) return yield* Effect.fail(notConnected('the Discord bot'));
 						const { botId } = cred,
 							path = `/channels/${encodeURIComponent(thread)}`,
 							now = yield* Clock.currentTimeMillis;

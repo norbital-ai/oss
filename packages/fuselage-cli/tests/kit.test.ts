@@ -43,7 +43,9 @@ it.effect('dispatches generated verbs through the host catalogue and records typ
 	Effect.gen(function* () {
 		const t = yield* TestWorkspace;
 		expect(VERBS).toContain('erase');
-		const created = yield* (yield* t.as(t.admin)).wire_act({ 'customers.create': [{ name: 'Acme' }] });
+		const created = yield* (yield* t.as(t.admin)).wire_act({
+			'customers.create': [{ name: 'Acme' }]
+		});
 		expect(created.kind).toBe('committed');
 		if (created.kind !== 'committed') throw new Error('the create did not commit');
 		const record = created.records.find((record) => record.model === 'customers');
@@ -54,11 +56,15 @@ it.effect('dispatches generated verbs through the host catalogue and records typ
 			revision: record.revision
 		};
 		expect(
-			yield* Effect.flip((yield* t.as(t.member(['reader']))).wire_act({ 'customers.erase': { target } }))
+			yield* Effect.flip(
+				(yield* t.as(t.member(['reader']))).wire_act({ 'customers.erase': { target } })
+			)
 		).toMatchObject({ _tag: 'ActRefused', code: 'forbidden' });
-		expect(yield* (yield* t.as(t.admin)).wire_act({ 'customers.erase': { target } })).toMatchObject({
-			kind: 'committed'
-		});
+		expect(yield* (yield* t.as(t.admin)).wire_act({ 'customers.erase': { target } })).toMatchObject(
+			{
+				kind: 'committed'
+			}
+		);
 		expect(
 			(yield* t.db.read([{ text: 'SELECT count(*)::int AS n FROM customers', params: [] }]))[0]
 				?.rows

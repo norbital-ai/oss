@@ -294,8 +294,11 @@ it.effect('raw owned-child and through-link writes respect the locked parent sta
 		expect(yield* query(pg, 'SELECT note FROM child')).toEqual([{ note: 'old' }]);
 		yield* rejected(pg, "DELETE FROM parent WHERE id='parent'", '23514');
 		// Native restore can remove the locked root; referential deletion still owns its children.
-		yield* script(pg, `BEGIN; SELECT set_config('store.write','{"mode":"restore","actor":"restorer","at":null,"rows":["parent/parent"]}',true);
-			DELETE FROM parent WHERE id='parent'; COMMIT;`);
+		yield* script(
+			pg,
+			`BEGIN; SELECT set_config('store.write','{"mode":"restore","actor":"restorer","at":null,"rows":["parent/parent"]}',true);
+			DELETE FROM parent WHERE id='parent'; COMMIT;`
+		);
 		expect(yield* query(pg, 'SELECT count(*)::int AS n FROM child')).toEqual([{ n: 0 }]);
 		expect(yield* query(pg, 'SELECT count(*)::int AS n FROM link')).toEqual([{ n: 0 }]);
 	})

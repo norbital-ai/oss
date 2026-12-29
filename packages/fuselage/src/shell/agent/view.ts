@@ -24,7 +24,10 @@ const continues = (row: AgentRow) =>
 	row.state !== 'scheduled';
 /** The question still waiting: a later input continues the conversation even when it came from the ordinary composer. */
 export function waiting_question(rows: readonly AgentRow[]): AgentRow | undefined {
-	const input = rows.reduce((seq, row) => (continues(row) ? Math.max(seq, row.seq) : seq), -Infinity);
+	const input = rows.reduce(
+		(seq, row) => (continues(row) ? Math.max(seq, row.seq) : seq),
+		-Infinity
+	);
 	return rows.findLast(
 		(row) => row.question !== undefined && row.answered !== true && row.seq >= input
 	);

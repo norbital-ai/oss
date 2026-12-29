@@ -56,7 +56,8 @@ const owned = Effect.fnUntraced(function* (a: Authority) {
 /** An administrator, acting as themselves: whose command center manages every note. */
 const managing = Effect.fnUntraced(function* (a: Authority) {
 	yield* owned(a);
-	if (!a.admin) yield* forbidden("Only an administrator manages the workspace's and members' memory.");
+	if (!a.admin)
+		yield* forbidden("Only an administrator manages the workspace's and members' memory.");
 });
 
 const NOTE = `m.id::text AS id, CASE WHEN m.owner IS NULL THEN 'workspace' ELSE 'personal' END AS scope, m.title, m.text,
@@ -70,7 +71,10 @@ const NEWEST = `m.status = 'current' DESC, m.updated_at DESC, m.id DESC`;
 
 /** What this member's Norbius knows: their own notes and the workspace's, current ones first, newest first. */
 export const listMemory = (db: TenantDbShape, owner: string) =>
-	db.rows(MemoryNote, sql(`SELECT ${NOTE} WHERE (m.owner = $1 OR m.owner IS NULL) ORDER BY ${NEWEST}`, owner));
+	db.rows(
+		MemoryNote,
+		sql(`SELECT ${NOTE} WHERE (m.owner = $1 OR m.owner IS NULL) ORDER BY ${NEWEST}`, owner)
+	);
 
 /** Whose notes an administrator may open: the workspace's, first even with none, then each member's who has some. */
 export const memoryOwners = Effect.fn('Memory.owners')(function* (db: TenantDbShape, a: Authority) {
@@ -83,7 +87,8 @@ export const memoryOwners = Effect.fn('Memory.owners')(function* (db: TenantDbSh
 			GROUP BY m.owner, u.name, u.email ORDER BY m.owner IS NOT NULL, 2, 1`)
 	);
 	return {
-		owners: owners[0]?.id === null ? owners : [{ id: null, name: null, notes: 0, current: 0 }, ...owners]
+		owners:
+			owners[0]?.id === null ? owners : [{ id: null, name: null, notes: 0, current: 0 }, ...owners]
 	};
 });
 
@@ -125,17 +130,24 @@ const Found = Schema.Struct({
 const meaningOf = (ai: Ai['Service'], question: string) =>
 	ai.embed([question], MEMORY_EMBEDDING.model, MEMORY_EMBEDDING.dim).pipe(
 		Effect.flatMap(([vector]) =>
-			vector !== undefined && vector.length === MEMORY_EMBEDDING.dim && vector.every(Number.isFinite)
+			vector !== undefined &&
+			vector.length === MEMORY_EMBEDDING.dim &&
+			vector.every(Number.isFinite)
 				? Effect.succeed(vector)
 				: Effect.fail(
-						FuselageError.make('bad_answer', 'facility', `the embedder answered no ${MEMORY_EMBEDDING.dim}-wide vector`)
+						FuselageError.make(
+							'bad_answer',
+							'facility',
+							`the embedder answered no ${MEMORY_EMBEDDING.dim}-wide vector`
+						)
 					)
 		),
 		Effect.catchTag('Unavailable', () => Effect.succeed(null)),
 		Effect.catch((failure) =>
-			Effect.logWarning('Memory lookup by words alone: the question could not be embedded', failure).pipe(
-				Effect.as(null)
-			)
+			Effect.logWarning(
+				'Memory lookup by words alone: the question could not be embedded',
+				failure
+			).pipe(Effect.as(null))
 		)
 	);
 
@@ -223,7 +235,9 @@ const reached = Effect.fnUntraced(function* (db: TenantDbShape, a: Authority, id
 	if (Option.isNone(held)) return undefined;
 	const { owner, title } = held.value;
 	if (owner !== me && !a.admin)
-		return yield* owner === null ? forbidden(ADMIN) : FuselageError.make('not_found', 'admission', GONE);
+		return yield* owner === null
+			? forbidden(ADMIN)
+			: FuselageError.make('not_found', 'admission', GONE);
 	return { me, owner, title, managed: owner !== me };
 });
 
@@ -238,7 +252,9 @@ const withinLimit = (owner: string | null) =>
  * Queues each platform run named, due when it names, where none of its own is queued yet; the upkeep pass only while it is
  * on. It answers when each it queued is due.
  */
-export const queueRuns = (runs: readonly { readonly automation: string; readonly due_at: string }[]) =>
+export const queueRuns = (
+	runs: readonly { readonly automation: string; readonly due_at: string }[]
+) =>
 	sql(
 		`INSERT INTO sys_run (id, automation, input, due_at, cause, depth)
 		SELECT uuidv7()::text, q.automation, '{}'::jsonb, q.due_at::timestamptz, 'schedule', 0
@@ -255,7 +271,10 @@ export const announceQueued = Effect.fn('Memory.announceQueued')(function* (
 	announce: MemoryPorts['announce'],
 	queued: Rows | undefined
 ) {
-	const due = queued === undefined ? undefined : (yield* decodeRows(Due, queued)).map((row) => row.due_at).sort()[0];
+	const due =
+		queued === undefined
+			? undefined
+			: (yield* decodeRows(Due, queued)).map((row) => row.due_at).sort()[0];
 	if (due !== undefined) yield* announce(due);
 });
 
@@ -264,7 +283,8 @@ type Change = {
 	readonly action: 'save' | 'forget' | 'restore';
 	readonly statement: Sql;
 	/** The notes `a` changes as an administrator, not their owner (null: the workspace's): the audit trail says who made it. */
-	readonly managed?: { readonly titles: readonly string[]; readonly owner: string | null } | undefined;
+	readonly managed?:
+		{ readonly titles: readonly string[]; readonly owner: string | null } | undefined;
 	/** Whose notes it adds to those in use (null: the workspace's): that kind is held to its limit. */
 	readonly adding?: string | null;
 	/** It writes text: the embedding and upkeep runs are queued, and the host woken for them. */
@@ -325,8 +345,12 @@ const insert = (
 		`INSERT INTO sys_memory (id, owner, title, text, saved_by)
 		SELECT uuidv7(), CASE WHEN n.scope = 'personal' THEN $1 END, n.title, n.text, $1
 		FROM jsonb_to_recordset($2::jsonb) AS n(scope text, title text, text text)
-		${replace ? `ON CONFLICT (owner, title) DO UPDATE SET text = excluded.text, saved_by = excluded.saved_by, updated_at = now(),
-			revision = sys_memory.revision + 1, status = 'current', superseded_by = NULL, fus_embedding = NULL` : ''}
+		${
+			replace
+				? `ON CONFLICT (owner, title) DO UPDATE SET text = excluded.text, saved_by = excluded.saved_by, updated_at = now(),
+			revision = sys_memory.revision + 1, status = 'current', superseded_by = NULL, fus_embedding = NULL`
+				: ''
+		}
 		RETURNING id`,
 		owner,
 		JSON.stringify(notes.map(({ scope, title, text }) => ({ scope, title, text })))
@@ -356,7 +380,9 @@ export const remember = Effect.fn('Memory.remember')(function* (
 
 /** A change by revision that touched no note: the one its page showed has moved on. */
 const revised = (touched: number) =>
-	touched === 0 ? Effect.fail(FuselageError.make('conflict', 'commit', GONE)) : Effect.succeed(null);
+	touched === 0
+		? Effect.fail(FuselageError.make('conflict', 'commit', GONE))
+		: Effect.succeed(null);
 /**
  * The page's save: a new note never replaces one under the same title, and an edit only the revision it showed. An
  * administrator edits any member's note from the command center.
@@ -442,7 +468,9 @@ export const forgetNote = Effect.fn('Memory.forgetNote')(function* (
 	const note = yield* reached(ports.db, a, id);
 	if (note === undefined) return { forgotten: 0 };
 	const managed = note.managed ? { titles: [note.title], owner: note.owner } : undefined;
-	return { forgotten: yield* change(ports, a, { action: 'forget', statement: remove([id]), managed }) };
+	return {
+		forgotten: yield* change(ports, a, { action: 'forget', statement: remove([id]), managed })
+	};
 });
 
 /** Norbius's removal: the notes `named` picks out of those this member's Norbius knows; how many there were. */
@@ -461,7 +489,10 @@ export const forget = Effect.fn('Memory.forget')(function* (
 /** Whether the upkeep pass runs, and what its last pass did. */
 export const memoryUpkeep = (db: TenantDbShape) =>
 	db
-		.one(Schema.Struct({ value: Schema.fromJsonString(MemoryUpkeep) }), sql(`SELECT value FROM sys_config WHERE key = '${UPKEEP_KEY}'`))
+		.one(
+			Schema.Struct({ value: Schema.fromJsonString(MemoryUpkeep) }),
+			sql(`SELECT value FROM sys_config WHERE key = '${UPKEEP_KEY}'`)
+		)
 		.pipe(Effect.map(Option.match({ onNone: () => MEMORY_UPKEEP, onSome: ({ value }) => value })));
 
 /** An administrator turns the upkeep pass on or off; turned on, a pass is queued at once. Audited. */

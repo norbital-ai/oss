@@ -83,7 +83,8 @@ export type Pred =
 			readonly field: string;
 			readonly of: 'date' | 'instant';
 			readonly end: 'lo' | 'hi';
-			readonly test: { readonly op: Cmp; readonly arg: Json } | { readonly op: 'null'; readonly is: boolean };
+			readonly test:
+				{ readonly op: Cmp; readonly arg: Json } | { readonly op: 'null'; readonly is: boolean };
 	  }
 	| {
 			readonly t: 'geo';

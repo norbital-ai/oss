@@ -100,7 +100,8 @@ type ScalarOps<M, K, S extends boolean> = {
 	: {}) &
 	(K extends { kind: 'text' } | { kind: 'seq'; pattern: string } ? { like?: string } : {});
 type PeriodLit<K> = Literal<K extends { of: 'date' } ? { kind: 'date' } : { kind: 'instant' }>;
-type End<K, S extends boolean> = PeriodLit<K> | Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S>;
+type End<K, S extends boolean> =
+	PeriodLit<K> | Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S>;
 /** A period argument of `overlaps`/`contained_by`: its ends as literals or parameters. */
 type PeriodArg<K, S extends boolean> = K extends { of: 'date' }
 	? { from: End<K, S>; to: End<K, S> | null }
@@ -108,7 +109,10 @@ type PeriodArg<K, S extends boolean> = K extends { of: 'date' }
 /** One end of a period, by the operators its day or instant takes: `{ slot: { start: { gte, lt } } }`; an open end is null. */
 type EndOps<K> = ScalarOps<never, { kind: K extends { of: 'date' } ? 'date' : 'instant' }, true>;
 /** The operators of one column, chosen by its kind. */
-export type Ops<M, K, S extends boolean = false, Grant = false> = K extends { kind: 'text' | 'enum' | 'ref'; many: true }
+export type Ops<M, K, S extends boolean = false, Grant = false> = K extends {
+	kind: 'text' | 'enum' | 'ref';
+	many: true;
+}
 	? {
 			has?: Literal<K>;
 			eq?: readonly Literal<K>[];
@@ -118,13 +122,18 @@ export type Ops<M, K, S extends boolean = false, Grant = false> = K extends { ki
 	: K extends { kind: 'period' | 'point' | 'json' | 'file' | 'vector' | 'custom' }
 		? K extends { kind: 'period' }
 			? {
-					contains?: (Grant extends true ? K extends { of: 'date' } ? { var: 'today' } : never : never) | PeriodLit<K> | Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S>;
+					contains?:
+						| (Grant extends true ? (K extends { of: 'date' } ? { var: 'today' } : never) : never)
+						| PeriodLit<K>
+						| Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S>;
 					overlaps?: PeriodArg<K, S>;
 					contained_by?: PeriodArg<K, S>;
 					starts_within?: PeriodArg<K, S>;
 					ends_within?: PeriodArg<K, S>;
 					is_null?: boolean;
-				} & (K extends { of: 'date' } ? { from?: EndOps<K>; to?: EndOps<K> } : { start?: EndOps<K>; end?: EndOps<K> })
+				} & (K extends { of: 'date' }
+					? { from?: EndOps<K>; to?: EndOps<K> }
+					: { start?: EndOps<K>; end?: EndOps<K> })
 			: K extends { kind: 'point' }
 				? { near?: readonly [Point, number]; within?: Shape; is_null?: boolean }
 				: K extends { kind: 'json' }
@@ -186,15 +195,16 @@ type ManyWhere<T, X, R, O, S extends boolean> = {
 };
 
 /** Model `M`'s write syncs, by name: each has a state per row. */
-type WriteSync<M> = ExposureSpecOf<M> extends { syncs: infer S }
-	? {
-			[N in keyof S & string]: S[N] extends { with: 'file' }
-				? never
-				: S[N] extends { write: true }
-					? N
-					: never;
-		}[keyof S & string]
-	: never;
+type WriteSync<M> =
+	ExposureSpecOf<M> extends { syncs: infer S }
+		? {
+				[N in keyof S & string]: S[N] extends { with: 'file' }
+					? never
+					: S[N] extends { write: true }
+						? N
+						: never;
+			}[keyof S & string]
+		: never;
 /**
  * `$sync`, at a read's root only (never a policy, a layer or a relation): a row's state with one of its model's write
  * syncs, as its `$sync.<sync>.status` answers: the first of `failed`, `pending` and `ok` a connection's latest delivery
@@ -206,7 +216,11 @@ type SyncWhere<M, X, S extends boolean> = X extends M
 		: {
 				$sync?: {
 					[N in WriteSync<M>]?: {
-						status: ScalarOps<never, { kind: 'enum'; values: readonly ['failed', 'pending', 'ok'] }, S>;
+						status: ScalarOps<
+							never,
+							{ kind: 'enum'; values: readonly ['failed', 'pending', 'ok'] },
+							S
+						>;
 					};
 				};
 			}
@@ -263,8 +277,7 @@ export type StaticWhere<M, Fk = true> = {
 		not?: StaticWhere<M, Fk>;
 	};
 
-type Unsortable =
-	{ kind: 'json' | 'file' | 'custom' | 'vector' | 'point' } | { many: true };
+type Unsortable = { kind: 'json' | 'file' | 'custom' | 'vector' | 'point' } | { many: true };
 /** Fields a read may order by: exposed, ordered kinds (a period by its start), and `id`/`created_at`/`updated_at`; FKs order by id. */
 export type Sortable<C, O = 'default'> = C extends ModelName
 	? | {

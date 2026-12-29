@@ -35,7 +35,10 @@ it("reads a state in the viewer's own words", () => {
 			fields: { status: { kind: 'enum', values: ['pending', 'completed'] } }
 		}
 	};
-	const zh = { 'models.jobs.fields.status.pending': '待处理', 'models.jobs.fields.status.completed': '已完成' };
+	const zh = {
+		'models.jobs.fields.status.pending': '待处理',
+		'models.jobs.fields.status.completed': '已完成'
+	};
 	const t = (key: string) => Object.entries(zh).find(([name]) => name === key)?.[1] ?? key;
 	const words = (where: Json) =>
 		fromWhere(jobs, 'jobs', where)?.map((n) =>
@@ -225,9 +228,9 @@ describe('complex filters in the editor and local arrays', () => {
 							}
 						: where
 				);
-				expect(parsed.map((n) => nodeText(inlineCatalog, 'employees', n, humanize)).join(' and ')).toBe(
-					text
-				);
+				expect(
+					parsed.map((n) => nodeText(inlineCatalog, 'employees', n, humanize)).join(' and ')
+				).toBe(text);
 			}
 		}
 		// bare `not` directly inside a union arm is rejected by fromWhere (would change null/other-arm semantics if lifted)

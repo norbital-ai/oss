@@ -10,7 +10,12 @@ import {
 import { db_error, type Lock } from '@norbital-ai/host-api';
 import type { Json } from '../src/decl/values.ts';
 import type { ApprovalSnapshot } from '../src/protocol/approval-flow.ts';
-import { LIMITS, type GuestOutcome, type Invocation, type Outcome } from '../src/engine/contracts.ts';
+import {
+	LIMITS,
+	type GuestOutcome,
+	type Invocation,
+	type Outcome
+} from '../src/engine/contracts.ts';
 import { PgliteDb, type PgliteClient } from '@norbital-ai/host-api/node';
 import { TestDb } from '../../fuselage-cli/src/test/database.ts';
 import { catalog_of } from '../src/engine/access/pred.ts';
@@ -37,8 +42,8 @@ import { act_one, acts_on, type OneAct } from './support/act-one.ts';
 import { with_each } from './support/guest-each.ts';
 
 const required = <A>(value: A | undefined): A => {
- if (value === undefined) throw new Error('Missing write fixture value.');
- return value;
+	if (value === undefined) throw new Error('Missing write fixture value.');
+	return value;
 };
 let pg: PGlite, db: TenantDb;
 const count = { reads: 0, writes: 0 };
@@ -234,7 +239,10 @@ describe('engine/write: one statement per act', () => {
 	it.effect('an update that changes nothing answers unchanged through the one batch pipeline', () =>
 		Effect.gen(function* () {
 			const id = yield* order('unchanged desk');
-			const { outcome } = yield* run({ verb: 'update', input: [{ target: id, set: { title: 'unchanged desk' } }] });
+			const { outcome } = yield* run({
+				verb: 'update',
+				input: [{ target: id, set: { title: 'unchanged desk' } }]
+			});
 			expect(outcome).toMatchObject({ kind: 'committed', unchanged: [{ model: 'orders', id }] });
 		}).pipe(Effect.provide(fixture))
 	);
@@ -303,21 +311,19 @@ describe('engine/write: one statement per act', () => {
 			}).pipe(Effect.provide(fixture))
 	);
 
-	it.effect(
-		'rateLimited at the commit re-check is a failed commit and is never recorded',
-		() =>
-			Effect.gen(function* () {
-				const rate = [{ rule: 'act', bucket: 'a', limit: 1, windowStart: NOW }];
-				committed((yield* run({ verb: 'create', input: [{ title: 'a' }], rate })).outcome);
-				expect(
-					(yield* run({ verb: 'create', input: [{ title: 'b' }], rate, key: 'r2' })).outcome
-				).toMatchObject({ kind: 'refused', code: 'rate_limited' });
-				expect(
-					yield* rows(
-						`select 1 from fus_idem_outcome o join fus_idem i using (key) where i.key <> ''`
-					)
-				).toHaveLength(1);
-			}).pipe(Effect.provide(fixture))
+	it.effect('rateLimited at the commit re-check is a failed commit and is never recorded', () =>
+		Effect.gen(function* () {
+			const rate = [{ rule: 'act', bucket: 'a', limit: 1, windowStart: NOW }];
+			committed((yield* run({ verb: 'create', input: [{ title: 'a' }], rate })).outcome);
+			expect(
+				(yield* run({ verb: 'create', input: [{ title: 'b' }], rate, key: 'r2' })).outcome
+			).toMatchObject({ kind: 'refused', code: 'rate_limited' });
+			expect(
+				yield* rows(
+					`select 1 from fus_idem_outcome o join fus_idem i using (key) where i.key <> ''`
+				)
+			).toHaveLength(1);
+		}).pipe(Effect.provide(fixture))
 	);
 });
 
@@ -484,8 +490,13 @@ describe('engine/write: model rules', () => {
 					})).outcome
 				).toMatchObject({ code: 'locked' });
 				expect(count.writes).toBe(2);
-				expect((yield* run({ verb: 'delete', input: [{ target: id }] })).outcome).toMatchObject({ code: 'locked' });
-                committed((yield* run({ verb: 'update', input: [{ target: id, set: { status: 'draft' } }] })).outcome);
+				expect((yield* run({ verb: 'delete', input: [{ target: id }] })).outcome).toMatchObject({
+					code: 'locked'
+				});
+				committed(
+					(yield* run({ verb: 'update', input: [{ target: id, set: { status: 'draft' } }] }))
+						.outcome
+				);
 				committed((yield* run({ verb: 'delete', input: [{ target: id }] })).outcome);
 			}).pipe(Effect.provide(fixture))
 	);
@@ -578,8 +589,15 @@ describe('engine/write: the caller', () => {
 			expect(yield* rows(`select title from orders`)).toEqual([]);
 			expect(calls).toHaveLength(1);
 			// the check reads its rows across the guest wire: decimals travel tagged
-			const wired = batch.map(({ title, lines }) => ({ title, lines: lines.map(({ label, amount }) => ({ label, amount })) }));
-			expect(calls[0]).toMatchObject({ kind: 'policy', target: 'p.orders.create', input: wired.map((set) => ({ before: null, set, after: { ...set, status: 'draft' } })) });
+			const wired = batch.map(({ title, lines }) => ({
+				title,
+				lines: lines.map(({ label, amount }) => ({ label, amount }))
+			}));
+			expect(calls[0]).toMatchObject({
+				kind: 'policy',
+				target: 'p.orders.create',
+				input: wired.map((set) => ({ before: null, set, after: { ...set, status: 'draft' } }))
+			});
 			committed(
 				(yield* run(
 					{
@@ -600,11 +618,15 @@ describe('engine/write: the caller', () => {
 });
 
 const callbackRows = (invocation: Invocation) =>
- Schema.decodeUnknownSync(Schema.Array(Schema.Struct({
-  before: Schema.NullOr(Schema.Record(Schema.String, Schema.Json)),
-  set: Schema.Record(Schema.String, Schema.Json),
-  after: Schema.Record(Schema.String, Schema.Json)
- })))(invocation.input).map(({ set }) => set);
+	Schema.decodeUnknownSync(
+		Schema.Array(
+			Schema.Struct({
+				before: Schema.NullOr(Schema.Record(Schema.String, Schema.Json)),
+				set: Schema.Record(Schema.String, Schema.Json),
+				after: Schema.Record(Schema.String, Schema.Json)
+			})
+		)
+	)(invocation.input).map(({ set }) => set);
 
 function callbackEngine(
 	body: (inv: Invocation) => GuestOutcome,
@@ -768,10 +790,14 @@ describe('engine/write: approval hook points', () => {
 					route: (request) =>
 						Effect.sync(() => {
 							routes.push(request);
-							return { request_id, route: snapshot, pieces: (c: Chain) => {
-				// the commit reads the opened request from the approval engine's `ap_state` piece; this seam persists none
-				c.cte('ap_state', "SELECT NULL::uuid AS id, '[]'::jsonb AS records WHERE false");
-			} };
+							return {
+								request_id,
+								route: snapshot,
+								pieces: (c: Chain) => {
+									// the commit reads the opened request from the approval engine's `ap_state` piece; this seam persists none
+									c.cte('ap_state', "SELECT NULL::uuid AS id, '[]'::jsonb AS records WHERE false");
+								}
+							};
 						}),
 					resubmit: () => Effect.die('This create does not resubmit an approval request')
 				};
@@ -934,7 +960,8 @@ describe('engine/write: seed mode (X-13)', () => {
 	);
 	it.effect('derives roll-ups a page of 2000 parents per step, however many a seed holds', () =>
 		Effect.gen(function* () {
-			const id = (group: string, i: number) => `0199a000-0000-4000-${group}-${String(i).padStart(12, '0')}`;
+			const id = (group: string, i: number) =>
+				`0199a000-0000-4000-${group}-${String(i).padStart(12, '0')}`;
 			const orders = Array.from({ length: 2001 }, (_, i) => ({
 				id: id('8001', i),
 				title: `paged ${i}`,
@@ -944,7 +971,12 @@ describe('engine/write: seed mode (X-13)', () => {
 			}));
 			const pack = {
 				orders,
-				lines: orders.map((order, i) => ({ id: id('8002', i), label: 'a', amount: '3', order: order.id }))
+				lines: orders.map((order, i) => ({
+					id: id('8002', i),
+					label: 'a',
+					amount: '3',
+					order: order.id
+				}))
 			};
 			const restore = yield* restorer(manifest, db, restore_source(pack), NOW);
 			const steps: boolean[] = [];
@@ -952,7 +984,9 @@ describe('engine/write: seed mode (X-13)', () => {
 			while (more) steps.push((more = yield* restore.step));
 			// orders, lines, two pages of roll-ups, then the comparison and counters
 			expect(steps).toEqual([true, true, true, true, false]);
-			expect(yield* one(`select count(*)::int as n from orders where total = 3`)).toEqual({ n: 2001 });
+			expect(yield* one(`select count(*)::int as n from orders where total = 3`)).toEqual({
+				n: 2001
+			});
 			// a wrong given total on a later page is still caught
 			const again = Array.from({ length: 2001 }, (_, i) => ({
 				id: id('8003', i),
@@ -961,9 +995,15 @@ describe('engine/write: seed mode (X-13)', () => {
 				status: 'submitted',
 				total: i === 2000 ? '4' : '3.00'
 			}));
-			const lines = again.map((order, i) => ({ id: id('8004', i), label: 'a', amount: '3', order: order.id }));
+			const lines = again.map((order, i) => ({
+				id: id('8004', i),
+				label: 'a',
+				amount: '3',
+				order: order.id
+			}));
 			expect(
-				(yield* Effect.flip(seed(manifest, db, restore_source({ orders: again, lines }), NOW))).message
+				(yield* Effect.flip(seed(manifest, db, restore_source({ orders: again, lines }), NOW)))
+					.message
 			).toMatch(/SeedDrift|total/);
 		}).pipe(Effect.provide(fixture))
 	);
@@ -1113,202 +1153,270 @@ describe('engine/write: field kinds the template migration found (arcs, json sha
 	);
 });
 
-it.live(
-	'callback-read-race: the loser replays once, re-reads the moved quota, and refuses',
-	() =>
-		Effect.gen(function* () {
-			const { db } = yield* open(ext);
-			const orders = manifest.exposures['orders'];
-			if (orders?.create === undefined)
-				throw new Error('The race fixture has no orders create contract');
-			const callbacks: EngineManifest = {
-				...manifest,
-				exposures: {
-					...manifest.exposures,
-					orders: { ...orders, create: { ...orders.create, transform: true } }
-				}
-			};
-			// orders are capped at two: the create callback counts them and refuses the third
-			let invoked = 0,
-				arrived = 0;
-			const both = yield* Deferred.make<void>();
-			const guest: GuestShape = with_each({
-				invokeProgram: () =>
-					Effect.die(new Error('This fixture does not execute supplied guest programs.')),
-				invoke: (inv, bridge) =>
-					Effect.gen(function* () {
-						const racing = ++invoked === 2 || invoked === 3;
-						const [a] = yield* bridge.cross([
-							{
-								_tag: 'read',
-								read: yield* aggregate(catalog_of(callbacks), 'orders', { count: true }).pipe(
-									Effect.mapError(from_store)
-								)
-							}
-						]);
-						if (a?.ok !== true)
-							return yield* Effect.fail(
-								FuselageError.make('bad_answer', 'guest', 'The quota read failed.')
-							);
-						const { count: n } = yield* Schema.decodeUnknownEffect(
-							Schema.Struct({ count: Schema.Number })
-						)(a.value).pipe(
-							Effect.mapError((error) => FuselageError.make('bad_answer', 'guest', error.message, error))
-						);
-						if (racing) {
-							if (++arrived === 2) yield* Deferred.succeed(both, undefined);
-							yield* Deferred.await(both);
+it.live('callback-read-race: the loser replays once, re-reads the moved quota, and refuses', () =>
+	Effect.gen(function* () {
+		const { db } = yield* open(ext);
+		const orders = manifest.exposures['orders'];
+		if (orders?.create === undefined)
+			throw new Error('The race fixture has no orders create contract');
+		const callbacks: EngineManifest = {
+			...manifest,
+			exposures: {
+				...manifest.exposures,
+				orders: { ...orders, create: { ...orders.create, transform: true } }
+			}
+		};
+		// orders are capped at two: the create callback counts them and refuses the third
+		let invoked = 0,
+			arrived = 0;
+		const both = yield* Deferred.make<void>();
+		const guest: GuestShape = with_each({
+			invokeProgram: () =>
+				Effect.die(new Error('This fixture does not execute supplied guest programs.')),
+			invoke: (inv, bridge) =>
+				Effect.gen(function* () {
+					const racing = ++invoked === 2 || invoked === 3;
+					const [a] = yield* bridge.cross([
+						{
+							_tag: 'read',
+							read: yield* aggregate(catalog_of(callbacks), 'orders', { count: true }).pipe(
+								Effect.mapError(from_store)
+							)
 						}
-						const outcome: GuestOutcome =
-							n >= 2 ? { kind: 'refused', message: 'quota' } : { kind: 'ok', output: callbackRows(inv) };
-						return outcome;
-					}).pipe(Effect.orDie)
-			});
-			const e = { manifest: callbacks, db, guest, bridge: bridge_on(db, callbacks) };
-			const create = (title: string) =>
-				act_one(e, {
-					model: 'orders',
-					verb: 'create',
-					input: [{ title }],
-					key: title,
-					issuedAt: NOW,
-					authority: admin,
-					bindings: { now: NOW, today: TODAY, tz: 'UTC' },
-					invocationId: `inv-${title}`
-				});
-			yield* create('first');
-			const [a, b] = yield* Effect.all([create('a'), create('b')], { concurrency: 'unbounded' });
-			expect(
-				[a.outcome, b.outcome]
-					.map((o) => (o.kind === 'refused' ? `refused:${o.message}` : o.kind))
-					.sort()
-			).toEqual(['committed', 'refused:quota']);
-			expect(
-				yield* db.value(Schema.Number, {
-					text: 'select count(*)::int as n from orders',
-					params: []
-				})
-			).toBe(2);
-			expect(invoked).toBe(4); // 'first', a, b, and b's one replay
-		})
-);
-
-describe('engine/write: release audit reproductions', () => {
-	it.effect('F: two acts on disjoint fields of one row both commit; overlapping fields still conflict', () =>
-		Effect.gen(function* () {
-			const id = yield* order('disjoint');
-			const seen = Number((yield* one(`select revision from orders where id = '${id}'`))['revision']);
-			const edit = (set: { note?: string; title?: string }) =>
-				run({ verb: 'update', input: [{ target: id, set }], observed: { [id]: seen } });
-			const [note, title] = yield* Effect.all([edit({ note: 'mine' }), edit({ title: 'theirs' })], {
-				concurrency: 'unbounded'
-			});
-			committed(note.outcome);
-			committed(title.outcome);
-			expect(yield* one(`select note, title, revision from orders where id = '${id}'`)).toEqual({
-				note: 'mine',
-				title: 'theirs',
-				revision: seen + 2
-			});
-			// both observed `seen`: the second to set `note` meets the first's change to it
-			const now = seen + 2;
-			const outcomes = yield* Effect.all(
-				[
-					run({ verb: 'update', input: [{ target: id, set: { note: 'a' } }], observed: { [id]: now } }),
-					run({ verb: 'update', input: [{ target: id, set: { note: 'b', title: 'c' } }], observed: { [id]: now } })
-				],
-				{ concurrency: 'unbounded' }
-			);
-			expect(outcomes.map((r) => r.outcome.kind).sort()).toEqual(['committed', 'conflict']);
-		}).pipe(Effect.provide(fixture))
-	);
-
-	it.effect('F: a write whose callback read a field another write has since moved fails as a conflict', () =>
-		Effect.gen(function* () {
-			const orders = required(manifest.exposures['orders']?.update);
-			const reading: EngineManifest = {
-				...manifest,
-				exposures: {
-					...manifest.exposures,
-					orders: { ...required(manifest.exposures['orders']), update: { ...orders, transform: true } }
-				}
-			};
-			// the update's transform reads the orders' notes (a balance), then writes what it was given
-			const guest: GuestShape = with_each({
-				invokeProgram: () =>
-					Effect.die(new Error('This fixture does not execute supplied guest programs.')),
-				invoke: (inv, bridge) =>
-					Effect.gen(function* () {
-						const query = yield* read(catalog_of(reading), 'orders', { all: true, select: { note: true } }).pipe(
-							Effect.mapError(from_store)
+					]);
+					if (a?.ok !== true)
+						return yield* Effect.fail(
+							FuselageError.make('bad_answer', 'guest', 'The quota read failed.')
 						);
-						const [answer] = yield* bridge.cross([{ _tag: 'read', read: query }]);
-						if (answer?.ok !== true) return yield* FuselageError.make('bad_answer', 'guest', 'The read failed.');
-						const outcome: GuestOutcome = { kind: 'ok', output: callbackRows(inv) };
-						return outcome;
-					}).pipe(Effect.orDie)
-			});
-			const engine = { manifest: reading, guest, bridge: bridge_on(db, reading) };
-			const id = yield* order('read');
-			const seen = Number((yield* one(`select revision from orders where id = '${id}'`))['revision']);
-			committed((yield* run({ verb: 'update', input: [{ target: id, set: { note: 'moved' } }] })).outcome);
-			const late = yield* run(
-				{ verb: 'update', input: [{ target: id, set: { title: 'late' } }], observed: { [id]: seen } },
-				engine
-			);
-			expect(late.outcome).toEqual({ kind: 'conflict', records: [{ model: 'orders', id }] });
-			// a sibling act's callback reading the table counts too: here only the create reads, the stale update does not
-			const create = required(manifest.exposures['orders']?.create);
-			const sibling: EngineManifest = {
-				...manifest,
-				exposures: {
-					...manifest.exposures,
-					orders: { ...required(manifest.exposures['orders']), create: { ...create, transform: true } }
-				}
-			};
-			const batch = yield* acts_on({ manifest: sibling, db, guest, bridge: bridge_on(db, sibling) })({
-				from: 'Client',
-				name: 'orders.batch',
-				key: 'sibling-read',
+					const { count: n } = yield* Schema.decodeUnknownEffect(
+						Schema.Struct({ count: Schema.Number })
+					)(a.value).pipe(
+						Effect.mapError((error) =>
+							FuselageError.make('bad_answer', 'guest', error.message, error)
+						)
+					);
+					if (racing) {
+						if (++arrived === 2) yield* Deferred.succeed(both, undefined);
+						yield* Deferred.await(both);
+					}
+					const outcome: GuestOutcome =
+						n >= 2
+							? { kind: 'refused', message: 'quota' }
+							: { kind: 'ok', output: callbackRows(inv) };
+					return outcome;
+				}).pipe(Effect.orDie)
+		});
+		const e = { manifest: callbacks, db, guest, bridge: bridge_on(db, callbacks) };
+		const create = (title: string) =>
+			act_one(e, {
+				model: 'orders',
+				verb: 'create',
+				input: [{ title }],
+				key: title,
 				issuedAt: NOW,
 				authority: admin,
 				bindings: { now: NOW, today: TODAY, tz: 'UTC' },
-				invocationId: 'inv-sibling-read',
-				acts: [
-					{ model: 'orders', verb: 'create', input: [{ title: 'receipt' }] },
-					{ model: 'orders', verb: 'update', input: [{ target: id, set: { title: 'late' } }], observed: { [id]: seen } }
-				]
+				invocationId: `inv-${title}`
 			});
-			expect(batch.outcome).toEqual({ kind: 'conflict', records: [{ model: 'orders', id }] });
-			expect((yield* one(`select title from orders where id = '${id}'`))['title']).toBe('read');
-			// neither reading nor setting the moved field, the same update commits
-			committed(
-				(yield* run({ verb: 'update', input: [{ target: id, set: { title: 'late' } }], observed: { [id]: seen } }))
-					.outcome
-			);
-		}).pipe(Effect.provide(fixture))
+		yield* create('first');
+		const [a, b] = yield* Effect.all([create('a'), create('b')], { concurrency: 'unbounded' });
+		expect(
+			[a.outcome, b.outcome]
+				.map((o) => (o.kind === 'refused' ? `refused:${o.message}` : o.kind))
+				.sort()
+		).toEqual(['committed', 'refused:quota']);
+		expect(
+			yield* db.value(Schema.Number, {
+				text: 'select count(*)::int as n from orders',
+				params: []
+			})
+		).toBe(2);
+		expect(invoked).toBe(4); // 'first', a, b, and b's one replay
+	})
+);
+
+describe('engine/write: release audit reproductions', () => {
+	it.effect(
+		'F: two acts on disjoint fields of one row both commit; overlapping fields still conflict',
+		() =>
+			Effect.gen(function* () {
+				const id = yield* order('disjoint');
+				const seen = Number(
+					(yield* one(`select revision from orders where id = '${id}'`))['revision']
+				);
+				const edit = (set: { note?: string; title?: string }) =>
+					run({ verb: 'update', input: [{ target: id, set }], observed: { [id]: seen } });
+				const [note, title] = yield* Effect.all(
+					[edit({ note: 'mine' }), edit({ title: 'theirs' })],
+					{
+						concurrency: 'unbounded'
+					}
+				);
+				committed(note.outcome);
+				committed(title.outcome);
+				expect(yield* one(`select note, title, revision from orders where id = '${id}'`)).toEqual({
+					note: 'mine',
+					title: 'theirs',
+					revision: seen + 2
+				});
+				// both observed `seen`: the second to set `note` meets the first's change to it
+				const now = seen + 2;
+				const outcomes = yield* Effect.all(
+					[
+						run({
+							verb: 'update',
+							input: [{ target: id, set: { note: 'a' } }],
+							observed: { [id]: now }
+						}),
+						run({
+							verb: 'update',
+							input: [{ target: id, set: { note: 'b', title: 'c' } }],
+							observed: { [id]: now }
+						})
+					],
+					{ concurrency: 'unbounded' }
+				);
+				expect(outcomes.map((r) => r.outcome.kind).sort()).toEqual(['committed', 'conflict']);
+			}).pipe(Effect.provide(fixture))
 	);
 
-	it.effect('E: a child written since the header was read moves its revision without conflicting its editor', () =>
-		Effect.gen(function* () {
-			const id = yield* order('header', [{ label: 'a', amount: '1' }]);
-			const seen = Number((yield* one(`select revision from orders where id = '${id}'`))['revision']);
-			committed(
-				(yield* run({ model: 'lines', verb: 'create', input: [{ label: 'b', amount: '2', order: id }] })).outcome
-			);
-			expect(Number((yield* one(`select revision from orders where id = '${id}'`))['revision'])).toBe(seen + 1);
-			committed(
-				(yield* run({ verb: 'update', input: [{ target: id, set: { note: 'edited' } }], observed: { [id]: seen } }))
-					.outcome
-			);
-			// a change to the header's own fields since is still a conflict
-			const now = Number((yield* one(`select revision from orders where id = '${id}'`))['revision']);
-			committed((yield* run({ verb: 'update', input: [{ target: id, set: { note: 'again' } }] })).outcome);
-			expect(
-				(yield* run({ verb: 'update', input: [{ target: id, set: { note: 'stale' } }], observed: { [id]: now } }))
-					.outcome
-			).toMatchObject({ kind: 'conflict' });
-		}).pipe(Effect.provide(fixture))
+	it.effect(
+		'F: a write whose callback read a field another write has since moved fails as a conflict',
+		() =>
+			Effect.gen(function* () {
+				const orders = required(manifest.exposures['orders']?.update);
+				const reading: EngineManifest = {
+					...manifest,
+					exposures: {
+						...manifest.exposures,
+						orders: {
+							...required(manifest.exposures['orders']),
+							update: { ...orders, transform: true }
+						}
+					}
+				};
+				// the update's transform reads the orders' notes (a balance), then writes what it was given
+				const guest: GuestShape = with_each({
+					invokeProgram: () =>
+						Effect.die(new Error('This fixture does not execute supplied guest programs.')),
+					invoke: (inv, bridge) =>
+						Effect.gen(function* () {
+							const query = yield* read(catalog_of(reading), 'orders', {
+								all: true,
+								select: { note: true }
+							}).pipe(Effect.mapError(from_store));
+							const [answer] = yield* bridge.cross([{ _tag: 'read', read: query }]);
+							if (answer?.ok !== true)
+								return yield* FuselageError.make('bad_answer', 'guest', 'The read failed.');
+							const outcome: GuestOutcome = { kind: 'ok', output: callbackRows(inv) };
+							return outcome;
+						}).pipe(Effect.orDie)
+				});
+				const engine = { manifest: reading, guest, bridge: bridge_on(db, reading) };
+				const id = yield* order('read');
+				const seen = Number(
+					(yield* one(`select revision from orders where id = '${id}'`))['revision']
+				);
+				committed(
+					(yield* run({ verb: 'update', input: [{ target: id, set: { note: 'moved' } }] })).outcome
+				);
+				const late = yield* run(
+					{
+						verb: 'update',
+						input: [{ target: id, set: { title: 'late' } }],
+						observed: { [id]: seen }
+					},
+					engine
+				);
+				expect(late.outcome).toEqual({ kind: 'conflict', records: [{ model: 'orders', id }] });
+				// a sibling act's callback reading the table counts too: here only the create reads, the stale update does not
+				const create = required(manifest.exposures['orders']?.create);
+				const sibling: EngineManifest = {
+					...manifest,
+					exposures: {
+						...manifest.exposures,
+						orders: {
+							...required(manifest.exposures['orders']),
+							create: { ...create, transform: true }
+						}
+					}
+				};
+				const batch = yield* acts_on({
+					manifest: sibling,
+					db,
+					guest,
+					bridge: bridge_on(db, sibling)
+				})({
+					from: 'Client',
+					name: 'orders.batch',
+					key: 'sibling-read',
+					issuedAt: NOW,
+					authority: admin,
+					bindings: { now: NOW, today: TODAY, tz: 'UTC' },
+					invocationId: 'inv-sibling-read',
+					acts: [
+						{ model: 'orders', verb: 'create', input: [{ title: 'receipt' }] },
+						{
+							model: 'orders',
+							verb: 'update',
+							input: [{ target: id, set: { title: 'late' } }],
+							observed: { [id]: seen }
+						}
+					]
+				});
+				expect(batch.outcome).toEqual({ kind: 'conflict', records: [{ model: 'orders', id }] });
+				expect((yield* one(`select title from orders where id = '${id}'`))['title']).toBe('read');
+				// neither reading nor setting the moved field, the same update commits
+				committed(
+					(yield* run({
+						verb: 'update',
+						input: [{ target: id, set: { title: 'late' } }],
+						observed: { [id]: seen }
+					})).outcome
+				);
+			}).pipe(Effect.provide(fixture))
+	);
+
+	it.effect(
+		'E: a child written since the header was read moves its revision without conflicting its editor',
+		() =>
+			Effect.gen(function* () {
+				const id = yield* order('header', [{ label: 'a', amount: '1' }]);
+				const seen = Number(
+					(yield* one(`select revision from orders where id = '${id}'`))['revision']
+				);
+				committed(
+					(yield* run({
+						model: 'lines',
+						verb: 'create',
+						input: [{ label: 'b', amount: '2', order: id }]
+					})).outcome
+				);
+				expect(
+					Number((yield* one(`select revision from orders where id = '${id}'`))['revision'])
+				).toBe(seen + 1);
+				committed(
+					(yield* run({
+						verb: 'update',
+						input: [{ target: id, set: { note: 'edited' } }],
+						observed: { [id]: seen }
+					})).outcome
+				);
+				// a change to the header's own fields since is still a conflict
+				const now = Number(
+					(yield* one(`select revision from orders where id = '${id}'`))['revision']
+				);
+				committed(
+					(yield* run({ verb: 'update', input: [{ target: id, set: { note: 'again' } }] })).outcome
+				);
+				expect(
+					(yield* run({
+						verb: 'update',
+						input: [{ target: id, set: { note: 'stale' } }],
+						observed: { [id]: now }
+					})).outcome
+				).toMatchObject({ kind: 'conflict' });
+			}).pipe(Effect.provide(fixture))
 	);
 
 	it.effect('A1.11: a restore statement trusts only the rows it restores', () =>
@@ -1316,7 +1424,10 @@ describe('engine/write: release audit reproductions', () => {
 			const a = yield* order('restored'),
 				b = yield* order('bystander');
 			for (const id of [a, b])
-				committed((yield* run({ verb: 'update', input: [{ target: id, set: { status: 'submitted' } }] })).outcome);
+				committed(
+					(yield* run({ verb: 'update', input: [{ target: id, set: { status: 'submitted' } }] }))
+						.outcome
+				);
 			const retitle = (rows: readonly string[]) =>
 				Effect.tryPromise({
 					try: () =>

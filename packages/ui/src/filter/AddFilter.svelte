@@ -73,8 +73,7 @@
 					open = false;
 					on_group();
 				}}
-				>{msg(fuselage, 'view.addSet')}<span
-					class="text-muted-foreground mt-0.5 block text-xs"
+				>{msg(fuselage, 'view.addSet')}<span class="text-muted-foreground mt-0.5 block text-xs"
 					>{msg(fuselage, 'view.addSetHelp')}</span
 				></button
 			>

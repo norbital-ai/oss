@@ -60,9 +60,10 @@ export const messaging: (
 	const native = (def: TransportDef): TransportPort => ({
 		send: (_kind, message, signal) => run(def.send(message), { signal })
 	});
-	const twilio = phone === null || phone.provider === 'log'
-		? undefined
-		: { accountSid: phone.account_sid, authToken: phone.auth_token };
+	const twilio =
+		phone === null || phone.provider === 'log'
+			? undefined
+			: { accountSid: phone.account_sid, authToken: phone.auth_token };
 	const verifier = twilio === undefined ? undefined : yield* twilioVerify(twilio);
 	const members: Pick<Facilities['transactional'], 'mail' | 'sms' | 'phone' | 'fixed_codes'> = {
 		mail: email.provider === 'log' ? logged('mail', log) : native(resendMail(email)),

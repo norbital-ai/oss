@@ -20,69 +20,137 @@ const unknown_program = (body: unknown): Promise<unknown> => {
 };
 
 describe('canonical guest error families', () => {
-	it.effect('unknown module executables fail honestly at the iterator and Effect yield boundary', () =>
-		Effect.gen(function* () {
-			for (const [body, message] of [
-				[() => ({}), 'must return a generator iterator'],
-				[() => ({ next: () => null }), 'returned an invalid iterator result'],
-				[() => ({ next: () => ({ done: 'no', value: Effect.void }) }), 'returned an invalid iterator result'],
-				[function* () { yield 1; return 2; }, 'must yield Effects']
-			] as const) {
-				const failure = yield* Effect.flip(Effect.tryPromise({ try: () => unknown_program(body), catch: (error) => error }));
-				expect(failure).toBeInstanceOf(TypeError);
-				expect(failure).toMatchObject({ message: expect.stringContaining(message) });
-			}
-		})
+	it.effect(
+		'unknown module executables fail honestly at the iterator and Effect yield boundary',
+		() =>
+			Effect.gen(function* () {
+				for (const [body, message] of [
+					[() => ({}), 'must return a generator iterator'],
+					[() => ({ next: () => null }), 'returned an invalid iterator result'],
+					[
+						() => ({ next: () => ({ done: 'no', value: Effect.void }) }),
+						'returned an invalid iterator result'
+					],
+					[
+						function* () {
+							yield 1;
+							return 2;
+						},
+						'must yield Effects'
+					]
+				] as const) {
+					const failure = yield* Effect.flip(
+						Effect.tryPromise({ try: () => unknown_program(body), catch: (error) => error })
+					);
+					expect(failure).toBeInstanceOf(TypeError);
+					expect(failure).toMatchObject({ message: expect.stringContaining(message) });
+				}
+			})
 	);
 
-	it.effect('the native Effect iterator retains nested returns, throws, finalizers and interruption', () =>
-		Effect.gen(function* () {
-			const events: string[] = [];
-			const result = yield* Effect.promise(() => runBody(function* () {
-				try {
-					const base = yield* Effect.succeed(3);
-					return yield* Effect.gen(function* () { return (yield* Effect.succeed(base)) + 2; }).pipe(
-						Effect.ensuring(Effect.sync(() => { events.push('success-finalizer'); }))
-					);
-				} finally { events.push('success-finally'); }
-			}));
-			expect(result).toBe(5);
-			expect(events).toEqual(['success-finalizer', 'success-finally']);
-			const refusal = yield* Effect.flip(Effect.tryPromise({
-				try: () => runBody(function* () {
-					return yield* Effect.fail(new Refusal({ message: 'No write.' })).pipe(
-						Effect.ensuring(Effect.sync(() => { events.push('failure-finalizer'); }))
-					);
-				}), catch: (error) => error
-			}));
-			expect(refusal).toMatchObject({ kind: 'refused', message: 'No write.' });
-			const interrupted = yield* Effect.flip(Effect.tryPromise({
-				try: () => runBody(function* () {
-					return yield* Effect.interrupt.pipe(Effect.ensuring(Effect.sync(() => { events.push('interrupt-finalizer'); })));
-				}), catch: (error) => error
-			}));
-			expect(interrupted).toMatchObject({ message: 'interrupted' });
-			const defect = new Error('Thrown from the body.');
-			const thrown = yield* Effect.flip(Effect.tryPromise({
-				try: () => runBody(function* () { yield* Effect.void; throw defect; }), catch: (error) => error
-			}));
-			expect(thrown).toBe(defect);
-			expect(events).toEqual(['success-finalizer', 'success-finally', 'failure-finalizer', 'interrupt-finalizer']);
-		})
+	it.effect(
+		'the native Effect iterator retains nested returns, throws, finalizers and interruption',
+		() =>
+			Effect.gen(function* () {
+				const events: string[] = [];
+				const result = yield* Effect.promise(() =>
+					runBody(function* () {
+						try {
+							const base = yield* Effect.succeed(3);
+							return yield* Effect.gen(function* () {
+								return (yield* Effect.succeed(base)) + 2;
+							}).pipe(
+								Effect.ensuring(
+									Effect.sync(() => {
+										events.push('success-finalizer');
+									})
+								)
+							);
+						} finally {
+							events.push('success-finally');
+						}
+					})
+				);
+				expect(result).toBe(5);
+				expect(events).toEqual(['success-finalizer', 'success-finally']);
+				const refusal = yield* Effect.flip(
+					Effect.tryPromise({
+						try: () =>
+							runBody(function* () {
+								return yield* Effect.fail(new Refusal({ message: 'No write.' })).pipe(
+									Effect.ensuring(
+										Effect.sync(() => {
+											events.push('failure-finalizer');
+										})
+									)
+								);
+							}),
+						catch: (error) => error
+					})
+				);
+				expect(refusal).toMatchObject({ kind: 'refused', message: 'No write.' });
+				const interrupted = yield* Effect.flip(
+					Effect.tryPromise({
+						try: () =>
+							runBody(function* () {
+								return yield* Effect.interrupt.pipe(
+									Effect.ensuring(
+										Effect.sync(() => {
+											events.push('interrupt-finalizer');
+										})
+									)
+								);
+							}),
+						catch: (error) => error
+					})
+				);
+				expect(interrupted).toMatchObject({ message: 'interrupted' });
+				const defect = new Error('Thrown from the body.');
+				const thrown = yield* Effect.flip(
+					Effect.tryPromise({
+						try: () =>
+							runBody(function* () {
+								yield* Effect.void;
+								throw defect;
+							}),
+						catch: (error) => error
+					})
+				);
+				expect(thrown).toBe(defect);
+				expect(events).toEqual([
+					'success-finalizer',
+					'success-finally',
+					'failure-finalizer',
+					'interrupt-finalizer'
+				]);
+			})
 	);
 
 	it.effect('the invocation config provider remains available to native Config effects', () =>
 		Effect.acquireUseRelease(
-			Effect.sync(() => Object.getOwnPropertyDescriptor(globalThis, Symbol.for('norbital.fuselage.secrets'))),
-			() => Effect.gen(function* () {
-				Object.defineProperty(globalThis, Symbol.for('norbital.fuselage.secrets'), { value: { TOKEN: 'kept' }, configurable: true });
-				expect(yield* Effect.promise(() => runBody(function* () { return yield* Config.String('TOKEN'); }))).toBe('kept');
-			}),
-			(previous) => Effect.sync(() => {
-				const key = Symbol.for('norbital.fuselage.secrets');
-				if (previous === undefined) Reflect.deleteProperty(globalThis, key);
-				else Object.defineProperty(globalThis, key, previous);
-			})
+			Effect.sync(() =>
+				Object.getOwnPropertyDescriptor(globalThis, Symbol.for('norbital.fuselage.secrets'))
+			),
+			() =>
+				Effect.gen(function* () {
+					Object.defineProperty(globalThis, Symbol.for('norbital.fuselage.secrets'), {
+						value: { TOKEN: 'kept' },
+						configurable: true
+					});
+					expect(
+						yield* Effect.promise(() =>
+							runBody(function* () {
+								return yield* Config.String('TOKEN');
+							})
+						)
+					).toBe('kept');
+				}),
+			(previous) =>
+				Effect.sync(() => {
+					const key = Symbol.for('norbital.fuselage.secrets');
+					if (previous === undefined) Reflect.deleteProperty(globalThis, key);
+					else Object.defineProperty(globalThis, key, previous);
+				})
 		)
 	);
 	it('the public API reexports the canonical constructors and decoders', () => {
@@ -109,9 +177,9 @@ describe('canonical guest error families', () => {
 				})
 			)
 		).toBeInstanceOf(Errors.ActConflict);
-		expect(Option.getOrThrow(Act.act_failure({ kind: 'unknown', invocation: 'i1' }))).toBeInstanceOf(
-			Act.ActUnknown
-		);
+		expect(
+			Option.getOrThrow(Act.act_failure({ kind: 'unknown', invocation: 'i1' }))
+		).toBeInstanceOf(Act.ActUnknown);
 		for (const invalid of [
 			{ kind: 'refused', code: 7, message: 'taken' },
 			{ kind: 'conflict', records: [{ model: 'jobs', id: 7 }] },
@@ -124,7 +192,9 @@ describe('canonical guest error families', () => {
 
 	it('facility and declared-read failures retain their schema validation', () => {
 		expect(
-			Option.getOrThrow(Facility.facility_failure({ kind: 'timeout', message: 'slow', status: 504 }))
+			Option.getOrThrow(
+				Facility.facility_failure({ kind: 'timeout', message: 'slow', status: 504 })
+			)
 		).toBeInstanceOf(Errors.FacilityFailure);
 		expect(
 			Option.getOrThrow(
@@ -140,7 +210,9 @@ describe('canonical guest error families', () => {
 		expect(
 			Option.getOrThrow(Read.read_failure({ kind: 'fuselage', code: 'forbidden', message: 'no' }))
 		).toBeInstanceOf(Errors.ReadFailed);
-		expect(Option.isNone(Read.read_failure({ kind: 'fuselage', code: 7, message: 'no' }))).toBe(true);
+		expect(Option.isNone(Read.read_failure({ kind: 'fuselage', code: 7, message: 'no' }))).toBe(
+			true
+		);
 		expect(
 			Option.isNone(Read.read_failure({ kind: 'other', code: 'forbidden', message: 'no' }))
 		).toBe(true);

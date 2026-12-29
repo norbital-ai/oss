@@ -23,6 +23,7 @@ export default app({
 ```
 
 Common UI props (host renders `AppShell` automatically — pages never import it):
+
 - `<Table {ctx} of="<model>" where? order_by? columns? actions? toolbar? empty? on_open? fit_content? selection_matrix_aggregation? inline_edit? />` — `fit_content` fits a short table's columns to their values. 2D cell-matrix drag/Shift selection and TSV copy are always enabled on every table (browse-first single click still opens records; `inline_edit` stays opt-in). Pass explicit `selection_matrix_aggregation={{ <col>: sum_money('Total') }}` (using built-in exact `BigDecimal` hooks `sum_money`, `sum_quantity_by_unit`, `sum_number` from `@norbital-ai/ui`, or a custom `(cells, context) => ({ label, value })` / list / `null`) to render discrete matrix aggregations in the pagination footer — there is no implicit column summation. `actions` takes `RowAction<R>[]` (`{ label, confirm?, run(row) }`, where `run` returns an `Effect` or `void`).
 - `<Board {ctx} of="<model>" by="<state_field>" card={['<f1>', '<f2>']} lanes? where? order_by? toolbar? on_open? />` — `card` is a tuple of ≤4 field names or a snippet `[{ row }]`.
 - `<RecordShell {ctx} of="<model>" mode={view.mode} {...record === null ? {} : { id: record.id }}>` wrapping `<Form {ctx} of="<model>" ...>` with `<Section icon="lucide:<icon>" title="...">`, `<Field {ctx} name="..." />`, and child `<Table {ctx} of="<child>" where={{ <parent>: { eq: record.id } }} />` (see `starters/representation.md`).

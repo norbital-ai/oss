@@ -23,7 +23,11 @@ export const tokenCache = <E, K = void>(
 					Exit.isSuccess(exit) && Number.isFinite(exit.value.ttl) ? Math.max(0, exit.value.ttl) : 0
 			}),
 			(cache) => ({
-				get: (key: K) => withClock(Effect.map(Cache.get(cache, key), (t) => t.token), clock),
+				get: (key: K) =>
+					withClock(
+						Effect.map(Cache.get(cache, key), (t) => t.token),
+						clock
+					),
 				invalidate: withClock(Cache.invalidateAll(cache), clock)
 			})
 		),

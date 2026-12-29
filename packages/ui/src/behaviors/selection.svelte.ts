@@ -59,7 +59,9 @@ export function create_selection(options: SelectionOptions) {
 	let internal = $state.raw<readonly string[]>(options.default_selected ?? []);
 	let anchor: Anchor | null = null;
 
-	const mode = $derived(typeof options.mode === 'function' ? options.mode() : (options.mode ?? 'single'));
+	const mode = $derived(
+		typeof options.mode === 'function' ? options.mode() : (options.mode ?? 'single')
+	);
 	const selected = $derived(options.selected ? options.selected() : internal);
 	const selectedSet = $derived(new Set(selected));
 	const selectable = (key: string) => options.selectable?.(key) ?? true;
@@ -96,9 +98,7 @@ export function create_selection(options: SelectionOptions) {
 			anchor = next.length > 0 ? { key, base: next } : null;
 			return;
 		}
-		const next = selectedSet.has(key)
-			? selected.filter((k) => k !== key)
-			: [...selected, key];
+		const next = selectedSet.has(key) ? selected.filter((k) => k !== key) : [...selected, key];
 		commit(next);
 		anchor = { key, base: next };
 	}

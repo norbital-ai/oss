@@ -21,7 +21,8 @@ function makeRows(count: number): ColumnRow[] {
 			i < 50
 				? `Item ${i}`
 				: `Very long product specification name #${i} that would expand auto-layout columns during virtual scroll`,
-		note: i < 50 ? `N${i}` : `Extended warehouse delivery and settlement instructions for batch ${i}`
+		note:
+			i < 50 ? `N${i}` : `Extended warehouse delivery and settlement instructions for batch ${i}`
 	}));
 }
 
@@ -206,12 +207,18 @@ test('columns resize narrower and wider cleanly, reorder via drag-and-drop, and 
 			})
 		);
 		await expect.poll(() => columnOrder(target)).toEqual(['note', 'code', 'name']);
-		const overlay = required(document.querySelector<HTMLElement>('[data-column-drag-overlay="note"]'));
+		const overlay = required(
+			document.querySelector<HTMLElement>('[data-column-drag-overlay="note"]')
+		);
 		expect(getComputedStyle(overlay).borderRadius).toBe('0px');
 		expect(target.querySelector('thead th[data-column="note"][data-column-slot]')).not.toBeNull();
-		expect(target.querySelector('tbody td[data-column-cell="note"][data-column-slot]')).not.toBeNull();
+		expect(
+			target.querySelector('tbody td[data-column-cell="note"][data-column-slot]')
+		).not.toBeNull();
 
-		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+		document.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+		);
 		flushSync();
 		await tick();
 		expect(columnOrder(target)).toEqual(['code', 'name', 'note']);
@@ -302,7 +309,10 @@ test('column header info trigger stays clear of the column menu for both start- 
 		localStorage.clear();
 		// Narrow persisted widths force truncation on both a start-aligned and an end-aligned column.
 		const storageKey = `info-clear-${layout}`;
-		localStorage.setItem(`ui.table.${storageKey}`, JSON.stringify({ widths: { code: 110, note: 110 } }));
+		localStorage.setItem(
+			`ui.table.${storageKey}`,
+			JSON.stringify({ widths: { code: 110, note: 110 } })
+		);
 		const target = document.createElement('div');
 		document.body.replaceChildren(target);
 		const view = mount(Harness, { target, props: { rows, key: storageKey, layout, columns } });
@@ -331,17 +341,24 @@ test('column header info trigger stays clear of the column menu for both start- 
 						menuRect.left + 0.5
 					);
 				} else {
-					expect(infoRect.left, `${layout}:${field} info overlaps left menu`).toBeGreaterThanOrEqual(
-						menuRect.right - 0.5
-					);
+					expect(
+						infoRect.left,
+						`${layout}:${field} info overlaps left menu`
+					).toBeGreaterThanOrEqual(menuRect.right - 0.5);
 				}
 
 				const hit = document.elementFromPoint(
 					infoRect.left + infoRect.width / 2,
 					infoRect.top + infoRect.height / 2
 				);
-				expect(hit?.closest('[data-column-menu]'), `${layout}:${field} menu intercepted info`).toBeNull();
-				expect(hit?.closest(`[data-column-info="${field}"]`), `${layout}:${field} info missed`).toBe(info);
+				expect(
+					hit?.closest('[data-column-menu]'),
+					`${layout}:${field} menu intercepted info`
+				).toBeNull();
+				expect(
+					hit?.closest(`[data-column-info="${field}"]`),
+					`${layout}:${field} info missed`
+				).toBe(info);
 
 				// Hovering the info button opens its tooltip instead of hitting the menu.
 				await userEvent.hover(info);

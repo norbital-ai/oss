@@ -202,7 +202,9 @@ export const weixin: ChatPlatform<'webhook'> = {
 										'iLink-App-Id': 'bot',
 										'iLink-App-ClientVersion': '1',
 										AuthorizationType: 'ilink_bot_token',
-										'X-WECHAT-UIN': Buffer.from(String(randomBytes(4).readUInt32BE(0))).toString('base64'),
+										'X-WECHAT-UIN': Buffer.from(String(randomBytes(4).readUInt32BE(0))).toString(
+											'base64'
+										),
 										Authorization: `Bearer ${token.trim()}`
 									},
 									body: JSON.stringify({ ...body, base_info: { channel_version: '0.1.0' } }),

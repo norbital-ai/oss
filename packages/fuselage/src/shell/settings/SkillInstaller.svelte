@@ -96,13 +96,11 @@ to pick, when it is a list of them), and what installing it brings, which nothin
 						}),
 					catch: () => ({ message: t('The zip could not be read.') })
 				}).pipe(
-					Effect.map(
-						(url): SkillSource => ({
-							kind: 'zip',
-							name: file.name,
-							base64: url.slice(url.indexOf(',') + 1)
-						})
-					)
+					Effect.map((url): SkillSource => ({
+						kind: 'zip',
+						name: file.name,
+						base64: url.slice(url.indexOf(',') + 1)
+					}))
 				);
 	const given = (): Effect.Effect<SkillSource, { readonly message: string }> => {
 		if (from === 'zip')
@@ -240,7 +238,9 @@ to pick, when it is a list of them), and what installing it brings, which nothin
 	<Stack gap="md" data-skill-install={at.step}>
 		{#if at.step === 'source'}
 			<p class="text-meta">
-				{t('A skill is a folder with a SKILL.md: how to do one kind of work. A plugin carries several. You see what it brings before anything is installed.')}
+				{t(
+					'A skill is a folder with a SKILL.md: how to do one kind of work. A plugin carries several. You see what it brings before anything is installed.'
+				)}
 			</p>
 			<SegmentedControl
 				label={t('Where it is')}
@@ -277,7 +277,9 @@ to pick, when it is a list of them), and what installing it brings, which nothin
 							bind:value={address.repository}
 						/>
 						<p class="text-meta" id={`${uid}-hint`}>
-							{t('A public repository on GitHub, GitLab or Codeberg. For a private one, use a zip file.')}
+							{t(
+								'A public repository on GitHub, GitLab or Codeberg. For a private one, use a zip file.'
+							)}
 						</p>
 					</div>
 					<label class="flex flex-col gap-1 text-sm">
@@ -303,7 +305,9 @@ to pick, when it is a list of them), and what installing it brings, which nothin
 			</form>
 		{:else if at.step === 'pick'}
 			{@const { plugins, name } = at.review}
-			{@const unavailable = plugins.flatMap(({ name, why }) => (why === null ? [] : [{ name, why }]))}
+			{@const unavailable = plugins.flatMap(({ name, why }) =>
+				why === null ? [] : [{ name, why }]
+			)}
 			<div class="flex flex-col gap-1 text-sm">
 				<span class="text-label">{t('Plugin')}</span>
 				<Combobox
@@ -370,11 +374,16 @@ to pick, when it is a list of them), and what installing it brings, which nothin
 				<Stack gap="xs">
 					<h3 class="text-sm font-medium">{t('MCP servers')}</h3>
 					<p class="text-meta">
-						{t('Each is added as a connection. Norbius uses it once you have signed in and looked at its tools.')}
+						{t(
+							'Each is added as a connection. Norbius uses it once you have signed in and looked at its tools.'
+						)}
 					</p>
 					<ul class="divide-y text-sm">
 						{#each servers as server (server.name)}
-							<li class="flex min-w-0 flex-wrap items-center gap-2 py-2" data-skill-server={server.name}>
+							<li
+								class="flex min-w-0 flex-wrap items-center gap-2 py-2"
+								data-skill-server={server.name}
+							>
 								<span class="font-medium">{server.name}</span>
 								<span class="min-w-0 text-meta wrap-anywhere">{server.url}</span>
 								{#if connected.has(server.url)}

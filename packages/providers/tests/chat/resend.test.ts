@@ -210,7 +210,9 @@ describe('Resend', () => {
 		Effect.gen(function* () {
 			yield* platformApi(answer([]));
 			const h = yield* connected(resend, settings);
-			const refused = yield* Effect.flip(required(h.link.send)({ id: 'r3', to: 't1', text: 'Paid' }, []));
+			const refused = yield* Effect.flip(
+				required(h.link.send)({ id: 'r3', to: 't1', text: 'Paid' }, [])
+			);
 			expect(refused).toMatchObject({ _tag: 'ProviderRefused', permanent: true });
 		})
 	);

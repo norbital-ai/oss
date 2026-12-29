@@ -11,7 +11,7 @@ import {
 	FacilityFailure
 } from '@norbital-ai/host-api';
 import { shell_api } from '../src/shell/runtime.ts';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import { audit_shape } from '../src/engine/audit.ts';
 import { memory_audit } from '../../fuselage-cli/src/test/audit.ts';
 import { auditActor } from '../src/engine/audit-operation.ts';
@@ -40,12 +40,27 @@ const record: AuditRecord = { ...event, ...stored };
 
 it('a member actor is recorded with their handle, so the audit names a person without the directory', () => {
 	const member = {
-		kind: 'member', id: 'member-1', email: 'avery@example.test', phone: null, external: false,
-		teams: [], team_path: [], admin: false, party: null
+		kind: 'member',
+		id: 'member-1',
+		email: 'avery@example.test',
+		phone: null,
+		external: false,
+		teams: [],
+		team_path: [],
+		admin: false,
+		party: null
 	} as const;
-	expect(auditActor(member)).toEqual({ kind: 'member', id: 'member-1', label: 'avery@example.test' });
+	expect(auditActor(member)).toEqual({
+		kind: 'member',
+		id: 'member-1',
+		label: 'avery@example.test'
+	});
 	expect(auditActor({ ...member, email: null, phone: '+6500000000' }).label).toBe('+6500000000');
-	expect(auditActor({ kind: 'api_key', key: 'k1' })).toEqual({ kind: 'api_key', id: 'k1', label: null });
+	expect(auditActor({ kind: 'api_key', key: 'k1' })).toEqual({
+		kind: 'api_key',
+		id: 'k1',
+		label: null
+	});
 });
 
 it.effect('audit caller failures remain invalid while store outages remain unavailable', () =>
@@ -72,7 +87,7 @@ it.effect('audit caller failures remain invalid while store outages remain unava
 			}
 		});
 		expect(yield* Effect.flip(offline.query({}))).toMatchObject({ code: 'unavailable' });
-	}).pipe(Effect.provide(NodeCrypto.layer))
+	}).pipe(Effect.provide(BunCrypto.layer))
 );
 
 it('audit list and detail contracts distinguish metadata from the complete payload', () => {

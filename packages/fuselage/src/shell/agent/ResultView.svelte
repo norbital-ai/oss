@@ -169,7 +169,9 @@
 				>
 					{#each model.stats as stat, at (at)}
 						<div class="flex min-w-0 max-w-full items-baseline gap-1.5">
-							<dt class="min-w-0 truncate text-muted-foreground" title={stat.label}>{stat.label}</dt>
+							<dt class="min-w-0 truncate text-muted-foreground" title={stat.label}>
+								{stat.label}
+							</dt>
 							<dd
 								class="min-w-0 truncate font-medium text-foreground {stat.numeric
 									? 'font-mono tabular-nums'

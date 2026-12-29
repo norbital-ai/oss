@@ -90,7 +90,9 @@ it('form labels are small and muted, sole matching section labels are suppressed
 	const roundingSummary = required(rounding.querySelector<HTMLElement>(':scope > summary'));
 	const dayTitle = required(daySummary.querySelector<HTMLElement>('.structured-block-title'));
 	const hourTitle = required(hourSummary.querySelector<HTMLElement>('.structured-block-title'));
-	const roundingTitle = required(roundingSummary.querySelector<HTMLElement>('.structured-block-title'));
+	const roundingTitle = required(
+		roundingSummary.querySelector<HTMLElement>('.structured-block-title')
+	);
 	const dayTitleStyle = getComputedStyle(dayTitle);
 	expect(dayTitleStyle.fontSize).toBe('12px');
 	expect(dayTitleStyle.fontWeight).toBe('510');
@@ -101,18 +103,28 @@ it('form labels are small and muted, sole matching section labels are suppressed
 	expect(Math.abs(dayTitle.getBoundingClientRect().left - rootLeft)).toBeLessThanOrEqual(0.5);
 	expect(Math.abs(hourTitle.getBoundingClientRect().left - rootLeft)).toBeLessThanOrEqual(0.5);
 	expect(Math.abs(roundingTitle.getBoundingClientRect().left - rootLeft)).toBeLessThanOrEqual(0.5);
-	expect(hourSummary.getBoundingClientRect().top).toBeGreaterThan(day.getBoundingClientRect().bottom);
-	expect(roundingSummary.getBoundingClientRect().top).toBeGreaterThan(hour.getBoundingClientRect().bottom);
+	expect(hourSummary.getBoundingClientRect().top).toBeGreaterThan(
+		day.getBoundingClientRect().bottom
+	);
+	expect(roundingSummary.getBoundingClientRect().top).toBeGreaterThan(
+		hour.getBoundingClientRect().bottom
+	);
 
 	// Inner card fields across root scalars and depth-1 cards share one exact inner rail
 	const prorationLabel = required(
-		conversions.querySelector<HTMLElement>('[data-schema-field="conversions.proration"] [id$="-label"]')
+		conversions.querySelector<HTMLElement>(
+			'[data-schema-field="conversions.proration"] [id$="-label"]'
+		)
 	);
 	const daysLabel = required(
-		conversions.querySelector<HTMLElement>('[data-schema-field="conversions.day.days"] [id$="-label"]')
+		conversions.querySelector<HTMLElement>(
+			'[data-schema-field="conversions.day.days"] [id$="-label"]'
+		)
 	);
 	const modeLabel = required(
-		conversions.querySelector<HTMLElement>('[data-schema-field="conversions.rounding.mode"] [id$="-label"]')
+		conversions.querySelector<HTMLElement>(
+			'[data-schema-field="conversions.rounding.mode"] [id$="-label"]'
+		)
 	);
 	const innerRailX = prorationLabel.getBoundingClientRect().left;
 	expect(Math.abs(daysLabel.getBoundingClientRect().left - innerRailX)).toBeLessThanOrEqual(0.5);
@@ -122,20 +134,28 @@ it('form labels are small and muted, sole matching section labels are suppressed
 	const deep = required(target.querySelector<HTMLElement>('[data-deep]'));
 	const outer = required(deep.querySelector<HTMLDetailsElement>('details.structured-nested'));
 	const outerCard = required(outer.querySelector<HTMLElement>(':scope > .structured-block-card'));
-	const inner = required(
-		outerCard.querySelector<HTMLDetailsElement>('details.structured-nested')
+	const inner = required(outerCard.querySelector<HTMLDetailsElement>('details.structured-nested'));
+	const innerTitle = required(
+		inner.querySelector<HTMLElement>(':scope > summary .structured-block-title')
 	);
-	const innerTitle = required(inner.querySelector<HTMLElement>(':scope > summary .structured-block-title'));
 	const leafLabel = required(
 		deep.querySelector<HTMLElement>('[data-schema-field="deep.outer.inner.leaf"] [id$="-label"]')
 	);
-	expect(Math.abs(leafLabel.getBoundingClientRect().left - innerTitle.getBoundingClientRect().left)).toBeLessThanOrEqual(0.5);
+	expect(
+		Math.abs(leafLabel.getBoundingClientRect().left - innerTitle.getBoundingClientRect().left)
+	).toBeLessThanOrEqual(0.5);
 
 	// 5. Embedded table inside a depth-1 block has a clean external header above the table card
 	const tabled = required(target.querySelector<HTMLElement>('[data-tabled]'));
-	const tiersDetails = required(tabled.querySelector<HTMLDetailsElement>('details.structured-nested'));
+	const tiersDetails = required(
+		tabled.querySelector<HTMLDetailsElement>('details.structured-nested')
+	);
 	const tiersSummary = required(tiersDetails.querySelector<HTMLElement>(':scope > summary'));
-	const tiersCard = required(tiersDetails.querySelector<HTMLElement>(':scope > .structured-block-card'));
+	const tiersCard = required(
+		tiersDetails.querySelector<HTMLElement>(':scope > .structured-block-card')
+	);
 	expect(getComputedStyle(tiersSummary).backgroundColor).toBe('rgba(0, 0, 0, 0)');
-	expect(tiersCard.getBoundingClientRect().top).toBeGreaterThan(tiersSummary.getBoundingClientRect().bottom);
+	expect(tiersCard.getBoundingClientRect().top).toBeGreaterThan(
+		tiersSummary.getBoundingClientRect().bottom
+	);
 });

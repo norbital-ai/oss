@@ -27,9 +27,13 @@ const replayId = (run: string) => `'fuselage.sync.replay:' || ${run}`;
 
 /** Only the current source/connection generation owns initialization work. */
 function currentBackfills(m: EngineManifest, c: Chain): string {
-	const current = [...syncs_of(m).values()].filter((s) => s.write).map((s) =>
-		`(r.input ->> 'sync' = ${c.p(s.name)} AND i.integration = ${c.p(s.definition)}
-		AND r.input ->> 'generation' = ${generation(m, s, c, 'i.updated_at')})`);
+	const current = [...syncs_of(m).values()]
+		.filter((s) => s.write)
+		.map(
+			(s) =>
+				`(r.input ->> 'sync' = ${c.p(s.name)} AND i.integration = ${c.p(s.definition)}
+		AND r.input ->> 'generation' = ${generation(m, s, c, 'i.updated_at')})`
+		);
 	return `SELECT r.* FROM sys_run r
 		JOIN sys_integration i ON i.id::text = r.input ->> 'instance'
 		WHERE r.automation = ${c.p(SYNC_BACKFILL)} AND (${current.length === 0 ? 'false' : current.join(' OR ')})`;
@@ -40,10 +44,16 @@ function currentBackfills(m: EngineManifest, c: Chain): string {
  * page's key (`enqueueBackfills`), never among every backfill kept.
  */
 export function missingBackfills(m: EngineManifest, c: Chain): string {
-	const pairs = [...syncs_of(m).values()].filter((s) => s.write).map((s) =>
-		`(i.integration = ${c.p(s.definition)} AND NOT EXISTS (SELECT 1 FROM sys_run r
-			WHERE r.key = ${key(`${c.p(s.name)}::text`, 'i.id::text', generation(m, s, c, 'i.updated_at'), 'NULL::text')}))`);
-	return pairs.length === 0 ? 'false' : `EXISTS (SELECT 1 FROM sys_integration i WHERE i.active AND (${pairs.join(' OR ')}))`;
+	const pairs = [...syncs_of(m).values()]
+		.filter((s) => s.write)
+		.map(
+			(s) =>
+				`(i.integration = ${c.p(s.definition)} AND NOT EXISTS (SELECT 1 FROM sys_run r
+			WHERE r.key = ${key(`${c.p(s.name)}::text`, 'i.id::text', generation(m, s, c, 'i.updated_at'), 'NULL::text')}))`
+		);
+	return pairs.length === 0
+		? 'false'
+		: `EXISTS (SELECT 1 FROM sys_integration i WHERE i.active AND (${pairs.join(' OR ')}))`;
 }
 
 /** The generation's first key prevents boot rescans; an unresolved failure must remain visible/replayable. */
@@ -59,16 +69,30 @@ export function failedBackfills(m: EngineManifest, c: Chain, instance: string): 
 }
 
 /** Replacement runs retain the original failed run/attempts and resume its exact cursor. */
-export function replayBackfills(m: EngineManifest, c: Chain, instance: string, now: string): string {
+export function replayBackfills(
+	m: EngineManifest,
+	c: Chain,
+	instance: string,
+	now: string
+): string {
 	const failed = c.cte('backfills_to_replay', failedBackfills(m, c, instance));
-	const replacement = enqueue(c, { select: `SELECT ${replayId('r.id::text')} AS id, ${c.p(SYNC_BACKFILL)}::text AS automation,
+	const replacement = enqueue(
+		c,
+		{
+			select: `SELECT ${replayId('r.id::text')} AS id, ${c.p(SYNC_BACKFILL)}::text AS automation,
 		jsonb_set(r.input, '{replay_of}', to_jsonb(r.id::text)) AS input,
 		${c.p(now)}::timestamptz AS due_at, ${replayId('r.id::text')} AS key,
 		'schedule'::text AS cause, 0 AS depth FROM ${failed} r`
-	}, { conflict: 'keep' });
-	runPiece(c, 'backfills_replayed', `UPDATE sys_run r
+		},
+		{ conflict: 'keep' }
+	);
+	runPiece(
+		c,
+		'backfills_replayed',
+		`UPDATE sys_run r
 		SET progress = coalesce(r.progress, '{}'::jsonb) || jsonb_build_object('replayed_by', successor.id)
-		FROM ${replacement} successor WHERE successor.id = ${replayId('r.id::text')}`);
+		FROM ${replacement} successor WHERE successor.id = ${replayId('r.id::text')}`
+	);
 	return replacement;
 }
 
@@ -78,18 +102,30 @@ export function enqueueBackfills(m: EngineManifest, c: Chain, now: string, sourc
 	if (syncs.length === 0) return;
 	const index = pieces.get(c) ?? 0;
 	pieces.set(c, index + 1);
-	const connections = c.cte(`sync_initial_connections${index}`, source === undefined
-		? 'SELECT id::text AS id, integration, updated_at FROM sys_integration WHERE active'
-		: `SELECT x.id::text AS id, x.n ->> 'integration' AS integration,
+	const connections = c.cte(
+		`sync_initial_connections${index}`,
+		source === undefined
+			? 'SELECT id::text AS id, integration, updated_at FROM sys_integration WHERE active'
+			: `SELECT x.id::text AS id, x.n ->> 'integration' AS integration,
 			(x.n ->> 'updated_at')::timestamptz AS updated_at FROM ${source} x
-			WHERE x.c = 'sys_integration' AND x.n ->> 'active' = 'true' AND ${GATED}`);
-	enqueue(c, { select: syncs.map((s) => {
-		const name = c.p(s.name), next = generation(m, s, c, 'i.updated_at');
-		return `SELECT ${c.p(SYNC_BACKFILL)}::text AS automation,
+			WHERE x.c = 'sys_integration' AND x.n ->> 'active' = 'true' AND ${GATED}`
+	);
+	enqueue(
+		c,
+		{
+			select: syncs
+				.map((s) => {
+					const name = c.p(s.name),
+						next = generation(m, s, c, 'i.updated_at');
+					return `SELECT ${c.p(SYNC_BACKFILL)}::text AS automation,
 			jsonb_build_object('sync', ${name}::text, 'instance', i.id, 'generation', ${next}, 'after', NULL) AS input,
 			${c.p(now)}::timestamptz AS due_at, ${key(`${name}::text`, 'i.id', next, 'NULL::text')} AS key,
 			'schedule'::text AS cause, 0 AS depth FROM ${connections} i WHERE i.integration = ${c.p(s.definition)}`;
-	}).join(' UNION ALL ') }, { conflict: 'keep' });
+				})
+				.join(' UNION ALL ')
+		},
+		{ conflict: 'keep' }
+	);
 }
 
 const Input = Schema.Struct({
@@ -100,28 +136,51 @@ const Input = Schema.Struct({
 	replay_of: Schema.optionalKey(Schema.String)
 });
 
-export const makeBackfill = (e: SyncEngine) => Effect.fn('Syncs.backfill')(function* (input: Json) {
-	const x = yield* Schema.decodeUnknownEffect(Input)(input).pipe(Effect.mapError((error) =>
-		FuselageError.make('bad_answer', 'decode', 'The sync backfill input is malformed.', error)));
-	const m = e.manifest, s = syncs_of(m).get(x.sync);
-	if (s === undefined || !s.write) return { queued: 0 };
-	const cat = catalog_of(m);
-	if (!cat.models.has(s.model))
-		return yield* Effect.fail(FuselageError.make('bad_answer', 'decode', `The sync model '${s.model}' is missing.`));
-	const c = new Chain(), now = iso(yield* Clock.currentTimeMillis), at = c.p(now),
-		name = c.p(s.name), instance = c.p(x.instance), version = c.p(x.generation);
-	const target = c.cte('target', `SELECT i.id FROM sys_integration i WHERE i.id = ${instance}
-		AND i.active AND i.integration = ${c.p(s.definition)} AND ${generation(m, s, c, 'i.updated_at')} = ${version}`);
-	// pages walk the primary key in its own order, from after the last page's highest key
-	const candidates = c.cte('candidates', `SELECT t.id, t.revision, ${storedRowSql(cat, s.model, 't')} AS image
+export const makeBackfill = (e: SyncEngine) =>
+	Effect.fn('Syncs.backfill')(function* (input: Json) {
+		const x = yield* Schema.decodeUnknownEffect(Input)(input).pipe(
+			Effect.mapError((error) =>
+				FuselageError.make('bad_answer', 'decode', 'The sync backfill input is malformed.', error)
+			)
+		);
+		const m = e.manifest,
+			s = syncs_of(m).get(x.sync);
+		if (s === undefined || !s.write) return { queued: 0 };
+		const cat = catalog_of(m);
+		if (!cat.models.has(s.model))
+			return yield* Effect.fail(
+				FuselageError.make('bad_answer', 'decode', `The sync model '${s.model}' is missing.`)
+			);
+		const c = new Chain(),
+			now = iso(yield* Clock.currentTimeMillis),
+			at = c.p(now),
+			name = c.p(s.name),
+			instance = c.p(x.instance),
+			version = c.p(x.generation);
+		const target = c.cte(
+			'target',
+			`SELECT i.id FROM sys_integration i WHERE i.id = ${instance}
+		AND i.active AND i.integration = ${c.p(s.definition)} AND ${generation(m, s, c, 'i.updated_at')} = ${version}`
+		);
+		// pages walk the primary key in its own order, from after the last page's highest key
+		const candidates = c.cte(
+			'candidates',
+			`SELECT t.id, t.revision, ${storedRowSql(cat, s.model, 't')} AS image
 		FROM ${q(s.model)} t WHERE EXISTS (SELECT 1 FROM ${target})
-		${x.after === null ? '' : `AND t.id > ${c.p(x.after)}::${cat.models.get(s.model)?.fields.get('id')?.pg ?? 'text'}`} ORDER BY t.id LIMIT ${PAGE_ROWS}`);
-	const page = c.cte('page', `SELECT id, revision, image FROM (
+		${x.after === null ? '' : `AND t.id > ${c.p(x.after)}::${cat.models.get(s.model)?.fields.get('id')?.pg ?? 'text'}`} ORDER BY t.id LIMIT ${PAGE_ROWS}`
+		);
+		const page = c.cte(
+			'page',
+			`SELECT id, revision, image FROM (
 		SELECT *, row_number() OVER (ORDER BY id) AS n,
 		sum(octet_length(image::text)) OVER (ORDER BY id) AS bytes FROM ${candidates}
-	) bounded WHERE n = 1 OR bytes <= ${PAGE_BYTES}`);
-	// a derived revision (a rollup) is sent by no write, so it is nothing left to send here either
-	const queued = enqueueReplicas(c, now, `SELECT ${name}::text AS sync, ${instance}::text AS instance,
+	) bounded WHERE n = 1 OR bytes <= ${PAGE_BYTES}`
+		);
+		// a derived revision (a rollup) is sent by no write, so it is nothing left to send here either
+		const queued = enqueueReplicas(
+			c,
+			now,
+			`SELECT ${name}::text AS sync, ${instance}::text AS instance,
 		${c.p(s.model)}::text AS model, p.id::text AS record,
 			CASE WHEN r.id IS NULL THEN 'create' ELSE 'update' END AS op, p.revision AS record_revision, true AS preserve_local,
 			(SELECT coalesce(jsonb_agg(k), '[]'::jsonb) FROM jsonb_object_keys(p.image) k
@@ -134,19 +193,35 @@ export const makeBackfill = (e: SyncEngine) => Effect.fn('Syncs.backfill')(funct
 		AND NOT EXISTS (SELECT 1 FROM sys_outbox o WHERE o.sync = ${name} AND o.instance = ${instance}
 			AND o.record = p.id::text AND o.record_revision >= p.revision)
 		AND NOT EXISTS (SELECT 1 FROM fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) held
-			WHERE ${open_sql('a.state')} AND held ->> 'collection' = ${c.p(s.model)} AND held ->> 'id' = p.id::text)`);
-	const next = `(SELECT id::text FROM ${page} ORDER BY id DESC LIMIT 1)`;
-	enqueue(c, { select: `SELECT ${c.p(SYNC_BACKFILL)}::text AS automation,
+			WHERE ${open_sql('a.state')} AND held ->> 'collection' = ${c.p(s.model)} AND held ->> 'id' = p.id::text)`
+		);
+		const next = `(SELECT id::text FROM ${page} ORDER BY id DESC LIMIT 1)`;
+		enqueue(
+			c,
+			{
+				select: `SELECT ${c.p(SYNC_BACKFILL)}::text AS automation,
 		jsonb_build_object('sync', ${name}::text, 'instance', ${instance}::text, 'generation', ${version}::text, 'after', ${next}) AS input,
 		${at}::timestamptz AS due_at, ${key(`${name}::text`, `${instance}::text`, `${version}::text`, next)} AS key,
 		'schedule'::text AS cause, 0 AS depth WHERE (SELECT count(*) FROM ${candidates}) = ${PAGE_ROWS}
 		OR (SELECT count(*) FROM ${candidates}) > (SELECT count(*) FROM ${page})`
-	}, { conflict: 'keep' });
-	const result = yield* nativeCommit(
-		(statement) => e.db.write(statement, { tables: [s.model, 'sys_outbox'].sort(), mode: 'SHARE ROW EXCLUSIVE' }),
-		e.live.publish, c, Schema.Struct({
-		...CapturedResult.fields, queued: Schema.Number, next: Schema.NullOr(Schema.String)
-	}), `(SELECT count(*)::int FROM ${queued}) AS queued, ${next_due(c)}::text AS next`);
-	if (result.next !== null) yield* e.announce(result.next);
-	return { queued: result.queued };
-});
+			},
+			{ conflict: 'keep' }
+		);
+		const result = yield* nativeCommit(
+			(statement) =>
+				e.db.write(statement, {
+					tables: [s.model, 'sys_outbox'].sort(),
+					mode: 'SHARE ROW EXCLUSIVE'
+				}),
+			e.live.publish,
+			c,
+			Schema.Struct({
+				...CapturedResult.fields,
+				queued: Schema.Number,
+				next: Schema.NullOr(Schema.String)
+			}),
+			`(SELECT count(*)::int FROM ${queued}) AS queued, ${next_due(c)}::text AS next`
+		);
+		if (result.next !== null) yield* e.announce(result.next);
+		return { queued: result.queued };
+	});

@@ -9,5 +9,5 @@
 		"target": "ES2025"
 	},
 	"include": ["src/**/*.ts", "src/**/*.svelte"],
-	"exclude": ["build", "tests"]
+	"exclude": ["build", "tests", "**/*.verify.tla.ts"]
 }

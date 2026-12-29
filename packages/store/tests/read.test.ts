@@ -12,7 +12,17 @@ import {
 	type StoreError
 } from '../src/index.ts';
 import { shop } from './fixture.ts';
-import { agg, database, exec, query, required, schema, script, table, type ResultRow } from './support.ts';
+import {
+	agg,
+	database,
+	exec,
+	query,
+	required,
+	schema,
+	script,
+	table,
+	type ResultRow
+} from './support.ts';
 
 const obj = (value: Json | undefined): ResultRow => {
 	if (value === null || typeof value !== 'object' || EffectArray.isArray<typeof value>(value))
@@ -29,7 +39,10 @@ const failure = <A>(effect: Effect.Effect<A, StoreError>) =>
 describe('a predicate that lost a value', () => {
 	const cat = catalog_of(
 		schema({
-			entry: table({ key: 'text', fields: { value: { kind: 'text', optional: true }, size: { kind: 'int' } } })
+			entry: table({
+				key: 'text',
+				fields: { value: { kind: 'text', optional: true }, size: { kind: 'int' } }
+			})
 		})
 	);
 	it.effect('is refused with its path, never read as one left out', () =>
@@ -41,7 +54,9 @@ describe('a predicate that lost a value', () => {
 				[{ or: [{ size: { eq: 1 } }, { value: undefined }] }, 'where.or[1].value'],
 				[{ not: { size: { eq: undefined } } }, 'where.not.size.eq']
 			] as const)
-				expect(yield* failure(where(cat, 'entry', predicate)), path).toContain(`${path}: is undefined`);
+				expect(yield* failure(where(cat, 'entry', predicate)), path).toContain(
+					`${path}: is undefined`
+				);
 			// on the wire an operand that was undefined is an operator object with none: refused too
 			expect(yield* failure(where(cat, 'entry', { size: {} }))).toContain('where.size: empty');
 		})
@@ -502,7 +517,12 @@ describe('compiled reads and aggregates', () => {
 			yield* script(pg, `UPDATE "order" SET labels = '{rush,"to, pack"}' WHERE number = 'B';`);
 			const labelled = yield* agg(cat, pg, 'order', { by: 'labels', count: true, limit: 1 });
 			expect(labelled.rows).toEqual([{ key: { labels: [] }, count: 1 }]);
-			const rest = yield* agg(cat, pg, 'order', { by: 'labels', count: true, limit: 5, after: labelled.next ?? '' });
+			const rest = yield* agg(cat, pg, 'order', {
+				by: 'labels',
+				count: true,
+				limit: 5,
+				after: labelled.next ?? ''
+			});
 			expect(rest.rows).toEqual([{ key: { labels: ['rush', 'to, pack'] }, count: 1 }]);
 			const empty = yield* agg(cat, pg, 'order', {
 				where: { number: { eq: 'missing' } },
@@ -713,10 +733,7 @@ describe('compiled reads and aggregates', () => {
 			);
 			const page = yield* query(cat, pg, 'tenant', {
 				where: {
-					or: [
-						{ name: { folded: 'person@example.test' } },
-						{ name: { digits: '821012345678' } }
-					]
+					or: [{ name: { folded: 'person@example.test' } }, { name: { digits: '821012345678' } }]
 				},
 				order_by: 'handle',
 				all: true
@@ -758,56 +775,65 @@ describe('compiled reads and aggregates', () => {
 		})
 	);
 
-	it.effect('sorts by where a period starts, counts by the whole of it, and never picks the first row per one', () =>
-		Effect.gen(function* () {
-			const bookings = schema({
-				booking: table({
-					audit: true,
-					key: 'text',
-					fields: {
-						room: { kind: 'text' },
-						stay: { kind: 'period', of: 'date', optional: true },
-						terms: { kind: 'object', fields: { meals: { kind: 'text' } }, optional: true },
-						paid: { kind: 'bool', default: false }
-					}
-				})
-			});
-			const cat = catalog_of(bookings);
-			const pg = yield* database;
-			yield* script(pg, `${(yield* build(bookings)).join(';\n')};`);
-			yield* script(
-				pg,
-				`INSERT INTO booking (id, room, stay) VALUES
+	it.effect(
+		'sorts by where a period starts, counts by the whole of it, and never picks the first row per one',
+		() =>
+			Effect.gen(function* () {
+				const bookings = schema({
+					booking: table({
+						audit: true,
+						key: 'text',
+						fields: {
+							room: { kind: 'text' },
+							stay: { kind: 'period', of: 'date', optional: true },
+							terms: { kind: 'object', fields: { meals: { kind: 'text' } }, optional: true },
+							paid: { kind: 'bool', default: false }
+						}
+					})
+				});
+				const cat = catalog_of(bookings);
+				const pg = yield* database;
+				yield* script(pg, `${(yield* build(bookings)).join(';\n')};`);
+				yield* script(
+					pg,
+					`INSERT INTO booking (id, room, stay) VALUES
 					('later', 'a', '[2026-10-02,2026-10-03)'),
 					('unplanned', 'a', null),
 					('earlier', 'a', '[2026-10-01,2026-12-01)');`
-			);
-			const ids = (dir: 'asc' | 'desc') =>
-				query(cat, pg, 'booking', { order_by: { stay: dir }, all: true }).pipe(
-					Effect.map((page) => page.rows.map((row) => row['id']))
 				);
-			expect(yield* ids('asc')).toEqual(['earlier', 'later', 'unplanned']);
-			expect(yield* ids('desc')).toEqual(['unplanned', 'later', 'earlier']);
-			const stays = yield* agg(cat, pg, 'booking', { by: 'stay', count: true, all: true });
-			expect(stays.rows.map((row) => [obj(row['key'])['stay'], row['count']])).toEqual([
-				[{ from: '2026-10-01', to: '2026-11-30' }, 1],
-				[{ from: '2026-10-02', to: '2026-10-02' }, 1],
-				[null, 1]
-			]);
-			// a stored object is one value too: a page of its groups goes on where the last one ended
-			yield* script(pg, `UPDATE booking SET terms = '{"meals":"half"}' WHERE id <> 'later'`);
-			const half = yield* agg(cat, pg, 'booking', { by: 'terms', count: true, limit: 1 });
-			const none = yield* agg(cat, pg, 'booking', { by: 'terms', count: true, limit: 5, after: half.next ?? '' });
-			expect([...half.rows, ...none.rows]).toEqual([
-				{ key: { terms: { meals: 'half' } }, count: 2 },
-				{ key: { terms: null }, count: 1 }
-			]);
-			for (const field of ['paid', 'terms'])
-				expect(yield* failure(agg(cat, pg, 'booking', { max: [field] }))).toContain(`'${field}' cannot be aggregated`);
-			expect(yield* failure(query(cat, pg, 'booking', { first_per: ['stay'], all: true }))).toContain(
-				"first_per 'stay' is a period"
-			);
-		})
+				const ids = (dir: 'asc' | 'desc') =>
+					query(cat, pg, 'booking', { order_by: { stay: dir }, all: true }).pipe(
+						Effect.map((page) => page.rows.map((row) => row['id']))
+					);
+				expect(yield* ids('asc')).toEqual(['earlier', 'later', 'unplanned']);
+				expect(yield* ids('desc')).toEqual(['unplanned', 'later', 'earlier']);
+				const stays = yield* agg(cat, pg, 'booking', { by: 'stay', count: true, all: true });
+				expect(stays.rows.map((row) => [obj(row['key'])['stay'], row['count']])).toEqual([
+					[{ from: '2026-10-01', to: '2026-11-30' }, 1],
+					[{ from: '2026-10-02', to: '2026-10-02' }, 1],
+					[null, 1]
+				]);
+				// a stored object is one value too: a page of its groups goes on where the last one ended
+				yield* script(pg, `UPDATE booking SET terms = '{"meals":"half"}' WHERE id <> 'later'`);
+				const half = yield* agg(cat, pg, 'booking', { by: 'terms', count: true, limit: 1 });
+				const none = yield* agg(cat, pg, 'booking', {
+					by: 'terms',
+					count: true,
+					limit: 5,
+					after: half.next ?? ''
+				});
+				expect([...half.rows, ...none.rows]).toEqual([
+					{ key: { terms: { meals: 'half' } }, count: 2 },
+					{ key: { terms: null }, count: 1 }
+				]);
+				for (const field of ['paid', 'terms'])
+					expect(yield* failure(agg(cat, pg, 'booking', { max: [field] }))).toContain(
+						`'${field}' cannot be aggregated`
+					);
+				expect(
+					yield* failure(query(cat, pg, 'booking', { first_per: ['stay'], all: true }))
+				).toContain("first_per 'stay' is a period");
+			})
 	);
 
 	it.effect(
@@ -939,7 +965,9 @@ describe('compiled reads and aggregates', () => {
 			);
 			// every row found, once, in no order: its caller finds each by its id
 			expect(
-				textGets.map((row) => row['j']).toSorted((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)))
+				textGets
+					.map((row) => row['j'])
+					.toSorted((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)))
 			).toEqual([
 				{ id: 'a', name: 'Alpha' },
 				{ id: 'b', name: 'Beta' }
@@ -950,12 +978,13 @@ describe('compiled reads and aggregates', () => {
 					relations: {}
 				})
 			);
-			expect(uuidGets.map((row) => row['j'])).toEqual([{ id: customerId, code: 'C', name: 'Acme' }]);
+			expect(uuidGets.map((row) => row['j'])).toEqual([
+				{ id: customerId, code: 'C', name: 'Acme' }
+			]);
 			// natural and composite keys are read by their key fields rather than `compile_gets`
 			expect(
-				(yield* Effect.flip(
-					compile_gets(cat, 'tenant', ['acme'], { fields: null, relations: {} })
-				)).code
+				(yield* Effect.flip(compile_gets(cat, 'tenant', ['acme'], { fields: null, relations: {} })))
+					.code
 			).toBe('invalid');
 			expect(
 				(yield* Effect.flip(
@@ -967,9 +996,7 @@ describe('compiled reads and aggregates', () => {
 				where: { tenant: { eq: 'acme' }, name: { eq: 'dev' } },
 				limit: 1
 			});
-			expect(env.rows).toEqual([
-				{ tenant: 'acme', name: 'dev', generation: 0, deleted_at: null }
-			]);
+			expect(env.rows).toEqual([{ tenant: 'acme', name: 'dev', generation: 0, deleted_at: null }]);
 			const gone = yield* query(cat, pg, 'environment', {
 				where: { tenant: { eq: 'acme' }, name: { eq: 'gone' } },
 				limit: 1

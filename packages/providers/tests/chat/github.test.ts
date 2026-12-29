@@ -125,7 +125,9 @@ describe('GitHub', () => {
 			yield* platformApi(answer);
 			const h = yield* connected(github, settings);
 			for (const body of ['`@norbius`', '> @norbius said', '@norbius-two', 'a@norbius'])
-				yield* required(h.link.webhook)(delivery(hook('created', { comment: comment(1, { body }) })));
+				yield* required(h.link.webhook)(
+					delivery(hook('created', { comment: comment(1, { body }) }))
+				);
 			expect(h.events).toHaveLength(4);
 			for (const event of h.events)
 				expect(event).toMatchObject({ messages: [{ invocation: 'ambient' }] });
@@ -151,7 +153,9 @@ describe('GitHub', () => {
 		Effect.gen(function* () {
 			yield* platformApi(answer);
 			const h = yield* connected(github, settings);
-			yield* required(h.link.webhook)(delivery(hook('created', { comment: comment(1, { user: me }) })));
+			yield* required(h.link.webhook)(
+				delivery(hook('created', { comment: comment(1, { user: me }) }))
+			);
 			yield* required(h.link.webhook)(delivery(hook('pinned')));
 			const ping = yield* required(h.link.webhook)(delivery('{"zen":"Keep it simple"}', 'ping'));
 			expect(ping.status).toBe(200);
@@ -177,13 +181,17 @@ describe('GitHub', () => {
 				new URL(url).pathname === '/user' ? json(me) : refusal.clone()
 			);
 			const h = yield* connected(github, settings);
-			const lost = yield* Effect.flip(required(h.link.send)({ to: 'acme/web/issues/12', text: 'x' }, []));
+			const lost = yield* Effect.flip(
+				required(h.link.send)({ to: 'acme/web/issues/12', text: 'x' }, [])
+			);
 			expect(lost).toMatchObject({ _tag: 'ProviderRefused', permanent: true });
 			refusal = new Response('{"message":"slow down"}', {
 				status: 403,
 				headers: { 'content-type': 'application/json', 'retry-after': '30' }
 			});
-			const held = yield* Effect.flip(required(h.link.send)({ to: 'acme/web/issues/12', text: 'x' }, []));
+			const held = yield* Effect.flip(
+				required(h.link.send)({ to: 'acme/web/issues/12', text: 'x' }, [])
+			);
 			expect(held).toMatchObject({ _tag: 'ProviderUnavailable', retry_after_ms: 30_000 });
 			const wrong = yield* Effect.flip(required(h.link.send)({ to: 'acme/web', text: 'x' }, []));
 			expect(wrong).toMatchObject({ _tag: 'ProviderRefused', permanent: true });

@@ -8,22 +8,25 @@ devDependency at its `@norbital-ai/fuselage` release (`fuselage templates lock` 
 bun add --exact @norbital-ai/fuselage
 bun add --exact --dev @norbital-ai/fuselage-cli
 bunx fuselage check
+bunx fuselage verify
 bunx fuselage build
-bunx fuselage test
 ```
 
-| Command                                                 | What it does                                                                   |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `fuselage check`                                        | every author error and type error; run it before a commit                      |
-| `fuselage test [dir] [vitest args…]`                    | the workspace's own tests                                                      |
-| `fuselage build`                                        | the release under `.norbital/`, and the next migration when the schema changed |
-| `fuselage dev`                                          | serves with the workspace's host file, or builds on save for a local platform  |
-| `fuselage seed --bank=<dir>`                            | private demo rows, through the workspace's `seed/+seeder.ts`                   |
-| `fuselage platform <dir>`                               | the browser layer a host shares between builds                                 |
-| `fuselage templates check\|lock\|test\|verify\|publish` | a template repository's CI, from its root                                      |
+| Command                                           | What it does                                                                                 |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `fuselage check`                                  | every author error, SQL/policy `EXPLAIN` proof, and type error; run it before a commit       |
+| `fuselage verify [dir] [--spec=<name>]`           | auto-synthesized manifest laws + bounded `src/service/**/+verify.tla.ts` formal verification |
+| `fuselage build`                                  | the release under `.norbital/`, and the next migration when the schema changed               |
+| `fuselage dev`                                    | serves with the workspace's host file, or builds on save for a local platform                |
+| `fuselage seed --bank=<dir>`                      | private demo rows, through the workspace's `seed/+seeder.ts`                                 |
+| `fuselage platform <dir>`                         | the browser layer a host shares between builds                                               |
+| `fuselage templates check\|lock\|verify\|publish` | a template repository's CI, from its root                                                    |
 
-Every flag is in the [API reference](https://norbital.ai/docs/api-reference). `@norbital-ai/fuselage-cli/test` is the test kit:
-`TestWorkspace.layer(options)` and the Effect Vitest helpers. Guest code runs on the kit's own runner.
+Every flag is in the [API reference](https://norbital.ai/docs/api-reference). `@norbital-ai/fuselage-cli/verify` exports the
+formal verification helpers (`makeTlaTsBackend`, `verifyManifest`, `lintVerifySpec`, `lintPureKernel`,
+`lintServiceVerifyCoverage`, `scanNondeterminism`), while pure value types and CAS table primitives (`getRow`, `putRow`,
+`atomicUpdate`) live in `@norbital-ai/fuselage/pure`; `@norbital-ai/fuselage-cli/test` is the platform test kit used by
+`oss` and host integration suites.
 
 ## How it builds
 
@@ -36,11 +39,15 @@ Builds cache the SDK browser layer under `.norbital/cache/platform-layer`, keyed
 compiler location and local overlay stamp; workspace pages and import boundaries are rebuilt and validated.
 Source-mode compiler development bypasses this cache.
 
-## Testing and diagnostics
+## Formal verification and diagnostics
 
-`fuselage test` installs the offline guard in the test process and its Node workers. A blocked request fails the run even when a test handles the error. Inject a provider or start a test-owned listener on a fresh port and close it in the test scope. Browser runners need their own request routing. For a custom Node runner, preload `@norbital-ai/fuselage-cli/test/offline` and preserve inherited `NODE_OPTIONS`.
+`fuselage check` proves every declared query and policy `where` predicate against PostgreSQL `EXPLAIN` on the scratch
+migration replay database. `fuselage verify` checks universal manifest laws (state reachability, policy liveness,
+unguarded write-trigger cycle detection) and exhaustively model-checks every colocated `src/service/**/+verify.tla.ts` (and `+*.verify.tla.ts`) specification.
 
-A long suite runs in parts: `fuselage test --list` prints its files as a JSON array, `fuselage test . <files…>` runs those, and `--results=<file>` appends one JSON line as each file finishes, so a run that is stopped keeps what it finished. `TestFileResult` of `@norbital-ai/host-api` decodes a line; a named file without one did not finish.
+For platform Vitest suites, preload `@norbital-ai/fuselage-cli/test/offline` with `bun --preload`.
+A blocked request fails the run even when a test handles the error. Inject a provider or start a test-owned listener on
+a fresh port and close it in the test scope.
 
 Use `yield* t.fail_next_read(['items'], 'temporarily unavailable')` with a TestWorkspace to fail the next matching read. Other roots and other workspaces continue normally. Test both the refusal and a retry.
 

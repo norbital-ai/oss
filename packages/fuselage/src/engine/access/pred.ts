@@ -15,7 +15,13 @@ const FALSE: Pred = { t: 'const', value: false };
 const isTrue = (p: Pred): boolean => p.t === 'const' && p.value;
 export const or = (of: readonly Pred[]): Pred => {
 	const first = of[0];
-	return of.some(isTrue) ? TRUE : of.length === 0 ? FALSE : of.length === 1 && first !== undefined ? first : { t: 'or', of };
+	return of.some(isTrue)
+		? TRUE
+		: of.length === 0
+			? FALSE
+			: of.length === 1 && first !== undefined
+				? first
+				: { t: 'or', of };
 };
 
 const catalogs = new WeakMap<EngineManifest, Catalog>();
@@ -25,7 +31,12 @@ export function catalog_of(m: EngineManifest): Catalog {
 	return cat;
 }
 /** A declared predicate (a grant, a route, a trigger's `where`), which `fuselage check` proved, as the IR. */
-export const toPred = (m: EngineManifest, model: string, w: Where, readGrant = false): Effect.Effect<Pred, FuselageError> =>
+export const toPred = (
+	m: EngineManifest,
+	model: string,
+	w: Where,
+	readGrant = false
+): Effect.Effect<Pred, FuselageError> =>
 	where(catalog_of(m), model, w, 0, 'where', 0, false, readGrant).pipe(Effect.mapError(from_store));
 /** A declared predicate as SQL over one row of `model` (`own_pred_sql`'s `row`, `twoValued`). */
 export const toOwnSql = (
@@ -49,7 +60,11 @@ export const toOwnSql = (
 export type RowWhere = { readonly sql: string; readonly values: readonly Json[] };
 const ROW = '__row';
 /** Compiles a declared predicate once; `rowSql` places it in a statement. */
-export const rowWhere = (m: EngineManifest, model: string, w: Where): Effect.Effect<RowWhere, FuselageError> =>
+export const rowWhere = (
+	m: EngineManifest,
+	model: string,
+	w: Where
+): Effect.Effect<RowWhere, FuselageError> =>
 	Effect.suspend(() => {
 		const values: Json[] = [];
 		return toOwnSql(m, model, w, `${ROW}.`, { p: (v) => `$${values.push(v)}` }, true).pipe(

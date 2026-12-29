@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, it } from '@effect/vitest';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { Effect } from 'effect';
 import { scratchPath } from '../../../scripts/lib/scratch.ts';
 import { check } from '../src/compiler/check/index.ts';
@@ -12,19 +12,22 @@ import { keptAnswers } from '../src/compiler/check/kept.ts';
 
 const INTL = "new Intl.NumberFormat('en').format(n)";
 const PAGE = 'src/lib/Greeting.svelte',
-	LIB = 'src/lib/money.ts',
+	SERVICE = 'src/service/money/+service.ts',
+	VERIFY = 'src/service/money/+verify.tla.ts',
 	MODEL = 'src/data/model/notes/+model.ts';
 const page = (extra = '') =>
 	`<script lang="ts">\n\tlet { ctx } = $props();\n${extra}</script>\n<p>{ctx.t('hello')}</p>\n`;
 const model = (field = '', label = 'title') =>
-	`import { model } from '@norbital-ai/fuselage';\nimport { shown } from '../../../lib/money.ts';\nexport default model('notes', { description: 'Notes' + shown(1).slice(9), record_label: 'record.${label}', fields: { title: { kind: 'text' }${field} }, queries: { default: { fields: 'all' } } });\n`;
+	`import { model } from '@norbital-ai/fuselage';\nimport { shown } from '../../../service/money/+service.ts';\nexport default model('notes', { description: 'Notes' + shown(1).slice(9), record_label: 'record.${label}', fields: { title: { kind: 'text' }${field} }, queries: { default: { fields: 'all' } } });\n`;
 const FILES = {
 	'src/+workspace.ts':
 		"import { workspace } from '@norbital-ai/fuselage';\nexport default workspace({ tz: 'UTC', locale: 'en' });\n",
 	'src/i18n/+messages.ts':
 		"import { messages } from '@norbital-ai/fuselage';\nexport default messages({ hello: 'Hello' });\n",
 	[MODEL]: model(),
-	[LIB]: 'export const shown = (n: number) => String(n);\n',
+	[SERVICE]: 'export const shown = (n: number) => String(n);\n',
+	[VERIFY]:
+		"import { shown } from './+service.ts';\nexport const state = { text: shown(1) };\nexport const invariants = { nonEmpty: () => state.text.length > 0 };\n",
 	[PAGE]: page()
 };
 
@@ -54,12 +57,28 @@ it.live(
 			expect(existsSync(join(root, '.norbital/check.json'))).toBe(true);
 			/** Each edit, the codes it leads to, and whether the declarations are evaluated for it. */
 			const edits: readonly (readonly [string, string | null, readonly string[], boolean])[] = [
-				[PAGE, page("\tconst missing = () => ctx.t('no_such');\n"), ['check/messages-undeclared-key'], false],
+				[
+					PAGE,
+					page("\tconst missing = () => ctx.t('no_such');\n"),
+					['check/messages-undeclared-key'],
+					false
+				],
 				[PAGE, page(), [], false],
-				['src/lib/unused.ts', `export const bad = (n: number) => ${INTL};\n`, ['check/intl-per-call'], true],
+				[
+					'src/lib/unused.ts',
+					`export const bad = (n: number) => ${INTL};\n`,
+					['check/intl-per-call'],
+					true
+				],
 				['src/lib/unused.ts', null, [], true],
 				[MODEL, model(", total: { kind: 'int' }"), [], true],
-				[LIB, "export const shown = (n: number) => 'x'.repeat(n);\n", [], true],
+				[SERVICE, "export const shown = (n: number) => 'x'.repeat(n);\n", [], true],
+				[
+					VERIFY,
+					"import { shown } from './+service.ts';\nexport const state = { text: shown(2) };\nexport const invariants = { nonEmpty: () => state.text.length > 0 };\n",
+					[],
+					false
+				],
 				[MODEL, model('', 'nothing'), ['schema/schema', 'model/label'], true]
 			];
 			for (const [path, text, codes, evaluated] of edits) {
@@ -72,5 +91,5 @@ it.live(
 				expect(found.names).toBe(fresh.names);
 				expect({ path, evaluated: found.stages.includes('evaluate') }).toEqual({ path, evaluated });
 			}
-		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+		}).pipe(Effect.scoped, Effect.provide(BunServices.layer))
 );

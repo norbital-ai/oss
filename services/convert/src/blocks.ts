@@ -18,7 +18,9 @@ export type Block =
 export type Image = { name: string; mime: string; bytes: string };
 
 export const escape = (s: string) =>
-	s.replace(/[&<>"]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;'));
+	s.replace(/[&<>"]/g, (c) =>
+		c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;'
+	);
 /** Wraps already-escaped inline HTML in strong/em; empty runs vanish rather than leave empty wrappers. */
 export const inline = (html: string, f: { strong?: boolean; em?: boolean; code?: boolean }) => {
 	if (!html.trim()) return html;
@@ -29,7 +31,12 @@ export const inline = (html: string, f: { strong?: boolean; em?: boolean; code?:
 	return s;
 };
 
-const EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
+const EXT: Record<string, string> = {
+	'image/png': 'png',
+	'image/jpeg': 'jpg',
+	'image/gif': 'gif',
+	'image/webp': 'webp'
+};
 export class Images {
 	readonly list: Image[] = [];
 	/** Stores the bytes as the next `image-n.<ext>` and returns the name to reference. */
@@ -45,7 +52,8 @@ const seconds = (s: number) => String(Math.round(s * 10) / 10);
 
 export function write(blocks: Block[]): string {
 	const lines: string[] = [];
-	const leaf = (open: string, html: string, close: string) => lines.push(`${open}${one(html)}${close}`);
+	const leaf = (open: string, html: string, close: string) =>
+		lines.push(`${open}${one(html)}${close}`);
 	const emit = (b: Block) => {
 		switch (b.t) {
 			case 'h': {
@@ -55,11 +63,17 @@ export function write(blocks: Block[]): string {
 			case 'p':
 				return leaf('<p>', b.html, '</p>');
 			case 'pre':
-				lines.push('<pre>', ...escape(b.text.replace(/\r\n?/g, '\n').replace(/\n$/, '')).split('\n'), '</pre>');
+				lines.push(
+					'<pre>',
+					...escape(b.text.replace(/\r\n?/g, '\n').replace(/\n$/, '')).split('\n'),
+					'</pre>'
+				);
 				return;
 			case 'turn': {
 				const t = Math.floor(b.start);
-				const hms = [t / 3600, (t % 3600) / 60, t % 60].map((n) => String(Math.floor(n)).padStart(2, '0')).join(':');
+				const hms = [t / 3600, (t % 3600) / 60, t % 60]
+					.map((n) => String(Math.floor(n)).padStart(2, '0'))
+					.join(':');
 				return leaf(
 					`<section data-speaker="${escape(b.speaker)}" data-start="${seconds(b.start)}" data-end="${seconds(b.end)}"><time>${hms}</time> `,
 					b.html,

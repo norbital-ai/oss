@@ -67,7 +67,10 @@ export const runKey = (id: string): string => `run:${id}`;
 export const convKey = (id: string): string => `conv:${id}`;
 
 /** Split a `sys_run.automation` handle into namespace + local name (`<model>.effect.<verb>`, `agent.turn`, etc.). */
-export function runNamespace(automation: string): { readonly namespace: string; readonly name: string } {
+export function runNamespace(automation: string): {
+	readonly namespace: string;
+	readonly name: string;
+} {
 	const scoped = /^([^.]+)\.(effect|sync)\.(.+)$/.exec(automation);
 	if (scoped !== null) return { namespace: scoped[2] ?? '', name: `${scoped[1]}.${scoped[3]}` };
 	const dot = automation.indexOf('.');
@@ -199,9 +202,12 @@ export function buildQueueTree(
 			if (seen.has(cursor)) return true;
 			seen.add(cursor);
 			const raw = rawByKey.get(cursor);
-			cursor = raw?.desiredParent !== null && raw?.desiredParent !== undefined && rawByKey.has(raw.desiredParent)
-				? raw.desiredParent
-				: null;
+			cursor =
+				raw?.desiredParent !== null &&
+				raw?.desiredParent !== undefined &&
+				rawByKey.has(raw.desiredParent)
+					? raw.desiredParent
+					: null;
 		}
 		return false;
 	};

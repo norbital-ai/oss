@@ -94,71 +94,79 @@ describe('the session cookie', () => {
 				})
 			)
 	);
-	it.live('an administrator signs a member out everywhere, and a deactivated member comes back signed out', () =>
-		Effect.scoped(
-			Effect.gen(function* () {
-				const context = yield* Layer.build(TestWorkspace.layer({ manifest }));
-				const t = Context.get(context, TestWorkspace);
-				const origin = 'https://test.local';
-				const request = (path: string, cookie: string, body?: unknown) =>
-					t
-						.handle(
-							new Request(`${origin}${path}`, {
-								method: body === undefined ? 'GET' : 'POST',
-								headers: {
-									cookie,
-									'content-type': 'application/json',
-									'Idempotency-Key': uuidv7()
-								},
-								...(body === undefined ? {} : { body: JSON.stringify(body) })
-							})
-						)
-						.pipe(Effect.map((response) => response.status));
-				const admin = yield* t.session(t.member([], { admin: true }).id);
-				const ana = t.member([]),
-					ben = t.member([]);
-				const phone = yield* t.session(ana.id),
-					laptop = yield* t.session(ana.id),
-					bens = yield* t.session(ben.id);
-				yield* t.db.write({
-					text: `INSERT INTO fus_push_subscriptions (id, "user", endpoint, keys) VALUES ('p', $1, 'https://push', '{}')`,
-					params: [ana.id]
-				});
-				const open = (cookies: readonly string[]) =>
-					Effect.forEach(cookies, (cookie) => request(SHELL, cookie));
-				const settings = (cookie: string, id: string) =>
-					request(`${SHELL}/settings`, cookie, { op: 'endSessions', input: { id } });
-				expect(yield* open([phone, laptop, bens])).toEqual([200, 200, 200]);
-				expect(yield* settings(bens, ana.id)).toBe(403);
-				expect(yield* settings(admin, 'nobody')).toBe(404);
-				expect(yield* settings(admin, ana.id)).toBe(200);
-				expect(yield* open([phone, laptop, bens, admin])).toEqual([401, 401, 200, 200]);
-				const [push] = yield* t.db.read([
-					{ text: 'SELECT count(*)::int AS n FROM fus_push_subscriptions', params: [] }
-				]);
-				expect(push?.rows).toEqual([{ n: 0 }]);
-				// still a member: the next sign-in works, and deactivation ends that one for good
-				const again = yield* t.session(ana.id);
-				const active = Effect.fnUntraced(function* (value: boolean) {
-					const [row] = yield* t.db.read([
-						{ text: 'SELECT revision::int AS revision FROM sys_user WHERE id = $1', params: [ana.id] }
-					]);
-					return yield* request('/__fuselage/act', admin, {
-						acts: {
-							'sys_user.update': [
-								{ target: { id: ana.id, revision: row?.rows[0]?.['revision'] }, set: { active: value } }
-							]
-						},
-						issued_at: t.clock.now()
+	it.live(
+		'an administrator signs a member out everywhere, and a deactivated member comes back signed out',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const context = yield* Layer.build(TestWorkspace.layer({ manifest }));
+					const t = Context.get(context, TestWorkspace);
+					const origin = 'https://test.local';
+					const request = (path: string, cookie: string, body?: unknown) =>
+						t
+							.handle(
+								new Request(`${origin}${path}`, {
+									method: body === undefined ? 'GET' : 'POST',
+									headers: {
+										cookie,
+										'content-type': 'application/json',
+										'Idempotency-Key': uuidv7()
+									},
+									...(body === undefined ? {} : { body: JSON.stringify(body) })
+								})
+							)
+							.pipe(Effect.map((response) => response.status));
+					const admin = yield* t.session(t.member([], { admin: true }).id);
+					const ana = t.member([]),
+						ben = t.member([]);
+					const phone = yield* t.session(ana.id),
+						laptop = yield* t.session(ana.id),
+						bens = yield* t.session(ben.id);
+					yield* t.db.write({
+						text: `INSERT INTO fus_push_subscriptions (id, "user", endpoint, keys) VALUES ('p', $1, 'https://push', '{}')`,
+						params: [ana.id]
 					});
-				});
-				expect(yield* open([again])).toEqual([200]);
-				expect(yield* active(false)).toBe(200);
-				expect(yield* open([again])).toEqual([401]);
-				expect(yield* active(true)).toBe(200);
-				expect(yield* open([again, yield* t.session(ana.id)])).toEqual([401, 200]);
-			})
-		)
+					const open = (cookies: readonly string[]) =>
+						Effect.forEach(cookies, (cookie) => request(SHELL, cookie));
+					const settings = (cookie: string, id: string) =>
+						request(`${SHELL}/settings`, cookie, { op: 'endSessions', input: { id } });
+					expect(yield* open([phone, laptop, bens])).toEqual([200, 200, 200]);
+					expect(yield* settings(bens, ana.id)).toBe(403);
+					expect(yield* settings(admin, 'nobody')).toBe(404);
+					expect(yield* settings(admin, ana.id)).toBe(200);
+					expect(yield* open([phone, laptop, bens, admin])).toEqual([401, 401, 200, 200]);
+					const [push] = yield* t.db.read([
+						{ text: 'SELECT count(*)::int AS n FROM fus_push_subscriptions', params: [] }
+					]);
+					expect(push?.rows).toEqual([{ n: 0 }]);
+					// still a member: the next sign-in works, and deactivation ends that one for good
+					const again = yield* t.session(ana.id);
+					const active = Effect.fnUntraced(function* (value: boolean) {
+						const [row] = yield* t.db.read([
+							{
+								text: 'SELECT revision::int AS revision FROM sys_user WHERE id = $1',
+								params: [ana.id]
+							}
+						]);
+						return yield* request('/__fuselage/act', admin, {
+							acts: {
+								'sys_user.update': [
+									{
+										target: { id: ana.id, revision: row?.rows[0]?.['revision'] },
+										set: { active: value }
+									}
+								]
+							},
+							issued_at: t.clock.now()
+						});
+					});
+					expect(yield* open([again])).toEqual([200]);
+					expect(yield* active(false)).toBe(200);
+					expect(yield* open([again])).toEqual([401]);
+					expect(yield* active(true)).toBe(200);
+					expect(yield* open([again, yield* t.session(ana.id)])).toEqual([401, 200]);
+				})
+			)
 	);
 	it.live(
 		'authorizes direct public file URLs through their declared app or kiosk and rejects ambiguous scope',
@@ -234,8 +242,16 @@ describe('the session cookie', () => {
 					const bytes = new Uint8Array(
 						readFileSync(new URL('./fixtures/files/photo.png', import.meta.url))
 					);
-					const publicUpload = yield* (yield* t.as(t.admin)).upload('photos.image', { name: 'public.png', mime: 'image/png', bytes });
-					const privateUpload = yield* (yield* t.as(t.admin)).upload('photos.image', { name: 'private.png', mime: 'image/png', bytes });
+					const publicUpload = yield* (yield* t.as(t.admin)).upload('photos.image', {
+						name: 'public.png',
+						mime: 'image/png',
+						bytes
+					});
+					const privateUpload = yield* (yield* t.as(t.admin)).upload('photos.image', {
+						name: 'private.png',
+						mime: 'image/png',
+						bytes
+					});
 					if (publicUpload.kind !== 'committed' || privateUpload.kind !== 'committed')
 						throw new Error('Expected native stored-file uploads');
 					const visible = publicUpload.output;
@@ -297,9 +313,9 @@ describe('the session cookie', () => {
 						]
 					});
 					const memberHeaders = { cookie: yield* t.session(administrator) };
-					expect((yield* request(stored_file_url('', hidden.id), 'GET', memberHeaders)).status).toBe(
-						200
-					);
+					expect(
+						(yield* request(stored_file_url('', hidden.id), 'GET', memberHeaders)).status
+					).toBe(200);
 					expect(
 						(yield* request(
 							stored_file_url('', hidden.id, {}, { app: 'gallery' }),
@@ -370,7 +386,9 @@ describe('the session cookie', () => {
 					authority_of(
 						HttpServerRequest.fromWeb(
 							new Request(`https://acme.example${SHELL}`, {
-								headers: { cookie: `${cookie_names(true, '/acme').session}=${encodeURIComponent(token)}` }
+								headers: {
+									cookie: `${cookie_names(true, '/acme').session}=${encodeURIComponent(token)}`
+								}
 							})
 						)
 					).pipe(Effect.provide(context));
@@ -442,56 +460,60 @@ describe('the session cookie', () => {
 				})
 			)
 	);
-	it.live('sets the session cookie Max-Age from configured session_days on verify and slides with it', () =>
-		Effect.scoped(
-			Effect.gen(function* () {
-				const context = yield* Layer.build(
-					TestWorkspace.layer({
-						manifest,
-						host: {
-							public_url: 'https://acme.example/acme',
-							workspace: () => ({ name: 'Acme', handle: 'acme' })
-						}
-					})
-				);
-				const t = Context.get(context, TestWorkspace);
-				const id = randomUUID();
-				yield* t.db.write({
-					text: `INSERT INTO sys_user (id, email, name, kind, admin) VALUES ($1, 'ada@x.test', 'Ada', 'staff', true)`,
-					params: [id]
-				});
-				yield* saveAccessSettings(t.db, { invitation_days: 14, session_days: 30 });
+	it.live(
+		'sets the session cookie Max-Age from configured session_days on verify and slides with it',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const context = yield* Layer.build(
+						TestWorkspace.layer({
+							manifest,
+							host: {
+								public_url: 'https://acme.example/acme',
+								workspace: () => ({ name: 'Acme', handle: 'acme' })
+							}
+						})
+					);
+					const t = Context.get(context, TestWorkspace);
+					const id = randomUUID();
+					yield* t.db.write({
+						text: `INSERT INTO sys_user (id, email, name, kind, admin) VALUES ($1, 'ada@x.test', 'Ada', 'staff', true)`,
+						params: [id]
+					});
+					yield* saveAccessSettings(t.db, { invitation_days: 14, session_days: 30 });
 
-				const sendRes = yield* t.handle(
-					new Request('https://acme.example/__fuselage/session/code', {
-						method: 'POST',
-						headers: { 'content-type': 'application/json' },
-						body: JSON.stringify({ address: 'ada@x.test' })
-					})
-				);
-				expect(sendRes.status).toBe(200);
+					const sendRes = yield* t.handle(
+						new Request('https://acme.example/__fuselage/session/code', {
+							method: 'POST',
+							headers: { 'content-type': 'application/json' },
+							body: JSON.stringify({ address: 'ada@x.test' })
+						})
+					);
+					expect(sendRes.status).toBe(200);
 
-				const verifyRes = yield* t.handle(
-					new Request('https://acme.example/__fuselage/session/verify', {
-						method: 'POST',
-						headers: { 'content-type': 'application/json' },
-						body: JSON.stringify({ address: 'ada@x.test', code: '123456' })
-					})
-				);
-				expect(verifyRes.status).toBe(200);
-				const cookieHeader = verifyRes.headers.get('set-cookie') ?? '';
-				const maxAge = Number(/Max-Age=(\d+)/.exec(cookieHeader)?.[1]);
-				expect(maxAge).toBe(30 * 86_400);
+					const verifyRes = yield* t.handle(
+						new Request('https://acme.example/__fuselage/session/verify', {
+							method: 'POST',
+							headers: { 'content-type': 'application/json' },
+							body: JSON.stringify({ address: 'ada@x.test', code: '123456' })
+						})
+					);
+					expect(verifyRes.status).toBe(200);
+					const cookieHeader = verifyRes.headers.get('set-cookie') ?? '';
+					const maxAge = Number(/Max-Age=(\d+)/.exec(cookieHeader)?.[1]);
+					expect(maxAge).toBe(30 * 86_400);
 
-				const cookiePair = cookieHeader.split(';')[0] ?? '';
-				t.clock.set(new Date(Date.parse(t.clock.now()) + 10 * 86_400_000).toISOString());
-				const later = yield* t.handle(
-					new Request(`https://acme.example${SHELL}`, { headers: { cookie: cookiePair } })
-				);
-				expect(later.status).toBe(200);
-				const slidMaxAge = Number(/Max-Age=(\d+)/.exec(later.headers.get('set-cookie') ?? '')?.[1]);
-				expect(slidMaxAge).toBe(30 * 86_400);
-			})
-		)
+					const cookiePair = cookieHeader.split(';')[0] ?? '';
+					t.clock.set(new Date(Date.parse(t.clock.now()) + 10 * 86_400_000).toISOString());
+					const later = yield* t.handle(
+						new Request(`https://acme.example${SHELL}`, { headers: { cookie: cookiePair } })
+					);
+					expect(later.status).toBe(200);
+					const slidMaxAge = Number(
+						/Max-Age=(\d+)/.exec(later.headers.get('set-cookie') ?? '')?.[1]
+					);
+					expect(slidMaxAge).toBe(30 * 86_400);
+				})
+			)
 	);
 });

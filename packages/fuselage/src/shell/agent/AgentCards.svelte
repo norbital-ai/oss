@@ -27,9 +27,13 @@
 
 {#each cards as { row, call } (row.id)}
 	{#if named}<p class="mb-1.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-			<AgentAvatar {id} /><span class="truncate" title={title}>{title || t('Sub-agent')}</span>
+			<AgentAvatar {id} /><span class="truncate" {title}>{title || t('Sub-agent')}</span>
 		</p>{/if}
-	<div class="overflow-clip rounded-xl border border-border bg-popover" data-role="confirm" data-confirm-agent={id}>
+	<div
+		class="overflow-clip rounded-xl border border-border bg-popover"
+		data-role="confirm"
+		data-confirm-agent={id}
+	>
 		<ConfirmCard
 			{ctx}
 			{call}

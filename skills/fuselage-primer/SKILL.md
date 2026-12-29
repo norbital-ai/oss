@@ -3,13 +3,13 @@ name: fuselage-primer
 description: Build a Fuselage workspace - source roles, contract queries, authoring order, pitfalls.
 ---
 
-Inspect existing source and ask `workspace_lang` for the pinned types. Batch independent reads within the available budget. Choose only the roles needed for this change. Follow `data-modelling` for models, `engineering` for code structure, `product-ux` (with `references/ui-standard.md` and `references/interaction-craft.md`) for UI, `integration-sync` for external systems, `authoring-test-suites` for tests and `workspace-eval` before merge.
+Inspect existing source and ask `workspace_lang` for the pinned types. Batch independent reads within the available budget. Choose only the roles needed for this change. Follow `data-modelling` for models, `engineering` for code structure, `product-ux` (with `references/ui-standard.md` and `references/interaction-craft.md`) for UI, `integration-sync` for external systems, `formal-verification` for pure services and TLA+ specs, and `workspace-eval` before merge.
 
 ## Roles
 
 A `+` file is a compiler role default-exporting its declaration; its path is its name (`^[a-z][a-z0-9_]*$`, folders singular). Other files are plain modules. Under `src/`:
 
-- `+workspace.ts` `workspace(spec)`: `tz`, `locale`, `languages` (default `['en']`; `>1` enables Globe switcher and requires message keys for every user-facing text), `currency`, `apps`, `theme`, `ai`, `agent`, `csp`, `convert`, `connections`, `limits`, `signup`
+- `+workspace.ts` `workspace(spec)`: `tz`, `locale`, `languages` (default `['en']`; `>1` enables Globe switcher and requires message keys for every user-facing text), `currency`, `apps`, `ai`, `agent`, `csp`, `convert`, `connections`, `limits`, `signup`
 - `+secrets.ts` `secrets(spec)`: secret names (`UPPER_SNAKE`)
 - `data/model/<name>/+model.ts` `model('<name>', spec)`: `fields` (including `kind: 'state'`), `queries` (named reads with joins; `default: 'all'` and `{ fields: { exclude: [...] } }` are shorthands; absent `queries` stays unexposed), writes (`create`/`update` `fields: 'all' | { exclude: [...] }`, `transform`, post-commit `effect`), `constraints`, `indexes`. Nested folders; leaf names it. Beside it: `+representation.svelte`, `+<sync>.sync.ts` `sync('<model>', '<sync>', spec)`
 - `data/custom_field/<name>/+custom_field.ts` `custom_field(spec)`, `+renderer.svelte`
@@ -19,8 +19,10 @@ A `+` file is a compiler role default-exporting its declaration; its path is its
 - `app/<app>/+app.ts` `app(spec)` (`shell: 'kiosk'` for shared devices), `+group.ts` `group(spec)`, `app/<app>/+<page>.page.svelte` (takes `ctx`)
 - `agent/+agent.md`, `agent/+agent.external.md`, `agent/skill/<s>/+skill.md` (envoys are runtime `sys_envoy` rows; MCP servers are administrator connections in Settings)
 - `i18n/+messages.ts` `messages(spec)`, `+<locale>.messages.ts` (pass `{ partial: true }` for sparse overrides)
+- `service/**/+service.ts`: pure zero-runtime-dep business logic services (domain rules, calculations, transitions, parsing, validation, query/filter builders); optional non-`+` `service/<domain>/io.ts` holds thin shared server `ctx` I/O glue (never imported by `+service.ts`). `src/lib/` is strictly UI/client-only (`.svelte`, `.svelte.ts`, browser/DOM/`Intl` adapters, `@norbital-ai/ui` / `PageContext` wrappers) and cannot be imported by server declarations or services.
+- `service/**/+verify.tla.ts`, `service/**/+*.verify.tla.ts`, `service/+*.verify.tla.ts`: colocated bounded finite-domain formal verification specs directly importing `+service.ts`
 
-Beside `src/`: `seed/+seeder.ts` `seeder(spec)`, `seed/public/**/<model>.json`, `seed/test/**/<model>.json`, `tests/*.test.ts`, `assets/`.
+Beside `src/`: `seed/+seeder.ts` `seeder(spec)`, `seed/public/**/<model>.json`, `assets/`.
 
 ## Contracts
 
@@ -31,9 +33,9 @@ In `fuselage-contract`, request `starters/<role>.md` for a minimal example or `<
 
 ## Foundry protocol
 
-1. Read the affected source. Subtract dead or overlapping structure before adding. Build the smallest runnable rule in a pure helper, wire the thin shell, and test with seeded `it.prop` plus authorized and refused `TestWorkspace` cases. Demonstrate that a broken rule fails the same test.
+1. Read the affected source. Subtract dead or overlapping structure before adding. Build the smallest runnable rule in a pure zero-runtime-dep service (`src/service/<domain>/+service.ts`), wire the thin shell, and formally verify invariants and concurrent interleavings in a sibling `+verify.tla.ts`. Demonstrate that a broken rule produces a counterexample trace.
 2. Diagnose edits. After schema changes, generate the migration with `workspace_migrate({ generate: true })`. Write the `UPDATE` transform for every `-- step data:` block, inspect SQL and refreshed types, then verify the migration on populated rows with before/after reads. Keep migrations with source.
-3. After the last edit, including tests, run full `workspace_diagnose({})` and `workspace_test({ files: [] })`. On failure fix the root cause of the first diagnostic and rerun; avoid identical retries.
+3. After the last edit, run full `workspace_diagnose({})` (includes SQL & policy `EXPLAIN` proofs) and `workspace_verify({})` (manifest laws + bounded colocated `verify`-role specs under `src/service/**`). On failure fix the root cause of the first diagnostic or counterexample trace and rerun; avoid identical retries.
 4. Commit with `workspace_commit` and verify the exact head. Use preview for interaction, layout and recovery checks on phone and desktop. Report what remains unverified.
 5. With a clean, verified head request human approval via `workspace_merge({ commit, summary })`. Confirm the live version and outcome after approval. A repair agent presents a preview and leaves merging to a person. Conflicts, history and rollback: `authoring-tenant-workspace` → `references/studio.md`.
 
@@ -47,7 +49,7 @@ In `fuselage-contract`, request `starters/<role>.md` for a minimal example or `<
 - **Multi-language (`languages.length > 1`):** every user-facing string is a message key in `+messages.ts` and translated in `+<lang>.messages.ts` (`models.<m>.label|singular|fields.<f>` included; `authoring-tenant-workspace` → `references/internationalization.md`).
 - **Default rows on Foundry merge:** `seed/public/` loads only on fresh provisioning, not `workspace_merge`. Insert live defaults idempotently in SQL migrations with deterministic UUIDs (`INSERT INTO <model> (id, ...) VALUES (...) ON CONFLICT (id) DO NOTHING;`).
 - **Schema and callbacks:** `file` fields require `accept` and `max` (`KiB`/`MiB`/`GiB`/`KB`/`MB`/`GB`, no space). One-to-many uses a single `ref` on the child. Transforms and effects receive `{ before, set, after, changed }` (read `c.after.x`, never `c.set.x ?? c.before.x`); transforms return sets or `{ sets, with, on_approved }` in input order. Calculations, reports and aggregates over approvable models pass `as_of: 'approved'`. Commit multi-write invariants in one `ctx.transaction([…])`.
-- **Seeds and runtime config:** `seed/test/assets.json` and `seed/public/assets.json` are reserved asset lists. Credentials never enter source, seeds or model fields. Keep tunable rules, prompts, rubrics and thresholds in validated runtime configuration models. Queue large sweeps (50+ records) instead of blocking in `wait` loops.
+- **Seeds and runtime config:** `seed/public/assets.json` is the reserved public asset list. Credentials never enter source, seeds or model fields. Keep tunable rules, prompts, rubrics and thresholds in validated runtime configuration models. Queue large sweeps (50+ records) instead of blocking in `wait` loops.
 
 Detail: `authoring-tenant-workspace` indexes all references.
 

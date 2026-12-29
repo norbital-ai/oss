@@ -105,7 +105,8 @@ export function create_radio_group(options: RadioGroupOptions) {
 			return {
 				role: 'radiogroup' as const,
 				'aria-label': options.label,
-				'aria-orientation': options.orientation === 'vertical' ? ('vertical' as const) : ('horizontal' as const),
+				'aria-orientation':
+					options.orientation === 'vertical' ? ('vertical' as const) : ('horizontal' as const),
 				onkeydown: roving.root_attrs().onkeydown
 			};
 		},
@@ -231,7 +232,9 @@ export function create_number_input(options: NumberInputOptions = {}) {
 	function format(n: number | null): string {
 		if (n === null || !Number.isFinite(n)) return '';
 		return options.locale !== undefined
-			? new Intl.NumberFormat(options.locale, { maximumFractionDigits: Math.max(decimals, 6) }).format(n)
+			? new Intl.NumberFormat(options.locale, {
+					maximumFractionDigits: Math.max(decimals, 6)
+				}).format(n)
 			: String(n);
 	}
 
@@ -439,7 +442,8 @@ export function create_toolbar(options: ToolbarOptions) {
 			return {
 				role: 'toolbar' as const,
 				'aria-label': options.label,
-				'aria-orientation': orientation === 'vertical' ? ('vertical' as const) : ('horizontal' as const),
+				'aria-orientation':
+					orientation === 'vertical' ? ('vertical' as const) : ('horizontal' as const),
 				onkeydown: roving.root_attrs().onkeydown
 			};
 		},

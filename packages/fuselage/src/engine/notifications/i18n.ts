@@ -23,7 +23,8 @@ export function formatNoticeMessage(
 	const resolvedLocale = locale ?? manifest.workspace.locale;
 	const catalog = workspace_text(manifest.messages, manifest.locales, resolvedLocale);
 	const framework = resolvedLocale.toLowerCase().startsWith('zh') ? SHELL_ZH : undefined;
-	const lookup = (key: string) => catalog[key] ?? framework?.[key] ?? manifest.messages?.[key] ?? key;
+	const lookup = (key: string) =>
+		catalog[key] ?? framework?.[key] ?? manifest.messages?.[key] ?? key;
 	const template = lookup(payload.key);
 	const keySet = payload.keys === undefined ? undefined : new Set(payload.keys);
 	const values =
@@ -70,14 +71,16 @@ export function renderNoticeText(
 export function renderNoticeForLocale(
 	manifest: NoticeManifest,
 	locale: string | null | undefined,
-	stored: { readonly title: string; readonly body: string | null; readonly label?: string | undefined },
+	stored: {
+		readonly title: string;
+		readonly body: string | null;
+		readonly label?: string | undefined;
+	},
 	i18n?: NoticeI18n | null
 ): { readonly title: string; readonly body: string | null; readonly label?: string } {
 	const title = renderNoticeText(manifest, locale, stored.title, i18n?.title);
 	const body =
-		stored.body === null
-			? null
-			: renderNoticeText(manifest, locale, stored.body, i18n?.body);
+		stored.body === null ? null : renderNoticeText(manifest, locale, stored.body, i18n?.body);
 	const label =
 		stored.label === undefined
 			? undefined

@@ -97,12 +97,16 @@ it('lets administrators comment, subscribe, mark an item done or explicitly assi
 				.element(page.getByRole('button', { name: 'Steer agent' }))
 				.not.toBeInTheDocument();
 			await expect.element(page.getByRole('button', { name: 'Assign to Norbius' })).toBeVisible();
-			await expect.element(page.getByRole('button', { name: 'Subscribe to updates' })).toBeVisible();
+			await expect
+				.element(page.getByRole('button', { name: 'Subscribe to updates' }))
+				.toBeVisible();
 			expect(posted).toEqual([]);
 			await page.getByRole('button', { name: 'Subscribe to updates' }).click();
 			await expect.poll(() => posted.at(-1)).toMatch(/\/ext\/improvements\/one\/subscribe$/);
 			// Mark as done and Dismiss live inside the inline More actions menu beside Add comment
-			await expect.element(page.getByRole('button', { name: 'Mark as done' })).not.toBeInTheDocument();
+			await expect
+				.element(page.getByRole('button', { name: 'Mark as done' }))
+				.not.toBeInTheDocument();
 			await expect.element(page.getByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
 			const moreBtn = document.querySelector<HTMLElement>('[data-card-actions]');
 			const addCommentBtn = [...document.querySelectorAll<HTMLElement>('button')].find(
@@ -256,7 +260,10 @@ it('renders pending tenant-write confirmation cards, hoists the title into the s
 									call: {
 										name: 'settings',
 										scope: 'task:settings:inviteMany',
-										input: { op: 'inviteMany', input: { invitations: [{ email: 'alex@example.com' }] } }
+										input: {
+											op: 'inviteMany',
+											input: { invitations: [{ email: 'alex@example.com' }] }
+										}
 									}
 								}
 							]
@@ -629,25 +636,33 @@ it('pages the four-column Bulletin by a single lane on a phone', async () => {
 	await withMount(
 		async () => {
 			await page.viewport(320, 720);
-			const reel = () => document.querySelector<HTMLElement>('[data-improvement-board] [data-lane-reel]');
+			const reel = () =>
+				document.querySelector<HTMLElement>('[data-improvement-board] [data-lane-reel]');
 			await expect.poll(() => reel()?.querySelectorAll('[data-lane]').length).toBe(4);
 			const port = reel();
 			if (!port) throw new Error('Missing Bulletin lanes');
 			expect(getComputedStyle(port).scrollSnapType).toBe('x mandatory');
 			await expect.poll(() => port.clientWidth).toBe(288);
-			await expect.poll(() => document.querySelector('[data-layout="app-media-header"]')).toBeNull();
+			await expect
+				.poll(() => document.querySelector('[data-layout="app-media-header"]'))
+				.toBeNull();
 			await page.getByRole('button', { name: 'Configure' }).click();
 			await expect.element(page.getByText('Autonomous fixing')).toBeVisible();
 			await userEvent.keyboard('{Escape}');
 			await page.getByRole('region', { name: 'Open', exact: true }).getByRole('combobox').click();
 			await page.getByRole('option', { name: /^Closed/ }).click();
-			await expect.poll(() => port.querySelector('[data-lane]:not([inert])')?.getAttribute('aria-label')).toBe('Closed');
-			await expect.poll(() => Math.abs(port.scrollLeft + port.clientWidth - port.scrollWidth)).toBeLessThanOrEqual(1);
+			await expect
+				.poll(() => port.querySelector('[data-lane]:not([inert])')?.getAttribute('aria-label'))
+				.toBe('Closed');
+			await expect
+				.poll(() => Math.abs(port.scrollLeft + port.clientWidth - port.scrollWidth))
+				.toBeLessThanOrEqual(1);
 		},
 		{},
-		(url) => url.endsWith('/ext/improvements')
-			? { threads: [], config, active_count: 0, max_open: 3, monthly_spent: 0, policies: [] }
-			: view
+		(url) =>
+			url.endsWith('/ext/improvements')
+				? { threads: [], config, active_count: 0, max_open: 3, monthly_spent: 0, policies: [] }
+				: view
 	);
 });
 
@@ -669,7 +684,9 @@ it('aligns Bulletin with the hero and fits all four lanes beside an open sidebar
 			expect(title.left).toBeCloseTo(icon.left, 0);
 			expect(first.left).toBeCloseTo(icon.left, 0);
 			expect(last.right).toBeCloseTo(innerWidth - icon.left, 0);
-			expect(box('[data-view-toolbar]').top).toBeGreaterThan(box('[data-layout="app-media-header"]').bottom);
+			expect(box('[data-view-toolbar]').top).toBeGreaterThan(
+				box('[data-layout="app-media-header"]').bottom
+			);
 		},
 		{},
 		() => ({ threads: [], config, active_count: 0, max_open: 3, monthly_spent: 0, policies: [] })

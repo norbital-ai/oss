@@ -53,7 +53,11 @@ export const misrendered = (root: HTMLElement): string[] => {
 			faults.push(`column: ${name(element)} is ${Math.round(box.width)}x${Math.round(box.height)}`);
 		if (box.right > frame.right + 1 || box.left < frame.left - 1) {
 			let clipped = false;
-			for (let up = element.parentElement; up !== null && up !== root.parentElement; up = up.parentElement)
+			for (
+				let up = element.parentElement;
+				up !== null && up !== root.parentElement;
+				up = up.parentElement
+			)
 				if (clipsX(up)) {
 					clipped = true;
 					break;
@@ -64,6 +68,7 @@ export const misrendered = (root: HTMLElement): string[] => {
 				);
 		}
 	}
-	if (root.querySelector('script, img[onerror]') !== null) faults.push('markup: a value became an element');
+	if (root.querySelector('script, img[onerror]') !== null)
+		faults.push('markup: a value became an element');
 	return faults;
 };

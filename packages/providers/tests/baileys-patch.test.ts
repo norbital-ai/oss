@@ -82,11 +82,12 @@ const probe = Effect.fn('Baileys.patchFixture')(function* (
 			await once(listener, 'listening');
 			return listener;
 		}),
-		(listener) => Effect.promise(async () => {
-			const closed = once(listener, 'close');
-			listener.close();
-			await closed;
-		})
+		(listener) =>
+			Effect.promise(async () => {
+				const closed = once(listener, 'close');
+				listener.close();
+				await closed;
+			})
 	);
 	const address = server.address();
 	if (!address || typeof address === 'string') throw new Error('Expected a test listener');

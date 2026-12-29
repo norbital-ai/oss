@@ -50,7 +50,8 @@ export function create_typeahead(options: TypeaheadOptions) {
 		if (firstChar === undefined) return undefined;
 		const repeatedSingle = needle.length > 1 && [...needle].every((ch) => ch === firstChar);
 		const target = repeatedSingle ? firstChar : needle;
-		const start = repeatedSingle || needle.length === 1 ? currentIndex + 1 : Math.max(0, currentIndex);
+		const start =
+			repeatedSingle || needle.length === 1 ? currentIndex + 1 : Math.max(0, currentIndex);
 
 		for (let offset = 0; offset < items.length; offset++) {
 			const item = items[(start + offset) % items.length];

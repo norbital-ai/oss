@@ -1,7 +1,7 @@
 // At 17:30 UTC it is already the next day in Kuala Lumpur: `ctx.today` and an act's `{ today }` default use that workspace
 // day. File and integration authorization use a policy with the same fixed, materialized cutoff.
 import { randomBytes, randomUUID } from 'node:crypto';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import { expect, it } from '@effect/vitest';
 import { Context, Effect, Layer, Option, Redacted, Result, Schema } from 'effect';
 import { HttpServerRequest, HttpServerResponse } from 'effect/http';
@@ -154,13 +154,15 @@ it.live(
 				expect(
 					yield* json(
 						yield* post('/__fuselage/act', {
-							acts: { 'notes.create': [
-								{
-									title: 'held',
-									due: TODAY,
-									photo: { id: photo.id, name: photo.name, mime: photo.mime }
-								}
-							] },
+							acts: {
+								'notes.create': [
+									{
+										title: 'held',
+										due: TODAY,
+										photo: { id: photo.id, name: photo.name, mime: photo.mime }
+									}
+								]
+							},
 							issued_at: NOW
 						})
 					)
@@ -172,7 +174,7 @@ it.live(
 				const links = yield* integration_links({
 					providers: [],
 					credentials: yield* credentials(t.db, Context.get(context, Secrets)).pipe(
-						Effect.provide(NodeCrypto.layer)
+						Effect.provide(BunCrypto.layer)
 					),
 					public_url: ORIGIN,
 					tcp: loopback_tcp_port,
@@ -184,7 +186,7 @@ it.live(
 							return yield* work;
 						}).pipe(Effect.provide(context)),
 					admit: (work) => work.pipe(Effect.provide(context))
-				}).pipe(Effect.provide(NodeCrypto.layer));
+				}).pipe(Effect.provide(BunCrypto.layer));
 				const response = yield* integration_routes(
 					HttpServerRequest.fromWeb(
 						new Request(`${ORIGIN}/__fuselage/integrations/none`, {

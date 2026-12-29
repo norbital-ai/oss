@@ -51,12 +51,32 @@ const manifest = Result.getOrThrow(
 					size: { kind: 'enum', values: ['small', 'large'] },
 					marks: { kind: 'enum', values: ['fragile', 'cold'], many: true },
 					tags: { kind: 'text', many: true, optional: true },
-					stage: { kind: 'state', initial: 'packed', states: { packed: { to: ['gone'] }, gone: {} } },
+					stage: {
+						kind: 'state',
+						initial: 'packed',
+						states: { packed: { to: ['gone'] }, gone: {} }
+					},
 					number: { kind: 'seq', pattern: 'C-{0000}' },
 					position: { kind: 'seq' },
 					raw: { kind: 'json', optional: true },
-					label: { kind: 'json', shape: { kind: 'union', by: 'type', arms: { plain: { text: { kind: 'text' } }, code: { digits: { kind: 'int' }, check: { kind: 'bool', optional: true } } } } },
-					mixed: { kind: 'json', shape: { kind: 'record', of: { kind: 'union', of: [{ kind: 'text' }, { kind: 'number' }] } } },
+					label: {
+						kind: 'json',
+						shape: {
+							kind: 'union',
+							by: 'type',
+							arms: {
+								plain: { text: { kind: 'text' } },
+								code: { digits: { kind: 'int' }, check: { kind: 'bool', optional: true } }
+							}
+						}
+					},
+					mixed: {
+						kind: 'json',
+						shape: {
+							kind: 'record',
+							of: { kind: 'union', of: [{ kind: 'text' }, { kind: 'number' }] }
+						}
+					},
 					stops: { kind: 'json', shape: { ...address, many: true } },
 					goes_to: { kind: 'custom', of: 'address', optional: true },
 					slip: { kind: 'file', accept: ['image/*'], max: '10MiB', optional: true },
@@ -87,7 +107,9 @@ const manifest = Result.getOrThrow(
 					}
 				}
 			},
-			moves: { queries: { default: { moves: { fields: 'all' }, 'moves.crate': { fields: ['name'] } } } }
+			moves: {
+				queries: { default: { moves: { fields: 'all' }, 'moves.crate': { fields: ['name'] } } }
+			}
 		},
 		policies: {},
 		automations: {},
@@ -102,7 +124,17 @@ it.live('writes out each row exactly as the SDK types it, system tables included
 		const authority = yield* compile_authority(
 			manifest,
 			{
-				actor: { kind: 'member', id: '0199a000-0000-4000-8000-000000000001', email: 'ann@x.test', phone: null, external: false, admin: true, party: null, teams: [], team_path: [] },
+				actor: {
+					kind: 'member',
+					id: '0199a000-0000-4000-8000-000000000001',
+					email: 'ann@x.test',
+					phone: null,
+					external: false,
+					admin: true,
+					party: null,
+					teams: [],
+					team_path: []
+				},
 				admin: true,
 				policies: []
 			},
@@ -112,7 +144,13 @@ it.live('writes out each row exactly as the SDK types it, system tables included
 		expect(wrong).toEqual([]);
 		// every model's every query, the system tables' among them
 		expect(told.map(({ model, query }) => `${model}.${query}`)).toEqual(
-			expect.arrayContaining(['crates.default', 'crates.joined', 'moves.default', 'sys_user.default', 'sys_integration.default'])
+			expect.arrayContaining([
+				'crates.default',
+				'crates.joined',
+				'moves.default',
+				'sys_user.default',
+				'sys_integration.default'
+			])
 		);
 		expect(told.every(({ text }) => text.length > 2)).toBe(true);
 		// a shape that stands more than once is written once
@@ -123,5 +161,7 @@ it.live('writes out each row exactly as the SDK types it, system tables included
 it('says only the types its rows name', () => {
 	const { rows } = rowTexts(manifest, [{ model: 'crates', query: 'joined' }]);
 	expect(rowTypesOf([...rows.values()])).toBe('');
-	expect(rowTypesOf(['{ span: DatePeriod }'])).toBe('DatePeriod = { from: PlainDate; to: PlainDate | null }, PlainDate = "2026-01-31"');
+	expect(rowTypesOf(['{ span: DatePeriod }'])).toBe(
+		'DatePeriod = { from: PlainDate; to: PlainDate | null }, PlainDate = "2026-01-31"'
+	);
 });

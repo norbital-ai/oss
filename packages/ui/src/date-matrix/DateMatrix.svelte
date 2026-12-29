@@ -143,7 +143,9 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	function errorAt(r: number, c: number): string | null {
 		const row = rows[r];
 		const col = columns[c];
-		return row !== undefined && col !== undefined ? (cellErrors.get(keyOf(row.id, col.id)) ?? null) : null;
+		return row !== undefined && col !== undefined
+			? (cellErrors.get(keyOf(row.id, col.id)) ?? null)
+			: null;
 	}
 
 	const cellRange = create_cell_range({
@@ -165,20 +167,24 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		}
 	});
 
-	register_shortcut_scope('date-matrix', () => t('matrixShortcuts'), () => [
-		{ keys: 'ArrowUp', label: t('matrixKeyMove') },
-		{ keys: 'mod+c', label: t('matrixKeyCopy') },
-		...(canWrite
-			? [
-					{ keys: 'Enter', label: t('matrixKeyEdit') },
-					{ keys: 'mod+v', label: t('matrixKeyPaste') },
-					{ keys: 'mod+d', label: t('matrixKeyFill') },
-					{ keys: 'mod+z', label: t('matrixKeyUndo') },
-					{ keys: 'mod+s', label: t('matrixKeySave') }
-				]
-			: []),
-		{ keys: 'Escape', label: t('matrixKeyClear') }
-	]);
+	register_shortcut_scope(
+		'date-matrix',
+		() => t('matrixShortcuts'),
+		() => [
+			{ keys: 'ArrowUp', label: t('matrixKeyMove') },
+			{ keys: 'mod+c', label: t('matrixKeyCopy') },
+			...(canWrite
+				? [
+						{ keys: 'Enter', label: t('matrixKeyEdit') },
+						{ keys: 'mod+v', label: t('matrixKeyPaste') },
+						{ keys: 'mod+d', label: t('matrixKeyFill') },
+						{ keys: 'mod+z', label: t('matrixKeyUndo') },
+						{ keys: 'mod+s', label: t('matrixKeySave') }
+					]
+				: []),
+			{ keys: 'Escape', label: t('matrixKeyClear') }
+		]
+	);
 
 	function stageBatch(
 		edits: readonly { readonly row: number; readonly col: number; readonly raw: string }[],
@@ -254,7 +260,11 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 			return;
 		}
 		activeCell = { row: r, col: c };
-		inlineEdit.begin(`${r}:${c}`, initialChar === undefined ? 'double-click' : 'imperative', initialChar);
+		inlineEdit.begin(
+			`${r}:${c}`,
+			initialChar === undefined ? 'double-click' : 'imperative',
+			initialChar
+		);
 	}
 
 	function discardAll() {
@@ -289,7 +299,11 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	/** A write's conflict or unknown outcome in the kit's words; any other failure in its own. */
 	const failureText = (error: Error): string => {
 		const tag = Predicate.hasProperty(error, '_tag') ? error._tag : undefined;
-		return tag === 'ActConflict' ? t('conflict') : tag === 'ActUnknown' ? t('unknown') : error.message;
+		return tag === 'ActConflict'
+			? t('conflict')
+			: tag === 'ActUnknown'
+				? t('unknown')
+				: error.message;
 	};
 	watch(
 		() => saveAction.phase,
@@ -418,7 +432,9 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	}
 	function applyPasteText(raw: string) {
 		const origin =
-			cellRange.bounds !== null ? { row: cellRange.bounds.top, col: cellRange.bounds.left } : activeCell;
+			cellRange.bounds !== null
+				? { row: cellRange.bounds.top, col: cellRange.bounds.left }
+				: activeCell;
 		if (origin === null || !canWrite || raw === '') return;
 		const matrix = text_to_cells(raw);
 		const mRows = matrix.length;
@@ -438,7 +454,8 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 			if (srcRow === undefined || srcRow.length === 0) continue;
 			for (let dc = 0; dc < maxCols; dc++) {
 				const cellRaw = srcRow[dc % srcRow.length];
-				if (cellRaw !== undefined) edits.push({ row: origin.row + dr, col: origin.col + dc, raw: cellRaw });
+				if (cellRaw !== undefined)
+					edits.push({ row: origin.row + dr, col: origin.col + dc, raw: cellRaw });
 			}
 		}
 		const res = stageBatch(edits, 'matrixPasted');
@@ -463,7 +480,9 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	}
 	/** The phone's strip keeps the day it lists in view, whenever the strip itself comes to show. */
 	const revealDay = (day: HTMLElement) => {
-		const shown = new ResizeObserver(() => day.scrollIntoView({ block: 'nearest', inline: 'center' }));
+		const shown = new ResizeObserver(() =>
+			day.scrollIntoView({ block: 'nearest', inline: 'center' })
+		);
 		shown.observe(day);
 		return () => shown.disconnect();
 	};
@@ -475,7 +494,12 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	function leaveGrid(event: PointerEvent | FocusEvent) {
 		if (!gridEl || activeCell === null) return;
 		const target = event.target;
-		if (target instanceof Element && gridEl.contains(target) && target.closest('td[data-cell-row], [data-matrix-footer]')) return;
+		if (
+			target instanceof Element &&
+			gridEl.contains(target) &&
+			target.closest('td[data-cell-row], [data-matrix-footer]')
+		)
+			return;
 		clearSelection();
 	}
 </script>
@@ -521,7 +545,12 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 				}
 				return;
 			}
-			if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && rows.length > 0 && columns.length > 0) {
+			if (
+				(e.metaKey || e.ctrlKey) &&
+				e.key.toLowerCase() === 'a' &&
+				rows.length > 0 &&
+				columns.length > 0
+			) {
 				e.preventDefault();
 				cellRange.start({ row: 0, col: 0 });
 				cellRange.extend({ row: rows.length - 1, col: columns.length - 1 });
@@ -533,7 +562,12 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 				copySelection();
 				return;
 			}
-			if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'v' && !e.isTrusted && lastCopied !== null) {
+			if (
+				(e.metaKey || e.ctrlKey) &&
+				e.key.toLowerCase() === 'v' &&
+				!e.isTrusted &&
+				lastCopied !== null
+			) {
 				e.preventDefault();
 				applyPasteText(lastCopied.text);
 				return;
@@ -548,7 +582,12 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 				saveAll();
 				return;
 			}
-			if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && undoStack.length > 0) {
+			if (
+				(e.metaKey || e.ctrlKey) &&
+				e.key.toLowerCase() === 'z' &&
+				!e.shiftKey &&
+				undoStack.length > 0
+			) {
 				e.preventDefault();
 				undoLast();
 				return;
@@ -564,7 +603,19 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 					beginEdit(activeCell.row, activeCell.col, e.key);
 					return;
 				}
-				if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Tab'].includes(e.key)) {
+				if (
+					[
+						'ArrowUp',
+						'ArrowDown',
+						'ArrowLeft',
+						'ArrowRight',
+						'Home',
+						'End',
+						'PageUp',
+						'PageDown',
+						'Tab'
+					].includes(e.key)
+				) {
 					if (e.key === 'Tab') {
 						const next = adjacentCell(activeCell, rows.length, columns.length, e.shiftKey);
 						if (!next) return;
@@ -584,7 +635,9 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		>
 			<thead class="bg-surface-table-header sticky top-0 z-20">
 				<tr>
-					<th class="bg-surface-table-header sticky left-0 z-30 min-w-44 border-r px-3 py-1.5 text-left font-medium text-muted-foreground">
+					<th
+						class="bg-surface-table-header sticky left-0 z-30 min-w-44 border-r px-3 py-1.5 text-left font-medium text-muted-foreground"
+					>
 						{t('matrixItem')}
 					</th>
 					{#each columns as col (col.id)}
@@ -634,7 +687,8 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 							{@const bounds = cellRange.bounds}
 							{@const inRange = cellRange.contains(coord)}
 							{@const isMulti = inRange && rangeSummary !== null && rangeSummary.count > 1}
-							{@const isAnchor = isMulti && bounds !== null && r === bounds.top && c === bounds.left}
+							{@const isAnchor =
+								isMulti && bounds !== null && r === bounds.top && c === bounds.left}
 							{@const isEditing = inlineEdit.is_editing(`${r}:${c}`)}
 							{@const dirty = isDirtyAt(r, c)}
 							{@const err = errorAt(r, c)}
@@ -642,13 +696,23 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 							{@const isFillCorner =
 								canWrite &&
 								(bounds !== null
-									? r === bounds.bottom && c === bounds.right && lockReasonAt(bounds.top, bounds.left) === null
+									? r === bounds.bottom &&
+										c === bounds.right &&
+										lockReasonAt(bounds.top, bounds.left) === null
 									: isFocused && !isLocked)}
 							{@const shadows = [
-								isMulti && bounds !== null && r === bounds.top ? 'inset 0 2px 0 0 var(--color-brand)' : '',
-								isMulti && bounds !== null && r === bounds.bottom ? 'inset 0 -2px 0 0 var(--color-brand)' : '',
-								isMulti && bounds !== null && c === bounds.left ? 'inset 2px 0 0 0 var(--color-brand)' : '',
-								isMulti && bounds !== null && c === bounds.right ? 'inset -2px 0 0 0 var(--color-brand)' : ''
+								isMulti && bounds !== null && r === bounds.top
+									? 'inset 0 2px 0 0 var(--color-brand)'
+									: '',
+								isMulti && bounds !== null && r === bounds.bottom
+									? 'inset 0 -2px 0 0 var(--color-brand)'
+									: '',
+								isMulti && bounds !== null && c === bounds.left
+									? 'inset 2px 0 0 0 var(--color-brand)'
+									: '',
+								isMulti && bounds !== null && c === bounds.right
+									? 'inset -2px 0 0 0 var(--color-brand)'
+									: ''
 							]
 								.filter(Boolean)
 								.join(', ')}
@@ -681,17 +745,24 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 									if (cellRange.dragging || dragMode === 'fill') cellRange.extend(coord);
 								}}
 								onclick={(e) => {
-									if (!isLocked && !isEditing && 'pointerType' in e && e.pointerType === 'touch') beginEdit(r, c);
+									if (!isLocked && !isEditing && 'pointerType' in e && e.pointerType === 'touch')
+										beginEdit(r, c);
 								}}
 								ondblclick={() => beginEdit(r, c)}
 								class={[
 									'relative px-2 py-0 outline-none pointer-coarse:h-9',
 									numeric ? 'text-right font-mono tabular-nums' : 'text-center',
-									isLocked ? 'cursor-default' : 'cursor-cell hover:bg-[color-mix(in_oklab,var(--color-brand)_6%,var(--color-card))]!',
+									isLocked
+										? 'cursor-default'
+										: 'cursor-cell hover:bg-[color-mix(in_oklab,var(--color-brand)_6%,var(--color-card))]!',
 									isLocked && err === null && 'bg-muted! text-muted-foreground',
 									!isLocked && col.weekend && !inRange && !dirty && err === null && 'bg-muted/20',
-									err !== null && 'bg-[color-mix(in_oklab,var(--color-destructive)_11%,var(--color-card))]! ring-destructive z-[2] ring-1 ring-inset',
-									dirty && !inRange && err === null && 'bg-[color-mix(in_oklab,var(--color-warning)_10%,var(--color-card))]!',
+									err !== null &&
+										'bg-[color-mix(in_oklab,var(--color-destructive)_11%,var(--color-card))]! ring-destructive z-[2] ring-1 ring-inset',
+									dirty &&
+										!inRange &&
+										err === null &&
+										'bg-[color-mix(in_oklab,var(--color-warning)_10%,var(--color-card))]!',
 									inRange &&
 										!isLocked &&
 										err === null &&
@@ -718,7 +789,8 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 										aria-label={`${row.label} · ${col.id}`}
 										value={inlineEdit.draft}
 										oninput={(e) => (inlineEdit.draft = e.currentTarget.value)}
-										onkeydown={(e) => editKey(e, coord, rows.length, columns.length, inlineEdit, gridFocus)}
+										onkeydown={(e) =>
+											editKey(e, coord, rows.length, columns.length, inlineEdit, gridFocus)}
 										onblur={() => inlineEdit.commit('focus-out')}
 										class={[
 											'absolute inset-0 size-full min-w-0 bg-transparent px-2 text-xs outline-none',
@@ -729,7 +801,11 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 									{@const former = value(row.id, col.id)}
 									{#snippet was()}{former}{/snippet}
 									{#snippet now()}{val}{/snippet}
-									<Changed dense was={former === '' ? undefined : was} now={val === '' ? undefined : now} />
+									<Changed
+										dense
+										was={former === '' ? undefined : was}
+										now={val === '' ? undefined : now}
+									/>
 								{:else}
 									<span class="truncate">{val || '—'}</span>
 								{/if}
@@ -762,12 +838,20 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	</div>
 
 	<!-- Mobile Container (< 640px): Day-strip switcher over entity list -->
-	<div class="flex max-h-[calc(100dvh-6rem)] min-h-0 flex-1 flex-col gap-1 px-2 py-1 @xl:hidden" data-matrix-mobile>
+	<div
+		class="flex max-h-[calc(100dvh-6rem)] min-h-0 flex-1 flex-col gap-1 px-2 py-1 @xl:hidden"
+		data-matrix-mobile
+	>
 		{#if columns.length > 0}
 			{@const picked = columns.findIndex((col) => col.id === mobileDay)}
-			{@const safeIndex = Math.max(0, picked === -1 ? columns.findIndex((col) => col.today) : picked)}
+			{@const safeIndex = Math.max(
+				0,
+				picked === -1 ? columns.findIndex((col) => col.today) : picked
+			)}
 			{@const activeCol = columns[safeIndex]}
-			<div class="flex shrink-0 snap-x snap-proximity gap-1 overflow-x-auto pb-1 [&>button]:snap-center">
+			<div
+				class="flex shrink-0 snap-x snap-proximity gap-1 overflow-x-auto pb-1 [&>button]:snap-center"
+			>
 				{#each columns as col, ci (col.id)}
 					<button
 						type="button"
@@ -792,13 +876,19 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 						{@const lock = lockReasonAt(r, safeIndex)}
 						{@const err = errorAt(r, safeIndex)}
 						{@const val = displayAt(r, safeIndex)}
-						<div class="flex min-h-9 items-center justify-between gap-2 ps-2 pointer-coarse:min-h-9">
+						<div
+							class="flex min-h-9 items-center justify-between gap-2 ps-2 pointer-coarse:min-h-9"
+						>
 							<div class="min-w-0">
 								<div class="truncate text-sm font-medium">{row.label}</div>
-								{#if row.sublabel}<div class="text-muted-foreground truncate text-xs">{row.sublabel}</div>{/if}
+								{#if row.sublabel}<div class="text-muted-foreground truncate text-xs">
+										{row.sublabel}
+									</div>{/if}
 							</div>
 							{#if lock !== null}
-								<span class="bg-muted text-muted-foreground inline-flex min-h-9 w-24 shrink-0 items-center justify-end gap-1 truncate px-2 text-xs pointer-coarse:min-h-9">
+								<span
+									class="bg-muted text-muted-foreground inline-flex min-h-9 w-24 shrink-0 items-center justify-end gap-1 truncate px-2 text-xs pointer-coarse:min-h-9"
+								>
 									<Glyph name="lock" class="size-3" />
 									{val || '—'}
 								</span>
@@ -814,9 +904,11 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 									aria-label={`${row.label} · ${activeCol.id}`}
 									value={val}
 									aria-invalid={err !== null ? 'true' : undefined}
-									onchange={(e) => stageBatch([{ row: r, col: safeIndex, raw: e.currentTarget.value }])}
+									onchange={(e) =>
+										stageBatch([{ row: r, col: safeIndex, raw: e.currentTarget.value }])}
 									onkeydown={(e) => {
-										if (e.isComposing || e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey) return;
+										if (e.isComposing || e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey)
+											return;
 										const input = e.currentTarget;
 										if (e.key === 'Escape') {
 											e.preventDefault();
@@ -828,7 +920,9 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 										if (!['Enter', 'ArrowDown', 'ArrowUp'].includes(e.key)) return;
 										e.preventDefault();
 										const reverse = e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey);
-										const fields = [...(input.closest('[data-matrix-scroll]')?.querySelectorAll('input') ?? [])];
+										const fields = [
+											...(input.closest('[data-matrix-scroll]')?.querySelectorAll('input') ?? [])
+										];
 										const next = fields[fields.indexOf(input) + (reverse ? -1 : 1)];
 										if (next) {
 											next.focus();
@@ -886,21 +980,35 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		{#if stagedCount > 0 || errorCount > 0}
 			<div class="flex flex-wrap items-center gap-1.5" data-dirty-bar>
 				{#if errorCount > 0}
-					<span class="text-destructive inline-flex items-center gap-1 font-medium tabular-nums" data-cell-error-count>
+					<span
+						class="text-destructive inline-flex items-center gap-1 font-medium tabular-nums"
+						data-cell-error-count
+					>
 						<span class="bg-destructive size-1.5 rounded-full"></span>
 						{fill(t('matrixInvalid'), { n: errorCount })}
 					</span>
 				{/if}
 				{#if stagedCount > 0}
-					<span class="text-warning inline-flex items-center gap-1 font-medium tabular-nums" data-dirty-count>
+					<span
+						class="text-warning inline-flex items-center gap-1 font-medium tabular-nums"
+						data-dirty-count
+					>
 						<span class="bg-warning size-1.5 rounded-full"></span>
 						{fill(t('matrixUnsaved'), { n: stagedCount })}
 					</span>
 				{/if}
 				{#if undoStack.length > 0}
-					<Button variant="ghost" class="h-6 px-1.5 text-xs" data-dirty-undo onclick={undoLast}>{t('undo')}</Button>
+					<Button variant="ghost" class="h-6 px-1.5 text-xs" data-dirty-undo onclick={undoLast}
+						>{t('undo')}</Button
+					>
 				{/if}
-				<Button variant="ghost" class="h-6 px-1.5 text-xs" data-dirty-discard disabled={saving} onclick={discardAll}>
+				<Button
+					variant="ghost"
+					class="h-6 px-1.5 text-xs"
+					data-dirty-discard
+					disabled={saving}
+					onclick={discardAll}
+				>
 					{t('discard')}
 				</Button>
 				{#if stagedCount > 0 && canSave}
@@ -913,7 +1021,10 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 						data-dirty-save
 						onclick={saveAll}
 					>
-						<SteadyLabel text={saving ? pendingSave : idleSave} other={saving ? idleSave : pendingSave} />
+						<SteadyLabel
+							text={saving ? pendingSave : idleSave}
+							other={saving ? idleSave : pendingSave}
+						/>
 					</Button>
 				{/if}
 			</div>

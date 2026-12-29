@@ -17,8 +17,11 @@ export function syncNoticeReader(messages?: Readonly<Record<string, string>>) {
 		reasons.set(reason, reasons.has(reason) ? null : key);
 	}
 	return (row: NoticeRow): NoticeRow => {
-		if (!row.id.startsWith('sync:') ||
-			(row.title !== 'Your change was refused' && row.title !== 'Your change could not be sent')) return row;
+		if (
+			!row.id.startsWith('sync:') ||
+			(row.title !== 'Your change was refused' && row.title !== 'Your change could not be sent')
+		)
+			return row;
 		const at = row.body?.indexOf(': ') ?? -1;
 		const key = row.body && at > 0 && !row.i18n?.body ? reasons.get(row.body.slice(at + 2)) : null;
 		if (!key && row.i18n?.title) return row;
@@ -34,8 +37,13 @@ export function syncNoticeReader(messages?: Readonly<Record<string, string>>) {
 }
 
 export const StoredNotice = Schema.Struct({
-	id: Schema.String, source: NoticeRow.fields.source, title: Schema.String, body: Schema.NullOr(Schema.String),
-	link: NoticeRow.fields.link, at: Schema.String, read_at: Schema.NullOr(Schema.String),
+	id: Schema.String,
+	source: NoticeRow.fields.source,
+	title: Schema.String,
+	body: Schema.NullOr(Schema.String),
+	link: NoticeRow.fields.link,
+	at: Schema.String,
+	read_at: Schema.NullOr(Schema.String),
 	// The initial query selects just the translation. Live captures carry the stored recipient object.
 	i18n: NoticeRow.fields.i18n,
 	recipient: Schema.optionalKey(Schema.Struct({ i18n: NoticeRow.fields.i18n }))
@@ -46,8 +54,14 @@ export function noticeProjector(messages?: Readonly<Record<string, string>>) {
 	return (row: typeof StoredNotice.Type): { [key: string]: Json } => {
 		const i18n = row.i18n ?? row.recipient?.i18n;
 		return read({
-			id: row.id, source: row.source, title: row.title, body: row.body, link: row.link,
-			at: storedInstant(row.at), read: row.read_at !== null, ...(i18n ? { i18n } : {})
+			id: row.id,
+			source: row.source,
+			title: row.title,
+			body: row.body,
+			link: row.link,
+			at: storedInstant(row.at),
+			read: row.read_at !== null,
+			...(i18n ? { i18n } : {})
 		});
 	};
 }

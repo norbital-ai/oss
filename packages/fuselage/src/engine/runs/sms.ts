@@ -49,7 +49,8 @@ const renderNoticeSms = (
 	const brand = cleanLine(workspace) || 'Norbital';
 	const heading = cleanLine(title);
 	const detail = body === null ? '' : cleanLine(body);
-	const summary = detail === '' || detail === heading ? heading : `${heading}: ${clamp(detail, 140)}`;
+	const summary =
+		detail === '' || detail === heading ? heading : `${heading}: ${clamp(detail, 140)}`;
 	const raw = `[${brand}] ${summary}`;
 	// Preserve Chinese/Unicode punctuation when the SMS already requires UCS-2 (e.g. contains Hanzi).
 	const base = /[^\x00-\x7f·…–—‘’“”]/.test(raw)

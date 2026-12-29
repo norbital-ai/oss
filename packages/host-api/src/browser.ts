@@ -26,26 +26,48 @@ export type BrowserSnapshot = typeof BrowserSnapshotSchema.Type;
 /** One action on a ref from the current snapshot. */
 export const BrowserStepSchema = Schema.Union([
 	Schema.Struct({ click: Schema.String }),
-	Schema.Struct({ type: Schema.Struct({ ref: Schema.String, text: Schema.String, submit: Schema.optionalKey(Schema.Boolean) }) }),
+	Schema.Struct({
+		type: Schema.Struct({
+			ref: Schema.String,
+			text: Schema.String,
+			submit: Schema.optionalKey(Schema.Boolean)
+		})
+	}),
 	Schema.Struct({ select: Schema.Struct({ ref: Schema.String, value: Schema.String }) }),
 	/** Files put into the page's file input `ref`, as a person's choice of them would be; `data` is base64. */
 	Schema.Struct({
 		upload: Schema.Struct({
 			ref: Schema.String,
-			files: Schema.Array(Schema.Struct({ name: Schema.String, mime: Schema.String, data: Schema.String }))
+			files: Schema.Array(
+				Schema.Struct({ name: Schema.String, mime: Schema.String, data: Schema.String })
+			)
 		})
 	}),
 	/** A key where the focus is, or on the control `ref`: the one form a signed-in browser takes. */
-	Schema.Struct({ press: Schema.Union([Schema.String, Schema.Struct({ ref: Schema.String, key: Schema.String })]) }),
+	Schema.Struct({
+		press: Schema.Union([Schema.String, Schema.Struct({ ref: Schema.String, key: Schema.String })])
+	}),
 	Schema.Struct({ hover: Schema.String }),
-	Schema.Struct({ scroll: Schema.Struct({ ref: Schema.optionalKey(Schema.String), y: Schema.optionalKey(Schema.Finite) }) }),
-	Schema.Struct({ wait: Schema.Struct({ text: Schema.optionalKey(Schema.String), ms: Schema.optionalKey(Schema.Finite) }) })
+	Schema.Struct({
+		scroll: Schema.Struct({
+			ref: Schema.optionalKey(Schema.String),
+			y: Schema.optionalKey(Schema.Finite)
+		})
+	}),
+	Schema.Struct({
+		wait: Schema.Struct({
+			text: Schema.optionalKey(Schema.String),
+			ms: Schema.optionalKey(Schema.Finite)
+		})
+	})
 ]);
 /** One action on a ref from the current snapshot (`BrowserStepSchema`). */
 export type BrowserStep = typeof BrowserStepSchema.Type;
 /** Whether a step may change a page: every one but to hover, scroll and wait. */
 export const changes_page = (step: BrowserStep): boolean =>
-	Object.keys(step).some((action) => action !== 'hover' && action !== 'scroll' && action !== 'wait');
+	Object.keys(step).some(
+		(action) => action !== 'hover' && action !== 'scroll' && action !== 'wait'
+	);
 
 /** Where the agent's browser goes: a page, or back, forward or a reload of the one open. */
 export type BrowserTarget =
@@ -100,7 +122,12 @@ export interface BrowserPort {
 		signal: AbortSignal
 	): Promise<BrowserSnapshot>;
 	/** `site`: the host a signed-in browser's page must be at as each step runs, one of `sign_ins`; what changes a page there names it. */
-	act(profile: string, steps: readonly BrowserStep[], signal: AbortSignal, site?: string): Promise<BrowserSnapshot>;
+	act(
+		profile: string,
+		steps: readonly BrowserStep[],
+		signal: AbortSignal,
+		site?: string
+	): Promise<BrowserSnapshot>;
 	evaluate(profile: string, expression: string, signal: AbortSignal): Promise<Json>;
 	screenshot(profile: string, signal: AbortSignal): Promise<Uint8Array>;
 	/**

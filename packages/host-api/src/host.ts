@@ -123,9 +123,7 @@ export type ShellPorts = {
 	readonly usage?: (auth: Authority, views: readonly PageView[]) => Promise<void>;
 };
 /** What a host tool list is for: one agent conversation, or one automation run's inference. */
-export type ToolSubject =
-	| { readonly conversation: string }
-	| { readonly run: string };
+export type ToolSubject = { readonly conversation: string } | { readonly run: string };
 /**
  * A system agent's task: an agent conversation no person attends, acting as the system under `policies`. `run` names
  * it to its starter (the automation run, or the host's own id for the work).
@@ -199,8 +197,7 @@ export type AgentPorts = {
 	 * `subject` is what the tools work for: an agent conversation, or an automation run's inference.
 	 */
 	readonly host_tools?:
-		| readonly HostTool[]
-		| ((a: Authority, subject: ToolSubject) => Promise<readonly HostTool[]>);
+		readonly HostTool[] | ((a: Authority, subject: ToolSubject) => Promise<readonly HostTool[]>);
 	/** A system agent's task ended (`ActiveWorkspace.task`, `ctx.ai.sys_2.task`): told once, whatever ended it. */
 	readonly task_ended?: (end: TaskEnd) => Promise<void>;
 	/**
@@ -391,7 +388,10 @@ export type ActiveWorkspace = {
 	 * one queued system note that wakes the conversation. `id` makes it once: a repeat of `(conversation, id)` adds
 	 * nothing, across restarts, and answers `false`. A conversation that does not exist is refused.
 	 */
-	notify(note: { readonly conversation: string; readonly text: string; readonly id: string }, options: Signal): Promise<boolean>;
+	notify(
+		note: { readonly conversation: string; readonly text: string; readonly id: string },
+		options: Signal
+	): Promise<boolean>;
 	/**
 	 * Starts a system agent on `task` under the host-supplied `policies` and `limits`, and answers
 	 * its conversation. Once per `run`: a repeat answers the same conversation and starts nothing. Refused at the
@@ -420,7 +420,10 @@ export type SeedAsset = {
 	readonly content_type: string;
 };
 /** Where a capture's next page starts: a model and the last id read of it (`null`: its first row). */
-export const PackCursor = Schema.Struct({ model: Schema.String, after: Schema.NullOr(Schema.String) });
+export const PackCursor = Schema.Struct({
+	model: Schema.String,
+	after: Schema.NullOr(Schema.String)
+});
 export type PackCursor = typeof PackCursor.Type;
 /** One page of a capture: rows of one model as a pack holds them, the assets their files name, and the next page. */
 export type PackCapture = {

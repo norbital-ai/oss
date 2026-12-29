@@ -62,18 +62,24 @@ const manifest: EngineManifest = {
 				approval_request: { queries: { default: {} } }
 			}
 		}
-	},
+	}
 };
 const EntryPage = Schema.Struct({
 	entries: Schema.Struct({
-		rows: Schema.Array(Schema.Struct({ id: Schema.String, code: Schema.String, display_name: Schema.String }))
+		rows: Schema.Array(
+			Schema.Struct({ id: Schema.String, code: Schema.String, display_name: Schema.String })
+		)
 	})
 });
 const ApprovalPage = Schema.Struct({
-	rows: Schema.Array(Schema.Struct({ id: Schema.String, model: Schema.String, $label: Schema.String }))
+	rows: Schema.Array(
+		Schema.Struct({ id: Schema.String, model: Schema.String, $label: Schema.String })
+	)
 });
 const PublicPage = Schema.Struct({
-	entries: Schema.Struct({ rows: Schema.Array(Schema.Struct({ id: Schema.String, first_name: Schema.String })) })
+	entries: Schema.Struct({
+		rows: Schema.Array(Schema.Struct({ id: Schema.String, first_name: Schema.String }))
+	})
 });
 
 layer(TestWorkspace.layer({ manifest }), { excludeTestServices: true })(
@@ -89,16 +95,18 @@ layer(TestWorkspace.layer({ manifest }), { excludeTestServices: true })(
 					const act = (verb: 'create' | 'update', input: Json) => {
 						const key = randomUUID(),
 							now = t.clock.now();
-						return writes.acts(one_act({
-							model: 'entries',
-							verb,
-							input,
-							authority: admin.authority,
-							key,
-							issuedAt: now,
-							invocationId: key,
-							bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
-						}));
+						return writes.acts(
+							one_act({
+								model: 'entries',
+								verb,
+								input,
+								authority: admin.authority,
+								key,
+								issuedAt: now,
+								invocationId: key,
+								bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+							})
+						);
 					};
 					const outcome = (yield* act('create', [{ first_name: 'Ada', last_name: 'Lovelace' }]))
 						.outcome;
@@ -106,9 +114,9 @@ layer(TestWorkspace.layer({ manifest }), { excludeTestServices: true })(
 					const id = outcome.records[0]?.id;
 					if (id === undefined) throw new Error('Missing entry');
 					const search = (text: string) =>
-						admin.wire_query(
-							{ entries: { search: text, fields: ['code', 'display_name'] } }
-						).pipe(Effect.flatMap(Schema.decodeUnknownEffect(EntryPage)));
+						admin
+							.wire_query({ entries: { search: text, fields: ['code', 'display_name'] } })
+							.pipe(Effect.flatMap(Schema.decodeUnknownEffect(EntryPage)));
 					const stored = yield* t.db.rows(
 						Schema.Struct({ code: Schema.String, fus_record_label: Schema.String }),
 						{
@@ -127,9 +135,9 @@ layer(TestWorkspace.layer({ manifest }), { excludeTestServices: true })(
 						params: [request, id]
 					});
 					const approvalSearch = (text: string, caller = admin) =>
-						caller.query.approval_request(
-							{ name: 'default', search: text, }
-						).pipe(Effect.flatMap(Schema.decodeUnknownEffect(ApprovalPage)));
+						caller.query
+							.approval_request({ name: 'default', search: text })
+							.pipe(Effect.flatMap(Schema.decodeUnknownEffect(ApprovalPage)));
 					expect((yield* approvalSearch('Lovelace')).rows).toEqual([
 						{ id: request, model: 'entries', $label: 'PERSON P-0001 · Ada Lovelace' }
 					]);
@@ -153,20 +161,20 @@ layer(TestWorkspace.layer({ manifest }), { excludeTestServices: true })(
 						{ id, display_name: 'Ada Byron' }
 					]);
 					const publicReader = yield* t.as(t.member(['public']));
-					expect(
-						(yield* approvalSearch('Byron', yield* t.as(t.member(['blocked'])))).rows
-					).toEqual([]);
+					expect((yield* approvalSearch('Byron', yield* t.as(t.member(['blocked'])))).rows).toEqual(
+						[]
+					);
 					expect((yield* approvalSearch('Byron', publicReader)).rows).toEqual([]);
 					expect(
 						(yield* approvalSearch('Byron', yield* t.as(t.member(['directory'])))).rows
-					).toEqual([
-						{ id: request, model: 'entries', $label: 'PERSON P-0001 · Ada Byron' }
-					]);
-					expect((yield* exposure(manifest, publicReader.authority)).entries?.record_label).toBeUndefined();
+					).toEqual([{ id: request, model: 'entries', $label: 'PERSON P-0001 · Ada Byron' }]);
+					expect(
+						(yield* exposure(manifest, publicReader.authority)).entries?.record_label
+					).toBeUndefined();
 					expect((yield* exposure(manifest, publicReader.authority)).entries?.label).toEqual([]);
-					const restricted = yield* publicReader.wire_query(
-						{ entries: { query: 'public', search: 'Byron', fields: ['first_name'] } }
-					).pipe(Effect.flatMap(Schema.decodeUnknownEffect(PublicPage)));
+					const restricted = yield* publicReader
+						.wire_query({ entries: { query: 'public', search: 'Byron', fields: ['first_name'] } })
+						.pipe(Effect.flatMap(Schema.decodeUnknownEffect(PublicPage)));
 					expect(restricted.entries.rows).toEqual([]);
 				})
 		);

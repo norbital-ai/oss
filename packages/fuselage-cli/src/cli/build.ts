@@ -1,8 +1,10 @@
 /// <reference types="node" />
 import { fileURLToPath } from 'node:url';
+import { execFile } from 'node:child_process';
 import { Effect, FileSystem, Path, Predicate, Queue, Schema, Stream } from 'effect';
 import { watch } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { LOCKFILE_NAMES, resolveBuildToolchain, type BundlerKind } from './toolchain.kernel.ts';
 import {
 	cloneTree,
 	memoTreeHash,
@@ -48,9 +50,14 @@ const seedInputs = Effect.fn('fuselage.seedInputs')(function* (root: string, sch
 	const fs = yield* FileSystem.FileSystem,
 		path = yield* Path.Path,
 		hash = createHash('sha256').update(schema),
-		seed = path.join(root, 'seed'),
-		lock = path.join(root, 'bun.lock');
-	if (yield* fs.exists(lock)) hash.update(yield* fs.readFile(lock));
+		seed = path.join(root, 'seed');
+	for (const lockName of LOCKFILE_NAMES) {
+		const lock = path.join(root, lockName);
+		if (yield* fs.exists(lock)) {
+			hash.update(yield* fs.readFile(lock));
+			break;
+		}
+	}
 	for (const module of ['../compiler/seed', '../compiler/artifact/seed'])
 		hash.update(
 			yield* fs.readFile(
@@ -115,18 +122,22 @@ const holdingPidLocks = <A, E, R>(
 		const acquire: Effect.Effect<string, PlatformError> = Effect.gen(function* () {
 			for (const lock of lockFiles) {
 				if (yield* tryClaim(lock)) return lock;
-				const holder = yield* fs.readFileString(lock).pipe(
-					Effect.catchTag('PlatformError', (error) =>
-						error.reason._tag === 'NotFound' ? Effect.succeed('') : Effect.fail(error)
-					)
-				);
+				const holder = yield* fs
+					.readFileString(lock)
+					.pipe(
+						Effect.catchTag('PlatformError', (error) =>
+							error.reason._tag === 'NotFound' ? Effect.succeed('') : Effect.fail(error)
+						)
+					);
 				const pid = Number(holder.trim());
 				if (Number.isInteger(pid) && pid > 0 && (yield* alive(pid))) continue;
-				yield* fs.remove(lock, { force: true }).pipe(
-					Effect.catchTag('PlatformError', (error) =>
-						error.reason._tag === 'NotFound' ? Effect.void : Effect.fail(error)
-					)
-				);
+				yield* fs
+					.remove(lock, { force: true })
+					.pipe(
+						Effect.catchTag('PlatformError', (error) =>
+							error.reason._tag === 'NotFound' ? Effect.void : Effect.fail(error)
+						)
+					);
 				if (yield* tryClaim(lock)) return lock;
 			}
 			yield* Effect.sleep('250 millis');
@@ -136,11 +147,13 @@ const holdingPidLocks = <A, E, R>(
 			acquire,
 			() => body,
 			(lock) =>
-				fs.remove(lock, { force: true }).pipe(
-					Effect.catchTag('PlatformError', (error) =>
-						error.reason._tag === 'NotFound' ? Effect.void : Effect.logWarning(error)
+				fs
+					.remove(lock, { force: true })
+					.pipe(
+						Effect.catchTag('PlatformError', (error) =>
+							error.reason._tag === 'NotFound' ? Effect.void : Effect.logWarning(error)
+						)
 					)
-				)
 		);
 	});
 /**
@@ -182,6 +195,10 @@ export type BuildOptions = {
 	spaServed?: boolean;
 	/** A layer `fuselage platform` wrote: read here, its files left for the host to add to the bundle. */
 	platform?: string;
+	/** Guest module bundler (`vite` default, or `bun` on Bun 1.5+). */
+	bundler?: BundlerKind;
+	/** Emit an opt-in native `.norbital/guest.aot` beside `.norbital/bundle/` via `bun compile` (Bun 1.5+ only). */
+	aot?: boolean;
 } & (
 	| {
 			/** Migration mode during compilation (default `'generate'`). */
@@ -208,11 +225,76 @@ export type BuildFailure =
 	| EvalError
 	| ManifestInvalid
 	| PlatformError
-	| Schema.SchemaError;
+	| Schema.SchemaError
+	| ToolFailure;
+/** Compiles the bundled `guest.mjs` into an opt-in `.norbital/guest.aot` via Bun 1.5 `bun compile` outside `.norbital/bundle/`. */
+const emitGuestAot = Effect.fn('fuselage.emitGuestAot')(function* (
+	guestEntry: string,
+	outFile: string
+) {
+	const fs = yield* FileSystem.FileSystem;
+	const path = yield* Path.Path;
+	const nextFile = `${outFile}.next`;
+	yield* fs.remove(nextFile, { force: true });
+	// Compile from an isolated scratch directory so workspace `.norbital/tsconfig.json` contentMappers never block `bun compile`.
+	yield* Effect.scoped(
+		Effect.gen(function* () {
+			const workDir = yield* fs.makeTempDirectoryScoped({ prefix: 'fuselage-aot-' });
+			const staged = path.join(workDir, 'guest.mjs');
+			yield* fs.copyFile(guestEntry, staged);
+			yield* Effect.tryPromise({
+				try: (signal) =>
+					new Promise<void>((resolvePromise, rejectPromise) => {
+						execFile(
+							process.execPath,
+							[
+								'compile',
+								'--no-compile-runtime',
+								'--no-compile-function-source',
+								'--disallow-code-generation-from-strings=strict',
+								`--outfile=${nextFile}`,
+								staged
+							],
+							{ cwd: workDir, signal },
+							(error, stdout, stderr) => {
+								if (error !== null) {
+									const detail = [stdout, stderr]
+										.map((part) => part.trim())
+										.filter(Boolean)
+										.join('\n');
+									rejectPromise(
+										new Error(detail === '' ? error.message : `${error.message}\n${detail}`)
+									);
+								} else {
+									resolvePromise();
+								}
+							}
+						);
+					}),
+				catch: (cause) =>
+					new ToolFailure({
+						message: `bun compile failed for ${guestEntry}: ${cause instanceof Error ? cause.message : String(cause)}`,
+						cause
+					})
+			});
+		})
+	).pipe(
+		Effect.onError(() =>
+			fs.remove(nextFile, { force: true }).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
+		)
+	);
+	yield* fs.rename(nextFile, outFile);
+});
 const buildOnce = Effect.fn('fuselage.buildWorkspace')(function* (
 	dir: string,
 	options: BuildOptions = {}
 ) {
+	const toolchain = resolveBuildToolchain({
+		bundler: options.bundler ?? 'vite',
+		aot: options.aot ?? false,
+		isBun: 'Bun' in globalThis
+	});
+	if (!toolchain.ok) return yield* Effect.fail(new ToolFailure({ message: toolchain.message }));
 	const fs = yield* FileSystem.FileSystem,
 		path = yield* Path.Path,
 		root = yield* fs.realPath(dir);
@@ -232,8 +314,9 @@ const buildOnce = Effect.fn('fuselage.buildWorkspace')(function* (
 			: yield* compile(
 					root,
 					options.migrations === 'verify'
-						? { migrations: { kind: 'verify' } }
+						? { migrations: { kind: 'verify' }, bundler: toolchain.bundler }
 						: {
+								bundler: toolchain.bundler,
 								migrations: {
 									kind: 'generate',
 									...(options.squash === undefined ? {} : { squash: options.squash })
@@ -315,6 +398,11 @@ const buildOnce = Effect.fn('fuselage.buildWorkspace')(function* (
 	yield* fs.remove(old, { recursive: true });
 	yield* fs.remove(next, { recursive: true });
 	const bundle = path.join(norbital, 'bundle');
+	if (toolchain.emitAot) {
+		const aotOut = path.join(norbital, 'guest.aot');
+		yield* emitGuestAot(path.join(bundle, 'guest.mjs'), aotOut);
+		options.log?.(`  guest AOT → ${aotOut}`);
+	}
 	options.log?.(
 		`built ${artifact.handle} ${artifact.hash.slice(0, 12)} (schema ${artifact.schema.slice(0, 12)}) → ${bundle}`
 	);
@@ -347,16 +435,26 @@ export const buildWorkspace = (
  * mirror it under `bundle/migrations` for the sandbox collector. A published bundle owns the history it was built with.
  */
 export const generateMigrations = (
-	dir: string
+	dir: string,
+	options: { readonly bundler?: BundlerKind } = {}
 ): Effect.Effect<void, BuildFailure, FileSystem.FileSystem | Path.Path> =>
 	holdingBuild(
 		dir,
 		Effect.gen(function* () {
+			const toolchain = resolveBuildToolchain({
+				bundler: options.bundler ?? 'vite',
+				aot: false,
+				isBun: 'Bun' in globalThis
+			});
+			if (!toolchain.ok) return yield* Effect.fail(new ToolFailure({ message: toolchain.message }));
 			const fs = yield* FileSystem.FileSystem,
 				path = yield* Path.Path,
 				root = yield* fs.realPath(dir),
 				bundle = path.join(root, '.norbital', 'bundle');
-			const { errors, manifest } = yield* compile(root, { migrations: { kind: 'generate' } });
+			const { errors, manifest } = yield* compile(root, {
+				bundler: toolchain.bundler,
+				migrations: { kind: 'generate' }
+			});
 			if (errors.length > 0 || manifest === undefined)
 				return yield* Effect.fail(authorErrors(errors));
 			if (yield* fs.exists(path.join(bundle, 'artifact.json'))) return;
@@ -489,7 +587,10 @@ export const watchWorkspace = Effect.fn('fuselage.watchWorkspace')(function* (
 					options.spaServed === true &&
 					previous !== undefined &&
 					changed.every(
-						(file) => file.endsWith('.svelte') && !file.includes('/public/') && !file.endsWith('.public.svelte')
+						(file) =>
+							file.endsWith('.svelte') &&
+							!file.includes('/public/') &&
+							!file.endsWith('.public.svelte')
 					)
 				) {
 					const allExisted = yield* Effect.map(

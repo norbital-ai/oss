@@ -49,8 +49,7 @@ const workspaceFiles: Readonly<Record<string, string>> = {
 		'export default workspace({ convert: { to: ["pdf"] }, connections: [{ type: "whatsapp", title: "Sales WhatsApp", description: "Voice notes and audio" }] });',
 	'src/automation/+transcribe_meeting.automation.ts':
 		'export default automation({ description: "Transcribes meeting audio via ctx.convert.ingest", run: function* () {} });',
-	'src/access_control/+secret.policy.ts':
-		'export default policy("secret", { models: {} });'
+	'src/access_control/+secret.policy.ts': 'export default policy("secret", { models: {} });'
 };
 
 const workspacePort: WorkspacePort = {
@@ -98,12 +97,28 @@ const manifest: EngineManifest = {
 const catalogue: readonly TourTarget[] = [
 	{ id: 'more', label: 'More' },
 	{ id: 'link:integrations', label: 'Integrations', menu: 'more', parent: 'more' },
-	{ id: 'integrations', label: 'Integrations', path: '/settings/integrations', parent: 'link:integrations' },
-	{ id: 'shared', label: 'Shared workspace connections', path: '/settings/integrations', panel: 'connections', parent: 'integrations' },
+	{
+		id: 'integrations',
+		label: 'Integrations',
+		path: '/settings/integrations',
+		parent: 'link:integrations'
+	},
+	{
+		id: 'shared',
+		label: 'Shared workspace connections',
+		path: '/settings/integrations',
+		panel: 'connections',
+		parent: 'integrations'
+	},
 	{ id: 'link:studio', label: 'Foundry', menu: 'more', parent: 'more' },
 	{ id: 'studio', label: 'Foundry', path: '/studio', parent: 'link:studio' },
 	{ id: 'nav:crm', label: 'CRM', groups: [] },
-	{ id: 'page:/app/crm/companies', label: 'CRM / Leads & clients', path: '/app/crm/companies', parent: 'nav:crm' }
+	{
+		id: 'page:/app/crm/companies',
+		label: 'CRM / Leads & clients',
+		path: '/app/crm/companies',
+		parent: 'nav:crm'
+	}
 ];
 
 const responseOf = (response: AiResponse): Stream.Stream<AiEvent> =>
@@ -140,230 +155,241 @@ const makeConfig = (ai: Ai['Service']): GuidePlannerConfig => ({
 });
 
 describe('multi-turn walkthrough guide planner', () => {
-	it.effect('inspects workspace source and schema across turns before submitting a verified route', () =>
-		Effect.gen(function* () {
-			const seenRequests: AiRequest[] = [];
-			const progress: InferProgress[] = [];
-			let turn = 0;
-			const ai = makeAi((request) => {
-				seenRequests.push(request);
-				turn++;
-				if (turn === 1) {
+	it.effect(
+		'inspects workspace source and schema across turns before submitting a verified route',
+		() =>
+			Effect.gen(function* () {
+				const seenRequests: AiRequest[] = [];
+				const progress: InferProgress[] = [];
+				let turn = 0;
+				const ai = makeAi((request) => {
+					seenRequests.push(request);
+					turn++;
+					if (turn === 1) {
+						return responseOf({
+							content: '',
+							tool_calls: [
+								{ id: 'c1', name: 'describe_workspace', input: {} },
+								{ id: 'c2', name: 'workspace_grep', input: { pattern: 'ingest' } }
+							],
+							finish: 'tool',
+							usage: { input: 100, output: 20 }
+						});
+					}
 					return responseOf({
 						content: '',
 						tool_calls: [
-							{ id: 'c1', name: 'describe_workspace', input: {} },
-							{ id: 'c2', name: 'workspace_grep', input: { pattern: 'ingest' } }
+							{
+								id: 'c3',
+								name: 'submit',
+								input: {
+									value: {
+										outcome: 'workaround',
+										note: 'Built-in audio transcription runs on meeting recordings and WhatsApp voice notes; open Integrations or Foundry to add another service.',
+										steps: [
+											{
+												id: 'shared',
+												caption:
+													'Connect WhatsApp voice notes or review workspace connections here.'
+											}
+										]
+									}
+								}
+							}
+						],
+						finish: 'tool',
+						usage: { input: 150, output: 40 }
+					});
+				});
+
+				const plan = makeGuidePlanner(makeConfig(ai), {});
+				const answer = yield* plan({
+					authority: authority(true),
+					goal: 'how to include an audio ingestion service',
+					locale: 'en',
+					page: '/',
+					catalogue,
+					onProgress: (event) =>
+						Effect.sync(() => {
+							progress.push(event);
+						})
+				});
+
+				expect(answer.outcome).toBe('workaround');
+				expect(answer.outcome === 'workaround' ? answer.steps : []).toEqual([
+					{
+						id: 'shared',
+						caption: 'Connect WhatsApp voice notes or review workspace connections here.'
+					}
+				]);
+				// Turn 1 offered read-only workspace tools alongside submit
+				const toolNames = (seenRequests[0]?.tools ?? []).map((t) => t.name);
+				expect(toolNames).toContain('describe_workspace');
+				expect(toolNames).toContain('workspace_grep');
+				expect(toolNames).toContain('workspace_read');
+				expect(toolNames).toContain('submit');
+				// Turn 2 received the workspace_grep hit showing ctx.convert.ingest
+				const toolMessages = (seenRequests[1]?.messages ?? []).filter((m) => m.role === 'tool');
+				expect(JSON.stringify(toolMessages)).toContain('ctx.convert.ingest');
+				expect(JSON.stringify(toolMessages)).toContain('transcribe_meeting');
+				// Progress milestones emitted for both workspace inspection and submit
+				expect(progress.some((p) => p.kind === 'tool_start' && p.name === 'workspace_grep')).toBe(
+					true
+				);
+				expect(progress.some((p) => p.kind === 'tool_end' && p.name === 'submit' && p.ok)).toBe(
+					true
+				);
+			})
+	);
+
+	it.effect(
+		'feeds validation errors back into the loop so the model repairs an invalid target ID',
+		() =>
+			Effect.gen(function* () {
+				const seenRequests: AiRequest[] = [];
+				let turn = 0;
+				const ai = makeAi((request) => {
+					seenRequests.push(request);
+					turn++;
+					if (turn === 1) {
+						return responseOf({
+							content: '',
+							tool_calls: [
+								{
+									id: 'bad',
+									name: 'submit',
+									input: {
+										value: {
+											outcome: 'route',
+											steps: [{ id: 'invented:audio', caption: 'Open audio settings.' }]
+										}
+									}
+								}
+							],
+							finish: 'tool',
+							usage: { input: 80, output: 20 }
+						});
+					}
+					return responseOf({
+						content: '',
+						tool_calls: [
+							{
+								id: 'good',
+								name: 'submit',
+								input: {
+									value: {
+										outcome: 'route',
+										steps: [{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }]
+									}
+								}
+							}
+						],
+						finish: 'tool',
+						usage: { input: 120, output: 25 }
+					});
+				});
+
+				const plan = makeGuidePlanner(makeConfig(ai), {});
+				const answer = yield* plan({
+					authority: authority(false),
+					goal: 'open leads',
+					locale: 'en',
+					page: '/',
+					catalogue
+				});
+
+				expect(turn).toBe(2);
+				expect(answer.outcome).toBe('route');
+				expect(answer.outcome === 'route' ? answer.steps : []).toEqual([
+					{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }
+				]);
+				const feedback = JSON.stringify(seenRequests[1]?.messages ?? []);
+				expect(feedback).toContain('invented:audio');
+				expect(feedback).toContain('page:/app/crm/companies');
+			})
+	);
+
+	it.effect(
+		'rejects contradictory submissions (route with message or missing with steps) and repairs them',
+		() =>
+			Effect.gen(function* () {
+				let turn = 0;
+				const ai = makeAi(() => {
+					turn++;
+					if (turn === 1) {
+						return responseOf({
+							content: '',
+							tool_calls: [
+								{
+									id: 'bogus-1',
+									name: 'submit',
+									input: {
+										value: {
+											outcome: 'route',
+											message: 'Here is a quick tour of your CRM.',
+											steps: [{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }]
+										}
+									}
+								}
+							],
+							finish: 'tool',
+							usage: { input: 80, output: 20 }
+						});
+					}
+					if (turn === 2) {
+						return responseOf({
+							content: '',
+							tool_calls: [
+								{
+									id: 'bogus-2',
+									name: 'submit',
+									input: {
+										value: {
+											outcome: 'missing',
+											message: 'No way to do that.',
+											steps: [{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }]
+										}
+									}
+								}
+							],
+							finish: 'tool',
+							usage: { input: 90, output: 20 }
+						});
+					}
+					return responseOf({
+						content: '',
+						tool_calls: [
+							{
+								id: 'clean',
+								name: 'submit',
+								input: {
+									value: {
+										outcome: 'route',
+										steps: [{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }]
+									}
+								}
+							}
 						],
 						finish: 'tool',
 						usage: { input: 100, output: 20 }
 					});
-				}
-				return responseOf({
-					content: '',
-					tool_calls: [
-						{
-							id: 'c3',
-							name: 'submit',
-							input: {
-								value: {
-									outcome: 'workaround',
-									note:
-										'Built-in audio transcription runs on meeting recordings and WhatsApp voice notes; open Integrations or Foundry to add another service.',
-									steps: [
-										{
-											id: 'shared',
-											caption: 'Connect WhatsApp voice notes or review workspace connections here.'
-										}
-									]
-								}
-							}
-						}
-					],
-					finish: 'tool',
-					usage: { input: 150, output: 40 }
 				});
-			});
 
-			const plan = makeGuidePlanner(makeConfig(ai), {});
-			const answer = yield* plan({
-				authority: authority(true),
-				goal: 'how to include an audio ingestion service',
-				locale: 'en',
-				page: '/',
-				catalogue,
-				onProgress: (event) => Effect.sync(() => {
-					progress.push(event);
-				})
-			});
-
-			expect(answer.outcome).toBe('workaround');
-			expect(answer.outcome === 'workaround' ? answer.steps : []).toEqual([
-				{
-					id: 'shared',
-					caption: 'Connect WhatsApp voice notes or review workspace connections here.'
-				}
-			]);
-			// Turn 1 offered read-only workspace tools alongside submit
-			const toolNames = (seenRequests[0]?.tools ?? []).map((t) => t.name);
-			expect(toolNames).toContain('describe_workspace');
-			expect(toolNames).toContain('workspace_grep');
-			expect(toolNames).toContain('workspace_read');
-			expect(toolNames).toContain('submit');
-			// Turn 2 received the workspace_grep hit showing ctx.convert.ingest
-			const toolMessages = (seenRequests[1]?.messages ?? []).filter((m) => m.role === 'tool');
-			expect(JSON.stringify(toolMessages)).toContain('ctx.convert.ingest');
-			expect(JSON.stringify(toolMessages)).toContain('transcribe_meeting');
-			// Progress milestones emitted for both workspace inspection and submit
-			expect(progress.some((p) => p.kind === 'tool_start' && p.name === 'workspace_grep')).toBe(true);
-			expect(progress.some((p) => p.kind === 'tool_end' && p.name === 'submit' && p.ok)).toBe(true);
-		})
-	);
-
-	it.effect('feeds validation errors back into the loop so the model repairs an invalid target ID', () =>
-		Effect.gen(function* () {
-			const seenRequests: AiRequest[] = [];
-			let turn = 0;
-			const ai = makeAi((request) => {
-				seenRequests.push(request);
-				turn++;
-				if (turn === 1) {
-					return responseOf({
-						content: '',
-						tool_calls: [
-							{
-								id: 'bad',
-								name: 'submit',
-								input: {
-									value: {
-										outcome: 'route',
-										steps: [{ id: 'invented:audio', caption: 'Open audio settings.' }]
-									}
-								}
-							}
-						],
-						finish: 'tool',
-						usage: { input: 80, output: 20 }
-					});
-				}
-				return responseOf({
-					content: '',
-					tool_calls: [
-						{
-							id: 'good',
-							name: 'submit',
-							input: {
-								value: {
-									outcome: 'route',
-									steps: [{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }]
-								}
-							}
-						}
-					],
-					finish: 'tool',
-					usage: { input: 120, output: 25 }
+				const plan = makeGuidePlanner(makeConfig(ai), {});
+				const answer = yield* plan({
+					authority: authority(true),
+					goal: 'show me around the app',
+					locale: 'en',
+					page: '/',
+					catalogue
 				});
-			});
 
-			const plan = makeGuidePlanner(makeConfig(ai), {});
-			const answer = yield* plan({
-				authority: authority(false),
-				goal: 'open leads',
-				locale: 'en',
-				page: '/',
-				catalogue
-			});
-
-			expect(turn).toBe(2);
-			expect(answer.outcome).toBe('route');
-			expect(answer.outcome === 'route' ? answer.steps : []).toEqual([
-				{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }
-			]);
-			const feedback = JSON.stringify(seenRequests[1]?.messages ?? []);
-			expect(feedback).toContain('invented:audio');
-			expect(feedback).toContain('page:/app/crm/companies');
-		})
-	);
-
-	it.effect('rejects contradictory submissions (route with message or missing with steps) and repairs them', () =>
-		Effect.gen(function* () {
-			let turn = 0;
-			const ai = makeAi(() => {
-				turn++;
-				if (turn === 1) {
-					return responseOf({
-						content: '',
-						tool_calls: [
-							{
-								id: 'bogus-1',
-								name: 'submit',
-								input: {
-									value: {
-										outcome: 'route',
-										message: 'Here is a quick tour of your CRM.',
-										steps: [{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }]
-									}
-								}
-							}
-						],
-						finish: 'tool',
-						usage: { input: 80, output: 20 }
-					});
-				}
-				if (turn === 2) {
-					return responseOf({
-						content: '',
-						tool_calls: [
-							{
-								id: 'bogus-2',
-								name: 'submit',
-								input: {
-									value: {
-										outcome: 'missing',
-										message: 'No way to do that.',
-										steps: [{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }]
-									}
-								}
-							}
-						],
-						finish: 'tool',
-						usage: { input: 90, output: 20 }
-					});
-				}
-				return responseOf({
-					content: '',
-					tool_calls: [
-						{
-							id: 'clean',
-							name: 'submit',
-							input: {
-								value: {
-									outcome: 'route',
-									steps: [{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }]
-								}
-							}
-						}
-					],
-					finish: 'tool',
-					usage: { input: 100, output: 20 }
+				expect(turn).toBe(3);
+				expect(answer).toEqual({
+					outcome: 'route',
+					steps: [{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }]
 				});
-			});
-
-			const plan = makeGuidePlanner(makeConfig(ai), {});
-			const answer = yield* plan({
-				authority: authority(true),
-				goal: 'show me around the app',
-				locale: 'en',
-				page: '/',
-				catalogue
-			});
-
-			expect(turn).toBe(3);
-			expect(answer).toEqual({
-				outcome: 'route',
-				steps: [{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }]
-			});
-		})
+			})
 	);
 
 	it.effect('enforces authority filtering on source tools for non-admin members', () =>
@@ -377,7 +403,11 @@ describe('multi-turn walkthrough guide planner', () => {
 					return responseOf({
 						content: '',
 						tool_calls: [
-							{ id: 'r1', name: 'workspace_read', input: { path: 'src/access_control/+secret.policy.ts' } }
+							{
+								id: 'r1',
+								name: 'workspace_read',
+								input: { path: 'src/access_control/+secret.policy.ts' }
+							}
 						],
 						finish: 'tool',
 						usage: { input: 80, output: 20 }
@@ -427,7 +457,9 @@ describe('walkthrough chat tool gating and projection', () => {
 		expect(fixedTools('member', false, has).map((t) => t.name)).not.toContain('walkthrough');
 		expect(fixedTools('system', false, has).map((t) => t.name)).not.toContain('walkthrough');
 		expect(fixedTools('staff', true, has).map((t) => t.name)).not.toContain('walkthrough');
-		expect(fixedTools('staff', false, has).find((t) => t.name === 'walkthrough')?.caller).toBe('direct');
+		expect(fixedTools('staff', false, has).find((t) => t.name === 'walkthrough')?.caller).toBe(
+			'direct'
+		);
 	});
 
 	it('projects walkthrough goal onto AgentRow.tool.walkthrough without clipping', () => {

@@ -93,7 +93,9 @@ export const CONCEPT_ICONS = {
 		base: '<path d="M9 5H7a2 2 0 0 0-2 2v2c0 2-1 3-2 3 1 0 2 1 2 3v2a2 2 0 0 0 2 2h2M15 5h2a2 2 0 0 1 2 2v2c0 2 1 3 2 3-1 0-2 1-2 3v2a2 2 0 0 1-2 2h-2"/>',
 		accent: '<path d="M10.5 12h3"/>'
 	}
-} as const satisfies { readonly [name: string]: { readonly base: string; readonly accent: string } };
+} as const satisfies {
+	readonly [name: string]: { readonly base: string; readonly accent: string };
+};
 
 const is_concept = (name: string): name is ConceptName => Object.hasOwn(CONCEPT_ICONS, name);
 

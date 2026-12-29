@@ -170,7 +170,9 @@ it.live(
 				await settle();
 			});
 			assert.deepEqual(
-				[...popover().querySelectorAll<HTMLElement>('[data-action]')].map((li) => li.dataset['action']),
+				[...popover().querySelectorAll<HTMLElement>('[data-action]')].map(
+					(li) => li.dataset['action']
+				),
 				['request']
 			);
 		})
@@ -224,7 +226,12 @@ it.live(
 			assert.deepEqual(sent, [
 				{
 					callable: 'approvals.decide',
-					input: { request_id: 'r1', revision: 7, decision: 'request_changes', reason: 'Add the quote' }
+					input: {
+						request_id: 'r1',
+						revision: 7,
+						decision: 'request_changes',
+						reason: 'Add the quote'
+					}
 				}
 			]);
 			assert.equal(outcomes.length, 1);
@@ -349,7 +356,10 @@ it.live('the requester of a request that asks for changes is told that saving re
 it.live('a pending step nobody can decide says so', () =>
 	Effect.gen(function* () {
 		const { target } = yield* panel([{ ...request, stalled: true }]);
-		assert.match(textOf(element(target, '[data-view=approval-stalled]')), /Nobody can decide this step/);
+		assert.match(
+			textOf(element(target, '[data-view=approval-stalled]')),
+			/Nobody can decide this step/
+		);
 		const settled = yield* panel([request]);
 		assert.equal(settled.target.querySelector('[data-view=approval-stalled]'), null);
 	})
@@ -391,51 +401,60 @@ it.live('several requests: the selector defaults to the open one and switches th
 		assert.equal(nodes(target)[1]?.dataset['look'], 'rejected');
 	})
 );
-it.live('a decided request reads as the last entry of its history, its reason once, no closing repeat', () =>
-	Effect.gen(function* () {
-		const asked: ApprovalView = {
-			...request,
-			status: 'ChangesRequested',
-			mine: true,
-			log: [
-				entry('request', 'Bob', '2026-10-13T12:00:00Z'),
-				entry('request_changes', 'Sam', '2026-10-14T12:00:00Z', {
-					to: 'ChangesRequested',
-					reason: 'Attach the receipt'
-				})
-			]
-		};
-		const changes = yield* panel([asked]);
-		const history = element<HTMLElement>(changes.target, '[data-view=approval-history]');
-		const last = required([...history.querySelectorAll<HTMLElement>('[data-action]')].at(-1));
-		assert.equal(last.dataset['action'], 'request_changes');
-		assert.match(textOf(element(last, '[data-line]')), /^Requested changes · Sam · /);
-		assert.deepEqual([...changes.target.querySelectorAll('[data-reason]')].map(textOf), ['“Attach the receipt”']);
-		assert.equal(changes.target.querySelector('[data-view=approval-outcome]'), null);
-		assert.doesNotMatch(textOf(changes.target), /Changes requested · Sam/);
-		const withdrawn = yield* panel([
-			{
+it.live(
+	'a decided request reads as the last entry of its history, its reason once, no closing repeat',
+	() =>
+		Effect.gen(function* () {
+			const asked: ApprovalView = {
 				...request,
-				id: 'r2',
-				status: 'Withdrawn',
+				status: 'ChangesRequested',
+				mine: true,
 				log: [
 					entry('request', 'Bob', '2026-10-13T12:00:00Z'),
-					entry('withdraw', 'Bob', '2026-10-14T12:00:00Z', { to: 'Withdrawn' })
+					entry('request_changes', 'Sam', '2026-10-14T12:00:00Z', {
+						to: 'ChangesRequested',
+						reason: 'Attach the receipt'
+					})
 				]
-			}
-		]);
-		assert.match(
-			textOf(element<HTMLElement>(withdrawn.target, '[data-view=approval-history] [data-action=withdraw] [data-line]')),
-			/^Withdrew · Bob · /
-		);
-		// the withdrawn step is not shown as done by the requester
-		assert.match(
-			textOf(nodes(withdrawn.target)[1]?.querySelector('[data-caption]')),
-			/^Withdrawn by Bob · /
-		);
-		const pending = yield* panel([request]);
-		assert.equal(pending.target.querySelector('[data-view=approval-outcome]'), null);
-	})
+			};
+			const changes = yield* panel([asked]);
+			const history = element<HTMLElement>(changes.target, '[data-view=approval-history]');
+			const last = required([...history.querySelectorAll<HTMLElement>('[data-action]')].at(-1));
+			assert.equal(last.dataset['action'], 'request_changes');
+			assert.match(textOf(element(last, '[data-line]')), /^Requested changes · Sam · /);
+			assert.deepEqual([...changes.target.querySelectorAll('[data-reason]')].map(textOf), [
+				'“Attach the receipt”'
+			]);
+			assert.equal(changes.target.querySelector('[data-view=approval-outcome]'), null);
+			assert.doesNotMatch(textOf(changes.target), /Changes requested · Sam/);
+			const withdrawn = yield* panel([
+				{
+					...request,
+					id: 'r2',
+					status: 'Withdrawn',
+					log: [
+						entry('request', 'Bob', '2026-10-13T12:00:00Z'),
+						entry('withdraw', 'Bob', '2026-10-14T12:00:00Z', { to: 'Withdrawn' })
+					]
+				}
+			]);
+			assert.match(
+				textOf(
+					element<HTMLElement>(
+						withdrawn.target,
+						'[data-view=approval-history] [data-action=withdraw] [data-line]'
+					)
+				),
+				/^Withdrew · Bob · /
+			);
+			// the withdrawn step is not shown as done by the requester
+			assert.match(
+				textOf(nodes(withdrawn.target)[1]?.querySelector('[data-caption]')),
+				/^Withdrawn by Bob · /
+			);
+			const pending = yield* panel([request]);
+			assert.equal(pending.target.querySelector('[data-view=approval-outcome]'), null);
+		})
 );
 it('a row approval decodes once; a malformed `$approval` never reads as free', async () => {
 	const { approvalOf, resubmits } = await import('../src/approval/row.ts');
@@ -465,52 +484,57 @@ it.live('a failed decision says why in the pane and leaves the request decidable
 		);
 		required(decisions(target)[0]).click();
 		yield* browser(() => settle());
-		const note = element<HTMLTextAreaElement>(target, '[data-view=approval-controls] textarea');
+		const dialog = element<HTMLElement>(document.body, '[data-view=approval-reject-dialog]');
+		const note = element<HTMLTextAreaElement>(dialog, 'textarea');
 		note.value = 'Too costly';
 		note.dispatchEvent(new Event('input', { bubbles: true }));
 		yield* browser(() => settle());
-		element<HTMLButtonElement>(target, '[data-confirm]').click();
+		element<HTMLButtonElement>(dialog, '[data-confirm]').click();
 		yield* browser(() => settle());
 		assert.equal(sent.length, 1);
 		assert.equal(outcomes[0]?.kind, 'refused');
-		const notice = element<HTMLElement>(target, '[data-view=approval-notice]');
+		const notice = element<HTMLElement>(dialog, '[data-view=approval-notice]');
 		assert.equal(notice.getAttribute('role'), 'alert');
 		assert.equal(textOf(notice).trim(), busy);
-		// the form, its reason and its confirm stay: trying again is one click
-		const form = element<HTMLFormElement>(target, '[data-view=approval-controls] form');
+		// the form, its reason and its confirm stay in the rejection modal: trying again is one click
+		const form = element<HTMLFormElement>(dialog, 'form[data-decision=reject]');
 		assert.equal(element<HTMLTextAreaElement>(form, 'textarea').value, 'Too costly');
-		assert.equal(element<HTMLButtonElement>(form, '[data-confirm]').disabled, false);
+		assert.equal(element<HTMLButtonElement>(dialog, '[data-confirm]').disabled, false);
 	})
 );
 
-it.live('a resubmitted request keeps its earlier rounds in the pane: changes asked and why, then resubmitted', () =>
-	Effect.gen(function* () {
-		const { target } = yield* panel([
-			{
-				...request,
-				log: [
-					...request.log,
-					entry('request_changes', 'Sam', '2026-10-14T12:00:00Z', {
-						to: 'ChangesRequested',
-						reason: 'Add the quote'
-					}),
-					entry('resubmit', 'Bob', '2026-10-15T12:00:00Z', {
-						from: 'ChangesRequested',
-						changed: ['title']
-					})
-				]
-			}
-		]);
-		const history = element<HTMLElement>(target, '[data-view=approval-history]');
-		assert.deepEqual(
-			[...history.querySelectorAll<HTMLElement>('[data-action]')].map((li) => li.dataset['action']),
-			['request', 'request_changes', 'resubmit']
-		);
-		assert.match(
-			textOf(history),
-			/Requested changes · Sam.*“Add the quote”.*Resubmitted · Bob.*Changed: Title/s
-		);
-	})
+it.live(
+	'a resubmitted request keeps its earlier rounds in the pane: changes asked and why, then resubmitted',
+	() =>
+		Effect.gen(function* () {
+			const { target } = yield* panel([
+				{
+					...request,
+					log: [
+						...request.log,
+						entry('request_changes', 'Sam', '2026-10-14T12:00:00Z', {
+							to: 'ChangesRequested',
+							reason: 'Add the quote'
+						}),
+						entry('resubmit', 'Bob', '2026-10-15T12:00:00Z', {
+							from: 'ChangesRequested',
+							changed: ['title']
+						})
+					]
+				}
+			]);
+			const history = element<HTMLElement>(target, '[data-view=approval-history]');
+			assert.deepEqual(
+				[...history.querySelectorAll<HTMLElement>('[data-action]')].map(
+					(li) => li.dataset['action']
+				),
+				['request', 'request_changes', 'resubmit']
+			);
+			assert.match(
+				textOf(history),
+				/Requested changes · Sam.*“Add the quote”.*Resubmitted · Bob.*Changed: Title/s
+			);
+		})
 );
 
 const shifts = {
@@ -524,7 +548,11 @@ const shifts = {
 		},
 		relations: { shift_definition_id: { targets: ['shift_definitions'] } }
 	},
-	shift_definitions: { record_label: 'record.code', label: ['code'], fields: { code: { kind: 'text' } } }
+	shift_definitions: {
+		record_label: 'record.code',
+		label: ['code'],
+		fields: { code: { kind: 'text' } }
+	}
 } as const;
 const bulk: ApprovalView = {
 	...request,
@@ -543,7 +571,12 @@ const bulk: ApprovalView = {
 			op: 'update',
 			changes: [{ field: 'shift_definition_id', before: 'd-morn', after: 'd-rest' }]
 		},
-		{ model: 'shifts', id: 's2', op: 'update', changes: [{ field: 'hours', before: 8, after: 10 }] },
+		{
+			model: 'shifts',
+			id: 's2',
+			op: 'update',
+			changes: [{ field: 'hours', before: 8, after: 10 }]
+		},
 		{ model: 'shifts', id: 's3', op: 'create' }
 	]
 };
@@ -554,7 +587,14 @@ const heldPanel = (requests: readonly ApprovalView[]) =>
 				catalog: shifts,
 				read: (model) =>
 					model === 'shift_definitions'
-						? { rows: [{ id: 'd-morn', revision: 1, code: 'MORN' }, { id: 'd-rest', revision: 1, code: 'REST' }], next: null, total: 2 }
+						? {
+								rows: [
+									{ id: 'd-morn', revision: 1, code: 'MORN' },
+									{ id: 'd-rest', revision: 1, code: 'REST' }
+								],
+								next: null,
+								total: 2
+							}
 						: {
 								rows: [
 									{ id: 's1', revision: 2, code: 'D-01', hours: 8, shift_definition_id: 'd-rest' },
@@ -569,7 +609,13 @@ const heldPanel = (requests: readonly ApprovalView[]) =>
 		const target = document.body.appendChild(document.createElement('div'));
 		const app = mount(Harness, {
 			target,
-			props: { fuselage, catalog: shifts, part: 'approval', view: ApprovalPanel, props: { requests } }
+			props: {
+				fuselage,
+				catalog: shifts,
+				part: 'approval',
+				view: ApprovalPanel,
+				props: { requests }
+			}
 		});
 		mounted.push(async () => {
 			await unmount(app);
@@ -581,43 +627,64 @@ const heldPanel = (requests: readonly ApprovalView[]) =>
 		return { target, fuselage };
 	});
 
-it.live('a request holding many rows lists each, a changed cell with both its values, and is decided whole', () =>
-	Effect.gen(function* () {
-		const { target, fuselage } = yield* heldPanel([bulk]);
-		assert.equal(requestTitle(fuselage, bulk.model, bulk.action, heldRows(bulk).length), 'Import · 3 Shifts');
-		const rows = element<HTMLElement>(target, '[data-view=approval-rows]');
-		assert.equal(rows.querySelectorAll('tbody tr').length, 3);
-		// each cell the request changed holds both values; a row it adds is marked as new where it stands
-		assert.deepEqual(
-			[...rows.querySelectorAll<HTMLElement>('tbody tr')].map((row) =>
-				[...row.querySelectorAll<HTMLElement>('[data-column-cell]')].flatMap((cell) => {
-					const was = cell.querySelector<HTMLElement>('[data-before]');
-					return was === null
-						? []
-						: [[cell.dataset['columnCell'], textOf(was).trim(), textOf(element(cell, '[data-after]')).trim()]];
-				})
-			),
-			[[['shift_definition_id', 'MORN', 'REST']], [['hours', '8', '10']], []]
-		);
-		assert.deepEqual(
-			[...rows.querySelectorAll<HTMLElement>('[data-row-change-badge]')].map((mark) => textOf(mark).trim()),
-			['New']
-		);
-		assert.equal(
-			textOf(element(target, '[data-view=approval-applies-all]')).trim(),
-			'Approving applies all 3 Shifts; rejecting rolls all 3 back.'
-		);
-		assert.deepEqual(decisions(target).map((b) => textOf(b).trim()), ['Approve', 'Reject']);
-	})
+it.live(
+	'a request holding many rows lists each, a changed cell with both its values, and is decided whole',
+	() =>
+		Effect.gen(function* () {
+			const { target, fuselage } = yield* heldPanel([bulk]);
+			assert.equal(
+				requestTitle(fuselage, bulk.model, bulk.action, heldRows(bulk).length),
+				'Import · 3 Shifts'
+			);
+			const rows = element<HTMLElement>(target, '[data-view=approval-rows]');
+			assert.equal(rows.querySelectorAll('tbody tr').length, 3);
+			// each cell the request changed holds both values; a row it adds is marked as new where it stands
+			assert.deepEqual(
+				[...rows.querySelectorAll<HTMLElement>('tbody tr')].map((row) =>
+					[...row.querySelectorAll<HTMLElement>('[data-column-cell]')].flatMap((cell) => {
+						const was = cell.querySelector<HTMLElement>('[data-before]');
+						return was === null
+							? []
+							: [
+									[
+										cell.dataset['columnCell'],
+										textOf(was).trim(),
+										textOf(element(cell, '[data-after]')).trim()
+									]
+								];
+					})
+				),
+				[[['shift_definition_id', 'MORN', 'REST']], [['hours', '8', '10']], []]
+			);
+			assert.deepEqual(
+				[...rows.querySelectorAll<HTMLElement>('[data-row-change-badge]')].map((mark) =>
+					textOf(mark).trim()
+				),
+				['New']
+			);
+			assert.equal(
+				textOf(element(target, '[data-view=approval-applies-all]')).trim(),
+				'Approving applies all 3 Shifts; rejecting rolls all 3 back.'
+			);
+			assert.deepEqual(
+				decisions(target).map((b) => textOf(b).trim()),
+				['Approve', 'Reject']
+			);
+		})
 );
 
 it.live('a one-row request shows no held rows and no whole-request line', () =>
 	Effect.gen(function* () {
-		const { target, fuselage } = yield* heldPanel([{ ...bulk, action: 'update', records: [{ model: 'shifts', id: 's1', op: 'update' }] }]);
+		const { target, fuselage } = yield* heldPanel([
+			{ ...bulk, action: 'update', records: [{ model: 'shifts', id: 's1', op: 'update' }] }
+		]);
 		assert.equal(requestTitle(fuselage, 'shifts', 'update', 1), null);
 		assert.equal(target.querySelector('[data-view=approval-rows]'), null);
 		assert.equal(target.querySelector('[data-view=approval-applies-all]'), null);
-		assert.deepEqual(decisions(target).map((b) => textOf(b).trim()), ['Approve', 'Reject']);
+		assert.deepEqual(
+			decisions(target).map((b) => textOf(b).trim()),
+			['Approve', 'Reject']
+		);
 	})
 );
 
@@ -626,7 +693,10 @@ it.live("a request's history and the list of requests date it alike, in the work
 		// near midnight UTC; the two zones are 25 hours apart, so one of them dates it differently from this machine
 		const at = '2026-12-08T23:59:00Z';
 		const day = (zone?: string) =>
-			format({ kind: 'instant', precision: 'day' }, at, { locale: 'en', ...(zone === undefined ? {} : { zone }) });
+			format({ kind: 'instant', precision: 'day' }, at, {
+				locale: 'en',
+				...(zone === undefined ? {} : { zone })
+			});
 		const zone = day('Pacific/Kiritimati') === day() ? 'Pacific/Pago_Pago' : 'Pacific/Kiritimati';
 		const { fuselage } = yield* browser(() => viewFixture());
 		const target = document.body.appendChild(document.createElement('div'));
@@ -670,85 +740,111 @@ it.live("a request's history and the list of requests date it alike, in the work
 		assert.notEqual(day(zone), day());
 		assert.ok(stamp.startsWith(day(zone)));
 		assert.ok(textOf(element(target, '[data-view=approval-history]')).includes(stamp));
-		assert.ok(textOf(element(target, '[data-table-wide] tbody tr:not([aria-hidden])')).includes(stamp));
+		assert.ok(
+			textOf(element(target, '[data-table-wide] tbody tr:not([aria-hidden])')).includes(stamp)
+		);
 	})
 );
 
-it.live('a bulk approval panel includes relation columns even when the catalog lists refs only under relations', () =>
-	Effect.gen(function* () {
-		const rosterCatalog = {
-			roster_entry: {
-				record_label: "(has(record.employment_id.employee_number) ? record.employment_id.employee_number + ' · ' : '') + string(record.work_date)",
-				label: ['employment_id', 'work_date'],
-				label_paths: ['employment_id.employee_number', 'work_date'],
-				fields: { work_date: { kind: 'date' } },
-				relations: { employment_id: { targets: ['employment'] } },
-				layers: ['employment_id', 'employment_id.employee_id']
-			},
-			employment: {
-				record_label: "(has(record.employee_id.name) ? record.employee_id.name + ' · ' : '') + record.employee_number",
-				label: ['employee_id', 'employee_number'],
-				label_paths: ['employee_id.name', 'employee_number'],
-				fields: { employee_number: { kind: 'text' } },
-				relations: { employee_id: { targets: ['employee_profile'] } },
-				layers: ['employee_id']
-			},
-			employee_profile: {
-				record_label: 'record.name',
-				label: ['name'],
-				label_paths: ['name'],
-				fields: { name: { kind: 'text' } }
-			}
-		} as const;
-		const rosterBulk: ApprovalView = {
-			...bulk,
-			id: 'r-roster',
-			model: 'roster_entry',
-			record: 're1',
-			records: [
-				{ model: 'roster_entry', id: 're1', op: 'create' },
-				{ model: 'roster_entry', id: 're2', op: 'create' }
-			]
-		};
-		const { fuselage } = yield* browser(() =>
-			viewFixture({
-				catalog: rosterCatalog,
-				read: () => ({
-					rows: [
-						{
-							id: 're1',
-							revision: 1,
-							work_date: '2026-12-12',
-							employment_id: { id: 'e1', employee_number: 'EMP-001', employee_id: { id: 'p1', name: 'Ahmad' } }
-						},
-						{
-							id: 're2',
-							revision: 1,
-							work_date: '2026-12-13',
-							employment_id: { id: 'e2', employee_number: 'EMP-002', employee_id: { id: 'p2', name: 'Siti' } }
-						}
-					],
-					next: null,
-					total: 2
+it.live(
+	'a bulk approval panel includes relation columns even when the catalog lists refs only under relations',
+	() =>
+		Effect.gen(function* () {
+			const rosterCatalog = {
+				roster_entry: {
+					record_label:
+						"(has(record.employment_id.employee_number) ? record.employment_id.employee_number + ' · ' : '') + string(record.work_date)",
+					label: ['employment_id', 'work_date'],
+					label_paths: ['employment_id.employee_number', 'work_date'],
+					fields: { work_date: { kind: 'date' } },
+					relations: { employment_id: { targets: ['employment'] } },
+					layers: ['employment_id', 'employment_id.employee_id']
+				},
+				employment: {
+					record_label:
+						"(has(record.employee_id.name) ? record.employee_id.name + ' · ' : '') + record.employee_number",
+					label: ['employee_id', 'employee_number'],
+					label_paths: ['employee_id.name', 'employee_number'],
+					fields: { employee_number: { kind: 'text' } },
+					relations: { employee_id: { targets: ['employee_profile'] } },
+					layers: ['employee_id']
+				},
+				employee_profile: {
+					record_label: 'record.name',
+					label: ['name'],
+					label_paths: ['name'],
+					fields: { name: { kind: 'text' } }
+				}
+			} as const;
+			const rosterBulk: ApprovalView = {
+				...bulk,
+				id: 'r-roster',
+				model: 'roster_entry',
+				record: 're1',
+				records: [
+					{ model: 'roster_entry', id: 're1', op: 'create' },
+					{ model: 'roster_entry', id: 're2', op: 'create' }
+				]
+			};
+			const { fuselage } = yield* browser(() =>
+				viewFixture({
+					catalog: rosterCatalog,
+					read: () => ({
+						rows: [
+							{
+								id: 're1',
+								revision: 1,
+								work_date: '2026-12-12',
+								employment_id: {
+									id: 'e1',
+									employee_number: 'EMP-001',
+									employee_id: { id: 'p1', name: 'Ahmad' }
+								}
+							},
+							{
+								id: 're2',
+								revision: 1,
+								work_date: '2026-12-13',
+								employment_id: {
+									id: 'e2',
+									employee_number: 'EMP-002',
+									employee_id: { id: 'p2', name: 'Siti' }
+								}
+							}
+						],
+						next: null,
+						total: 2
+					})
 				})
-			})
-		);
-		const target = document.body.appendChild(document.createElement('div'));
-		const app = mount(Harness, {
-			target,
-			props: { fuselage, catalog: rosterCatalog, part: 'approval', view: ApprovalPanel, props: { requests: [rosterBulk] } }
-		});
-		mounted.push(async () => {
-			await unmount(app);
-			target.remove();
-		});
-		yield* browser(async () => {
-			for (let i = 0; i < 4; i++) await settle();
-		});
-		const rowsText = textOf(element(target, '[data-view=approval-rows]'));
-		assert.ok(rowsText.includes('Ahmad · EMP-001'), `expected employee name in held rows, got: ${rowsText}`);
-		assert.ok(rowsText.includes('Siti · EMP-002'), `expected second employee name in held rows, got: ${rowsText}`);
-	})
+			);
+			const target = document.body.appendChild(document.createElement('div'));
+			const app = mount(Harness, {
+				target,
+				props: {
+					fuselage,
+					catalog: rosterCatalog,
+					part: 'approval',
+					view: ApprovalPanel,
+					props: { requests: [rosterBulk] }
+				}
+			});
+			mounted.push(async () => {
+				await unmount(app);
+				target.remove();
+			});
+			yield* browser(async () => {
+				for (let i = 0; i < 4; i++) await settle();
+			});
+			const rowsText = textOf(element(target, '[data-view=approval-rows]'));
+			assert.ok(
+				rowsText.includes('Ahmad · EMP-001'),
+				`expected employee name in held rows, got: ${rowsText}`
+			);
+			assert.ok(
+				rowsText.includes('Siti · EMP-002'),
+				`expected second employee name in held rows, got: ${rowsText}`
+			);
+		})
 );
 
 it.live('translates approval step names from message keys in panel nodes and row summaries', () =>
@@ -759,7 +855,12 @@ it.live('translates approval step names from message keys in panel nodes and row
 			'approvals.manager_review': 'Commercial manager review'
 		};
 		const fuselage = { ...base, t: (key: string) => dict[key] ?? base.t(key) };
-		const keyedStep = { name: 'approvals.manager_review', teams: ['commercial_managers'], users: [], required: 1 };
+		const keyedStep = {
+			name: 'approvals.manager_review',
+			teams: ['commercial_managers'],
+			users: [],
+			required: 1
+		};
 		const target = document.body.appendChild(document.createElement('div'));
 		const app = mount(Harness, {
 			target,
@@ -776,7 +877,10 @@ it.live('translates approval step names from message keys in panel nodes and row
 			target.remove();
 		});
 		yield* browser(() => settle());
-		assert.equal(textOf(element(target, '[data-step="step-0"] [data-label]')).trim(), 'Commercial manager review');
+		assert.equal(
+			textOf(element(target, '[data-step="step-0"] [data-label]')).trim(),
+			'Commercial manager review'
+		);
 		const rowApproval = {
 			request_id: 'r1',
 			revision: 1,
@@ -791,78 +895,101 @@ it.live('translates approval step names from message keys in panel nodes and row
 	})
 );
 
-it.live('formats money fields in approval diffs using the row currency instead of workspace default', () =>
-	Effect.gen(function* () {
-		const creditCatalog = {
-			credit_releases: {
-				label: ['bill_number'],
-				fields: {
-					bill_number: { kind: 'text' },
-					currency: { kind: 'currency' },
-					proposed_limit: { kind: 'money', currency: 'currency', optional: true }
-				},
-				relations: {},
-				many: [],
-				write_only: []
-			}
-		} as const;
-		const creditRequest: ApprovalView = {
-			...request,
-			model: 'credit_releases',
-			record: 'cr1',
-			records: [
-				{
-					model: 'credit_releases',
-					id: 'cr1',
-					op: 'update',
-					changes: [{ field: 'proposed_limit', before: '200000.00', after: '250000.00' }]
-				},
-				{
-					model: 'credit_releases',
-					id: 'cr2',
-					op: 'update',
-					changes: [
-						{ field: 'currency', before: 'USD', after: 'EUR' },
-						{ field: 'proposed_limit', before: '1000.00', after: '1200.00' }
-					]
+it.live(
+	'formats money fields in approval diffs using the row currency instead of workspace default',
+	() =>
+		Effect.gen(function* () {
+			const creditCatalog = {
+				credit_releases: {
+					label: ['bill_number'],
+					fields: {
+						bill_number: { kind: 'text' },
+						currency: { kind: 'currency' },
+						proposed_limit: { kind: 'money', currency: 'currency', optional: true }
+					},
+					relations: {},
+					many: [],
+					write_only: []
 				}
-			]
-		};
-		const { fuselage } = yield* browser(() =>
-			viewFixture({
-				catalog: creditCatalog,
-				read: () => ({
-					rows: [
-						{ id: 'cr1', revision: 2, bill_number: 'XOUT0001', currency: 'CNY', proposed_limit: '250000.00' },
-						{ id: 'cr2', revision: 2, bill_number: 'XOUT0002', currency: 'EUR', proposed_limit: '1200.00' }
-					],
-					next: null,
-					total: 2
+			} as const;
+			const creditRequest: ApprovalView = {
+				...request,
+				model: 'credit_releases',
+				record: 'cr1',
+				records: [
+					{
+						model: 'credit_releases',
+						id: 'cr1',
+						op: 'update',
+						changes: [{ field: 'proposed_limit', before: '200000.00', after: '250000.00' }]
+					},
+					{
+						model: 'credit_releases',
+						id: 'cr2',
+						op: 'update',
+						changes: [
+							{ field: 'currency', before: 'USD', after: 'EUR' },
+							{ field: 'proposed_limit', before: '1000.00', after: '1200.00' }
+						]
+					}
+				]
+			};
+			const { fuselage } = yield* browser(() =>
+				viewFixture({
+					catalog: creditCatalog,
+					read: () => ({
+						rows: [
+							{
+								id: 'cr1',
+								revision: 2,
+								bill_number: 'XOUT0001',
+								currency: 'CNY',
+								proposed_limit: '250000.00'
+							},
+							{
+								id: 'cr2',
+								revision: 2,
+								bill_number: 'XOUT0002',
+								currency: 'EUR',
+								proposed_limit: '1200.00'
+							}
+						],
+						next: null,
+						total: 2
+					})
 				})
-			})
-		);
-		const target = document.body.appendChild(document.createElement('div'));
-		const app = mount(Harness, {
-			target,
-			props: {
-				fuselage,
-				catalog: creditCatalog,
-				currency: 'SGD',
-				part: 'approval',
-				view: ApprovalPanel,
-				props: { requests: [creditRequest] }
-			}
-		});
-		mounted.push(async () => {
-			await unmount(app);
-			target.remove();
-		});
-		yield* browser(async () => {
-			for (let i = 0; i < 4; i++) await settle();
-		});
-		const rowsText = textOf(element(target, '[data-view=approval-rows]'));
-		assert.ok(rowsText.includes('CNY') && rowsText.includes('250,000.00'), `expected CNY amount, got: ${rowsText}`);
-		assert.ok(!rowsText.includes('SGD'), `did not expect workspace default SGD, got: ${rowsText}`);
-		assert.ok(rowsText.includes('USD') && rowsText.includes('EUR'), `expected old USD and new EUR, got: ${rowsText}`);
-	})
+			);
+			const target = document.body.appendChild(document.createElement('div'));
+			const app = mount(Harness, {
+				target,
+				props: {
+					fuselage,
+					catalog: creditCatalog,
+					currency: 'SGD',
+					part: 'approval',
+					view: ApprovalPanel,
+					props: { requests: [creditRequest] }
+				}
+			});
+			mounted.push(async () => {
+				await unmount(app);
+				target.remove();
+			});
+			yield* browser(async () => {
+				for (let i = 0; i < 4; i++) await settle();
+			});
+			const rowsText = textOf(element(target, '[data-view=approval-rows]'));
+			assert.ok(
+				rowsText.includes('CNY') && rowsText.includes('250,000.00'),
+				`expected CNY amount, got: ${rowsText}`
+			);
+			assert.ok(
+				!rowsText.includes('SGD'),
+				`did not expect workspace default SGD, got: ${rowsText}`
+			);
+			assert.ok(
+				rowsText.includes('USD') && rowsText.includes('EUR'),
+				`expected old USD and new EUR, got: ${rowsText}`
+			);
+		})
 );

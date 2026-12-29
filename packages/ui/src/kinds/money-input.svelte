@@ -72,18 +72,21 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 	let text = $state(''),
 		focused = $state(false);
 	let last: Value | undefined;
-	watch.pre(() => value, (value) => {
-		// an outside change (reset, refusal, a transform's echo) replaces the text; our own echo does not
-		if (value !== last) {
-			text =
-				value === null
-					? ''
-					: String(value)
-							.replace(/(\.\d*?)0+$/, '$1')
-							.replace(/\.$/, '');
-			last = value;
+	watch.pre(
+		() => value,
+		(value) => {
+			// an outside change (reset, refusal, a transform's echo) replaces the text; our own echo does not
+			if (value !== last) {
+				text =
+					value === null
+						? ''
+						: String(value)
+								.replace(/(\.\d*?)0+$/, '$1')
+								.replace(/\.$/, '');
+				last = value;
+			}
 		}
-	});
+	);
 	// grouped in the viewer's locale and padded to the minor digits, except while typed
 	const shown = $derived(
 		focused || text === '' || !/^-?\d+(\.\d+)?$/.test(text)
@@ -114,10 +117,15 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 </script>
 
 {#if readonly ?? controls.readonly}
-	{@const read = currency === undefined && value !== null
-		? shown
-		: format({ kind: 'money' }, value, { locale: host.locale, currency })}
-	<CopyText {id} text={read} class="items-center text-xs font-normal tabular-nums align-middle pointer-coarse:text-[0.8125rem]/[normal]" />
+	{@const read =
+		currency === undefined && value !== null
+			? shown
+			: format({ kind: 'money' }, value, { locale: host.locale, currency })}
+	<CopyText
+		{id}
+		text={read}
+		class="items-center text-xs font-normal tabular-nums align-middle pointer-coarse:text-[0.8125rem]/[normal]"
+	/>
 {:else}
 	<div
 		data-money-input

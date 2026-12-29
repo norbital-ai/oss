@@ -89,9 +89,20 @@ export function imageIngest(file: { name: string; mime: string; bytes: Uint8Arra
 }
 
 // ── what the HTML holds ──
-const attr = (line: string, name: string) => new RegExp(`\\b${name}="([^"]*)"`).exec(line)?.[1];
+const attrReCache = new Map<string, RegExp>();
+const attr = (line: string, name: string) => {
+	let re = attrReCache.get(name);
+	if (re === undefined) {
+		re = new RegExp(`\\b${name}="([^"]*)"`);
+		attrReCache.set(name, re);
+	}
+	return re.exec(line)?.[1];
+};
 const unescaped = (text: string) =>
-	text.replace(/&(amp|lt|gt|quot);/g, (_, e: string) => ({ amp: '&', lt: '<', gt: '>', quot: '"' })[e] ?? '');
+	text.replace(
+		/&(amp|lt|gt|quot);/g,
+		(_, e: string) => ({ amp: '&', lt: '<', gt: '>', quot: '"' })[e] ?? ''
+	);
 const plain = (html: string) => unescaped(html.replace(/<[^>]+>/g, ''));
 const SECTION = /^<section data-(page|slide|speaker)="([^"]*)"/;
 /** Convert's line for a PDF page read for its text that has none: a scan, or a drawing. */
@@ -110,7 +121,9 @@ const joined = (parts: readonly string[], separator: string, budget: number): st
 /** Page numbers as ranges, up to what an index line holds: 1–3, 9, … */
 const pageRanges = (pages: readonly number[]) =>
 	joined(
-		sequenceRanges(pages).map(([first, last]) => (first === last ? `${first}` : `${first}–${last}`)),
+		sequenceRanges(pages).map(([first, last]) =>
+			first === last ? `${first}` : `${first}–${last}`
+		),
 		', ',
 		298
 	);
@@ -123,13 +136,19 @@ const markOf = (line: string, from: number, to: number, end: number): Mark[] => 
 	const [, level, heading] = /^<h([1-6])>(.*)<\/h\1>$/.exec(line) ?? [];
 	if (heading !== undefined)
 		return [
-			{ kind: 'heading', value: '', entry: { title: plain(heading), level: Number(level), from, to: end } }
+			{
+				kind: 'heading',
+				value: '',
+				entry: { title: plain(heading), level: Number(level), from, to: end }
+			}
 		];
 	const [, kind, value = ''] = SECTION.exec(line) ?? [];
 	if (kind === undefined) return [];
 	const said = /<time>([^<]*)<\/time>/.exec(line)?.[1] ?? '';
 	const title =
-		kind === 'speaker' ? `${value} ${said}`.trim() : `${kind === 'page' ? 'Page' : 'Slide'} ${value}`;
+		kind === 'speaker'
+			? `${value} ${said}`.trim()
+			: `${kind === 'page' ? 'Page' : 'Slide'} ${value}`;
 	return [{ kind, value, entry: { title, level: SECTION_LEVEL, from, to } }];
 };
 /** The marks' entries in order; a speaker's consecutive segments are one. */
@@ -281,23 +300,41 @@ export const stash = Effect.fn('Agents.ingestStash')(function* (
 		mime: 'application/json',
 		bytes: encoder.encode(JSON.stringify(value))
 	});
-	const images = ingested.images.map(({ name, mime, bytes }): Part => ({ path: `images/${name}`, mime, bytes }));
+	const images = ingested.images.map(({ name, mime, bytes }): Part => ({
+		path: `images/${name}`,
+		mime,
+		bytes
+	}));
 	/** Stores the parts, the first of them always there, and publishes them to live readers as any engine write is. */
 	const put = Effect.fn('Agents.ingestPutAll')(function* (parts: readonly [Part, ...Part[]]) {
 		const stored = yield* Effect.forEach(
 			parts,
 			({ path, mime, bytes }) =>
-				Effect.map(files.put(bytes, { name: path.split('/').pop() ?? path, mime }), ({ key, sha256 }) => ({
-					file: { id: uuidv7(), name: `${prefix(o.sha256)}${path}`, mime, size: bytes.length, key },
-					sha256
-				})),
+				Effect.map(
+					files.put(bytes, { name: path.split('/').pop() ?? path, mime }),
+					({ key, sha256 }) => ({
+						file: {
+							id: uuidv7(),
+							name: `${prefix(o.sha256)}${path}`,
+							mime,
+							size: bytes.length,
+							key
+						},
+						sha256
+					})
+				),
 			{ concurrency: PUTS }
 		);
 		const chain = new Chain();
-		capturePiece(chain, 'filed', 'sys_file', `INSERT INTO sys_file (id, name, mime, size, key, sha256, field, created_at, created_by)
+		capturePiece(
+			chain,
+			'filed',
+			'sys_file',
+			`INSERT INTO sys_file (id, name, mime, size, key, sha256, field, created_at, created_by)
 			SELECT f.id::uuid, f.name, f.mime, f.size, f.key, f.sha256, 'sys_conversation.outputs', ${chain.p(o.now)}::timestamptz, ${chain.p(o.member)}
 			FROM jsonb_to_recordset(${chain.p(JSON.stringify(stored.map(({ file, sha256 }) => ({ ...file, sha256 }))))}::jsonb)
-				AS f(id text, name text, mime text, size bigint, key text, sha256 text)`);
+				AS f(id text, name text, mime text, size bigint, key text, sha256 text)`
+		);
 		yield* nativeCommit(db.write, publish, chain, CapturedResult);
 		return { main: stored[0].file, rest: stored.slice(1).map(({ file }) => file) };
 	});
@@ -399,7 +436,7 @@ const numbered = (
 ): string[] => {
 	const lines: string[] = [];
 	let left = bytes;
-	for (let n = first; n <= last; ) {
+	for (let n = first; n <= last;) {
 		const span = spans[n - 1],
 			end = span?.[0] === n ? span[1] : n;
 		const block = all.slice(n - 1, end).map((line, k) => `${n + k}: ${line}`);
@@ -428,7 +465,12 @@ export function window(
 		requested = Math.min(total, Math.trunc(to) || total);
 	const range =
 		format === 'html'
-			? { start: Math.min(total, start), last: Math.max(1, requested), until: total, bytes: WINDOW_BYTES }
+			? {
+					start: Math.min(total, start),
+					last: Math.max(1, requested),
+					until: total,
+					bytes: WINDOW_BYTES
+				}
 			: { start, last: requested, until: requested, bytes: 40_000 };
 	const first = spans[range.start - 1]?.[0] ?? range.start,
 		lines = numbered(all, spans, { first, last: range.last, bytes: bytes ?? range.bytes }),
@@ -440,7 +482,13 @@ const pageOf = (line: string): number | undefined => {
 	return kind === 'page' ? Number(value) : undefined;
 };
 /** The lines holding `text` (case-insensitive), in `workspace_grep`'s line shape: a line inside a table or section names it whole. */
-export function grep(content: string, text: string, limit: number, format: Format = 'html', skip = 0) {
+export function grep(
+	content: string,
+	text: string,
+	limit: number,
+	format: Format = 'html',
+	skip = 0
+) {
 	const { lines, spans } = view(content, format),
 		html = format === 'html',
 		want = text.toLowerCase(),
@@ -473,7 +521,9 @@ const counted = (count: number, units: string) => (count === 0 ? [] : [`${n(coun
 const lengthOf = ({ pages, slides }: IngestIndex, transcript: Transcript | undefined) => {
 	if (transcript === undefined)
 		return pages > 0 ? counted(pages, 'pages') : counted(slides, 'slides');
-	return [`${clock(transcript.duration_ms / 1000)} · ${plural(transcript.speakers.length, 'speaker')}`];
+	return [
+		`${clock(transcript.duration_ms / 1000)} · ${plural(transcript.speakers.length, 'speaker')}`
+	];
 };
 /** The finished document's counts in one line: its length (a recording's time and speakers), lines, images and tables. */
 export const summary = (index: IngestIndex, transcript: Transcript | undefined): string =>
@@ -488,7 +538,14 @@ export const summary = (index: IngestIndex, transcript: Transcript | undefined):
 export const sheetsOf = Schema.decodeUnknownOption(
 	Schema.Struct({ sheets: Schema.Array(IngestSheetSchema) })
 );
-const sheetSummary = ({ name, hidden, columns, rows, formulas = [], images = [] }: IngestSheet) => ({
+const sheetSummary = ({
+	name,
+	hidden,
+	columns,
+	rows,
+	formulas = [],
+	images = []
+}: IngestSheet) => ({
 	name,
 	...(hidden ? { hidden: true } : {}),
 	columns,

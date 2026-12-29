@@ -75,8 +75,7 @@ export function viewState(
 ) {
 	const fuselage = optional_fuselage_of(ctx());
 	const words: Pick<ViewFuselage, 't'> = fuselage ?? { t: (key) => key };
-	const DROPPED = () =>
-		msg(words, 'view.dropped');
+	const DROPPED = () => msg(words, 'view.dropped');
 	const day = $derived(o.enabled?.() === false ? undefined : fuselage?.clock('day'));
 	const zone = ctx().ui.kinds.zone ?? 'UTC';
 	const fallbackClock = (): FilterClock => {
@@ -112,9 +111,7 @@ export function viewState(
 		if (Object.keys(cat).length === 0) return null;
 		return Effect.runSync(
 			Effect.suspend(() => decode_view(viewCatalog(cat), c, q)).pipe(
-				Effect.catch((error) =>
-					Effect.succeed({ dropped: [{ path: '', message: error.message }] })
-				)
+				Effect.catch((error) => Effect.succeed({ dropped: [{ path: '', message: error.message }] }))
 			)
 		);
 	}
@@ -255,17 +252,20 @@ export function viewState(
 			dropped
 		};
 	});
-	watch(() => {
-		if (o.enabled?.() === false || o.persist?.() === false) return null;
-		return writeViewUrl(currentSearchParams(), o.key(), {
-			where: rowsWhere(o.catalog(), o.model(), rows),
-			touched,
-			order,
-			group: groupBy
-		});
-	}, (next) => {
-		if (next !== null) replaceSearchParams(next);
-	});
+	watch(
+		() => {
+			if (o.enabled?.() === false || o.persist?.() === false) return null;
+			return writeViewUrl(currentSearchParams(), o.key(), {
+				where: rowsWhere(o.catalog(), o.model(), rows),
+				touched,
+				order,
+				group: groupBy
+			});
+		},
+		(next) => {
+			if (next !== null) replaceSearchParams(next);
+		}
+	);
 
 	return {
 		get clock() {

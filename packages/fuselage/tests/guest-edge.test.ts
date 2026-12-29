@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { Effect, Schema } from 'effect';
 import { eachMapping, TraceMap } from '@jridgewell/trace-mapping';
 import { Guest, type Bridge, type CrossCall } from '../src/engine/services.ts';
@@ -121,7 +121,7 @@ function built(files: Readonly<Record<string, string>>) {
 			mkdirSync(dirname(join(root, path)), { recursive: true });
 			writeFileSync(join(root, path), source);
 		}
-		const { guest, errors } = yield* compile(root).pipe(Effect.provide(NodeServices.layer));
+		const { guest, errors } = yield* compile(root).pipe(Effect.provide(BunServices.layer));
 		if (guest === undefined)
 			throw new Error(
 				`no guest program:\n${errors.map((e) => `${e.code} ${e.message}`).join('\n')}`
@@ -365,7 +365,10 @@ describe('typed failures settle as an async body settles', () => {
 describe('crossings', () => {
 	const ids = (call: CrossCall): CrossAnswer => ({
 		ok: true,
-		value: call._tag === 'read' && call.read.kind === 'get' ? { rows: [{ id: call.read.id }], next: null } : null
+		value:
+			call._tag === 'read' && call.read.kind === 'get'
+				? { rows: [{ id: call.read.id }], next: null }
+				: null
 	});
 	it.live('a concurrent Effect.all crosses once; a sequential one crosses per call', () =>
 		Effect.gen(function* () {

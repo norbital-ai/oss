@@ -11,7 +11,11 @@ export const resolveImportStart = (
 	if (input.kind === 'native')
 		return Effect.succeed({ ...input, selected_at: new Date(now).toISOString() });
 	const refused = () =>
-		FuselageError.make('invalid_input', 'admission', 'Choose a valid start date and IANA time zone.');
+		FuselageError.make(
+			'invalid_input',
+			'admission',
+			'Choose a valid start date and IANA time zone.'
+		);
 	return Effect.gen(function* () {
 		const zone = Option.getOrUndefined(DateTime.zoneMakeNamed(input.zone));
 		if (zone === undefined) return yield* Effect.fail(refused());
@@ -31,9 +35,18 @@ export const resolveImportStart = (
 			new Date(parsed).toISOString().slice(0, 10) !== input.date
 		)
 			return yield* Effect.fail(refused());
-		const at = DateTime.makeZonedUnsafe(`${input.date}T00:00:00`, { timeZone: zone, adjustForTimeZone: true, disambiguation: 'compatible' });
+		const at = DateTime.makeZonedUnsafe(`${input.date}T00:00:00`, {
+			timeZone: zone,
+			adjustForTimeZone: true,
+			disambiguation: 'compatible'
+		});
 		if (DateTime.formatIsoDate(at) !== input.date) return yield* Effect.fail(refused());
-		const since: ImportStart = { kind: 'since', at: DateTime.formatIso(at), zone: input.zone, origin: 'date' };
+		const since: ImportStart = {
+			kind: 'since',
+			at: DateTime.formatIso(at),
+			zone: input.zone,
+			origin: 'date'
+		};
 		return since;
 	});
 };

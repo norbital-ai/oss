@@ -155,32 +155,40 @@ writes `{ model, id }`. Cleared text writes `null`.
 	// money, file, point and phone render through their built-in custom field, a tenant's custom field through its own
 	const field = $derived(field_entry(kind, host));
 	const custom = $derived(kind.kind === 'custom' ? field?.entry : undefined);
-	const structured = $derived.by((): {
-		key: string;
-		props: Pick<StructuredDataProps, 'kind' | 'schema' | 'mode' | 'value' | 'row'>;
-	} | undefined => {
-		if (kind.kind === 'custom' && custom && !raw_json)
-			return {
-				key: 'custom',
-				props: {
-					kind:
-						kind.optional && !custom.shape.optional
-							? { ...custom.shape, optional: true }
-							: custom.shape,
-					value,
-					mode: 'edit',
-					row
-				}
-			};
-		if (kind.kind === 'json' && !raw_json) {
-			if (json_schema !== undefined) return { key: 'json-schema', props: { schema: json_schema, value, mode: 'edit', row } };
-			if (!kind.shape && is_json_schema_document(v)) return { key: 'schema-document', props: { schema: v, mode: 'schema' } };
-			if (kind.shape) return { key: 'json-shape', props: { kind, value, mode: 'edit', row } };
+	const structured = $derived.by(
+		():
+			| {
+					key: string;
+					props: Pick<StructuredDataProps, 'kind' | 'schema' | 'mode' | 'value' | 'row'>;
+			  }
+			| undefined => {
+			if (kind.kind === 'custom' && custom && !raw_json)
+				return {
+					key: 'custom',
+					props: {
+						kind:
+							kind.optional && !custom.shape.optional
+								? { ...custom.shape, optional: true }
+								: custom.shape,
+						value,
+						mode: 'edit',
+						row
+					}
+				};
+			if (kind.kind === 'json' && !raw_json) {
+				if (json_schema !== undefined)
+					return { key: 'json-schema', props: { schema: json_schema, value, mode: 'edit', row } };
+				if (!kind.shape && is_json_schema_document(v))
+					return { key: 'schema-document', props: { schema: v, mode: 'schema' } };
+				if (kind.shape) return { key: 'json-shape', props: { kind, value, mode: 'edit', row } };
+			}
+			if (plan.editor === 'schema')
+				return { key: 'kind-schema', props: { kind, value, mode: 'edit', row } };
+			if (plan.editor === 'json' && !raw_json)
+				return { key: 'inferred', props: { value, mode: 'edit', row } };
+			return undefined;
 		}
-		if (plan.editor === 'schema') return { key: 'kind-schema', props: { kind, value, mode: 'edit', row } };
-		if (plan.editor === 'json' && !raw_json) return { key: 'inferred', props: { value, mode: 'edit', row } };
-		return undefined;
-	});
+	);
 	// ISO 4217 codes by name, each with its country's flag (EUR's is the EU's): the currency picker
 	const currencies = $derived.by(() => {
 		const names = new Intl.DisplayNames([host.locale ?? 'en'], { type: 'currency' });
@@ -229,7 +237,8 @@ writes `{ model, id }`. Cleared text writes `null`.
 			{disabled}
 			aria-label={humanize(name)}
 		/>
-		<Picker {ctx}
+		<Picker
+			{ctx}
 			of={arm}
 			value={ref?.model === arm ? ref.id : null}
 			on_change={(next) => on_change(next === null ? null : { model: arm, id: next })}
@@ -239,7 +248,8 @@ writes `{ model, id }`. Cleared text writes `null`.
 		/>
 	</div>
 {:else if relation !== undefined}
-	<Picker {ctx}
+	<Picker
+		{ctx}
 		of={relation.targets[0] ?? ''}
 		value={str(v)}
 		where={relation.where}
@@ -413,7 +423,16 @@ writes `{ model, id }`. Cleared text writes `null`.
 		{invalid}
 	/>
 {:else if plan.editor === 'id' && kind.kind === 'ref' && typeof kind.to === 'string'}
-	<Picker {ctx} of={kind.to} value={str(v)} {on_change} where={kind.where} {id} {disabled} {invalid} />
+	<Picker
+		{ctx}
+		of={kind.to}
+		value={str(v)}
+		{on_change}
+		where={kind.where}
+		{id}
+		{disabled}
+		{invalid}
+	/>
 {:else if structured !== undefined}
 	{#key structured.key}
 		<StructuredData {ctx} {...structured.props} {on_change} {name} {id} {disabled} {errors} />

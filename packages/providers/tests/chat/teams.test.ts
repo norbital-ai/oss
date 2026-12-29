@@ -126,9 +126,9 @@ describe('Teams', () => {
 					activity({ type: 'conversationUpdate', id: '9' })
 				];
 				for (const body of bodies)
-					expect((yield* required(h.link.webhook)(webhook(body, { authorization: token() }))).status).toBe(
-						200
-					);
+					expect(
+						(yield* required(h.link.webhook)(webhook(body, { authorization: token() }))).status
+					).toBe(200);
 				expect(h.events.length).toBe(3);
 				expect(h.events).toMatchObject([
 					{
@@ -200,11 +200,13 @@ describe('Teams', () => {
 				token({ serviceurl: 'https://evil.test/' }),
 				token({ exp: 1 })
 			])
-				expect((yield* required(h.link.webhook)(webhook(body, { authorization }))).status).toBe(401);
+				expect((yield* required(h.link.webhook)(webhook(body, { authorization }))).status).toBe(
+					401
+				);
 			expect((yield* required(h.link.webhook)(webhook(body, {}))).status).toBe(401);
-			expect((yield* required(h.link.webhook)(webhook('not json', { authorization: token() }))).status).toBe(
-				401
-			);
+			expect(
+				(yield* required(h.link.webhook)(webhook('not json', { authorization: token() }))).status
+			).toBe(401);
 			expect(h.events).toEqual([]);
 		})
 	);
@@ -215,7 +217,9 @@ describe('Teams', () => {
 			const h = yield* connected(teams, settings, {
 				emit: () => Promise.reject(new Error('the store refused'))
 			});
-			const response = yield* required(h.link.webhook)(webhook(activity(), { authorization: token() }));
+			const response = yield* required(h.link.webhook)(
+				webhook(activity(), { authorization: token() })
+			);
 			expect(response.status).toBe(500);
 		})
 	);
@@ -258,7 +262,10 @@ describe('Teams', () => {
 				required(h.link.send)({ id: 'r1', to: 'https://evil.test/|a:dm', text: 'Hello' }, [])
 			);
 			yield* Effect.flip(
-				required(h.link.send)({ id: 'r2', to: 'http://smba.trafficmanager.net/|a:dm', text: 'Hello' }, [])
+				required(h.link.send)(
+					{ id: 'r2', to: 'http://smba.trafficmanager.net/|a:dm', text: 'Hello' },
+					[]
+				)
 			);
 			expect(api.calls.length).toBe(before);
 		})

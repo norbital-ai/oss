@@ -49,6 +49,7 @@ export const route_pattern = (r: Route): string => {
 					return `/workspace/${w.surface}${head ? `/${head}` : ''}`;
 				}
 			}
+			return '/workspace';
 		}
 		case 'personal': {
 			const p = r.route;
@@ -68,6 +69,7 @@ export const route_pattern = (r: Route): string => {
 							? '/personal/approvals/:id'
 							: `/personal/approvals/${p.sub.kind}`;
 			}
+			return '/personal';
 		}
 		case 'sign_in':
 			return '/sign-in';
@@ -75,6 +77,8 @@ export const route_pattern = (r: Route): string => {
 			return '/invite/:id';
 		case 'verify_email':
 			return '/verify-email/:token';
+		case 'install':
+			return '/install';
 		case 'not_found':
 			return '/*';
 	}

@@ -35,12 +35,13 @@ import type { MessageRow } from '../src/engine/agent/schema.ts';
 import { keyedSerial } from '../src/engine/agent/throttle.ts';
 import { callKey } from '../src/engine/agent/calls.ts';
 import { AGENT_LIMITS, STREAM_FLUSH_MS } from '../src/engine/agent/limits.ts';
-import { CallGuard, clearToolFailures, recordCheckProgress } from '../src/engine/agent/turn-guard.ts';
-import { makeStreamer } from '../src/engine/agent/turn-io.ts';
 import {
-	collectFullTranscript,
-	exportTranscriptMarkdown
-} from '../src/shell/agent/export.ts';
+	CallGuard,
+	clearToolFailures,
+	recordCheckProgress
+} from '../src/engine/agent/turn-guard.kernel.ts';
+import { makeStreamer } from '../src/engine/agent/turn-io.ts';
+import { collectFullTranscript, exportTranscriptMarkdown } from '../src/shell/agent/export.ts';
 import type { AgentRow } from '../src/protocol/wire.ts';
 import { GuestIsolates } from '../src/engine/ports.ts';
 import { preview } from '../src/engine/conversations/store.ts';
@@ -81,10 +82,14 @@ type Step = Ai['Service']['infer'];
 describe('guidance follows the tools actually available', () => {
 	it('adds what source is only to an author, and names no tool or step', () => {
 		expect(system({ authors: false, child: false, api: '' })).not.toContain('# Source');
-		expect(system({ authors: false, child: false, api: '' })).toContain('Source editing is unavailable');
+		expect(system({ authors: false, child: false, api: '' })).toContain(
+			'Source editing is unavailable'
+		);
 		const prompt = system({ authors: true, child: false, api: '' });
 		expect(prompt).toContain('# Source');
-		expect(prompt).not.toMatch(/workspace_list|workspace_grep|workspace_glob|workspace_lang|run_tool|fuselage-primer|\bhost\b/);
+		expect(prompt).not.toMatch(
+			/workspace_list|workspace_grep|workspace_glob|workspace_lang|run_tool|fuselage-primer|\bhost\b/
+		);
 	});
 	it('a channel conversation gets its own guidance and the native-question rule', () => {
 		const prompt = system({ envoy: 'Desk', authors: false, child: false, api: '' });
@@ -111,16 +116,52 @@ describe('programmatic messages in follow-up context', () => {
 		expect(text).toContain(`id ${second}`);
 	});
 	it('keeps confirmed sends as assistant context and excludes unsent, uncertain and deleted messages', () => {
-		const statuses = ['queued', 'sending', 'uncertain', 'failed', 'sent', 'delivered', 'read', 'opened', 'replied'];
-		const outbound = statuses.map((status, index) => row(index + 1, {
-			role: null, direction: 'outbound', state: null, status,
-			text: `Daily report: ${status}`, content: null, deleted_at: null
+		const statuses = [
+			'queued',
+			'sending',
+			'uncertain',
+			'failed',
+			'sent',
+			'delivered',
+			'read',
+			'opened',
+			'replied'
+		];
+		const outbound = statuses.map((status, index) =>
+			row(index + 1, {
+				role: null,
+				direction: 'outbound',
+				state: null,
+				status,
+				text: `Daily report: ${status}`,
+				content: null,
+				deleted_at: null
+			})
+		);
+		const removed = row(20, {
+			role: null,
+			direction: 'outbound',
+			state: null,
+			status: 'sent',
+			text: 'Deleted report',
+			content: null,
+			deleted_at: '2026-09-25T10:00:00.000Z'
+		});
+		const followup = row(21, {
+			text: 'What changed since that report?',
+			content: { text: 'What changed since that report?' }
+		});
+		const expected = ['sent', 'delivered', 'read', 'opened', 'replied'].map((status) => ({
+			role: 'assistant',
+			content: `Daily report: ${status}`
 		}));
-		const removed = row(20, { role: null, direction: 'outbound', state: null, status: 'sent', text: 'Deleted report', content: null, deleted_at: '2026-09-25T10:00:00.000Z' });
-		const followup = row(21, { text: 'What changed since that report?', content: { text: 'What changed since that report?' } });
-		const expected = ['sent', 'delivered', 'read', 'opened', 'replied'].map((status) => ({ role: 'assistant', content: `Daily report: ${status}` }));
-		expect(messages([...outbound, removed, followup])).toEqual([...expected, { role: 'user', content: { text: 'What changed since that report?' } }]);
-		expect(projection([...outbound, removed, followup], { plan: null }).map(({ id }) => id)).toEqual(['m5', 'm6', 'm7', 'm8', 'm9', 'm21']);
+		expect(messages([...outbound, removed, followup])).toEqual([
+			...expected,
+			{ role: 'user', content: { text: 'What changed since that report?' } }
+		]);
+		expect(
+			projection([...outbound, removed, followup], { plan: null }).map(({ id }) => id)
+		).toEqual(['m5', 'm6', 'm7', 'm8', 'm9', 'm21']);
 	});
 });
 const response = (answer: AiResponse): Stream.Stream<AiEvent, PortFailure> =>
@@ -179,7 +220,13 @@ describe('tool results are bounded once, where the transcript takes them', () =>
 		expect(shown).toContain(`bytes left out. ${wholeResult('c-1')}`);
 		expect(shown).toContain('read_output { call: "c-1" }');
 		// a JSON result past it becomes the head and tail of its JSON text
-		const json = bound({ rows: Array.from({ length: 2_000 }, (_, i) => ({ id: String(i), note: 'z'.repeat(40) })), next: 'n' }, 'Narrow the call.');
+		const json = bound(
+			{
+				rows: Array.from({ length: 2_000 }, (_, i) => ({ id: String(i), note: 'z'.repeat(40) })),
+				next: 'n'
+			},
+			'Narrow the call.'
+		);
 		expect(typeof json).toBe('string');
 		expect(String(json).startsWith('{"rows":[{"id":"0"')).toBe(true);
 		expect(String(json).endsWith('"next":"n"}')).toBe(true);
@@ -193,7 +240,14 @@ describe('tool results are bounded once, where the transcript takes them', () =>
 	it('a stored result rides the transcript as stored', () => {
 		const shown = bound('x'.repeat(RESULT_BYTES + 1_000), wholeResult('c'));
 		expect(
-			messages([{ ...row(1), role: 'tool', state: null, content: { id: 'c', assistant: 'a1', name: 'skill', result: shown } }])[0]
+			messages([
+				{
+					...row(1),
+					role: 'tool',
+					state: null,
+					content: { id: 'c', assistant: 'a1', name: 'skill', result: shown }
+				}
+			])[0]
 		).toEqual({ role: 'tool', content: { id: 'c', name: 'skill', result: shown } });
 	});
 	it('previews are at most 2 KiB', () => {
@@ -254,7 +308,14 @@ describe('the context projection', () => {
 		]);
 	});
 	it('the system prompt is the kernel, the Code Mode API, brief, envoy, task, source note and identity: no skills, date or conversation state', () => {
-		const s = system({ envoy: 'Norbius', brief: 'Brief.', task: 'Task.', authors: false, child: false, api: 'declare const ctx: {};' });
+		const s = system({
+			envoy: 'Norbius',
+			brief: 'Brief.',
+			task: 'Task.',
+			authors: false,
+			child: false,
+			api: 'declare const ctx: {};'
+		});
 		// what every conversation shares first (the brief), then the envoy's channel guidance and its task
 		expect(s).toContain('\n\n# Brief\nBrief.\n\nYou are Norbius');
 		expect(s.endsWith('\n\nTask.')).toBe(true);
@@ -322,24 +383,30 @@ describe('the AI port under the 20 s idle wall', () => {
 			expect(requests).toHaveLength(2);
 		})
 	);
-	it.effect('a chat call whose provider failed before answering is tried twice more; one that began is not', () =>
-		Effect.gen(function* () {
-			const dropped: Step = () =>
-				Stream.fail(new FacilityFailure({ kind: 'upstream', message: 'Transport error' }));
-			const quiet = port([dropped, dropped, stalls('answered')]);
-			expect(yield* elapsed(modelCall(quiet.p, req, { wallMs: 20 }), 3_021)).toMatchObject({
-				content: 'answered'
-			});
-			expect(quiet.requests).toHaveLength(3);
-			const begun: Step = () =>
-				Stream.concat(
-					Stream.succeed<AiEvent>({ _tag: 'Delta', text: 'half' }),
-					Stream.fail(new FacilityFailure({ kind: 'upstream', status: 503, message: 'lost connection' }))
-				);
-			const shown = port([begun, stalls('never')]);
-			expect(yield* Effect.flip(modelCall(shown.p, req, { wallMs: 20 }))).toMatchObject({ kind: 'upstream' });
-			expect(shown.requests).toHaveLength(1);
-		})
+	it.effect(
+		'a chat call whose provider failed before answering is tried twice more; one that began is not',
+		() =>
+			Effect.gen(function* () {
+				const dropped: Step = () =>
+					Stream.fail(new FacilityFailure({ kind: 'upstream', message: 'Transport error' }));
+				const quiet = port([dropped, dropped, stalls('answered')]);
+				expect(yield* elapsed(modelCall(quiet.p, req, { wallMs: 20 }), 3_021)).toMatchObject({
+					content: 'answered'
+				});
+				expect(quiet.requests).toHaveLength(3);
+				const begun: Step = () =>
+					Stream.concat(
+						Stream.succeed<AiEvent>({ _tag: 'Delta', text: 'half' }),
+						Stream.fail(
+							new FacilityFailure({ kind: 'upstream', status: 503, message: 'lost connection' })
+						)
+					);
+				const shown = port([begun, stalls('never')]);
+				expect(yield* Effect.flip(modelCall(shown.p, req, { wallMs: 20 }))).toMatchObject({
+					kind: 'upstream'
+				});
+				expect(shown.requests).toHaveLength(1);
+			})
 	);
 	it.effect(
 		'the default response deadline cancels and settles a silent provider after 60 seconds to its first event',
@@ -560,20 +627,31 @@ describe('the AI port under the 20 s idle wall', () => {
 				// missing mode is refused at schema decode
 				yield* Effect.flip(infer_facility(port([]).p)(at({ prompt: 'q', output })));
 				// single mode forbids tools, steps, initial, >16 files and validate
-				yield* Effect.flip(infer_facility(port([]).p)(single({ prompt: 'q', output, tools: ['read'] })));
+				yield* Effect.flip(
+					infer_facility(port([]).p)(single({ prompt: 'q', output, tools: ['read'] }))
+				);
 				yield* Effect.flip(infer_facility(port([]).p)(single({ prompt: 'q', output, steps: 2 })));
-				yield* Effect.flip(infer_facility(port([]).p)(single({ prompt: 'q', output, initial: {} })));
+				yield* Effect.flip(
+					infer_facility(port([]).p)(single({ prompt: 'q', output, initial: {} }))
+				);
 				expect(
 					yield* infer_facility(port([]).p, {
 						validate: (v) => Effect.succeed({ ok: true, value: v })
 					})(single({ prompt: 'q', output }))
-				).toMatchObject({ ok: false, error: { kind: 'invalid', message: expect.stringContaining('multi') } });
+				).toMatchObject({
+					ok: false,
+					error: { kind: 'invalid', message: expect.stringContaining('multi') }
+				});
 				const manyFiles = Array.from({ length: 17 }, (_, i) => ({ id: `f${i}` }));
 				expect(
 					yield* infer_facility(port([]).p, {
-						load: (name) => Effect.succeed([{ name, mime: 'text/plain', bytes: new Uint8Array([1]) }])
+						load: (name) =>
+							Effect.succeed([{ name, mime: 'text/plain', bytes: new Uint8Array([1]) }])
 					})(single({ prompt: 'q', output, files: manyFiles }))
-				).toMatchObject({ ok: false, error: { kind: 'invalid', message: expect.stringContaining('multi') } });
+				).toMatchObject({
+					ok: false,
+					error: { kind: 'invalid', message: expect.stringContaining('multi') }
+				});
 				// multi mode with zero extra tools still runs the submit/refuse tool loop (never silently drops to 1-shot native JSON)
 				const { p, requests } = port([tool('submit', { value: { n: 7 } }, 's1')]);
 				expect(yield* infer_facility(p)(multi({ prompt: 'q', output }))).toEqual({
@@ -628,11 +706,7 @@ describe('the AI port under the 20 s idle wall', () => {
 						Stream.succeed<AiEvent>({ _tag: 'Progress', reasoning: undefined }),
 						Stream.fromEffect(Effect.never)
 					);
-				const { p, requests } = port([
-					stalls(''),
-					writing,
-					done('{"n":3}')
-				]);
+				const { p, requests } = port([stalls(''), writing, done('{"n":3}')]);
 				expect(
 					yield* elapsed(infer_facility(p, { wallMs: 20 })(single({ prompt: 'q', output })), 41)
 				).toEqual({ ok: true, value: { n: 3 } });
@@ -793,51 +867,62 @@ describe('the AI port under the 20 s idle wall', () => {
 			}).pipe(Effect.provide(guestLayer))
 	);
 
-	it.effect("sys_2.infer: workspace 'read' is a call of the model's own, beside run_js where there is a draft", () =>
-		Effect.gen(function* () {
-			const guest = yield* GuestIsolates;
-			const seen: Json[] = [];
-			const records = {
-				name: 'read',
-				description: 'Read records',
-				input: { type: 'object' },
-				behavior: {},
-				call: (input: Json) =>
-					Effect.sync(() => {
-						seen.push(input);
-						return { rows: [] };
-					})
-			};
-			const { p, requests } = port([
-				tool('read', { model: 'purchase_orders' }, 'q1'),
-				tool('run_js', { code: 'return { n: input.draft.n + 1, note: input.draft.note };' }, 'r1'),
-				tool('submit', {}, 's1')
-			]);
-			expect(
-				yield* infer_facility(p, { guest })(
-					multi({ prompt: 'q', initial: { n: 2, note: 'keep' }, output, tools: ['read'] }),
-					[records]
-				)
-			).toEqual({ ok: true, value: { n: 3, note: 'keep' } });
-			expect(seen).toEqual([{ model: 'purchase_orders' }]);
-			expect(required(required(requests[0]).tools).map((t) => t.name)).toEqual(['read', ...DRAFT_TOOLS]);
-			expect(required(requests[2]).messages.at(-1)).toMatchObject({
-				content: { id: 'r1', result: expect.stringContaining('"note":"keep"') }
-			});
+	it.effect(
+		"sys_2.infer: workspace 'read' is a call of the model's own, beside run_js where there is a draft",
+		() =>
+			Effect.gen(function* () {
+				const guest = yield* GuestIsolates;
+				const seen: Json[] = [];
+				const records = {
+					name: 'read',
+					description: 'Read records',
+					input: { type: 'object' },
+					behavior: {},
+					call: (input: Json) =>
+						Effect.sync(() => {
+							seen.push(input);
+							return { rows: [] };
+						})
+				};
+				const { p, requests } = port([
+					tool('read', { model: 'purchase_orders' }, 'q1'),
+					tool(
+						'run_js',
+						{ code: 'return { n: input.draft.n + 1, note: input.draft.note };' },
+						'r1'
+					),
+					tool('submit', {}, 's1')
+				]);
+				expect(
+					yield* infer_facility(p, { guest })(
+						multi({ prompt: 'q', initial: { n: 2, note: 'keep' }, output, tools: ['read'] }),
+						[records]
+					)
+				).toEqual({ ok: true, value: { n: 3, note: 'keep' } });
+				expect(seen).toEqual([{ model: 'purchase_orders' }]);
+				expect(required(required(requests[0]).tools).map((t) => t.name)).toEqual([
+					'read',
+					...DRAFT_TOOLS
+				]);
+				expect(required(requests[2]).messages.at(-1)).toMatchObject({
+					content: { id: 'r1', result: expect.stringContaining('"note":"keep"') }
+				});
 
-			// without a guest there is no script to run
-			const direct = port([
-				tool('read', { model: 'invoices' }, 'r1'),
-				tool('submit', { value: { n: 5 } }, 's1')
-			]);
-			expect(
-				yield* infer_facility(direct.p)(multi({ prompt: 'q', output, tools: ['read'] }), [records])
-			).toEqual({ ok: true, value: { n: 5 } });
-			expect(required(required(direct.requests[0]).tools).map((t) => t.name)).toEqual([
-				'read',
-				...FINISHING_TOOLS
-			]);
-		}).pipe(Effect.provide(guestLayer))
+				// without a guest there is no script to run
+				const direct = port([
+					tool('read', { model: 'invoices' }, 'r1'),
+					tool('submit', { value: { n: 5 } }, 's1')
+				]);
+				expect(
+					yield* infer_facility(direct.p)(multi({ prompt: 'q', output, tools: ['read'] }), [
+						records
+					])
+				).toEqual({ ok: true, value: { n: 5 } });
+				expect(required(required(direct.requests[0]).tools).map((t) => t.name)).toEqual([
+					'read',
+					...FINISHING_TOOLS
+				]);
+			}).pipe(Effect.provide(guestLayer))
 	);
 
 	it.effect(
@@ -892,7 +977,9 @@ describe('the AI port under the 20 s idle wall', () => {
 							})
 						)
 				]);
-				expect(yield* infer_facility(unpaid.p)(single({ prompt: 'research', output }))).toMatchObject({
+				expect(
+					yield* infer_facility(unpaid.p)(single({ prompt: 'research', output }))
+				).toMatchObject({
 					ok: false,
 					error: { kind: 'upstream', status: 402 }
 				});
@@ -921,7 +1008,12 @@ describe('the AI port under the 20 s idle wall', () => {
 				expect(
 					yield* elapsed(
 						infer_facility(p)(
-							multi({ prompt: 'research', initial: { n: 2, note: 'keep' }, output, tools: ['browse'] }),
+							multi({
+								prompt: 'research',
+								initial: { n: 2, note: 'keep' },
+								output,
+								tools: ['browse']
+							}),
 							[browse]
 						),
 						1_001
@@ -932,7 +1024,10 @@ describe('the AI port under the 20 s idle wall', () => {
 				// six retries backing off from 1 s (1 + 2 + … + 32 = 63 s) before the failure ends the inference
 				const exhausted = port(Array.from({ length: 7 }, () => fail));
 				expect(
-					yield* elapsed(infer_facility(exhausted.p)(single({ prompt: 'research', output })), 63_001)
+					yield* elapsed(
+						infer_facility(exhausted.p)(single({ prompt: 'research', output })),
+						63_001
+					)
 				).toMatchObject({ ok: false, error: { kind: 'upstream' } });
 				expect(exhausted.requests).toHaveLength(7);
 				const capacity: Step = () =>
@@ -1085,25 +1180,23 @@ describe('the AI port under the 20 s idle wall', () => {
 			}).pipe(Effect.provide(guestLayer))
 	);
 
-	it.effect(
-		'sys_2.infer: a reasoning-only reply is continued, at most 3 times running',
-		() =>
-			Effect.gen(function* () {
-				const { p, requests } = port([done(''), done('hi')]);
-				expect(yield* infer_facility(p)(single({ prompt: 'q' }))).toEqual({
-					ok: true,
-					value: 'hi'
-				});
-				expect(required(requests[1]).messages.at(-1)).toEqual({
-					role: 'user',
-					content: 'Continue, and give your answer.'
-				});
-				expect(
-					yield* infer_facility(port([done(''), done(''), done(''), done('')]).p)(
-						single({ prompt: 'q' })
-					)
-				).toMatchObject({ ok: false, error: { kind: 'invalid' } });
-			})
+	it.effect('sys_2.infer: a reasoning-only reply is continued, at most 3 times running', () =>
+		Effect.gen(function* () {
+			const { p, requests } = port([done(''), done('hi')]);
+			expect(yield* infer_facility(p)(single({ prompt: 'q' }))).toEqual({
+				ok: true,
+				value: 'hi'
+			});
+			expect(required(requests[1]).messages.at(-1)).toEqual({
+				role: 'user',
+				content: 'Continue, and give your answer.'
+			});
+			expect(
+				yield* infer_facility(port([done(''), done(''), done(''), done('')]).p)(
+					single({ prompt: 'q' })
+				)
+			).toMatchObject({ ok: false, error: { kind: 'invalid' } });
+		})
 	);
 
 	it.effect(
@@ -1131,7 +1224,9 @@ describe('the AI port under the 20 s idle wall', () => {
 					error: { kind: 'invalid', message: 'Cannot sort by pay because pay is on child records.' }
 				});
 				// unstructured refusal also works in mode: 'multi'
-				const { p: refusedText } = port([tool('refuse', { message: 'Missing invoice total.' }, 'r1')]);
+				const { p: refusedText } = port([
+					tool('refuse', { message: 'Missing invoice total.' }, 'r1')
+				]);
 				expect(yield* infer_facility(refusedText)(multi({ prompt: 'q' }))).toEqual({
 					ok: false,
 					error: { kind: 'invalid', message: 'Missing invoice total.' }
@@ -1251,10 +1346,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					value: { n: 3 }
 				});
 				expect(clean.requests).toHaveLength(1);
-				const fixed = port([
-					both("return { n: 'x' };", '1'),
-					both('return { n: 4 };', '2')
-				]);
+				const fixed = port([both("return { n: 'x' };", '1'), both('return { n: 4 };', '2')]);
 				expect(
 					yield* infer_facility(fixed.p, { guest })(multi({ prompt: 'q', initial: {}, output }))
 				).toEqual({
@@ -1293,7 +1385,9 @@ describe('the AI port under the 20 s idle wall', () => {
 				]);
 				const files = Array.from({ length: MODEL_FILES.count + 2 }, (_, i) => ({ id: `f${i}` }));
 				expect(
-					yield* infer_facility(p, { load, guest })(multi({ prompt: 'q', files, output: { json_schema } }))
+					yield* infer_facility(p, { load, guest })(
+						multi({ prompt: 'q', files, output: { json_schema } })
+					)
 				).toEqual({ ok: true, value: { rows: ['a', 'b'] } });
 				expect(requests.map((r) => r.files?.length)).toEqual([
 					MODEL_FILES.count,
@@ -1412,8 +1506,14 @@ describe('the AI port under the 20 s idle wall', () => {
 			Effect.gen(function* () {
 				const { seen, browse } = browsing();
 				const { p, requests } = port([]);
-				for (const tools of [[{ ...browse, name: 'submit' }], [{ ...browse, name: 'refuse' }], [browse, browse]])
-					expect(yield* infer_facility(p)(multi({ prompt: 'q', output, tools: ['browse'] }), tools)).toEqual({
+				for (const tools of [
+					[{ ...browse, name: 'submit' }],
+					[{ ...browse, name: 'refuse' }],
+					[browse, browse]
+				])
+					expect(
+						yield* infer_facility(p)(multi({ prompt: 'q', output, tools: ['browse'] }), tools)
+					).toEqual({
 						ok: false,
 						error: { kind: 'invalid', message: expect.stringContaining('two tools are named') }
 					});
@@ -1429,7 +1529,10 @@ describe('the AI port under the 20 s idle wall', () => {
 						])
 					).toEqual({
 						ok: false,
-						error: { kind: 'invalid', message: expect.stringContaining('only read-only tools are permitted') }
+						error: {
+							kind: 'invalid',
+							message: expect.stringContaining('only read-only tools are permitted')
+						}
 					});
 				expect(requests).toEqual([]);
 				expect(seen).toEqual([]);
@@ -1565,9 +1668,10 @@ describe('the AI port under the 20 s idle wall', () => {
 					tool('browse', {}, 'b4')
 				]);
 				expect(
-					yield* infer_facility(one.p)(multi({ prompt: 'q', output, tools: ['browse'], steps: 1 }), [
-						spent.browse
-					])
+					yield* infer_facility(one.p)(
+						multi({ prompt: 'q', output, tools: ['browse'], steps: 1 }),
+						[spent.browse]
+					)
 				).toEqual({
 					ok: false,
 					error: { kind: 'invalid', message: expect.stringContaining('tool budget (1 steps') }
@@ -1865,7 +1969,11 @@ describe('the throttle lock (bug 37)', () => {
 				const order: string[] = [];
 				const step = (id: string) => Effect.sync(() => order.push(id));
 				yield* Effect.all(
-					[serial('a')(Effect.andThen(step('a1'), Effect.yieldNow)), serial('a')(step('a2')), serial('b')(step('b1'))],
+					[
+						serial('a')(Effect.andThen(step('a1'), Effect.yieldNow)),
+						serial('a')(step('a2')),
+						serial('b')(step('b1'))
+					],
 					{ concurrency: 'unbounded' }
 				);
 				expect(order.indexOf('a1')).toBeLessThan(order.indexOf('a2'));
@@ -1954,7 +2062,8 @@ describe('spend cap overLimit with in-flight turn cost', () => {
 					}));
 				}),
 			write: () => Effect.sync(() => ({ rows: [], affected: 0 })),
-			transaction: (batch) => Effect.sync(() => batch.statements.map(() => ({ rows: [], affected: 0 })))
+			transaction: (batch) =>
+				Effect.sync(() => batch.statements.map(() => ({ rows: [], affected: 0 })))
 		});
 		return { db, reads: () => reads };
 	};
@@ -1969,23 +2078,25 @@ describe('spend cap overLimit with in-flight turn cost', () => {
 		system: SYSTEM_AGENTS
 	};
 
-	it.effect('counts inFlightUsd against workspace and member caps and short-circuits when in-flight alone exceeds cap', () =>
-		Effect.gen(function* () {
-			const { db, reads } = dbWithSpend(3, 1.5);
-			// below both caps without in-flight spend
-			expect(yield* overLimit(db, baseSettings, 'alice', [])).toBeNull();
-			// below both caps with small in-flight spend (workspace 3.4 < 5, member 1.9 < 2)
-			expect(yield* overLimit(db, baseSettings, 'alice', [], 0.4)).toBeNull();
-			// crosses member cap (1.5 + 0.5 >= 2) while workspace (3.5 < 5) is under
-			expect(yield* overLimit(db, baseSettings, 'alice', [], 0.5)).toBe('member');
-			// generous policy cap keeps member under limit until workspace cap trips
-			expect(yield* overLimit(db, baseSettings, 'alice', ['vip'], 0.5)).toBeNull();
-			expect(yield* overLimit(db, baseSettings, 'alice', ['vip'], 2)).toBe('workspace');
-			// in-flight spend alone >= workspace cap trips immediately with zero DB reads
-			const before = reads();
-			expect(yield* overLimit(db, baseSettings, 'alice', ['vip'], 5)).toBe('workspace');
-			expect(reads()).toBe(before);
-		})
+	it.effect(
+		'counts inFlightUsd against workspace and member caps and short-circuits when in-flight alone exceeds cap',
+		() =>
+			Effect.gen(function* () {
+				const { db, reads } = dbWithSpend(3, 1.5);
+				// below both caps without in-flight spend
+				expect(yield* overLimit(db, baseSettings, 'alice', [])).toBeNull();
+				// below both caps with small in-flight spend (workspace 3.4 < 5, member 1.9 < 2)
+				expect(yield* overLimit(db, baseSettings, 'alice', [], 0.4)).toBeNull();
+				// crosses member cap (1.5 + 0.5 >= 2) while workspace (3.5 < 5) is under
+				expect(yield* overLimit(db, baseSettings, 'alice', [], 0.5)).toBe('member');
+				// generous policy cap keeps member under limit until workspace cap trips
+				expect(yield* overLimit(db, baseSettings, 'alice', ['vip'], 0.5)).toBeNull();
+				expect(yield* overLimit(db, baseSettings, 'alice', ['vip'], 2)).toBe('workspace');
+				// in-flight spend alone >= workspace cap trips immediately with zero DB reads
+				const before = reads();
+				expect(yield* overLimit(db, baseSettings, 'alice', ['vip'], 5)).toBe('workspace');
+				expect(reads()).toBe(before);
+			})
 	);
 });
 
@@ -2046,31 +2157,63 @@ describe('secondary prompt cache-busters: prefix stability', () => {
 
 	it("puts the catalogue a conversation opened with in the system prompt, before what is this conversation's own, and later changes after what was said", () => {
 		const note = (seq: number, text: string) =>
-			msgRow(seq, 'system', text, { meta: { tag: 'note', catalogue: { index: { 'model:orders': 'orders' } } } });
+			msgRow(seq, 'system', text, {
+				meta: { tag: 'note', catalogue: { index: { 'model:orders': 'orders' } } }
+			});
 		const opened = note(1, '[Catalogue]\nModels\n- orders'),
 			asked = msgRow(2, 'user', 'How many orders?', { turn: 't1', delivered_turn: 't1' }),
 			answered = msgRow(3, 'assistant', 'Four.', { turn: 't1' }),
 			changed = note(4, '[Catalogue changed]\nModels\n- lines');
 		const told = [opened, asked, answered, changed];
 		expect(openingCatalogue(told)).toBe(opened);
-		const said = modelTranscript(told, { plan: null }).map(({ content }) => JSON.stringify(content));
+		const said = modelTranscript(told, { plan: null }).map(({ content }) =>
+			JSON.stringify(content)
+		);
 		expect(said).toHaveLength(3);
 		expect(said.join()).not.toContain('[Catalogue]');
 		expect(said.at(-1)).toContain('[Catalogue changed]');
 		// what every conversation of the workspace shares is one prefix, whatever each is for
-		const shared = { brief: 'Brief.', catalogue: opened.text ?? '', authors: false, child: false, api: '' };
+		const shared = {
+			brief: 'Brief.',
+			catalogue: opened.text ?? '',
+			authors: false,
+			child: false,
+			api: ''
+		};
 		const [plain, tasked] = [system(shared), system({ ...shared, task: 'Task.' })];
-		expect(tasked.slice(0, tasked.indexOf('Task.')).trimEnd()).toBe(plain.slice(0, plain.indexOf('- orders') + '- orders'.length));
+		expect(tasked.slice(0, tasked.indexOf('Task.')).trimEnd()).toBe(
+			plain.slice(0, plain.indexOf('- orders') + '- orders'.length)
+		);
 	});
 
 	it('keeps plan updates and fresh timestamps in the trailing dynamic suffix and freezes note on multi-cut continuations', () => {
 		const u1 = msgRow(1, 'user', 'Plan this work', { turn: 't1', delivered_turn: 't1' });
 		const a1 = msgRow(2, 'assistant', 'Drafted v1', { turn: 't1' });
-		const planV1 = { revision: 1, body: '1. Step A', status: 'draft' as const, checkpoint: 0, verdicts: 0 };
-		const planV2 = { revision: 2, body: '1. Step A\n2. Step B', status: 'draft' as const, checkpoint: 0, verdicts: 0 };
+		const planV1 = {
+			revision: 1,
+			body: '1. Step A',
+			status: 'draft' as const,
+			checkpoint: 0,
+			verdicts: 0
+		};
+		const planV2 = {
+			revision: 2,
+			body: '1. Step A\n2. Step B',
+			status: 'draft' as const,
+			checkpoint: 0,
+			verdicts: 0
+		};
 
-		const step1 = withStateNote([u1, a1], { plan: planV1 }, state({ plan: planV1 }, 'plan', 'Now: 12:00:00Z'));
-		const step2 = withStateNote([u1, a1], { plan: planV2 }, state({ plan: planV2 }, 'plan', 'Now: 12:01:00Z'));
+		const step1 = withStateNote(
+			[u1, a1],
+			{ plan: planV1 },
+			state({ plan: planV1 }, 'plan', 'Now: 12:00:00Z')
+		);
+		const step2 = withStateNote(
+			[u1, a1],
+			{ plan: planV2 },
+			state({ plan: planV2 }, 'plan', 'Now: 12:01:00Z')
+		);
 		// Prefix before trailing dynamic state note is identical across plan edits and clock ticks
 		expect(step1.slice(0, -1)).toEqual(step2.slice(0, -1));
 		expect(step1.at(-1)?.content).toContain('1. Step A');
@@ -2155,44 +2298,46 @@ describe('streaming DB writes in turn-io', () => {
 		return { writes, streamer };
 	};
 
-	it.effect('skips no-op writes and redundant pre-settle flush on fast completion, and bounds updates on large streams', () =>
-		Effect.scoped(
-			Effect.gen(function* () {
-				// 1. Empty deltas and fast normal completion (end(false)) cause 0 streaming DB writes
-				const fast = makeMockStreamer();
-				const s1 = yield* fast.streamer(null);
-				s1.delta('');
-				s1.delta('quick answer');
-				const partial1 = yield* s1.end(false);
-				expect(partial1).toBeNull();
-				expect(fast.writes).toEqual([]);
+	it.effect(
+		'skips no-op writes and redundant pre-settle flush on fast completion, and bounds updates on large streams',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					// 1. Empty deltas and fast normal completion (end(false)) cause 0 streaming DB writes
+					const fast = makeMockStreamer();
+					const s1 = yield* fast.streamer(null);
+					s1.delta('');
+					s1.delta('quick answer');
+					const partial1 = yield* s1.end(false);
+					expect(partial1).toBeNull();
+					expect(fast.writes).toEqual([]);
 
-				// 2. Large streamed reply (60 ticks of 200-char chunks = 12 KB) performs far fewer writes than ticks
-				const long = makeMockStreamer();
-				const s2 = yield* long.streamer(null);
-				const chunk = 'x'.repeat(200);
-				for (let i = 0; i < 60; i++) {
-					s2.delta(chunk);
-					yield* TestClock.adjust(STREAM_FLUSH_MS);
-				}
-				const partial2 = yield* s2.end(false);
-				expect(partial2).not.toBeNull();
-				// a longer reply is written less often, down to once a second
-				const [first] = long.writes,
-					late = long.writes.filter(({ textLen }) => textLen > 8_000);
-				expect(first).toEqual({ kind: 'insert', textLen: chunk.length });
-				expect(long.writes.length).toBeLessThan(40);
-				expect(late.length).toBeLessThanOrEqual(9);
+					// 2. Large streamed reply (60 ticks of 200-char chunks = 12 KB) performs far fewer writes than ticks
+					const long = makeMockStreamer();
+					const s2 = yield* long.streamer(null);
+					const chunk = 'x'.repeat(200);
+					for (let i = 0; i < 60; i++) {
+						s2.delta(chunk);
+						yield* TestClock.adjust(STREAM_FLUSH_MS);
+					}
+					const partial2 = yield* s2.end(false);
+					expect(partial2).not.toBeNull();
+					// a longer reply is written less often, down to once a second
+					const [first] = long.writes,
+						late = long.writes.filter(({ textLen }) => textLen > 8_000);
+					expect(first).toEqual({ kind: 'insert', textLen: chunk.length });
+					expect(long.writes.length).toBeLessThan(40);
+					expect(late.length).toBeLessThanOrEqual(9);
 
-				// 3. Interrupt/stop (end(true)) flushes buffered tail so partial text is not lost
-				const cut = makeMockStreamer();
-				const s3 = yield* cut.streamer(null);
-				s3.delta('partial before stop');
-				const partial3 = yield* s3.end(true);
-				expect(partial3?.text).toBe('partial before stop');
-				expect(cut.writes).toHaveLength(1);
-			})
-		)
+					// 3. Interrupt/stop (end(true)) flushes buffered tail so partial text is not lost
+					const cut = makeMockStreamer();
+					const s3 = yield* cut.streamer(null);
+					s3.delta('partial before stop');
+					const partial3 = yield* s3.end(true);
+					expect(partial3?.text).toBe('partial before stop');
+					expect(cut.writes).toHaveLength(1);
+				})
+			)
 	);
 });
 
@@ -2206,32 +2351,34 @@ describe('full /export transcript pagination', () => {
 		tag: role === 'assistant' ? 'reply' : null
 	});
 
-	it.effect('paginates backwards through all older pages and exports the entire conversation in chronological order', () =>
-		Effect.gen(function* () {
-			const all = Array.from({ length: 150 }, (_, i) =>
-				agentRow(i + 1, i % 2 === 0 ? 'user' : 'assistant', `Message ${i + 1}`)
-			);
-			// Client only holds the trailing 60-row window (seq 91..150), with before = 91
-			const loadedWindow = all.slice(90);
-			const fetchedCursors: number[] = [];
-			const fetchOlder = (_conv: string, before: number, _limit: number) =>
-				Effect.sync(() => {
-					fetchedCursors.push(before);
-					// Simulate 50-row pages from the server
-					const slice = all.filter((r) => r.seq < before).slice(-50);
-					const first = slice[0]?.seq ?? before;
-					return { rows: slice, more: first > 1, first };
-				});
+	it.effect(
+		'paginates backwards through all older pages and exports the entire conversation in chronological order',
+		() =>
+			Effect.gen(function* () {
+				const all = Array.from({ length: 150 }, (_, i) =>
+					agentRow(i + 1, i % 2 === 0 ? 'user' : 'assistant', `Message ${i + 1}`)
+				);
+				// Client only holds the trailing 60-row window (seq 91..150), with before = 91
+				const loadedWindow = all.slice(90);
+				const fetchedCursors: number[] = [];
+				const fetchOlder = (_conv: string, before: number, _limit: number) =>
+					Effect.sync(() => {
+						fetchedCursors.push(before);
+						// Simulate 50-row pages from the server
+						const slice = all.filter((r) => r.seq < before).slice(-50);
+						const first = slice[0]?.seq ?? before;
+						return { rows: slice, more: first > 1, first };
+					});
 
-			const collected = yield* collectFullTranscript('conv-1', loadedWindow, 91, fetchOlder);
-			expect(fetchedCursors).toEqual([91, 41]);
-			expect(collected).toHaveLength(150);
-			expect(collected.map((r) => r.seq)).toEqual(all.map((r) => r.seq));
+				const collected = yield* collectFullTranscript('conv-1', loadedWindow, 91, fetchOlder);
+				expect(fetchedCursors).toEqual([91, 41]);
+				expect(collected).toHaveLength(150);
+				expect(collected.map((r) => r.seq)).toEqual(all.map((r) => r.seq));
 
-			const markdown = exportTranscriptMarkdown(collected, 'Long Chat');
-			expect(markdown).toContain('# Long Chat');
-			expect(markdown).toContain('**user**: Message 1');
-			expect(markdown).toContain('**assistant**: Message 150');
-		})
+				const markdown = exportTranscriptMarkdown(collected, 'Long Chat');
+				expect(markdown).toContain('# Long Chat');
+				expect(markdown).toContain('**user**: Message 1');
+				expect(markdown).toContain('**assistant**: Message 150');
+			})
 	);
 });

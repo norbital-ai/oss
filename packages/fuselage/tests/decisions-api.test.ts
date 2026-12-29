@@ -108,21 +108,26 @@ const ask = (transport: typeof fetch) =>
 	).ask(request);
 
 describe('the Decisions API sys_1 client', () => {
-	it.live('sends each inline image once, at the top of the state, and keeps its bytes out of decision logs', () =>
-		Effect.gen(function* () {
-			const { seen, transport } = fake('ok');
-			const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,AQID' } };
-			const input = { ...request, state: { pending: [{ text: 'see attached', files: [image] }] } };
-			const result = yield* decisions_system_1(
-				{ url: 'https://decisions.test', model: 'm', api_key: 'k' },
-				{ fetch: transport }
-			).ask(input);
-			expect(seen[0]?.body).toMatchObject({
-				state: [{ pending: [{ text: 'see attached', files: ['image-1'] }] }, 'image-1', image]
-			});
-			expect(JSON.stringify(decisionEvent('triage', input, result))).not.toContain('AQID');
-			expect(seen).toHaveLength(1);
-		})
+	it.live(
+		'sends each inline image once, at the top of the state, and keeps its bytes out of decision logs',
+		() =>
+			Effect.gen(function* () {
+				const { seen, transport } = fake('ok');
+				const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,AQID' } };
+				const input = {
+					...request,
+					state: { pending: [{ text: 'see attached', files: [image] }] }
+				};
+				const result = yield* decisions_system_1(
+					{ url: 'https://decisions.test', model: 'm', api_key: 'k' },
+					{ fetch: transport }
+				).ask(input);
+				expect(seen[0]?.body).toMatchObject({
+					state: [{ pending: [{ text: 'see attached', files: ['image-1'] }] }, 'image-1', image]
+				});
+				expect(JSON.stringify(decisionEvent('triage', input, result))).not.toContain('AQID');
+				expect(seen).toHaveLength(1);
+			})
 	);
 	it.live('rejects remote and oversized image inputs before sending a provider request', () =>
 		Effect.gen(function* () {
@@ -240,8 +245,17 @@ describe('the Decisions API sys_1 client', () => {
 				{ url: 'https://decisions.test', model: 'm', api_key: 'k' },
 				{ fetch: transport }
 			);
-			const only = { type: 'choice', instructions: 'Which job?', criteria: { 'job 1': 'the one job' } } as const;
-			const settled = { type: 'choice', choice: 'job 1', confidence: 1, probabilities: { 'job 1': 1 } };
+			const only = {
+				type: 'choice',
+				instructions: 'Which job?',
+				criteria: { 'job 1': 'the one job' }
+			} as const;
+			const settled = {
+				type: 'choice',
+				choice: 'job 1',
+				confidence: 1,
+				probabilities: { 'job 1': 1 }
+			};
 			expect(yield* adapter.ask({ state: 'x', questions: { 'job:which?': only } })).toEqual({
 				answers: { 'job:which?': settled },
 				cost_usd: 0,
@@ -255,7 +269,12 @@ describe('the Decisions API sys_1 client', () => {
 				state: 'x',
 				questions: { 'job:which?': only, '行动 (now)': action, ...rest }
 			});
-			expect(Object.keys(result.answers).sort()).toEqual(['job:which?', 'sorted', 'wait', '行动 (now)']);
+			expect(Object.keys(result.answers).sort()).toEqual([
+				'job:which?',
+				'sorted',
+				'wait',
+				'行动 (now)'
+			]);
 			expect(result.answers['行动 (now)']).toMatchObject({ choice: 'wait' });
 			expect(result.answers['job:which?']).toEqual(settled);
 			expect(seen[0]?.body).toMatchObject({ questions: { q0: action } });

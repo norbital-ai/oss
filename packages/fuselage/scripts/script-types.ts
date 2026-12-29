@@ -11,7 +11,7 @@ import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { Effect, Schema } from 'effect';
-import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
+import * as BunRuntime from '@effect/platform-bun/BunRuntime';
 
 class ScriptTypesFailed extends Schema.TaggedError<ScriptTypesFailed>()('ScriptTypesFailed', {
 	message: Schema.String,
@@ -241,7 +241,7 @@ export const scriptTypes = (): string => {
 };
 
 if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1])
-	NodeRuntime.runMain(
+	BunRuntime.runMain(
 		Effect.try({
 			try: () => writeFileSync(join(root, 'build/script-types.d.ts'), scriptTypes()),
 			catch: (cause) =>

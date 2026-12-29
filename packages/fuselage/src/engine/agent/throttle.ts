@@ -68,7 +68,10 @@ type Burst =
 	/** Its one hold still runs, and that run decides. */
 	| { readonly _tag: 'Held' }
 	/** Nothing is left to wait for: it is answered. */
-	| { readonly _tag: 'Complete'; readonly why: { readonly throttled: false } | { readonly bound: true } }
+	| {
+			readonly _tag: 'Complete';
+			readonly why: { readonly throttled: false } | { readonly bound: true };
+	  }
 	/** System 1 says whether its writer has finished: it is held, once, or answered. */
 	| { readonly _tag: 'Open'; readonly row: typeof BurstRow.Type };
 
@@ -142,9 +145,7 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* () {
 		yield* commit(chain);
 	});
 	const admit = (conversation: string) =>
-		release(conversation).pipe(
-			Effect.andThen(start(started, turns.drain(conversation, 'Agent')))
-		);
+		release(conversation).pipe(Effect.andThen(start(started, turns.drain(conversation, 'Agent'))));
 
 	/** `ran`: its hold's run is the one asking, so the hold is spent. */
 	const burst = Effect.fn('SmartThrottle.burst')(function* (
@@ -261,7 +262,9 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* () {
 
 	const run = Effect.fn('SmartThrottle.run')(function* (input: Json) {
 		const { conversation, held } = yield* Schema.decodeUnknownEffect(RunInput)(input).pipe(
-			Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', error.message, error))
+			Effect.mapError((error) =>
+				FuselageError.make('invalid_input', 'decode', error.message, error)
+			)
 		);
 		return yield* serial(conversation)(
 			decide(conversation, held === true).pipe(

@@ -25,8 +25,7 @@ const reconcileOpenRouterCost =
 			const queryReq = HttpClientRequest.get(
 				`${baseUrl}/generation?id=${encodeURIComponent(generationId)}`,
 				{
-					headers:
-						credential === undefined ? {} : { authorization: `Bearer ${credential}` }
+					headers: credential === undefined ? {} : { authorization: `Bearer ${credential}` }
 				}
 			);
 			const fetchCost = Effect.gen(function* () {

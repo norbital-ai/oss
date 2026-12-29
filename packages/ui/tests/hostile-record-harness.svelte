@@ -52,6 +52,10 @@
 		footer={value}
 		{actions}
 		sections={[{ name: 'main', title: value, hint: value, fields: ['title', 'note', 'total'] }]}
-		tabs={['one', 'two', 'three', 'four', 'five', 'six'].map((name) => ({ name, title: value, body: tab }))}
+		tabs={['one', 'two', 'three', 'four', 'five', 'six'].map((name) => ({
+			name,
+			title: value,
+			body: tab
+		}))}
 	/>
 </div>

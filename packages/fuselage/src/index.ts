@@ -15,7 +15,15 @@ export type {
 	ThemeAccentPreset,
 	ThemeRadius
 } from './decl/theme.ts';
-export { app, group, messages, msg, secrets, workspace, type MessagesOptions } from './decl/runtime/app.ts';
+export {
+	app,
+	group,
+	messages,
+	msg,
+	secrets,
+	workspace,
+	type MessagesOptions
+} from './decl/runtime/app.ts';
 export { automation } from './decl/runtime/automation.ts';
 export { seeder } from './decl/seeder.ts';
 export { sync } from './decl/runtime/sync.ts';
@@ -25,7 +33,12 @@ export { model } from './decl/model.ts';
 export { integration } from './decl/runtime/integration.ts';
 
 export type { Actor } from './decl/access/actor.ts';
-export type { ApprovalFlow, ApprovalGate, ApprovalStepInput, Verdict } from './decl/access/policy.ts';
+export type {
+	ApprovalFlow,
+	ApprovalGate,
+	ApprovalStepInput,
+	Verdict
+} from './decl/access/policy.ts';
 export type {
 	BodyError,
 	Callable,

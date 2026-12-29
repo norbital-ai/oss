@@ -116,11 +116,7 @@ import {
 import { declared_secrets } from '../engine/manifest.ts';
 import { Secrets } from '../engine/secrets.ts';
 import type { AgentHostConfig } from '../engine/agent/index.ts';
-import {
-	HOOKS,
-	integration_links,
-	type LinkAdmission
-} from '../engine/integrations/links.ts';
+import { HOOKS, integration_links, type LinkAdmission } from '../engine/integrations/links.ts';
 import { credentials, type Credentials } from '../engine/integrations/credentials.ts';
 import {
 	type BranchPublication,
@@ -128,7 +124,13 @@ import {
 	instance_admin,
 	restore_instance
 } from '../engine/integrations/instances.ts';
-import { destructiveSteps, fingerprint, read_applied, schema_slice, SchemaSliceSchema } from '../engine/schema/plan.ts';
+import {
+	destructiveSteps,
+	fingerprint,
+	read_applied,
+	schema_slice,
+	SchemaSliceSchema
+} from '../engine/schema/plan.ts';
 import { apply_migrations } from '../engine/schema/migrations.ts';
 import { carry_migrations } from '../engine/schema/carry.ts';
 import {
@@ -201,11 +203,17 @@ const guard = <A>(work: () => Promise<A>): Promise<A> =>
 	Promise.resolve()
 		.then(work)
 		.catch((error: unknown) => Promise.reject(encode(error)));
-type PromiseRunner<R> = <A, E>(effect: Effect.Effect<A, E, R>, options?: Effect.RunOptions) => Promise<A>;
+type PromiseRunner<R> = <A, E>(
+	effect: Effect.Effect<A, E, R>,
+	options?: Effect.RunOptions
+) => Promise<A>;
 /** Unwrap typed failures without changing their release-native identity. */
-const effectPromise = <R>(runner: PromiseRunner<R>) =>
+const effectPromise =
+	<R>(runner: PromiseRunner<R>) =>
 	<A, E>(effect: Effect.Effect<A, E, R>, signal?: AbortSignal): Promise<A> =>
-		runner(Effect.result(effect), signal === undefined ? undefined : { signal }).then(Result.getOrThrow);
+		runner(Effect.result(effect), signal === undefined ? undefined : { signal }).then(
+			Result.getOrThrow
+		);
 /** Host-interpreted answers cross with the encoded failure contract; a run its generation's close ends is `Interrupted`. */
 const encodedPromise = <R>(runner: PromiseRunner<R>) => {
 	const run = effectPromise(runner);
@@ -227,7 +235,10 @@ const hostRun = encodedPromise<never>(Effect.runPromise);
 /** The runtime's services; a failed or interrupted boot disposes it. */
 const bootRuntime = <R, E>(runtime: ManagedRuntime.ManagedRuntime<R, E>) =>
 	runtime.contextEffect.pipe(Effect.onError(() => runtime.disposeEffect));
-const credentialPort = (sealed: Credentials, run: ReturnType<typeof encodedPromise<never>>): HostCredentials => ({
+const credentialPort = (
+	sealed: Credentials,
+	run: ReturnType<typeof encodedPromise<never>>
+): HostCredentials => ({
 	open: (instance) => run(sealed.open(instance)),
 	read: (instance) => run(sealed.read(instance)),
 	write: (instance, epoch, changes, rotate) => run(sealed.write(instance, epoch, changes, rotate))
@@ -273,7 +284,13 @@ const inRelease = <A, E>(
 	effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom>
 ) =>
 	effect.pipe(
-		Effect.provide(Layer.mergeAll(ArtifactFiles.fileSystem(release.artifact), SecureRandom.layerWebCrypto, logging))
+		Effect.provide(
+			Layer.mergeAll(
+				ArtifactFiles.fileSystem(release.artifact),
+				SecureRandom.layerWebCrypto,
+				logging
+			)
+		)
 	);
 /**
  * Releases as read, the last 64 served. The host admitted each (every digest) before handing it over: here only what
@@ -298,7 +315,8 @@ const activeRuns = new WeakMap<
  * lane, since a database may be a copy of another tenant's.
  */
 const lanes = new Map<string, Set<LiveShape['publish']>>();
-const laneKey = ({ release, scope }: Pick<HostPorts, 'release' | 'scope'>) => JSON.stringify([release.id, scope]);
+const laneKey = ({ release, scope }: Pick<HostPorts, 'release' | 'scope'>) =>
+	JSON.stringify([release.id, scope]);
 /** A caller's compiled authority as a host reads it: the engine's own stays in the release. */
 const hostAuthority = (authority: EngineAuthority | null) =>
 	authority === null
@@ -306,9 +324,7 @@ const hostAuthority = (authority: EngineAuthority | null) =>
 		: Schema.decodeUnknownEffect(Authority)({
 				...authority,
 				...(signsIn(authority) ? { browser: true } : {})
-			}).pipe(
-				Effect.mapError((cause) => FuselageError.make('internal', 'decode', cause.message))
-			);
+			}).pipe(Effect.mapError((cause) => FuselageError.make('internal', 'decode', cause.message)));
 const activation = (ports: HostPorts, artifact: Artifact) =>
 	Layer.succeed(Activation, {
 		scope: ports.scope,
@@ -418,15 +434,18 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 		portLayers(ports),
 		Layer.effect(
 			AgentHost,
-			Effect.flatMap(Effect.all([workspace_files(ROOT), skill_files(ROOT)]), ([workspace, skills]) => {
-				return Effect.succeed<AgentHostConfig>({
-					...ports.agent,
-					nativeFeedback: ports.shell.feedback === undefined && ports.shell.live === undefined,
-					...(is_off(ports.typing) ? {} : { typeService: ports.typing }),
-					skill_files: skills,
-					...(workspace === undefined ? {} : { workspace })
-				});
-			})
+			Effect.flatMap(
+				Effect.all([workspace_files(ROOT), skill_files(ROOT)]),
+				([workspace, skills]) => {
+					return Effect.succeed<AgentHostConfig>({
+						...ports.agent,
+						nativeFeedback: ports.shell.feedback === undefined && ports.shell.live === undefined,
+						...(is_off(ports.typing) ? {} : { typeService: ports.typing }),
+						skill_files: skills,
+						...(workspace === undefined ? {} : { workspace })
+					});
+				}
+			)
 		).pipe(Layer.provide(files)),
 		files,
 		SecureRandom.layerWebCrypto
@@ -486,7 +505,9 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 		)
 	);
 	yield* bootRuntime(runtime);
-	const run = encodedPromise<ManagedRuntime.ManagedRuntime.Services<typeof runtime>>(runtime.runPromise);
+	const run = encodedPromise<ManagedRuntime.ManagedRuntime.Services<typeof runtime>>(
+		runtime.runPromise
+	);
 
 	let open = true;
 	const incoming = (request: Request, address: string) =>
@@ -514,7 +535,9 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 			? Effect.void
 			: Effect.gen(function* () {
 					const since = new Date((yield* Clock.currentTimeMillis) - 86_400_000).toISOString();
-					yield* (yield* WorkspaceNotices).tell(yield* Port.attempt('agent.events', () => events(since)));
+					yield* (yield* WorkspaceNotices).tell(
+						yield* Port.attempt('agent.events', () => events(since))
+					);
 				}).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
 	const served: ActiveWorkspace = {
 		handle: (request, { address }) =>
@@ -530,10 +553,20 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 		// a wake also tells the workspace's people the last day's events, so a host announces one by waking
 		wake: ({ signal }) =>
 			run(Effect.flatMap(Runs, (runs) => runs.tick).pipe(Effect.andThen(announced)), signal),
-		pulse: ({ signal }) => run(Effect.flatMap(Runs, (runs) => runs.pulse), signal),
+		pulse: ({ signal }) =>
+			run(
+				Effect.flatMap(Runs, (runs) => runs.pulse),
+				signal
+			),
 		park: ({ signal, automations_ms }) =>
 			run(
-				Effect.all([Effect.flatMap(Runs, (runs) => runs.park), Effect.flatMap(Automations, (automations) => automations.park)], { concurrency: 'unbounded', discard: true }).pipe(
+				Effect.all(
+					[
+						Effect.flatMap(Runs, (runs) => runs.park),
+						Effect.flatMap(Automations, (automations) => automations.park)
+					],
+					{ concurrency: 'unbounded', discard: true }
+				).pipe(
 					Effect.timeoutOption(automations_ms),
 					Effect.andThen(Effect.flatMap(Agents, (agents) => agents.park))
 				),
@@ -546,11 +579,20 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 				signal
 			),
 		notify: (note, { signal }) =>
-			run(Effect.flatMap(Agents, (agents) => agents.notify(note)), signal),
+			run(
+				Effect.flatMap(Agents, (agents) => agents.notify(note)),
+				signal
+			),
 		task: (task, { signal }) =>
-			run(Effect.flatMap(Agents, (agents) => agents.task({ ...task, host: true })), signal),
+			run(
+				Effect.flatMap(Agents, (agents) => agents.task({ ...task, host: true })),
+				signal
+			),
 		stopTask: (conversation, { signal }) =>
-			run(Effect.flatMap(Agents, (agents) => agents.stop(conversation)), signal),
+			run(
+				Effect.flatMap(Agents, (agents) => agents.stop(conversation)),
+				signal
+			),
 		ingest_delta: (captured) =>
 			!open
 				? guard(() =>
@@ -560,7 +602,9 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 					)
 				: run(
 						decodeCapturedList(captured).pipe(
-							Effect.mapError((cause) => FuselageError.make('invalid_input', 'decode', cause.message)),
+							Effect.mapError((cause) =>
+								FuselageError.make('invalid_input', 'decode', cause.message)
+							),
 							Effect.flatMap((rows) => Effect.flatMap(Live, (live) => live.ingestDelta(rows)))
 						)
 					),
@@ -570,7 +614,10 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 		},
 		identity: {
 			authority: (request, { signal }) =>
-				run(authority_of(HttpServerRequest.fromWeb(request)).pipe(Effect.flatMap(hostAuthority)), signal),
+				run(
+					authority_of(HttpServerRequest.fromWeb(request)).pipe(Effect.flatMap(hostAuthority)),
+					signal
+				),
 			mint: (user, { signal, agent }) =>
 				run(
 					Effect.flatMap(HostIdentity, (identity) => mint(identity, user, agent)).pipe(
@@ -632,11 +679,19 @@ const branch = Effect.fn('fuselage.hostApi.branch')(function* (ports: BranchPort
 				if (audit === undefined)
 					return guard(() =>
 						Promise.reject(
-							FuselageError.make('unavailable', 'admission', 'founder bootstrap needs the audit store')
+							FuselageError.make(
+								'unavailable',
+								'admission',
+								'founder bootstrap needs the audit store'
+							)
 						)
 					);
 				return run(
-					Effect.gen(function* (): Effect.fn.Return<FounderAnswer, EngineError, SecureRandom.SecureRandom> {
+					Effect.gen(function* (): Effect.fn.Return<
+						FounderAnswer,
+						EngineError,
+						SecureRandom.SecureRandom
+					> {
 						const identity = yield* make_identity_host({
 							db,
 							now: Effect.succeed(new Date(at)),
@@ -680,7 +735,9 @@ const branch = Effect.fn('fuselage.hostApi.branch')(function* (ports: BranchPort
 			configure: (instance, change, { signal }) =>
 				run(
 					Schema.decodeUnknownEffect(ConfigureChange)(change).pipe(
-						Effect.mapError((issue) => FuselageError.make('invalid_input', 'decode', issue.message)),
+						Effect.mapError((issue) =>
+							FuselageError.make('invalid_input', 'decode', issue.message)
+						),
 						Effect.flatMap((decoded) => configure_instance(db, m, instance, decoded, publish))
 					),
 					signal
@@ -690,7 +747,11 @@ const branch = Effect.fn('fuselage.hostApi.branch')(function* (ports: BranchPort
 				if (keys === undefined)
 					return guard(() =>
 						Promise.reject(
-							FuselageError.make('unavailable', 'admission', 'credential restore needs the secrets key')
+							FuselageError.make(
+								'unavailable',
+								'admission',
+								'credential restore needs the secrets key'
+							)
 						)
 					);
 				return run(
@@ -698,7 +759,11 @@ const branch = Effect.fn('fuselage.hostApi.branch')(function* (ports: BranchPort
 						// the issue would quote the values: the refusal names none
 						const input = yield* Schema.decodeUnknownEffect(RestoreInput)({ values, active }).pipe(
 							Effect.mapError(() =>
-								FuselageError.make('invalid_input', 'decode', 'the credentials are not a JSON object')
+								FuselageError.make(
+									'invalid_input',
+									'decode',
+									'the credentials are not a JSON object'
+								)
 							)
 						);
 						const sealed = yield* credentials(db, yield* Secrets);
@@ -755,7 +820,10 @@ const links = Effect.fn('fuselage.hostApi.links')(function* (host: LinkHost) {
 					)
 				)).flat()
 			);
-			const port = credentialPort(sealed, encodedPromise<never>(yield* FiberSet.makeRuntimePromise()));
+			const port = credentialPort(
+				sealed,
+				encodedPromise<never>(yield* FiberSet.makeRuntimePromise())
+			);
 			const wrapped = host.credentials?.(port);
 			const through =
 				wrapped === undefined
@@ -808,12 +876,20 @@ const links = Effect.fn('fuselage.hostApi.links')(function* (host: LinkHost) {
 	const linked: WorkspaceLinks = {
 		port: {
 			send: (instance, message, signal, attachments) =>
-				raw(manager.port.send(instance, message, attachments?.map(({ url, ...attachment }) => ({
-					...attachment,
-					...(url === undefined ? {} : { url: (expiry: number) => Port.attempt('files.url', () => url(expiry)) })
-				}))), signal),
-			typing: (instance, to, signal, on) =>
-				raw(manager.port.typing(instance, to, on), signal),
+				raw(
+					manager.port.send(
+						instance,
+						message,
+						attachments?.map(({ url, ...attachment }) => ({
+							...attachment,
+							...(url === undefined
+								? {}
+								: { url: (expiry: number) => Port.attempt('files.url', () => url(expiry)) })
+						}))
+					),
+					signal
+				),
+			typing: (instance, to, signal, on) => raw(manager.port.typing(instance, to, on), signal),
 			request: (instance, operation, signal) =>
 				requestRun(manager.port.request(instance, operation), signal),
 			read: (instance, sync, partition, cursor, signal) =>
@@ -917,15 +993,18 @@ export const HOST_API: HostApi = {
 		slice: (release, options) =>
 			hostRun(
 				Effect.flatMap(artifactOf(release), (artifact) =>
-					Schema.decodeEffect(Schema.fromJsonString(SchemaSlice))(JSON.stringify(schema_slice(artifact.manifest)))
+					Schema.decodeEffect(Schema.fromJsonString(SchemaSlice))(
+						JSON.stringify(schema_slice(artifact.manifest))
+					)
 				),
 				options.signal
 			),
 		destructive: (applied, release, options) =>
 			hostRun(
-				Effect.all([Schema.decodeUnknownEffect(SchemaSliceSchema)(applied), artifactOf(release)]).pipe(
-					Effect.flatMap(([slice, artifact]) => destructiveSteps(slice, artifact.manifest))
-				),
+				Effect.all([
+					Schema.decodeUnknownEffect(SchemaSliceSchema)(applied),
+					artifactOf(release)
+				]).pipe(Effect.flatMap(([slice, artifact]) => destructiveSteps(slice, artifact.manifest))),
 				options.signal
 			),
 		carry: (input, options) =>

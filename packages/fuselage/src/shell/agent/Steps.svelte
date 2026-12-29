@@ -56,7 +56,7 @@
 		if (check === null) return '';
 		return [
 			check.typeErrors > 0 ? `${check.typeErrors} ${t('type errors')}` : '',
-			check.testsFailed ? t('Tests failed') : ''
+			check.testsFailed ? t('Verification failed') : ''
 		]
 			.filter((part) => part !== '')
 			.join(' · ');
@@ -181,7 +181,10 @@
 						{#if report !== null}
 							<CodePane value={report.message} label={t('Output')} pane="output" />
 						{:else if tool === undefined}
-							<p class="whitespace-pre-wrap wrap-anywhere text-muted-foreground italic" data-reasoning>
+							<p
+								class="whitespace-pre-wrap wrap-anywhere text-muted-foreground italic"
+								data-reasoning
+							>
 								{s.reasoning}
 							</p>
 						{:else}

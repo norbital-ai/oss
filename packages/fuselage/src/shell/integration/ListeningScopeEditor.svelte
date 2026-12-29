@@ -156,9 +156,7 @@
 
 	const suggestedDms = $derived(
 		(threads.current?.dms ?? [])
-			.filter(
-				(dm) => !selectedHandles.some((h) => h.toLowerCase() === dm.handle.toLowerCase())
-			)
+			.filter((dm) => !selectedHandles.some((h) => h.toLowerCase() === dm.handle.toLowerCase()))
 			.slice(0, 12)
 	);
 
@@ -173,18 +171,21 @@
 	);
 
 	const memberLabel = (m: (typeof members)[number]) =>
-		m.name && m.name.trim() !== ''
-			? m.name
-			: m.email ?? m.phone ?? m.id;
+		m.name && m.name.trim() !== '' ? m.name : (m.email ?? m.phone ?? m.id);
 </script>
 
-{#snippet modeRail(current: Mode, onPick: (mode: Mode) => void, labels: { all: string; selected: string; off: string }, attr: string)}
+{#snippet modeRail(
+	current: Mode,
+	onPick: (mode: Mode) => void,
+	labels: { all: string; selected: string; off: string },
+	attr: string
+)}
 	<div
 		class="inline-flex rounded-md bg-surface-track p-0.5"
 		role="radiogroup"
 		data-scope-mode={attr}
 	>
-		{#each (['all', 'selected', 'off'] as const) as mode (mode)}
+		{#each ['all', 'selected', 'off'] as const as mode (mode)}
 			{@const active = current === mode}
 			<button
 				type="button"
@@ -287,7 +288,9 @@
 					/>
 					{#if suggestedDms.length > 0}
 						<Stack gap="xs" class="pt-1">
-							<span class="text-micro text-muted-foreground">{t('Recent chats on this channel')}</span>
+							<span class="text-micro text-muted-foreground"
+								>{t('Recent chats on this channel')}</span
+							>
 							<Cluster gap="xs">
 								{#each suggestedDms as dm (dm.handle)}
 									<button
@@ -343,7 +346,10 @@
 
 			{#if groupMode === 'all' && claimed_all_groups_by.length > 0}
 				<p class="text-xs text-warning" role="status">
-					{t('Also set to All groups on: {names}').replace('{names}', claimed_all_groups_by.join(', '))}
+					{t('Also set to All groups on: {names}').replace(
+						'{names}',
+						claimed_all_groups_by.join(', ')
+					)}
 				</p>
 			{/if}
 
@@ -374,7 +380,10 @@
 					</div>
 
 					{#if threads.error !== undefined}
-						<div class="flex flex-wrap items-center justify-between gap-2 rounded-control border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
+						<div
+							class="flex flex-wrap items-center justify-between gap-2 rounded-control border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+							role="alert"
+						>
 							<span class="min-w-0 flex-1">{threads.error.message}</span>
 							<Button
 								type="button"
@@ -394,10 +403,14 @@
 						</Inline>
 					{:else if allGroupChoices.length === 0 && threads.error === undefined}
 						<p class="py-1 text-meta">
-							{t('No groups found yet. Pair the channel, send a message in a group, or add a group ID below.')}
+							{t(
+								'No groups found yet. Pair the channel, send a message in a group, or add a group ID below.'
+							)}
 						</p>
 					{:else}
-						<ul class="flex max-h-52 flex-col divide-y divide-border/60 overflow-auto rounded-control border border-border bg-background">
+						<ul
+							class="flex max-h-52 flex-col divide-y divide-border/60 overflow-auto rounded-control border border-border bg-background"
+						>
 							{#each allGroupChoices as group (group.id)}
 								{@const checked = selectedGroupIds.has(group.id)}
 								{@const others = claimed_groups?.get(group.id) ?? []}
@@ -413,9 +426,12 @@
 												on_checked_change={() => toggleGroup(group.id, group.label)}
 											/>
 											<span class="min-w-0">
-												<span class="block truncate font-medium text-foreground">{group.label}</span>
+												<span class="block truncate font-medium text-foreground">{group.label}</span
+												>
 												{#if group.label !== group.id}
-													<span class="block truncate font-mono text-micro text-muted-foreground">{group.id}</span>
+													<span class="block truncate font-mono text-micro text-muted-foreground"
+														>{group.id}</span
+													>
 												{/if}
 											</span>
 										</span>

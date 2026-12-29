@@ -143,7 +143,12 @@ layer(workspace, { excludeTestServices: true })("as_of 'approved'", (it) => {
 				);
 			const requester: Authority = yield* authority(requesterId, 'requesters', 'requester'),
 				manager: Authority = yield* authority(managerId, 'managers', 'reviewer');
-			const act = (model: string, verb: 'create' | 'update' | 'delete', input: Json, by: Authority) => {
+			const act = (
+				model: string,
+				verb: 'create' | 'update' | 'delete',
+				input: Json,
+				by: Authority
+			) => {
 				const key = randomUUID(),
 					now = t.clock.now();
 				return writes
@@ -178,9 +183,19 @@ layer(workspace, { excludeTestServices: true })("as_of 'approved'", (it) => {
 					throw new Error(JSON.stringify(outcome));
 				return outcome.request_id;
 			};
-			for (const [name, days] of [['annual', 2], ['gone', 3], ['plain', 1]] as const)
-				yield* act('leaves', 'create', [{ name, days, steps: [{ label: `${name} a` }, { label: `${name} b` }] }], manager);
-			const approved = 'annual:2:annual a+annual b | gone:3:gone a+gone b | plain:1:plain a+plain b';
+			for (const [name, days] of [
+				['annual', 2],
+				['gone', 3],
+				['plain', 1]
+			] as const)
+				yield* act(
+					'leaves',
+					'create',
+					[{ name, days, steps: [{ label: `${name} a` }, { label: `${name} b` }] }],
+					manager
+				);
+			const approved =
+				'annual:2:annual a+annual b | gone:3:gone a+gone b | plain:1:plain a+plain b';
 			expect(yield* seen(0)).toBe(approved);
 
 			// an edit that leaves the read's own filter, drops one child and adds another
@@ -190,20 +205,32 @@ layer(workspace, { excludeTestServices: true })("as_of 'approved'", (it) => {
 				yield* act(
 					'leaves',
 					'update',
-					[{ target: annual, set: { days: 0, steps: { delete: [dropped], create: [{ label: 'annual c' }] } } }],
+					[
+						{
+							target: annual,
+							set: { days: 0, steps: { delete: [dropped], create: [{ label: 'annual c' }] } }
+						}
+					],
 					requester
 				)
 			);
 			// whoever decides reads what the child taken out held; the one still to be deleted is there to read
 			const readable = (refs: readonly unknown[]) => Effect.succeed(refs.map(() => true));
 			const records = (id: string) =>
-				approvals.view(id, manager, readable).pipe(Effect.map((view) => Option.getOrThrow(view).records));
+				approvals
+					.view(id, manager, readable)
+					.pipe(Effect.map((view) => Option.getOrThrow(view).records));
 			const added = yield* idOf('steps', 'label', 'annual c');
 			const edited = yield* records(edit);
 			expect(edited).toHaveLength(3);
 			expect(edited).toEqual(
 				expect.arrayContaining([
-					{ model: 'leaves', id: annual, op: 'update', changes: [{ field: 'days', before: 2, after: 0 }] },
+					{
+						model: 'leaves',
+						id: annual,
+						op: 'update',
+						changes: [{ field: 'days', before: 2, after: 0 }]
+					},
 					{ model: 'steps', id: added, op: 'create' },
 					{
 						model: 'steps',
@@ -220,7 +247,8 @@ layer(workspace, { excludeTestServices: true })("as_of 'approved'", (it) => {
 			const deleting = held(yield* act('leaves', 'delete', [{ target: gone }], requester));
 			expect(yield* records(deleting)).toEqual([{ model: 'leaves', id: gone, op: 'delete' }]);
 			const fresh = held(yield* act('leaves', 'create', [{ name: 'new', days: 9 }], requester));
-			const asApproved = 'annual:2:annual a+annual b held | gone:3:gone a+gone b held | plain:1:plain a+plain b';
+			const asApproved =
+				'annual:2:annual a+annual b held | gone:3:gone a+gone b held | plain:1:plain a+plain b';
 			expect(yield* seen(1)).toBe(asApproved);
 			const reviewer = yield* t.as(t.member(['reviewer']));
 			const runSnapshot = (min: number) => {
@@ -229,8 +257,12 @@ layer(workspace, { excludeTestServices: true })("as_of 'approved'", (it) => {
 			};
 			// a picker searches it as typed: what waits is found by what was approved, and a held create is not offered
 			const found = (search: string) =>
-				reviewer.wire_query({ leaves: { as_of: 'approved', search, fields: ['name', 'days'], limit: 5 } });
-			expect(yield* found('annual')).toMatchObject({ leaves: { rows: [{ name: 'annual', days: 2 }] } });
+				reviewer.wire_query({
+					leaves: { as_of: 'approved', search, fields: ['name', 'days'], limit: 5 }
+				});
+			expect(yield* found('annual')).toMatchObject({
+				leaves: { rows: [{ name: 'annual', days: 2 }] }
+			});
 			expect(yield* found('new')).toMatchObject({ leaves: { rows: [] } });
 			// a server automation reads the exact same approved snapshot under its declared policies
 			expect(yield* runSnapshot(1)).toBe(asApproved);
@@ -255,79 +287,125 @@ layer(workspace, { excludeTestServices: true })("as_of 'approved'", (it) => {
 		})
 	);
 
-	it.effect('a page reads and follows what is approved, beside the rows as they stand: a page of rows, or a sum of them', () =>
-		Effect.gen(function* () {
-			const t = yield* TestWorkspace,
-				live = yield* Live,
-				writes = yield* Callables,
-				approvals = yield* Approvals;
-			yield* t.db.write({ text: 'DELETE FROM fus_approvals', params: [] });
-			yield* t.db.write({ text: 'DELETE FROM leaves', params: [] });
-			const requester = yield* compile_authority(manifest, { actor: member(requesterId, 'requesters'), policies: ['requester'], admin: false }, requesterId),
-				manager = yield* compile_authority(manifest, { actor: member(managerId, 'managers'), policies: ['reviewer'], admin: false }, managerId);
-			const act = (verb: 'create' | 'update', input: Json, authority: Authority) => {
-				const key = randomUUID(),
-					now = t.clock.now();
-				return writes
-					.acts(one_act({
-						model: 'leaves', verb, input, authority, key, issuedAt: now, invocationId: key,
-						bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
-					}))
-					.pipe(Effect.map((result) => result.outcome));
-			};
-			yield* act('create', [{ name: 'annual', days: 2 }], manager);
-			// one view of each: the same read of the stored rows keeps its own answer beside the approved one
-			const fields = { fields: ['name', 'days'], order_by: { name: 'asc' }, limit: 10 };
-			const views = {
-				stored: { leaves: fields },
-				approved: { leaves: { ...fields, as_of: 'approved' } },
-				sum: { leaves: { as_of: 'approved', aggregate: { sum: ['days'] } } }
-			};
-			const images = new Map<string, Json>(),
-				hello = yield* Deferred.make<string>();
-			yield* live.connect(manager).pipe(
-				Stream.runForEach((frame) =>
-					Effect.gen(function* () {
-						if (frame.t === 'hello') yield* Deferred.succeed(hello, frame.conn);
-						if (frame.t === 'answer') images.set(frame.view, frame.value);
-						if (frame.t === 'delta') {
-							const image = patched(images.get(frame.view), frame.ops, 'page');
-							if (image !== undefined) images.set(frame.view, image);
-						}
-					})
-				),
-				Effect.forkScoped
-			);
-			const conn = yield* Deferred.await(hello);
-			for (const [view, request] of Object.entries(views))
-				yield* live.register(conn, view, { read: yield* lower_read(manifest, 'view', [request]) });
-			const Shown = Schema.Struct({ leaves: Schema.Struct({ rows: Schema.Array(Schema.Struct({ name: Schema.String, days: Schema.Int })) }) }),
-				Summed = Schema.Struct({ leaves: Schema.Struct({ sum: Schema.Struct({ days: Schema.NumberFromString }) }) });
-			const shown = Effect.gen(function* () {
-				yield* t.settled();
-				yield* live.settled;
-				yield* live.reached(manager);
-				yield* Effect.repeat(Effect.yieldNow, { times: 20 });
-				const rows = (view: string) =>
-					Effect.map(Schema.decodeUnknownEffect(Shown)(images.get(view)), ({ leaves }) => leaves.rows.map((row) => `${row.name} ${row.days}`));
-				return {
-					stored: yield* rows('stored'),
-					approved: yield* rows('approved'),
-					sum: (yield* Schema.decodeUnknownEffect(Summed)(images.get('sum'))).leaves.sum.days
+	it.effect(
+		'a page reads and follows what is approved, beside the rows as they stand: a page of rows, or a sum of them',
+		() =>
+			Effect.gen(function* () {
+				const t = yield* TestWorkspace,
+					live = yield* Live,
+					writes = yield* Callables,
+					approvals = yield* Approvals;
+				yield* t.db.write({ text: 'DELETE FROM fus_approvals', params: [] });
+				yield* t.db.write({ text: 'DELETE FROM leaves', params: [] });
+				const requester = yield* compile_authority(
+						manifest,
+						{ actor: member(requesterId, 'requesters'), policies: ['requester'], admin: false },
+						requesterId
+					),
+					manager = yield* compile_authority(
+						manifest,
+						{ actor: member(managerId, 'managers'), policies: ['reviewer'], admin: false },
+						managerId
+					);
+				const act = (verb: 'create' | 'update', input: Json, authority: Authority) => {
+					const key = randomUUID(),
+						now = t.clock.now();
+					return writes
+						.acts(
+							one_act({
+								model: 'leaves',
+								verb,
+								input,
+								authority,
+								key,
+								issuedAt: now,
+								invocationId: key,
+								bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+							})
+						)
+						.pipe(Effect.map((result) => result.outcome));
 				};
-			});
-			expect(yield* shown).toEqual({ stored: ['annual 2'], approved: ['annual 2'], sum: 2 });
-			const annual = yield* t.db.value(Schema.String, { text: "SELECT id::text FROM leaves WHERE name = 'annual'", params: [] });
-			const edit = yield* act('update', [{ target: annual, set: { days: 9 } }], requester);
-			const fresh = yield* act('create', [{ name: 'new', days: 5 }], requester);
-			if (edit.kind !== 'pending_approval' || fresh.kind !== 'pending_approval') throw new Error('expected two requests');
-			expect(yield* shown).toEqual({ stored: ['annual 9', 'new 5'], approved: ['annual 2'], sum: 2 });
-			const decide = (request_id: string, decision: 'approve' | 'reject') =>
-				approvals.decide({ request_id, decision, authority: manager, now: t.clock.now(), ...(decision === 'reject' ? { reason: 'No' } : {}) });
-			yield* decide(edit.request_id, 'approve');
-			expect(yield* shown).toEqual({ stored: ['annual 9', 'new 5'], approved: ['annual 9'], sum: 9 });
-			yield* decide(fresh.request_id, 'reject');
-			expect(yield* shown).toEqual({ stored: ['annual 9'], approved: ['annual 9'], sum: 9 });
-		}).pipe(Effect.scoped)
+				yield* act('create', [{ name: 'annual', days: 2 }], manager);
+				// one view of each: the same read of the stored rows keeps its own answer beside the approved one
+				const fields = { fields: ['name', 'days'], order_by: { name: 'asc' }, limit: 10 };
+				const views = {
+					stored: { leaves: fields },
+					approved: { leaves: { ...fields, as_of: 'approved' } },
+					sum: { leaves: { as_of: 'approved', aggregate: { sum: ['days'] } } }
+				};
+				const images = new Map<string, Json>(),
+					hello = yield* Deferred.make<string>();
+				yield* live.connect(manager).pipe(
+					Stream.runForEach((frame) =>
+						Effect.gen(function* () {
+							if (frame.t === 'hello') yield* Deferred.succeed(hello, frame.conn);
+							if (frame.t === 'answer') images.set(frame.view, frame.value);
+							if (frame.t === 'delta') {
+								const image = patched(images.get(frame.view), frame.ops, 'page');
+								if (image !== undefined) images.set(frame.view, image);
+							}
+						})
+					),
+					Effect.forkScoped
+				);
+				const conn = yield* Deferred.await(hello);
+				for (const [view, request] of Object.entries(views))
+					yield* live.register(conn, view, {
+						read: yield* lower_read(manifest, 'view', [request])
+					});
+				const Shown = Schema.Struct({
+						leaves: Schema.Struct({
+							rows: Schema.Array(Schema.Struct({ name: Schema.String, days: Schema.Int }))
+						})
+					}),
+					Summed = Schema.Struct({
+						leaves: Schema.Struct({ sum: Schema.Struct({ days: Schema.NumberFromString }) })
+					});
+				const shown = Effect.gen(function* () {
+					yield* t.settled();
+					yield* live.settled;
+					yield* live.reached(manager);
+					yield* Effect.repeat(Effect.yieldNow, { times: 20 });
+					const rows = (view: string) =>
+						Effect.map(Schema.decodeUnknownEffect(Shown)(images.get(view)), ({ leaves }) =>
+							leaves.rows.map((row) => `${row.name} ${row.days}`)
+						);
+					return {
+						stored: yield* rows('stored'),
+						approved: yield* rows('approved'),
+						sum: (yield* Schema.decodeUnknownEffect(Summed)(images.get('sum'))).leaves.sum.days
+					};
+				});
+				expect(yield* shown).toEqual({ stored: ['annual 2'], approved: ['annual 2'], sum: 2 });
+				const annual = yield* t.db.value(Schema.String, {
+					text: "SELECT id::text FROM leaves WHERE name = 'annual'",
+					params: []
+				});
+				const edit = yield* act('update', [{ target: annual, set: { days: 9 } }], requester);
+				const fresh = yield* act('create', [{ name: 'new', days: 5 }], requester);
+				if (edit.kind !== 'pending_approval' || fresh.kind !== 'pending_approval')
+					throw new Error('expected two requests');
+				expect(yield* shown).toEqual({
+					stored: ['annual 9', 'new 5'],
+					approved: ['annual 2'],
+					sum: 2
+				});
+				const decide = (request_id: string, decision: 'approve' | 'reject') =>
+					approvals.decide({
+						request_id,
+						decision,
+						authority: manager,
+						now: t.clock.now(),
+						...(decision === 'reject' ? { reason: 'No' } : {})
+					});
+				yield* decide(edit.request_id, 'approve');
+				expect(yield* shown).toEqual({
+					stored: ['annual 9', 'new 5'],
+					approved: ['annual 9'],
+					sum: 9
+				});
+				yield* decide(fresh.request_id, 'reject');
+				expect(yield* shown).toEqual({ stored: ['annual 9'], approved: ['annual 9'], sum: 9 });
+			}).pipe(Effect.scoped)
 	);
 });

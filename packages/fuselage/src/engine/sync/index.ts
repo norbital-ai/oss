@@ -42,7 +42,12 @@ import type { Bindings, EngineActor } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { duration, iso } from '../runs/time.ts';
-import { definitionOf, instancesOf, integrationBody, writeStatus } from '../integrations/instances.ts';
+import {
+	definitionOf,
+	instancesOf,
+	integrationBody,
+	writeStatus
+} from '../integrations/instances.ts';
 import { makeRead } from './read.ts';
 import { makeDeliver } from './write.ts';
 import { SYNC_DELIVER } from './outbox.ts';
@@ -178,7 +183,9 @@ export type SyncsShape = {
 		instance: string,
 		ids?: readonly string[]
 	) => Effect.Effect<{ readonly replayed: number }, EngineError>;
-	readonly dead_letters: (instance: string) => Effect.Effect<readonly SyncDeadLetter[], EngineError>;
+	readonly dead_letters: (
+		instance: string
+	) => Effect.Effect<readonly SyncDeadLetter[], EngineError>;
 	readonly retire: (
 		instance: string,
 		id: string | readonly string[],
@@ -190,7 +197,11 @@ export type SyncsShape = {
 	 * One page of read rows (`$id`, `$version`, `$deleted` and fields) committed for `instance` as a read run commits
 	 * one, without the read body; a refused page fails with the act's outcome as its cause.
 	 */
-	readonly page: (sync: string, instance: string, rows: readonly Json[]) => Effect.Effect<void, EngineError>;
+	readonly page: (
+		sync: string,
+		instance: string,
+		rows: readonly Json[]
+	) => Effect.Effect<void, EngineError>;
 };
 export class Syncs extends Context.Service<Syncs, SyncsShape>()('fuselage/Syncs') {}
 
@@ -208,10 +219,7 @@ export type SyncEngine = {
 	readonly crypto: SecureRandom.SecureRandom['Service'];
 	readonly announce: (at: string) => Effect.Effect<void>;
 	/** A patch onto the instance's `status` (its health), when it changed. */
-	readonly status: (
-		instance: string,
-		patch: ConnectionStatus
-	) => Effect.Effect<void, EngineError>;
+	readonly status: (instance: string, patch: ConnectionStatus) => Effect.Effect<void, EngineError>;
 	/** A write that failed for good, told to the workspace's people (a read's run tells its own). */
 	readonly failed: WorkspaceNoticesShape['failed'];
 	readonly log: Logs['Service']['write'];
@@ -279,11 +287,19 @@ export const SyncsLive = Layer.effect(
 				[SYNC_BACKFILL]: (input) => backfilling(input)
 			},
 			{
-				...Object.fromEntries([...inbound.map((s) => s.name), ...connections.map(sync_pass)].map((name) => [name, READ_RETRY])),
+				...Object.fromEntries(
+					[...inbound.map((s) => s.name), ...connections.map(sync_pass)].map((name) => [
+						name,
+						READ_RETRY
+					])
+				),
 				[SYNC_BACKFILL]: { attempts: 3, backoff: '10s' }
 			},
 			Object.fromEntries(
-				connections.map((definition) => [sync_pass(definition), (now: number) => reading.rests(definition, now)])
+				connections.map((definition) => [
+					sync_pass(definition),
+					(now: number) => reading.rests(definition, now)
+				])
 			),
 			// a read's pages commit by compare-and-set on its cursor: entering a slot twice reads twice, never applies twice
 			connections.map(sync_pass)
@@ -292,12 +308,21 @@ export const SyncsLive = Layer.effect(
 			health: Effect.fn('Syncs.health')(function* (instance: string) {
 				const ms = yield* Clock.currentTimeMillis,
 					now = iso(ms);
-				const c = new Chain(), selected = c.p(instance), at = c.p(now);
+				const c = new Chain(),
+					selected = c.p(instance),
+					at = c.p(now);
 				const failed = c.cte('initialization_failures', failedBackfills(manifest, c, instance));
-				const definitions = c.p(JSON.stringify(Object.entries(manifest.integrations).flatMap(([name, definition]) =>
-					definition.webhook === undefined ? [] : [name])));
+				const definitions = c.p(
+					JSON.stringify(
+						Object.entries(manifest.integrations).flatMap(([name, definition]) =>
+							definition.webhook === undefined ? [] : [name]
+						)
+					)
+				);
 				// `Chain.sql` also answers its `guarded` count: the health is the one named column
-				const [answer] = yield* db.rows(Schema.Struct({ health: SyncHealth }), c.sql(`(SELECT jsonb_build_object(
+				const [answer] = yield* db.rows(
+					Schema.Struct({ health: SyncHealth }),
+					c.sql(`(SELECT jsonb_build_object(
 					'pending', (SELECT count(*)::int FROM sys_outbox WHERE instance = ${selected} AND status IN ('queued','sending')),
 					'dead', (SELECT count(*)::int FROM sys_outbox WHERE instance = ${selected} AND status = 'dead'),
 					'failed', (SELECT count(*)::int FROM sys_outbox WHERE instance = ${selected} AND status = 'failed'),
@@ -312,9 +337,14 @@ export const SyncsLive = Layer.effect(
 						(SELECT jsonb_array_elements_text(${definitions}::jsonb))) AND coalesce(max(last_change_at) > coalesce(
 						greatest(max(last_hint_at), (SELECT max(received_at) FROM sys_inbox WHERE instance = ${selected}
 						AND body ->> 'kind' = 'webhook')), min(started_at)) + interval '30 minutes', false)
-				) FROM sys_sync WHERE instance = ${selected}) AS health`));
+				) FROM sys_sync WHERE instance = ${selected}) AS health`)
+				);
 				if (answer === undefined)
-					return yield* FuselageError.make('corrupt', 'decode', 'the sync health read returned no row');
+					return yield* FuselageError.make(
+						'corrupt',
+						'decode',
+						'the sync health read returned no row'
+					);
 				const health = answer.health;
 				// a read that found nothing commits nothing, so this generation's memory may be the newer
 				const read = reading.lastReadOf(instance);
@@ -331,10 +361,15 @@ export const SyncsLive = Layer.effect(
 						WHERE instance = $1 AND status = 'dead' ORDER BY seq LIMIT 250`,
 					params: [instance]
 				}),
-			retire: Effect.fn('Syncs.retire')(function* (instance: string, id: string | readonly string[], actor: string) {
+			retire: Effect.fn('Syncs.retire')(function* (
+				instance: string,
+				id: string | readonly string[],
+				actor: string
+			) {
 				const now = iso(yield* Clock.currentTimeMillis),
 					c = new Chain();
-				capturePiece(c,
+				capturePiece(
+					c,
 					'retired',
 					'sys_outbox',
 					`UPDATE sys_outbox SET status = 'skipped',
@@ -343,12 +378,22 @@ export const SyncsLive = Layer.effect(
 					WHERE instance = ${c.p(instance)} AND id = ANY(${byKey(c.p(typeof id === 'string' ? [id] : id))}) AND status = 'dead'`,
 					{ returning: 'sys_outbox.id, sys_outbox.key' }
 				);
-				c.cte('sends_skipped', `SELECT * FROM ${messagePiece(c, `UPDATE sys_message SET status = 'skipped', error = 'The source write was retired.'
-					WHERE meta ->> 'sync_write' IN (SELECT key FROM retired) AND status = 'queued'`, 'sys_message.id')}`);
+				c.cte(
+					'sends_skipped',
+					`SELECT * FROM ${messagePiece(
+						c,
+						`UPDATE sys_message SET status = 'skipped', error = 'The source write was retired.'
+					WHERE meta ->> 'sync_write' IN (SELECT key FROM retired) AND status = 'queued'`,
+						'sys_message.id'
+					)}`
+				);
 				deliverRun(c, 'sends_skipped', now);
 				// a later change of the record was waiting behind the retired write
 				enqueueDrain(c, SYNC_DELIVER, c.p(now), 'EXISTS (SELECT 1 FROM retired)');
-				const answer = yield* nativeCommit(db.write, live.publish, c,
+				const answer = yield* nativeCommit(
+					db.write,
+					live.publish,
+					c,
 					Schema.Struct({ ...CapturedResult.fields, retired: Schema.Number }),
 					'(SELECT count(*)::int FROM retired) AS retired'
 				);
@@ -358,7 +403,8 @@ export const SyncsLive = Layer.effect(
 			replay: Effect.fn('Syncs.replay')(function* (instance: string, ids?: readonly string[]) {
 				const now = iso(yield* Clock.currentTimeMillis),
 					c = new Chain();
-				capturePiece(c,
+				capturePiece(
+					c,
 					'replayed',
 					'sys_outbox',
 					`UPDATE sys_outbox SET status = 'sending', attempts = 0,
@@ -369,7 +415,10 @@ export const SyncsLive = Layer.effect(
 				);
 				enqueueDrain(c, SYNC_DELIVER, c.p(now), 'EXISTS (SELECT 1 FROM replayed)');
 				const initialized = ids === undefined ? replayBackfills(manifest, c, instance, now) : null;
-				const answer = yield* nativeCommit(db.write, live.publish, c,
+				const answer = yield* nativeCommit(
+					db.write,
+					live.publish,
+					c,
 					Schema.Struct({ ...CapturedResult.fields, replayed: Schema.Number }),
 					`((SELECT count(*)::int FROM replayed) + ${initialized === null ? '0' : `(SELECT count(*)::int FROM ${initialized})`}) AS replayed`
 				);

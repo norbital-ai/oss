@@ -35,8 +35,7 @@ export function table_of(model: ModelSpec): TableSpec {
 	);
 	const label = model.record_label;
 	const record_label = label === undefined ? {} : { record_label: label };
-	if (table === undefined)
-		return { ...storage, fields, ...record_label, audit: true };
+	if (table === undefined) return { ...storage, fields, ...record_label, audit: true };
 	const p = table.primary;
 	return {
 		...storage,
@@ -65,9 +64,7 @@ export function tables_of(
 		own[field] = {
 			kind: 'ref',
 			...relationship,
-			...(where === undefined
-				? {}
-				: { where })
+			...(where === undefined ? {} : { where })
 		};
 		refs.set(model, own);
 	}

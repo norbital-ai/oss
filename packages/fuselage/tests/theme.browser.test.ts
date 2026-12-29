@@ -3,11 +3,16 @@ import { expect, it } from '@effect/vitest';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { createRawSnippet, mount, tick, unmount } from 'svelte';
 import { Button, Surface } from '@norbital-ai/ui';
+import { ConceptIcon } from '@norbital-ai/ui/brand';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import { cdp, page } from 'vitest/browser';
-import { theme_css, WORKSPACE_THEME_STYLE_ID, type WorkspaceThemeDataType } from '../src/decl/theme.ts';
+import {
+	theme_css,
+	WORKSPACE_THEME_STYLE_ID,
+	type WorkspaceThemeDataType
+} from '../src/decl/theme.ts';
 import ThemeSettings from '../src/shell/settings/ThemeSettings.svelte';
-import { applyWorkspaceTheme, workspaceThemeStorageKey } from '../src/shell/theme.ts';
+import { applyTheme, applyWorkspaceTheme, workspaceThemeStorageKey } from '../src/shell/theme.ts';
 import './support/shell.css';
 
 it('applies workspace colour, font and radius overrides to native controls in both modes', async () => {
@@ -145,12 +150,30 @@ it('previews runtime theme edits live in Organization → Appearance, saves, cac
 		}
 	});
 	try {
-		// Clicking the Ocean Blue preset previews immediately in <head> without persisting to localStorage yet
-		await clickSelector('[data-theme-preset="ocean"]');
-		await expect
-			.poll(() => document.getElementById(WORKSPACE_THEME_STYLE_ID)?.textContent ?? '')
-			.toContain('--brand:#1467a6;');
-		expect(localStorage.getItem(workspaceThemeStorageKey())).toBeNull();
+		// Clicking the Ocean Blue preset previews immediately in <head> without persisting to localStorage yet,
+		// and updates both --chart-1 on the preview trend line and custom ConceptIcon accents inside nested .dark scrims.
+		const darkScrim = target.appendChild(document.createElement('div'));
+		darkScrim.className = 'dark';
+		const iconView = mount(ConceptIcon, { target: darkScrim, props: { name: 'workspace' } });
+		try {
+			await clickSelector('[data-theme-preset="ocean"]');
+			await expect
+				.poll(() => document.getElementById(WORKSPACE_THEME_STYLE_ID)?.textContent ?? '')
+				.toContain('--brand:#1467a6;');
+			expect(document.getElementById(WORKSPACE_THEME_STYLE_ID)?.textContent ?? '').toContain(
+				'--chart-1:#1467a6;'
+			);
+			const chartPath = target.querySelector<SVGPathElement>('[data-theme-preview] svg path');
+			const iconAccent = darkScrim.querySelector<SVGGElement>('[data-concept-icon="workspace"] g');
+			if (chartPath === null || iconAccent === null)
+				throw new Error('Missing preview chart path or ConceptIcon accent group');
+			await expect.poll(() => getComputedStyle(chartPath).stroke).not.toBe('rgb(255, 142, 36)');
+			await expect.poll(() => getComputedStyle(iconAccent).stroke).not.toBe('rgb(255, 142, 36)');
+			expect(localStorage.getItem(workspaceThemeStorageKey())).toBeNull();
+		} finally {
+			await unmount(iconView);
+			darkScrim.remove();
+		}
 
 		// Discard restores default cleanly
 		await clickSelector('[data-theme-discard]');
@@ -207,5 +230,29 @@ it('previews runtime theme edits live in Organization → Appearance, saves, cac
 		await runtime.dispose();
 		target.remove();
 		applyWorkspaceTheme(null);
+	}
+});
+
+it('dispatches fuselage:theme when applyTheme toggles light/dark mode', () => {
+	const root = document.documentElement;
+	const wasDark = root.classList.contains('dark');
+	let events = 0;
+	const onTheme = () => {
+		events++;
+	};
+	window.addEventListener('fuselage:theme', onTheme);
+	try {
+		root.classList.remove('dark');
+		applyTheme('light', false);
+		expect(events).toBe(0);
+		applyTheme('dark', false);
+		expect(events).toBe(1);
+		applyTheme('dark', false);
+		expect(events).toBe(1);
+		applyTheme('light', false);
+		expect(events).toBe(2);
+	} finally {
+		window.removeEventListener('fuselage:theme', onTheme);
+		root.classList.toggle('dark', wasDark);
 	}
 });

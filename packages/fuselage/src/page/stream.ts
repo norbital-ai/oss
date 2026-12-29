@@ -37,7 +37,8 @@ export const shareable = (): boolean =>
 	typeof window !== 'undefined' &&
 	typeof BroadcastChannel !== 'undefined' &&
 	navigator.locks !== undefined &&
-	typeof crypto !== 'undefined' && typeof crypto.subtle?.digest === 'function';
+	typeof crypto !== 'undefined' &&
+	typeof crypto.subtle?.digest === 'function';
 /** A view a tab holds through the leader: its id (equal for equivalent reads, `create_fuselage`) and its read. */
 type Attached = { readonly view: string; readonly read: WireRead };
 /** What the leader hears of the other tabs: views attached, views detached, and a tab that has gone. */
@@ -138,7 +139,8 @@ export function sharedSource(url: string, open: () => EventSourceLike): SharedSo
 			.catch((err: unknown) => {
 				watched.delete(tab);
 				if (isAbortError(err)) return;
-				if (typeof console !== 'undefined') console.warn('fuselage live tab watch lock failed', err);
+				if (typeof console !== 'undefined')
+					console.warn('fuselage live tab watch lock failed', err);
 			});
 	};
 	channel.onmessage = (event: MessageEvent<unknown>) => {

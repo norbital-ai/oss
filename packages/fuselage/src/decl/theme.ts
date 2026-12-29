@@ -270,6 +270,7 @@ const accentTokens = (
 		'brand-text': lightText,
 		'brand-muted': lightMuted,
 		'brand-foreground': lightFg,
+		'chart-1': lightBrand,
 		ring: lightBrand,
 		'sidebar-ring': lightBrand
 	},
@@ -279,6 +280,7 @@ const accentTokens = (
 		'brand-text': darkBrand,
 		'brand-muted': darkMuted,
 		'brand-foreground': darkFg,
+		'chart-1': darkBrand,
 		ring: darkBrand,
 		'sidebar-ring': darkBrand
 	}
@@ -392,20 +394,297 @@ function hexAccentTokens(hex: string): ModeMap {
 
 const allowed = new Set<string>(THEME_TOKENS);
 const accentPresets = new Set<string>(THEME_ACCENTS);
-const value = Schema.String.check(
-	Schema.makeFilter(
-		(text) =>
-			text.trim().length > 0 &&
-			text.length <= 512 &&
-			!/[;{}@<>\u0000-\u001f]/.test(text) &&
-			!/url\s*\(|\/\*/i.test(text)
+
+const CSS_HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const CSS_RADIUS_LENGTH = /^(?:0|\d+(?:\.\d+)?(?:px|rem|em|%))$/;
+const CSS_NUMBER_OR_UNIT = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:%|deg|rad|grad|turn)?$/i;
+const CSS_PERCENTAGE = /^(?:\d+(?:\.\d+)?|\.\d+)%$/;
+const COLOR_MIX_METHOD =
+	/^in\s+(?:srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|lab|oklab|xyz|xyz-d50|xyz-d65|(?:hsl|hwb|lch|oklch)(?:\s+(?:shorter|longer|increasing|decreasing)\s+hue)?)$/i;
+const COLOR_FUNCTIONS = new Set([
+	'rgb',
+	'rgba',
+	'hsl',
+	'hsla',
+	'hwb',
+	'lab',
+	'lch',
+	'oklab',
+	'oklch'
+]);
+const CSS_NAMED_COLORS = new Set([
+	'transparent',
+	'currentcolor',
+	'aliceblue',
+	'antiquewhite',
+	'aqua',
+	'aquamarine',
+	'azure',
+	'beige',
+	'bisque',
+	'black',
+	'blanchedalmond',
+	'blue',
+	'blueviolet',
+	'brown',
+	'burlywood',
+	'cadetblue',
+	'chartreuse',
+	'chocolate',
+	'coral',
+	'cornflowerblue',
+	'cornsilk',
+	'crimson',
+	'cyan',
+	'darkblue',
+	'darkcyan',
+	'darkgoldenrod',
+	'darkgray',
+	'darkgreen',
+	'darkgrey',
+	'darkkhaki',
+	'darkmagenta',
+	'darkolivegreen',
+	'darkorange',
+	'darkorchid',
+	'darkred',
+	'darksalmon',
+	'darkseagreen',
+	'darkslateblue',
+	'darkslategray',
+	'darkslategrey',
+	'darkturquoise',
+	'darkviolet',
+	'deeppink',
+	'deepskyblue',
+	'dimgray',
+	'dimgrey',
+	'dodgerblue',
+	'firebrick',
+	'floralwhite',
+	'forestgreen',
+	'fuchsia',
+	'gainsboro',
+	'ghostwhite',
+	'gold',
+	'goldenrod',
+	'gray',
+	'green',
+	'greenyellow',
+	'grey',
+	'honeydew',
+	'hotpink',
+	'indianred',
+	'indigo',
+	'ivory',
+	'khaki',
+	'lavender',
+	'lavenderblush',
+	'lawngreen',
+	'lemonchiffon',
+	'lightblue',
+	'lightcoral',
+	'lightcyan',
+	'lightgoldenrodyellow',
+	'lightgray',
+	'lightgreen',
+	'lightgrey',
+	'lightpink',
+	'lightsalmon',
+	'lightseagreen',
+	'lightskyblue',
+	'lightslategray',
+	'lightslategrey',
+	'lightsteelblue',
+	'lightyellow',
+	'lime',
+	'limegreen',
+	'linen',
+	'magenta',
+	'maroon',
+	'mediumaquamarine',
+	'mediumblue',
+	'mediumorchid',
+	'mediumpurple',
+	'mediumseagreen',
+	'mediumslateblue',
+	'mediumspringgreen',
+	'mediumturquoise',
+	'mediumvioletred',
+	'midnightblue',
+	'mintcream',
+	'mistyrose',
+	'moccasin',
+	'navajowhite',
+	'navy',
+	'oldlace',
+	'olive',
+	'olivedrab',
+	'orange',
+	'orangered',
+	'orchid',
+	'palegoldenrod',
+	'palegreen',
+	'paleturquoise',
+	'palevioletred',
+	'papayawhip',
+	'peachpuff',
+	'peru',
+	'pink',
+	'plum',
+	'powderblue',
+	'purple',
+	'rebeccapurple',
+	'red',
+	'rosybrown',
+	'royalblue',
+	'saddlebrown',
+	'salmon',
+	'sandybrown',
+	'seagreen',
+	'seashell',
+	'sienna',
+	'silver',
+	'skyblue',
+	'slateblue',
+	'slategray',
+	'slategrey',
+	'snow',
+	'springgreen',
+	'steelblue',
+	'tan',
+	'teal',
+	'thistle',
+	'tomato',
+	'turquoise',
+	'violet',
+	'wheat',
+	'white',
+	'whitesmoke',
+	'yellow',
+	'yellowgreen'
+]);
+
+const splitTopLevel = (text: string, separator: ',' | ' '): string[] | null => {
+	const parts: string[] = [];
+	let depth = 0;
+	let start = 0;
+	for (let i = 0; i < text.length; i++) {
+		const ch = text[i];
+		if (ch === '(') depth++;
+		else if (ch === ')') {
+			depth--;
+			if (depth < 0) return null;
+		} else if (depth === 0) {
+			const isSep = separator === ',' ? ch === ',' : /\s/.test(ch ?? '');
+			if (isSep) {
+				const segment = text.slice(start, i).trim();
+				if (separator === ',') parts.push(segment);
+				else if (segment.length > 0) parts.push(segment);
+				start = i + 1;
+			}
+		}
+	}
+	if (depth !== 0) return null;
+	const tail = text.slice(start).trim();
+	if (separator === ',') parts.push(tail);
+	else if (tail.length > 0) parts.push(tail);
+	return parts;
+};
+
+const isValidColorMixStop = (raw: string, depth: number): boolean => {
+	const parts = splitTopLevel(raw.trim(), ' ');
+	if (parts === null || parts.length === 0 || parts.length > 2) return false;
+	if (parts.length === 1) return isValidCssColor(parts[0] ?? '', depth + 1);
+	const [first = '', second = ''] = parts;
+	return (
+		(isValidCssColor(first, depth + 1) && CSS_PERCENTAGE.test(second)) ||
+		(CSS_PERCENTAGE.test(first) && isValidCssColor(second, depth + 1))
+	);
+};
+
+const isValidCssColor = (raw: string, depth = 0): boolean => {
+	if (depth > 3) return false;
+	const text = raw.trim();
+	if (text.length === 0 || text.length > 512) return false;
+	if (/[\\"';{}@<>\u0000-\u001f\u007f]/.test(text) || text.includes('/*')) return false;
+	if (CSS_HEX_COLOR.test(text)) return true;
+	const lower = text.toLowerCase();
+	if (CSS_NAMED_COLORS.has(lower)) return true;
+	const open = text.indexOf('(');
+	if (open <= 0 || !text.endsWith(')')) return false;
+	const fn = lower.slice(0, open);
+	const inner = text.slice(open + 1, -1).trim();
+	if (inner.length === 0) return false;
+	if (fn === 'color-mix') {
+		const args = splitTopLevel(inner, ',');
+		if (args === null || args.length !== 3) return false;
+		const [method = '', stop1 = '', stop2 = ''] = args;
+		return (
+			COLOR_MIX_METHOD.test(method) &&
+			isValidColorMixStop(stop1, depth) &&
+			isValidColorMixStop(stop2, depth)
+		);
+	}
+	if (!COLOR_FUNCTIONS.has(fn)) return false;
+	if (/[()]/.test(inner)) return false;
+	const slashParts = inner.split('/');
+	if (slashParts.length > 2) return false;
+	const channels = (slashParts[0] ?? '')
+		.split(/[\s,]+/)
+		.map((part) => part.trim())
+		.filter((part) => part.length > 0);
+	const alpha =
+		slashParts.length === 2
+			? (slashParts[1] ?? '')
+					.trim()
+					.split(/\s+/)
+					.filter((part) => part.length > 0)
+			: [];
+	if (slashParts.length === 2) {
+		if (channels.length !== 3 || alpha.length !== 1) return false;
+	} else if (channels.length !== 3 && channels.length !== 4) {
+		return false;
+	}
+	const isChannel = (token: string) =>
+		token.toLowerCase() === 'none' || CSS_NUMBER_OR_UNIT.test(token);
+	return channels.every(isChannel) && alpha.every(isChannel);
+};
+
+const FONT_QUOTED_DOUBLE = /^"[A-Za-z0-9 _.-]+"$/;
+const FONT_QUOTED_SINGLE = /^'[A-Za-z0-9 _.-]+'$/;
+const FONT_UNQUOTED = /^[A-Za-z_-][A-Za-z0-9 _-]*$/;
+
+const isValidFontFamily = (raw: string): boolean => {
+	const text = raw.trim();
+	if (text.length === 0 || text.length > 512) return false;
+	if (/[\\();{}@<>:!\u0000-\u001f\u007f]/.test(text) || text.includes('/*')) return false;
+	const families = text.split(',').map((part) => part.trim());
+	if (families.length === 0) return false;
+	return families.every(
+		(item) =>
+			FONT_UNQUOTED.test(item) || FONT_QUOTED_DOUBLE.test(item) || FONT_QUOTED_SINGLE.test(item)
+	);
+};
+
+const isValidThemeToken = (key: string, raw: string): boolean => {
+	if (!allowed.has(key) || raw.length > 512) return false;
+	const text = raw.trim();
+	if (text.length === 0) return false;
+	if (key === 'radius') return CSS_RADIUS_LENGTH.test(text);
+	if (key === 'font-sans' || key === 'font-mono') return isValidFontFamily(text);
+	return isValidCssColor(text);
+};
+
+const tokens = Schema.Record(Schema.String, Schema.String).check(
+	Schema.makeFilter((values) =>
+		Object.entries(values).every(([key, val]) => isValidThemeToken(key, val))
 	)
 );
-const tokens = Schema.Record(Schema.String, value).check(
-	Schema.makeFilter((values) => Object.keys(values).every((key) => allowed.has(key)))
-);
-const tokensUpdate = Schema.Record(Schema.String, Schema.NullOr(value)).check(
-	Schema.makeFilter((values) => Object.keys(values).every((key) => allowed.has(key)))
+const tokensUpdate = Schema.Record(Schema.String, Schema.NullOr(Schema.String)).check(
+	Schema.makeFilter((values) =>
+		Object.entries(values).every(([key, val]) => val === null || isValidThemeToken(key, val))
+	)
 );
 const AccentSchema = Schema.String.check(
 	Schema.makeFilter((text) => accentPresets.has(text) || HEX_COLOR.test(text))
@@ -433,7 +712,9 @@ export const SetThemeInput = Schema.Struct({
 export type SetThemeInput = typeof SetThemeInput.Type;
 
 /** Baseline light/dark token values matching `@norbital-ai/ui/base.css` defaults for the Appearance editor pickers. */
-export const DEFAULT_THEME_TOKENS: Readonly<Record<'light' | 'dark', Readonly<Record<string, string>>>> = {
+export const DEFAULT_THEME_TOKENS: Readonly<
+	Record<'light' | 'dark', Readonly<Record<string, string>>>
+> = {
 	light: {
 		background: '#fdfdfc',
 		foreground: '#181816',
@@ -587,7 +868,7 @@ const cleanTokens = (
 	if (record === undefined) return undefined;
 	const entries = Object.entries(record)
 		.map(([k, v]) => [k, v.trim()] as const)
-		.filter(([k, v]) => allowed.has(k) && v !== '')
+		.filter(([k, v]) => isValidThemeToken(k, v))
 		.sort(([a], [b]) => a.localeCompare(b));
 	return entries.length === 0 ? undefined : Object.fromEntries(entries);
 };
@@ -597,9 +878,11 @@ export function normalizeWorkspaceTheme(
 	theme: WorkspaceThemeDataType | null | undefined
 ): WorkspaceThemeDataType | null {
 	if (theme === null || theme === undefined) return null;
-	const palette = theme.palette !== undefined && theme.palette !== 'warm' ? theme.palette : undefined;
+	const palette =
+		theme.palette !== undefined && theme.palette !== 'warm' ? theme.palette : undefined;
 	const accent = theme.accent !== undefined && theme.accent !== 'orange' ? theme.accent : undefined;
-	const radius = theme.radius !== undefined && theme.radius !== 'default' ? theme.radius : undefined;
+	const radius =
+		theme.radius !== undefined && theme.radius !== 'default' ? theme.radius : undefined;
 	const light = cleanTokens(theme.light);
 	const dark = cleanTokens(theme.dark);
 	if (
@@ -639,12 +922,9 @@ export function mergeWorkspaceTheme(
 	patch: SetThemeInput
 ): WorkspaceThemeDataType | null {
 	const base = patch.reset === true ? null : current;
-	const palette =
-		patch.palette === null ? undefined : (patch.palette ?? base?.palette);
-	const accent =
-		patch.accent === null ? undefined : (patch.accent ?? base?.accent);
-	const radius =
-		patch.radius === null ? undefined : (patch.radius ?? base?.radius);
+	const palette = patch.palette === null ? undefined : (patch.palette ?? base?.palette);
+	const accent = patch.accent === null ? undefined : (patch.accent ?? base?.accent);
+	const radius = patch.radius === null ? undefined : (patch.radius ?? base?.radius);
 	const light = mergeModeTokens(base?.light, patch.light);
 	const dark = mergeModeTokens(base?.dark, patch.dark);
 	return normalizeWorkspaceTheme({
@@ -665,17 +945,28 @@ export function resolveThemeTokens(
 ): Record<string, string> {
 	if (theme === null || theme === undefined) return {};
 	const out: Record<string, string> = {};
-	const radius = theme.radius !== undefined ? RADIUS_PRESETS[theme.radius] : undefined;
+	const radius =
+		theme.radius !== undefined && Object.hasOwn(RADIUS_PRESETS, theme.radius)
+			? RADIUS_PRESETS[theme.radius]
+			: undefined;
 	if (radius !== undefined) out['radius'] = radius;
-	if (theme.palette !== undefined) Object.assign(out, PALETTE_PRESETS[theme.palette][mode]);
+	if (theme.palette !== undefined && Object.hasOwn(PALETTE_PRESETS, theme.palette))
+		Object.assign(out, PALETTE_PRESETS[theme.palette][mode]);
 	if (theme.accent !== undefined) {
-		const accent = isAccentPreset(theme.accent)
-			? ACCENT_PRESETS[theme.accent][mode]
-			: hexAccentTokens(theme.accent)[mode];
-		Object.assign(out, accent);
+		if (isAccentPreset(theme.accent)) {
+			Object.assign(out, ACCENT_PRESETS[theme.accent][mode]);
+		} else if (HEX_COLOR.test(theme.accent)) {
+			Object.assign(out, hexAccentTokens(theme.accent)[mode]);
+		}
 	}
 	const explicit = theme[mode];
-	if (explicit !== undefined) Object.assign(out, explicit);
+	if (explicit !== undefined) {
+		for (const [key, raw] of Object.entries(explicit)) {
+			if (typeof raw !== 'string') continue;
+			const trimmed = raw.trim();
+			if (isValidThemeToken(key, trimmed)) out[key] = trimmed;
+		}
+	}
 	return out;
 }
 
@@ -685,11 +976,12 @@ export function theme_css(theme: WorkspaceThemeDataType | null | undefined): str
 	return (['light', 'dark'] as const)
 		.map((mode) => {
 			const values = resolveThemeTokens(theme, mode);
-			const keys = Object.keys(values);
-			if (keys.length === 0) return '';
-			return `${mode === 'light' ? ':root:not(.dark)' : ':root.dark'}{${keys
-				.sort()
-				.map((name) => `--${name}:${values[name]};`)
+			const entries = Object.entries(values)
+				.filter(([name, val]) => isValidThemeToken(name, val))
+				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+			if (entries.length === 0) return '';
+			return `${mode === 'light' ? ':root:not(.dark)' : ':root.dark,:root .dark'}{${entries
+				.map(([name, val]) => `--${name}:${val};`)
 				.join('')}}\n`;
 		})
 		.join('');

@@ -159,7 +159,12 @@ describe('RFC 1 Pillar 3: Commutative Policy Lattice & Generalized Approvals', (
 		if (step0 === undefined) throw new Error('expected step 0');
 		expect(stepSatisfied(step0, [['bob'], ['carol']])).toBe(false);
 		expect(stepSatisfied(step0, [['bob'], ['carol', 'dave']])).toBe(true);
-		expect(canApprove({ ...afterBob, route: { ...afterBob.route, __fuselageGateSigners: [['bob'], ['carol']] } }, finThree)).toBe(true);
+		expect(
+			canApprove(
+				{ ...afterBob, route: { ...afterBob.route, __fuselageGateSigners: [['bob'], ['carol']] } },
+				finThree
+			)
+		).toBe(true);
 
 		// Previewing as requester on ChangesRequested never grants requester role
 		const rework: Request = { ...req, status: 'ChangesRequested' };

@@ -26,14 +26,14 @@
 	};
 	const label = $derived(
 		run?.state === 'running'
-			? 'Running tests'
+			? 'Verifying…'
 			: run?.state === 'passed'
-				? 'Tests passed'
+				? 'Verified'
 				: run?.state === 'failed'
-					? 'Tests failed'
+					? 'Verification failed'
 					: run?.state === 'empty'
-						? 'No tests ran'
-						: 'Tests have not run'
+						? 'No verification specs ran'
+						: 'Not yet verified'
 	);
 	const color = $derived(
 		run?.state === 'running'
@@ -59,19 +59,19 @@
 		class="flex items-center gap-2 font-medium {color}"
 	>
 		{#if run?.state === 'running'}<Spinner class="size-4" />{:else}<Icon
-				name="lucide:flask-conical"
+				name={run?.state === 'failed' ? 'lucide:shield-alert' : 'lucide:shield-check'}
 				class="size-4"
 			/>{/if}
 		{t(label)}
 	</div>
 	{#if run === undefined}
 		<p class="mt-2 text-muted-foreground">
-			{t('Run the tests from the toolbar.')}
+			{t('Run verification from the toolbar.')}
 		</p>
 	{:else}
 		{#if run.summary !== undefined}
 			<dl class="my-4 flex flex-wrap gap-x-5 gap-y-2 tabular-nums">
-				{#each [['Passed', run.summary.passed], ['Failed', run.summary.failed], ['Skipped', run.summary.skipped], ['Files', run.summary.files]] as [name, count]}
+				{#each [['Passed', run.summary.passed], ['Failed', run.summary.failed], ['Skipped', run.summary.skipped], ['Checks', run.summary.files]] as [name, count]}
 					<div>
 						<dt class="text-muted-foreground">{t(String(name))}</dt>
 						<dd class="text-base font-semibold">{count}</dd>
@@ -86,7 +86,9 @@
 		{#if run.error !== undefined}<pre
 				class="my-3 whitespace-pre-wrap break-words rounded-md border border-destructive/30 bg-destructive/5 p-3 text-destructive">{run.error}</pre>{/if}
 		{#if run.state === 'empty'}<p class="mt-3 text-muted-foreground">
-				{t('Add tests before relying on this.')}
+				{t(
+					'Add formal verification specs under src/service/**/+verify.tla.ts before relying on this.'
+				)}
 			</p>{/if}
 		{#each files as file}
 			<details open={file.state === 'failed'} class="mt-2 rounded-md border border-border">

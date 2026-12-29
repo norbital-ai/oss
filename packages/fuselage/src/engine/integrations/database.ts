@@ -18,10 +18,14 @@ export const validate_database_request = (
 	value: unknown
 ): Effect.Effect<DatabaseRequest, FuselageError> =>
 	Schema.decodeUnknownEffect(DatabaseRequest)(value, { onExcessProperty: 'error' }).pipe(
-		Effect.mapError(() => FuselageError.make('invalid_input', 'admission', 'Invalid database request.')),
+		Effect.mapError(() =>
+			FuselageError.make('invalid_input', 'admission', 'Invalid database request.')
+		),
 		Effect.flatMap((request) =>
 			bytes(value) > LIMITS.argsBytes
-				? Effect.fail(FuselageError.make('invalid_input', 'admission', 'Database request exceeds its bounds.'))
+				? Effect.fail(
+						FuselageError.make('invalid_input', 'admission', 'Database request exceeds its bounds.')
+					)
 				: Effect.succeed(request)
 		)
 	);
@@ -33,4 +37,6 @@ export const validate_database_result = (
 	value.rows.length <= maxRows &&
 	bytes(value) <= DATABASE_MAX_BYTES
 		? Effect.succeed(value)
-		: Effect.fail(FuselageError.make('overflow', 'facility', 'Database result exceeds its bounds.'));
+		: Effect.fail(
+				FuselageError.make('overflow', 'facility', 'Database result exceeds its bounds.')
+			);

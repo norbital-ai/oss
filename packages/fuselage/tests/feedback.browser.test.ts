@@ -27,9 +27,19 @@ it('the Feedback dialog says how it works, sends the words with the page they we
 							text: 'Dates show a day early',
 							at: '2026-01-05T00:00:00.000Z',
 							status: 'done' as const,
-							reply: { by: 'assistant' as const, text: 'The date now follows the workspace zone.', at: '2026-01-06T00:00:00.000Z' }
+							reply: {
+								by: 'assistant' as const,
+								text: 'The date now follows the workspace zone.',
+								at: '2026-01-06T00:00:00.000Z'
+							}
 						},
-						{ id: 'b', text: 'Add an export', at: '2026-01-07T00:00:00.000Z', status: 'received' as const, reply: null }
+						{
+							id: 'b',
+							text: 'Add an export',
+							at: '2026-01-07T00:00:00.000Z',
+							status: 'received' as const,
+							reply: null
+						}
 					])
 			},
 			t: (key: string) => key,
@@ -46,7 +56,9 @@ it('the Feedback dialog says how it works, sends the words with the page they we
 			)
 			.toBeInTheDocument();
 		await expect
-			.poll(() => document.querySelector('[aria-label="What you sent"]')?.textContent?.replace(/\s+/g, ' '))
+			.poll(() =>
+				document.querySelector('[aria-label="What you sent"]')?.textContent?.replace(/\s+/g, ' ')
+			)
 			.toMatch(
 				/Done Dates show a day early Assistant: The date now follows the workspace zone\..*Received Add an export/
 			);
@@ -72,7 +84,11 @@ it('the Feedback dialog leaves nothing behind when its owner unmounts it open', 
 	const view = mount(Feedback, {
 		target,
 		props: {
-			api: { agent: { upload: () => Effect.succeed({ id: 'file-1' }) }, feedback: () => Effect.void, feedback_sent: () => Effect.succeed([]) },
+			api: {
+				agent: { upload: () => Effect.succeed({ id: 'file-1' }) },
+				feedback: () => Effect.void,
+				feedback_sent: () => Effect.succeed([])
+			},
 			t: (key: string) => key,
 			route: '/',
 			on_close: () => {}

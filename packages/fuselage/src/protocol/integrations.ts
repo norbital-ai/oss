@@ -6,11 +6,7 @@ import { HOOKS, type LinkManager } from '../engine/integrations/links.ts';
 import { requestBody, requestUrl, response_error, SessionAuthority } from './http.ts';
 import { sseResponse } from './sse.ts';
 import { INTEGRATION_LIST, INTEGRATIONS } from './wire.ts';
-import {
-	ImportStartInput,
-	McpLinkTools,
-	OAUTH_CALLBACK
-} from '@norbital-ai/host-api';
+import { ImportStartInput, McpLinkTools, OAUTH_CALLBACK } from '@norbital-ai/host-api';
 
 /** No manager is needed by hosts that offer no integration providers (the test kit). */
 export const IntegrationManager = Context.Reference<Option.Option<LinkManager>>(
@@ -68,7 +64,9 @@ export const integration_routes = (request: HttpServerRequest.HttpServerRequest)
 			catch: () => FuselageError.make('not_found', 'decode', 'No such integration route.')
 		});
 		if (instance === '' || rest.length !== 0)
-			return yield* Effect.fail(FuselageError.make('not_found', 'decode', 'No such integration route.'));
+			return yield* Effect.fail(
+				FuselageError.make('not_found', 'decode', 'No such integration route.')
+			);
 		const may = yield* manager.value.may(authority, instance);
 		if (may === null)
 			return yield* Effect.fail(
@@ -95,7 +93,10 @@ export const integration_routes = (request: HttpServerRequest.HttpServerRequest)
 		if (request.method === 'GET' && verb === 'messages')
 			return Option.some(
 				HttpServerResponse.jsonUnsafe({
-					value: yield* manager.value.messages(instance, url.searchParams.get('before') ?? undefined)
+					value: yield* manager.value.messages(
+						instance,
+						url.searchParams.get('before') ?? undefined
+					)
 				})
 			);
 		// an MCP server's tools as its owner or administrator sees them, and the acts on them: approving changed/new
@@ -158,7 +159,9 @@ export const integration_routes = (request: HttpServerRequest.HttpServerRequest)
 					? manager.value.unpair(instance)
 					: manager.value.test(instance, body);
 		} else if (request.method !== 'GET' || verb !== '')
-			return yield* Effect.fail(FuselageError.make('not_found', 'decode', 'No such integration route.'));
+			return yield* Effect.fail(
+				FuselageError.make('not_found', 'decode', 'No such integration route.')
+			);
 		const state = yield* manager.value.state(instance);
 		if (state === undefined)
 			return yield* Effect.fail(

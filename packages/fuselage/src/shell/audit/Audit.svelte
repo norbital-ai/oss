@@ -246,9 +246,7 @@
 	});
 	const detail = $derived(opened.current?.id === activeId ? opened.current?.record : undefined);
 	const selected = $derived<AuditLine | null>(
-		activeId === null
-			? null
-			: (answer?.rows.find((item) => item.id === activeId) ?? (detail ?? null))
+		activeId === null ? null : (answer?.rows.find((item) => item.id === activeId) ?? detail ?? null)
 	);
 
 	const names = $derived(
@@ -392,7 +390,9 @@
 	const clipboard = create_clipboard({
 		text: () => (detail === null || detail === undefined ? '' : JSON.stringify(detail, null, 2)),
 		on_copy: (ok) => {
-			copyState = ok ? 'copied' : { error: t('Could not copy. Select and copy the payload below.') };
+			copyState = ok
+				? 'copied'
+				: { error: t('Could not copy. Select and copy the payload below.') };
 		}
 	});
 	const copy = Effect.fn('Audit.copy')(function* () {
@@ -451,11 +451,15 @@
 {/snippet}
 {#snippet actor({ row }: { row: AuditRow })}
 	{#if row.actor === null}
-		<span class="block h-3 w-24 animate-pulse rounded bg-muted motion-reduce:animate-none" aria-busy="true"></span>
+		<span
+			class="block h-3 w-24 animate-pulse rounded bg-muted motion-reduce:animate-none"
+			aria-busy="true"
+		></span>
 	{:else}
 		<span class="flex min-w-0 items-baseline gap-1.5" title={`${row.actor} (${row.actor_kind})`}>
 			<span class="truncate">{row.actor}</span>
-			{#if row.actor !== row.actor_kind}<span class="shrink-0 text-meta">{row.actor_kind}</span>{/if}
+			{#if row.actor !== row.actor_kind}<span class="shrink-0 text-meta">{row.actor_kind}</span
+				>{/if}
 		</span>
 	{/if}
 {/snippet}
@@ -525,7 +529,9 @@
 
 {#snippet auditHeader()}
 	<div class="flex flex-col" data-audit-toolbar>
-		<div class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-card px-2 py-1.5">
+		<div
+			class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-card px-2 py-1.5"
+		>
 			<ViewPopover
 				{ctx}
 				{view}
@@ -568,14 +574,21 @@
 					onclick={refresh}
 					data-audit-refresh
 				>
-					<Icon name="lucide:refresh-cw" class={page.loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
+					<Icon
+						name="lucide:refresh-cw"
+						class={page.loading ? 'size-3.5 animate-spin' : 'size-3.5'}
+					/>
 				</button>
 			</div>
 		</div>
 		{#if auditChips.length > 0}
-			<div class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-muted/20 px-2.5 py-1.5 text-xs">
+			<div
+				class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-muted/20 px-2.5 py-1.5 text-xs"
+			>
 				{#each auditChips as chip (chip.index)}
-					<span class="inline-flex max-w-full items-center gap-1 rounded-sm border border-border bg-card px-2 py-0.5 text-xs">
+					<span
+						class="inline-flex max-w-full items-center gap-1 rounded-sm border border-border bg-card px-2 py-0.5 text-xs"
+					>
 						<FilterSummary parts={chip.parts} />
 						<button
 							type="button"
@@ -642,7 +655,10 @@
 			: [
 					{ label: t('When'), value: when(selected.at) },
 					{ label: t('Outcome'), value: statusName(selected.status) },
-					{ label: t('Who'), value: `${nameOf(selected.actor)} (${actorName(selected.actor.kind)})` },
+					{
+						label: t('Who'),
+						value: `${nameOf(selected.actor)} (${actorName(selected.actor.kind)})`
+					},
 					{ label: t('What'), value: whatOf(selected) || undefined },
 					{ label: t('Category'), value: t(selected.category) },
 					{ label: t('Recorded'), value: when(selected.recorded_at) }
@@ -703,9 +719,10 @@
 						<div class="flex items-center justify-between gap-2">
 							<span class="text-meta">{t('Payload')}</span>
 							<Button variant="outline" onclick={() => fork(copy())}>
-								<Icon name={copyState === 'copied' ? 'lucide:check' : 'lucide:copy'} class="size-3.5" />{copyState === 'copied'
-									? t('Copied')
-									: t('Copy event JSON')}
+								<Icon
+									name={copyState === 'copied' ? 'lucide:check' : 'lucide:copy'}
+									class="size-3.5"
+								/>{copyState === 'copied' ? t('Copied') : t('Copy event JSON')}
 							</Button>
 						</div>
 						<div aria-label={t('Full event payload')} class="max-h-[50dvh] overflow-auto">
@@ -714,7 +731,9 @@
 					</div>
 				</details>
 			{/if}
-			{#if typeof copyState === 'object'}<p role="alert" class="text-xs text-destructive">{copyState.error}</p>{/if}
+			{#if typeof copyState === 'object'}<p role="alert" class="text-xs text-destructive">
+					{copyState.error}
+				</p>{/if}
 		</section>
 	</DetailSheet>
 {/if}

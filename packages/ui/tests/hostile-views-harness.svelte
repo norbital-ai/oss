@@ -52,7 +52,12 @@
 	};
 	type Item = Row & { name: string; note: string; status: string };
 	const rows = $derived<Item[]>(
-		['a', 'b', 'c'].map((id) => ({ id, name: value, note: value, status: id === 'c' ? 'done' : 'open' }))
+		['a', 'b', 'c'].map((id) => ({
+			id,
+			name: value,
+			note: value,
+			status: id === 'c' ? 'done' : 'open'
+		}))
 	);
 	const who = $derived({ ref: 'member:m1', name: value });
 	const request = $derived<ApprovalView>({
@@ -74,7 +79,15 @@
 		user_names: {},
 		requester: who,
 		log: [
-			{ move: 'request', by: who, at: '2026-10-13T12:00:00Z', from: null, to: 'Pending', step: 0, reason: value },
+			{
+				move: 'request',
+				by: who,
+				at: '2026-10-13T12:00:00Z',
+				from: null,
+				to: 'Pending',
+				step: 0,
+				reason: value
+			},
 			{
 				move: 'request_changes',
 				by: who,
@@ -84,7 +97,15 @@
 				step: 0,
 				reason: value
 			},
-			{ move: 'reject', by: who, at: '2026-10-15T12:00:00Z', from: 'Pending', to: 'Rejected', step: 0, reason: value }
+			{
+				move: 'reject',
+				by: who,
+				at: '2026-10-15T12:00:00Z',
+				from: 'Pending',
+				to: 'Rejected',
+				step: 0,
+				reason: value
+			}
 		],
 		records: [{ model: 'jobs', id: 'j1', op: 'update' }],
 		moves: [],
@@ -107,7 +128,9 @@
 {#snippet part(name: string, body: import('svelte').Snippet, height?: number)}
 	<section
 		data-part={name}
-		style="width:{width}px;{height === undefined ? '' : `height:${height}px;display:flex;flex-direction:column;`}"
+		style="width:{width}px;{height === undefined
+			? ''
+			: `height:${height}px;display:flex;flex-direction:column;`}"
 	>
 		{@render body()}
 	</section>
@@ -115,17 +138,42 @@
 
 {#snippet timeline()}
 	<!-- a panel's padding: an entry's hover wash reaches into it -->
-	<div style="padding:0 8px"><Timeline
-		label={value}
-		entries={[
-			{ key: 'a', group: value, title: value, line: [value, value], quote: value, mark: { text: value }, notes: [{ kind: 'changed', text: value }] },
-			{ key: 'b', group: value, line: [value, value], mark: { text: value, variant: 'outline' }, interaction: { kind: 'pick', onpick: () => {} } },
-			{ key: 'c', group: value, title: value, mark: { text: value, variant: 'outline' }, interaction: { kind: 'expand', expanded: false, ontoggle: () => {} } }
-		]}
-	/></div>
+	<div style="padding:0 8px">
+		<Timeline
+			label={value}
+			entries={[
+				{
+					key: 'a',
+					group: value,
+					title: value,
+					line: [value, value],
+					quote: value,
+					mark: { text: value },
+					notes: [{ kind: 'changed', text: value }]
+				},
+				{
+					key: 'b',
+					group: value,
+					line: [value, value],
+					mark: { text: value, variant: 'outline' },
+					interaction: { kind: 'pick', onpick: () => {} }
+				},
+				{
+					key: 'c',
+					group: value,
+					title: value,
+					mark: { text: value, variant: 'outline' },
+					interaction: { kind: 'expand', expanded: false, ontoggle: () => {} }
+				}
+			]}
+		/>
+	</div>
 {/snippet}
 {#snippet approval()}<ApprovalPanel {ctx} requests={[request]} />{/snippet}
-{#snippet outcome()}<ApprovalPanel {ctx} requests={[{ ...request, log: request.log.slice(2) }]} />{/snippet}
+{#snippet outcome()}<ApprovalPanel
+		{ctx}
+		requests={[{ ...request, log: request.log.slice(2) }]}
+	/>{/snippet}
 {#snippet runs()}<RunStatus {ctx} automation="jobs.send" {run} title={value} />{/snippet}
 {#snippet summary()}
 	<div class="flex flex-wrap items-center gap-1 text-xs">
@@ -138,15 +186,34 @@
 		/>
 	</div>
 {/snippet}
-{#snippet filter()}<FilterEditor {ctx} model="jobs" value={{ where: { title: { eq: value } }, order_by: [{ title: 'asc' }] }} />{/snippet}
-{#snippet filterShown()}<FilterEditor {ctx} model="jobs" readonly value={{ where: { title: { eq: value } } }} />{/snippet}
-{#snippet header()}<AppHeader title={value} description={value} icon="lucide:box" actions={scope} />{/snippet}
+{#snippet filter()}<FilterEditor
+		{ctx}
+		model="jobs"
+		value={{ where: { title: { eq: value } }, order_by: [{ title: 'asc' }] }}
+	/>{/snippet}
+{#snippet filterShown()}<FilterEditor
+		{ctx}
+		model="jobs"
+		readonly
+		value={{ where: { title: { eq: value } } }}
+	/>{/snippet}
+{#snippet header()}<AppHeader
+		title={value}
+		description={value}
+		icon="lucide:box"
+		actions={scope}
+	/>{/snippet}
 {#snippet phoneActions()}
 	<button type="button" aria-label="Alerts">A</button>
 	<button type="button" aria-label="Assistant">N</button>
 {/snippet}
 {#snippet metrics()}
-	<Cluster><Cluster><span>Live</span><span>This statement follows edits until the month is closed.</span></Cluster></Cluster>
+	<Cluster
+		><Cluster
+			><span>Live</span><span>This statement follows edits until the month is closed.</span
+			></Cluster
+		></Cluster
+	>
 	<Grid minimum="compact" data-metrics>
 		{#each [1, 2, 3, 4] as amount (amount)}
 			<div class="bg-card">{amount}</div>
@@ -154,17 +221,49 @@
 	</Grid>
 {/snippet}
 {#snippet compact()}
-	<AppHeader compact title={value} description={value} icon="lucide:box" actions={scope} leading={nav} trailing={phoneActions} />
+	<AppHeader
+		compact
+		title={value}
+		description={value}
+		icon="lucide:box"
+		actions={scope}
+		leading={nav}
+		trailing={phoneActions}
+	/>
 {/snippet}
 {#snippet pager()}
-	<TablePager {ctx} size={25} page={1234567} pages={98765432} has_previous has_next on_size={() => {}} on_previous={() => {}} on_next={() => {}} />
+	<TablePager
+		{ctx}
+		size={25}
+		page={1234567}
+		pages={98765432}
+		has_previous
+		has_next
+		on_size={() => {}}
+		on_previous={() => {}}
+		on_next={() => {}}
+	/>
 {/snippet}
 {#snippet selection()}
-	<SelectionBar {ctx} count={0} all={false} range="1,234,551–1,234,575 of 98,765,432" on_page={() => {}} on_matching={() => {}} on_clear={() => {}} />
+	<SelectionBar
+		{ctx}
+		count={0}
+		all={false}
+		range="1,234,551–1,234,575 of 98,765,432"
+		on_page={() => {}}
+		on_matching={() => {}}
+		on_clear={() => {}}
+	/>
 {/snippet}
 {#snippet menu()}<RowMenu {ctx} actions={[{ label: value, run: () => {} }]} />{/snippet}
 {#snippet menus()}
-	<RowMenu {ctx} actions={[{ label: value, run: () => {} }, { label: value, run: () => {} }]} />
+	<RowMenu
+		{ctx}
+		actions={[
+			{ label: value, run: () => {} },
+			{ label: value, run: () => {} }
+		]}
+	/>
 {/snippet}
 {#snippet table()}
 	<Table
@@ -182,7 +281,13 @@
 	/>
 {/snippet}
 {#snippet none()}
-	<Table {ctx} of={[] as Item[]} columns={[{ field: 'name', label: value }]} toolbar={{ title: value }} key="hostile-none" />
+	<Table
+		{ctx}
+		of={[] as Item[]}
+		columns={[{ field: 'name', label: value }]}
+		toolbar={{ title: value }}
+		key="hostile-none"
+	/>
 {/snippet}
 {#snippet board()}
 	<Board
@@ -199,10 +304,21 @@
 	/>
 {/snippet}
 {#snippet boardGrid()}
-	<Board {ctx} of="jobs" by="status" card={['title', 'note']} columns={2} toolbar={false} key="hostile-board-grid" />
+	<Board
+		{ctx}
+		of="jobs"
+		by="status"
+		card={['title', 'note']}
+		columns={2}
+		toolbar={false}
+		key="hostile-board-grid"
+	/>
 {/snippet}
 
-<div class={anywhere ? '[overflow-wrap:anywhere]' : undefined} style="display:flex;flex-direction:column;gap:16px;align-items:flex-start">
+<div
+	class={anywhere ? '[overflow-wrap:anywhere]' : undefined}
+	style="display:flex;flex-direction:column;gap:16px;align-items:flex-start"
+>
 	{@render part('timeline', timeline)}
 	{@render part('approval', approval)}
 	{@render part('approval-outcome', outcome)}

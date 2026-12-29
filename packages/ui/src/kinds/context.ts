@@ -149,7 +149,10 @@ export type CustomFieldEntry = {
 	label?: string;
 	renderer?: () => Promise<{ default: CustomFieldRenderer }>;
 };
-const loadedRenderers = new WeakMap<NonNullable<CustomFieldEntry['renderer']>, CustomFieldRenderer>();
+const loadedRenderers = new WeakMap<
+	NonNullable<CustomFieldEntry['renderer']>,
+	CustomFieldRenderer
+>();
 /** The renderer once its module has loaded (so `{#await}` draws it in the same frame), else its load. */
 export const renderer_of = (load: NonNullable<CustomFieldEntry['renderer']>) =>
 	loadedRenderers.get(load) ??

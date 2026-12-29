@@ -6,7 +6,17 @@
 	import Chevron from './Chevron.svelte';
 	import IconButton from './IconButton.svelte';
 
-	let { plan, place, starting, empty, running, on_revise, on_execute, on_discard, t }: {
+	let {
+		plan,
+		place,
+		starting,
+		empty,
+		running,
+		on_revise,
+		on_execute,
+		on_discard,
+		t
+	}: {
 		plan: NonNullable<AgentConversation['plan']>;
 		place: 'current' | 'draft';
 		starting: boolean;
@@ -63,7 +73,8 @@
 					name={verified ? 'lucide:circle-check' : 'lucide:notebook-pen'}
 					class="size-3.5 shrink-0 {verified ? 'text-success' : 'text-brand-text'}"
 				/>
-				<span class="min-w-0 flex-1 truncate font-medium text-foreground">{title || t('Plan')}</span>
+				<span class="min-w-0 flex-1 truncate font-medium text-foreground">{title || t('Plan')}</span
+				>
 				{@render revision()}
 				<span class="shrink-0 text-muted-foreground"
 					>{verified ? t('Verified') : t('Executing')}</span
@@ -78,14 +89,10 @@
 				>
 					<ReadonlyMarkdown value={plan.body} />
 					<div class="mt-2.5 flex justify-end gap-2 border-t border-border/70 pt-2">
-						{#if !verified}<Button
-								variant="ghost"
-								disabled={!empty}
-								onclick={leave(on_revise)}>{t('Revise plan')}</Button
+						{#if !verified}<Button variant="ghost" disabled={!empty} onclick={leave(on_revise)}
+								>{t('Revise plan')}</Button
 							>{/if}
-						<Button variant="ghost" onclick={leave(on_discard)}
-							>{t('Delete plan')}</Button
-						>
+						<Button variant="ghost" onclick={leave(on_discard)}>{t('Delete plan')}</Button>
 					</div>
 				</div>
 			{/if}

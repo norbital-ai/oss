@@ -98,11 +98,7 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 				const notes = yield* add('Notes', {
 					url: 'https://notes.example/mcp'
 				});
-				yield* add(
-					'Unpaired',
-					{ url: 'https://later.example/mcp' },
-					'unpaired'
-				);
+				yield* add('Unpaired', { url: 'https://later.example/mcp' }, 'unpaired');
 				// a row requires a valid https url
 				expect(
 					yield* Effect.flip(
@@ -366,9 +362,7 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 					if (kind === 'tools') {
 						return Effect.succeed({
 							listed: true,
-							tools: [
-								tool(instance === wsId ? 'ws_read' : 'my_read', 'seen', true)
-							]
+							tools: [tool(instance === wsId ? 'ws_read' : 'my_read', 'seen', true)]
 						});
 					}
 					return Effect.succeed({ result: { ok: true } });

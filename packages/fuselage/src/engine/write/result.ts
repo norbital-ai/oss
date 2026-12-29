@@ -36,7 +36,9 @@ export const CommitAnswer = Schema.Struct({
 export type CommitAnswer = typeof CommitAnswer.Type;
 
 export const LOST_OUTCOME: Extract<Outcome, { kind: 'refused' }> = {
-	kind: 'refused', code: 'refused', message: 'The outcome was lost.'
+	kind: 'refused',
+	code: 'refused',
+	message: 'The outcome was lost.'
 };
 
 /** One committed answer, its idempotent fallback and its actual post-commit publication. */
@@ -47,13 +49,19 @@ export const settleCommit = Effect.fn('Fuselage.settleCommit')(function* (
 	missing?: Pick<FuselageError, 'code' | 'message'>
 ): Effect.fn.Return<ActResult, EngineError> {
 	if (answer === undefined)
-		return yield* FuselageError.make(missing?.code ?? 'bad_answer', 'commit', missing?.message ?? 'The commit returned no answer.');
-	const outcome: Outcome = answer.outcome ?? (yield* stored())
-		?? LOST_OUTCOME;
+		return yield* FuselageError.make(
+			missing?.code ?? 'bad_answer',
+			'commit',
+			missing?.message ?? 'The commit returned no answer.'
+		);
+	const outcome: Outcome = answer.outcome ?? (yield* stored()) ?? LOST_OUTCOME;
 	const result: ActResult = {
-		outcome, captured: answer.captured, v: yield* publish(answer)
+		outcome,
+		captured: answer.captured,
+		v: yield* publish(answer)
 	};
-	return answer.read_guards_applied === true && (outcome.kind === 'committed' || outcome.kind === 'pending_approval')
+	return answer.read_guards_applied === true &&
+		(outcome.kind === 'committed' || outcome.kind === 'pending_approval')
 		? { ...result, readGuardsConsumed: true }
 		: result;
 });

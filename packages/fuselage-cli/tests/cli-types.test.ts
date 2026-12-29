@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from '@effect/vitest';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { Effect } from 'effect';
 import { NAMES_INDEX } from '@norbital-ai/host-api';
 import { types } from '../src/cli/check.ts';
@@ -60,7 +60,7 @@ it.live('without the type errors, the names index is left for whoever asks for t
 		write('tsconfig.json', JSON.stringify(CONFIG));
 		expect(yield* types(root, NO_NAMES, { tsTypes: false })).toEqual({ errors: [], advice: [] });
 		expect(readFileSync(join(root, NAMES_INDEX), 'utf8')).toBe(NO_NAMES);
-	}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+	}).pipe(Effect.scoped, Effect.provide(BunServices.layer))
 );
 
 it.live('a workspace without a tsconfig.json is held to the generated options', () =>
@@ -75,84 +75,82 @@ it.live('a workspace without a tsconfig.json is held to the generated options', 
 			'src/main.ts:1:types/TS2322',
 			'src/main.ts:2:types/TS2322'
 		]);
-	}).pipe(Effect.provide(NodeServices.layer))
+	}).pipe(Effect.provide(BunServices.layer))
 );
 
-it.live(
-	"checks .ts files and components against the workspace's own svelte, writing nothing",
-	() =>
-		Effect.gen(function* () {
-			const { root, write } = yield* workspace;
-			// a second physical copy of svelte, the workspace's: the shims must type against it, not Fuselage's
-			const svelte = join(root, 'node_modules', 'svelte');
-			cpSync(SVELTE, svelte, {
-				recursive: true,
-				filter: (from) => !from.startsWith(join(SVELTE, 'node_modules'))
-			});
-			symlinkSync(join(SVELTE, 'node_modules'), join(svelte, 'node_modules'));
-			const found = (kind: 'errors' | 'advice') =>
-				types(root, NO_NAMES).pipe(
-					Effect.map((all) => all[kind].map((d) => `${d.path}:${d.line}:${d.code}`))
-				);
-			const diagnostics = () => found('errors');
+it.live("checks .ts files and components against the workspace's own svelte, writing nothing", () =>
+	Effect.gen(function* () {
+		const { root, write } = yield* workspace;
+		// a second physical copy of svelte, the workspace's: the shims must type against it, not Fuselage's
+		const svelte = join(root, 'node_modules', 'svelte');
+		cpSync(SVELTE, svelte, {
+			recursive: true,
+			filter: (from) => !from.startsWith(join(SVELTE, 'node_modules'))
+		});
+		symlinkSync(join(SVELTE, 'node_modules'), join(svelte, 'node_modules'));
+		const found = (kind: 'errors' | 'advice') =>
+			types(root, NO_NAMES).pipe(
+				Effect.map((all) => all[kind].map((d) => `${d.path}:${d.line}:${d.code}`))
+			);
+		const diagnostics = () => found('errors');
 
-			write('tsconfig.json', JSON.stringify(CONFIG));
-			write('src/value.ts', 'export const value = 1;\n');
-			write('src/main.ts', "import { value } from './value';\nconst n: number = value;\n");
-			write(
-				'src/Card.svelte',
-				'<script lang="ts">\n\timport type { Snippet } from \'svelte\';\n\tlet { children, footer }: { children: Snippet; footer?: Snippet } = $props();\n</script>\n\n{@render children()}\n{@render footer?.()}\n'
-			);
-			write(
-				'src/Page.svelte',
-				'<script lang="ts">\n\timport Card from \'./Card.svelte\';\n</script>\n\n<Card>\n\t<p>body</p>\n\t{#snippet footer()}<p>end</p>{/snippet}\n</Card>\n'
-			);
-			expect(yield* diagnostics()).toEqual([]);
-			expect(readdirSync(root).sort()).toEqual(['node_modules', 'src', 'tsconfig.json']);
+		write('tsconfig.json', JSON.stringify(CONFIG));
+		write('src/value.ts', 'export const value = 1;\n');
+		write('src/main.ts', "import { value } from './value';\nconst n: number = value;\n");
+		write(
+			'src/Card.svelte',
+			'<script lang="ts">\n\timport type { Snippet } from \'svelte\';\n\tlet { children, footer }: { children: Snippet; footer?: Snippet } = $props();\n</script>\n\n{@render children()}\n{@render footer?.()}\n'
+		);
+		write(
+			'src/Page.svelte',
+			'<script lang="ts">\n\timport Card from \'./Card.svelte\';\n</script>\n\n<Card>\n\t<p>body</p>\n\t{#snippet footer()}<p>end</p>{/snippet}\n</Card>\n'
+		);
+		expect(yield* diagnostics()).toEqual([]);
+		expect(readdirSync(root).sort()).toEqual(['node_modules', 'src', 'tsconfig.json']);
 
-			write('src/value.ts', "export const value = 'changed';\n");
-			write(
-				'src/Bad.svelte',
-				'<script lang="ts">\n\tconst count: number = \'many\';\n</script>\n\n<p>{count}</p>\n'
-			);
-			const errors = yield* diagnostics();
-			expect(errors).toEqual(['src/Bad.svelte:2:types/TS2322', 'src/main.ts:2:types/TS2322']);
-			expect(yield* diagnostics()).toEqual(errors);
+		write('src/value.ts', "export const value = 'changed';\n");
+		write(
+			'src/Bad.svelte',
+			'<script lang="ts">\n\tconst count: number = \'many\';\n</script>\n\n<p>{count}</p>\n'
+		);
+		const errors = yield* diagnostics();
+		expect(errors).toEqual(['src/Bad.svelte:2:types/TS2322', 'src/main.ts:2:types/TS2322']);
+		expect(yield* diagnostics()).toEqual(errors);
 
-			write('src/Bad.svelte', '<p>fine</p>\n');
-			write(
-				'src/main.ts',
-				"import { value } from './value';\nconst n: string = value;\nconst optional: string = null;\n"
-			);
-			expect(yield* diagnostics()).toEqual(['src/main.ts:3:types/TS2322']);
-			write(
-				'tsconfig.json',
-				JSON.stringify({
-					...CONFIG,
-					compilerOptions: { ...CONFIG.compilerOptions, strictNullChecks: false }
-				})
-			);
-			expect(yield* diagnostics()).toEqual([]);
+		write('src/Bad.svelte', '<p>fine</p>\n');
+		write(
+			'src/main.ts',
+			"import { value } from './value';\nconst n: string = value;\nconst optional: string = null;\n"
+		);
+		expect(yield* diagnostics()).toEqual(['src/main.ts:3:types/TS2322']);
+		write(
+			'tsconfig.json',
+			JSON.stringify({
+				...CONFIG,
+				compilerOptions: { ...CONFIG.compilerOptions, strictNullChecks: false }
+			})
+		);
+		expect(yield* diagnostics()).toEqual([]);
 
-			// the Svelte compiler's warnings are advice, but for one: a page's `ctx` is one object while it is mounted
-			write(
-				'src/Photo.svelte',
-				'<script lang="ts">\n\tlet { ctx, name }: { ctx: { day: string }; name: string } = $props();\n\tconst day = ctx.day;\n\tconst first = name;\n</script>\n\n<img src="photo.png" />{day}{first}\n'
-			);
-			expect(yield* diagnostics()).toEqual([]);
-			expect(yield* found('advice')).toEqual([
-				'src/Photo.svelte:4:svelte/state_referenced_locally',
-				'src/Photo.svelte:7:svelte/a11y_missing_attribute'
-			]);
-			write('src/Photo.svelte', '<p>fine</p>\n');
+		// the Svelte compiler's warnings are advice, but for one: a page's `ctx` is one object while it is mounted
+		write(
+			'src/Photo.svelte',
+			'<script lang="ts">\n\tlet { ctx, name }: { ctx: { day: string }; name: string } = $props();\n\tconst day = ctx.day;\n\tconst first = name;\n</script>\n\n<img src="photo.png" />{day}{first}\n'
+		);
+		expect(yield* diagnostics()).toEqual([]);
+		expect(yield* found('advice')).toEqual([
+			'src/Photo.svelte:4:svelte/state_referenced_locally',
+			'src/Photo.svelte:7:svelte/a11y_missing_attribute'
+		]);
+		write('src/Photo.svelte', '<p>fine</p>\n');
 
-			// a component missing a required prop in markup fails on its tag, as a script error does
-			write(
-				'src/Missing.svelte',
-				'<script lang="ts">\n\timport Card from \'./Card.svelte\';\n</script>\n\n<p>above</p>\n<Card />\n'
-			);
-			expect(yield* diagnostics()).toEqual([
-				expect.stringMatching(/^src\/Missing\.svelte:6:types\/TS\d+$/)
-			]);
-		}).pipe(Effect.provide(NodeServices.layer))
+		// a component missing a required prop in markup fails on its tag, as a script error does
+		write(
+			'src/Missing.svelte',
+			'<script lang="ts">\n\timport Card from \'./Card.svelte\';\n</script>\n\n<p>above</p>\n<Card />\n'
+		);
+		expect(yield* diagnostics()).toEqual([
+			expect.stringMatching(/^src\/Missing\.svelte:6:types\/TS\d+$/)
+		]);
+	}).pipe(Effect.provide(BunServices.layer))
 );

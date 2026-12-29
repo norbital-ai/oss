@@ -50,8 +50,7 @@ A row's actions: one shows as its button; two or more fold into one menu, so a r
 						variant="ghost"
 						class="data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
 						{...menu.item_attrs(String(i))}
-						{@attach menu.item(String(i))}
-						><span class="truncate">{a.label}</span></Button
+						{@attach menu.item(String(i))}><span class="truncate">{a.label}</span></Button
 					>
 				{/each}
 			</div>

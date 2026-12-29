@@ -12,26 +12,32 @@ import type { WireRead } from '../src/protocol/schema.ts';
 const count_read: WireRead = { m: 'view', a: [{ jobs: { aggregate: { count: true } } }] };
 const Count = Schema.Struct({ jobs: Schema.Struct({ count: Schema.Number }) });
 
-it.effect('a dropped read connection retries; a lost mutation response never replays the action', () =>
-	Effect.gen(function* () {
-		const attempts = new Map<string, number>();
-		const transport = browserTransport({
-			base: 'https://workspace.test',
-			fetch: async (input) => {
-				const url = input instanceof Request ? input.url : String(input);
-				const count = (attempts.get(url) ?? 0) + 1;
-				attempts.set(url, count);
-				if (count < 3) throw new TypeError('connection lost');
-				return Response.json({ answers: [] });
-			}
-		});
-		const read = yield* transport.request('POST', '/__fuselage/q', { reads: [] }).pipe(Effect.forkScoped);
-		yield* TestClock.adjust('2 seconds');
-		expect((yield* Fiber.join(read)).status).toBe(200);
-		expect(attempts.get('https://workspace.test/__fuselage/q')).toBe(3);
-		expect((yield* Effect.result(transport.request('POST', '/__fuselage/act', {})))._tag).toBe('Failure');
-		expect(attempts.get('https://workspace.test/__fuselage/act')).toBe(1);
-	})
+it.effect(
+	'a dropped read connection retries; a lost mutation response never replays the action',
+	() =>
+		Effect.gen(function* () {
+			const attempts = new Map<string, number>();
+			const transport = browserTransport({
+				base: 'https://workspace.test',
+				fetch: async (input) => {
+					const url = input instanceof Request ? input.url : String(input);
+					const count = (attempts.get(url) ?? 0) + 1;
+					attempts.set(url, count);
+					if (count < 3) throw new TypeError('connection lost');
+					return Response.json({ answers: [] });
+				}
+			});
+			const read = yield* transport
+				.request('POST', '/__fuselage/q', { reads: [] })
+				.pipe(Effect.forkScoped);
+			yield* TestClock.adjust('2 seconds');
+			expect((yield* Fiber.join(read)).status).toBe(200);
+			expect(attempts.get('https://workspace.test/__fuselage/q')).toBe(3);
+			expect((yield* Effect.result(transport.request('POST', '/__fuselage/act', {})))._tag).toBe(
+				'Failure'
+			);
+			expect(attempts.get('https://workspace.test/__fuselage/act')).toBe(1);
+		})
 );
 
 it.effect('a fake HttpClient sees the act contract/key headers and reads revive decimals', () =>
@@ -44,8 +50,15 @@ it.effect('a fake HttpClient sees the act contract/key headers and reads revive 
 					request,
 					Response.json(
 						request.url.endsWith('/q')
-							? { answers: [{ jobs: { rows: [{ id: 'r1', amount: '1.50' }], next: null, total: 1 } }] }
-							: { outcome: { kind: 'committed', output: { 'jobs.create': null }, records: [] }, v: 0 }
+							? {
+									answers: [
+										{ jobs: { rows: [{ id: 'r1', amount: '1.50' }], next: null, total: 1 } }
+									]
+								}
+							: {
+									outcome: { kind: 'committed', output: { 'jobs.create': null }, records: [] },
+									v: 0
+								}
 					)
 				)
 			);
@@ -60,13 +73,21 @@ it.effect('a fake HttpClient sees the act contract/key headers and reads revive 
 			uuid: () => 'request1',
 			contract: 'contract1'
 		});
-		const answer = yield* fuselage.native_query({ m: 'view', a: [{ jobs: { limit: 1 } }] }, Schema.Struct({
-			jobs: Schema.Struct({
-				rows: Schema.Array(Schema.Struct({ id: Schema.String, amount: input_schema({ kind: 'decimal', scale: 2 }) })),
-				next: Schema.NullOr(Schema.String),
-				total: Schema.Number
+		const answer = yield* fuselage.native_query(
+			{ m: 'view', a: [{ jobs: { limit: 1 } }] },
+			Schema.Struct({
+				jobs: Schema.Struct({
+					rows: Schema.Array(
+						Schema.Struct({
+							id: Schema.String,
+							amount: input_schema({ kind: 'decimal', scale: 2 })
+						})
+					),
+					next: Schema.NullOr(Schema.String),
+					total: Schema.Number
+				})
 			})
-		}));
+		);
 		expect(answer.jobs.rows[0]?.amount).toBeTypeOf('string');
 		yield* fuselage.native_act({ 'jobs.create': [{}] });
 		expect(requests[1]?.headers[HEADERS.key.toLowerCase()]).toBe('request1');
@@ -86,7 +107,9 @@ it.effect(
 				return Effect.succeed(
 					HttpClientResponse.fromWeb(
 						request,
-						Response.json({ answers: [{ jobs: { count: counts[Math.min(reads, counts.length) - 1] } }] })
+						Response.json({
+							answers: [{ jobs: { count: counts[Math.min(reads, counts.length) - 1] } }]
+						})
 					)
 				);
 			});
@@ -106,12 +129,18 @@ it.effect(
 			const seen: unknown[] = [];
 			const delivered = yield* Queue.unbounded<unknown>();
 			yield* fuselage.observe({ read: count_read }, Count).pipe(
-				Stream.runForEach((value) => Effect.sync(() => seen.push(value)).pipe(Effect.andThen(Queue.offer(delivered, value)))),
+				Stream.runForEach((value) =>
+					Effect.sync(() => seen.push(value)).pipe(Effect.andThen(Queue.offer(delivered, value)))
+				),
 				Effect.forkScoped
 			);
 			yield* Queue.take(delivered);
 			yield* TestClock.adjust('1 hour');
-			expect({ reads, opened, seen }).toEqual({ reads: 1, opened: 0, seen: [{ jobs: { count: 1 } }] });
+			expect({ reads, opened, seen }).toEqual({
+				reads: 1,
+				opened: 0,
+				seen: [{ jobs: { count: 1 } }]
+			});
 			yield* fuselage.refresh();
 			expect({ reads, seen }).toEqual({ reads: 2, seen: [{ jobs: { count: 1 } }] });
 			yield* fuselage.refresh();
@@ -138,9 +167,11 @@ it.effect('snapshot refresh waits until a mounted reader consumes its new answer
 		const delivered = yield* Queue.unbounded<number>();
 		const release = yield* Deferred.make<void>();
 		yield* fuselage.observe({ read: count_read }, Count).pipe(
-			Stream.runForEach((answer) => Queue.offer(delivered, answer.jobs.count).pipe(
-				Effect.andThen(answer.jobs.count === 1 ? Effect.void : Deferred.await(release))
-			)),
+			Stream.runForEach((answer) =>
+				Queue.offer(delivered, answer.jobs.count).pipe(
+					Effect.andThen(answer.jobs.count === 1 ? Effect.void : Deferred.await(release))
+				)
+			),
 			Effect.forkScoped
 		);
 		expect(yield* Queue.take(delivered)).toBe(1);
@@ -163,9 +194,10 @@ it.effect('snapshot refresh surfaces a refused read instead of retaining stale s
 			locale: 'en',
 			base: 'https://workspace.test',
 			live: 'snapshot',
-			fetch: async () => refused
-				? Response.json({ error: { code: 'forbidden', message: 'No access' } }, { status: 403 })
-				: Response.json({ answers: [{ jobs: { count: 1 } }] })
+			fetch: async () =>
+				refused
+					? Response.json({ error: { code: 'forbidden', message: 'No access' } }, { status: 403 })
+					: Response.json({ answers: [{ jobs: { count: 1 } }] })
 		});
 		const delivered = yield* Queue.unbounded<number>();
 		const observed = yield* fuselage.observe({ read: count_read }, Count).pipe(
@@ -175,8 +207,14 @@ it.effect('snapshot refresh surfaces a refused read instead of retaining stale s
 		);
 		expect(yield* Queue.take(delivered)).toBe(1);
 		refused = true;
-		expect(yield* Effect.flip(fuselage.refresh())).toMatchObject({ _tag: 'ReadFailed', code: 'forbidden' });
-		expect(yield* Fiber.join(observed)).toMatchObject({ _tag: 'Failure', failure: { _tag: 'ReadFailed', code: 'forbidden' } });
+		expect(yield* Effect.flip(fuselage.refresh())).toMatchObject({
+			_tag: 'ReadFailed',
+			code: 'forbidden'
+		});
+		expect(yield* Fiber.join(observed)).toMatchObject({
+			_tag: 'Failure',
+			failure: { _tag: 'ReadFailed', code: 'forbidden' }
+		});
 	})
 );
 
@@ -229,7 +267,8 @@ it.effect('a cutover busy refusal is resent with its key after retry-after, neve
 			.request('POST', '/__fuselage/act', {}, { [HEADERS.key]: 'k1' })
 			.pipe(Effect.forkScoped);
 		// the fake fetch answers on microtasks: yield until it lands before reading the notice count
-		for (let i = 0; i < 50 && SubscriptionRef.getUnsafe(updating) === 0; i++) yield* Effect.yieldNow;
+		for (let i = 0; i < 50 && SubscriptionRef.getUnsafe(updating) === 0; i++)
+			yield* Effect.yieldNow;
 		expect(SubscriptionRef.getUnsafe(updating)).toBe(1);
 		yield* TestClock.adjust('1 second');
 		expect(yield* Fiber.join(fiber)).toEqual({ status: 200, body: { outcome: 'done' } });
@@ -251,9 +290,18 @@ it.effect('a running reply is the act answer, carrying its run id', () =>
 	Effect.gen(function* () {
 		const fetch: typeof globalThis.fetch = async () =>
 			Response.json({ outcome: { kind: 'running', run: 'r1' }, v: 0 }, { status: 202 });
-		const fuselage = yield* create_fuselage({ operation_outputs: { automations: {} }, base: 'https://workspace.test', actor: null,
-		policies: [], locale: 'en', fetch });
-		expect(yield* fuselage.native_act({ 'jobs.create': [{ title: 'slow' }] })).toEqual({ kind: 'running', run: 'r1' });
+		const fuselage = yield* create_fuselage({
+			operation_outputs: { automations: {} },
+			base: 'https://workspace.test',
+			actor: null,
+			policies: [],
+			locale: 'en',
+			fetch
+		});
+		expect(yield* fuselage.native_act({ 'jobs.create': [{ title: 'slow' }] })).toEqual({
+			kind: 'running',
+			run: 'r1'
+		});
 		expect(status_of({ kind: 'running', run: 'r1' })).toBe(202);
 	})
 );

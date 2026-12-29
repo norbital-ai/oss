@@ -10,11 +10,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 	import type { Value } from '../kinds/kind.js';
 	import { initial, problems } from '../kinds/kind.js';
 	import type { Row, Values } from './types.js';
-	import {
-		editableFields,
-		editableRelations,
-		type Toolbar
-	} from './ViewToolbar.svelte';
+	import { editableFields, editableRelations, type Toolbar } from './ViewToolbar.svelte';
 	import BulkRelation, { childFields, NO_LINKS, type Links } from './BulkRelation.svelte';
 	import { attach, fork } from '../effect/index.js';
 	import { by_id, first_of, page_of, request_json } from '../read/request.js';
@@ -105,10 +101,14 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 	let editOpen = $state(false);
 	let editValues = $state<Values>({});
 	let editLinks = $state<Readonly<Record<string, Links>>>({});
-	let updateState = $state<{ state: 'idle' } | { state: 'pending' } | { state: 'failed'; message: string }>({
+	let updateState = $state<
+		{ state: 'idle' } | { state: 'pending' } | { state: 'failed'; message: string }
+	>({
 		state: 'idle'
 	});
-	let deleteState = $state<{ state: 'idle' } | { state: 'pending' } | { state: 'failed'; message: string }>({
+	let deleteState = $state<
+		{ state: 'idle' } | { state: 'pending' } | { state: 'failed'; message: string }
+	>({
 		state: 'idle'
 	});
 
@@ -307,7 +307,9 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 												code: 'not_found',
 												message: msg(words, 'record.not_found')
 											})
-										: actOutcome(fuselage.act({ [`${model}.delete`]: [{ target: targetOf(row) }] }));
+										: actOutcome(
+												fuselage.act({ [`${model}.delete`]: [{ target: targetOf(row) }] })
+											);
 								})
 							)
 						).pipe(
@@ -410,7 +412,9 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 													class="size-3"
 													label={msg(words, 'view.running')}
 												/>{:else}<Glyph name="pencil" class="size-3.5" />{/if}
-											<span class="hidden @[27rem]/acts:inline">{msg(words, 'view.editButton')}</span>
+											<span class="hidden @[27rem]/acts:inline"
+												>{msg(words, 'view.editButton')}</span
+											>
 										</Button>
 									{/snippet}
 								</Tooltip>
@@ -440,127 +444,128 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 						class="max-h-[min(65dvh,32rem)] w-[min(24rem,calc(100vw-1rem))] overflow-y-auto p-3"
 						data-bulk-edit-panel
 					>
-					<form
-						class="grid gap-3"
-						data-bulk-update
-						onsubmit={(event) => {
-							event.preventDefault();
-							if (event.currentTarget.querySelector('[aria-invalid="true"]') === null)
-								updateSelected();
-						}}
-					>
-						<div class="grid gap-0.5">
-							<p class="text-foreground text-sm font-medium">{msg(words, 'view.editSelected')}</p>
-							<p class="text-meta" data-bulk-update-count>
-								{msg(words, 'view.editSelectedSummary', { n: selected.length })}
-							</p>
-						</div>
-						{#each editFields as field (field.name)}
-							{@const chosen = Object.hasOwn(editValues, field.name)}
-							<div class="grid min-w-0 gap-1.5" data-bulk-update-field={field.name}>
-								<div class="flex min-h-11 items-center gap-2 text-sm font-medium @xl:min-h-8">
-									<Checkbox
-										id={`${editorId}-${field.name}-choose`}
-										checked={chosen}
-										disabled={updateState.state === 'pending'}
-										on_checked_change={(checked) => chooseEdit(field, checked)}
-										data-bulk-update-choose={field.name}
-									/>
-									<label
-										class="flex min-h-11 flex-1 items-center @xl:min-h-8"
-										for={`${editorId}-${field.name}-choose`}
-										id={`${editorId}-${field.name}-label`}
-									>
-										{field.kind.label ?? pathLabel(catalog, model, field.name, fieldWords)}
-									</label>
-								</div>
-								{#if chosen}
-									<label class="sr-only" for={`${editorId}-${field.name}`}
-										>{field.kind.label ?? pathLabel(catalog, model, field.name, fieldWords)}</label
-									>
-									<Editor
-										{ctx}
-										kind={field.kind}
-										value={editValues[field.name] ?? null}
-										on_change={(value) => (editValues = { ...editValues, [field.name]: value })}
-										name={field.name}
-										id={`${editorId}-${field.name}`}
-										labelledby={`${editorId}-${field.name}-label`}
-										row={editSet}
-										relation={field.relation}
-										errors={editProblems}
-										disabled={updateState.state === 'pending'}
-									/>
-									{#if field.kind.optional}
-										<Button
-											type="button"
-											variant="ghost"
-											class="justify-self-start"
-											disabled={updateState.state === 'pending'}
-											onclick={() => (editValues = { ...editValues, [field.name]: null })}
-										>
-											{msg(words, 'view.clearValue')}
-										</Button>
-									{/if}
-									{#if editProblems.get(field.name)}
-										<p role="alert" class="text-destructive text-xs">
-											{words.t(editProblems.get(field.name) ?? '')}
-										</p>
-									{/if}
-								{/if}
-							</div>
-						{/each}
-						{#each editRelations as { name, child } (name)}
-							{@const chosen = Object.hasOwn(editLinks, name)}
-							<div class="grid min-w-0 gap-1.5" data-bulk-update-field={name}>
-								<div class="flex min-h-11 items-center gap-2 text-sm font-medium @xl:min-h-8">
-									<Checkbox
-										id={`${editorId}-${name}-choose`}
-										checked={chosen}
-										disabled={updateState.state === 'pending'}
-										on_checked_change={(checked) => chooseLinks(name, checked)}
-										data-bulk-update-choose={name}
-									/>
-									<label
-										class="flex min-h-11 flex-1 items-center @xl:min-h-8"
-										for={`${editorId}-${name}-choose`}
-									>
-										{pathLabel(catalog, model, name, fieldWords)}
-									</label>
-								</div>
-								{#if chosen}
-									<BulkRelation
-										{ctx}
-										{name}
-										{child}
-										parent_id={editParent}
-										value={editLinks[name] ?? NO_LINKS}
-										on_change={(next) => (editLinks = { ...editLinks, [name]: next })}
-										id={`${editorId}-${name}`}
-										errors={editProblems}
-										disabled={updateState.state === 'pending'}
-									/>
-								{/if}
-							</div>
-						{/each}
-						{#if updateState.state === 'failed'}
-							<p role="alert" class="text-destructive text-xs" data-bulk-error>
-								{updateState.message}
-							</p>
-						{/if}
-						<Button
-							type="submit"
-							class="justify-self-end"
-							disabled={!editReady || updateState.state === 'pending'}
-							aria-busy={updateState.state === 'pending'}
-							data-bulk-update-submit
+						<form
+							class="grid gap-3"
+							data-bulk-update
+							onsubmit={(event) => {
+								event.preventDefault();
+								if (event.currentTarget.querySelector('[aria-invalid="true"]') === null)
+									updateSelected();
+							}}
 						>
-							{#if updateState.state === 'pending'}<Spinner
-									label={msg(words, 'view.running')}
-								/>{/if}
-							{msg(words, 'view.applySelected', { n: selected.length })}
-						</Button>
-					</form>
+							<div class="grid gap-0.5">
+								<p class="text-foreground text-sm font-medium">{msg(words, 'view.editSelected')}</p>
+								<p class="text-meta" data-bulk-update-count>
+									{msg(words, 'view.editSelectedSummary', { n: selected.length })}
+								</p>
+							</div>
+							{#each editFields as field (field.name)}
+								{@const chosen = Object.hasOwn(editValues, field.name)}
+								<div class="grid min-w-0 gap-1.5" data-bulk-update-field={field.name}>
+									<div class="flex min-h-11 items-center gap-2 text-sm font-medium @xl:min-h-8">
+										<Checkbox
+											id={`${editorId}-${field.name}-choose`}
+											checked={chosen}
+											disabled={updateState.state === 'pending'}
+											on_checked_change={(checked) => chooseEdit(field, checked)}
+											data-bulk-update-choose={field.name}
+										/>
+										<label
+											class="flex min-h-11 flex-1 items-center @xl:min-h-8"
+											for={`${editorId}-${field.name}-choose`}
+											id={`${editorId}-${field.name}-label`}
+										>
+											{field.kind.label ?? pathLabel(catalog, model, field.name, fieldWords)}
+										</label>
+									</div>
+									{#if chosen}
+										<label class="sr-only" for={`${editorId}-${field.name}`}
+											>{field.kind.label ??
+												pathLabel(catalog, model, field.name, fieldWords)}</label
+										>
+										<Editor
+											{ctx}
+											kind={field.kind}
+											value={editValues[field.name] ?? null}
+											on_change={(value) => (editValues = { ...editValues, [field.name]: value })}
+											name={field.name}
+											id={`${editorId}-${field.name}`}
+											labelledby={`${editorId}-${field.name}-label`}
+											row={editSet}
+											relation={field.relation}
+											errors={editProblems}
+											disabled={updateState.state === 'pending'}
+										/>
+										{#if field.kind.optional}
+											<Button
+												type="button"
+												variant="ghost"
+												class="justify-self-start"
+												disabled={updateState.state === 'pending'}
+												onclick={() => (editValues = { ...editValues, [field.name]: null })}
+											>
+												{msg(words, 'view.clearValue')}
+											</Button>
+										{/if}
+										{#if editProblems.get(field.name)}
+											<p role="alert" class="text-destructive text-xs">
+												{words.t(editProblems.get(field.name) ?? '')}
+											</p>
+										{/if}
+									{/if}
+								</div>
+							{/each}
+							{#each editRelations as { name, child } (name)}
+								{@const chosen = Object.hasOwn(editLinks, name)}
+								<div class="grid min-w-0 gap-1.5" data-bulk-update-field={name}>
+									<div class="flex min-h-11 items-center gap-2 text-sm font-medium @xl:min-h-8">
+										<Checkbox
+											id={`${editorId}-${name}-choose`}
+											checked={chosen}
+											disabled={updateState.state === 'pending'}
+											on_checked_change={(checked) => chooseLinks(name, checked)}
+											data-bulk-update-choose={name}
+										/>
+										<label
+											class="flex min-h-11 flex-1 items-center @xl:min-h-8"
+											for={`${editorId}-${name}-choose`}
+										>
+											{pathLabel(catalog, model, name, fieldWords)}
+										</label>
+									</div>
+									{#if chosen}
+										<BulkRelation
+											{ctx}
+											{name}
+											{child}
+											parent_id={editParent}
+											value={editLinks[name] ?? NO_LINKS}
+											on_change={(next) => (editLinks = { ...editLinks, [name]: next })}
+											id={`${editorId}-${name}`}
+											errors={editProblems}
+											disabled={updateState.state === 'pending'}
+										/>
+									{/if}
+								</div>
+							{/each}
+							{#if updateState.state === 'failed'}
+								<p role="alert" class="text-destructive text-xs" data-bulk-error>
+									{updateState.message}
+								</p>
+							{/if}
+							<Button
+								type="submit"
+								class="justify-self-end"
+								disabled={!editReady || updateState.state === 'pending'}
+								aria-busy={updateState.state === 'pending'}
+								data-bulk-update-submit
+							>
+								{#if updateState.state === 'pending'}<Spinner
+										label={msg(words, 'view.running')}
+									/>{/if}
+								{msg(words, 'view.applySelected', { n: selected.length })}
+							</Button>
+						</form>
 					</Popover.Content>
 				</Popover.Root>
 			{:else}

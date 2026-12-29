@@ -64,7 +64,10 @@ export const ConversationListRow = Schema.Struct({
 	thread: Text,
 	/** A DM's member, by name, when the sender is one: the selector reads "Dion (+65 9238 8112)". */
 	peer: Text,
-	archived_at: Text
+	archived_at: Text,
+	indicator: Schema.optionalKey(
+		Schema.NullOr(Schema.Literals(['question', 'approval', 'done', 'error']))
+	)
 });
 /** Reads and capture projection decode the same native list row. */
 export const conversationRow = (row: typeof ConversationListRow.Type): { [k: string]: Json } => {
@@ -87,6 +90,7 @@ export const conversationRow = (row: typeof ConversationListRow.Type): { [k: str
 		thread: row.thread ?? null,
 		peer: row.peer ?? null,
 		// a live list drops it, the archived list shows it
-		archived: row.archived_at != null
+		archived: row.archived_at != null,
+		...(row.indicator === undefined ? {} : { indicator: row.indicator })
 	};
 };

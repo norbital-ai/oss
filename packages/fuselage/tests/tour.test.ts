@@ -45,10 +45,20 @@ it('plans "show me around" from the catalogue alone: each top-level sidebar item
 	const targets: TourTarget[] = [
 		{ id: 'nav:time', label: 'Time', groups: [] },
 		{ id: 'page:/app/time', label: 'Time / Work', path: '/app/time', parent: 'nav:time' },
-		{ id: 'page:/app/time#import', label: 'Import spreadsheet', path: '/app/time', parent: 'page:/app/time' },
+		{
+			id: 'page:/app/time#import',
+			label: 'Import spreadsheet',
+			path: '/app/time',
+			parent: 'page:/app/time'
+		},
 		{ id: 'nav:hr', label: 'HR', groups: [] },
 		{ id: 'nav:hr/dashboard', label: 'Dashboard', groups: ['hr'], parent: 'nav:hr' },
-		{ id: 'page:/app/hr/dashboard', label: 'HR / Dashboard', path: '/app/hr/dashboard', parent: 'nav:hr/dashboard' },
+		{
+			id: 'page:/app/hr/dashboard',
+			label: 'HR / Dashboard',
+			path: '/app/hr/dashboard',
+			parent: 'nav:hr/dashboard'
+		},
 		{ id: 'more', label: 'More' }
 	];
 	const steps = overview(targets);
@@ -64,7 +74,11 @@ it('plans "show me around" from the catalogue alone: each top-level sidebar item
 	expect(steps.at(-1)?.caption).toBe('The HR / Dashboard page.');
 	expect(overview(targets, 'zh-CN')[0]?.caption).toBe('侧边栏中的“Time”。');
 	// as many as one outline walks, and nothing to walk is no overview
-	const many = Array.from({ length: 30 }, (_, i): TourTarget => ({ id: `nav:a${i}`, label: `A${i}`, groups: [] }));
+	const many = Array.from({ length: 30 }, (_, i): TourTarget => ({
+		id: `nav:a${i}`,
+		label: `A${i}`,
+		groups: []
+	}));
 	expect(overview(many)).toHaveLength(12);
 	expect(overview([])).toEqual([]);
 });
@@ -87,7 +101,10 @@ it('finishes a menu reveal on the link named in the goal and the caption', () =>
 	] satisfies TourTarget[];
 	const reply = [{ id: 'more', caption: 'Open More to reveal the Organization link.' }];
 	const goal = 'Show me the Organization link in More and leave it open.';
-	expect(preflight(reply, menu, 'en', goal)?.map((s) => s.id)).toEqual(['more', 'link:organization']);
+	expect(preflight(reply, menu, 'en', goal)?.map((s) => s.id)).toEqual([
+		'more',
+		'link:organization'
+	]);
 	expect(preflight(reply, menu.slice(0, 1), 'en', goal)).toEqual(reply);
 	expect(preflight(reply, menu, 'en', 'Show me More')).toEqual(reply);
 	const bothLabels = 'More has Organization and Integrations.';
@@ -153,25 +170,48 @@ it('filters tenant controls and metrics using the member’s actual grants', () 
 		],
 		catalog: { entry: { label: [], fields: {} } }
 	};
-	const hrNav: typeof access.nav = [{
-		kind: 'group', name: 'hr_controller', title: 'HR Controller', icon: 'users', href: '/app/hr_controller',
-		children: [{
-			kind: 'app', name: 'hr_controller/dashboard', title: 'app.dashboard', description: '', icon: 'chart',
-			href: '/app/hr_controller/dashboard',
-			pages: [{ name: 'dashboard', title: 'page.dashboard', href: '/app/hr_controller/dashboard' }]
-		}]
-	}];
+	const hrNav: typeof access.nav = [
+		{
+			kind: 'group',
+			name: 'hr_controller',
+			title: 'HR Controller',
+			icon: 'users',
+			href: '/app/hr_controller',
+			children: [
+				{
+					kind: 'app',
+					name: 'hr_controller/dashboard',
+					title: 'app.dashboard',
+					description: '',
+					icon: 'chart',
+					href: '/app/hr_controller/dashboard',
+					pages: [
+						{ name: 'dashboard', title: 'page.dashboard', href: '/app/hr_controller/dashboard' }
+					]
+				}
+			]
+		}
+	];
 	const dashboard = tourTargets({ ...access, nav: hrNav }, false, (key) =>
 		key === 'app.dashboard' || key === 'page.dashboard' ? 'Dashboard' : key
 	);
 	const outline = verifiedOutline(
-		{ outcome: 'route', steps: [{ id: 'page:/app/hr_controller/dashboard', caption: 'Open the dashboard.' }] },
-		dashboard, 'en', 'Show me the HR dashboard'
+		{
+			outcome: 'route',
+			steps: [{ id: 'page:/app/hr_controller/dashboard', caption: 'Open the dashboard.' }]
+		},
+		dashboard,
+		'en',
+		'Show me the HR dashboard'
 	);
 	expect(outline?.outcome === 'route' ? outline.steps.map((step) => step.id) : []).toEqual([
-		'nav:hr_controller', 'nav:hr_controller/dashboard', 'page:/app/hr_controller/dashboard'
+		'nav:hr_controller',
+		'nav:hr_controller/dashboard',
+		'page:/app/hr_controller/dashboard'
 	]);
-	expect(dashboard.find((t) => t.id === 'page:/app/hr_controller/dashboard')?.label).toBe('HR Controller / Dashboard');
+	expect(dashboard.find((t) => t.id === 'page:/app/hr_controller/dashboard')?.label).toBe(
+		'HR Controller / Dashboard'
+	);
 	expect(tourTargets(access).find((t) => t.id === 'page:/app/time')?.label).toBe('Time / Work');
 
 	const ids = (b: typeof access) => tourTargets(b).map((t) => t.id);
@@ -193,33 +233,62 @@ it('filters tenant controls and metrics using the member’s actual grants', () 
 	// the view's own actions-menu landmark is the step that opens the menu, however the page orders them
 	const declared: typeof access.nav = [
 		{
-			kind: 'app', icon: 'clock', name: 'time', title: 'Time', description: 'Time tracking', href: '/app/time',
-			pages: [{
-				name: 'time', title: 'Work', href: '/app/time',
-				landmarks: {
-					import: { label: 'Import spreadsheet', model: 'entry', access: 'read', toolbar: 'roster' },
-					'roster:actions': { label: 'Roster actions', model: 'entry', access: 'read' }
+			kind: 'app',
+			icon: 'clock',
+			name: 'time',
+			title: 'Time',
+			description: 'Time tracking',
+			href: '/app/time',
+			pages: [
+				{
+					name: 'time',
+					title: 'Work',
+					href: '/app/time',
+					landmarks: {
+						import: {
+							label: 'Import spreadsheet',
+							model: 'entry',
+							access: 'read',
+							toolbar: 'roster'
+						},
+						'roster:actions': { label: 'Roster actions', model: 'entry', access: 'read' }
+					}
 				}
-			}]
+			]
 		}
 	];
-	const menu = tourTargets({ ...access, nav: declared }).filter((t) => t.id.startsWith('page:/app/time#'));
+	const menu = tourTargets({ ...access, nav: declared }).filter((t) =>
+		t.id.startsWith('page:/app/time#')
+	);
 	expect(menu.map(({ id, label, parent }) => ({ id, label, parent }))).toEqual([
 		{ id: 'page:/app/time#roster:actions', label: 'Roster actions', parent: 'page:/app/time' },
-		{ id: 'page:/app/time#import', label: 'Import spreadsheet', parent: 'page:/app/time#roster:actions' }
+		{
+			id: 'page:/app/time#import',
+			label: 'Import spreadsheet',
+			parent: 'page:/app/time#roster:actions'
+		}
 	]);
 });
 
 it('admits each of the four outcomes only in its own strict shape and rejects contradictory payloads', () => {
-	const dashboard = { id: 'page:/app/hr_controller/dashboard', label: 'HR dashboard', path: '/app/hr_controller/dashboard' };
+	const dashboard = {
+		id: 'page:/app/hr_controller/dashboard',
+		label: 'HR dashboard',
+		path: '/app/hr_controller/dashboard'
+	};
 	const step = { id: dashboard.id, caption: 'Here are your workforce metrics.' };
 	const ask = (goal: string, reply: unknown) => verifiedOutline(reply, [dashboard], 'en', goal);
 	const route = { outcome: 'route', steps: [step] };
 	// a direct route carries steps only — never a note or message
-	expect(ask('Show attendance metrics on the HR dashboard', route)).toEqual({ outcome: 'route', steps: [step] });
+	expect(ask('Show attendance metrics on the HR dashboard', route)).toEqual({
+		outcome: 'route',
+		steps: [step]
+	});
 	expect(ask('Show me around', { ...route, note: 'There is no direct way.' })).toBeNull();
 	expect(ask('Show me around', { ...route, message: 'Here is a summary.' })).toBeNull();
-	expect(ask('x', { ...route, steps: [step, { id: 'missing', caption: 'Invalid target' }] })).toBeNull();
+	expect(
+		ask('x', { ...route, steps: [step, { id: 'missing', caption: 'Invalid target' }] })
+	).toBeNull();
 	expect(ask('x', { ...route, steps: [] })).toBeNull();
 	// a workaround requires a non-empty note and valid steps
 	expect(
@@ -234,20 +303,34 @@ it('admits each of the four outcomes only in its own strict shape and rejects co
 		steps: [step]
 	});
 	expect(ask('Export payroll', { outcome: 'workaround', note: '   ', steps: [step] })).toBeNull();
-	expect(ask('Export payroll', { outcome: 'workaround', note: 'Use dashboard.', steps: [] })).toBeNull();
-	expect(ask('Export payroll', { outcome: 'workaround', message: 'Wrong key', steps: [step] })).toBeNull();
+	expect(
+		ask('Export payroll', { outcome: 'workaround', note: 'Use dashboard.', steps: [] })
+	).toBeNull();
+	expect(
+		ask('Export payroll', { outcome: 'workaround', message: 'Wrong key', steps: [step] })
+	).toBeNull();
 	// missing and gibberish carry message alone and reject steps
-	expect(ask('Track inventory', { outcome: 'missing', message: 'No inventory records yet.' })).toEqual({
+	expect(
+		ask('Track inventory', { outcome: 'missing', message: 'No inventory records yet.' })
+	).toEqual({
 		outcome: 'missing',
 		message: 'No inventory records yet.'
 	});
-	expect(ask('Track inventory', { outcome: 'missing', message: 'No inventory records yet.', steps: [step] })).toBeNull();
+	expect(
+		ask('Track inventory', {
+			outcome: 'missing',
+			message: 'No inventory records yet.',
+			steps: [step]
+		})
+	).toBeNull();
 	expect(ask('Track inventory', { outcome: 'missing', message: '   ' })).toBeNull();
 	expect(ask('asdf qwer', { outcome: 'gibberish', message: 'That is not a request.' })).toEqual({
 		outcome: 'gibberish',
 		message: 'That is not a request.'
 	});
-	expect(ask('asdf qwer', { outcome: 'gibberish', message: 'Not a request.', steps: [] })).toBeNull();
+	expect(
+		ask('asdf qwer', { outcome: 'gibberish', message: 'Not a request.', steps: [] })
+	).toBeNull();
 	// a named shell control this member cannot reach is missing, whatever the model proposed
 	const denied = 'Show me the administrator workspace metrics in Command center.';
 	expect(ask(denied, route)).toEqual({ outcome: 'missing', message: '' });
@@ -369,7 +452,13 @@ it('restores previous page paths on back and returns to the origin page on repea
 	expect(
 		tours.move(
 			'member',
-			{ session: 'session', tab: 'tab', path: '/settings/integrations', revision: 3, direction: 'ack' },
+			{
+				session: 'session',
+				tab: 'tab',
+				path: '/settings/integrations',
+				revision: 3,
+				direction: 'ack'
+			},
 			choices,
 			15
 		)?.revision
@@ -377,7 +466,13 @@ it('restores previous page paths on back and returns to the origin page on repea
 	// back to step 0: restores /app/dashboard
 	const back = tours.move(
 		'member',
-		{ session: 'session', tab: 'tab', path: '/settings/integrations', revision: 4, direction: 'back' },
+		{
+			session: 'session',
+			tab: 'tab',
+			path: '/settings/integrations',
+			revision: 4,
+			direction: 'back'
+		},
 		choices,
 		16
 	);
@@ -407,7 +502,13 @@ it('restores previous page paths on back and returns to the origin page on repea
 	expect(
 		tours.move(
 			'member',
-			{ session: 'session', tab: 'tab', path: '/settings/integrations', revision: 7, direction: 'ack' },
+			{
+				session: 'session',
+				tab: 'tab',
+				path: '/settings/integrations',
+				revision: 7,
+				direction: 'ack'
+			},
 			choices,
 			19
 		)?.revision
@@ -416,14 +517,26 @@ it('restores previous page paths on back and returns to the origin page on repea
 	expect(
 		tours.move(
 			'member',
-			{ session: 'session', tab: 'tab', path: '/settings/integrations', revision: 8, direction: 'repeat' },
+			{
+				session: 'session',
+				tab: 'tab',
+				path: '/settings/integrations',
+				revision: 8,
+				direction: 'repeat'
+			},
 			[],
 			20
 		)
 	).toBeNull();
 	const repeated = tours.move(
 		'member',
-		{ session: 'session', tab: 'tab', path: '/settings/integrations', revision: 8, direction: 'repeat' },
+		{
+			session: 'session',
+			tab: 'tab',
+			path: '/settings/integrations',
+			revision: 8,
+			direction: 'repeat'
+		},
 		choices,
 		21
 	);

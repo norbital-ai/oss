@@ -44,7 +44,15 @@ Edits date, instant or clock ranges, singly or as an array, at the requested pre
 		/>{:else}<PeriodInput {...props} {id} {of} value={item} on_change={change} />{/if}
 {/snippet}
 {#if list !== null}
-	<TimeList values={list} {on_change} empty={null} id={props.id} readonly={props.readonly} disabled={props.disabled} range>
+	<TimeList
+		values={list}
+		{on_change}
+		empty={null}
+		id={props.id}
+		readonly={props.readonly}
+		disabled={props.disabled}
+		range
+	>
 		{#snippet item(value, change, id)}{@render single(value, change, id)}{/snippet}
 	</TimeList>
 {:else}{@render single(value, (next) => on_change(next), props.id)}{/if}

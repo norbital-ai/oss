@@ -44,7 +44,12 @@ const RESULT: { readonly [tool: string]: (result: Fields, input: Json) => string
 		const errors = typeof failing === 'number' ? failing : 0;
 		return `${errors} ${plural(errors, 'error')}`;
 	},
-	workspace_test: ({ state, total }) => counted(state, total, 'tests')
+	workspace_verify: ({ ok, specs }) =>
+		typeof ok === 'boolean'
+			? ok
+				? counted('verified', specs, 'specs')
+				: 'verification failed'
+			: undefined
 };
 /** What a tool that only looks something up was asked for. */
 const ASKED: { readonly [tool: string]: (input: Fields) => string | undefined } = {

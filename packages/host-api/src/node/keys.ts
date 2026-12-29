@@ -22,7 +22,9 @@ export function keys_port(key: Uint8Array): KeysPort {
 		Result.getOrElse(
 			Result.try(() => {
 				// a fixed tag length: a truncated envelope's short tag is refused, never checked as a shorter tag
-				const decipher = createDecipheriv('aes-256-gcm', key, sealed.subarray(0, 12), { authTagLength: 16 }).setAAD(aad);
+				const decipher = createDecipheriv('aes-256-gcm', key, sealed.subarray(0, 12), {
+					authTagLength: 16
+				}).setAAD(aad);
 				decipher.setAuthTag(sealed.subarray(12, 28));
 				return new Uint8Array(
 					Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()])

@@ -24,14 +24,24 @@ const answer = (call: Call) =>
 			: call.url.includes('pagination_token=p2')
 				? json({
 						data: [
-							{ id: 'd2', text: 'in the window', sender_id: '2', created_at: '2026-10-01T10:00:00.000Z' },
+							{
+								id: 'd2',
+								text: 'in the window',
+								sender_id: '2',
+								created_at: '2026-10-01T10:00:00.000Z'
+							},
 							{ id: 'd1', text: 'too old', sender_id: '2', created_at: '2026-09-01T10:00:00.000Z' }
 						]
 					})
 				: call.url.includes('/dm_events')
 					? json({
 							data: [
-								{ id: 'd4', text: 'newest', sender_id: '2', created_at: '2026-10-03T10:00:00.000Z' },
+								{
+									id: 'd4',
+									text: 'newest',
+									sender_id: '2',
+									created_at: '2026-10-03T10:00:00.000Z'
+								},
 								{ id: 'd3', text: 'mine', sender_id: '1', created_at: '2026-10-02T10:00:00.000Z' }
 							],
 							meta: { next_token: 'p2' }
@@ -42,7 +52,12 @@ const answer = (call: Call) =>
 const mention = JSON.stringify({
 	data: {
 		event_type: 'post.mention.create',
-		payload: { id: 'p1', text: '@norbot hi', author_id: '2', created_at: '2026-10-01T10:00:00.000Z' },
+		payload: {
+			id: 'p1',
+			text: '@norbot hi',
+			author_id: '2',
+			created_at: '2026-10-01T10:00:00.000Z'
+		},
 		includes: { users: [{ id: '2', name: 'Mei', username: 'mei' }] }
 	}
 });
@@ -87,7 +102,9 @@ const oauthHolds = (call: Call, method: string) => {
 		.sort()
 		.join('&');
 	const base = `${method}&${encode(url.origin + url.pathname)}&${encode(params)}`;
-	return createHmac('sha1', 'consumer-secret&token-secret').update(base).digest('base64') === signature;
+	return (
+		createHmac('sha1', 'consumer-secret&token-secret').update(base).digest('base64') === signature
+	);
 };
 
 describe('X', () => {
@@ -210,7 +227,9 @@ describe('X', () => {
 				call.url.endsWith('/2/tweets') ? json({ title: 'Forbidden' }, 403) : answer(call)
 			);
 			const h = yield* connected(x, settings);
-			const failure = yield* Effect.flip(required(h.link.send)({ to: 'post:p1', text: 'Hello' }, []));
+			const failure = yield* Effect.flip(
+				required(h.link.send)({ to: 'post:p1', text: 'Hello' }, [])
+			);
 			expect(failure.message).toContain('403');
 		})
 	);
@@ -241,7 +260,9 @@ describe('X', () => {
 			});
 			expect(oauthHolds(required(api.calls.at(-1)), 'GET')).toBe(true);
 			expect(
-				yield* Effect.promise(() => required(connection.history)('post:p1', '2026-09-15T00:00:00.000Z'))
+				yield* Effect.promise(() =>
+					required(connection.history)('post:p1', '2026-09-15T00:00:00.000Z')
+				)
 			).toEqual({ messages: [], complete: false });
 		})
 	);

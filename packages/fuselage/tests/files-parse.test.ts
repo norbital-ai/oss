@@ -52,7 +52,9 @@ describe('built-in parsers', () => {
 
 	it('xlsx: a cell formatted as a date, a time or both reaches a text column as a person writes it; a plain number stays', () => {
 		// a workbook as a spreadsheet program saves it: each dated cell is a serial whose style names its number format
-		const book = new Uint8Array(readFileSync(new URL('./fixtures/files/clock.xlsx', import.meta.url)));
+		const book = new Uint8Array(
+			readFileSync(new URL('./fixtures/files/clock.xlsx', import.meta.url))
+		);
 		const fields: Fields = {
 			at: { kind: 'text' },
 			start: { kind: 'text' },
@@ -191,17 +193,23 @@ describe('built-in parsers', () => {
 			person: { kind: 'text' },
 			work_day: { kind: 'date' }
 		};
-		expect(parseBuiltin('csv', text('employee,work_day\nann,2026-01-02\n'), fields, {
-			required: ['employee', 'work_day'], tz: 'UTC',
-			captions: { employee: 'Personne', person: 'employee' }
-		})).toEqual({
+		expect(
+			parseBuiltin('csv', text('employee,work_day\nann,2026-01-02\n'), fields, {
+				required: ['employee', 'work_day'],
+				tz: 'UTC',
+				captions: { employee: 'Personne', person: 'employee' }
+			})
+		).toEqual({
 			records: [{ employee: 'ann', work_day: '2026-01-02', $at: 2 }],
 			findings: []
 		});
-		expect(parseBuiltin('csv', text('Personne,person,work_day\nann,bob,2026-01-02\n'), fields, {
-			required: ['employee', 'person', 'work_day'], tz: 'UTC',
-			captions: { employee: 'Personne', person: 'employee' }
-		})).toEqual({
+		expect(
+			parseBuiltin('csv', text('Personne,person,work_day\nann,bob,2026-01-02\n'), fields, {
+				required: ['employee', 'person', 'work_day'],
+				tz: 'UTC',
+				captions: { employee: 'Personne', person: 'employee' }
+			})
+		).toEqual({
 			records: [{ employee: 'ann', person: 'bob', work_day: '2026-01-02', $at: 2 }],
 			findings: []
 		});

@@ -44,37 +44,40 @@ const counting = () => {
 };
 
 describe('over a long life', () => {
-	it.live('thousands of deliveries from different people leave the heap where it was', () =>
-		Effect.gen(function* () {
-			yield* platformApi(() => json({ userId: 'bot', displayName: 'Bot' }));
-			const h = yield* connected(line, { channelAccessToken: 'token', channelSecret: 'secret' });
-			const deliver = (n: number) =>
-				Effect.gen(function* () {
-					const body = JSON.stringify({
-						destination: 'bot',
-						events: [
-							{
-								type: 'message',
-								mode: 'active',
-								timestamp: 1_790_000_000_000 + n,
-								webhookEventId: `e${n}`,
-								deliveryContext: { isRedelivery: false },
-								source: { type: 'user', userId: `U${n}` },
-								message: { id: `m${n}`, type: 'text', quoteToken: 'q', text: 'x'.repeat(500) }
-							}
-						]
+	it.live(
+		'thousands of deliveries from different people leave the heap where it was',
+		() =>
+			Effect.gen(function* () {
+				yield* platformApi(() => json({ userId: 'bot', displayName: 'Bot' }));
+				const h = yield* connected(line, { channelAccessToken: 'token', channelSecret: 'secret' });
+				const deliver = (n: number) =>
+					Effect.gen(function* () {
+						const body = JSON.stringify({
+							destination: 'bot',
+							events: [
+								{
+									type: 'message',
+									mode: 'active',
+									timestamp: 1_790_000_000_000 + n,
+									webhookEventId: `e${n}`,
+									deliveryContext: { isRedelivery: false },
+									source: { type: 'user', userId: `U${n}` },
+									message: { id: `m${n}`, type: 'text', quoteToken: 'q', text: 'x'.repeat(500) }
+								}
+							]
+						});
+						yield* required(h.link.webhook)(
+							webhook(body, { 'x-line-signature': hmac('secret', body, 'base64') })
+						);
+						h.events.length = 0;
 					});
-					yield* required(h.link.webhook)(
-						webhook(body, { 'x-line-signature': hmac('secret', body, 'base64') })
-					);
-					h.events.length = 0;
-				});
-			for (let n = 0; n < 2000; n += 1) yield* deliver(n);
-			const before = heap();
-			for (let n = 2000; n < 12_000; n += 1) yield* deliver(n);
-			expect(heap() - before).toBeLessThan(2_000_000);
-		})
-	, 60_000);
+				for (let n = 0; n < 2000; n += 1) yield* deliver(n);
+				const before = heap();
+				for (let n = 2000; n < 12_000; n += 1) yield* deliver(n);
+				expect(heap() - before).toBeLessThan(2_000_000);
+			}),
+		60_000
+	);
 	it('what an adapter keeps per thread stops at its limit', () => {
 		const held = recent<string>();
 		for (let n = 0; n < 2000; n += 1) held.set(`t${n}`, 'x'.repeat(1000));

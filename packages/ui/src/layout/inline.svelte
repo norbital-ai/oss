@@ -44,7 +44,6 @@ A single non-wrapping row of children with a gap and alignment: a toolbar, a lab
 		children,
 		...restProps
 	}: InlineProps = $props();
-
 </script>
 
 <svelte:element

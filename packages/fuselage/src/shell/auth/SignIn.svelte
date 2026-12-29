@@ -183,7 +183,9 @@
 		'#a21caf'
 	] as const;
 	const hue = (s: string) =>
-		AVATAR_TONES[Math.abs([...s].reduce((h, c) => c.charCodeAt(0) + ((h << 5) - h), 0)) % AVATAR_TONES.length];
+		AVATAR_TONES[
+			Math.abs([...s].reduce((h, c) => c.charCodeAt(0) + ((h << 5) - h), 0)) % AVATAR_TONES.length
+		];
 
 	onMount(() => {
 		savedAccounts = readRecent();
@@ -196,7 +198,10 @@
 	 */
 	const hostSignIn = $derived.by(() => {
 		if (sso === undefined || !byEmail || methods.current?.signup.includes('email')) return null;
-		const url = URL.parse(sso, typeof location === 'undefined' ? 'http://localhost' : location.href);
+		const url = URL.parse(
+			sso,
+			typeof location === 'undefined' ? 'http://localhost' : location.href
+		);
 		if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:')) return null;
 		url.searchParams.set('lang', /^zh\b/i.test(locale) ? 'zh' : 'en');
 		if (asked.get('prompt') === 'select_account') url.searchParams.set('prompt', 'select_account');
@@ -340,7 +345,10 @@
 		name={workspace || handle}
 		title={t('Sign in')}
 	>
-		<div class="flex items-center justify-center gap-2 py-4 text-sm text-muted-foreground" role="status">
+		<div
+			class="flex items-center justify-center gap-2 py-4 text-sm text-muted-foreground"
+			role="status"
+		>
 			<Spinner class="size-4" />
 			<span>{t('Opening…')}</span>
 		</div>
@@ -356,7 +364,9 @@
 				: joins
 					? t('Sign in or sign up')
 					: t('Sign in')}
-		description={flow.step === 'code' ? t('Sent to {email}').replace('{email}', flow.target) : undefined}
+		description={flow.step === 'code'
+			? t('Sent to {email}').replace('{email}', flow.target)
+			: undefined}
 	>
 		<Stack gap="sm">
 			<form onsubmit={submit} bind:this={form} aria-busy={methods.loading || busy}>
@@ -415,7 +425,10 @@
 												onclick={changeAddress}
 												class="flex min-h-8 w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
 											>
-												<Icon name="lucide:user-plus" class="size-3.5 shrink-0 text-muted-foreground" />
+												<Icon
+													name="lucide:user-plus"
+													class="size-3.5 shrink-0 text-muted-foreground"
+												/>
 												<span class="min-w-0 flex-1 truncate">{t('Use another account')}</span>
 											</button>
 										</Stack>
@@ -440,7 +453,9 @@
 								aria-label={t('Choose an account')}
 							>
 								{#each matchingSaved as entry, index (entry)}
-									<div class="group/acct flex min-h-12 items-center gap-1 pr-2 transition-colors hover:bg-accent/60">
+									<div
+										class="group/acct flex min-h-12 items-center gap-1 pr-2 transition-colors hover:bg-accent/60"
+									>
 										<button
 											type="button"
 											onclick={() => pickSaved(entry)}
@@ -448,7 +463,9 @@
 										>
 											{@render accountAvatar(entry, 'size-8 text-xs')}
 											<span class="min-w-0 flex-1">
-												<span class="block truncate text-sm font-medium text-foreground">{entry}</span>
+												<span class="block truncate text-sm font-medium text-foreground"
+													>{entry}</span
+												>
 												{#if index === 0}
 													<span class="block text-xs text-muted-foreground">{t('Last used')}</span>
 												{/if}
@@ -516,7 +533,9 @@
 								/>
 							</Stack>
 						{/if}
-						<p id="sign-in-error" class="access-error text-sm text-destructive" role="alert">{error ?? ''}</p>
+						<p id="sign-in-error" class="access-error text-sm text-destructive" role="alert">
+							{error ?? ''}
+						</p>
 						{#if !showAccountChooser}
 							<Grid
 								tracks={!sent && current === 'phone' && methods.current?.whatsapp
@@ -529,7 +548,11 @@
 									class="access-action w-full"
 									disabled={methods.loading ||
 										busy ||
-										(sent ? code.length !== 6 : current === 'phone' ? phone === null : email === '')}
+										(sent
+											? code.length !== 6
+											: current === 'phone'
+												? phone === null
+												: email === '')}
 									onclick={() => (via = 'sms')}
 								>
 									<span class="access-progress" aria-hidden="true">

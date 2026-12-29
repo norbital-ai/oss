@@ -9,17 +9,28 @@ import {
 	Schema,
 	Stream
 } from 'effect';
-import { Argument, Command, Flag } from 'effect/cli';
+import { Command, Flag } from 'effect/cli';
 import { ChildProcess } from 'effect/process';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
-import { stripVTControlCharacters } from 'node:util';
 import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { FIRST_PARTY_BUNFIG } from '@norbital-ai/host-api';
 import { TemplateSource } from '../compiler/template.ts';
 import { read_artifact } from '@norbital-ai/fuselage/artifact';
 import { ReleaseJson, schemaSql } from '../compiler/artifact/index.ts';
-import { workers } from './test.ts';
+import {
+	LOCKFILE_NAMES,
+	detectPackageManager,
+	type LockfileName,
+	type PackageManager
+} from './toolchain.kernel.ts';
+
+const LOCKFILE_BY_PM: Readonly<Record<PackageManager, LockfileName>> = {
+	bun: 'bun.lock',
+	pnpm: 'pnpm-lock.yaml',
+	npm: 'package-lock.json',
+	yarn: 'yarn.lock'
+};
 
 const templateMetadataFile = 'norbital.template.json';
 /** What repo verbs read of any template, whatever Fuselage release it pins: its directory, handle and Fuselage pin. */
@@ -37,6 +48,7 @@ const localDependency = /^(?:workspace|catalog|file|link|portal):/;
 const Strings = Schema.Record(Schema.String, Schema.String);
 const Package = Schema.Struct({
 	private: Schema.optionalKey(Schema.Boolean),
+	packageManager: Schema.optionalKey(Schema.String),
 	scripts: Schema.optionalKey(Strings),
 	dependencies: Schema.optionalKey(Strings),
 	devDependencies: Schema.optionalKey(Strings),
@@ -239,10 +251,32 @@ export const unsatisfiedFirstPartyPeers = Effect.fnUntraced(function* (lockfile:
 	}
 	return [...new Set(problems)];
 });
+/** Resolves the package manager for `directory` from explicit override, `package.json#packageManager`, or lockfiles. */
+const packageManagerOf = Effect.fn('fuselage.packageManagerOf')(function* (
+	directory: string,
+	override?: string
+) {
+	const fs = yield* FileSystem.FileSystem;
+	const path = yield* Path.Path;
+	const pkgPath = path.join(directory, 'package.json');
+	let packageManagerField: string | undefined;
+	if (yield* fs.exists(pkgPath)) {
+		const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(Package))(
+			yield* fs.readFileString(pkgPath)
+		);
+		if (Option.isSome(decoded)) packageManagerField = decoded.value.packageManager;
+	}
+	const lockfiles: string[] = [];
+	for (const name of LOCKFILE_NAMES) {
+		if (yield* fs.exists(path.join(directory, name))) lockfiles.push(name);
+	}
+	return detectPackageManager({ override, packageManagerField, lockfiles });
+});
 /** A frozen install of a template's own pins, with the registry configuration only for its duration. */
 const installFrozen = Effect.fn('fuselage.templateInstall')(function* (
 	directory: string,
-	execute: TemplateRunner = run
+	execute: TemplateRunner = run,
+	pmOverride?: string
 ) {
 	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
@@ -251,7 +285,8 @@ const installFrozen = Effect.fn('fuselage.templateInstall')(function* (
 	yield* Effect.acquireRelease(fs.writeFileString(npmrc, credentials), () =>
 		fs.remove(npmrc).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
 	);
-	yield* execute('bun', ['install', '--frozen-lockfile'], { cwd: directory });
+	const { pm, frozenInstallArgs } = yield* packageManagerOf(directory, pmOverride);
+	yield* execute(pm, frozenInstallArgs, { cwd: directory });
 }, Effect.scoped);
 /**
  * A repo verb for one template on another Fuselage release, through that release's own `fuselage`: installed from the
@@ -262,11 +297,12 @@ const installFrozen = Effect.fn('fuselage.templateInstall')(function* (
 export const delegateTemplate = Effect.fn('fuselage.templatesDelegate')(function* (
 	template: Template,
 	args: readonly string[],
-	execute: TemplateRunner = run
+	execute: TemplateRunner = run,
+	pmOverride?: string
 ) {
 	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
-	yield* installFrozen(template.directory, execute).pipe(
+	yield* installFrozen(template.directory, execute, pmOverride).pipe(
 		Effect.catchTag('TemplateError', (error) =>
 			fail(
 				args[0] === 'lock'
@@ -307,22 +343,37 @@ const byRelease = Effect.fnUntraced(function* (templates: readonly Template[]) {
 export const checkTemplates = Effect.fn('fuselage.templatesCheck')(function* (
 	root: string = process.cwd(),
 	filter?: string,
-	delegate: TemplateDelegate = delegateTemplate
+	delegate: TemplateDelegate = delegateTemplate,
+	pmOverride?: string
 ) {
 	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
 	const all = yield* discoverTemplates(root);
 	const selected = filter === undefined ? all : yield* discoverTemplates(root, filter);
 	const { own, foreign } = yield* byRelease(selected);
-	for (const template of foreign) yield* delegate(template, ['check']);
+	for (const template of foreign)
+		yield* delegate(template, [
+			'check',
+			...(pmOverride === undefined ? [] : [`--pm=${pmOverride}`])
+		]);
 	for (const template of own) {
 		yield* json(TemplateSource, path.join(template.directory, templateMetadataFile));
 		const manifest = yield* json(Package, path.join(template.directory, 'package.json'));
 		if (manifest.private !== true)
 			return yield* fail(`Template ${template.slug} must remain a private application package.`);
-		for (const name of ['build', 'test'])
+		for (const name of ['build', 'verify'])
 			if (!manifest.scripts?.[name]?.trim())
 				return yield* fail(`Template ${template.slug} needs a ${name} script.`);
+		if (yield* fs.exists(path.join(template.directory, 'tests')))
+			return yield* fail(
+				`Template ${template.slug} still has a legacy tests/ directory; replace traditional workspace tests with src/service/**/+verify.tla.ts and fuselage verify.`
+			);
+		for (const cfg of ['vitest.config.ts', 'vitest.config.js', 'vitest.config.mts']) {
+			if (yield* fs.exists(path.join(template.directory, cfg)))
+				return yield* fail(
+					`Template ${template.slug} still has legacy ${cfg}; workspace tests are replaced by fuselage verify.`
+				);
+		}
 		if (!exactVersion.test(manifest.dependencies?.['@norbital-ai/fuselage'] ?? ''))
 			return yield* fail(
 				`Template ${template.slug} must pin @norbital-ai/fuselage to an exact version.`
@@ -346,20 +397,33 @@ export const checkTemplates = Effect.fn('fuselage.templatesCheck')(function* (
 						`${template.slug} depends on ${name}@${version} but does not exactly pin it`
 					);
 			}
-		const lock = path.join(template.directory, 'bun.lock');
-		if (!(yield* fs.exists(lock))) return yield* fail(`${template.slug}: missing bun.lock`);
-		const problems = yield* unsatisfiedFirstPartyPeers(yield* fs.readFileString(lock));
-		if (problems.length)
-			return yield* fail(
-				`Template ${template.slug} does not satisfy first-party peer pins:\n  ${problems.join('\n  ')}`
+		let existingLock: LockfileName | undefined;
+		for (const candidate of LOCKFILE_NAMES) {
+			if (yield* fs.exists(path.join(template.directory, candidate))) {
+				existingLock = candidate;
+				break;
+			}
+		}
+		if (existingLock === undefined) {
+			const { pm } = yield* packageManagerOf(template.directory, pmOverride);
+			return yield* fail(`${template.slug}: missing ${LOCKFILE_BY_PM[pm]}`);
+		}
+		if (existingLock === 'bun.lock') {
+			const problems = yield* unsatisfiedFirstPartyPeers(
+				yield* fs.readFileString(path.join(template.directory, existingLock))
 			);
+			if (problems.length)
+				return yield* fail(
+					`Template ${template.slug} does not satisfy first-party peer pins:\n  ${problems.join('\n  ')}`
+				);
+		}
 		const forbidden = [
 			'seed_bank',
 			...all
 				.filter((other) => other.slug !== template.slug)
 				.flatMap((other) => [`templates/${other.slug}`, `../${other.slug}`, `../../${other.slug}`])
 		];
-		for (const folder of ['src', 'tests']) {
+		for (const folder of ['src']) {
 			const dir = path.join(template.directory, folder);
 			if (!(yield* fs.exists(dir))) continue;
 			for (const name of yield* fs.readDirectory(dir, { recursive: true })) {
@@ -442,38 +506,46 @@ export const resolveLockfile = Effect.fn('fuselage.resolveTemplateLock')(functio
 	template: Template,
 	execute: TemplateRunner = run,
 	/** One run's store and metadata cache, shared by its templates: fresh per run, fetched once instead of per template. */
-	shared?: string
+	shared?: string,
+	pmOverride?: string
 ) {
 	return yield* Effect.scoped(
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;
 			const path = yield* Path.Path;
+			const { pm } = yield* packageManagerOf(template.directory, pmOverride);
+			const lockName = LOCKFILE_BY_PM[pm];
 			const dir = yield* fs.makeTempDirectoryScoped({ prefix: `norbital-lock-${template.slug}-` });
 			for (const file of ['package.json', 'bunfig.toml'])
 				if (yield* fs.exists(path.join(template.directory, file)))
 					yield* fs.copyFile(path.join(template.directory, file), path.join(dir, file));
 			// first-party entries always re-resolve from the registry: a version republished under the same number keeps
 			// its locked integrity otherwise, and the stale lock surfaces only when a host installs it
-			const committed = path.join(template.directory, 'bun.lock');
-			if (yield* fs.exists(committed))
+			const committed = path.join(template.directory, lockName);
+			if (pm === 'bun' && (yield* fs.exists(committed)))
 				yield* fs.writeFileString(
-					path.join(dir, 'bun.lock'),
+					path.join(dir, lockName),
 					yield* withoutFirstParty(yield* fs.readFileString(committed))
 				);
+			else if (yield* fs.exists(committed)) yield* fs.copyFile(committed, path.join(dir, lockName));
 			yield* fs.writeFileString(path.join(dir, '.npmrc'), yield* registryConfiguration);
-			yield* execute(
-				'bun',
-				[
-					'install',
-					'--lockfile-only',
-					'--ignore-scripts',
-					`--cache-dir=${path.join(shared ?? dir, '.bun-cache')}`
-				],
-				{ cwd: dir }
-			);
-			if (!(yield* fs.exists(path.join(dir, 'bun.lock'))))
-				return yield* fail(`Resolving ${template.slug} produced no bun.lock.`);
-			return yield* fs.readFileString(path.join(dir, 'bun.lock'));
+			const lockArgs =
+				pm === 'bun'
+					? [
+							'install',
+							'--lockfile-only',
+							'--ignore-scripts',
+							`--cache-dir=${path.join(shared ?? dir, '.bun-cache')}`
+						]
+					: pm === 'pnpm'
+						? ['install', '--lockfile-only', '--ignore-scripts']
+						: pm === 'npm'
+							? ['install', '--package-lock-only', '--ignore-scripts']
+							: ['install', '--mode=update-lockfile'];
+			yield* execute(pm, lockArgs, { cwd: dir });
+			if (!(yield* fs.exists(path.join(dir, lockName))))
+				return yield* fail(`Resolving ${template.slug} produced no ${lockName}.`);
+			return yield* fs.readFileString(path.join(dir, lockName));
 		})
 	);
 });
@@ -587,7 +659,7 @@ const withToolchain = Effect.fnUntraced(function* (
 	)}\n`;
 });
 export const lockTemplates = Effect.fn('fuselage.templatesLock')(function* (
-	options: { root?: string; filter?: string; check: boolean },
+	options: { root?: string; filter?: string; check: boolean; pm?: string },
 	delegate: TemplateDelegate = delegateTemplate
 ) {
 	return yield* Effect.scoped(
@@ -599,7 +671,11 @@ export const lockTemplates = Effect.fn('fuselage.templatesLock')(function* (
 				yield* discoverTemplates(root, options.filter)
 			);
 			for (const template of foreign)
-				yield* delegate(template, options.check ? ['lock', '--check'] : ['lock']);
+				yield* delegate(template, [
+					'lock',
+					...(options.check ? ['--check'] : []),
+					...(options.pm === undefined ? [] : [`--pm=${options.pm}`])
+				]);
 			const drifted: string[] = [];
 			// every bunfig carries this release's first-party set; the repo root's only on an unfiltered run, so a
 			// delegated release (filtered, its root a link to this one's) never writes it
@@ -609,7 +685,9 @@ export const lockTemplates = Effect.fn('fuselage.templatesLock')(function* (
 				if (options.check) drifted.push(`${label}: bunfig.toml differs from FIRST_PARTY_BUNFIG`);
 				else yield* fs.writeFileString(file, FIRST_PARTY_BUNFIG);
 			});
-			if (options.filter === undefined) yield* bunfig(path.join(root, 'bunfig.toml'), 'repo root');
+			const rootPm = (yield* packageManagerOf(root, options.pm)).pm;
+			if (options.filter === undefined && rootPm === 'bun')
+				yield* bunfig(path.join(root, 'bunfig.toml'), 'repo root');
 			const resolution = yield* fs.makeTempDirectoryScoped({ prefix: 'norbital-lock-shared-' });
 			// network-bound resolutions sharing one store and metadata cache
 			yield* Effect.forEach(
@@ -625,20 +703,25 @@ export const lockTemplates = Effect.fn('fuselage.templatesLock')(function* (
 						);
 					else if (!options.check && tooled !== manifest)
 						yield* fs.writeFileString(manifestPath, tooled);
-					yield* bunfig(path.join(template.directory, 'bunfig.toml'), template.slug);
-					const committedPath = path.join(template.directory, 'bun.lock');
-					const resolved = yield* resolveLockfile(template, run, resolution);
+					const { pm } = yield* packageManagerOf(template.directory, options.pm);
+					const lockName = LOCKFILE_BY_PM[pm];
+					if (pm === 'bun')
+						yield* bunfig(path.join(template.directory, 'bunfig.toml'), template.slug);
+					const committedPath = path.join(template.directory, lockName);
+					const resolved = yield* resolveLockfile(template, run, resolution, options.pm);
 					const committed = (yield* fs.exists(committedPath))
 						? yield* fs.readFileString(committedPath)
 						: undefined;
 					if (options.check && committed === undefined)
-						drifted.push(`${template.slug}: missing bun.lock`);
+						drifted.push(`${template.slug}: missing ${lockName}`);
 					else if (
 						options.check &&
 						committed !== undefined &&
-						(yield* withoutThirdParty(committed)) !== (yield* withoutThirdParty(resolved))
+						(pm === 'bun'
+							? (yield* withoutThirdParty(committed)) !== (yield* withoutThirdParty(resolved))
+							: committed !== resolved)
 					)
-						drifted.push(`${template.slug}: bun.lock does not match resolved dependencies`);
+						drifted.push(`${template.slug}: ${lockName} does not match resolved dependencies`);
 					else if (!options.check && committed !== resolved)
 						yield* fs.writeFileString(committedPath, resolved);
 				}),
@@ -646,7 +729,7 @@ export const lockTemplates = Effect.fn('fuselage.templatesLock')(function* (
 			);
 			if (drifted.length)
 				return yield* fail(
-					`Template lockfiles are stale. Run \`bun run templates:lock\`.\n  ${drifted.join('\n  ')}`
+					`Template lockfiles are stale. Run \`${rootPm} run templates:lock\`.\n  ${drifted.join('\n  ')}`
 				);
 		})
 	);
@@ -727,65 +810,15 @@ const changedSince = Effect.fn('fuselage.templatesChanged')(function* (
 // ponytail: a fixed bound; each template's build or projection peaks near 1 GB (the compiler, the checker), so half the
 // cores, at most 3
 const bound = Math.max(1, Math.min(3, Math.floor(availableParallelism() / 2)));
-/** A run's `Test Files` and `Tests` lines, one line. */
-const summary = (output: string) =>
-	stripVTControlCharacters(output)
-		.split('\n')
-		.map((line) => line.trim())
-		.filter((line) => /^(Test Files|Tests)\s/.test(line))
-		.join('; ');
 /**
- * Every template (or those `only` names, by directory or handle) through its own `test` script, its own `fuselage test`:
- * standalone, on its own pins and its own Vitest. `bound` run at once and share the machine's workers.
- */
-export const testTemplates = Effect.fn('fuselage.templatesTest')(function* (
-	root: string = process.cwd(),
-	only?: readonly string[],
-	args: readonly string[] = []
-) {
-	const all = yield* discoverTemplates(root);
-	const unmatched = (only ?? []).filter(
-		(name) => !all.some((template) => template.slug === name || template.handle === name)
-	);
-	if (unmatched.length > 0) return yield* fail(`No template matched ${unmatched.join(', ')}.`);
-	const templates =
-		only === undefined
-			? all
-			: all.filter((template) => only.includes(template.slug) || only.includes(template.handle));
-	const concurrency = Math.min(bound, workers);
-	const share = `--maxWorkers=${Math.max(1, Math.floor(workers / concurrency))}`;
-	const failed = yield* Effect.forEach(
-		templates,
-		(template) =>
-			run('bun', ['run', 'test', '.', share, ...args], { cwd: template.directory }).pipe(
-				Effect.flatMap((output) => Console.log(`${template.slug}: ${summary(output)}`)),
-				Effect.as(undefined),
-				Effect.catchTag('TemplateError', (error) =>
-					Console.error(`${template.slug} failed: ${error.message}`).pipe(Effect.as(template.slug))
-				)
-			),
-		{ concurrency }
-	);
-	const names = failed.filter((slug) => slug !== undefined);
-	if (names.length > 0) return yield* fail(`Template suites failed: ${names.join(', ')}.`);
-});
-export type TemplateTester = (
-	root: string,
-	only: readonly string[]
-) => Effect.Effect<
-	void,
-	Effect.Error<ReturnType<typeof testTemplates>>,
-	Effect.Services<ReturnType<typeof testTemplates>>
->;
-/**
- * Each template as a tenant receives it: its tracked files alone, installed from its frozen lock, checked and built
- * once; then each projection's own `fuselage test` through `fuselage templates test`, against that build.
- * Unfiltered, it verifies the templates changed since `origin/main`.
+ * Each template as a tenant receives it: its tracked files alone, installed from its frozen lock, checked,
+ * formally verified (`fuselage verify`), and built once. Unfiltered, it verifies the templates changed since
+ * `origin/main`.
  */
 export const verifyTemplates = Effect.fn('fuselage.templatesVerify')(function* (
 	root: string = process.cwd(),
 	filter?: string,
-	test: TemplateTester = testTemplates
+	pmOverride?: string
 ) {
 	return yield* Effect.scoped(
 		Effect.gen(function* () {
@@ -816,18 +849,13 @@ export const verifyTemplates = Effect.fn('fuselage.templatesVerify')(function* (
 					);
 				const step = (label: string, command: string, args: readonly string[]) =>
 					run(command, args, { cwd: destination }).pipe(failed(label));
-				yield* installFrozen(destination).pipe(failed('install'));
+				yield* installFrozen(destination, run, pmOverride).pipe(failed('install'));
 				const fuselage = path.join(destination, 'node_modules', '.bin', 'fuselage');
 				yield* step('check', fuselage, ['check', '.']);
-				// the one build: the tests below run against it
+				yield* step('verify', fuselage, ['verify', '.']);
 				yield* step('build', fuselage, ['build', '.']);
 			});
 			yield* Effect.forEach(templates, prepare, { concurrency: bound, discard: true });
-			if (templates.length > 0)
-				yield* test(
-					dir,
-					templates.map((template) => template.slug)
-				);
 			for (const template of templates) {
 				const artifact = path.join(dir, template.slug, '.norbital', 'release.json');
 				if (!(yield* fs.exists(artifact)))
@@ -886,26 +914,37 @@ export const publishTemplates = Effect.fn('fuselage.templatesPublish')(function*
 });
 const optional = (name: string) => Flag.String(name).pipe(Flag.optional);
 const boolean = (name: string) => Flag.Boolean(name).pipe(Flag.withDefault(false));
+const pmFlag = Flag.Literals('pm', ['bun', 'pnpm', 'npm', 'yarn']).pipe(
+	Flag.optional,
+	Flag.withDescription('package manager override (default: detect from packageManager or lockfile)')
+);
 /**
- * `fuselage templates check`: each template's repository contract: a private package with `build` and `test` scripts, an
- * exact `@norbital-ai/fuselage` pin, no local-protocol dependencies or foreign package-manager files, a `bun.lock`
- * satisfying first-party peer pins, valid catalogue metadata, and committed migrations under
- * `migrations/`. A template pinning another Fuselage release is checked by that release's CLI. Run in CI from the
- * repository root. Exit 0 ok, 2 on a failed check.
+ * `fuselage templates check`: each template's repository contract: a private package with `build` and `verify` scripts, an
+ * exact `@norbital-ai/fuselage` pin, no legacy `tests/` or `vitest.config.*` files, no local-protocol dependencies or
+ * foreign package-manager files, a committed lockfile (with first-party peer verification on `bun.lock`), valid catalogue metadata, and committed
+ * migrations under `migrations/`. A template pinning another Fuselage release is checked by that release's CLI. Run in
+ * CI from the repository root. Exit 0 ok, 2 on a failed check.
  */
 const checkCommand = Command.make(
 	'check',
 	{
 		filter: optional('filter').pipe(
 			Flag.withDescription('one template directory or handle; every template when absent')
-		)
+		),
+		pm: pmFlag
 	},
-	({ filter }) => checkTemplates(process.cwd(), Option.getOrUndefined(filter))
+	({ filter, pm }) =>
+		checkTemplates(
+			process.cwd(),
+			Option.getOrUndefined(filter),
+			delegateTemplate,
+			Option.getOrUndefined(pm)
+		)
 );
 /**
  * `fuselage templates lock`: writes each template's pinned Fuselage toolchain set (from that release's published
- * `toolchain.json`) into its `package.json`, `FIRST_PARTY_BUNFIG` into its and the repo root's `bunfig.toml`, and
- * re-resolves its `bun.lock`. Run only when moving dependencies; with
+ * `toolchain.json`) into its `package.json`, `FIRST_PARTY_BUNFIG` into its and the repo root's `bunfig.toml` (when using Bun), and
+ * re-resolves its lockfile. Run only when moving dependencies; with
  * `--check` (CI) it writes nothing and fails on drift. Exit 0 ok, 2 on drift or a failed resolution.
  */
 const lockCommand = Command.make(
@@ -916,50 +955,22 @@ const lockCommand = Command.make(
 		),
 		check: boolean('check').pipe(
 			Flag.withDescription(
-				'write nothing; fail when a package.json, bunfig.toml or bun.lock differs from its resolution'
+				'write nothing; fail when a package.json, bunfig.toml or lockfile differs from its resolution'
 			)
-		)
+		),
+		pm: pmFlag
 	},
-	({ filter, check }) =>
+	({ filter, check, pm }) =>
 		lockTemplates({
 			check,
-			...(Option.isSome(filter) ? { filter: filter.value } : {})
+			...(Option.isSome(filter) ? { filter: filter.value } : {}),
+			...(Option.isSome(pm) ? { pm: pm.value } : {})
 		})
 );
 /**
- * `fuselage templates test`: every template's own `fuselage test` (through its `test` script), standalone on its own pins, up
- * to three at once sharing the machine's workers; prints each suite's totals. Exit 0 ok, 2 when any suite fails.
- */
-const testCommand = Command.make(
-	'test',
-	{
-		only: optional('only').pipe(
-			Flag.withDescription(
-				'comma-separated template directories or handles; every template when absent'
-			)
-		),
-		args: Argument.variadic(Argument.String('args')).pipe(
-			Argument.withDescription('passed to each template’s Vitest')
-		)
-	},
-	({ only, args }) =>
-		testTemplates(
-			process.cwd(),
-			Option.match(only, {
-				onNone: () => undefined,
-				onSome: (names) =>
-					names
-						.split(',')
-						.map((name) => name.trim())
-						.filter(Boolean)
-			}),
-			args
-		)
-);
-/**
  * `fuselage templates verify`: each template as a tenant receives it: its tracked files alone in a scratch directory,
- * installed from its frozen lock, `fuselage check`ed and built once, then tested against that build. Unfiltered, only the
- * templates changed since `origin/main`. Run in CI before publishing. Exit 0 ok, 2 on any failed step.
+ * installed from its frozen lock, `fuselage check`ed, formally verified (`fuselage verify`), and built once. Unfiltered,
+ * only the templates changed since `origin/main`. Run in CI before publishing. Exit 0 ok, 2 on any failed step.
  */
 const verifyCommand = Command.make(
 	'verify',
@@ -968,9 +979,11 @@ const verifyCommand = Command.make(
 			Flag.withDescription(
 				'one template directory or handle; the templates changed since origin/main when absent'
 			)
-		)
+		),
+		pm: pmFlag
 	},
-	({ filter }) => verifyTemplates(process.cwd(), Option.getOrUndefined(filter))
+	({ filter, pm }) =>
+		verifyTemplates(process.cwd(), Option.getOrUndefined(filter), Option.getOrUndefined(pm))
 );
 /**
  * `fuselage templates publish --out=<dir>`: packs each built template's release for CI to upload by digest:
@@ -994,9 +1007,9 @@ const publishCommand = Command.make(
 		publishTemplates({ out, ...(Option.isSome(filter) ? { filter: filter.value } : {}) })
 );
 /**
- * `fuselage templates`: the template repository's CI verbs (`check`, `lock`, `test`, `verify`, `publish`), run from its
+ * `fuselage templates`: the template repository's CI verbs (`check`, `lock`, `verify`, `publish`), run from its
  * root. A template pinning another Fuselage release is delegated to that release's CLI.
  */
 export const templatesCommand = Command.make('templates').pipe(
-	Command.withSubcommands([checkCommand, lockCommand, testCommand, verifyCommand, publishCommand])
+	Command.withSubcommands([checkCommand, lockCommand, verifyCommand, publishCommand])
 );

@@ -5,7 +5,7 @@ declare const __FUSELAGE_BUILD__: {
 	fuselage: string | null;
 	/** Built on the local checkout's Fuselage (`env link`), not a published release. */
 	local: boolean;
-	node: string;
+	bun: string;
 };
 // ui's product mark, a URL the client build (vite) resolves; the access pages' header shows it.
 declare module '@norbital-ai/ui/assets/logo.svg' {

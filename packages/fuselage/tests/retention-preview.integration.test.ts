@@ -9,7 +9,11 @@ import { SmartThrottle } from '../src/engine/agent/throttle.ts';
 import { accessSettings, saveAccessSettings } from '../src/engine/identity/settings.ts';
 import { makePruner } from '../src/engine/runs/prune.ts';
 import { Ai } from '../src/engine/ports.ts';
-import { AccessSettings, RetentionPreview, StoredAccessSettings } from '../src/protocol/shell-schemas.ts';
+import {
+	AccessSettings,
+	RetentionPreview,
+	StoredAccessSettings
+} from '../src/protocol/shell-schemas.ts';
 import { SettingsAnswer } from '../src/shell/api-types.ts';
 import { retentionPreview } from '../src/shell/settings/retention-preview.ts';
 import { workspaceSettingsOp } from '../src/shell/settings/data.ts';
@@ -152,10 +156,12 @@ const aiWithSystem1: Ai['Service'] = {
 	embed: () => Port.unavailable('ai.embed')
 };
 
-const makeWorkspace = (options: {
-	readonly withSystem1?: boolean;
-	readonly defaultTriage?: false;
-} = {}) =>
+const makeWorkspace = (
+	options: {
+		readonly withSystem1?: boolean;
+		readonly defaultTriage?: false;
+	} = {}
+) =>
 	Effect.gen(function* () {
 		const m =
 			options.defaultTriage === undefined
@@ -286,8 +292,7 @@ describe('retention preview, access clamping, endAllSessions, configWrites and S
 					expect(res.body?.value).toEqual(preview);
 
 					// Verify prune.ts deletes the EXACT counts preview predicted for current windows (45d runs, 14d notifications).
-					const count = (sql: string) =>
-						t.db.value(Schema.Number, { text: sql, params: [] });
+					const count = (sql: string) => t.db.value(Schema.Number, { text: sql, params: [] });
 					const runsBefore = yield* count(
 						"SELECT count(*)::int FROM sys_run WHERE automation = 'x' AND state IN ('succeeded','failed','stopped','skipped')"
 					);
@@ -425,12 +430,10 @@ describe('retention preview, access clamping, endAllSessions, configWrites and S
 
 					// Non-admin is refused 403.
 					expect(
-						(
-							yield* call(t, rep, 'POST', '/__fuselage/shell/settings', {
-								op: 'endAllSessions',
-								input: { keep_current: true }
-							})
-						).status
+						(yield* call(t, rep, 'POST', '/__fuselage/shell/settings', {
+							op: 'endAllSessions',
+							input: { keep_current: true }
+						})).status
 					).toBe(403);
 
 					// Admin with keep_current: true ends rep's session, keeps admin's & anon's, cleans rep's push subscription.

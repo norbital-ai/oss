@@ -1,6 +1,6 @@
 // A content key for what is built or run through some modules: their source and every module they reach by relative
 // import, transitively (source `.ts` or a build's `.js` alike). Bare package imports are keyed by their caller.
-import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
+import * as BunFileSystem from '@effect/platform-bun/BunFileSystem';
 import { Effect, FileSystem, Option } from 'effect';
 import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
@@ -43,7 +43,7 @@ const closure = (entries: ReadonlyArray<string>) =>
 			}
 		}
 		return hash.digest('hex');
-	}).pipe(Effect.provide(NodeFileSystem.layer));
+	}).pipe(Effect.provide(BunFileSystem.layer));
 
 const hashes = new Map<string, Effect.Effect<string>>();
 /** The modules' content key (absolute paths), computed once per process. */

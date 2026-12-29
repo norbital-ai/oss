@@ -19,8 +19,8 @@ export type ValidAutomationInputs<F> = {
 type InputFieldsFor<F, Loaded extends boolean> = {
 	[K in keyof F]: F[K] extends { kind: 'rows'; of: infer Model }
 		? Omit<F[K], 'kind' | 'of'> & { readonly many: true } & (Loaded extends true
-			? { readonly kind: 'row'; readonly of: Model }
-			: { readonly kind: 'ref'; readonly to: Model })
+					? { readonly kind: 'row'; readonly of: Model }
+					: { readonly kind: 'ref'; readonly to: Model })
 		: Loaded extends true
 			? // the body sees a defaulted field filled (`withInputDefaults`)
 				F[K] extends { default: unknown }
@@ -28,18 +28,31 @@ type InputFieldsFor<F, Loaded extends boolean> = {
 				: F[K]
 			: F[K];
 };
-export type AutomationInputOf<F, Loaded extends boolean = true> = InputOf<InputFieldsFor<F, Loaded>>;
+export type AutomationInputOf<F, Loaded extends boolean = true> = InputOf<
+	InputFieldsFor<F, Loaded>
+>;
 const RowsInputSchema = Schema.Struct({
 	kind: Schema.Literal('rows'),
 	of: Schema.NonEmptyString,
 	optional: Schema.optionalKey(Schema.Literal(true))
 });
-export const AutomationInputSchema = Schema.Record(Schema.String, Schema.Union([FieldData, RowsInputSchema]));
+export const AutomationInputSchema = Schema.Record(
+	Schema.String,
+	Schema.Union([FieldData, RowsInputSchema])
+);
 /** The ordinary kind codecs and native pickers validate ids; only the automation body receives loaded values. */
 export function automation_fields(input: typeof AutomationInputSchema.Type | undefined): Fields {
-	return Object.fromEntries(Object.entries(input ?? {}).map(([name, kind]): [string, Kind] => [name,
-		kind.kind === 'rows'
-			? { kind: 'ref', to: kind.of, many: true, ...(kind.optional === undefined ? {} : { optional: kind.optional }) }
-			: kind
-	]));
+	return Object.fromEntries(
+		Object.entries(input ?? {}).map(([name, kind]): [string, Kind] => [
+			name,
+			kind.kind === 'rows'
+				? {
+						kind: 'ref',
+						to: kind.of,
+						many: true,
+						...(kind.optional === undefined ? {} : { optional: kind.optional })
+					}
+				: kind
+		])
+	);
 }

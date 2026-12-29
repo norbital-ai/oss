@@ -51,7 +51,11 @@ type TriageAttachmentRow = {
  */
 export const prepareTriageAttachments = Effect.fn('Triage.prepareAttachments')(function* (
 	db: TenantDbShape,
-	media: { readonly files: Files['Service']; readonly images: Images['Service']; readonly logs: Logs['Service'] },
+	media: {
+		readonly files: Files['Service'];
+		readonly images: Images['Service'];
+		readonly logs: Logs['Service'];
+	},
 	rows: readonly TriageAttachmentRow[],
 	ctx: { readonly now: string; readonly conversation: string }
 ) {
@@ -81,10 +85,7 @@ export const prepareTriageAttachments = Effect.fn('Triage.prepareAttachments')(f
 });
 
 /** Runs a System 1 triage decision, normalizing Unavailable and FacilityFailure into `TriageDecision`. */
-export const askTriage = (
-	ai: Ai['Service'],
-	req: DecisionRequest
-): Effect.Effect<TriageDecision> =>
+export const askTriage = (ai: Ai['Service'], req: DecisionRequest): Effect.Effect<TriageDecision> =>
 	ask(ai, req).pipe(
 		Effect.catch((error) =>
 			Effect.succeed(
@@ -100,7 +101,12 @@ export const askTriage = (
 	);
 
 /** Whether System 1 answered `question` with `choice` and is sure of it; a failed decision is sure of nothing. */
-export const surely = (d: TriageDecision, bad: boolean, question: string, choice: string): boolean => {
+export const surely = (
+	d: TriageDecision,
+	bad: boolean,
+	question: string,
+	choice: string
+): boolean => {
 	const answer = !bad && 'answers' in d ? d.answers[question] : undefined;
 	return (
 		answer?.type === 'choice' &&

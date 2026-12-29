@@ -33,4 +33,14 @@ export const FIRST_PARTY_BUNFIG = `# Written by \`fuselage templates lock\` / \`
 linker = "hoisted"
 minimumReleaseAge = 86400
 minimumReleaseAgeExcludes = [${FIRST_PARTY_PACKAGES.map((name) => JSON.stringify(name)).join(', ')}]
+
+[fmt]
+useTabs = true
+singleQuote = true
+trailingComma = "none"
+printWidth = 100
+
+[lint.rules]
+"@typescript-eslint/unbound-method" = "off"
+"@typescript-eslint/restrict-template-expressions" = "off"
 `;

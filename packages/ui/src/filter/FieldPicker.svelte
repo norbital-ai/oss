@@ -11,7 +11,17 @@
 	import { cn } from '../primitives/utils.js';
 	import { CONTROL } from '../kinds/classes.js';
 	import { words_of } from '../client/context.js';
-	import { filterable, INDEX, isInlineField, offeredPaths, resolve, childOf, unwrapShape, type FilterStep, type Offer } from './catalog.js';
+	import {
+		filterable,
+		INDEX,
+		isInlineField,
+		offeredPaths,
+		resolve,
+		childOf,
+		unwrapShape,
+		type FilterStep,
+		type Offer
+	} from './catalog.js';
 	import { fieldHumanizer, pathLabel } from './text.js';
 	import { msg } from '../text/messages.js';
 	import type { Kind } from '@norbital-ai/store/kind';
@@ -134,15 +144,7 @@
 					depth,
 					...(canOpen ? { open: isOpen } : {})
 				});
-				if (canOpen && isOpen)
-					out.push(
-						...level(
-							target,
-							`${path}.`,
-							depth + 1,
-							all
-						)
-					);
+				if (canOpen && isOpen) out.push(...level(target, `${path}.`, depth + 1, all));
 			}
 		}
 		if (depth === 0 && many)
@@ -233,7 +235,12 @@
 					: msg(fuselage, 'view.field')}
 				data-field-picker
 			>
-				<FieldIndicator {ctx} resolved={selected} many={selectedMany} nested={value.includes('.')} />
+				<FieldIndicator
+					{ctx}
+					resolved={selected}
+					many={selectedMany}
+					nested={value.includes('.')}
+				/>
 				<span
 					class={cn(
 						'min-w-0 flex-1 whitespace-normal break-words',
@@ -275,8 +282,7 @@
 			}}
 		/>
 		<p class="text-muted-foreground px-2 py-1 text-xs">
-			{msg(fuselage, 'view.fieldHelp'
-			)}
+			{msg(fuselage, 'view.fieldHelp')}
 		</p>
 		<ul bind:this={list} id={lb.id} class="max-h-64 overflow-auto" role="listbox">
 			{#each entries as e, i (e.path)}
@@ -301,14 +307,14 @@
 						onmousemove={() => lb.highlight(e.path)}
 						onclick={() => pick(e)}
 					>
-						<FieldIndicator {ctx}
+						<FieldIndicator
+							{ctx}
 							resolved={resolve(catalog, model, e.path)}
 							many={e.many === true}
 							nested={e.path.includes('.')}
 						/>
 						<span class="min-w-0 flex-1 truncate">{e.label}</span>{#if e.many}{' '}<span
-								class="text-muted-foreground text-xs"
-								>{msg(fuselage, 'view.related')}</span
+								class="text-muted-foreground text-xs">{msg(fuselage, 'view.related')}</span
 							>{/if}
 					</button>
 					{#if e.open !== undefined}
@@ -323,7 +329,10 @@
 						>
 							<svg
 								viewBox="0 0 24 24"
-								class={cn('size-3.5 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none', e.open && 'rotate-90')}
+								class={cn(
+									'size-3.5 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none',
+									e.open && 'rotate-90'
+								)}
 								fill="none"
 								stroke="currentColor"
 								stroke-width="2"

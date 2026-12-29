@@ -11,7 +11,7 @@ Do not map every prompt noun or UI tab to a model. Prefer in order:
 | Scalar/pair with built-in meaning (range, money, state, count, file)            | built-in field kind (never loose scalar pairs or duplicated sub-fields)       |
 | Same-stream variants sharing parent, timeline & actor                           | one polymorphic model (`kind` + union custom datatype or shaped `json`)       |
 | Reusable compound value with validation/editor                                  | `custom_field` + `+renderer.svelte`                                           |
-| Child rows needing FKs, row queries or independent edits under parent           | owned child model (`inverse`; saved with its parent, in its layers)          |
+| Child rows needing FKs, row queries or independent edits under parent           | owned child model (`inverse`; saved with its parent, in its layers)           |
 | Authoritative accounting, balance, inventory or entitlement facts               | append-only `locked` ledger model (offsetting entries, derived balance)       |
 | Independent identity, lifecycle, permissions, history or relational queries     | separate model (nest child folders under owner: `data/model/<root>/<child>/`) |
 | Reused effective-dated business variation (rates, thresholds, rubrics, schemas) | validated runtime configuration model                                         |

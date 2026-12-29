@@ -156,8 +156,24 @@ describe('wire codec: one shape per kind, both ways', () => {
 			const { route, authority } = yield* shared;
 			const { answers } = yield* q_reply(route, authority, {
 				reads: [
-					{ m: 'view', a: [{ items: { aggregate: { count: true, by: [{ month: 'slot' }, 'span.from'], min: ['slot.start', 'span.to'] } } }] },
-					{ m: 'view', a: [{ items: { aggregate: { max: ['slot.start', 'slot.end', 'span.from'] } } }] },
+					{
+						m: 'view',
+						a: [
+							{
+								items: {
+									aggregate: {
+										count: true,
+										by: [{ month: 'slot' }, 'span.from'],
+										min: ['slot.start', 'span.to']
+									}
+								}
+							}
+						]
+					},
+					{
+						m: 'view',
+						a: [{ items: { aggregate: { max: ['slot.start', 'slot.end', 'span.from'] } } }]
+					},
 					// (a period is as early, and as late, as its start)
 					{ m: 'view', a: [{ items: { aggregate: { min: ['slot'], max: ['span'] } } }] }
 				]
@@ -167,7 +183,11 @@ describe('wire codec: one shape per kind, both ways', () => {
 				{
 					items: {
 						rows: [
-							{ key: { slot: '2026-01-01', 'span.from': '2026-01-01' }, count: 1, min: { 'slot.start': start, 'span.to': null } }
+							{
+								key: { slot: '2026-01-01', 'span.from': '2026-01-01' },
+								count: 1,
+								min: { 'slot.start': start, 'span.to': null }
+							}
 						],
 						next: null
 					}
@@ -224,27 +244,48 @@ describe('wire codec: one shape per kind, both ways', () => {
 		Effect.gen(function* () {
 			const { route, authority, act } = yield* shared;
 			const at = (name: string, from: string, start: string | null) => ({
-				...input, name, span: { from, to: null }, slot: start === null ? null : { start, end: null }
+				...input,
+				name,
+				span: { from, to: null },
+				slot: start === null ? null : { start, end: null }
 			});
-			committed(yield* act({
-				'items.create': [
-					at('second', '2026-05-02', '2026-05-02T09:00:00.000Z'),
-					at('unplanned', '2026-05-04', null),
-					at('first', '2026-05-01', '2026-05-01T09:00:00.000Z'),
-					at('third', '2026-05-03', '2026-05-02T10:00:00.000Z')
-				]
-			}));
+			committed(
+				yield* act({
+					'items.create': [
+						at('second', '2026-05-02', '2026-05-02T09:00:00.000Z'),
+						at('unplanned', '2026-05-04', null),
+						at('first', '2026-05-01', '2026-05-01T09:00:00.000Z'),
+						at('third', '2026-05-03', '2026-05-02T10:00:00.000Z')
+					]
+				})
+			);
 			const NamesPage = Schema.Struct({
-				items: Schema.Struct({ rows: Schema.Array(Schema.Struct({ name: Schema.String })), next: Schema.NullOr(Schema.String) })
+				items: Schema.Struct({
+					rows: Schema.Array(Schema.Struct({ name: Schema.String })),
+					next: Schema.NullOr(Schema.String)
+				})
 			});
 			const names = Effect.fnUntraced(function* (order_by: Json) {
 				const seen: string[] = [];
 				const pages: (string | null)[] = [null];
 				for (const after of pages) {
 					const reply = yield* q_reply(route, authority, {
-						reads: [{ m: 'view', a: [{ items: {
-							fields: ['name'], where: { name: { in: ['first', 'second', 'third', 'unplanned'] } }, order_by, limit: 1, ...(after === null ? {} : { after })
-						} }] }]
+						reads: [
+							{
+								m: 'view',
+								a: [
+									{
+										items: {
+											fields: ['name'],
+											where: { name: { in: ['first', 'second', 'third', 'unplanned'] } },
+											order_by,
+											limit: 1,
+											...(after === null ? {} : { after })
+										}
+									}
+								]
+							}
+						]
 					});
 					const { items } = yield* Schema.decodeUnknownEffect(NamesPage)(reply.answers[0]);
 					seen.push(...items.rows.map((row) => row.name));

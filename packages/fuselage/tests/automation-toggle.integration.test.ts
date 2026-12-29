@@ -399,52 +399,50 @@ describe('Automations On/Off engine & APIs', () => {
 			)
 	);
 
-	it.live(
-		'timers neither arm nor dispatch stray due rows when automation is disabled',
-		() =>
-			Effect.scoped(
-				Effect.gen(function* () {
-					const { t, live, toggle } = yield* setup;
-					yield* toggle('deadline_job', false);
-					const ops = yield* t.as(t.member(['ops']));
-					// Creating a task while deadline_job is disabled must not arm a timer for deadline_job (deadline_job_b still arms).
-					yield* ops.wire_act({
-						'tasks.create': [{ title: 'T1', due_at: '2026-09-25T10:30:00.000Z' }]
-					});
-					expect(
-						yield* t.db.value(Schema.Number, {
-							text: "SELECT count(*)::int FROM fus_timer WHERE automation = 'deadline_job'",
-							params: []
-						})
-					).toBe(0);
-					expect(
-						yield* t.db.value(Schema.Number, {
-							text: "SELECT count(*)::int FROM fus_timer WHERE automation = 'deadline_job_b'",
-							params: []
-						})
-					).toBe(1);
-
-					// Even if a stray due fus_timer row is inserted for deadline_job, dispatchTimers drops it without enqueueing sys_run.
-					yield* t.db.write({
-						text: `INSERT INTO fus_timer (kind, automation, trigger, row_id, rung, instant, due_at) VALUES
-							('time', 'deadline_job', 'tasks:due_at:0', '0199a000-0000-7000-8000-000000000099', 0, '2026-09-25T10:00:00Z', '2026-09-25T10:00:00Z')`,
+	it.live('timers neither arm nor dispatch stray due rows when automation is disabled', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { t, live, toggle } = yield* setup;
+				yield* toggle('deadline_job', false);
+				const ops = yield* t.as(t.member(['ops']));
+				// Creating a task while deadline_job is disabled must not arm a timer for deadline_job (deadline_job_b still arms).
+				yield* ops.wire_act({
+					'tasks.create': [{ title: 'T1', due_at: '2026-09-25T10:30:00.000Z' }]
+				});
+				expect(
+					yield* t.db.value(Schema.Number, {
+						text: "SELECT count(*)::int FROM fus_timer WHERE automation = 'deadline_job'",
 						params: []
-					});
-					yield* dispatchTimers(manifest, t.db, live.publish, Date.parse(NOW));
-					expect(
-						yield* t.db.value(Schema.Number, {
-							text: "SELECT count(*)::int FROM sys_run WHERE automation = 'deadline_job'",
-							params: []
-						})
-					).toBe(0);
-					expect(
-						yield* t.db.value(Schema.Number, {
-							text: "SELECT count(*)::int FROM fus_timer WHERE automation = 'deadline_job'",
-							params: []
-						})
-					).toBe(0);
-				})
-			)
+					})
+				).toBe(0);
+				expect(
+					yield* t.db.value(Schema.Number, {
+						text: "SELECT count(*)::int FROM fus_timer WHERE automation = 'deadline_job_b'",
+						params: []
+					})
+				).toBe(1);
+
+				// Even if a stray due fus_timer row is inserted for deadline_job, dispatchTimers drops it without enqueueing sys_run.
+				yield* t.db.write({
+					text: `INSERT INTO fus_timer (kind, automation, trigger, row_id, rung, instant, due_at) VALUES
+							('time', 'deadline_job', 'tasks:due_at:0', '0199a000-0000-7000-8000-000000000099', 0, '2026-09-25T10:00:00Z', '2026-09-25T10:00:00Z')`,
+					params: []
+				});
+				yield* dispatchTimers(manifest, t.db, live.publish, Date.parse(NOW));
+				expect(
+					yield* t.db.value(Schema.Number, {
+						text: "SELECT count(*)::int FROM sys_run WHERE automation = 'deadline_job'",
+						params: []
+					})
+				).toBe(0);
+				expect(
+					yield* t.db.value(Schema.Number, {
+						text: "SELECT count(*)::int FROM fus_timer WHERE automation = 'deadline_job'",
+						params: []
+					})
+				).toBe(0);
+			})
+		)
 	);
 
 	it.live(
@@ -489,7 +487,13 @@ describe('Automations On/Off engine & APIs', () => {
 					};
 					const deepOk = yield* calls.acts({
 						name: 'tasks.create',
-						acts: [{ model: 'tasks', verb: 'create', input: [{ title: 'Deep while listeners disabled' }] }],
+						acts: [
+							{
+								model: 'tasks',
+								verb: 'create',
+								input: [{ title: 'Deep while listeners disabled' }]
+							}
+						],
 						authority: deepAuthority,
 						bindings: { now: NOW, today: '2026-09-25', tz: 'UTC' },
 						key: randomUUID(),
@@ -503,7 +507,9 @@ describe('Automations On/Off engine & APIs', () => {
 					yield* toggle('write_listener', true);
 					const deepRefused = yield* calls.acts({
 						name: 'tasks.create',
-						acts: [{ model: 'tasks', verb: 'create', input: [{ title: 'Deep while listener enabled' }] }],
+						acts: [
+							{ model: 'tasks', verb: 'create', input: [{ title: 'Deep while listener enabled' }] }
+						],
 						authority: deepAuthority,
 						bindings: { now: NOW, today: '2026-09-25', tz: 'UTC' },
 						key: randomUUID(),
@@ -516,44 +522,48 @@ describe('Automations On/Off engine & APIs', () => {
 			)
 	);
 
-	it.live('ctx.schedule skips disabled automations cleanly and logs automation.disabled warning', () =>
-		Effect.scoped(
-			Effect.gen(function* () {
-				const { t, toggle, runNamed } = yield* setup;
-				yield* toggle('manual_job', false);
+	it.live(
+		'ctx.schedule skips disabled automations cleanly and logs automation.disabled warning',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { t, toggle, runNamed } = yield* setup;
+					yield* toggle('manual_job', false);
 
-				const beforeLogs = t.fakes.logs.length;
-				const admin = yield* t.as(t.admin);
-				yield* runNamed(admin, 'scheduler_job');
-				yield* t.run_due();
+					const beforeLogs = t.fakes.logs.length;
+					const admin = yield* t.as(t.admin);
+					yield* runNamed(admin, 'scheduler_job');
+					yield* t.run_due();
 
-				// scheduler_job succeeded, zero manual_job runs queued, structured warning logged to Logs service.
-				expect(
-					yield* t.db.rows(
-						Schema.Struct({ state: Schema.String, error: Schema.NullOr(Schema.Json) }),
-						{
-							text: "SELECT state, error FROM sys_run WHERE automation = 'scheduler_job'",
+					// scheduler_job succeeded, zero manual_job runs queued, structured warning logged to Logs service.
+					expect(
+						yield* t.db.rows(
+							Schema.Struct({ state: Schema.String, error: Schema.NullOr(Schema.Json) }),
+							{
+								text: "SELECT state, error FROM sys_run WHERE automation = 'scheduler_job'",
+								params: []
+							}
+						)
+					).toEqual([{ state: 'succeeded', error: null }]);
+					expect(
+						yield* t.db.value(Schema.Number, {
+							text: "SELECT count(*)::int FROM sys_run WHERE automation = 'manual_job'",
 							params: []
-						}
-					)
-				).toEqual([{ state: 'succeeded', error: null }]);
-				expect(
-					yield* t.db.value(Schema.Number, {
-						text: "SELECT count(*)::int FROM sys_run WHERE automation = 'manual_job'",
-						params: []
-					})
-				).toBe(0);
-				expect(
-					t.fakes.logs.slice(beforeLogs).some(
-						(e) =>
-							e.severity === 'warn' &&
-							e.event === 'automation.disabled' &&
-							Predicate.isObject(e.attributes) &&
-							e.attributes['target'] === 'manual_job'
-					)
-				).toBe(true);
-			})
-		)
+						})
+					).toBe(0);
+					expect(
+						t.fakes.logs
+							.slice(beforeLogs)
+							.some(
+								(e) =>
+									e.severity === 'warn' &&
+									e.event === 'automation.disabled' &&
+									Predicate.isObject(e.attributes) &&
+									e.attributes['target'] === 'manual_job'
+							)
+					).toBe(true);
+				})
+			)
 	);
 
 	it.live(
@@ -732,12 +742,10 @@ describe('Automations On/Off engine & APIs', () => {
 
 					// Non-admin POST toggle refused 403.
 					expect(
-						(
-							yield* call(t, viewer, 'POST', '/__fuselage/shell/runs/automations/enabled', {
-								automation: 'manual_job',
-								enabled: false
-							})
-						).status
+						(yield* call(t, viewer, 'POST', '/__fuselage/shell/runs/automations/enabled', {
+							automation: 'manual_job',
+							enabled: false
+						})).status
 					).toBe(403);
 
 					// Admin sees all declared job automations (excluding rpc_call which is mode:'call').
@@ -761,12 +769,14 @@ describe('Automations On/Off engine & APIs', () => {
 						{ automation: 'cron_job', enabled: false }
 					);
 					expect(toggled.status).toBe(200);
-					expect(
-						Schema.decodeUnknownSync(SetAutomationEnabledResult)(toggled.body?.value)
-					).toEqual({ automation: 'cron_job', enabled: false, stopped: 0 });
+					expect(Schema.decodeUnknownSync(SetAutomationEnabledResult)(toggled.body?.value)).toEqual(
+						{ automation: 'cron_job', enabled: false, stopped: 0 }
+					);
 
 					const adminAfter = yield* call(t, admin, 'GET', '/__fuselage/shell/runs/automations');
-					const afterData = Schema.decodeUnknownSync(QueueAutomationsAnswer)(adminAfter.body?.value);
+					const afterData = Schema.decodeUnknownSync(QueueAutomationsAnswer)(
+						adminAfter.body?.value
+					);
 					expect(afterData.disabled_count).toBe(1);
 					expect(afterData.automations.find((a) => a.name === 'cron_job')?.enabled).toBe(false);
 				})
@@ -793,12 +803,10 @@ describe('Automations On/Off engine & APIs', () => {
 
 					// Rejects mode:'call' via settings endpoint too.
 					expect(
-						(
-							yield* call(t, admin, 'POST', '/__fuselage/shell/settings', {
-								op: 'set_automation_enabled',
-								input: { automation: 'rpc_call', enabled: false }
-							})
-						).status
+						(yield* call(t, admin, 'POST', '/__fuselage/shell/settings', {
+							op: 'set_automation_enabled',
+							input: { automation: 'rpc_call', enabled: false }
+						})).status
 					).toBe(400);
 
 					// Turn off via settings op -> deletes timer.

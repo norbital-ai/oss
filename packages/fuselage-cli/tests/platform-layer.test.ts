@@ -19,27 +19,29 @@ import { clientStyles, shellIcons } from '../src/compiler/artifact/client.ts';
 import { memoTreeHash, pagesKey } from '../src/compiler/artifact/index.ts';
 import { it as effectIt } from '@effect/vitest';
 import { Effect, FileSystem } from 'effect';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { randomUUID } from 'node:crypto';
 import { scratchPath } from '../../../scripts/lib/scratch.ts';
 
 const page = '/workspace/src/app/main/+home.page.svelte';
 
-effectIt.live('scans authored class sources without walking the installed packages or build cache', () =>
-	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem;
-		const root = yield* fs.makeTempDirectoryScoped();
-		const modules = yield* fs.makeTempDirectoryScoped();
-		yield* fs.symlink(modules, join(root, 'node_modules'));
-		for (const name of ['src', 'shared', '.norbital', 'dist'])
-			yield* fs.makeDirectory(join(root, name));
-		const css = yield* clientStyles(root, join(root, '.norbital', 'bundle'), '');
-		expect(css.split('\n').filter((line) => line.startsWith('@source "'))).toEqual(
-			[SHELL, join(SHELL, '..', 'page'), join(root, 'shared'), join(root, 'src')].map(
-				(path) => `@source ${JSON.stringify(path)};`
-			)
-		);
-	}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+effectIt.live(
+	'scans authored class sources without walking the installed packages or build cache',
+	() =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const root = yield* fs.makeTempDirectoryScoped();
+			const modules = yield* fs.makeTempDirectoryScoped();
+			yield* fs.symlink(modules, join(root, 'node_modules'));
+			for (const name of ['src', 'shared', '.norbital', 'dist'])
+				yield* fs.makeDirectory(join(root, name));
+			const css = yield* clientStyles(root, join(root, '.norbital', 'bundle'), '');
+			expect(css.split('\n').filter((line) => line.startsWith('@source "'))).toEqual(
+				[SHELL, join(SHELL, '..', 'page'), join(root, 'shared'), join(root, 'src')].map(
+					(path) => `@source ${JSON.stringify(path)};`
+				)
+			);
+		}).pipe(Effect.scoped, Effect.provide(BunServices.layer))
 );
 
 effectIt.live('keys the public pages by the bytes of their graph, and nothing else', () =>
@@ -58,7 +60,7 @@ effectIt.live('keys the public pages by the bytes of their graph, and nothing el
 			yield* fs.writeFileString(join(root, 'page.svelte'), 'one');
 			expect(yield* pagesKey(root, 'other', ['page.svelte', 'gone.svelte'])).not.toBe(first);
 		})
-	).pipe(Effect.provide(NodeServices.layer))
+	).pipe(Effect.provide(BunServices.layer))
 );
 
 effectIt.live(
@@ -124,7 +126,7 @@ effectIt.live(
 				yield* fs.remove(join(whole, 'client', PLATFORM), { recursive: true });
 				expect(yield* memoTreeHash(whole, layerLines(prepared, 'client'))).toBe(expected);
 			})
-		).pipe(Effect.provide(NodeServices.layer))
+		).pipe(Effect.provide(BunServices.layer))
 );
 
 effectIt.live('misses a layer entry that does not decode and rebuilds it', () =>
@@ -161,7 +163,7 @@ effectIt.live('misses a layer entry that does not decode and rebuilds it', () =>
 			expect(reused.startupCss).toEqual(['start.css']);
 			expect(builds).toBe(1);
 		})
-	).pipe(Effect.provide(NodeServices.layer))
+	).pipe(Effect.provide(BunServices.layer))
 );
 
 describe('shellRuntime', () => {
@@ -246,7 +248,7 @@ effectIt.effect(
 			// defined by the barrel itself, or found nowhere: the barrel keeps it
 			expect(barrelOrigin(index, 'local')).toEqual({ file: index, name: 'local' });
 			expect(barrelOrigin(index, 'missing')).toEqual({ file: index, name: 'missing' });
-		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+		}).pipe(Effect.scoped, Effect.provide(BunServices.layer))
 );
 
 effectIt.effect(
@@ -269,12 +271,15 @@ effectIt.effect(
 			// stateless modules, constant tables included
 			for (const copied of ['Schema.js', 'Array.js', 'Codegen.js', 'index.js'])
 				expect(effects).not.toContain(copied);
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 );
 
 effectIt.effect('bundles just the referenced shell icons and the originals behind aliases', () =>
 	Effect.gen(function* () {
-		const names = lucideNames(['lucide:panel-left lucide:chevron-left', 'lucide:panel-left other:circle lucide:circle-alert']);
+		const names = lucideNames([
+			'lucide:panel-left lucide:chevron-left',
+			'lucide:panel-left other:circle lucide:circle-alert'
+		]);
 		expect(names).toEqual(['chevron-left', 'circle-alert', 'panel-left']);
 		const { icons, aliases } = yield* shellIcons(names);
 		for (const name of names) expect(icons[aliases[name]?.parent ?? name]?.body).toBeTruthy();

@@ -12,7 +12,7 @@
 	import { connectionLabel } from '../shell/integration/setup.ts';
 	import ConnectionMark from './ConnectionMark.svelte';
 	import HealthFacts from './HealthFacts.svelte';
-	import { connectionsStanding } from './connection-fsm.ts';
+	import { connectionsStanding } from './connection-fsm.kernel.ts';
 	import type { PageContext } from './index.ts';
 
 	let {
@@ -72,7 +72,11 @@
 		children={each.length > 0 || note !== undefined ? details : undefined}
 	/>
 {:else if read?.error !== undefined}
-	<ConnectionMark tone="destructive" label={`${title} · ${t('Unavailable')}`} data-connection-badge={of} />
+	<ConnectionMark
+		tone="destructive"
+		label={`${title} · ${t('Unavailable')}`}
+		data-connection-badge={of}
+	/>
 {:else if read !== null}
 	<span class="h-6 w-32 animate-pulse rounded-badge bg-muted" aria-hidden="true"></span>
 {/if}

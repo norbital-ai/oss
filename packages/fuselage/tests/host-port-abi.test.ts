@@ -56,22 +56,29 @@ describe('fromAbi', () => {
 				stat: async () => null,
 				read: async (path) => {
 					const file = path.replace('../docs/', '');
-					return text.encode(JSON.stringify(
-						file === 'index.json'
-							? {
-									namespaces: [
-										{
-											namespace: 'fuselage',
-											module: '@norbital-ai/fuselage',
-											summary: 'Fuselage',
-											symbols: 1
-										}
-									],
-									missing: [],
-									skills: []
-								}
-							: { namespace: 'fuselage', module: '@norbital-ai/fuselage', summary: 'Fuselage', symbols: 'bad' }
-					));
+					return text.encode(
+						JSON.stringify(
+							file === 'index.json'
+								? {
+										namespaces: [
+											{
+												namespace: 'fuselage',
+												module: '@norbital-ai/fuselage',
+												summary: 'Fuselage',
+												symbols: 1
+											}
+										],
+										missing: [],
+										skills: []
+									}
+								: {
+										namespace: 'fuselage',
+										module: '@norbital-ai/fuselage',
+										summary: 'Fuselage',
+										symbols: 'bad'
+									}
+						)
+					);
 				}
 			});
 			expect(yield* Effect.flip(using(Docs, loaded, (d) => d.corpus))).toMatchObject({
@@ -114,7 +121,11 @@ describe('fromAbi', () => {
 	it.effect('Browser optional methods and lifted methods keep their port receiver', () =>
 		Effect.gen(function* () {
 			const closed: string[] = [];
-			const snapshot = (profile: string) => ({ url: `https://${profile}.example`, title: profile, text: profile });
+			const snapshot = (profile: string) => ({
+				url: `https://${profile}.example`,
+				title: profile,
+				text: profile
+			});
 			const port: BrowserPort = {
 				async navigate(profile) {
 					return snapshot(profile);
@@ -168,8 +179,12 @@ describe('fromAbi', () => {
 						}
 					) ?? Effect.die('openWorkspace missing')
 				).toEqual(snapshot('reader'));
-				expect(yield* browser.act('reader', [{ click: 'e1' }], 'portal')).toEqual(snapshot('portal'));
-				expect(yield* browser.signIns?.('ann') ?? Effect.die('signIns missing')).toEqual(['ann.example']);
+				expect(yield* browser.act('reader', [{ click: 'e1' }], 'portal')).toEqual(
+					snapshot('portal')
+				);
+				expect(yield* browser.signIns?.('ann') ?? Effect.die('signIns missing')).toEqual([
+					'ann.example'
+				]);
 				const session = yield* browser.scoped('scoped');
 				expect(yield* session.snapshot({})).toEqual(snapshot('scoped'));
 				yield* browser.close?.('reader') ?? Effect.die('close missing');
@@ -414,10 +429,20 @@ describe('fromAbi', () => {
 					{ _tag: 'Delta', text: 'hel' },
 					{ _tag: 'Progress', reasoning: 'thinking' },
 					{ _tag: 'Delta', text: 'lo' },
-					{ _tag: 'Response', response: { content: response.content, tool_calls: response.tool_calls, finish: response.finish, usage: response.usage } }
+					{
+						_tag: 'Response',
+						response: {
+							content: response.content,
+							tool_calls: response.tool_calls,
+							finish: response.finish,
+							usage: response.usage
+						}
+					}
 				]);
 				expect(response).not.toHaveProperty('toolCalls');
-				expect(response.tool_calls).toEqual([{ id: 'call-1', name: 'lookup', input: { query: 'hello' } }]);
+				expect(response.tool_calls).toEqual([
+					{ id: 'call-1', name: 'lookup', input: { query: 'hello' } }
+				]);
 				expect(yield* Effect.flip(using(Ai, ai, (a) => a.embed(['x'], 'default')))).toMatchObject({
 					facility: 'ai.embed'
 				});
@@ -459,13 +484,27 @@ describe('fromAbi', () => {
 			const port: AiPort['sys_2'] = {
 				models: ['default'],
 				catalog: async () => ({ models: [], default: 'default' }),
-				infer: async () => ({ content: 'hello', tool_calls: [], finish: 'stop', usage: { input: 1, output: 1 } })
+				infer: async () => ({
+					content: 'hello',
+					tool_calls: [],
+					finish: 'stop',
+					usage: { input: 1, output: 1 }
+				})
 			};
 			Object.defineProperty(port, 'infer', {
-				value: async () => ({ content: 'hello', toolCalls: [], finish: 'stop', usage: { input: 1, output: 1 } })
+				value: async () => ({
+					content: 'hello',
+					toolCalls: [],
+					finish: 'stop',
+					usage: { input: 1, output: 1 }
+				})
 			});
 			const ai = Ai.fromAbi({ system1: off, system2: port, embed: off });
-			expect(yield* Effect.flip(using(Ai, ai, (a) => Stream.runCollect(a.infer({ model: 'default', messages: [] }))))).toMatchObject({ _tag: 'FacilityFailure', kind: 'upstream' });
+			expect(
+				yield* Effect.flip(
+					using(Ai, ai, (a) => Stream.runCollect(a.infer({ model: 'default', messages: [] })))
+				)
+			).toMatchObject({ _tag: 'FacilityFailure', kind: 'upstream' });
 		})
 	);
 });

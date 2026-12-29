@@ -21,13 +21,7 @@ import {
 } from './helpers.ts';
 import { KEPT, rowKey, rowTexts, rowTypesOf } from './rows.ts';
 import { writeKey, type Shapes, type Shown } from './shapes.ts';
-import {
-	APPROVE,
-	VERBS,
-	type CatalogueIndex,
-	type Skill,
-	type Spec
-} from './types.ts';
+import { APPROVE, VERBS, type CatalogueIndex, type Skill, type Spec } from './types.ts';
 
 /** A money field's currency: the code it is fixed in (its own, else the workspace's), or the field each row names it in. */
 const currencyOf = (
@@ -59,7 +53,14 @@ function nested(m: EngineManifest, path: string, query: string) {
 			model = models[below];
 		return model === undefined
 			? []
-			: [{ relation, path: below, model, many: relationships[`${owner}.${relation}`] === undefined }];
+			: [
+					{
+						relation,
+						path: below,
+						model,
+						many: relationships[`${owner}.${relation}`] === undefined
+					}
+				];
 	});
 }
 
@@ -67,13 +68,16 @@ function nested(m: EngineManifest, path: string, query: string) {
 function shownAt(m: EngineManifest, path: string, query: string): 'all' | readonly string[] {
 	const fields = queryLayers(m, before(path, '.'), query)[path]?.fields ?? 'all',
 		joined = new Set(nested(m, path, query).map(({ relation }) => relation));
-	return fields === 'all' ? 'all' : fields.filter((field) => field !== 'id' && field !== 'revision' && !joined.has(field));
+	return fields === 'all'
+		? 'all'
+		: fields.filter((field) => field !== 'id' && field !== 'revision' && !joined.has(field));
 }
 
 /** The model's own fields that the queries this caller holds show between them. */
-export const readFields = (m: EngineManifest, a: Authority, model: string): readonly string[] => [
-	...new Set(readQueries(m, a, model).flatMap((query) => exposed(m, model, model, model, query)))
-].filter((field) => !OF_THE_ROW.has(field));
+export const readFields = (m: EngineManifest, a: Authority, model: string): readonly string[] =>
+	[
+		...new Set(readQueries(m, a, model).flatMap((query) => exposed(m, model, model, model, query)))
+	].filter((field) => !OF_THE_ROW.has(field));
 
 /**
  * The queries a read is told of: those this caller holds, less each that shows no more than another they hold. The rest
@@ -84,13 +88,23 @@ export const toldQueries = (m: EngineManifest, a: Authority, model: string): rea
 		narrower = narrowerThan(m, model),
 		within = (query: string, other: string) => narrower.get(other)?.includes(query) === true;
 	return held.filter(
-		(query, at) => !held.some((other, i) => i !== at && within(query, other) && (i < at || !within(other, query)))
+		(query, at) =>
+			!held.some(
+				(other, i) => i !== at && within(query, other) && (i < at || !within(other, query))
+			)
 	);
 };
 /** What the checker is asked of these models: what each write takes. */
-export const toldShapes = (m: EngineManifest, a: Authority, models: readonly string[]): readonly Shown[] => {
+export const toldShapes = (
+	m: EngineManifest,
+	a: Authority,
+	models: readonly string[]
+): readonly Shown[] => {
 	const acts = callablesFor(m, a);
-	return models.map((model) => ({ model, writes: SHAPED.filter((verb) => acts.has(`${model}.${verb}`)) }));
+	return models.map((model) => ({
+		model,
+		writes: SHAPED.filter((verb) => acts.has(`${model}.${verb}`))
+	}));
 };
 
 /** A message key's text in the workspace's own language; a text no catalogue holds is its own. */
@@ -109,7 +123,11 @@ const labelled = (m: EngineManifest, key: string, name: string): readonly string
 	return label === undefined || wordsOf(label) === wordsOf(name) ? [] : [`${name} "${label}"`];
 };
 /** What the pages call a model's fields and their options, where the names alone do not say it. */
-const labelLine = (m: EngineManifest, model: string, shown: readonly string[]): readonly string[] => {
+const labelLine = (
+	m: EngineManifest,
+	model: string,
+	shown: readonly string[]
+): readonly string[] => {
 	const fields = layered(m).models[model]?.fields ?? {};
 	const labels = shown.flatMap((field) => {
 		const key = `models.${model}.fields.${field}`,
@@ -136,18 +154,25 @@ export function modelDetail(
 		fields = readFields(m, a, model);
 	return [
 		...queries.slice(0, 1).flatMap((query) => whereLine(m, model, query)),
-		...(queries.length === 0 ? [] : [...labelLine(m, model, fields), ...searchLines(m, model, fields)]),
+		...(queries.length === 0
+			? []
+			: [...labelLine(m, model, fields), ...searchLines(m, model, fields)]),
 		...(writes ? writeLines(m, a, model, shapes) : [])
 	];
 }
 
 /** The money of a model that is not in the workspace's currency (`turnFacts` names that one), and what it is in. */
-const currencyText = (m: EngineManifest, model: string, fields: readonly string[]): readonly string[] =>
+const currencyText = (
+	m: EngineManifest,
+	model: string,
+	fields: readonly string[]
+): readonly string[] =>
 	[
 		...Map.groupBy(
 			fields.flatMap((field) => {
 				const currency = currencyOf(m, model, field);
-				return currency === undefined || ('code' in currency && currency.code === m.workspace.currency)
+				return currency === undefined ||
+					('code' in currency && currency.code === m.workspace.currency)
 					? []
 					: [{ field, said: 'field' in currency ? `each row's ${currency.field}` : currency.code }];
 			}),
@@ -156,7 +181,8 @@ const currencyText = (m: EngineManifest, model: string, fields: readonly string[
 	].map(([currency, of]) => `${of.map(({ field }) => field).join(', ')} in ${currency}`);
 
 /** A shape under its line, what it names (`T1 = …`) below it. */
-const shapeLine = (lead: string, shape: string): string => `  ${lead}${shape.replaceAll('\n', '\n    ')}`;
+const shapeLine = (lead: string, shape: string): string =>
+	`  ${lead}${shape.replaceAll('\n', '\n    ')}`;
 /**
  * How a `where` of a query names what is no plain column, one of each kind the model has, in its own names: a period, a
  * link to one of several models, a joined row and joined rows. A script writes the forms it is shown.
@@ -177,7 +203,11 @@ function whereLine(m: EngineManifest, model: string, query: string): readonly st
 		crossed = (many: boolean) =>
 			joins.flatMap((one) => {
 				const field = one.many === many ? column(one.path) : undefined;
-				return field === undefined ? [] : [{ relation: one.relation, by: `{ ${many ? 'some' : 'is'}: { ${field}: { eq: … } } }` }];
+				return field === undefined
+					? []
+					: [
+							{ relation: one.relation, by: `{ ${many ? 'some' : 'is'}: { ${field}: { eq: … } } }` }
+						];
 			}),
 		period = fields.find((field) => all.models[model]?.fields[field]?.kind === 'period'),
 		links = fields.flatMap((field) => {
@@ -193,16 +223,27 @@ function whereLine(m: EngineManifest, model: string, query: string): readonly st
 			return (spec?.kind === 'text' || spec?.kind === 'enum') && spec.many === true;
 		}),
 		// a link is filtered by what its row shows only where the query joins it: each is said, so none is taken for another
-		alone = links.filter(({ field, to }) => to.length === 1 && !joins.some(({ relation }) => relation === field)),
+		alone = links.filter(
+			({ field, to }) => to.length === 1 && !joins.some(({ relation }) => relation === field)
+		),
 		forms = [
-			...(period === undefined ? [] : [`${period}: { starts_within | overlaps: ${all.models[model]?.fields[period]?.kind === 'period' && all.models[model].fields[period].of === 'instant' ? '{ start: "2026-01-05T00:00:00Z", end: "2026-01-06T00:00:00Z" }' : '{ from: "2026-01-05", to: "2026-01-05" }'} }`]),
+			...(period === undefined
+				? []
+				: [
+						`${period}: { starts_within | overlaps: ${all.models[model]?.fields[period]?.kind === 'period' && all.models[model].fields[period].of === 'instant' ? '{ start: "2026-01-05T00:00:00Z", end: "2026-01-06T00:00:00Z" }' : '{ from: "2026-01-05", to: "2026-01-05" }'} }`
+					]),
 			...(lists.length === 0 ? [] : [`${lists.join(' | ')}: { has: value }`]),
 			...(several === undefined ? [] : [`${several.field}: { ${several.to[0]}: { eq: id } }`]),
-			...[...Map.groupBy(rows, ({ by }) => by)].map(([by, of]) => `${of.map(({ relation }) => relation).join(' | ')}: ${by}`),
+			...[...Map.groupBy(rows, ({ by }) => by)].map(
+				([by, of]) => `${of.map(({ relation }) => relation).join(' | ')}: ${by}`
+			),
 			...(list === undefined ? [] : [`${list.relation}: ${list.by}`])
 		],
 		single = links.filter(({ to }) => to.length === 1),
-		byId = single.length === 0 ? '' : `${forms.length === 0 ? '' : '; '}any link by id { ${single[0]?.field}: { in: ["019…"] } }${alone.length === 0 || rows.length === 0 ? '' : `, by id alone ${alone.map(({ field }) => field).join(', ')}`}`;
+		byId =
+			single.length === 0
+				? ''
+				: `${forms.length === 0 ? '' : '; '}any link by id { ${single[0]?.field}: { in: ["019…"] } }${alone.length === 0 || rows.length === 0 ? '' : `, by id alone ${alone.map(({ field }) => field).join(', ')}`}`;
 	return forms.length === 0 && byId === ''
 		? []
 		: [
@@ -216,8 +257,16 @@ const allowedOf = (columns: readonly string[], allowed: ReturnType<typeof writab
 /** What every row has of itself, which nobody expects to set. */
 const OF_THE_ROW: ReadonlySet<string> = new Set(['id', 'revision', ...KEPT]);
 /** The columns of `model` itself this caller sets by `verb`. */
-const settable = (m: EngineManifest, a: Authority, model: string, verb: 'create' | 'update'): readonly string[] =>
-	allowedOf(layered(m).exposures[model]?.[verb]?.columns[model] ?? [], writable_columns(a, model, verb));
+const settable = (
+	m: EngineManifest,
+	a: Authority,
+	model: string,
+	verb: 'create' | 'update'
+): readonly string[] =>
+	allowedOf(
+		layered(m).exposures[model]?.[verb]?.columns[model] ?? [],
+		writable_columns(a, model, verb)
+	);
 /** What a read of `model` shows that none of `verbs` sets, each with the moves of a state that fill it. */
 const neverSet = (
 	m: EngineManifest,
@@ -231,7 +280,11 @@ const neverSet = (
 		.filter((field) => !set.has(field))
 		.map((field) => {
 			const moves = Object.entries(fields).flatMap(([name, spec]) =>
-				spec.kind !== 'state' ? [] : Object.entries(spec.states).flatMap(([state, { stamp }]) => (stamp === field ? [`${name} becomes ${state}`] : []))
+				spec.kind !== 'state'
+					? []
+					: Object.entries(spec.states).flatMap(([state, { stamp }]) =>
+							stamp === field ? [`${name} becomes ${state}`] : []
+						)
 			);
 			return { field, moves };
 		});
@@ -239,12 +292,21 @@ const neverSet = (
 type Verb = (typeof VERBS)[number];
 
 /** What a read shows that one of these writes does not take, or where that is most of it, all it takes: a value asked for another is not dropped unsaid. */
-const untakenLine = (m: EngineManifest, a: Authority, model: string, verbs: readonly ('create' | 'update')[]): readonly string[] => {
+const untakenLine = (
+	m: EngineManifest,
+	a: Authority,
+	model: string,
+	verbs: readonly ('create' | 'update')[]
+): readonly string[] => {
 	const said = verbs.flatMap((verb) => {
 		const takes = new Set(settable(m, a, model, verb)),
 			untaken = readFields(m, a, model).filter((field) => !takes.has(field));
 		if (untaken.length === 0) return [];
-		return [untaken.length > takes.size ? `${verb} takes only ${[...takes].join(', ')} of these fields` : `${verb} takes no ${untaken.join(', ')}`];
+		return [
+			untaken.length > takes.size
+				? `${verb} takes only ${[...takes].join(', ')} of these fields`
+				: `${verb} takes no ${untaken.join(', ')}`
+		];
 	});
 	return said.length === 0 ? [] : [`  ${said.join('; ')}`];
 };
@@ -257,7 +319,9 @@ const moveLines = (m: EngineManifest, a: Authority, model: string): readonly str
 			const open = to.filter((next) => admitMove(a, model, field, state, next));
 			return open.length === 0 ? [] : [`${state} to ${open.join(' or ')}`];
 		});
-		return [`  ${field} moves only from ${from.length === 0 ? 'nowhere: no update changes it' : from.join(', ')}`];
+		return [
+			`  ${field} moves only from ${from.length === 0 ? 'nowhere: no update changes it' : from.join(', ')}`
+		];
 	});
 
 /** The policies whose check judges a write; none where a grant lets it through unchecked. */
@@ -280,11 +344,18 @@ function writeLines(m: EngineManifest, a: Authority, model: string, shapes: Shap
 	if (lines.length === 0) return lines;
 	return [
 		...lines,
-		...untakenLine(m, a, model, SHAPED.filter((verb) => acts.has(`${model}.${verb}`))),
+		...untakenLine(
+			m,
+			a,
+			model,
+			SHAPED.filter((verb) => acts.has(`${model}.${verb}`))
+		),
 		...(acts.has(`${model}.update`) ? moveLines(m, a, model) : []),
 		...(moved.length === 0
 			? []
-			: [`  filled by itself: ${moved.map(({ field, moves }) => `${field} when ${moves.join(' or ')}`).join(', ')}`])
+			: [
+					`  filled by itself: ${moved.map(({ field, moves }) => `${field} when ${moves.join(' or ')}`).join(', ')}`
+				])
 	];
 }
 
@@ -295,7 +366,9 @@ function searchLines(m: EngineManifest, model: string, fields: readonly string[]
 	return [
 		...(text.length === 0
 			? []
-			: [`  search: "<words>" ranks over ${text.join(', ')}; where: { $search: "<words>" } keeps the rows that hold every word`]),
+			: [
+					`  search: "<words>" ranks over ${text.join(', ')}; where: { $search: "<words>" } keeps the rows that hold every word`
+				]),
 		...Object.entries(spec?.indexes ?? {}).map(
 			([name, index]) =>
 				`  search { ${name}: ${JSON.stringify(
@@ -317,9 +390,17 @@ function searchLines(m: EngineManifest, model: string, fields: readonly string[]
  * A model as a read and a write name it: a row of each query this caller holds, how it searches and what each write
  * takes; `undefined` for a name this caller reaches by neither.
  */
-export function modelCard(m: EngineManifest, a: Authority, name: string, shapes: Shapes): string | undefined {
+export function modelCard(
+	m: EngineManifest,
+	a: Authority,
+	name: string,
+	shapes: Shapes
+): string | undefined {
 	const queries = toldQueries(m, a, name),
-		{ rows, shared } = rowTexts(m, queries.map((query) => ({ model: name, query })));
+		{ rows, shared } = rowTexts(
+			m,
+			queries.map((query) => ({ model: name, query }))
+		);
 	const lines = [
 		...[...shared].map(([type, text]) => `  type ${type} = ${text}`),
 		...queries.map((query) => `  rows of "${query}": ${rows.get(rowKey(name, query)) ?? ''}`),
@@ -332,11 +413,19 @@ const modelOf = (callable: string) => callable.slice(0, callable.lastIndexOf('.'
 
 /** What a row holds in lists and objects of its own (an invoice's lines): a search looks in none of it, and finding nothing would say it had. */
 const UNSEARCHED: ReadonlySet<string> = new Set(['json', 'object', 'custom']);
-const searchText = (m: EngineManifest, model: string, fields: readonly string[]): readonly string[] => {
+const searchText = (
+	m: EngineManifest,
+	model: string,
+	fields: readonly string[]
+): readonly string[] => {
 	const text = m.models[model]?.search?.text ?? [],
 		spec = layered(m).models[model]?.fields ?? {},
-		beyond = fields.filter((field) => !text.includes(field) && UNSEARCHED.has(spec[field]?.kind ?? ''));
-	return text.length === 0 ? [] : [`$search${beyond.length === 0 ? '' : ` (not ${beyond.join(', ')})`}`];
+		beyond = fields.filter(
+			(field) => !text.includes(field) && UNSEARCHED.has(spec[field]?.kind ?? '')
+		);
+	return text.length === 0
+		? []
+		: [`$search${beyond.length === 0 ? '' : ` (not ${beyond.join(', ')})`}`];
 };
 
 /** A model on one line: a row of each query, as `rowTexts` has them, its writes and what they do not set, and its money. */
@@ -352,11 +441,18 @@ const modelLine = (
 		never = verbs.length === 0 ? [] : neverSet(m, a, model, SHAPED).map(({ field }) => field),
 		set = [...new Set(SHAPED.flatMap((verb) => settable(m, a, model, verb)))],
 		// (where a write sets the fewer, those are said)
-		limits = never.length === 0 ? '' : never.length > set.length ? ` (${set.length === 0 ? 'no field of its own' : `only ${set.join(', ')}`})` : ` (none sets ${never.join(', ')})`;
+		limits =
+			never.length === 0
+				? ''
+				: never.length > set.length
+					? ` (${set.length === 0 ? 'no field of its own' : `only ${set.join(', ')}`})`
+					: ` (none sets ${never.join(', ')})`;
 	return [
 		`${model} ${rows.length === 0 ? 'no query' : rows.join('; ')}`,
 		...(rows.length === 0 ? [] : searchText(m, model, readable)),
-		writes === undefined ? 'read-only' : `writes ${writes.map((callable) => callable.slice(model.length + 1)).join(', ')}${limits}`,
+		writes === undefined
+			? 'read-only'
+			: `writes ${writes.map((callable) => callable.slice(model.length + 1)).join(', ')}${limits}`,
 		...currencyText(m, model, readable)
 	].join(' · ');
 };
@@ -426,7 +522,10 @@ export function catalogueIndex(
 				reads
 					.filter((read) => read.model === model)
 					// (a further query's name beside the fields of the first reads as one of them, and is asked for in `omit`)
-					.map(({ query }, at) => `${at === 0 ? query : `or name: "${query}"`} = ${rows.get(rowKey(model, query)) ?? ''}`),
+					.map(
+						({ query }, at) =>
+							`${at === 0 ? query : `or name: "${query}"`} = ${rows.get(rowKey(model, query)) ?? ''}`
+					),
 				writes.get(model)
 			)
 		]),
@@ -465,7 +564,7 @@ const SECTIONS = [
 	['type:', 'Row types the models below share'],
 	[
 		'model:',
-		"Models (model, the name of a query = a row of it, exactly: where, order_by and aggregate name its fields alone; every row, joined too, has id and revision, and without Kept only the times it names. $search: found by words, where: { $search: words }, but for those in the fields after not: read them before saying none; the others by their own text fields. Only the listed writes are there: update is ctx.update.<model>"
+		'Models (model, the name of a query = a row of it, exactly: where, order_by and aggregate name its fields alone; every row, joined too, has id and revision, and without Kept only the times it names. $search: found by words, where: { $search: words }, but for those in the fields after not: read them before saying none; the others by their own text fields. Only the listed writes are there: update is ctx.update.<model>'
 	],
 	['native:', 'Native operations'],
 	['automation:', 'Automations'],
@@ -492,11 +591,20 @@ export function catalogueNote(
 		SECTIONS.flatMap(([prefix, title]) => {
 			const lines = keys.filter((key) => key.startsWith(prefix)).map((key) => index[key] ?? '');
 			if (lines.length === 0) return [];
-			const shown = prefix === 'model:' ? keys.filter((key) => /^(?:model|type):/.test(key)).map((key) => index[key] ?? '') : [],
+			const shown =
+					prefix === 'model:'
+						? keys.filter((key) => /^(?:model|type):/.test(key)).map((key) => index[key] ?? '')
+						: [],
 				types = rowTypesOf(shown),
 				[, link, to] = /(\w+)\??: \{ model: "(\w+)"; id: /.exec(shown.join('\n')) ?? [],
-				several = link === undefined ? '' : `. A link to one of several models: where { ${link}: { ${to}: { eq: id } } }`;
-			return [`${title}${prefix === 'model:' ? `${several}${types === '' ? '' : `. ${types}`})` : ''}:`, ...lines.map((line) => `- ${line}`)];
+				several =
+					link === undefined
+						? ''
+						: `. A link to one of several models: where { ${link}: { ${to}: { eq: id } } }`;
+			return [
+				`${title}${prefix === 'model:' ? `${several}${types === '' ? '' : `. ${types}`})` : ''}:`,
+				...lines.map((line) => `- ${line}`)
+			];
 		});
 	if (previous === undefined) return ['[Catalogue]', ...sec(Object.keys(index))].join('\n');
 	const changed = Object.keys(index).filter((key) => previous[key] !== index[key]);

@@ -376,7 +376,9 @@ and the browser's location also set the point.
 				</p>{/if}
 			{#if map}<PointMap value={point} on_pick={set} {disabled} class="h-48 sm:h-56" />{/if}
 			{#if point !== null}<p class="text-meta tabular-nums">{formatPoint(point)}</p>{/if}
-			{#if locationState === 'denied'}<p class="text-xs text-muted-foreground">{t('locationDenied')}</p>{/if}
+			{#if locationState === 'denied'}<p class="text-xs text-muted-foreground">
+					{t('locationDenied')}
+				</p>{/if}
 		</Popover.Content>
 	</Popover.Root>
 </div>

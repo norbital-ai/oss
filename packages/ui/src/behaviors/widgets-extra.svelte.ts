@@ -87,7 +87,13 @@ export function create_panel_group(options: PanelGroupOptions) {
 		const rightSpec = options.panels[handleIndex + 1];
 		const curLeft = base[handleIndex];
 		const curRight = base[handleIndex + 1];
-		if (leftSpec === undefined || rightSpec === undefined || curLeft === undefined || curRight === undefined) return;
+		if (
+			leftSpec === undefined ||
+			rightSpec === undefined ||
+			curLeft === undefined ||
+			curRight === undefined
+		)
+			return;
 		const total = curLeft + curRight;
 		const leftMin = leftSpec.collapsible ? 0 : (leftSpec.min_size ?? 5);
 		const leftMax = leftSpec.max_size ?? 100;
@@ -112,7 +118,11 @@ export function create_panel_group(options: PanelGroupOptions) {
 			nextLeft = total;
 		}
 		const updated = base.map((v, i) =>
-			i === handleIndex ? Number(nextLeft.toFixed(2)) : i === handleIndex + 1 ? Number(nextRight.toFixed(2)) : v
+			i === handleIndex
+				? Number(nextLeft.toFixed(2))
+				: i === handleIndex + 1
+					? Number(nextRight.toFixed(2))
+					: v
 		);
 		commit(updated, persist);
 	}
@@ -180,10 +190,16 @@ export function create_panel_group(options: PanelGroupOptions) {
 				ondblclick: () => reset(),
 				onkeydown: (event: KeyboardEvent) => {
 					const step = event.shiftKey ? 10 : 2;
-					if ((horizontal && event.key === 'ArrowRight') || (!horizontal && event.key === 'ArrowDown')) {
+					if (
+						(horizontal && event.key === 'ArrowRight') ||
+						(!horizontal && event.key === 'ArrowDown')
+					) {
 						event.preventDefault();
 						resizePair(handleIndex, step);
-					} else if ((horizontal && event.key === 'ArrowLeft') || (!horizontal && event.key === 'ArrowUp')) {
+					} else if (
+						(horizontal && event.key === 'ArrowLeft') ||
+						(!horizontal && event.key === 'ArrowUp')
+					) {
 						event.preventDefault();
 						resizePair(handleIndex, -step);
 					} else if (event.key === 'Home') {
@@ -233,7 +249,9 @@ export function create_carousel(options: CarouselOptions) {
 
 	function go_to(next: number): void {
 		if (total === 0) return;
-		const resolved = loop ? ((next % total) + total) % total : Math.max(0, Math.min(total - 1, next));
+		const resolved = loop
+			? ((next % total) + total) % total
+			: Math.max(0, Math.min(total - 1, next));
 		if (resolved === index) return;
 		if (!options.index) internal = resolved;
 		options.on_change?.(resolved);
@@ -255,7 +273,11 @@ export function create_carousel(options: CarouselOptions) {
 	$effect(() => {
 		const ms = options.autoplay_ms;
 		if (ms === undefined || ms <= 0 || paused || total <= 1) return;
-		if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+		if (
+			typeof window !== 'undefined' &&
+			typeof window.matchMedia === 'function' &&
+			window.matchMedia('(prefers-reduced-motion: reduce)').matches
+		) {
 			return;
 		}
 		const id = setInterval(() => {
@@ -466,18 +488,24 @@ export type NavigationMenuBehavior = ReturnType<typeof create_navigation_menu>;
 export function create_navigation_menu(options: NavigationMenuOptions) {
 	type NavHoverState =
 		| { readonly status: 'closed' }
-		| { readonly status: 'opening'; readonly id: string; readonly timer: ReturnType<typeof setTimeout> }
+		| {
+				readonly status: 'opening';
+				readonly id: string;
+				readonly timer: ReturnType<typeof setTimeout>;
+		  }
 		| { readonly status: 'open'; readonly id: string }
-		| { readonly status: 'closing'; readonly id: string; readonly timer: ReturnType<typeof setTimeout> };
+		| {
+				readonly status: 'closing';
+				readonly id: string;
+				readonly timer: ReturnType<typeof setTimeout>;
+		  };
 
 	let hover = $state.raw<NavHoverState>({ status: 'closed' });
 	let rootEl = $state<HTMLElement | null>(null);
 	const openDelay = options.open_delay ?? 150;
 	const closeDelay = options.close_delay ?? 200;
 
-	const active = $derived(
-		hover.status === 'open' || hover.status === 'closing' ? hover.id : null
-	);
+	const active = $derived(hover.status === 'open' || hover.status === 'closing' ? hover.id : null);
 
 	function cancelTimer(): void {
 		if (hover.status === 'opening' || hover.status === 'closing') {
@@ -775,7 +803,12 @@ export function hsl_to_rgb(color: HslaColor): RgbaColor {
 	else if (h < 240) [r, g, b] = [0, x, c];
 	else if (h < 300) [r, g, b] = [x, 0, c];
 	else [r, g, b] = [c, 0, x];
-	return { r: clampByte((r + m) * 255), g: clampByte((g + m) * 255), b: clampByte((b + m) * 255), a: clamp01(color.a) };
+	return {
+		r: clampByte((r + m) * 255),
+		g: clampByte((g + m) * 255),
+		b: clampByte((b + m) * 255),
+		a: clamp01(color.a)
+	};
 }
 
 /** Converts RGB (`0..255`) to HSV (`h: 0..360, s: 0..100, v: 0..100`). */
@@ -794,7 +827,12 @@ export function rgb_to_hsv(color: RgbaColor): HsvaColor {
 		h = (h * 60 + 360) % 360;
 	}
 	const s = max === 0 ? 0 : d / max;
-	return { h: Math.round(h), s: Math.round(s * 100), v: Math.round(max * 100), a: clamp01(color.a) };
+	return {
+		h: Math.round(h),
+		s: Math.round(s * 100),
+		v: Math.round(max * 100),
+		a: clamp01(color.a)
+	};
 }
 
 /** Converts HSV (`h: 0..360, s: 0..100, v: 0..100`) to RGBA (`0..255`). */
@@ -814,7 +852,12 @@ export function hsv_to_rgb(color: HsvaColor): RgbaColor {
 	else if (h < 240) [r, g, b] = [0, x, c];
 	else if (h < 300) [r, g, b] = [x, 0, c];
 	else [r, g, b] = [c, 0, x];
-	return { r: clampByte((r + m) * 255), g: clampByte((g + m) * 255), b: clampByte((b + m) * 255), a: clamp01(color.a) };
+	return {
+		r: clampByte((r + m) * 255),
+		g: clampByte((g + m) * 255),
+		b: clampByte((b + m) * 255),
+		a: clamp01(color.a)
+	};
 }
 
 /** Parses CSS `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(...)` or `hsl(...)` strings into `RgbaColor`. */
@@ -839,10 +882,16 @@ export function parse_color(input: string): RgbaColor | null {
 		}
 		return null;
 	}
-	const rgbMatch = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(raw);
+	const rgbMatch =
+		/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(raw);
 	if (rgbMatch !== null) {
 		const aRaw = rgbMatch[4];
-		const a = aRaw === undefined ? 1 : aRaw.endsWith('%') ? Number.parseFloat(aRaw) / 100 : Number.parseFloat(aRaw);
+		const a =
+			aRaw === undefined
+				? 1
+				: aRaw.endsWith('%')
+					? Number.parseFloat(aRaw) / 100
+					: Number.parseFloat(aRaw);
 		return {
 			r: clampByte(Number(rgbMatch[1])),
 			g: clampByte(Number(rgbMatch[2])),
@@ -850,11 +899,24 @@ export function parse_color(input: string): RgbaColor | null {
 			a: clamp01(a)
 		};
 	}
-	const hslMatch = /^hsla?\(\s*([\d.]+)(?:deg)?[,\s]+([\d.]+)%[,\s]+([\d.]+)%(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(raw);
+	const hslMatch =
+		/^hsla?\(\s*([\d.]+)(?:deg)?[,\s]+([\d.]+)%[,\s]+([\d.]+)%(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(
+			raw
+		);
 	if (hslMatch !== null) {
 		const aRaw = hslMatch[4];
-		const a = aRaw === undefined ? 1 : aRaw.endsWith('%') ? Number.parseFloat(aRaw) / 100 : Number.parseFloat(aRaw);
-		return hsl_to_rgb({ h: Number(hslMatch[1]), s: Number(hslMatch[2]), l: Number(hslMatch[3]), a });
+		const a =
+			aRaw === undefined
+				? 1
+				: aRaw.endsWith('%')
+					? Number.parseFloat(aRaw) / 100
+					: Number.parseFloat(aRaw);
+		return hsl_to_rgb({
+			h: Number(hslMatch[1]),
+			s: Number(hslMatch[2]),
+			l: Number(hslMatch[3]),
+			a
+		});
 	}
 	return null;
 }
@@ -868,7 +930,9 @@ export function format_color(color: RgbaColor, format: 'hex' | 'rgb' | 'hsl' = '
 	if (format === 'hex') {
 		const base = `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
 		if (a >= 0.999) return base;
-		return `${base}${Math.round(a * 255).toString(16).padStart(2, '0')}`;
+		return `${base}${Math.round(a * 255)
+			.toString(16)
+			.padStart(2, '0')}`;
 	}
 	if (format === 'rgb') {
 		return a >= 0.999 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${Number(a.toFixed(2))})`;
@@ -1011,7 +1075,10 @@ export type ImageCropperOptions = {
 	readonly default_crop?: CropRect;
 	readonly aspect?: () => number | undefined;
 	readonly min_size?: number;
-	readonly on_change?: (crop: CropRect, meta: { readonly zoom: number; readonly rotation: number }) => void;
+	readonly on_change?: (
+		crop: CropRect,
+		meta: { readonly zoom: number; readonly rotation: number }
+	) => void;
 	readonly label?: string;
 };
 
@@ -1030,7 +1097,10 @@ export function create_image_cropper(options: ImageCropperOptions = {}) {
 	function clampCrop(next: CropRect): CropRect {
 		const aspect = options.aspect?.();
 		let width = Math.max(minSize, Math.min(1, next.width));
-		let height = aspect !== undefined && aspect > 0 ? width / aspect : Math.max(minSize, Math.min(1, next.height));
+		let height =
+			aspect !== undefined && aspect > 0
+				? width / aspect
+				: Math.max(minSize, Math.min(1, next.height));
 		if (height > 1) {
 			height = 1;
 			if (aspect !== undefined && aspect > 0) width = Math.min(1, height * aspect);
@@ -1056,14 +1126,19 @@ export function create_image_cropper(options: ImageCropperOptions = {}) {
 	}
 
 	function rotate(deg = 90): void {
-		rotation = ((rotation + deg) % 360 + 360) % 360;
+		rotation = (((rotation + deg) % 360) + 360) % 360;
 		options.on_change?.(crop, { zoom, rotation });
 	}
 
 	const mover = create_move({
 		position: () => ({ x: crop.x * 100, y: crop.y * 100 }),
 		step: 2,
-		bounds: () => ({ min_x: 0, max_x: (1 - crop.width) * 100, min_y: 0, max_y: (1 - crop.height) * 100 }),
+		bounds: () => ({
+			min_x: 0,
+			max_x: (1 - crop.width) * 100,
+			min_y: 0,
+			max_y: (1 - crop.height) * 100
+		}),
 		label: options.label ?? 'Crop region',
 		on_change: (pt) => setCrop({ ...crop, x: pt.x / 100, y: pt.y / 100 })
 	});
@@ -1125,13 +1200,17 @@ export type WaterfallOptions<T extends WaterfallItem = WaterfallItem> = {
 };
 
 /** Return value of `create_waterfall`. */
-export type WaterfallBehavior<T extends WaterfallItem = WaterfallItem> = ReturnType<typeof create_waterfall<T>>;
+export type WaterfallBehavior<T extends WaterfallItem = WaterfallItem> = ReturnType<
+	typeof create_waterfall<T>
+>;
 
 /**
  * Hierarchical trace/Gantt waterfall behavior composing `create_tree` with automatic time-domain
  * bounds, zoomable `[view_start, view_end]` window and percentage bar placement (`bar_rect`).
  */
-export function create_waterfall<T extends WaterfallItem = WaterfallItem>(options: WaterfallOptions<T>) {
+export function create_waterfall<T extends WaterfallItem = WaterfallItem>(
+	options: WaterfallOptions<T>
+) {
 	let zoomWindow = $state<{ readonly start: number; readonly end: number } | null>(null);
 
 	const built = $derived.by(() => {
@@ -1168,7 +1247,12 @@ export function create_waterfall<T extends WaterfallItem = WaterfallItem>(option
 		return {
 			nodes: roots.map(toNode),
 			min: Number.isFinite(minStart) ? minStart : 0,
-			max: Number.isFinite(maxEnd) && maxEnd > minStart ? maxEnd : Number.isFinite(minStart) ? minStart + 1 : 1
+			max:
+				Number.isFinite(maxEnd) && maxEnd > minStart
+					? maxEnd
+					: Number.isFinite(minStart)
+						? minStart + 1
+						: 1
 		};
 	});
 
@@ -1183,7 +1267,10 @@ export function create_waterfall<T extends WaterfallItem = WaterfallItem>(option
 	const viewStart = $derived(zoomWindow?.start ?? built.min);
 	const viewEnd = $derived(zoomWindow?.end ?? built.max);
 
-	function bar_rect(item: WaterfallItem): { readonly left_pct: number; readonly width_pct: number } {
+	function bar_rect(item: WaterfallItem): {
+		readonly left_pct: number;
+		readonly width_pct: number;
+	} {
 		const span = Math.max(1e-6, viewEnd - viewStart);
 		const left = ((item.start - viewStart) / span) * 100;
 		const right = ((item.end - viewStart) / span) * 100;

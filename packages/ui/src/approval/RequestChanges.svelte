@@ -44,14 +44,23 @@ Everything an open request changed on a record and the lines it owns, field by f
 		{@const line = own ? row : lineOf(r)}
 		<div class="flex min-w-0 flex-col gap-1" data-request-row={r.model}>
 			{#if !own}<p class="flex min-w-0 items-center gap-1.5 text-xs font-medium">
-					{#if r.op !== 'update'}<Badge variant={r.op === 'create' ? 'success' : 'destructive'} class="shrink-0"
+					{#if r.op !== 'update'}<Badge
+							variant={r.op === 'create' ? 'success' : 'destructive'}
+							class="shrink-0"
 							>{changeText(fuselage, r.op === 'create' ? 'added' : 'removed')}</Badge
 						>{/if}
 					<span class={['min-w-0 truncate', r.op === 'delete' && 'line-through']}
-						>{(line === undefined ? '' : recordText(catalog?.[r.model], line)) || label(fuselage, r.model)}</span
+						>{(line === undefined ? '' : recordText(catalog?.[r.model], line)) ||
+							label(fuselage, r.model)}</span
 					>
 				</p>{/if}
-			{#if r.changes !== undefined}<ChangedFields {ctx} model={r.model} changes={r.changes} refOf={held.ref} row={line ?? {}} />{/if}
+			{#if r.changes !== undefined}<ChangedFields
+					{ctx}
+					model={r.model}
+					changes={r.changes}
+					refOf={held.ref}
+					row={line ?? {}}
+				/>{/if}
 		</div>
 	{/each}
 </div>

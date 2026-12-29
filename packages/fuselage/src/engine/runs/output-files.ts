@@ -41,7 +41,10 @@ export function outputFiles(
 				if (!files.has(id)) files.set(id, { id, name, mime });
 			}
 		}
-		for (const child of kindChildren(kind, value, '', { custom_fields, rowFields: (model) => models[model]?.fields }))
+		for (const child of kindChildren(kind, value, '', {
+			custom_fields,
+			rowFields: (model) => models[model]?.fields
+		}))
 			visit(child.kind, child.value, next);
 	};
 	visit(kind, value);

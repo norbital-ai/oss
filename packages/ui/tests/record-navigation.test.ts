@@ -1,7 +1,12 @@
 // @vitest-environment happy-dom
 import { mount, unmount } from 'svelte';
 import { expect, test } from 'vitest';
-import { carried_contexts, open_record, remember_create, remembered_create } from '../src/record/navigation.ts';
+import {
+	carried_contexts,
+	open_record,
+	remember_create,
+	remembered_create
+} from '../src/record/navigation.ts';
 import RecordNavigationHarness from './record-navigation-harness.svelte';
 
 test('opening a stacked record preserves its presets until the intended sheet takes them', () => {

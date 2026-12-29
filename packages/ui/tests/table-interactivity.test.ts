@@ -124,105 +124,146 @@ describe('Table group_by collapsible sections & URL round-trip', () => {
 	};
 
 	const rows: Row[] = [
-		{ id: 't1', revision: 1, title: 'Fix billing', status: 'open', priority: 'high', urgent: true, hours: 3, owner: null },
-		{ id: 't2', revision: 1, title: 'Ship docs', status: 'done', priority: 'low', urgent: false, hours: 2, owner: null },
-		{ id: 't3', revision: 1, title: 'Add tests', status: 'open', priority: 'low', urgent: true, hours: 4, owner: null }
+		{
+			id: 't1',
+			revision: 1,
+			title: 'Fix billing',
+			status: 'open',
+			priority: 'high',
+			urgent: true,
+			hours: 3,
+			owner: null
+		},
+		{
+			id: 't2',
+			revision: 1,
+			title: 'Ship docs',
+			status: 'done',
+			priority: 'low',
+			urgent: false,
+			hours: 2,
+			owner: null
+		},
+		{
+			id: 't3',
+			revision: 1,
+			title: 'Add tests',
+			status: 'open',
+			priority: 'low',
+			urgent: true,
+			hours: 4,
+			owner: null
+		}
 	];
 
-	it.live('renders collapsible group sections for default group_by and collapses/expands rows', () =>
-		Effect.gen(function* () {
-			const { target } = yield* browser(() =>
-				mountModelTable({
-					model: 'tasks',
-					catalog,
-					rows,
-					props: {
-						columns: ['title', 'status', 'priority', 'urgent', 'hours'],
-						group_by: 'status'
-					}
-				})
-			);
+	it.live(
+		'renders collapsible group sections for default group_by and collapses/expands rows',
+		() =>
+			Effect.gen(function* () {
+				const { target } = yield* browser(() =>
+					mountModelTable({
+						model: 'tasks',
+						catalog,
+						rows,
+						props: {
+							columns: ['title', 'status', 'priority', 'urgent', 'hours'],
+							group_by: 'status'
+						}
+					})
+				);
 
-			const headers = [...target.querySelectorAll<HTMLTableRowElement>('tbody tr[data-group-header]')];
-			expect(headers.map((h) => h.dataset['groupHeader'])).toEqual(['open', 'done']);
-			expect(textOf(element<HTMLElement>(required(headers[0]), '[data-group-count]'))).toBe('2');
-			expect(textOf(element<HTMLElement>(required(headers[1]), '[data-group-count]'))).toBe('1');
+				const headers = [
+					...target.querySelectorAll<HTMLTableRowElement>('tbody tr[data-group-header]')
+				];
+				expect(headers.map((h) => h.dataset['groupHeader'])).toEqual(['open', 'done']);
+				expect(textOf(element<HTMLElement>(required(headers[0]), '[data-group-count]'))).toBe('2');
+				expect(textOf(element<HTMLElement>(required(headers[1]), '[data-group-count]'))).toBe('1');
 
-			const dataRows = () => target.querySelectorAll('tbody tr:not([data-group-header]):not([aria-hidden])');
-			expect(dataRows().length).toBe(3);
+				const dataRows = () =>
+					target.querySelectorAll('tbody tr:not([data-group-header]):not([aria-hidden])');
+				expect(dataRows().length).toBe(3);
 
-			// Collapse 'open' group
-			const openToggle = element<HTMLButtonElement>(required(headers[0]), 'button');
-			expect(openToggle.getAttribute('aria-expanded')).toBe('true');
-			openToggle.click();
-			yield* browser(settle);
-			expect(openToggle.getAttribute('aria-expanded')).toBe('false');
-			expect(required(headers[0]).dataset['groupCollapsed']).toBe('true');
-			expect(dataRows().length).toBe(1);
+				// Collapse 'open' group
+				const openToggle = element<HTMLButtonElement>(required(headers[0]), 'button');
+				expect(openToggle.getAttribute('aria-expanded')).toBe('true');
+				openToggle.click();
+				yield* browser(settle);
+				expect(openToggle.getAttribute('aria-expanded')).toBe('false');
+				expect(required(headers[0]).dataset['groupCollapsed']).toBe('true');
+				expect(dataRows().length).toBe(1);
 
-			// Re-expand 'open' group
-			openToggle.click();
-			yield* browser(settle);
-			expect(openToggle.getAttribute('aria-expanded')).toBe('true');
-			expect(dataRows().length).toBe(3);
-		})
+				// Re-expand 'open' group
+				openToggle.click();
+				yield* browser(settle);
+				expect(openToggle.getAttribute('aria-expanded')).toBe('true');
+				expect(dataRows().length).toBe(3);
+			})
 	);
 
-	it.live('offers enum/state/bool/ref columns in ViewPopover and persists ?<key>.group= override in URL', () =>
-		Effect.gen(function* () {
-			const { target } = yield* browser(() =>
-				mountModelTable({
-					model: 'tasks',
-					catalog,
-					rows,
-					props: {
-						key: 'backlog',
-						columns: ['title', 'status', 'priority', 'urgent', 'hours'],
-						group_by: 'status'
-					}
-				})
-			);
+	it.live(
+		'offers enum/state/bool/ref columns in ViewPopover and persists ?<key>.group= override in URL',
+		() =>
+			Effect.gen(function* () {
+				const { target } = yield* browser(() =>
+					mountModelTable({
+						model: 'tasks',
+						catalog,
+						rows,
+						props: {
+							key: 'backlog',
+							columns: ['title', 'status', 'priority', 'urgent', 'hours'],
+							group_by: 'status'
+						}
+					})
+				);
 
-			// Open ViewPopover and inspect Group by options
-			element<HTMLElement>(document, '[data-view-trigger]').click();
-			yield* browser(settle);
-			element<HTMLButtonElement>(document, '[data-group-by] [role="combobox"]').click();
-			yield* browser(settle);
+				// Open ViewPopover and inspect Group by options
+				element<HTMLElement>(document, '[data-view-trigger]').click();
+				yield* browser(settle);
+				element<HTMLButtonElement>(document, '[data-group-by] [role="combobox"]').click();
+				yield* browser(settle);
 
-			const optionValues = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
-				.map((opt) => opt.dataset['value'])
-				.filter((val): val is string => val !== undefined && val !== '');
-			expect(optionValues).toContain('status');
-			expect(optionValues).toContain('priority');
-			expect(optionValues).toContain('urgent');
-			expect(optionValues).toContain('owner');
-			expect(optionValues).not.toContain('title');
-			expect(optionValues).not.toContain('hours');
+				const optionValues = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+					.map((opt) => opt.dataset['value'])
+					.filter((val): val is string => val !== undefined && val !== '');
+				expect(optionValues).toContain('status');
+				expect(optionValues).toContain('priority');
+				expect(optionValues).toContain('urgent');
+				expect(optionValues).toContain('owner');
+				expect(optionValues).not.toContain('title');
+				expect(optionValues).not.toContain('hours');
 
-			// Switch grouping to 'priority' -> URL ?backlog.group=priority
-			element<HTMLButtonElement>(document, '[role="option"][data-value="priority"] button').click();
-			yield* browser(settle);
-			expect(new URLSearchParams(location.search).get('backlog.group')).toBe('priority');
-			const headers = [...target.querySelectorAll<HTMLTableRowElement>('tbody tr[data-group-header]')];
-			expect(headers.map((h) => h.dataset['groupHeader'])).toEqual(['high', 'low']);
+				// Switch grouping to 'priority' -> URL ?backlog.group=priority
+				element<HTMLButtonElement>(
+					document,
+					'[role="option"][data-value="priority"] button'
+				).click();
+				yield* browser(settle);
+				expect(new URLSearchParams(location.search).get('backlog.group')).toBe('priority');
+				const headers = [
+					...target.querySelectorAll<HTMLTableRowElement>('tbody tr[data-group-header]')
+				];
+				expect(headers.map((h) => h.dataset['groupHeader'])).toEqual(['high', 'low']);
 
-			// Mounting with ?backlog.group=urgent overrides group_by="status"
-			const { target: target2 } = yield* browser(() =>
-				mountModelTable({
-					model: 'tasks',
-					catalog,
-					rows,
-					url: '/?backlog.group=urgent',
-					props: {
-						key: 'backlog',
-						columns: ['title', 'status', 'urgent'],
-						group_by: 'status'
-					}
-				})
-			);
-			const urlHeaders = [...target2.querySelectorAll<HTMLTableRowElement>('tbody tr[data-group-header]')];
-			expect(urlHeaders.map((h) => h.dataset['groupHeader'])).toEqual(['true', 'false']);
-		})
+				// Mounting with ?backlog.group=urgent overrides group_by="status"
+				const { target: target2 } = yield* browser(() =>
+					mountModelTable({
+						model: 'tasks',
+						catalog,
+						rows,
+						url: '/?backlog.group=urgent',
+						props: {
+							key: 'backlog',
+							columns: ['title', 'status', 'urgent'],
+							group_by: 'status'
+						}
+					})
+				);
+				const urlHeaders = [
+					...target2.querySelectorAll<HTMLTableRowElement>('tbody tr[data-group-header]')
+				];
+				expect(urlHeaders.map((h) => h.dataset['groupHeader'])).toEqual(['true', 'false']);
+			})
 	);
 });
 
@@ -272,7 +313,12 @@ describe('Table reorder_by drag & keyboard row reordering', () => {
 			// Move row s1 down via Alt+ArrowDown on its grip handle
 			const grip1 = element<HTMLButtonElement>(target, '[data-row-reorder="s1"]');
 			grip1.dispatchEvent(
-				new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true })
+				new KeyboardEvent('keydown', {
+					key: 'ArrowDown',
+					altKey: true,
+					bubbles: true,
+					cancelable: true
+				})
 			);
 			yield* browser(settle);
 
@@ -332,7 +378,12 @@ describe('Table reorder_by drag & keyboard row reordering', () => {
 			// Trying to move s1 onto locked s2 does NOT emit any act
 			const grip1 = element<HTMLButtonElement>(target, '[data-row-reorder="s1"]');
 			grip1.dispatchEvent(
-				new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true })
+				new KeyboardEvent('keydown', {
+					key: 'ArrowDown',
+					altKey: true,
+					bubbles: true,
+					cancelable: true
+				})
 			);
 			yield* browser(settle);
 			expect(acts).toEqual([]);
@@ -375,7 +426,14 @@ describe('Table desktop file-drop onto writable file cells', () => {
 	};
 
 	const rows: Row[] = [
-		{ id: 'inv-1', revision: 4, number: 'INV-001', receipt: null, archived_pdf: null, locked: false },
+		{
+			id: 'inv-1',
+			revision: 4,
+			number: 'INV-001',
+			receipt: null,
+			archived_pdf: null,
+			locked: false
+		},
 		{ id: 'inv-2', revision: 5, number: 'INV-002', receipt: null, archived_pdf: null, locked: true }
 	];
 
@@ -393,76 +451,80 @@ describe('Table desktop file-drop onto writable file cells', () => {
 		return event;
 	}
 
-	it.live('highlights writable file cell on dragover, uploads on drop, and patches via fuselage.act', () =>
-		Effect.gen(function* () {
-			const uploadedCalls: { readonly name: string; readonly field: string }[] = [];
-			const uploadedRef: FileRef = {
-				id: 'file-99',
-				name: 'receipt.pdf',
-				mime: 'application/pdf',
-				size: 1024
-			};
-			const { target, acts } = yield* browser(() =>
-				mountModelTable({
-					model: 'invoices',
-					catalog,
-					rows,
-					props: {
-						columns: ['number', 'receipt', 'archived_pdf'],
-						toolbar: { title: false, search: false, filter: false, export: false, new: false }
-					},
-					upload: (file, field) => {
-						uploadedCalls.push({ name: file.name, field });
-						return Effect.succeed(uploadedRef);
-					}
-				})
-			);
-
-			const pdf = new File(['%PDF-1.4'], 'receipt.pdf', { type: 'application/pdf' });
-			const writableCell = required(
-				target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="receipt"]')[0]
-			);
-
-			// dragover highlights active drop target
-			writableCell.dispatchEvent(makeDropEvent('dragover', pdf));
-			yield* browser(settle);
-			expect(writableCell.dataset['fileDropActive']).toBe('true');
-
-			// dragleave clears highlight
-			writableCell.dispatchEvent(makeDropEvent('dragleave'));
-			yield* browser(settle);
-			expect(writableCell.dataset['fileDropActive']).toBeUndefined();
-
-			// drop uploads and calls invoices.update
-			writableCell.dispatchEvent(makeDropEvent('drop', pdf));
-			yield* browser(settle);
-
-			expect(uploadedCalls).toEqual([{ name: 'receipt.pdf', field: 'invoices.receipt' }]);
-			expect(acts).toEqual([
-				{
-					callable: 'invoices.update',
-					input: [
-						{
-							target: { id: 'inv-1', revision: 4 },
-							set: { receipt: uploadedRef }
+	it.live(
+		'highlights writable file cell on dragover, uploads on drop, and patches via fuselage.act',
+		() =>
+			Effect.gen(function* () {
+				const uploadedCalls: { readonly name: string; readonly field: string }[] = [];
+				const uploadedRef: FileRef = {
+					id: 'file-99',
+					name: 'receipt.pdf',
+					mime: 'application/pdf',
+					size: 1024
+				};
+				const { target, acts } = yield* browser(() =>
+					mountModelTable({
+						model: 'invoices',
+						catalog,
+						rows,
+						props: {
+							columns: ['number', 'receipt', 'archived_pdf'],
+							toolbar: { title: false, search: false, filter: false, export: false, new: false }
+						},
+						upload: (file, field) => {
+							uploadedCalls.push({ name: file.name, field });
+							return Effect.succeed(uploadedRef);
 						}
-					]
-				}
-			]);
+					})
+				);
 
-			// Readonly file column and locked row ignore file drop
-			const readonlyCell = required(
-				target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="archived_pdf"]')[0]
-			);
-			const lockedCell = required(
-				target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="receipt"]')[1]
-			);
-			readonlyCell.dispatchEvent(makeDropEvent('drop', pdf));
-			lockedCell.dispatchEvent(makeDropEvent('drop', pdf));
-			yield* browser(settle);
-			expect(uploadedCalls.length).toBe(1);
-			expect(acts.length).toBe(1);
-		})
+				const pdf = new File(['%PDF-1.4'], 'receipt.pdf', { type: 'application/pdf' });
+				const writableCell = required(
+					target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="receipt"]')[0]
+				);
+
+				// dragover highlights active drop target
+				writableCell.dispatchEvent(makeDropEvent('dragover', pdf));
+				yield* browser(settle);
+				expect(writableCell.dataset['fileDropActive']).toBe('true');
+
+				// dragleave clears highlight
+				writableCell.dispatchEvent(makeDropEvent('dragleave'));
+				yield* browser(settle);
+				expect(writableCell.dataset['fileDropActive']).toBeUndefined();
+
+				// drop uploads and calls invoices.update
+				writableCell.dispatchEvent(makeDropEvent('drop', pdf));
+				yield* browser(settle);
+
+				expect(uploadedCalls).toEqual([{ name: 'receipt.pdf', field: 'invoices.receipt' }]);
+				expect(acts).toEqual([
+					{
+						callable: 'invoices.update',
+						input: [
+							{
+								target: { id: 'inv-1', revision: 4 },
+								set: { receipt: uploadedRef }
+							}
+						]
+					}
+				]);
+
+				// Readonly file column and locked row ignore file drop
+				const readonlyCell = required(
+					target.querySelectorAll<HTMLTableCellElement>(
+						'tbody td[data-column-cell="archived_pdf"]'
+					)[0]
+				);
+				const lockedCell = required(
+					target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="receipt"]')[1]
+				);
+				readonlyCell.dispatchEvent(makeDropEvent('drop', pdf));
+				lockedCell.dispatchEvent(makeDropEvent('drop', pdf));
+				yield* browser(settle);
+				expect(uploadedCalls.length).toBe(1);
+				expect(acts.length).toBe(1);
+			})
 	);
 
 	it.live('shows error toast when upload fails without calling fuselage.act', () =>
@@ -494,7 +556,9 @@ describe('Table desktop file-drop onto writable file cells', () => {
 			yield* browser(settle);
 
 			expect(acts).toEqual([]);
-			expect(toasts.some((t) => t.tone === 'error' && t.text.includes('Upload storage unavailable'))).toBe(true);
+			expect(
+				toasts.some((t) => t.tone === 'error' && t.text.includes('Upload storage unavailable'))
+			).toBe(true);
 		})
 	);
 });
@@ -515,9 +579,33 @@ describe('Table universal cell-matrix selection and explicit selection_matrix_ag
 	};
 
 	const rows: Row[] = [
-		{ id: 'e1', revision: 1, title: 'Cloud', currency: 'USD', amount: '1000.00', qty: 2, rate: '1.50' },
-		{ id: 'e2', revision: 1, title: 'Tools', currency: 'USD', amount: '200.00', qty: 4, rate: '2.50' },
-		{ id: 'e3', revision: 1, title: 'Travel', currency: 'EUR', amount: '400.00', qty: 3, rate: '2.00' }
+		{
+			id: 'e1',
+			revision: 1,
+			title: 'Cloud',
+			currency: 'USD',
+			amount: '1000.00',
+			qty: 2,
+			rate: '1.50'
+		},
+		{
+			id: 'e2',
+			revision: 1,
+			title: 'Tools',
+			currency: 'USD',
+			amount: '200.00',
+			qty: 4,
+			rate: '2.50'
+		},
+		{
+			id: 'e3',
+			revision: 1,
+			title: 'Travel',
+			currency: 'EUR',
+			amount: '400.00',
+			qty: 3,
+			rate: '2.00'
+		}
 	];
 
 	it.live('preserves selected text in the clicked row and still opens other records', () =>
@@ -525,11 +613,15 @@ describe('Table universal cell-matrix selection and explicit selection_matrix_ag
 			const opened: string[] = [];
 			const { target } = yield* browser(() =>
 				mountModelTable({
-					model: 'expenses', catalog, rows,
+					model: 'expenses',
+					catalog,
+					rows,
 					props: { columns: ['title'], on_open: (row) => opened.push(String(row['id'])) }
 				})
 			);
-			const cells = target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="title"]');
+			const cells = target.querySelectorAll<HTMLTableCellElement>(
+				'tbody td[data-column-cell="title"]'
+			);
 			const selection = required(document.getSelection());
 			const range = document.createRange();
 			range.selectNodeContents(required(cells[1]));
@@ -547,75 +639,87 @@ describe('Table universal cell-matrix selection and explicit selection_matrix_ag
 		})
 	);
 
-	it.live('enables 2D matrix selection on browse-first tables without inline edit and runs only explicit selection_matrix_aggregation in the footer', () =>
-		Effect.gen(function* () {
-			const opened: string[] = [];
-			const { target } = yield* browser(() =>
-				mountModelTable({
-					model: 'expenses',
-					catalog,
-					rows,
-					props: {
-						columns: ['title', 'amount', 'qty', 'rate'],
-						on_open: (row) => opened.push(String(row['id'])),
-						toolbar: { title: false, search: false, filter: false, export: false, new: false },
-						selection_matrix_aggregation: {
-							amount: (cells) => {
-								const buckets = new Map<string, number>();
-								for (const cell of cells) {
-									const cur = String(cell.row['currency'] ?? '');
-									const n = Number(cell.value);
-									if (!Number.isFinite(n)) continue;
-									buckets.set(cur, (buckets.get(cur) ?? 0) + n);
+	it.live(
+		'enables 2D matrix selection on browse-first tables without inline edit and runs only explicit selection_matrix_aggregation in the footer',
+		() =>
+			Effect.gen(function* () {
+				const opened: string[] = [];
+				const { target } = yield* browser(() =>
+					mountModelTable({
+						model: 'expenses',
+						catalog,
+						rows,
+						props: {
+							columns: ['title', 'amount', 'qty', 'rate'],
+							on_open: (row) => opened.push(String(row['id'])),
+							toolbar: { title: false, search: false, filter: false, export: false, new: false },
+							selection_matrix_aggregation: {
+								amount: (cells) => {
+									const buckets = new Map<string, number>();
+									for (const cell of cells) {
+										const cur = String(cell.row['currency'] ?? '');
+										const n = Number(cell.value);
+										if (!Number.isFinite(n)) continue;
+										buckets.set(cur, (buckets.get(cur) ?? 0) + n);
+									}
+									if (buckets.size === 0) return null;
+									return {
+										label: 'Amount sum',
+										value: [...buckets.entries()]
+											.map(([cur, total]) => `${cur} ${total.toFixed(2)}`)
+											.join(' · ')
+									};
 								}
-								if (buckets.size === 0) return null;
-								return {
-									label: 'Amount sum',
-									value: [...buckets.entries()]
-										.map(([cur, total]) => `${cur} ${total.toFixed(2)}`)
-										.join(' · ')
-								};
 							}
 						}
-					}
-				})
-			);
+					})
+				);
 
-			expect(target.querySelector('tfoot[data-table-summary]')).toBeNull();
+				expect(target.querySelector('tfoot[data-table-summary]')).toBeNull();
 
-			// Single click on a browse-first table still opens the record
-			const titleCells = target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="title"]');
-			required(titleCells[0]).click();
-			yield* browser(settle);
-			expect(opened).toEqual(['e1']);
+				// Single click on a browse-first table still opens the record
+				const titleCells = target.querySelectorAll<HTMLTableCellElement>(
+					'tbody td[data-column-cell="title"]'
+				);
+				required(titleCells[0]).click();
+				yield* browser(settle);
+				expect(opened).toEqual(['e1']);
 
-			// Drag across amount column (3 rows) -> selects 3×1 matrix without opening or exposing inline edit
-			const amountCells = target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="amount"]');
-			required(amountCells[0]).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
-			required(amountCells[1]).dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
-			required(amountCells[2]).dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
-			window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
-			yield* browser(settle);
+				// Drag across amount column (3 rows) -> selects 3×1 matrix without opening or exposing inline edit
+				const amountCells = target.querySelectorAll<HTMLTableCellElement>(
+					'tbody td[data-column-cell="amount"]'
+				);
+				required(amountCells[0]).dispatchEvent(
+					new PointerEvent('pointerdown', { bubbles: true, button: 0 })
+				);
+				required(amountCells[1]).dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
+				required(amountCells[2]).dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
+				window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+				yield* browser(settle);
 
-			expect(opened).toEqual(['e1']);
-			const rangeBar = element<HTMLElement>(target, '[data-table-footer] [data-cell-range-bar]');
-			expect(rangeBar.querySelector('[data-cell-matrix-label]')).toBeNull();
-			expect(rangeBar.querySelector('[data-ask-norbius]')).toBeNull();
-			expect(rangeBar.querySelector('[data-cell-edit-btn]')).toBeNull();
-			expect(textOf(element(rangeBar, '[data-cell-aggregation="Amount sum"]'))).toContain(
-				'USD 1200.00 · EUR 400.00'
-			);
+				expect(opened).toEqual(['e1']);
+				const rangeBar = element<HTMLElement>(target, '[data-table-footer] [data-cell-range-bar]');
+				expect(rangeBar.querySelector('[data-cell-matrix-label]')).toBeNull();
+				expect(rangeBar.querySelector('[data-ask-norbius]')).toBeNull();
+				expect(rangeBar.querySelector('[data-cell-edit-btn]')).toBeNull();
+				expect(textOf(element(rangeBar, '[data-cell-aggregation="Amount sum"]'))).toContain(
+					'USD 1200.00 · EUR 400.00'
+				);
 
-			// Drag across unconfigured column (rate) -> matrix selection works with NO footer clutter or implicit sum
-			const rateCells = target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="rate"]');
-			required(rateCells[0]).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
-			required(rateCells[1]).dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
-			window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
-			yield* browser(settle);
+				// Drag across unconfigured column (rate) -> matrix selection works with NO footer clutter or implicit sum
+				const rateCells = target.querySelectorAll<HTMLTableCellElement>(
+					'tbody td[data-column-cell="rate"]'
+				);
+				required(rateCells[0]).dispatchEvent(
+					new PointerEvent('pointerdown', { bubbles: true, button: 0 })
+				);
+				required(rateCells[1]).dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
+				window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+				yield* browser(settle);
 
-			expect(target.querySelector('[data-cell-range-bar]')).toBeNull();
-			expect(target.querySelectorAll('tbody td[data-cell-selected]').length).toBe(2);
-		})
+				expect(target.querySelector('[data-cell-range-bar]')).toBeNull();
+				expect(target.querySelectorAll('tbody td[data-cell-selected]').length).toBe(2);
+			})
 	);
 });
 
@@ -668,8 +772,12 @@ describe('Table SelectionBar Ask Norbius for rows and cell ranges', () => {
 			// Clear row selection, select 2 cells in column 'stage' -> no Ask Norbius clutter in cell-range bar
 			element<HTMLButtonElement>(target, '[data-select-clear]').click();
 			yield* browser(settle);
-			const stageCells = target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="stage"]');
-			required(stageCells[0]).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+			const stageCells = target.querySelectorAll<HTMLTableCellElement>(
+				'tbody td[data-column-cell="stage"]'
+			);
+			required(stageCells[0]).dispatchEvent(
+				new PointerEvent('pointerdown', { bubbles: true, button: 0 })
+			);
 			required(stageCells[1]).dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
 			window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
 			yield* browser(settle);

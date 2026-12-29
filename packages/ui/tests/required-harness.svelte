@@ -21,15 +21,20 @@
 	} = $props();
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
 	// svelte-ignore state_referenced_locally
-	const ctx: UiContext = { ui: { fuselage: fuselage, kinds: {
-		get catalog() {
-			return catalog;
-		},
-		query: (request) => fuselage.query(request),
-		locale: 'en',
-		zone: 'UTC',
-		currency: 'SGD'
-	} } };
+	const ctx: UiContext = {
+		ui: {
+			fuselage: fuselage,
+			kinds: {
+				get catalog() {
+					return catalog;
+				},
+				query: (request) => fuselage.query(request),
+				locale: 'en',
+				zone: 'UTC',
+				currency: 'SGD'
+			}
+		}
+	};
 </script>
 
 <Form

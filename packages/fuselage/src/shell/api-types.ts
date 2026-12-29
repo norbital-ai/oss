@@ -29,7 +29,12 @@ import {
 import type { ActOutcome } from '../engine/contracts.ts';
 import type { InboxRequest } from '../engine/approvals/inbox.ts';
 import type { RunView } from '../engine/runs/rows.ts';
-import type { LogLine, NoticeChoice, SettingsNow, WorkspaceClient } from '../decl/workspace-client.ts';
+import type {
+	LogLine,
+	NoticeChoice,
+	SettingsNow,
+	WorkspaceClient
+} from '../decl/workspace-client.ts';
 import { LogLineAnswer } from '../protocol/workspace-client.ts';
 import {
 	AccessSettings,
@@ -514,7 +519,9 @@ export const SettingsNowAnswer: Schema.Decoder<SettingsNow> = Schema.Struct({
 	retention: Retention,
 	access: AccessSettings,
 	theme: Schema.NullOr(WorkspaceThemeData),
-	signup: Schema.NullOr(Schema.Struct({ via: Schema.Array(Schema.Literals(['email', 'phone'])), open: Schema.Boolean })),
+	signup: Schema.NullOr(
+		Schema.Struct({ via: Schema.Array(Schema.Literals(['email', 'phone'])), open: Schema.Boolean })
+	),
 	disabled_automations: Schema.Array(Schema.String)
 });
 export const NoticeChoiceAnswer: Schema.Decoder<NoticeChoice> = Schema.Struct({
@@ -696,10 +703,7 @@ export type ShellApi = {
 	run_log(id: string, access: string, after?: string): Call<typeof RunLogAnswer.Type>;
 	stop_run(id: string): Call<RunView>;
 	queue_automations(): Call<QueueAutomationsAnswer>;
-	set_automation_enabled(
-		automation: string,
-		enabled: boolean
-	): Call<SetAutomationEnabledResult>;
+	set_automation_enabled(automation: string, enabled: boolean): Call<SetAutomationEnabledResult>;
 	settings(): Call<Settings>;
 	retention_preview(): Call<RetentionPreview>;
 	settings_op(op: string, input: Json): Call<Json>;
@@ -715,11 +719,7 @@ export type ShellApi = {
 	/** Live handle availability check against the host's workspace rename endpoint. */
 	rename_workspace_check(url: string, handle: string): Call<WorkspaceRenameCheck>;
 	/** Executes the host-layer workspace handle rename and returns the SSO redirect URL on the new origin. */
-	rename_workspace(
-		url: string,
-		handle: string,
-		expected?: string
-	): Call<WorkspaceRenameResult>;
+	rename_workspace(url: string, handle: string, expected?: string): Call<WorkspaceRenameResult>;
 	/** Three-tier skills (`system | external | custom`) for `workspace` or `personal` scope (`ShellPorts.skills`). */
 	skills(scope?: SkillScope): Call<ScopedSkillsAnswer>;
 	/** Bounded UTF-8 content of a single file inside any skill tier. */
@@ -793,11 +793,7 @@ export type ShellApi = {
 		upload(file: File): Call<Required<Attachment>>;
 		respond_now(conversation: string): AgentAct;
 		/** Answers a held call's card. */
-		confirm(
-			message: string,
-			approve: boolean,
-			approval?: CardApproval
-		): AgentAct;
+		confirm(message: string, approve: boolean, approval?: CardApproval): AgentAct;
 		stop(conversation: string): AgentAct;
 		set_notify(conversation: string, notify: boolean): AgentAct;
 		set_model(conversation: string, model: string): AgentAct;

@@ -43,7 +43,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.1
+          bun-version: 1.5.0
 
       # No `registry-url`/`scope`. Those exist to write an npmrc holding `${NODE_AUTH_TOKEN}`, which
       # points every bun and npm process in the job at a credential none of them need. Only the
@@ -89,40 +89,33 @@ jobs:
           # The one place in this workflow that needs a credential, holding it for one step. Written
           # with a private umask because it lands on the runner's disk in cleartext.
           (umask 077 && printf '//%s/:_authToken=%s\n' \
-            "$(node -p 'new URL(process.env.PACKAGE_REGISTRY_URL).host')" \
+            "$(bun -e 'console.log(new URL(process.env.PACKAGE_REGISTRY_URL).host)')" \
             "$NODE_AUTH_TOKEN" > "$RUNNER_TEMP/publish.npmrc")
           export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/publish.npmrc"
 
-          node scripts/resolve-published-packages.ts \
+          bun scripts/resolve-published-packages.ts \
             --source workspace \
             --archive-base-url "$PACKAGE_REGISTRY_URL" \
             --output dist/package-release.json \
             --archive-output dist/package-archives
 
-          # The fingerprint of the exact bytes about to be published: a hash over every archive's
-          # name, version, and sha512. It is recorded, not asserted against a constant. A constant
-          # was tried and cannot work — the key changes with any change to built output, so it can
-          # only be filled in from a completed run, and by then the commit that would carry the new
-          # value also carries the code that changed it. Every release failed once by construction.
-          # `--provenance` below attests where these bytes were built, and GitHub Packages refuses
-          # to overwrite a published version; this line is the audit record between them.
-          key="$(node -p "require('./dist/package-release.json').packageKey")"
+          key="$(bun -e "console.log(JSON.parse(await Bun.file('./dist/package-release.json').text()).packageKey)")"
           echo "::notice::packed package key $key"
           echo "packed package key \`$key\`" >> "$GITHUB_STEP_SUMMARY"
 
           published=0
           skipped=0
           to_publish=()
-          mapfile -t packages < <(node --input-type=module -e \
-            "import { publicPackageDirectories } from './scripts/lib/package-release.ts'; console.log(publicPackageDirectories.join('\\n'))")
+          mapfile -t packages < <(bun -e \
+            "import { publicPackageDirectories } from './scripts/lib/package-release.ts'; console.log(publicPackageDirectories.join('\n'))")
           # Pass 1: verify every package before publishing any, so a changed package at an occupied
           # version never leaves the registry with a half-published set.
           for package in "${packages[@]}"; do
-            name="$(node -p "require('./packages/$package/package.json').name")"
-            version="$(node -p "require('./packages/$package/package.json').version")"
+            name="$(bun -e "console.log(JSON.parse(await Bun.file('./packages/$package/package.json').text()).name)")"
+            version="$(bun -e "console.log(JSON.parse(await Bun.file('./packages/$package/package.json').text()).version)")"
             published_integrity="$(npm view "$name@$version" dist.integrity --registry="$PACKAGE_REGISTRY_URL" 2>/dev/null || true)"
             if [ -n "$published_integrity" ]; then
-              packed_integrity="$(node -p "require('./dist/package-release.json').entries.find((entry) => entry.name === '$name').integrity")"
+              packed_integrity="$(bun -e "console.log(JSON.parse(await Bun.file('./dist/package-release.json').text()).entries.find((e) => e.name === '$name').integrity)")"
               if [ "$published_integrity" != "$packed_integrity" ]; then
                 echo "::error::$name@$version is published with different bytes; give the changed package a new version (and any workspace dependents)"
                 exit 1
@@ -135,8 +128,8 @@ jobs:
           done
           # Pass 2: publish all verified fresh packages.
           for package in "${to_publish[@]}"; do
-            name="$(node -p "require('./packages/$package/package.json').name")"
-            version="$(node -p "require('./packages/$package/package.json').version")"
+            name="$(bun -e "console.log(JSON.parse(await Bun.file('./packages/$package/package.json').text()).name)")"
+            version="$(bun -e "console.log(JSON.parse(await Bun.file('./packages/$package/package.json').text()).version)")"
             echo "publish $name@$version"
             # the public transparency log a provenance is written to fails at times: a package is tried again, not the set
             for attempt in 1 2 3 4 5 6 7 8; do
@@ -154,7 +147,7 @@ jobs:
           echo "published=$published skipped=$skipped"
           # The product release's public record: its changelog entry, on the commit that was published. Only when this
           # run published the product, so a source-only push never rewrites a release's notes.
-          release="$(node -p "require('./package.json').version")"
+          release="$(bun -e "console.log(JSON.parse(await Bun.file('./package.json').text()).version)")"
           if printf '%s\n' "${to_publish[@]}" | grep -qx fuselage; then
             # the entry's header is exactly three lines (`scripts/lib/changelog.ts`)
             tail -n +4 "changelog/$release.md" > "$RUNNER_TEMP/release-notes.md"

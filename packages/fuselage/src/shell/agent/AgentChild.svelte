@@ -72,7 +72,9 @@
 	);
 	const receipts = $derived(rows.flatMap((r) => r.receipts ?? []));
 	const made = $derived(
-		rows.flatMap((r) => (r.role === 'tool' ? (r.files ?? []) : [])).filter((file) => file.seen === undefined)
+		rows
+			.flatMap((r) => (r.role === 'tool' ? (r.files ?? []) : []))
+			.filter((file) => file.seen === undefined)
 	);
 	const LABEL = {
 		running: 'is working',
@@ -131,11 +133,7 @@
 		{@render stopButton()}
 	</div>
 {:else}
-	<section
-		class="grid text-sm"
-		data-subagent-detail={id}
-		data-subagent-state={status ?? 'pending'}
-	>
+	<section class="grid text-sm" data-subagent-detail={id} data-subagent-state={status ?? 'pending'}>
 		<header
 			class="sticky top-0 z-10 flex min-h-14 min-w-0 items-center gap-2.5 border-b border-border bg-popover px-3.5 py-2.5"
 		>
@@ -178,13 +176,14 @@
 			{#if steps.length > 0}<Steps {ctx} {steps} {t} activity file_href={chat.file_href} />{/if}
 			{#if status === 'waiting'}<AgentCards {chat} {id} />{/if}
 			<!-- what it changed in the workspace -->
-			{#if receipts.length > 0}<ChangeList {receipts} icon="lucide:square-pen" class="gap-1" {t} />{/if}
-			<!-- the files it made -->
-			{#if made.length > 0}<Attachments
-					files={made}
-					file_href={chat.file_href}
+			{#if receipts.length > 0}<ChangeList
+					{receipts}
+					icon="lucide:square-pen"
+					class="gap-1"
 					{t}
 				/>{/if}
+			<!-- the files it made -->
+			{#if made.length > 0}<Attachments files={made} file_href={chat.file_href} {t} />{/if}
 			<!-- its exchange with the delegating agent: a question it stopped on, the answer it got, then its own answer -->
 			{#each exchangeOf(rows) as r (r.id)}
 				{#if r.role === 'user'}

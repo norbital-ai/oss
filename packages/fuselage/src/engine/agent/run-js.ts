@@ -28,7 +28,11 @@ import type { Bundler, GuestIsolates, GuestSession, Http } from '../ports.ts';
 import type { ToolAnswer } from './ai.ts';
 import { checkScript, type ScriptTypes } from './code-mode-check.ts';
 import { explainInputBlockCollision } from './code-mode-input-blocks.ts';
-import { formatCodeModeFailure, formatCodeModeSuccess, resultWarnings } from './code-mode-result.ts';
+import {
+	formatCodeModeFailure,
+	formatCodeModeSuccess,
+	resultWarnings
+} from './code-mode-result.ts';
 import { CLIENT_CALLS, clientHead, type ClientFacts, scriptCall } from './client-calls.ts';
 import { crossing, errorIn, runsIn, summarizeCrossing } from './code-mode-trace.ts';
 import { isValidUtf8 } from './ingest.ts';
@@ -133,7 +137,13 @@ const unsent = (failure: PortFailure) =>
 	thrown(failure._tag === 'Unavailable' ? 'unavailable' : failure.kind, failure.message);
 const filesGiven = (files: ScriptFiles) =>
 	answered(
-		files.map(({ id, name, type, bytes }, i) => ({ id, name, type, size: bytes.byteLength, bytes: { $bin: i } })),
+		files.map(({ id, name, type, bytes }, i) => ({
+			id,
+			name,
+			type,
+			size: bytes.byteLength,
+			bytes: { $bin: i }
+		})),
 		files.map(({ bytes }) => bytes)
 	);
 
@@ -178,7 +188,13 @@ const callTool = Effect.fnUntraced(function* (
 		called = scriptCall(name, input) ?? name,
 		failed = errorIn(result);
 	const summary = summarizeCrossing(name, input, result);
-	left.trace.push(crossing(left.trace, { name, input }, { ms, ok: failed === undefined, summary, runs: runsIn(result, more) }));
+	left.trace.push(
+		crossing(
+			left.trace,
+			{ name, input },
+			{ ms, ok: failed === undefined, summary, runs: runsIn(result, more) }
+		)
+	);
 	if (more !== undefined) left.more.push(`${called} also left ${JSON.stringify(more)}`);
 	if (failed !== undefined) left.failed.push(`${called}: ${failed}`);
 	// a failed call throws at its line with the tool's own words, never a value the script reads on past
@@ -194,15 +210,22 @@ const serveInline = (
 ): Effect.Effect<Answer> => {
 	const { client, files = [] } = run;
 	if (member === 'files' && files.length > 0) return Effect.succeed(filesGiven(files));
-	const called = client === undefined || !Object.hasOwn(CLIENT_CALLS, member) ? undefined : CLIENT_CALLS[member];
+	const called =
+		client === undefined || !Object.hasOwn(CLIENT_CALLS, member) ? undefined : CLIENT_CALLS[member];
 	if (client !== undefined && called !== undefined)
 		return Option.match(decodeClientCall(args), {
 			onNone: () => Effect.succeed(refuse(`ctx.${member} takes JSON`)),
 			onSome: (given) =>
-				Result.match(Result.try({ try: () => called.input(given), catch: (error) => (error instanceof Error ? error.message : String(error)) }), {
-					onFailure: (message) => Effect.succeed(refuse(message)),
-					onSuccess: (input) => callTool(client.call, left, called.entry, input, bins)
-				})
+				Result.match(
+					Result.try({
+						try: () => called.input(given),
+						catch: (error) => (error instanceof Error ? error.message : String(error))
+					}),
+					{
+						onFailure: (message) => Effect.succeed(refuse(message)),
+						onSuccess: (input) => callTool(client.call, left, called.entry, input, bins)
+					}
+				)
 		});
 	return Effect.succeed(refuse(`a script has no '${member}'`));
 };
@@ -212,7 +235,9 @@ type Outcome =
 	| { readonly ok: true; readonly answer: Json }
 	| { readonly ok: false; readonly error: string; readonly limit?: Resource };
 const limited = (limit: Resource, reason: string): Outcome => ({
-	ok: false, limit, error: `${reason}. Reduce the work or explain the limit. Check prior effects before retrying.`
+	ok: false,
+	limit,
+	error: `${reason}. Reduce the work or explain the limit. Check prior effects before retrying.`
 });
 /** How a run's failures read: a throw (name, message, stack) and a session's own failure. */
 type Failures = {
@@ -226,13 +251,18 @@ type Execution = {
 	readonly input: Json;
 	readonly invocation: string;
 	readonly log: ConsoleLog;
-	readonly serve: (member: string, args: string, bins: readonly Uint8Array[]) => Effect.Effect<Answer>;
+	readonly serve: (
+		member: string,
+		args: string,
+		bins: readonly Uint8Array[]
+	) => Effect.Effect<Answer>;
 	/** Whether a call paused the run for the person: the guest is not answered again. */
 	readonly paused?: () => boolean;
 	readonly failures: Failures;
 };
 const ended = (final: GuestFinal, failures: Failures): Outcome => {
-	if (final[0] === 'error') return { ok: false, error: failures.thrown(final[1], final[2], final[3]) };
+	if (final[0] === 'error')
+		return { ok: false, error: failures.thrown(final[1], final[2], final[3]) };
 	if (final[0] !== 'ok') return { ok: false, error: final[1] };
 	if (utf8.encode(final[1]).byteLength > RUN_JS.answerBytes)
 		return { ok: false, error: `the answer is over ${RUN_JS.answerBytes / MiB} MiB` };
@@ -254,7 +284,10 @@ const drive = Effect.fnUntraced(function* (
 		invocation
 	});
 	let left: number = RUN_JS.toolCalls;
-	const waiting: { readonly call: GuestTurn['taken'][1][number]; readonly bins: readonly Uint8Array[] }[] = [];
+	const waiting: {
+		readonly call: GuestTurn['taken'][1][number];
+		readonly bins: readonly Uint8Array[];
+	}[] = [];
 	for (;;) {
 		print(log, turn);
 		const [final, asked, bins, ranTimer] = turn.taken;
@@ -265,11 +298,21 @@ const drive = Effect.fnUntraced(function* (
 		waiting.push(...asked.map((call, i) => ({ call, bins: bins[i] ?? [] })));
 		if (final !== null)
 			return final[0] === 'ok' && waiting.length > 0
-				? { ok: false, error: `The script ended before ${waiting.length === 1 ? 'a call' : `${waiting.length} calls`} it did not await, which never ran.` }
+				? {
+						ok: false,
+						error: `The script ended before ${waiting.length === 1 ? 'a call' : `${waiting.length} calls`} it did not await, which never ran.`
+					}
 				: ended(final, failures);
 		if (waiting.length === 0)
-			return { ok: false, error: 'the script awaits something that never settles (only ctx answers)' };
-		if (asked.length > left) return limited('calls', `At most ${RUN_JS.toolCalls} host calls per script. The rest did not run`);
+			return {
+				ok: false,
+				error: 'the script awaits something that never settles (only ctx answers)'
+			};
+		if (asked.length > left)
+			return limited(
+				'calls',
+				`At most ${RUN_JS.toolCalls} host calls per script. The rest did not run`
+			);
 		left -= asked.length;
 		const served = waiting.splice(0, RUN_JS.batch);
 		const answers = yield* Effect.forEach(
@@ -308,7 +351,8 @@ const execute = (run: Execution): Effect.Effect<Outcome> =>
 			Effect.catch((error) => Effect.succeed(broken(error, run.failures))),
 			Effect.timeoutOrElse({
 				duration: RUN_JS.wallMs,
-				orElse: () => Effect.succeed(limited('wall', `Time limit exceeded (${RUN_JS.wallMs / 1000} s)`))
+				orElse: () =>
+					Effect.succeed(limited('wall', `Time limit exceeded (${RUN_JS.wallMs / 1000} s)`))
 			})
 		);
 
@@ -523,7 +567,10 @@ export const runJs = Effect.fn('Agents.runJs')(function* (
 		trace,
 		value: yield* scriptResult(result, run.keep, printed(log), trace, [
 			...left.more.map((message) => ({ code: 'result', message })),
-			...[...new Set(taken)].map((said) => ({ code: 'call', message: `The script went on past a call that failed: ${said}` }))
+			...[...new Set(taken)].map((said) => ({
+				code: 'call',
+				message: `The script went on past a call that failed: ${said}`
+			}))
 		])
 	};
 });
@@ -533,7 +580,10 @@ const FILES_SHAPE = 'files must be [{ name, text } | { name, base64 }]';
 const looksReturned = (files: Json | undefined) =>
 	isList(files) && files.some((file) => isObj(file) && ('text' in file || 'base64' in file));
 /** The files an answer returns, kept: an array named `files` of anything else is ordinary data. */
-const keepReturned = Effect.fnUntraced(function* (answer: Json, keep: Keep): Effect.fn.Return<Kept | undefined> {
+const keepReturned = Effect.fnUntraced(function* (
+	answer: Json,
+	keep: Keep
+): Effect.fn.Return<Kept | undefined> {
 	if (!isObj(answer) || !('files' in answer)) return undefined;
 	const returned = decodeReturned(answer);
 	if (Option.isNone(returned))
@@ -554,7 +604,8 @@ const scriptResult = Effect.fn('Agents.scriptResult')(function* (
 ): Effect.fn.Return<Json> {
 	const logs = given({ logs: console, dropped });
 	const failure = (error: string) => ({ error: formatCodeModeFailure({ error, trace, ...logs }) });
-	if (!outcome.ok) return { ...failure(outcome.error), ...(outcome.limit && { limit: outcome.limit }) };
+	if (!outcome.ok)
+		return { ...failure(outcome.error), ...(outcome.limit && { limit: outcome.limit }) };
 	const { answer } = outcome;
 	const files = yield* keepReturned(answer, keep);
 	if (files?.failed !== undefined)
@@ -565,9 +616,17 @@ const scriptResult = Effect.fn('Agents.scriptResult')(function* (
 		warnings: [
 			...warnings,
 			...(answer === null && console === undefined && trace.length === 0
-				? [{ code: 'NothingReturned', message: 'The script returned nothing: return the value to answer with.' }]
+				? [
+						{
+							code: 'NothingReturned',
+							message: 'The script returned nothing: return the value to answer with.'
+						}
+					]
 				: []),
-			...resultWarnings(value).map((w) => ({ code: w.code, message: `(${w.path || 'root'}) ${w.message}` }))
+			...resultWarnings(value).map((w) => ({
+				code: w.code,
+				message: `(${w.path || 'root'}) ${w.message}`
+			}))
 		],
 		...logs,
 		refused: files?.refused ?? []
@@ -611,7 +670,7 @@ const mapped = (map: string, name: string, message: string, stack: string) => {
 	const trace = new TraceMap(map);
 	const frames = stack
 		.split('\n')
-		.filter((line) => /^\s+at /.test(line))
+		.filter((line) => /^\s+at |@/.test(line))
 		.flatMap((line) => framed(trace, line));
 	return [`${name}: ${message}`, ...frames].join('\n');
 };
@@ -646,7 +705,11 @@ const callFetch = Effect.fnUntraced(function* (
 		onFailure: unsent,
 		onSuccess: (response) =>
 			answered(
-				{ status: response.status, headers: Object.fromEntries(response.headers), body: { $bin: 0 } },
+				{
+					status: response.status,
+					headers: Object.fromEntries(response.headers),
+					body: { $bin: 0 }
+				},
 				[response.body]
 			)
 	});
@@ -676,7 +739,9 @@ const serveFile = (
 			return Effect.succeed(module ? filesGiven(run.inputs) : mounted(run));
 		case 'out':
 			return Effect.succeed(
-				module ? refuse('Return files from the module instead of writing /out.') : writeOut(outputs, args, bins)
+				module
+					? refuse('Return files from the module instead of writing /out.')
+					: writeOut(outputs, args, bins)
 			);
 		case 'fetch':
 			return run.http === undefined
@@ -693,7 +758,8 @@ const exited = Effect.fnUntraced(function* (
 	keep: Keep,
 	printed: Printed
 ): Effect.fn.Return<Json> {
-	if (!outcome.ok) return { error: outcome.error, ...(outcome.limit && { limit: outcome.limit }), ...printed };
+	if (!outcome.ok)
+		return { error: outcome.error, ...(outcome.limit && { limit: outcome.limit }), ...printed };
 	const exit = decodeExitCode(outcome.answer);
 	if (Option.isNone(exit)) return { error: 'Missing script exit status.', ...printed };
 	const { exitCode } = exit.value;
@@ -714,7 +780,9 @@ const exited = Effect.fnUntraced(function* (
  * `{ exitCode, files?, refused?, console?, dropped? }` (only successful exits commit /out) or
  * `{ error, … }`: a bundle's errors at the author's `file:line:column`, a throw mapped back through the source map.
  */
-export const runFile = Effect.fn('Agents.runFile')(function* (run: RunFile): Effect.fn.Return<Json> {
+export const runFile = Effect.fn('Agents.runFile')(function* (
+	run: RunFile
+): Effect.fn.Return<Json> {
 	const bundled = yield* run.bundler
 		.bundle({ digest: run.digest, entry: run.entry, files: run.tree })
 		.pipe(Port.call('bundler', RUN_JS.bundleMs), Effect.result);

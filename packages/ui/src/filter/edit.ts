@@ -1,7 +1,23 @@
 // Changing a filter field, operator or quantifier retains only representable input.
-import { type Resolved, type Catalog, resolve, type Offer, type FilterStep, childOf, manyOffers } from './catalog.js';
+import {
+	type Resolved,
+	type Catalog,
+	resolve,
+	type Offer,
+	type FilterStep,
+	childOf,
+	manyOffers
+} from './catalog.js';
 import { CmpSchema, isManyScope, type Op, type Node, type Arg, type Quant } from './node.js';
-import { litKind, type FilterVariables, varError, operandsFor, fieldsFor, operatorsFor, valueKind } from './operators.js';
+import {
+	litKind,
+	type FilterVariables,
+	varError,
+	operandsFor,
+	fieldsFor,
+	operatorsFor,
+	valueKind
+} from './operators.js';
 import { argOf, fieldNodes } from './where.js';
 
 import { Result, Schema } from 'effect';
@@ -50,8 +66,7 @@ function retainedArg(
 	}
 	const list = ['in', 'not_in', 'has_any', 'has_all'].includes(op);
 	if (list) return argOf(to, op, arg._tag === 'list' ? arg.list : [arg.lit]);
-	if (arg._tag === 'list')
-		return arg.list.length === 1 ? argOf(to, op, arg.list[0] ?? null) : null;
+	if (arg._tag === 'list') return arg.list.length === 1 ? argOf(to, op, arg.list[0] ?? null) : null;
 	return argOf(to, op, arg.lit);
 }
 

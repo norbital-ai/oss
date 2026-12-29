@@ -32,13 +32,23 @@ type Answers = {
 const answer =
 	({ comments, create, found }: Answers = {}) =>
 	({ body }: Call) => {
-		const { query, variables } = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ query: Schema.String, variables: Schema.JsonObject })))(body);
+		const { query, variables } = Schema.decodeUnknownSync(
+			Schema.fromJsonString(Schema.Struct({ query: Schema.String, variables: Schema.JsonObject }))
+		)(body);
 		if (/mutation createComment/.test(query))
 			return (
 				create?.() ??
 				json({
 					data: {
-						commentCreate: { success: true, lastSyncId: 1, comment: { id: Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(variables['input']).id } }
+						commentCreate: {
+							success: true,
+							lastSyncId: 1,
+							comment: {
+								id: Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(
+									variables['input']
+								).id
+							}
+						}
 					}
 				})
 			);
@@ -92,13 +102,15 @@ const signature = (body: string, secret = 'secret') =>
 const delivery = (body: string) => webhook(body, { 'linear-signature': signature(body) });
 const history = (since: string) =>
 	Effect.promise(async () =>
-		required((
-			await linear.connect(settings, {
-				fetch,
-				webhook_url: 'https://hook.test/',
-				receive: async () => {}
-			} satisfies ChatHost)
-		).history)('I1', since)
+		required(
+			(
+				await linear.connect(settings, {
+					fetch,
+					webhook_url: 'https://hook.test/',
+					receive: async () => {}
+				} satisfies ChatHost)
+			).history
+		)('I1', since)
 	);
 
 describe('Linear', () => {
@@ -151,9 +163,13 @@ describe('Linear', () => {
 			yield* platformApi(answer());
 			const h = yield* connected(linear, settings);
 			const edit = { body: 'hi', editedAt: '2026-11-01T11:00:00.000Z' };
-			yield* required(h.link.webhook)(delivery(hook('update', edit, { updatedFrom: { body: 'hello' } })));
+			yield* required(h.link.webhook)(
+				delivery(hook('update', edit, { updatedFrom: { body: 'hello' } }))
+			);
 			yield* required(h.link.webhook)(delivery(hook('remove')));
-			yield* required(h.link.webhook)(delivery(hook('create', { id: 'C2', body: 'ping @Norbius' })));
+			yield* required(h.link.webhook)(
+				delivery(hook('create', { id: 'C2', body: 'ping @Norbius' }))
+			);
 			yield* required(h.link.webhook)(
 				delivery(hook('create', { id: 'C3', parentId: 'C0', parent: { id: 'C0', userId: 'U0' } }))
 			);
@@ -188,7 +204,13 @@ describe('Linear', () => {
 			const h = yield* connected(linear, settings);
 			const first = yield* required(h.link.send)({ id: 'r1', to: 'I1', text: 'Done' }, []);
 			const body = api.calls.at(-1)?.body ?? '';
-			const { input } = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ variables: Schema.Struct({ input: Schema.Record(Schema.String, Schema.String) }) })))(body).variables;
+			const { input } = Schema.decodeUnknownSync(
+				Schema.fromJsonString(
+					Schema.Struct({
+						variables: Schema.Struct({ input: Schema.Record(Schema.String, Schema.String) })
+					})
+				)
+			)(body).variables;
 			expect(input).toMatchObject({ issueId: 'I1', body: 'Done' });
 			expect(input['id']).toMatch(
 				/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/
@@ -196,7 +218,9 @@ describe('Linear', () => {
 			expect(first).toEqual({ provider_id: input['id'] });
 			expect(api.calls.at(-1)?.headers.get('authorization')).toBe('lin_api_key');
 			expect(yield* required(h.link.send)({ id: 'r1', to: 'I1', text: 'Done' }, [])).toEqual(first);
-			expect(yield* required(h.link.send)({ id: 'r2', to: 'I1', text: 'Done' }, [])).not.toEqual(first);
+			expect(yield* required(h.link.send)({ id: 'r2', to: 'I1', text: 'Done' }, [])).not.toEqual(
+				first
+			);
 		})
 	);
 	it.live('a resend that finds its id taken is the comment that landed', () =>
@@ -265,7 +289,9 @@ describe('Linear', () => {
 						from: { handle: 'U1', name: null }
 					})
 				]);
-				const { variables } = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ variables: Schema.JsonObject })))(api.calls.at(-1)?.body ?? '');
+				const { variables } = Schema.decodeUnknownSync(
+					Schema.fromJsonString(Schema.Struct({ variables: Schema.JsonObject }))
+				)(api.calls.at(-1)?.body ?? '');
 				expect(variables).toMatchObject({
 					includeArchived: true,
 					filter: { issue: { id: { eq: 'I1' } }, updatedAt: { gte: '2026-11-01T09:00:00.000Z' } }

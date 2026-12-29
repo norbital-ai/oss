@@ -105,12 +105,7 @@
 {#if child}
 	{@render child({ props: triggerProps })}
 {:else}
-	<button
-		type="button"
-		bind:this={ref}
-		class={cn('', className)}
-		{...triggerProps}
-	>
+	<button type="button" bind:this={ref} class={cn('', className)} {...triggerProps}>
 		{@render children?.()}
 	</button>
 {/if}

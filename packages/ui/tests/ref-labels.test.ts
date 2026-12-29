@@ -54,7 +54,13 @@ for (const part of ['table', 'board'] as const)
 			});
 			if (part === 'table')
 				watching.observe(target, { childList: true, characterData: true, subtree: true });
-			const toolbar = { title: false, search: false, filter: false, export: false, new: false } as const;
+			const toolbar = {
+				title: false,
+				search: false,
+				filter: false,
+				export: false,
+				new: false
+			} as const;
 			const app = mount(Harness, {
 				target,
 				props: {
@@ -62,7 +68,11 @@ for (const part of ['table', 'board'] as const)
 					catalog,
 					...(part === 'table'
 						? { part, view: Table, props: { of: 'orders', columns: ['title', 'owner'], toolbar } }
-						: { part, view: Board, props: { of: 'orders', by: 'status', card: ['title', 'owner'], toolbar } })
+						: {
+								part,
+								view: Board,
+								props: { of: 'orders', by: 'status', card: ['title', 'owner'], toolbar }
+							})
 				}
 			});
 			try {

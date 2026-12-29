@@ -3,14 +3,7 @@ import { Schema } from 'effect';
 import type { Actor } from '../access/actor.ts';
 import { attached, type AgentUse, type Body } from '../body.ts';
 import type { BodyReturn, CallerQuery, Clock, Eff, Refuse, StaticMsg, Writer } from '../ctx.ts';
-import type {
-	Checked,
-	Exact,
-	Simplify,
-	ValidOutput,
-	OutputKind,
-	ValueOf
-} from '../fields.ts';
+import type { Checked, Exact, Simplify, ValidOutput, OutputKind, ValueOf } from '../fields.ts';
 import type {
 	DateField,
 	FieldName,
@@ -56,7 +49,11 @@ import type {
 	WriteTrigger,
 	Written
 } from './facilities.ts';
-import type { AutomationInputFields, AutomationInputOf, ValidAutomationInputs } from './automation-input.ts';
+import type {
+	AutomationInputFields,
+	AutomationInputOf,
+	ValidAutomationInputs
+} from './automation-input.ts';
 import type { SyncControl } from './sync.ts';
 
 type Macro = '@yearly' | '@annually' | '@monthly' | '@weekly' | '@daily' | '@hourly';
@@ -139,7 +136,7 @@ type ValidCronTrigger<T> = T extends { cron: infer S }
 			readonly cron: Cron<S>;
 			readonly zone?: Zone | CronZoneModel;
 			readonly rest?: Duration;
-	  }
+		}
 	: never;
 type ValidDateTrigger<M extends ReadableName, T = {}> = Without<WriteKeys | CronKeys | 'batch'> & {
 	readonly model: M;
@@ -151,7 +148,9 @@ type ValidDateTrigger<M extends ReadableName, T = {}> = Without<WriteKeys | Cron
 	readonly grain?: T extends { grain: infer G } ? CheckGrain<G> : Grain;
 	readonly where?: StaticWhere<M>;
 };
-type ValidInstantTrigger<M extends ReadableName, T = {}> = Without<WriteKeys | CronKeys | 'batch'> & {
+type ValidInstantTrigger<M extends ReadableName, T = {}> = Without<
+	WriteKeys | CronKeys | 'batch'
+> & {
 	readonly model: M;
 	readonly at: InstantField<M>;
 	readonly offset?: Offsets<InstantOffset>;
@@ -161,14 +160,19 @@ type ValidInstantTrigger<M extends ReadableName, T = {}> = Without<WriteKeys | C
 	readonly grain?: T extends { grain: infer G } ? CheckGrain<G> : Grain;
 	readonly where?: StaticWhere<M>;
 };
-type ValidTimeTrigger<T> = T extends { model: infer M extends ReadableName; at: infer A extends string }
+type ValidTimeTrigger<T> = T extends {
+	model: infer M extends ReadableName;
+	at: infer A extends string;
+}
 	? A extends DateField<M>
 		? ValidDateTrigger<M, T>
 		: A extends InstantField<M>
 			? ValidInstantTrigger<M, T>
 			: ValidDateTrigger<M, T> | ValidInstantTrigger<M, T>
 	: { readonly model: ReadableName; readonly at: string };
-type ValidWriteTriggerFor<M extends ReadableName, T = {}> = Without<TimeKeys | CronKeys | 'zone' | 'batch'> & {
+type ValidWriteTriggerFor<M extends ReadableName, T = {}> = Without<
+	TimeKeys | CronKeys | 'zone' | 'batch'
+> & {
 	readonly model: M;
 	readonly verbs?: NonEmpty<WriteVerb>;
 	readonly changed?: NonEmpty<FieldName<M>>;
@@ -189,10 +193,70 @@ type ValidTrigger<T> = T extends { cron: unknown }
 
 type Attempts = 2 | 3 | 4 | 5 | 6 | 7 | 8;
 type Max =
-	| 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16
-	| 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29 | 30 | 31 | 32
-	| 33 | 34 | 35 | 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48
-	| 49 | 50 | 51 | 52 | 53 | 54 | 55 | 56 | 57 | 58 | 59 | 60 | 61 | 62 | 63 | 64;
+	| 1
+	| 2
+	| 3
+	| 4
+	| 5
+	| 6
+	| 7
+	| 8
+	| 9
+	| 10
+	| 11
+	| 12
+	| 13
+	| 14
+	| 15
+	| 16
+	| 17
+	| 18
+	| 19
+	| 20
+	| 21
+	| 22
+	| 23
+	| 24
+	| 25
+	| 26
+	| 27
+	| 28
+	| 29
+	| 30
+	| 31
+	| 32
+	| 33
+	| 34
+	| 35
+	| 36
+	| 37
+	| 38
+	| 39
+	| 40
+	| 41
+	| 42
+	| 43
+	| 44
+	| 45
+	| 46
+	| 47
+	| 48
+	| 49
+	| 50
+	| 51
+	| 52
+	| 53
+	| 54
+	| 55
+	| 56
+	| 57
+	| 58
+	| 59
+	| 60
+	| 61
+	| 62
+	| 63
+	| 64;
 /** Shared metadata on both `job` and `call` automations. */
 type AutomationSpecBase = {
 	description: StaticMsg;
@@ -268,7 +332,7 @@ type AutomationFor<S, Body> = S extends { mode: 'call' }
 			policies: NonEmpty<PolicyName>;
 			agent?: AgentUse;
 			run: Body;
-	  }
+		}
 	: {
 			mode?: 'job';
 			description: StaticMsg;
@@ -289,7 +353,7 @@ type AutomationFor<S, Body> = S extends { mode: 'call' }
 			concurrency?: { max: Max };
 			agent?: AgentUse;
 			run: Body;
-	  };
+		};
 
 // ── the run's input and ctx ──
 /** What `run` receives: the declared input (a triggered run without one receives `{}`). */
@@ -301,7 +365,8 @@ export type RunInput<S> = Simplify<S extends { input: infer I } ? AutomationInpu
  * job, its run `id`.
  */
 export type AutomationCtx<S = AutomationSpec> = RunCtx<Extract<Actor, { kind: 'system' }>, true> & {
-	readonly trigger: TriggerOf<S> & (S extends { mode: 'call' } ? {} : { readonly id: Id<'sys_run'> });
+	readonly trigger: TriggerOf<S> &
+		(S extends { mode: 'call' } ? {} : { readonly id: Id<'sys_run'> });
 	/**
 	 * The member who asked for the run, with the policies they hold as it starts: the member a policy's `actor.*` reads
 	 * of that start. An envoy on a direct message answers as the member it is linked to, and an administrator holds every
@@ -310,7 +375,10 @@ export type AutomationCtx<S = AutomationSpec> = RunCtx<Extract<Actor, { kind: 's
 	 * @example
 	 * if (!ctx.starter?.policies.includes('finance')) return yield* ctx.refuse('errors.finance_only');
 	 */
-	readonly starter: { readonly id: Id<'sys_user'>; readonly policies: readonly PolicyName[] } | null;
+	readonly starter: {
+		readonly id: Id<'sys_user'>;
+		readonly policies: readonly PolicyName[];
+	} | null;
 };
 
 type OffsetOf<T> = T extends { offset: infer O }
@@ -334,13 +402,13 @@ type WrittenOf<T> = T extends { cron: unknown } | { at: unknown }
 /** The triggers a run of `S` can carry: a call is person-triggered; a job narrows cron/time/write to what `on` declares. */
 type TriggerOf<S> = S extends { mode: 'call' }
 	? Extract<RunTrigger, { kind: 'person' }>
-	:
-			| Extract<RunTrigger, { kind: 'person' }>
-			| ScheduleTrigger
-			| Extract<RunTrigger, { cause: 'effect' }>
-			| (S extends { on: readonly (infer T)[] }
-					? DeclaredTriggerOf<T> | ([WrittenOf<T>] extends [never] ? never : WriteTrigger<WrittenOf<T>>)
-					: never);
+	: | Extract<RunTrigger, { kind: 'person' }>
+		| ScheduleTrigger
+		| Extract<RunTrigger, { cause: 'effect' }>
+		| (S extends { on: readonly (infer T)[] }
+				? | DeclaredTriggerOf<T>
+					| ([WrittenOf<T>] extends [never] ? never : WriteTrigger<WrittenOf<T>>)
+				: never);
 
 type RunCtx<A, Tools extends boolean> = Omit<Clock, 'actor'> &
 	CallerQuery &
@@ -385,10 +453,10 @@ type JobLiteral<
 		ctx: AutomationCtx<{ mode: 'job'; on: T; input: I }>
 	) => BodyReturn<O extends OutputKind ? ValueOf<O> : void>;
 };
-type CallLiteral<
-	I extends AutomationInputFields,
-	O extends OutputKind | undefined
-> = Omit<Extract<AutomationSpec, { mode: 'call' }>, 'input' | 'output'> & {
+type CallLiteral<I extends AutomationInputFields, O extends OutputKind | undefined> = Omit<
+	Extract<AutomationSpec, { mode: 'call' }>,
+	'input' | 'output'
+> & {
 	input?: I;
 	output?: O;
 	run: (
@@ -401,8 +469,12 @@ type AutomationLiteral<
 	O extends OutputKind | undefined,
 	T extends readonly Trigger[] = readonly Trigger[]
 > = JobLiteral<I, O, T> | CallLiteral<I, O>;
-type LiteralFor<S, I extends AutomationInputFields, O extends OutputKind | undefined, T extends readonly Trigger[]> =
-	S extends { mode: 'call' } ? CallLiteral<I, O> : JobLiteral<I, O, T>;
+type LiteralFor<
+	S,
+	I extends AutomationInputFields,
+	O extends OutputKind | undefined,
+	T extends readonly Trigger[]
+> = S extends { mode: 'call' } ? CallLiteral<I, O> : JobLiteral<I, O, T>;
 /** The literal and the body the guest calls. The file supplies its name. */
 export type Automation<S> = {
 	readonly spec: S;
@@ -432,14 +504,12 @@ export function automation<
 	const T extends readonly Trigger[] = readonly [],
 	const S extends AutomationLiteral<I, O, T> = AutomationLiteral<I, O, T>
 >(
-	spec: ({ mode?: 'job'; input?: I; output?: O; on?: T } | { mode: 'call'; input?: I; output?: O }) &
+	spec: (
+		{ mode?: 'job'; input?: I; output?: O; on?: T } | { mode: 'call'; input?: I; output?: O }
+	) &
 		S &
 		NoInfer<
-			Checked<
-				LiteralFor<S, I, O, T>,
-				S,
-				Exact<S, AutomationFor<S, LiteralFor<S, I, O, T>['run']>>
-			>
+			Checked<LiteralFor<S, I, O, T>, S, Exact<S, AutomationFor<S, LiteralFor<S, I, O, T>['run']>>>
 		>
 ): Automation<S> {
 	const literal: AutomationLiteral<I, O, T> = spec;

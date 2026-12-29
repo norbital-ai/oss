@@ -355,10 +355,11 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		};
 	});
 	const pager = create_lane_pager(
-		() => found.kind === 'ready' ? found.value.map((lane) => JSON.stringify(lane.value)) : [],
-		() => found.kind === 'ready'
-			? JSON.stringify(found.value.find((lane) => (lane.count ?? 0) > 0)?.value)
-			: undefined
+		() => (found.kind === 'ready' ? found.value.map((lane) => JSON.stringify(lane.value)) : []),
+		() =>
+			found.kind === 'ready'
+				? JSON.stringify(found.value.find((lane) => (lane.count ?? 0) > 0)?.value)
+				: undefined
 	);
 	// Preloaded lanes must never add unseen cards to the current page's bulk action.
 	const pageIds = $derived(pager.active === undefined ? loadedIds : laneIds(pager.active));
@@ -582,16 +583,20 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 			(error) => toast.error(fuselage.t(error.message))
 		);
 	}
-	register_shortcut_scope('board', () => msg(fuselage, 'board.shortcuts'), () => [
-		...(canMoveLaneField
-			? [
-					{ keys: 'shift+ArrowLeft', label: msg(fuselage, 'board.keyMovePrev') },
-					{ keys: 'shift+ArrowRight', label: msg(fuselage, 'board.keyMoveNext') }
-				]
-			: []),
-		...(canQuickAdd ? [{ keys: 'n', label: msg(fuselage, 'board.keyQuickAdd') }] : []),
-		...(selectable ? [{ keys: 'Escape', label: msg(fuselage, 'table.clearSelection') }] : [])
-	]);
+	register_shortcut_scope(
+		'board',
+		() => msg(fuselage, 'board.shortcuts'),
+		() => [
+			...(canMoveLaneField
+				? [
+						{ keys: 'shift+ArrowLeft', label: msg(fuselage, 'board.keyMovePrev') },
+						{ keys: 'shift+ArrowRight', label: msg(fuselage, 'board.keyMoveNext') }
+					]
+				: []),
+			...(canQuickAdd ? [{ keys: 'n', label: msg(fuselage, 'board.keyQuickAdd') }] : []),
+			...(selectable ? [{ keys: 'Escape', label: msg(fuselage, 'table.clearSelection') }] : [])
+		]
+	);
 	function laneDropState(
 		fromValue: import('@norbital-ai/store/kind').Value,
 		toValue: import('@norbital-ai/store/kind').Value
@@ -931,170 +936,180 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 								}}
 							>
 								{#if pager.render(laneKey, position)}
-								<!-- Exact CSS box parity with card: 1px border + 12px horizontal padding keeps lane & card checkboxes pixel-aligned at every DPR -->
-								<header
-									class="flex min-h-6 items-center justify-between gap-2 border border-transparent px-[12px] text-[13px] font-medium"
-								>
-									{#if mobileTabs && !lane_header}
-										<div class="flex min-w-0 items-center gap-1.5">
-											{#if dot}<span class={['size-2 shrink-0 rounded-full', dot]} aria-hidden="true"></span>{/if}
-											<Combobox
-												variant="ghost"
-												class="min-w-0 px-1 text-sm font-medium"
-												aria-label={label(fuselage, of, by) + ', ' + lane.label}
-												value={laneKey}
-												options={list.map((item) => ({
-													value: JSON.stringify(item.value),
-													label: item.label,
-													...(search === '' && item.count !== null ? { suffix: String(item.count) } : {})
-												}))}
-												searchable={list.length > 8}
-												readonly={false}
-												on_change={(next) => { if (next !== null) pager.choose(next); }}
-											/>
-										</div>
-									{:else if lane_header}{@render lane_header({
-											value: lane.value,
-											label: lane.label,
-											count: search === '' ? lane.count : null
-										})}{:else}<span class="flex min-w-0 items-center gap-1.5">
-											{#if dot}<span
-													class={['size-2 shrink-0 rounded-full', dot]}
-													aria-hidden="true"
-												></span>{/if}<span class="max-w-56 wrap-anywhere whitespace-normal">
-												{lane.label}
-											</span>{#if search === ''}<span
-													class="text-muted-foreground shrink-0 text-xs tabular-nums"
-													data-lane-count
-												>
-													{lane.count}
-												</span>{/if}
-										</span>{/if}
-									<span class="flex shrink-0 items-center gap-1.5 pointer-coarse:gap-3.5">
-										<Button
-											size="icon"
-											variant="ghost"
-											class="size-6 text-muted-foreground opacity-0 transition-opacity group-hover/lane:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100"
-											hint={msg(fuselage, 'board.expand', { lane: lane.label })}
-											aria-label={msg(fuselage, 'board.expand', { lane: lane.label })}
-											aria-haspopup="dialog"
-											onclick={(e) => {
-												opener = e.currentTarget;
-												expanded = laneKey;
-											}}
-											data-lane-expand={laneKey}
-										>
-											<Glyph name="expand" class="size-3.5 pointer-coarse:size-4" />
-										</Button>
-										{#if selectable && !picked.empty}
-											<Checkbox
-												class="m-0 opacity-0 transition-opacity group-hover/lane:opacity-100 focus-visible:opacity-100 in-data-[selecting=true]:opacity-100 motion-reduce:transition-none"
-												checked={picked.all}
-												indeterminate={picked.some && !picked.all}
-												aria-label={msg(fuselage, 'board.selectLane', {
-													lane: lane.label
-												})}
-												on_checked_change={(on) => toggleLane(laneKey, on)}
-												data-select-lane={laneKey}
-											/>
-										{/if}
-									</span>
-								</header>
-								<div
-									class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto [overflow-anchor:none]"
-									data-lane-scroll
-								>
-									{#if target}<div
-											class="pointer-events-none -mb-2 opacity-50 saturate-50"
-											aria-hidden="true"
-											data-drop-placeholder
-											{@attach placeholder}
-										></div>{/if}
-									<BoardLane
-										{ctx}
-										{of}
-										{card}
-										{selectable}
-										{selected}
-										on_select={selectCard}
-										on_rows={(page, rows) => registerRows(laneKey, page, rows)}
-										lane={lane.label}
-										order_by={order}
-										search={search || undefined}
-										{page_size}
-										where={laneWhere(lane)}
-										on_change={() => invalidateCounts()}
-										{on_open}
-										moves={list
-											.filter((other) => other !== lane && laneDropState(lane.value, other.value) !== 'forbidden')
-											.map((other) => ({
-												label: other.label,
-												move: (id) => move(id, other.value)
-											}))}
-									/>
-								</div>
-								{#if canQuickAdd && quickAddField !== null}
-									<div class="shrink-0 pt-1">
-										{#if quickAdd.kind !== 'closed' && quickAdd.lane === laneKey}
-											<form
-												class="flex items-center gap-1"
-												onsubmit={(e) => {
-													e.preventDefault();
-													submitQuickAdd(lane.value);
-												}}
-											>
-												<input
-													type="text"
-													value={quickAdd.text}
-													oninput={(e) => {
-														if (quickAdd.kind === 'editing') {
-															quickAdd = {
-																kind: 'editing',
-																lane: quickAdd.lane,
-																text: e.currentTarget.value
-															};
-														}
-													}}
-													disabled={quickAdd.kind === 'submitting'}
-													placeholder={label(fuselage, of, quickAddField)}
-													aria-label={label(fuselage, of, quickAddField)}
-													data-lane-quick-add={laneKey}
-													data-grant={createGrant === 'conditional' ? 'conditional' : undefined}
-													class={[
-														'border-border-control bg-card text-foreground placeholder:text-muted-foreground focus-visible:ring-ring h-7 min-w-0 flex-1 rounded-control border px-2 text-xs focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50',
-														createGrant === 'conditional' && 'border-dashed'
-													]}
-													{@attach (node) => {
-														node.focus();
-													}}
-													onkeydown={(e) => {
-														if (e.key === 'Escape') {
-															e.preventDefault();
-															e.stopPropagation();
-															cancelQuickAdd();
-														}
+									<!-- Exact CSS box parity with card: 1px border + 12px horizontal padding keeps lane & card checkboxes pixel-aligned at every DPR -->
+									<header
+										class="flex min-h-6 items-center justify-between gap-2 border border-transparent px-[12px] text-[13px] font-medium"
+									>
+										{#if mobileTabs && !lane_header}
+											<div class="flex min-w-0 items-center gap-1.5">
+												{#if dot}<span
+														class={['size-2 shrink-0 rounded-full', dot]}
+														aria-hidden="true"
+													></span>{/if}
+												<Combobox
+													variant="ghost"
+													class="min-w-0 px-1 text-sm font-medium"
+													aria-label={label(fuselage, of, by) + ', ' + lane.label}
+													value={laneKey}
+													options={list.map((item) => ({
+														value: JSON.stringify(item.value),
+														label: item.label,
+														...(search === '' && item.count !== null
+															? { suffix: String(item.count) }
+															: {})
+													}))}
+													searchable={list.length > 8}
+													readonly={false}
+													on_change={(next) => {
+														if (next !== null) pager.choose(next);
 													}}
 												/>
-											</form>
-										{:else}
-											<button
-												type="button"
-												onclick={() => openQuickAdd(laneKey)}
-												data-lane-add={laneKey}
-												data-grant={createGrant === 'conditional' ? 'conditional' : undefined}
-												class={[
-													'text-muted-foreground hover:bg-muted/60 hover:text-foreground focus-visible:ring-ring flex h-7 w-full cursor-pointer items-center gap-1 rounded-control border px-2 text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none',
-													createGrant === 'conditional'
-														? 'border-border-control border-dashed'
-														: 'border-transparent'
-												]}
+											</div>
+										{:else if lane_header}{@render lane_header({
+												value: lane.value,
+												label: lane.label,
+												count: search === '' ? lane.count : null
+											})}{:else}<span class="flex min-w-0 items-center gap-1.5">
+												{#if dot}<span
+														class={['size-2 shrink-0 rounded-full', dot]}
+														aria-hidden="true"
+													></span>{/if}<span class="max-w-56 wrap-anywhere whitespace-normal">
+													{lane.label}
+												</span>{#if search === ''}<span
+														class="text-muted-foreground shrink-0 text-xs tabular-nums"
+														data-lane-count
+													>
+														{lane.count}
+													</span>{/if}
+											</span>{/if}
+										<span class="flex shrink-0 items-center gap-1.5 pointer-coarse:gap-3.5">
+											<Button
+												size="icon"
+												variant="ghost"
+												class="size-6 text-muted-foreground opacity-0 transition-opacity group-hover/lane:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100"
+												hint={msg(fuselage, 'board.expand', { lane: lane.label })}
+												aria-label={msg(fuselage, 'board.expand', { lane: lane.label })}
+												aria-haspopup="dialog"
+												onclick={(e) => {
+													opener = e.currentTarget;
+													expanded = laneKey;
+												}}
+												data-lane-expand={laneKey}
 											>
-												<Glyph name="plus" class="size-3.5 shrink-0" />
-												<span>{msg(fuselage, 'view.add')}</span>
-											</button>
-										{/if}
+												<Glyph name="expand" class="size-3.5 pointer-coarse:size-4" />
+											</Button>
+											{#if selectable && !picked.empty}
+												<Checkbox
+													class="m-0 opacity-0 transition-opacity group-hover/lane:opacity-100 focus-visible:opacity-100 in-data-[selecting=true]:opacity-100 motion-reduce:transition-none"
+													checked={picked.all}
+													indeterminate={picked.some && !picked.all}
+													aria-label={msg(fuselage, 'board.selectLane', {
+														lane: lane.label
+													})}
+													on_checked_change={(on) => toggleLane(laneKey, on)}
+													data-select-lane={laneKey}
+												/>
+											{/if}
+										</span>
+									</header>
+									<div
+										class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto [overflow-anchor:none]"
+										data-lane-scroll
+									>
+										{#if target}<div
+												class="pointer-events-none -mb-2 opacity-50 saturate-50"
+												aria-hidden="true"
+												data-drop-placeholder
+												{@attach placeholder}
+											></div>{/if}
+										<BoardLane
+											{ctx}
+											{of}
+											{card}
+											{selectable}
+											{selected}
+											on_select={selectCard}
+											on_rows={(page, rows) => registerRows(laneKey, page, rows)}
+											lane={lane.label}
+											order_by={order}
+											search={search || undefined}
+											{page_size}
+											where={laneWhere(lane)}
+											on_change={() => invalidateCounts()}
+											{on_open}
+											moves={list
+												.filter(
+													(other) =>
+														other !== lane && laneDropState(lane.value, other.value) !== 'forbidden'
+												)
+												.map((other) => ({
+													label: other.label,
+													move: (id) => move(id, other.value)
+												}))}
+										/>
 									</div>
-								{/if}
+									{#if canQuickAdd && quickAddField !== null}
+										<div class="shrink-0 pt-1">
+											{#if quickAdd.kind !== 'closed' && quickAdd.lane === laneKey}
+												<form
+													class="flex items-center gap-1"
+													onsubmit={(e) => {
+														e.preventDefault();
+														submitQuickAdd(lane.value);
+													}}
+												>
+													<input
+														type="text"
+														value={quickAdd.text}
+														oninput={(e) => {
+															if (quickAdd.kind === 'editing') {
+																quickAdd = {
+																	kind: 'editing',
+																	lane: quickAdd.lane,
+																	text: e.currentTarget.value
+																};
+															}
+														}}
+														disabled={quickAdd.kind === 'submitting'}
+														placeholder={label(fuselage, of, quickAddField)}
+														aria-label={label(fuselage, of, quickAddField)}
+														data-lane-quick-add={laneKey}
+														data-grant={createGrant === 'conditional' ? 'conditional' : undefined}
+														class={[
+															'border-border-control bg-card text-foreground placeholder:text-muted-foreground focus-visible:ring-ring h-7 min-w-0 flex-1 rounded-control border px-2 text-xs focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50',
+															createGrant === 'conditional' && 'border-dashed'
+														]}
+														{@attach (node) => {
+															node.focus();
+														}}
+														onkeydown={(e) => {
+															if (e.key === 'Escape') {
+																e.preventDefault();
+																e.stopPropagation();
+																cancelQuickAdd();
+															}
+														}}
+													/>
+												</form>
+											{:else}
+												<button
+													type="button"
+													onclick={() => openQuickAdd(laneKey)}
+													data-lane-add={laneKey}
+													data-grant={createGrant === 'conditional' ? 'conditional' : undefined}
+													class={[
+														'text-muted-foreground hover:bg-muted/60 hover:text-foreground focus-visible:ring-ring flex h-7 w-full cursor-pointer items-center gap-1 rounded-control border px-2 text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none',
+														createGrant === 'conditional'
+															? 'border-border-control border-dashed'
+															: 'border-transparent'
+													]}
+												>
+													<Glyph name="plus" class="size-3.5 shrink-0" />
+													<span>{msg(fuselage, 'view.add')}</span>
+												</button>
+											{/if}
+										</div>
+									{/if}
 								{/if}
 							</div>
 						{/each}

@@ -19,7 +19,9 @@ export type Layer = {
 /** A read request as views build it: root and layer paths to their layers. */
 export type Request = { readonly [path: string]: Layer };
 /** A request as the wire JSON `fuselage.query` takes, unset options dropped. */
-export function request_json(request: Request): { readonly [root: string]: { readonly [key: string]: Json } } {
+export function request_json(request: Request): {
+	readonly [root: string]: { readonly [key: string]: Json };
+} {
 	const tree: Record<string, Record<string, Json>> = {};
 	const nodes = new Map<string, Record<string, Json>>();
 	const nodeAt = (path: string): Record<string, Json> => {
@@ -28,15 +30,25 @@ export function request_json(request: Request): { readonly [root: string]: { rea
 		const node: Record<string, Json> = {};
 		nodes.set(path, node);
 		const dot = path.lastIndexOf('.');
-		Object.defineProperty(dot < 0 ? tree : nodeAt(path.slice(0, dot)), dot < 0 ? path : path.slice(dot + 1), {
-			value: node, enumerable: true, configurable: true, writable: true
-		});
+		Object.defineProperty(
+			dot < 0 ? tree : nodeAt(path.slice(0, dot)),
+			dot < 0 ? path : path.slice(dot + 1),
+			{
+				value: node,
+				enumerable: true,
+				configurable: true,
+				writable: true
+			}
+		);
 		return node;
 	};
 	for (const [path, layer] of Object.entries(request))
-		Object.assign(nodeAt(path), Object.fromEntries(
-			Object.entries(layer).filter((entry): entry is [string, Json] => entry[1] !== undefined)
-		));
+		Object.assign(
+			nodeAt(path),
+			Object.fromEntries(
+				Object.entries(layer).filter((entry): entry is [string, Json] => entry[1] !== undefined)
+			)
+		);
 	return tree;
 }
 /** The request reading one record of `of` by id (at most one row), through `query` when named. */

@@ -1,12 +1,6 @@
 <script lang="ts">
 	import { CalendarDate, type DateValue } from '@internationalized/date';
-	import {
-		Accordion,
-		Combobox,
-		TabStrip,
-		Toaster,
-		toast
-	} from '../src/index.js';
+	import { Accordion, Combobox, TabStrip, Toaster, toast } from '../src/index.js';
 	import {
 		bind_findable,
 		bind_hold,
@@ -51,7 +45,11 @@
 		async_fetch
 	}: {
 		on_event: (entry: string) => void;
-		async_fetch: (query: string, signal: AbortSignal, page: number) => Promise<{ items: string[]; has_more: boolean }>;
+		async_fetch: (
+			query: string,
+			signal: AbortSignal,
+			page: number
+		) => Promise<{ items: string[]; has_more: boolean }>;
 	} = $props();
 
 	// 1. Focus recovery over dynamic list
@@ -106,8 +104,19 @@
 		label: 'Actions',
 		items: () => [
 			{ id: 'rename', label: 'Rename', on_select: () => on_event('menu:rename') },
-			{ id: 'disabled', label: 'Disabled', disabled: true, on_select: () => on_event('menu:disabled') },
-			{ id: 'bold', label: 'Bold', role: 'menuitemcheckbox', checked: menuBold, on_select: () => (menuBold = !menuBold) },
+			{
+				id: 'disabled',
+				label: 'Disabled',
+				disabled: true,
+				on_select: () => on_event('menu:disabled')
+			},
+			{
+				id: 'bold',
+				label: 'Bold',
+				role: 'menuitemcheckbox',
+				checked: menuBold,
+				on_select: () => (menuBold = !menuBold)
+			},
 			{ id: 'delete', label: 'Delete', on_select: () => on_event('menu:delete') }
 		]
 	});
@@ -253,7 +262,9 @@
 	const lasso = create_lasso({ on_change: (keys) => on_event(`lasso:${keys.join(',')}`) });
 	const viewport = create_viewport({ initial: { x: 0, y: 0, zoom: 1 } });
 	const connector = create_connect({ on_connect: (a, b) => on_event(`connect:${a}->${b}`) });
-	const swipe = create_swipe_actions({ on_full_swipe: (k, side) => on_event(`swipe:${k}:${side}`) });
+	const swipe = create_swipe_actions({
+		on_full_swipe: (k, side) => on_event(`swipe:${k}:${side}`)
+	});
 	let pickedIdx = $state(0);
 
 	// 13. Extra headless controls
@@ -292,17 +303,22 @@
 				data-dyn={id}
 				{@attach recovery.item(id)}
 				{@attach registerDynEl(id)}
-				onclick={() => (dynItems = dynItems.filter((k) => k !== id))}
-			>{id}</button>
+				onclick={() => (dynItems = dynItems.filter((k) => k !== id))}>{id}</button
+			>
 		{/each}
 	</div>
 
 	<!-- Presence & findable -->
-	<button type="button" data-testid="toggle-presence" onclick={() => (presOpen = !presOpen)}>pres</button>
+	<button type="button" data-testid="toggle-presence" onclick={() => (presOpen = !presOpen)}
+		>pres</button
+	>
 	{#if presence.present}
 		<div data-testid="pres-box" {@attach presence.attach}>{presence.state}</div>
 	{/if}
-	<div data-testid="findable" {@attach bind_findable({ open: () => findOpen, on_reveal: () => (findOpen = true) })}>
+	<div
+		data-testid="findable"
+		{@attach bind_findable({ open: () => findOpen, on_reveal: () => (findOpen = true) })}
+	>
 		Find me
 	</div>
 
@@ -312,8 +328,8 @@
 		data-testid="hover-trigger"
 		bind:this={hoverTriggerEl}
 		onpointerenter={(e) => hover.enter(e, true)}
-		onpointerleave={(e) => hover.leave(e)}
-	>Hover</button>
+		onpointerleave={(e) => hover.leave(e)}>Hover</button
+	>
 	{#if hoverOpen}
 		<div
 			role="tooltip"
@@ -321,7 +337,9 @@
 			bind:this={hoverPopupEl}
 			onpointerenter={(e) => hover.enter(e, false)}
 			onpointerleave={(e) => hover.leave(e)}
-		>Tip</div>
+		>
+			Tip
+		</div>
 	{/if}
 
 	<!-- Async options -->
@@ -330,16 +348,22 @@
 		value={asyncOpts.query}
 		oninput={(e) => (asyncOpts.query = e.currentTarget.value)}
 	/>
-	<button type="button" data-testid="async-more" onclick={() => void asyncOpts.load_more()}>More</button>
+	<button type="button" data-testid="async-more" onclick={() => void asyncOpts.load_more()}
+		>More</button
+	>
 	<div data-testid="async-status">{asyncOpts.status}:{asyncOpts.items.join(',')}</div>
 
 	<!-- Menu -->
 	<button data-testid="menu-trigger" {...menu.trigger_attrs()} {@attach menu.trigger}>Menu</button>
-	<button type="button" data-testid="menu-ctx" onclick={() => menu.open_at({ x: 100, y: 120 })}>Ctx</button>
+	<button type="button" data-testid="menu-ctx" onclick={() => menu.open_at({ x: 100, y: 120 })}
+		>Ctx</button
+	>
 	{#if menu.open}
 		<div data-testid="menu-list" {...menu.menu_attrs()} {@attach menu.content}>
 			{#each ['rename', 'disabled', 'bold', 'delete'] as id (id)}
-				<button type="button" data-menu-item={id} {...menu.item_attrs(id)} {@attach menu.item(id)}>{id}</button>
+				<button type="button" data-menu-item={id} {...menu.item_attrs(id)} {@attach menu.item(id)}
+					>{id}</button
+				>
 			{/each}
 		</div>
 	{/if}
@@ -366,18 +390,28 @@
 						{@attach gridFocus.cell(pos)}
 					>
 						{#if inlineEdit.is_editing(cid)}
-							<input data-testid="inline-input" {@attach inlineEdit.input} {...inlineEdit.input_attrs()} />
+							<input
+								data-testid="inline-input"
+								{@attach inlineEdit.input}
+								{...inlineEdit.input_attrs()}
+							/>
 						{:else}
-							<span data-cell-edit={cid} {...inlineEdit.cell_attrs(cid)}>{cellValues[cid] ?? ''}</span>
+							<span data-cell-edit={cid} {...inlineEdit.cell_attrs(cid)}
+								>{cellValues[cid] ?? ''}</span
+							>
 						{/if}
 					</div>
 				{/each}
 			</div>
 		{/each}
 	</div>
-	<button type="button" data-testid="range-row0" onclick={() => cellRange.select_row(0)}>Row0</button>
+	<button type="button" data-testid="range-row0" onclick={() => cellRange.select_row(0)}
+		>Row0</button
+	>
 	<div data-testid="range-bounds">
-		{cellRange.bounds ? `${cellRange.bounds.top},${cellRange.bounds.left}-${cellRange.bounds.bottom},${cellRange.bounds.right}` : 'none'}
+		{cellRange.bounds
+			? `${cellRange.bounds.top},${cellRange.bounds.left}-${cellRange.bounds.bottom},${cellRange.bounds.right}`
+			: 'none'}
 	</div>
 
 	<!-- Transfer + tree reorder + resize box -->
@@ -385,13 +419,28 @@
 		{#each ['todo', 'done'] as listId (listId)}
 			<div data-list={listId} {@attach transfer.container(listId)}>
 				{#each transfer.lists[listId] ?? [] as id (id)}
-					<button type="button" data-titem={id} {@attach transfer.item(id)} {...transfer.item_attrs(id)}>{id}</button>
+					<button
+						type="button"
+						data-titem={id}
+						{@attach transfer.item(id)}
+						{...transfer.item_attrs(id)}>{id}</button
+					>
 				{/each}
 			</div>
 		{/each}
 	</div>
-	<button type="button" data-testid="tree-move" onclick={() => treeReorder.commit('folder-a', { target: 'folder-b', position: 'after' })}>MoveBranch</button>
-	<button type="button" data-testid="tree-cycle" onclick={() => treeReorder.commit('folder-a', { target: 'file-a1', position: 'inside' })}>Cycle</button>
+	<button
+		type="button"
+		data-testid="tree-move"
+		onclick={() => treeReorder.commit('folder-a', { target: 'folder-b', position: 'after' })}
+		>MoveBranch</button
+	>
+	<button
+		type="button"
+		data-testid="tree-cycle"
+		onclick={() => treeReorder.commit('folder-a', { target: 'file-a1', position: 'inside' })}
+		>Cycle</button
+	>
 	<div data-testid="box-size">{box.width}x{box.height}</div>
 	<div data-testid="box-handle" {...boxResize.handle_attrs('xy')}></div>
 
@@ -404,8 +453,8 @@
 						type="button"
 						data-cal-day={date.toString()}
 						{@attach calendar.day_ref(date)}
-						{...calendar.day_attrs(date, month.value)}
-					>{date.day}</button>
+						{...calendar.day_attrs(date, month.value)}>{date.day}</button
+					>
 				{/each}
 			{/each}
 		{/each}
@@ -420,33 +469,79 @@
 
 	<!-- Input history, undo stack, hold, repeat -->
 	<textarea data-testid="composer" bind:value={composer} onkeydown={inputHist.onkeydown}></textarea>
-	<button type="button" data-testid="undo-rec1" onclick={() => undoStack.record('v1', { group: 'type', time: 1000 })}>r1</button>
-	<button type="button" data-testid="undo-rec2" onclick={() => undoStack.record('v2', { group: 'type', time: 1200 })}>r2</button>
-	<button type="button" data-testid="undo-rec3" onclick={() => undoStack.record('v3', { time: 2000 })}>r3</button>
+	<button
+		type="button"
+		data-testid="undo-rec1"
+		onclick={() => undoStack.record('v1', { group: 'type', time: 1000 })}>r1</button
+	>
+	<button
+		type="button"
+		data-testid="undo-rec2"
+		onclick={() => undoStack.record('v2', { group: 'type', time: 1200 })}>r2</button
+	>
+	<button
+		type="button"
+		data-testid="undo-rec3"
+		onclick={() => undoStack.record('v3', { time: 2000 })}>r3</button
+	>
 	<button type="button" data-testid="undo-do" onclick={() => undoStack.undo()}>undo</button>
 	<button type="button" data-testid="redo-do" onclick={() => undoStack.redo()}>redo</button>
 	<div data-testid="undo-val">{undoStack.current}</div>
-	<button type="button" data-testid="hold-btn" {@attach bind_hold({ delay: 80, on_hold: () => (holdCount += 1) })}>{holdCount}</button>
-	<button type="button" data-testid="repeat-btn" {@attach bind_repeat({ delay: 50, interval: 25, on_step: () => (repeatCount += 1) })}>{repeatCount}</button>
+	<button
+		type="button"
+		data-testid="hold-btn"
+		{@attach bind_hold({ delay: 80, on_hold: () => (holdCount += 1) })}>{holdCount}</button
+	>
+	<button
+		type="button"
+		data-testid="repeat-btn"
+		{@attach bind_repeat({ delay: 50, interval: 25, on_step: () => (repeatCount += 1) })}
+		>{repeatCount}</button
+	>
 
 	<!-- Canvas -->
-	<div data-testid="mover" {@attach mover.handle} {...mover.handle_attrs()}>{nodePos.x},{nodePos.y}</div>
-	<div data-testid="area" {@attach area.surface} {...area.thumb_attrs()}>{area.value.x},{area.value.y}</div>
+	<div data-testid="mover" {@attach mover.handle} {...mover.handle_attrs()}>
+		{nodePos.x},{nodePos.y}
+	</div>
+	<div data-testid="area" {@attach area.surface} {...area.thumb_attrs()}>
+		{area.value.x},{area.value.y}
+	</div>
 	<div data-testid="spans">
 		{#each spans.spans as s (s.id)}
 			<div data-span={s.id} {...spans.span_attrs(s)}>{s.track}:{s.start}-{s.end}</div>
 		{/each}
-		<button type="button" data-testid="span-add" onclick={() => spans.create('tue', 10, 12)}>add</button>
+		<button type="button" data-testid="span-add" onclick={() => spans.create('tue', 10, 12)}
+			>add</button
+		>
 	</div>
 	<div data-testid="lasso" {@attach lasso.surface}>
 		<div data-lasso-item="k1" {@attach lasso.item('k1')}>k1</div>
 	</div>
 	<div data-testid="viewport" {@attach viewport.surface}>{viewport.zoom}</div>
-	<button type="button" data-testid="vp-zoom" onclick={() => viewport.set_camera({ zoom: 2 })}>z2</button>
-	<button type="button" data-testid="port-a" {@attach connector.port('a')} {...connector.port_attrs('a')}>A</button>
-	<button type="button" data-testid="port-b" {@attach connector.port('b')} {...connector.port_attrs('b')}>B</button>
-	<div data-testid="swipe-row" {@attach swipe.row('r1')} {...swipe.row_attrs('r1')}>{swipe.open?.side ?? 'closed'}</div>
-	<div data-testid="scroll-picker" {@attach bind_scroll_picker({ on_select: (i) => (pickedIdx = i) })}>{pickedIdx}</div>
+	<button type="button" data-testid="vp-zoom" onclick={() => viewport.set_camera({ zoom: 2 })}
+		>z2</button
+	>
+	<button
+		type="button"
+		data-testid="port-a"
+		{@attach connector.port('a')}
+		{...connector.port_attrs('a')}>A</button
+	>
+	<button
+		type="button"
+		data-testid="port-b"
+		{@attach connector.port('b')}
+		{...connector.port_attrs('b')}>B</button
+	>
+	<div data-testid="swipe-row" {@attach swipe.row('r1')} {...swipe.row_attrs('r1')}>
+		{swipe.open?.side ?? 'closed'}
+	</div>
+	<div
+		data-testid="scroll-picker"
+		{@attach bind_scroll_picker({ on_select: (i) => (pickedIdx = i) })}
+	>
+		{pickedIdx}
+	</div>
 
 	<!-- Extra headless controls -->
 	<button data-testid="sw" {...sw.attrs()}>{sw.checked ? 'on' : 'off'}</button>
@@ -469,7 +564,9 @@
 	</div>
 	<div data-testid="toolbar" {...toolbar.root_attrs()}>
 		{#each ['cut', 'copy', 'paste'] as k (k)}
-			<button type="button" data-tb={k} {@attach toolbar.item(k)} {...toolbar.item_attrs(k)}>{k}</button>
+			<button type="button" data-tb={k} {@attach toolbar.item(k)} {...toolbar.item_attrs(k)}
+				>{k}</button
+			>
 		{/each}
 	</div>
 
@@ -477,11 +574,15 @@
 	<Accordion.Root type="single" value="a1">
 		<Accordion.Item value="a1">
 			<Accordion.Trigger data-testid="prim-acc-1">Section 1</Accordion.Trigger>
-			<Accordion.Content data-testid="prim-acc-c1" reveal="hidden-until-found">First body</Accordion.Content>
+			<Accordion.Content data-testid="prim-acc-c1" reveal="hidden-until-found"
+				>First body</Accordion.Content
+			>
 		</Accordion.Item>
 		<Accordion.Item value="a2">
 			<Accordion.Trigger data-testid="prim-acc-2">Section 2</Accordion.Trigger>
-			<Accordion.Content data-testid="prim-acc-c2" reveal="hidden-until-found">Second body</Accordion.Content>
+			<Accordion.Content data-testid="prim-acc-c2" reveal="hidden-until-found"
+				>Second body</Accordion.Content
+			>
 		</Accordion.Item>
 	</Accordion.Root>
 
@@ -508,7 +609,9 @@
 	<button
 		type="button"
 		data-testid="fire-toast"
-		onclick={() => toast.info('Saved', { action: { label: 'Undo', on_click: () => on_event('toast:undo') } })}
-	>Toast</button>
+		onclick={() =>
+			toast.info('Saved', { action: { label: 'Undo', on_click: () => on_event('toast:undo') } })}
+		>Toast</button
+	>
 	<Toaster />
 </div>

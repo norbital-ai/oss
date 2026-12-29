@@ -699,42 +699,46 @@ it.live('optional shaped JSON objects stay absent on create until added and can 
 	})
 );
 
-it.live('nested JSON sections use compact chevrons and consistent text-label field typography', () =>
-	browser(async () => {
-		const { target } = await show({
-			kind: { kind: 'json' },
-			mode: 'view',
-			initial: {
-				day: { days: 21.75, basis: 'FIXED' },
-				hour: { basis: 'FIXED', hours: 174 },
-				rounding: { mode: 'HALF_UP', scale: 2 },
-				proration: 'DAY_RATE'
+it.live(
+	'nested JSON sections use compact chevrons and consistent text-label field typography',
+	() =>
+		browser(async () => {
+			const { target } = await show({
+				kind: { kind: 'json' },
+				mode: 'view',
+				initial: {
+					day: { days: 21.75, basis: 'FIXED' },
+					hour: { basis: 'FIXED', hours: 174 },
+					rounding: { mode: 'HALF_UP', scale: 2 },
+					proration: 'DAY_RATE'
+				}
+			});
+			const summaries = [
+				...target.querySelectorAll<HTMLElement>('details.structured-nested > summary')
+			];
+			assert.deepEqual(
+				summaries.map((s) => textOf(s).trim()),
+				['Day', 'Hour', 'Rounding']
+			);
+			for (const summary of summaries) {
+				const caret = element<SVGElement>(summary, 'svg');
+				assert.ok(caret.classList.contains('size-3'), 'nested section caret uses compact size-3');
 			}
-		});
-		const summaries = [...target.querySelectorAll<HTMLElement>('details.structured-nested > summary')];
-		assert.deepEqual(
-			summaries.map((s) => textOf(s).trim()),
-			['Day', 'Hour', 'Rounding']
-		);
-		for (const summary of summaries) {
-			const caret = element<SVGElement>(summary, 'svg');
-			assert.ok(caret.classList.contains('size-3'), 'nested section caret uses compact size-3');
-		}
-		for (const path of [
-			'input.day.days',
-			'input.day.basis',
-			'input.hour.basis',
-			'input.hour.hours',
-			'input.rounding.mode',
-			'input.rounding.scale',
-			'input.proration'
-		]) {
-			const field = element<HTMLElement>(target, `[data-schema-field="${path}"]`);
-			const label = element<HTMLElement>(field, '[id$="-label"]');
-			assert.ok(label.classList.contains('text-label'), `${path} uses canonical text-label`);
-			assert.equal(label.classList.contains('sr-only'), false);
-		}
-	})
+			for (const path of [
+				'input.day.days',
+				'input.day.basis',
+				'input.hour.basis',
+				'input.hour.hours',
+				'input.rounding.mode',
+				'input.rounding.scale',
+				'input.proration'
+			]) {
+				const field = element<HTMLElement>(target, `[data-schema-field="${path}"]`);
+				const label = element<HTMLElement>(field, '[id$="-label"]');
+				assert.ok(label.classList.contains('text-label'), `${path} uses canonical text-label`);
+				assert.equal(label.classList.contains('sr-only'), false);
+			}
+		})
 );
 
 it.live('plain uppercase strings stay plain text while declared enums render badges', () =>
@@ -849,7 +853,9 @@ it.live('each optional nested object names what its Add button creates', () =>
 		const group = { kind: 'object', optional: true, fields: { value: { kind: 'text' } } } as const;
 		const kind: Kind = { kind: 'object', fields: { rate: group, payment: group } };
 		const view = await show({ kind, initial: {}, mode: 'edit', create: true });
-		const labels = [...view.target.querySelectorAll('button')].map((button) => textOf(button).trim());
+		const labels = [...view.target.querySelectorAll('button')].map((button) =>
+			textOf(button).trim()
+		);
 		assert.ok(labels.includes('Add Rate'));
 		assert.ok(labels.includes('Add Payment'));
 	})

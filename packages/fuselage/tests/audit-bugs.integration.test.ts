@@ -1,7 +1,7 @@
 // Engine reproductions, `stopping` and seed chunks among them: one mechanism each.
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from '@effect/vitest';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import { Context, Effect, Layer, Option, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import type { Json } from '../src/decl/values.ts';
@@ -9,7 +9,11 @@ import { RateWindows } from '../src/engine/access/rate.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { Authorities } from '../src/engine/identity/actor.ts';
 import { invite, revokeInvitation } from '../src/engine/identity/members.ts';
-import { founder_bootstrap, load_keys, make_identity_host } from '../src/engine/identity/session.ts';
+import {
+	founder_bootstrap,
+	load_keys,
+	make_identity_host
+} from '../src/engine/identity/session.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { makeParking } from '../src/engine/parking.ts';
 import { makeRunExecutor } from '../src/engine/runs/executor.ts';
@@ -67,7 +71,9 @@ describe('bug 26: one statement reads the clock once', () => {
 				}
 			]);
 			expect(rows?.rows).toEqual([{ same: true }]);
-		}).pipe(Effect.provide(Layer.mergeAll(TestDb.layer(empty), NodeCrypto.layer, memory_audit_layer)))
+		}).pipe(
+			Effect.provide(Layer.mergeAll(TestDb.layer(empty), BunCrypto.layer, memory_audit_layer))
+		)
 	);
 });
 
@@ -92,10 +98,16 @@ describe('bug 28: an ingest that stores is an effect', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const context = yield* Layer.build(
-					TestWorkspace.layer({ manifest: cron, guest: yield* cronGuest, now: '2026-09-25T10:15:02.000Z' })
+					TestWorkspace.layer({
+						manifest: cron,
+						guest: yield* cronGuest,
+						now: '2026-09-25T10:15:02.000Z'
+					})
 				);
 				const t = Context.get(context, TestWorkspace);
-				expect(yield* Context.get(context, Runs).fire('ingest', '2026-09-25T10:15:00.000Z')).toEqual({ ran: true });
+				expect(
+					yield* Context.get(context, Runs).fire('ingest', '2026-09-25T10:15:00.000Z')
+				).toEqual({ ran: true });
 				const [runs] = yield* t.db.read([{ text: `SELECT automation FROM sys_run`, params: [] }]);
 				expect(runs?.rows).toEqual([{ automation: 'ingest' }]);
 			})
@@ -107,7 +119,9 @@ describe('bug 35: the stopping set is cleared on every exit', () => {
 	it.live('a run that returns before settling leaves no stop mark behind', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
-				const context = yield* Layer.build(TestWorkspace.layer({ manifest: cron, guest: yield* cronGuest }));
+				const context = yield* Layer.build(
+					TestWorkspace.layer({ manifest: cron, guest: yield* cronGuest })
+				);
 				const id = randomUUID(),
 					stopping = new Set([id]);
 				const executed = Effect.gen(function* () {
@@ -143,7 +157,13 @@ describe('bug 35: the stopping set is cleared on every exit', () => {
 
 const sheet: EngineManifest = {
 	...empty,
-	models: { documents: { description: 'Documents', record_label: 'record.code', fields: { code: { kind: 'text' } } } },
+	models: {
+		documents: {
+			description: 'Documents',
+			record_label: 'record.code',
+			fields: { code: { kind: 'text' } }
+		}
+	},
 	exposures: {
 		documents: {
 			queries: { default: { documents: { fields: 'all' } } },
@@ -159,7 +179,10 @@ describe('bug 30: a refused export names the format asked for', () => {
 				const context = yield* Layer.build(TestWorkspace.layer({ manifest: sheet }));
 				const t = Context.get(context, TestWorkspace);
 				const user = randomUUID();
-				yield* t.db.write({ text: "INSERT INTO sys_user(id,name,kind,admin) VALUES ($1,'Ada','staff',true)", params: [user] });
+				yield* t.db.write({
+					text: "INSERT INTO sys_user(id,name,kind,admin) VALUES ($1,'Ada','staff',true)",
+					params: [user]
+				});
 				const handler = yield* Context.get(context, RunHandlers).handler('documents.sync.sheet');
 				if (Option.isNone(handler)) return yield* Effect.die('missing file sync');
 				const starter = {
@@ -177,7 +200,9 @@ describe('bug 30: a refused export names the format asked for', () => {
 					policies: [],
 					admin: true
 				};
-				const refused = yield* Effect.flip(handler.value({ mode: 'export', to: 'xlsx' }, { id: randomUUID(), starter }));
+				const refused = yield* Effect.flip(
+					handler.value({ mode: 'export', to: 'xlsx' }, { id: randomUUID(), starter })
+				);
 				expect(refused.message).toContain('does not write xlsx');
 				expect(refused.message).not.toContain('undefined');
 			})
@@ -215,34 +240,45 @@ describe('bug 38: a write row of the wrong shape is refused, not cast', () => {
 });
 
 describe('bug 45: seed chunks are measured in bytes', () => {
-	it.effect('two rows under the budget in characters but over it in UTF-8 bytes take two steps', () =>
-		Effect.gen(function* () {
-			const notes: EngineManifest = {
-				...empty,
-				models: { notes: { description: 'A note', record_label: 'record.body', fields: { body: { kind: 'text' } } } },
-				exposures: { notes: { queries: { default: { notes: { fields: 'all' } } } } }
-			};
-			const { db } = yield* open(notes);
-			// 300,000 two-byte characters each: 600 kB of text, 1.2 MB of UTF-8 together, over the 1 MiB chunk
-			const wide = 'é'.repeat(300_000);
-			const restore = yield* restorer(
-				notes,
-				db,
-				restore_source({
-					notes: [
-						{ id: '0199a000-0000-7000-8000-0000000000b1', body: wide },
-						{ id: '0199a000-0000-7000-8000-0000000000b2', body: wide }
-					]
-				}),
-				NOW
-			);
-			let steps = 0;
-			while (yield* restore.step) steps++;
-			expect(steps).toBe(2);
-			expect(restore.inserted()).toBe(2);
-			expect(
-				yield* db.rows(Schema.Struct({ n: Schema.Number }), { text: 'SELECT count(*)::int AS n FROM notes', params: [] })
-			).toEqual([{ n: 2 }]);
-		})
+	it.effect(
+		'two rows under the budget in characters but over it in UTF-8 bytes take two steps',
+		() =>
+			Effect.gen(function* () {
+				const notes: EngineManifest = {
+					...empty,
+					models: {
+						notes: {
+							description: 'A note',
+							record_label: 'record.body',
+							fields: { body: { kind: 'text' } }
+						}
+					},
+					exposures: { notes: { queries: { default: { notes: { fields: 'all' } } } } }
+				};
+				const { db } = yield* open(notes);
+				// 300,000 two-byte characters each: 600 kB of text, 1.2 MB of UTF-8 together, over the 1 MiB chunk
+				const wide = 'é'.repeat(300_000);
+				const restore = yield* restorer(
+					notes,
+					db,
+					restore_source({
+						notes: [
+							{ id: '0199a000-0000-7000-8000-0000000000b1', body: wide },
+							{ id: '0199a000-0000-7000-8000-0000000000b2', body: wide }
+						]
+					}),
+					NOW
+				);
+				let steps = 0;
+				while (yield* restore.step) steps++;
+				expect(steps).toBe(2);
+				expect(restore.inserted()).toBe(2);
+				expect(
+					yield* db.rows(Schema.Struct({ n: Schema.Number }), {
+						text: 'SELECT count(*)::int AS n FROM notes',
+						params: []
+					})
+				).toEqual([{ n: 2 }]);
+			})
 	);
 });

@@ -17,7 +17,8 @@ const world = () => {
 				trips.push('write');
 				return { rows: [], affected: 0 };
 			}),
-		transaction: (batch) => Effect.sync(() => batch.statements.map(() => ({ rows: [], affected: 0 })))
+		transaction: (batch) =>
+			Effect.sync(() => batch.statements.map(() => ({ rows: [], affected: 0 })))
 	};
 	return { trips, db: TenantDb.typed(raw) };
 };

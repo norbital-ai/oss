@@ -11,7 +11,14 @@ import { catalog_of } from '../access/pred.ts';
 import { exprFields, judgeErase } from '../identity/erase.ts';
 import type { ActRequest } from '../services.ts';
 import { readableBy, readRows, writableBy } from './rows.ts';
-import { k, refused, type ReadVisibility, type Staging, type Taker, type WriteEngine } from './shared.ts';
+import {
+	k,
+	refused,
+	type ReadVisibility,
+	type Staging,
+	type Taker,
+	type WriteEngine
+} from './shared.ts';
 import type { EngineError } from '../errors.ts';
 import type { Erasure, Write } from './commit.ts';
 import { writerOf } from '../runs/queue.ts';
@@ -29,7 +36,9 @@ export const erase = Effect.fn('Fuselage.erase')(function* (
 		model = m.models[c],
 		declared = m.exposures[c]?.erase;
 	if (model === undefined || declared === undefined)
-		return yield* Effect.fail(FuselageError.make('unknown_callable', 'decode', `'${c}.erase' is not a declared callable`));
+		return yield* Effect.fail(
+			FuselageError.make('unknown_callable', 'decode', `'${c}.erase' is not a declared callable`)
+		);
 	// decode: `{ target }` removes, `{ target, set }` anonymises declared personal fields
 	const input = r.input;
 	if (!Predicate.isObject(input) || Object.keys(input).some((x) => x !== 'target' && x !== 'set'))
@@ -45,7 +54,11 @@ export const erase = Effect.fn('Fuselage.erase')(function* (
 			return refused('invalid_input', 'set names the fields to anonymise.', ['set']);
 		const other = Object.keys(set).find((x) => !declared.fields.includes(x));
 		if (other !== undefined)
-			return refused('invalid_input', `'${other}' is not a personal field ${c} declares for erase.`, ['set', other]);
+			return refused(
+				'invalid_input',
+				`'${other}' is not a personal field ${c} declares for erase.`,
+				['set', other]
+			);
 		const f = new Flattener(m, cat, () => '');
 		f.update(c, 'any', ids[0], set, null, []);
 		const problem = f.problems[0];
@@ -95,7 +108,8 @@ export const erase = Effect.fn('Fuselage.erase')(function* (
 		stored_.push(row);
 	}
 	const verdict = yield* judgeErase(m, auth, c, stored_, req, b);
-	if (!verdict.ok) return { kind: 'refused', code: verdict.code, message: verdict.message } satisfies Outcome;
+	if (!verdict.ok)
+		return { kind: 'refused', code: verdict.code, message: verdict.message } satisfies Outcome;
 	let writes: Extract<Write, { op: 'update' | 'delete' }>[], spec: Erasure;
 	if (req.mode === 'remove') {
 		writes = stored_.map((row) => ({
@@ -136,7 +150,14 @@ export const erase = Effect.fn('Fuselage.erase')(function* (
 			items: writes.map((write) => ({
 				change:
 					write.op === 'update'
-						? { model: c, id: write.id, path: ['target'], op: 'update', set: write.set, revision: write.revision }
+						? {
+								model: c,
+								id: write.id,
+								path: ['target'],
+								op: 'update',
+								set: write.set,
+								revision: write.revision
+							}
 						: { model: c, id: write.id, path: ['target'], op: 'delete', revision: write.revision },
 				supplied: [],
 				refs: []
@@ -164,7 +185,11 @@ export const erase = Effect.fn('Fuselage.erase')(function* (
 				return {
 					kind: 'committed',
 					output: null,
-					records: stored_.map((row) => ({ model: c, id: String(row['id']), revision: Number(row['revision']) + 1 }))
+					records: stored_.map((row) => ({
+						model: c,
+						id: String(row['id']),
+						revision: Number(row['revision']) + 1
+					}))
 				} satisfies Outcome;
 			})
 	};

@@ -28,7 +28,15 @@
 	const keepOut = $derived(value?.keep_out ?? []);
 
 	const emit = (patch: Partial<ClassifierConfig>) =>
-		on_change(normalizeClassifierConfig({ enabled: true, guidance, let_in: letIn, keep_out: keepOut, ...patch }));
+		on_change(
+			normalizeClassifierConfig({
+				enabled: true,
+				guidance,
+				let_in: letIn,
+				keep_out: keepOut,
+				...patch
+			})
+		);
 </script>
 
 <Stack gap="sm" data-classifier-editor>
@@ -46,7 +54,7 @@
 			role="radiogroup"
 			data-classifier-mode
 		>
-			{#each (['on', 'off'] as const) as option (option)}
+			{#each ['on', 'off'] as const as option (option)}
 				{@const active = (option === 'on') === enabled}
 				<button
 					type="button"
@@ -92,15 +100,21 @@
 				rows={3}
 				{disabled}
 				value={guidance}
-				placeholder={t('Describe what should get through, for example: quotes, orders and complaints from customers. Not job applications or sales pitches.')}
+				placeholder={t(
+					'Describe what should get through, for example: quotes, orders and complaints from customers. Not job applications or sales pitches.'
+				)}
 				oninput={(event) => emit({ guidance: event.currentTarget.value })}
 				data-classifier-guidance
 			/>
 			<span class="text-meta">
 				{guidance.trim() !== ''
-					? t('Norbius reads each message against this. When it is not sure, the message gets through.')
+					? t(
+							'Norbius reads each message against this. When it is not sure, the message gets through.'
+						)
 					: letIn.length > 0
-						? t('Without a description, only messages with your words get through, and what follows them.')
+						? t(
+								'Without a description, only messages with your words get through, and what follows them.'
+							)
 						: t('Without a description, everything else gets through.')}
 			</span>
 		</label>

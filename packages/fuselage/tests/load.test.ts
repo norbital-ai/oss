@@ -30,8 +30,7 @@ it.live('the trap names each source a module touches as it loads', () =>
 	Effect.gen(function* () {
 		const source = `
 			import { randomBytes } from 'node:crypto';
-			randomBytes(8); Math.random(); Date.now(); new Date(); new Date(0); setTimeout(() => {}, 0);
-			crypto.randomUUID();
+			export const boot = [randomBytes(8), Math.random(), Date.now(), new Date(), new Date(0), setTimeout(() => {}, 0), crypto.randomUUID()];
 		`;
 		const touched = yield* loading(`data:text/javascript,${encodeURIComponent(source)}`);
 		expect(

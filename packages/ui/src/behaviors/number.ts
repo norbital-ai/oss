@@ -35,7 +35,11 @@ export type NumberScale = {
 };
 
 /** Clamps `value` into `[min, max]`. */
-export function clamp(value: number, min = Number.NEGATIVE_INFINITY, max = Number.POSITIVE_INFINITY): number {
+export function clamp(
+	value: number,
+	min = Number.NEGATIVE_INFINITY,
+	max = Number.POSITIVE_INFINITY
+): number {
 	return Math.min(max, Math.max(min, value));
 }
 
@@ -92,7 +96,11 @@ export function step_value(value: number, range: NumberRange): number {
 }
 
 /** Moves `value` by `count` steps, snapping to the step grid and either clamping or wrapping at bounds. */
-export function step_by(value: number, count: number, range: NumberRange & { readonly loop?: boolean }): number {
+export function step_by(
+	value: number,
+	count: number,
+	range: NumberRange & { readonly loop?: boolean }
+): number {
 	const min = range.min ?? Number.NEGATIVE_INFINITY;
 	const max = range.max ?? Number.POSITIVE_INFINITY;
 	const step = range.step ?? 1;
@@ -133,7 +141,9 @@ export function value_at(
 ): number {
 	const t = clamp(fraction, 0, 1);
 	const raw = options?.scale ? options.scale.from_fraction(t, min, max) : min + t * (max - min);
-	return options?.step !== undefined ? step_value(raw, { min, max, step: options.step }) : clamp(raw, min, max);
+	return options?.step !== undefined
+		? step_value(raw, { min, max, step: options.step })
+		: clamp(raw, min, max);
 }
 
 /**
@@ -201,7 +211,8 @@ export function parse_number(text: string, locale?: string): number | null {
 	if (group !== '' && group !== decimal) normalized = normalized.replaceAll(group, '');
 	if (decimal !== '.') normalized = normalized.replace(decimal, '.');
 	normalized = normalized.replace(/[^\d.+-]/g, '');
-	if (normalized === '' || normalized === '-' || normalized === '+' || normalized === '.') return null;
+	if (normalized === '' || normalized === '-' || normalized === '+' || normalized === '.')
+		return null;
 	const parsed = Number(normalized);
 	return Number.isFinite(parsed) ? parsed : null;
 }

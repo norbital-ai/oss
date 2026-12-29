@@ -12,7 +12,13 @@ export function automationLabel(fuselage: Pick<ViewFuselage, 't'>, automation: s
 /** The native `ctx.progress({ ratio, text })` payload's fraction. */
 export function progressOf(run: Pick<RunRow, 'progress'>): number | null {
 	const p = run.progress;
-	return Predicate.isObject(p) && typeof p['ratio'] === 'number' && Number.isFinite(p['ratio']) && p['ratio'] >= 0 && p['ratio'] <= 1 ? p['ratio'] : null;
+	return Predicate.isObject(p) &&
+		typeof p['ratio'] === 'number' &&
+		Number.isFinite(p['ratio']) &&
+		p['ratio'] >= 0 &&
+		p['ratio'] <= 1
+		? p['ratio']
+		: null;
 }
 /** The native run's current stage, without inventing a percentage for work that reports only text. */
 export function progressText(run: Pick<RunRow, 'progress'>): string | null {

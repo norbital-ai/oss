@@ -16,7 +16,9 @@ export function decision_log(chat: Chat) {
 		const { open, props } = chat;
 		void frame;
 		return props.admin === true && open.thread && open.id !== null
-			? Stream.fromEffect(props.api.logs.list({ conversation: open.id, text: 'decision.made', limit: 200 }))
+			? Stream.fromEffect(
+					props.api.logs.list({ conversation: open.id, text: 'decision.made', limit: 200 })
+				)
 			: null;
 	});
 	// the last answer stays while the next is read

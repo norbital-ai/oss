@@ -61,7 +61,6 @@ scroll owner scrolls when boxes do not fit) or `size="fill"` (the space left in 
 		children,
 		...restProps
 	}: StackProps = $props();
-
 </script>
 
 <svelte:element

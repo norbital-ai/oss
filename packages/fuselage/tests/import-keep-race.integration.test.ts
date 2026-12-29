@@ -44,7 +44,10 @@ describe('a keep import', () => {
 					...db,
 					transaction: (batch) =>
 						Effect.gen(function* () {
-							if (batch.statements.some((s) => s.text.includes('INSERT INTO "customers"')) && arrived < 2) {
+							if (
+								batch.statements.some((s) => s.text.includes('INSERT INTO "customers"')) &&
+								arrived < 2
+							) {
 								if (++arrived === 2) yield* Deferred.succeed(both, undefined);
 								yield* Deferred.await(both);
 							}
@@ -57,8 +60,12 @@ describe('a keep import', () => {
 				const t = Context.get(context, TestWorkspace);
 				const admin = yield* t.as(t.admin);
 				const keep = (note: string) =>
-					admin.wire_act(untyped({ 'customers.import': { rows: [{ name: 'Same', note }], on_conflict: 'keep' } }));
-				const [a, b] = yield* Effect.all([keep('first'), keep('second')], { concurrency: 'unbounded' });
+					admin.wire_act(
+						untyped({ 'customers.import': { rows: [{ name: 'Same', note }], on_conflict: 'keep' } })
+					);
+				const [a, b] = yield* Effect.all([keep('first'), keep('second')], {
+					concurrency: 'unbounded'
+				});
 				expect(arrived).toBe(2);
 				expect([a.kind, b.kind]).toEqual(['committed', 'committed']);
 				expect(

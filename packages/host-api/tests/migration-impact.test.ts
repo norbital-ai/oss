@@ -27,7 +27,8 @@ describe('what a person reads before a merge', () => {
 			rows: '行',
 			'Drops column {object} — {rows} with a value': '删除列 {object}：{rows}存有数据',
 			'Writes {rows} ({id})': '写入 {rows}（{id}）',
-			'Expected downtime about {s} s (measured on the preview)': '预计停机约 {s} 秒（在预览中测得）',
+			'Expected downtime about {s} s (measured on the preview)':
+				'预计停机约 {s} 秒（在预览中测得）',
 			'Rolling back later would lose anything written after this merge':
 				'之后回滚将丢失此次合并后写入的所有内容'
 		};

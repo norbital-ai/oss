@@ -12,7 +12,8 @@ export const envelope = (max: number) =>
 			readonly state: Ref.Ref<'Waiting' | 'Granted' | 'Released'>;
 		};
 		const lanes = [yield* Queue.unbounded<Waiter>(), yield* Queue.unbounded<Waiter>()] as const;
-		const busy = () => new Unavailable({ facility: 'admission', reason: 'The server is draining.' });
+		const busy = () =>
+			new Unavailable({ facility: 'admission', reason: 'The server is draining.' });
 		const next = Effect.gen(function* () {
 			while (yield* permits.takeIfAvailable(1)) {
 				const high = yield* Queue.poll(lanes[0]),

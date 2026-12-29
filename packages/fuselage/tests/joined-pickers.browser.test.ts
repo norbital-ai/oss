@@ -94,12 +94,16 @@ it('the size goes from one panel to the next without a step back', async () => {
 	await settled();
 	const last = box(panel).height;
 	expect(heights).toEqual(heights.toSorted((a, b) => a - b));
-	expect(heights.some((height) => height > required(heights[0]) + 5 && height < last - 5)).toBe(true);
+	expect(heights.some((height) => height > required(heights[0]) + 5 && height < last - 5)).toBe(
+		true
+	);
 });
 
 it('on a phone each label and its pick take a row of the one frame', async () => {
 	await page.viewport(375, 740);
-	const labels = [...document.querySelectorAll<HTMLElement>(`${group} label`)].map((label) => label.getBoundingClientRect());
+	const labels = [...document.querySelectorAll<HTMLElement>(`${group} label`)].map((label) =>
+		label.getBoundingClientRect()
+	);
 	expect(labels).toHaveLength(2);
 	expect(required(labels[1]).top).toBeCloseTo(required(labels[0]).bottom, 0);
 	expect(required(labels[1]).left).toBeCloseTo(required(labels[0]).left, 0);

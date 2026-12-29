@@ -19,12 +19,23 @@ export type Proposal = {
  */
 export type ProposalHost = Proposal & { readonly on_form: (form: FormState) => void };
 
+/** Target for a structured local browser draft (multiple creates + per-record edits). */
+export type LocalDraftTarget = {
+	readonly actor: string;
+	readonly model: string;
+	readonly kind: 'create' | 'update';
+	readonly id: string;
+	readonly prefill: Row;
+};
+
 /** What a form is for: a draft of the person's own, which it saves, or a proposal, which its host sends once approved. */
 export type FormPurpose =
 	| {
 			readonly kind: 'save';
 			/** Where the unsaved draft waits in this browser; none keeps no draft. */
 			readonly draft?: string | undefined;
+			/** Structured local draft slot enabling multi-create drafts and explicit Save as draft. */
+			readonly local?: LocalDraftTarget | undefined;
 	  }
 	| ({ readonly kind: 'proposal' } & Proposal);
 
@@ -115,13 +126,19 @@ const same = (a: Value | undefined, b: Value | undefined) => equal_json(a ?? nul
  * name and the host fills alike (nothing, or the field's default), and sends a cleared field as `null`; an update keeps
  * what differs from the stored row and what the proposal itself sets.
  */
-export function proposedValues(spec: FormSpec, base: Row, draft: Row, own: Row): Record<string, Value> {
+export function proposedValues(
+	spec: FormSpec,
+	base: Row,
+	draft: Row,
+	own: Row
+): Record<string, Value> {
 	const kinds = new Map(spec.fields.map(({ name, kind }) => [name, kind]));
 	if (spec.target.of === 'model' && spec.target.mode === 'update') {
 		const differs = changed(base, draft);
 		return Object.fromEntries(
 			Object.entries(draft).filter(
-				([name, value]) => kinds.has(name) && (name in differs || (name in own && same(own[name], value)))
+				([name, value]) =>
+					kinds.has(name) && (name in differs || (name in own && same(own[name], value)))
 			)
 		);
 	}
@@ -136,8 +153,7 @@ export function proposedValues(spec: FormSpec, base: Row, draft: Row, own: Row):
 
 /** A single create or update of one record that its own form can show. */
 export type ProposedRecord = Proposal & { readonly model: string } & (
-		| { readonly mode: 'create' }
-		| { readonly mode: 'edit'; readonly id: string }
+		{ readonly mode: 'create' } | { readonly mode: 'edit'; readonly id: string }
 	);
 
 const updated = Schema.decodeUnknownOption(

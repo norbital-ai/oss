@@ -6,6 +6,6 @@
 		"lib": ["ES2024", "DOM", "DOM.Iterable"],
 		"types": ["node"]
 	},
-	"include": ["tests/**/*.ts", "tests/**/*.svelte", "src/**/*.d.ts"],
+	"include": ["tests/**/*.ts", "tests/**/*.svelte", "src/**/*.d.ts", "src/**/*.verify.tla.ts"],
 	"exclude": []
 }

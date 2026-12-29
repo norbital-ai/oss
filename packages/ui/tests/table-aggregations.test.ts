@@ -22,11 +22,14 @@ it('sum_money sums per currency with exact BigDecimal arithmetic and never mixes
 });
 
 it('sum_money reads { amount, currency } objects, custom currency_field, fallback currency, and locale', () => {
-	const fromObjects = sum_money('Amount')([
-		{ row: { currency: 'EUR' }, value: { amount: '100.25', currency: 'GBP' } },
-		{ row: { currency: 'EUR' }, value: { amount: 49.75, currency: 'GBP' } },
-		{ row: { currency: 'EUR' }, value: { amount: '1234.50' } }
-	], { locale: 'de-DE' });
+	const fromObjects = sum_money('Amount')(
+		[
+			{ row: { currency: 'EUR' }, value: { amount: '100.25', currency: 'GBP' } },
+			{ row: { currency: 'EUR' }, value: { amount: 49.75, currency: 'GBP' } },
+			{ row: { currency: 'EUR' }, value: { amount: '1234.50' } }
+		],
+		{ locale: 'de-DE' }
+	);
 	assert.deepEqual(fromObjects, { label: 'Amount', value: 'GBP 150,00 · EUR 1.234,50' });
 
 	const withOptions = sum_money('Subtotal', {
@@ -126,7 +129,13 @@ it('sum_number sums plain numbers and decimal strings cleanly with locale and op
 		{ label: 'Rounded', value: '1.234,57' }
 	);
 
-	assert.equal(agg([{ row: {}, value: undefined }, { row: {}, value: 'abc' }]), null);
+	assert.equal(
+		agg([
+			{ row: {}, value: undefined },
+			{ row: {}, value: 'abc' }
+		]),
+		null
+	);
 });
 
 it('built-in aggregators are contravariantly assignable to typed SelectionMatrixAggregation maps', () => {

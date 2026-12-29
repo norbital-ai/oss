@@ -5,11 +5,7 @@ import { Result, Schema } from 'effect';
 import { flushSync, untrack } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
 import { PersistedState, watch } from './reactive.svelte.js';
-import {
-	create_reorder,
-	type HorizontalItemBox,
-	type ReorderDragState
-} from './reorder.svelte.js';
+import { create_reorder, type HorizontalItemBox, type ReorderDragState } from './reorder.svelte.js';
 
 const Strings = Schema.mutable(Schema.Array(Schema.String));
 const TableLayoutSchema = Schema.Struct({
@@ -136,13 +132,17 @@ export function create_table_columns(options: TableColumnsOptions) {
 	const pinnedSet = $derived(new Set(pinned));
 	const hiddenSet = $derived(new Set(hidden));
 	const columnSpecs = $derived(options.columns());
-	const specByField = $derived(new Map(columnSpecs.map((c, i) => [c.field, { spec: c, index: i }])));
+	const specByField = $derived(
+		new Map(columnSpecs.map((c, i) => [c.field, { spec: c, index: i }]))
+	);
 	const rankByField = $derived(new Map(arranged.map((f, i) => [f, i])));
 
 	const committedFields = $derived.by(() => {
 		const sorted = [...columnSpecs].sort((a, b) => {
-			const ra = rankByField.get(a.field) ?? arranged.length + (specByField.get(a.field)?.index ?? 0);
-			const rb = rankByField.get(b.field) ?? arranged.length + (specByField.get(b.field)?.index ?? 0);
+			const ra =
+				rankByField.get(a.field) ?? arranged.length + (specByField.get(a.field)?.index ?? 0);
+			const rb =
+				rankByField.get(b.field) ?? arranged.length + (specByField.get(b.field)?.index ?? 0);
 			return ra - rb;
 		});
 		const leading: string[] = [];
@@ -301,8 +301,7 @@ export function create_table_columns(options: TableColumnsOptions) {
 			const el = headerEls.get(f);
 			if (el !== undefined) unmeasured.set(el, f);
 		}
-		const actionsEl =
-			hasActions && untrack(() => actionsWidth) === null ? actionsHeaderEl : null;
+		const actionsEl = hasActions && untrack(() => actionsWidth) === null ? actionsHeaderEl : null;
 		if (unmeasured.size === 0 && actionsEl === null) return;
 		const capture = new ResizeObserver((entries) => {
 			let nextAuto: Record<string, number> | null = null;
@@ -382,7 +381,9 @@ export function create_table_columns(options: TableColumnsOptions) {
 	}
 
 	function toggle_pin(field: string): void {
-		const nextPinned = pinnedSet.has(field) ? pinned.filter((x) => x !== field) : [...pinned, field];
+		const nextPinned = pinnedSet.has(field)
+			? pinned.filter((x) => x !== field)
+			: [...pinned, field];
 		const nextPinnedSet = new Set(nextPinned);
 		const nextVisible = [
 			...committedFields.filter((f) => nextPinnedSet.has(f)),

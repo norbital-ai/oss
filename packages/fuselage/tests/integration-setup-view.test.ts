@@ -4,7 +4,12 @@
 // the workspace's own `+integration.svelte` when it has one. Connect and disconnect in a real browser:
 // integration-setup.browser.test.ts.
 import { addIcon, getIcon } from '@iconify/svelte/dist/functions';
-import { connectionLabel, driverIcon, workspaceChoice, workspaceConnection } from '../src/shell/integration/setup.ts';
+import {
+	connectionLabel,
+	driverIcon,
+	workspaceChoice,
+	workspaceConnection
+} from '../src/shell/integration/setup.ts';
 import { required } from './support/required.ts';
 import '../../fuselage-cli/src/test/dom.ts';
 import { Deferred, Effect, Layer, ManagedRuntime } from 'effect';
@@ -12,7 +17,12 @@ import { mount_edge, run } from '@norbital-ai/ui/effect';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { beforeEach, afterEach, expect, it, vi } from '@effect/vitest';
 import type { Json } from '../src/decl/values.ts';
-import type { ImportStartInput, InstanceStatus, LinkStatus, ProviderChoice } from '@norbital-ai/host-api';
+import type {
+	ImportStartInput,
+	InstanceStatus,
+	LinkStatus,
+	ProviderChoice
+} from '@norbital-ai/host-api';
 import Setup from '../src/shell/integration/Setup.svelte';
 import type { IntegrationUi } from '../src/shell/integration/setup.ts';
 import { reactive } from './support/reactive.svelte.ts';
@@ -181,7 +191,11 @@ it('closes the window a click kept for a sign-in when the provider asks for some
 		kept.push(made);
 		return made;
 	});
-	const signIn: ProviderChoice = { id: 'mcp', label: 'MCP server', setup: { kind: 'oauth', steps: [] } };
+	const signIn: ProviderChoice = {
+		id: 'mcp',
+		label: 'MCP server',
+		setup: { kind: 'oauth', steps: [] }
+	};
 	const { el, state, waitPair } = show({ connection: base({ providers: [signIn] }) });
 	await settle();
 	required(button(el, 'MCP server')).click();
@@ -279,7 +293,9 @@ it('pairs QR without any phone field, and pairs code with a required phone field
 
 	const codeView = show({ connection: base({ provider: 'linked-code' }) });
 	await settle();
-	const phoneInput = required(codeView.el.querySelector<HTMLInputElement>('[data-setup-form] input[name=phone]'));
+	const phoneInput = required(
+		codeView.el.querySelector<HTMLInputElement>('[data-setup-form] input[name=phone]')
+	);
 	expect(phoneInput.required).toBe(true);
 	type(phoneInput, '6591234567');
 	required(codeView.el.querySelector<HTMLFormElement>('[data-setup-form]')).requestSubmit();
@@ -291,7 +307,9 @@ it('pairs QR without any phone field, and pairs code with a required phone field
 		pairing: { kind: 'code', value: 'ABCD-1234' }
 	});
 	await settle();
-	expect(required(codeView.el.querySelector('[data-pairing=code] code')).textContent).toBe('ABCD-1234');
+	expect(required(codeView.el.querySelector('[data-pairing=code] code')).textContent).toBe(
+		'ABCD-1234'
+	);
 });
 
 it('draws a definition with the workspace’s own file in place of the generic views, loading it once', async () => {
@@ -338,7 +356,9 @@ it('masks secret inputs with data-agent-secret, visibility toggle, and CapsLock 
 	});
 	token.dispatchEvent(capsOn);
 	await settle();
-	expect(required(el.querySelector('[data-caps-lock]')).textContent?.trim()).toBe('Caps Lock is on');
+	expect(required(el.querySelector('[data-caps-lock]')).textContent?.trim()).toBe(
+		'Caps Lock is on'
+	);
 });
 
 it('offers all workspace integrations and excludes personal ones', () => {
@@ -362,5 +382,7 @@ it('distinguishes services sharing a transport while preserving personal provide
 	expect(new Set(names).size).toBe(3);
 	expect(names[0]).toBe('MCP server');
 	expect(connectionLabel('whatsapp')).toBe('WhatsApp');
-	expect(connectionLabel('personal_whatsapp', { driver: 'whatsapp', scope: 'personal' })).toBe('WhatsApp');
+	expect(connectionLabel('personal_whatsapp', { driver: 'whatsapp', scope: 'personal' })).toBe(
+		'WhatsApp'
+	);
 });

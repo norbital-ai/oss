@@ -65,7 +65,9 @@ const addressesOf = (
 	(url.protocol !== 'http:' && url.protocol !== 'https:') ||
 	url.username !== '' ||
 	url.password !== ''
-		? Effect.fail(FacilityFailure.invalid('download takes a public http(s) URL without credentials.'))
+		? Effect.fail(
+				FacilityFailure.invalid('download takes a public http(s) URL without credentials.')
+			)
 		: allowLoopback && (url.hostname === 'localhost' || url.hostname === '127.0.0.1')
 			? Effect.succeed([{ address: '127.0.0.1', family: 4 }])
 			: public_destination(
@@ -135,7 +137,11 @@ export const download_media = <U>(
 						);
 					const cookie = options.cookie === undefined ? '' : options.cookie(target);
 					if (cookie === null)
-						return yield* Effect.fail(FacilityFailure.invalid(`The URL led to ${target.host}, which this download may not reach.`));
+						return yield* Effect.fail(
+							FacilityFailure.invalid(
+								`The URL led to ${target.host}, which this download may not reach.`
+							)
+						);
 					const response = yield* open(
 						target,
 						yield* addressesOf(target, options.allow_loopback ?? false),
@@ -160,7 +166,10 @@ export const download_media = <U>(
 					return yield* follow(next, hop + 1);
 				});
 			const { response, url: final } = yield* follow(
-				yield* Effect.try({ try: () => new URL(url), catch: () => FacilityFailure.invalid('The URL is invalid.') }),
+				yield* Effect.try({
+					try: () => new URL(url),
+					catch: () => FacilityFailure.invalid('The URL is invalid.')
+				}),
 				0
 			);
 			const chunks = response[Symbol.asyncIterator]();
@@ -204,7 +213,9 @@ export const store_media = <U, E>(
 				if (chunk === undefined) return Effect.succeed(undefined);
 				size += chunk.byteLength;
 				if (size > maxBytes)
-					return Effect.fail(FacilityFailure.invalid(`The file is over ${maxBytes} bytes; nothing was stored.`));
+					return Effect.fail(
+						FacilityFailure.invalid(`The file is over ${maxBytes} bytes; nothing was stored.`)
+					);
 				hash.update(chunk);
 				return Effect.succeed(chunk);
 			})

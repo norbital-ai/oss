@@ -42,7 +42,12 @@ export type RecordPermissions = {
 export type PermissionScope = true | { readonly parent: RecordParentContext };
 /** Why a past value is not written back by a per-record restore. */
 export type RestoreSkip =
-	'deleted_target' | 'read_only' | 'no_grant' | 'state_locked' | 'definition_changed' | 'incompatible';
+	| 'deleted_target'
+	| 'read_only'
+	| 'no_grant'
+	| 'state_locked'
+	| 'definition_changed'
+	| 'incompatible';
 /**
  * `history.preview`: what restoring past `revision` would write over the live record (`live`), field by field, and
  * what it leaves alone and why. `approval`: that field's write routes to an approval rather than committing.

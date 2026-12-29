@@ -6,7 +6,17 @@
 // names, so `S` (the sync's name) finds the sync's own data (`with`, `schema`, `context`) in them.
 import { attached, type Body, type GeneratorBody } from '../body.ts';
 import type { Health } from './connection.ts';
-import type { BodyReturn, Clock, Committed, Eff, LocalizedMessage, NoticeMsg, Refuse, SnapshotQuery, WorkspaceQuery } from '../ctx.ts';
+import type {
+	BodyReturn,
+	Clock,
+	Committed,
+	Eff,
+	LocalizedMessage,
+	NoticeMsg,
+	Refuse,
+	SnapshotQuery,
+	WorkspaceQuery
+} from '../ctx.ts';
 import type { ActConflict, ActRefused, ActUnknown } from '../errors/act.ts';
 import type { ReadFailed } from '../errors/read.ts';
 import type { ConvertSource, FacilityFailure, Unavailable } from '@norbital-ai/host-api';
@@ -46,10 +56,10 @@ type SyncData<M, S> = S extends keyof SyncsOf<M> ? SyncsOf<M>[S] : {};
 export type FileSyncInput<M, S> = (
 	| { readonly mode: 'import'; readonly file: Given<Id<'sys_file'>> }
 	| {
-		readonly mode: 'template' | 'export';
-		readonly to?: DeclaredConvertTarget | 'xlsx' | 'csv' | 'tsv' | 'json' | 'txt';
-		readonly where?: Where<M>;
-	}
+			readonly mode: 'template' | 'export';
+			readonly to?: DeclaredConvertTarget | 'xlsx' | 'csv' | 'tsv' | 'json' | 'txt';
+			readonly where?: Where<M>;
+	  }
 ) & { readonly context?: SyncData<M, S> extends { context: infer F } ? InputOf<F> : {} };
 /**
  * Native controls (a page's or a run's `sync_control`, the view toolbar, the agent's `sync` tool) accept a transfer for a file sync,
@@ -58,9 +68,10 @@ export type FileSyncInput<M, S> = (
  * needs a readable model and `capabilities: { syncs: ['<model>.<sync>'] }`, or administrator authority. Periodic reads
  * and webhook wakes stay engine-owned.
  */
-export type SyncControlInput<M, S> = SyncData<M, S> extends { with: 'file' }
-	? FileSyncInput<M, S>
-	: { readonly instance?: Given<Id<'sys_integration'>>; readonly partition?: string };
+export type SyncControlInput<M, S> =
+	SyncData<M, S> extends { with: 'file' }
+		? FileSyncInput<M, S>
+		: { readonly instance?: Given<Id<'sys_integration'>>; readonly partition?: string };
 
 /**
  * `ctx.sync_control` (automations and model effects): a remote sync's "Sync now", for one connection or all of them. The
@@ -212,9 +223,7 @@ type FileWriteInput<M, X = {}> = {
  * exporter's authority; `context` is input, never authority, so a record id it names does not bypass that member's read scope.
  */
 type FileWriteResult<M, X = {}> =
-	| readonly RecordOf<M, X>[]
-	| { readonly document: ConvertSource; readonly name: string }
-	| void;
+	readonly RecordOf<M, X>[] | { readonly document: ConvertSource; readonly name: string } | void;
 /**
  * A sync with a file. The view toolbar offers Import (upload), Download template and Export by itself.
  * - `parser`: exactly what an upload may be (the file picker accepts these and nothing else; default `['xlsx', 'csv']`).
@@ -272,10 +281,12 @@ type ReadPayload<D, Mode = DriverReadOf<D>> = Mode extends 'cursor'
  * One payload per driver: a request driver's committed cursor, a pushing driver's fetched items, or messages and
  * delivery reports. Partition and instance identify this read; HTTP webhooks are wake hints, not a second payload.
  */
-export type RemoteReadInput<D = IntegrationName> = D extends unknown ? {
-	readonly partition: string | null;
-	readonly instance: InstanceId<D & string>;
-} & ReadPayload<D> : never;
+export type RemoteReadInput<D = IntegrationName> = D extends unknown
+	? {
+			readonly partition: string | null;
+			readonly instance: InstanceId<D & string>;
+		} & ReadPayload<D>
+	: never;
 /**
  * One page a remote `read` returns. Its rows and its cursor commit in one statement. `more` reads on in the same run;
  * `snapshot: 'begin'` … `'end'` brackets a full listing, after which the rows it did not see are deleted; `retained:
@@ -320,8 +331,18 @@ export type SyncChange<M, D = IntegrationName> = {
  * translated inbox reason. Keep `message` readable for logs and for clients without the catalogue.
  */
 export type SyncWriteAck<M = string> =
-	| { readonly id: Id<M & string>; readonly $id?: string; readonly $version?: string; readonly $receipt?: string }
-	| { readonly id: Id<M & string>; readonly failed: Pick<FacilityFailure, 'kind' | 'message'> & { readonly i18n?: LocalizedMessage } }
+	| {
+			readonly id: Id<M & string>;
+			readonly $id?: string;
+			readonly $version?: string;
+			readonly $receipt?: string;
+	  }
+	| {
+			readonly id: Id<M & string>;
+			readonly failed: Pick<FacilityFailure, 'kind' | 'message'> & {
+				readonly i18n?: LocalizedMessage;
+			};
+	  }
 	| { readonly id?: Id<M & string>; readonly $id: string; readonly $version?: string }
 	| null;
 /**
@@ -436,7 +457,9 @@ export type RemoteSync<M, S extends string = string, X = SyncData<M, S>, D = Def
 type Inputs<X, K extends string> = X extends { [P in K]: infer F } ? ValidInputs<F> : never;
 interface SyncFor<X> {
 	with: 'file' | IntegrationName;
-	parser?: readonly (BuiltinParser | { type: MimePattern; extensions: readonly `.${string}`[]; parse: unknown })[];
+	parser?: readonly (
+		BuiltinParser | { type: MimePattern; extensions: readonly `.${string}`[]; parse: unknown }
+	)[];
 	schema?: Inputs<X, 'schema'>;
 	context?: Inputs<X, 'context'>;
 	partitions?: string;
@@ -451,7 +474,9 @@ interface SyncFor<X> {
 /** A sync literal as `sync()` takes it. */
 export type SyncLiteral = {
 	with: string;
-	parser?: readonly (string | { type: string; extensions: readonly string[]; parse: GeneratorBody })[];
+	parser?: readonly (
+		string | { type: string; extensions: readonly string[]; parse: GeneratorBody }
+	)[];
 	schema?: InputFields;
 	context?: InputFields;
 	partitions?: string;
@@ -500,9 +525,15 @@ const guest = (body: GeneratorBody | undefined) =>
 export function sync<const M extends string, const S extends string, const X extends SyncShape>(
 	model: M,
 	name: S,
-	spec: X & NoInfer<Checked<SyncLiteral, X, Exact<X, SyncFor<X>>>> & NoInfer<FileSync<M, S> | RemoteSync<M, S>>
+	spec: X &
+		NoInfer<Checked<SyncLiteral, X, Exact<X, SyncFor<X>>>> &
+		NoInfer<FileSync<M, S> | RemoteSync<M, S>>
 ): Sync<M, S, X>;
-export function sync<M extends string, S extends string>(model: M, name: S, literal: SyncLiteral): Sync<M, S, SyncLiteral> {
+export function sync<M extends string, S extends string>(
+	model: M,
+	name: S,
+	literal: SyncLiteral
+): Sync<M, S, SyncLiteral> {
 	const read = guest(literal.read),
 		write = guest(literal.write);
 	return {

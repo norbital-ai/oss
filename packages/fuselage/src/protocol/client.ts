@@ -86,11 +86,15 @@ export function browserTransport(options: {
 	) => {
 		// Socket drops during reconnects or a rolling deployment can interrupt reads. Never
 		// replay a mutation whose response was lost: only reads and idempotent view registration retry.
-		const send = readOnly ? once(request, read, cache).pipe(Effect.retry({
-			while: (error) => error instanceof TransportFailed && error.status === 0,
-			times: 3,
-			schedule: Schedule.exponential('250 millis')
-		})) : once(request, read, cache);
+		const send = readOnly
+			? once(request, read, cache).pipe(
+					Effect.retry({
+						while: (error) => error instanceof TransportFailed && error.status === 0,
+						times: 3,
+						schedule: Schedule.exponential('250 millis')
+					})
+				)
+			: once(request, read, cache);
 		const retried = (reply: Reply<A>, left: number): Effect.Effect<Reply<A>, Failure> => {
 			const wait = waitAfter(reply);
 			return wait === null || wait > left

@@ -31,5 +31,8 @@ export const image_jpeg = (bytes: Uint8Array, maxEdge: number) =>
 	image(bytes, (images) => images.jpeg(bytes, maxEdge));
 export const imageCrop = (bytes: Uint8Array, box: ImageCrop) =>
 	image(bytes, (images) => images.crop(bytes, box));
-export const imagePreview = (bytes: Uint8Array, mime: ImagePreviewMime, maxEdge: ImagePreviewSize) =>
-	image(bytes, (images) => images.preview(bytes, mime, maxEdge));
+export const imagePreview = (
+	bytes: Uint8Array,
+	mime: ImagePreviewMime,
+	maxEdge: ImagePreviewSize
+) => image(bytes, (images) => images.preview(bytes, mime, maxEdge));

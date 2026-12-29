@@ -1,6 +1,13 @@
 // Shared LogLine -> LogViewerEntry mapping, backend-capability FilterPanel helpers,
 // and AST lowering for server-filtered LogViewer & Audit views.
-import { format, open_record, type FilterCapabilities, type Node, type Offer, type ViewState } from '@norbital-ai/ui';
+import {
+	format,
+	open_record,
+	type FilterCapabilities,
+	type Node,
+	type Offer,
+	type ViewState
+} from '@norbital-ai/ui';
 import type { LogMetaItem, LogPivot, LogViewerAction, LogViewerEntry } from '@norbital-ai/ui/logs';
 import type { LogMaker } from '@norbital-ai/host-api';
 import type { Where } from '@norbital-ai/store/kind';
@@ -34,8 +41,14 @@ export function instantRangeOffers(label: string, t: (key: string) => string): O
 	const values: NonNullable<Offer['values']> = [
 		{ label: t('Today'), arg: { range: [{ var: 'today' }, { var: 'today + days(1)' }] } },
 		{ label: t('Yesterday'), arg: { range: [{ var: 'today - days(1)' }, { var: 'today' }] } },
-		{ label: t('Last 7 days'), arg: { range: [{ var: 'today - days(7)' }, { var: 'today + days(1)' }] } },
-		{ label: t('Last 30 days'), arg: { range: [{ var: 'today - days(30)' }, { var: 'today + days(1)' }] } }
+		{
+			label: t('Last 7 days'),
+			arg: { range: [{ var: 'today - days(7)' }, { var: 'today + days(1)' }] }
+		},
+		{
+			label: t('Last 30 days'),
+			arg: { range: [{ var: 'today - days(30)' }, { var: 'today + days(1)' }] }
+		}
 	];
 	return [
 		{ label, path, op: 'during', opLabel: t('is within'), kind: 'instant', values },
@@ -91,11 +104,12 @@ export function extractWherePredicates(where: Where | undefined): [string, Predi
 const isLogLevel = (v: unknown): v is 'info' | 'warn' | 'error' =>
 	v === 'info' || v === 'warn' || v === 'error';
 
-const isLogMaker = (v: unknown): v is LogMaker =>
-	LOG_MAKERS.some((m) => m.value === v);
+const isLogMaker = (v: unknown): v is LogMaker => LOG_MAKERS.some((m) => m.value === v);
 
 /** Lowers a `ViewState.where` over the virtual log schema into a `LogsRead` backend query. */
-export function lowerLogWhere(where: Where | undefined): Omit<LogsRead, 'text' | 'limit' | 'after'> {
+export function lowerLogWhere(
+	where: Where | undefined
+): Omit<LogsRead, 'text' | 'limit' | 'after'> {
 	let levels: ('info' | 'warn' | 'error')[] | undefined;
 	let by: LogMaker[] | undefined;
 	let event: string | undefined;
@@ -163,7 +177,10 @@ export function lowerLogWhere(where: Where | undefined): Omit<LogsRead, 'text' |
 /** Applies a pivot-filter click from `<LogInspector>` onto a `ViewState` cleanly (replaces same-field condition). */
 export function applyPivotFilter(view: ViewState, pivot: LogPivot): void {
 	const op = pivot.op ?? 'eq';
-	const arg = op === 'in' ? ({ _tag: 'list', list: [pivot.value] } as const) : ({ _tag: 'lit', lit: pivot.value } as const);
+	const arg =
+		op === 'in'
+			? ({ _tag: 'list', list: [pivot.value] } as const)
+			: ({ _tag: 'lit', lit: pivot.value } as const);
 	const nextNode: Node = { t: 'cond', path: pivot.field, op, arg };
 	const rest = view.rows.filter((n) => !(n.t === 'cond' && n.path === pivot.field));
 	view.setRows([...rest, nextNode]);
@@ -201,9 +218,7 @@ export function logLineToEntry(
 						key: 'by',
 						label: t('Made by'),
 						value: `${said.who} (${row.by})`,
-						...(canPivot('by')
-							? { pivot: { field: 'by', op: 'in' as const, value: row.by } }
-							: {})
+						...(canPivot('by') ? { pivot: { field: 'by', op: 'in' as const, value: row.by } } : {})
 					} satisfies LogMetaItem
 				]
 			: []),

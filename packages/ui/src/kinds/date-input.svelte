@@ -50,9 +50,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 	): DateValue | undefined {
 		if (s === null || s === undefined || s === '') return undefined;
 		return Result.getOrElse(
-			Result.try(() =>
-				of === 'date' ? parseDate(s.slice(0, 10)) : parseAbsolute(s, zone)
-			),
+			Result.try(() => (of === 'date' ? parseDate(s.slice(0, 10)) : parseAbsolute(s, zone))),
 			() => undefined
 		);
 	}
@@ -93,13 +91,15 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 
 <script lang="ts">
 	import Icon from '../primitives/icon/iconify.svelte';
-	import {
-		create_calendar,
-		create_date_field,
-		create_time_field
-	} from '../behaviors/index.js';
+	import { create_calendar, create_date_field, create_time_field } from '../behaviors/index.js';
 	import * as Popover from '../primitives/popover/index.js';
-	import { claimFieldControl, cn, narrowViewport, ui_text, use_controls } from '../primitives/utils.js';
+	import {
+		claimFieldControl,
+		cn,
+		narrowViewport,
+		ui_text,
+		use_controls
+	} from '../primitives/utils.js';
 	import CalendarGrid from './calendar-grid.svelte';
 	import { SEGMENT, SEGMENTS } from './classes.js';
 	import { zoneOf } from './context.js';
@@ -178,7 +178,9 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		disabled: () => disabled,
 		on_change: (next) => {
 			const formatted =
-				next === undefined ? null : snapTime(next.toString(), precision === 'hour' ? 'hour' : undefined);
+				next === undefined
+					? null
+					: snapTime(next.toString(), precision === 'hour' ? 'hour' : undefined);
 			if (formatted !== value) on_change(formatted);
 		}
 	});

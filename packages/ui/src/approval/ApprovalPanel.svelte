@@ -155,24 +155,38 @@ reason and confirm.
 		quote: e.reason,
 		notes: [
 			...(e.move === 'resubmit' && changedText(v, e) !== ''
-				? [{ kind: 'changed', text: msg(fuselage, 'approval.changed', { fields: changedText(v, e) }) }]
+				? [
+						{
+							kind: 'changed',
+							text: msg(fuselage, 'approval.changed', { fields: changedText(v, e) })
+						}
+					]
 				: []),
 			...(e.rolled_back !== undefined && e.rolled_back.length > 0
-				? [{
-						kind: 'rolled-back',
-						text: `${msg(fuselage, 'approval.rolled_back')}: ${e.rolled_back
-							.map((r) => `${label(fuselage, r.model)} ${catalogText(fuselage, `approval.action.${r.action}`, r.action)}`)
-							.join(', ')}`
-					}]
+				? [
+						{
+							kind: 'rolled-back',
+							text: `${msg(fuselage, 'approval.rolled_back')}: ${e.rolled_back
+								.map(
+									(r) =>
+										`${label(fuselage, r.model)} ${catalogText(fuselage, `approval.action.${r.action}`, r.action)}`
+								)
+								.join(', ')}`
+						}
+					]
 				: []),
 			...(e.skipped !== undefined && e.skipped.length > 0
-				? [{
-						kind: 'skipped',
-						warn: true,
-						text: `${msg(fuselage, 'approval.skipped')}: ${e.skipped
-							.map((x) => `${label(fuselage, x.model, x.field)} (${skipText(fuselage, x.reason)})`)
-							.join(', ')}`
-					}]
+				? [
+						{
+							kind: 'skipped',
+							warn: true,
+							text: `${msg(fuselage, 'approval.skipped')}: ${e.skipped
+								.map(
+									(x) => `${label(fuselage, x.model, x.field)} (${skipText(fuselage, x.reason)})`
+								)
+								.join(', ')}`
+						}
+					]
 				: [])
 		]
 	});
@@ -181,9 +195,16 @@ reason and confirm.
 	const catalog = $derived(kinds.catalog);
 	const held = $derived(current !== null && heldRows(current).length > 1 ? current.records : []);
 	const heldModels = $derived(
-		current === null || held.length === 0 ? [] : [...new Set([current.model, ...held.map((r) => r.model)])]
+		current === null || held.length === 0
+			? []
+			: [...new Set([current.model, ...held.map((r) => r.model)])]
 	);
-	const changes = provide_held_changes(new HeldChanges(() => ctx, () => held));
+	const changes = provide_held_changes(
+		new HeldChanges(
+			() => ctx,
+			() => held
+		)
+	);
 	/** A model's columns: what names a row, then what the request changed, then the rest. */
 	const heldColumns = (model: string) => {
 		const exposed = catalog?.[model];
@@ -198,7 +219,9 @@ reason and confirm.
 		const shown = new Set([...relations, ...fields]);
 		const leading = [
 			...(exposed?.label ?? []),
-			...changes.rows.flatMap((r) => (r.model === model ? (r.changes ?? []).map((c) => c.field) : []))
+			...changes.rows.flatMap((r) =>
+				r.model === model ? (r.changes ?? []).map((c) => c.field) : []
+			)
 		];
 		return [...new Set([...leading.filter((field) => shown.has(field)), ...shown])];
 	};
@@ -214,9 +237,7 @@ reason and confirm.
 	<div class="@container flex flex-col gap-4 text-sm" data-view="approval" data-status={v.status}>
 		{#if requests.length > 1}
 			<div class="flex flex-wrap items-center gap-2">
-				<label for={`${ids}-scope`} class="text-label"
-					>{msg(fuselage, 'approval.request')}</label
-				>
+				<label for={`${ids}-scope`} class="text-label">{msg(fuselage, 'approval.request')}</label>
 				<select
 					id={`${ids}-scope`}
 					class="border-input bg-background focus-visible:ring-ring/40 h-8 min-w-0 rounded-md border px-2 text-sm focus-visible:ring-2 focus-visible:outline-none"
@@ -233,7 +254,10 @@ reason and confirm.
 			</div>
 		{/if}
 
-		<ol class="flex overflow-x-auto pb-1 max-md:snap-x max-md:snap-proximity max-md:[&>li]:snap-start" data-view="approval-timeline">
+		<ol
+			class="flex overflow-x-auto pb-1 max-md:snap-x max-md:snap-proximity max-md:[&>li]:snap-start"
+			data-view="approval-timeline"
+		>
 			{#each steps as node, i (node.key)}
 				{@const last = i === steps.length - 1}
 				<li
@@ -275,15 +299,20 @@ reason and confirm.
 								if (shown === node.key) shown = null;
 							}}
 						>
-							<span class="relative grid size-6 place-items-center rounded-full border-2 {NODE[node.look]}" data-step-marker>
-							{#if node.look === 'active'}<span
-									class="bg-brand/30 absolute inset-0 animate-ping rounded-full motion-reduce:animate-none"
-									aria-hidden="true"
-								></span><span class="bg-brand size-2.5 rounded-full" aria-hidden="true"
-								></span>{:else}{@const g = glyph(node.look)}{#if g !== null}<Glyph
-										name={g}
-										class="size-3.5"
-									/>{/if}{/if}
+							<span
+								class="relative grid size-6 place-items-center rounded-full border-2 {NODE[
+									node.look
+								]}"
+								data-step-marker
+							>
+								{#if node.look === 'active'}<span
+										class="bg-brand/30 absolute inset-0 animate-ping rounded-full motion-reduce:animate-none"
+										aria-hidden="true"
+									></span><span class="bg-brand size-2.5 rounded-full" aria-hidden="true"
+									></span>{:else}{@const g = glyph(node.look)}{#if g !== null}<Glyph
+											name={g}
+											class="size-3.5"
+										/>{/if}{/if}
 							</span>
 						</Popover.Trigger>
 						<Popover.Content
@@ -319,7 +348,13 @@ reason and confirm.
 						key={`approval-${v.id}-${model}`}
 						hidden_where={{ id: { in: ids } }}
 						columns={heldColumns(model)}
-						toolbar={{ title: `${ids.length} ${label(fuselage, model)}`, new: false, delete: false, select: false, actions: false }}
+						toolbar={{
+							title: `${ids.length} ${label(fuselage, model)}`,
+							new: false,
+							delete: false,
+							select: false,
+							actions: false
+						}}
 					/>
 				{/each}
 			</section>
@@ -329,7 +364,10 @@ reason and confirm.
 			<!-- every round in order (requested, changes asked and why, resubmitted, …), not only the current step's -->
 			<section class="flex flex-col gap-2" data-view="approval-history">
 				<p class="text-label">{msg(fuselage, 'approval.history')}</p>
-				<Timeline entries={v.log.map((e, k) => entryOf(v, e, k))} label={msg(fuselage, 'approval.history')} />
+				<Timeline
+					entries={v.log.map((e, k) => entryOf(v, e, k))}
+					label={msg(fuselage, 'approval.history')}
+				/>
 			</section>
 		{/if}
 
@@ -337,14 +375,20 @@ reason and confirm.
 			<!-- where a request with no history stands; once it has one, its last entry says so and why -->
 			{@const last = [...v.log].reverse().find((e) => DECISIVE.has(e.move))}
 			<div class="flex flex-col gap-0.5" role="status" data-view="approval-outcome">
-				<p class="font-medium">{approvalStatus(fuselage, v.status)}{last === undefined ? '' : ` · ${who(last.by)}`}</p>
+				<p class="font-medium">
+					{approvalStatus(fuselage, v.status)}{last === undefined ? '' : ` · ${who(last.by)}`}
+				</p>
 				{#if last?.reason}<p class="text-caption whitespace-pre-wrap wrap-anywhere" data-reason>
 						“{last.reason}”
 					</p>{/if}
 			</div>
 		{/if}
 
-		{#if v.stalled}<p class="text-caption text-destructive" role="status" data-view="approval-stalled">
+		{#if v.stalled}<p
+				class="text-caption text-destructive"
+				role="status"
+				data-view="approval-stalled"
+			>
 				{msg(fuselage, 'approval.stalled')}
 			</p>{/if}
 

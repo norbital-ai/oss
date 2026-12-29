@@ -4,7 +4,8 @@
 	let {
 		once,
 		stream
-	}: { once: Effect.Effect<number, Error>; stream: Stream.Stream<Result.Result<number, Error>> } = $props();
+	}: { once: Effect.Effect<number, Error>; stream: Stream.Stream<Result.Result<number, Error>> } =
+		$props();
 	const query = $derived(reactive_query(once, stream));
 	const derivedValue = $derived(await query);
 </script>

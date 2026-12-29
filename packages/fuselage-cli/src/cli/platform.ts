@@ -13,6 +13,10 @@ import { prepareLayer } from '../compiler/artifact/client.ts';
  */
 export const platformCommand = Command.make(
 	'platform',
-	{ dir: Argument.String('dir').pipe(Argument.withDescription('the directory the platform layer is written to')) },
+	{
+		dir: Argument.String('dir').pipe(
+			Argument.withDescription('the directory the platform layer is written to')
+		)
+	},
 	({ dir }) => prepareLayer(resolve(dir))
 );

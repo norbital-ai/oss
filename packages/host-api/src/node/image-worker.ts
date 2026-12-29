@@ -322,9 +322,12 @@ function shrink(r: Raster, edge: number, out: 3 | 4) {
 // pdq-wasm's ESM entry cannot find its wasm; the CommonJS one loads it
 const pdqModule: unknown = createRequire(import.meta.url)('pdq-wasm');
 const { PDQ } = Schema.decodeUnknownSync(Schema.Struct({ PDQ: Schema.Unknown }))(pdqModule);
-const pdqCallback = Schema.decodeUnknownSync(Schema.declare(
-	(value: unknown): value is (...args: readonly unknown[]) => unknown => typeof value === 'function'
-));
+const pdqCallback = Schema.decodeUnknownSync(
+	Schema.declare(
+		(value: unknown): value is (...args: readonly unknown[]) => unknown =>
+			typeof value === 'function'
+	)
+);
 const pdqInit = pdqCallback(Predicate.hasProperty(PDQ, 'init') ? PDQ.init : undefined);
 const pdqHash = pdqCallback(Predicate.hasProperty(PDQ, 'hash') ? PDQ.hash : undefined);
 const PdqHash = Schema.Struct({ hash: Schema.Uint8Array, quality: Schema.Number });
@@ -332,11 +335,20 @@ const PdqHash = Schema.Struct({ hash: Schema.Uint8Array, quality: Schema.Number 
 const PDQ_MAX_SIDE = 512;
 const facts = Effect.fn('Image.facts')(function* (bytes: Uint8Array) {
 	const r = yield* decode(bytes);
-	yield* Effect.tryPromise({ try: async () => { await pdqInit.call(PDQ); }, catch: failed });
+	yield* Effect.tryPromise({
+		try: async () => {
+			await pdqInit.call(PDQ);
+		},
+		catch: failed
+	});
 	const pdq = yield* Effect.try({
 		try: (): unknown => pdqHash.call(PDQ, { ...shrink(r, PDQ_MAX_SIDE, 3), channels: 3 }),
 		catch: failed
-	}).pipe(Effect.flatMap((hash) => Schema.decodeUnknownEffect(PdqHash)(hash).pipe(Effect.mapError(failed))));
+	}).pipe(
+		Effect.flatMap((hash) =>
+			Schema.decodeUnknownEffect(PdqHash)(hash).pipe(Effect.mapError(failed))
+		)
+	);
 	// EXIF is third-party and often malformed: an unreadable block is simply absent
 	const raw: unknown = yield* Effect.tryPromise({
 		try: (): Promise<unknown> =>

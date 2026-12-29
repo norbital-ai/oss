@@ -1,6 +1,6 @@
 // The one basemap every map wears: MapLibre over OpenFreeMap's keyless OpenMapTiles vector tiles, drawn by our own style
 // from the design tokens (paper in light, midnight in dark), labelled in Geist. MapLibre loads from its CDN when a map mounts.
-import { Effect, type Scope } from 'effect';
+import { Effect, Option, Schema, type Scope } from 'effect';
 import type { Map as MapLibre } from 'maplibre-gl';
 import { load_maplibre } from './maplibre.js';
 
@@ -12,6 +12,51 @@ type Width = NonNullable<NonNullable<LineLayer['paint']>['line-width']>;
 
 /** OpenFreeMap's planet TileJSON (OpenMapTiles schema): keyless, no account, rebuilt weekly behind this one URL. */
 const TILES = 'https://tiles.openfreemap.org/planet';
+const TILEJSON_TIMEOUT_MS = 2_500;
+type CachedTileSource = {
+	readonly type: 'vector';
+	readonly tiles: string[];
+	readonly minzoom?: number;
+	readonly maxzoom?: number;
+	readonly bounds?: [number, number, number, number];
+	readonly attribution: string;
+} | null;
+let cachedTileSource: Promise<CachedTileSource> | undefined;
+
+const TileJson = Schema.Struct({
+	tiles: Schema.Array(Schema.NonEmptyString),
+	minzoom: Schema.optionalKey(Schema.Number),
+	maxzoom: Schema.optionalKey(Schema.Number),
+	bounds: Schema.optionalKey(
+		Schema.Tuple([Schema.Number, Schema.Number, Schema.Number, Schema.Number])
+	)
+});
+const decodeTileJson = Schema.decodeUnknownOption(TileJson);
+
+/** Fetches OpenFreeMap TileJSON once per browser session (bounded timeout); warm map mounts avoid repeat network stalls. */
+function load_tile_source(): Promise<CachedTileSource> {
+	cachedTileSource ??= (async (): Promise<CachedTileSource> => {
+		try {
+			const res = await fetch(TILES, { signal: AbortSignal.timeout(TILEJSON_TIMEOUT_MS) });
+			if (!res.ok) return null;
+			const decoded = decodeTileJson(await res.json());
+			if (Option.isNone(decoded) || decoded.value.tiles.length === 0) return null;
+			const { tiles, minzoom, maxzoom, bounds } = decoded.value;
+			return {
+				type: 'vector',
+				tiles: [...tiles],
+				...(minzoom === undefined ? {} : { minzoom }),
+				...(maxzoom === undefined ? {} : { maxzoom }),
+				...(bounds === undefined ? {} : { bounds: [bounds[0], bounds[1], bounds[2], bounds[3]] }),
+				attribution: ATTRIBUTION
+			};
+		} catch (cause) {
+			Effect.runSync(Effect.logDebug(`basemap TileJSON fallback: ${String(cause)}`));
+			return null;
+		}
+	})();
+	return cachedTileSource;
+}
 /** Glyphs for what Geist does not cover (CJK, Arabic, …): Protomaps' Noto Sans build, pinned by commit. */
 const GLYPHS =
 	'https://cdn.jsdelivr.net/gh/protomaps/basemaps-assets@028c18f713baecad011301ff7a69acc39bcc2ae7/fonts/{fontstack}/{range}.pbf';
@@ -63,7 +108,7 @@ const width = (z0: number, w0: number, w1: number): Width => [
 ];
 
 /** The style for a theme: same layers, the theme's palette. */
-export function basemap_style(dark: boolean): Style {
+export function basemap_style(dark: boolean, tileSource?: CachedTileSource): Style {
 	const c = dark ? PALETTE.dark : PALETTE.light;
 	const label = (color: string) => ({
 		'text-color': color,
@@ -86,6 +131,10 @@ export function basemap_style(dark: boolean): Style {
 		layout: { 'line-cap': 'round', 'line-join': 'round' },
 		paint: { 'line-color': color, 'line-width': width(z0, 0.4, w1) }
 	});
+	const baseSource =
+		tileSource === undefined
+			? ({ type: 'vector', url: TILES, attribution: ATTRIBUTION } as const)
+			: tileSource;
 	return {
 		version: 8,
 		glyphs: GLYPHS,
@@ -98,128 +147,131 @@ export function basemap_style(dark: boolean): Style {
 				{ url: `${GEIST}/geist-latin-ext-wght-normal.woff2`, 'unicode-range': ['U+0100-024F'] }
 			]
 		},
-		sources: { base: { type: 'vector', url: TILES, attribution: ATTRIBUTION } },
-		layers: [
-			{ id: 'land', type: 'background', paint: { 'background-color': c.land } },
-			{
-				id: 'park',
-				type: 'fill',
-				source: 'base',
-				'source-layer': 'park',
-				paint: { 'fill-color': c.park }
-			},
-			{
-				id: 'green',
-				type: 'fill',
-				source: 'base',
-				'source-layer': 'landcover',
-				filter: ['in', ['get', 'class'], ['literal', ['wood', 'grass']]],
-				paint: { 'fill-color': c.park, 'fill-opacity': 0.6 }
-			},
-			{
-				id: 'water',
-				type: 'fill',
-				source: 'base',
-				'source-layer': 'water',
-				paint: { 'fill-color': c.water }
-			},
-			{
-				id: 'waterway',
-				type: 'line',
-				source: 'base',
-				'source-layer': 'waterway',
-				paint: { 'line-color': c.water, 'line-width': width(8, 0.5, 4) }
-			},
-			{
-				id: 'building',
-				type: 'fill',
-				source: 'base',
-				'source-layer': 'building',
-				minzoom: 14,
-				paint: { 'fill-color': c.building }
-			},
-			{
-				id: 'boundary',
-				type: 'line',
-				source: 'base',
-				'source-layer': 'boundary',
-				filter: ['all', ['<=', ['get', 'admin_level'], 4], ['!=', ['get', 'maritime'], 1]],
-				paint: { 'line-color': c.boundary, 'line-width': 0.6, 'line-dasharray': [3, 2] }
-			},
-			road('road-minor', ['minor', 'service', 'track'], c.minor, 12, 6),
-			road('road', ['secondary', 'tertiary'], c.road, 9, 9),
-			road('road-major', ['motorway', 'trunk', 'primary'], c.major, 5, 12),
-			{
-				id: 'road-name',
-				type: 'symbol',
-				source: 'base',
-				'source-layer': 'transportation_name',
-				minzoom: 14,
-				layout: {
-					'symbol-placement': 'line',
-					'text-field': NAME,
-					'text-font': [FONT],
-					'text-size': 10
-				},
-				paint: label(c.label)
-			},
-			{
-				id: 'water-name',
-				type: 'symbol',
-				source: 'base',
-				'source-layer': 'water_name',
-				layout: {
-					'text-field': NAME,
-					'text-font': [FONT],
-					'text-size': 10,
-					'text-letter-spacing': 0.1
-				},
-				paint: label(c.label)
-			},
-			{
-				id: 'place-minor',
-				type: 'symbol',
-				source: 'base',
-				'source-layer': 'place',
-				minzoom: 11,
-				filter: [
-					'in',
-					['get', 'class'],
-					['literal', ['suburb', 'neighbourhood', 'quarter', 'village']]
-				],
-				layout: { 'text-field': NAME, 'text-font': [FONT], 'text-size': 10 },
-				paint: label(c.label)
-			},
-			{
-				id: 'place',
-				type: 'symbol',
-				source: 'base',
-				'source-layer': 'place',
-				filter: ['in', ['get', 'class'], ['literal', ['city', 'town']]],
-				layout: {
-					'text-field': NAME,
-					'text-font': [FONT],
-					'text-size': ['interpolate', ['linear'], ['zoom'], 4, 10, 12, 13]
-				},
-				paint: label(c.place)
-			},
-			{
-				id: 'country',
-				type: 'symbol',
-				source: 'base',
-				'source-layer': 'place',
-				maxzoom: 7,
-				filter: ['==', ['get', 'class'], 'country'],
-				layout: {
-					'text-field': NAME,
-					'text-font': [FONT],
-					'text-size': 11,
-					'text-transform': 'uppercase',
-					'text-letter-spacing': 0.12
-				},
-				paint: label(c.place)
-			}
-		]
+		sources: baseSource === null ? {} : { base: baseSource },
+		layers:
+			baseSource === null
+				? [{ id: 'land', type: 'background', paint: { 'background-color': c.land } }]
+				: [
+						{ id: 'land', type: 'background', paint: { 'background-color': c.land } },
+						{
+							id: 'park',
+							type: 'fill',
+							source: 'base',
+							'source-layer': 'park',
+							paint: { 'fill-color': c.park }
+						},
+						{
+							id: 'green',
+							type: 'fill',
+							source: 'base',
+							'source-layer': 'landcover',
+							filter: ['in', ['get', 'class'], ['literal', ['wood', 'grass']]],
+							paint: { 'fill-color': c.park, 'fill-opacity': 0.6 }
+						},
+						{
+							id: 'water',
+							type: 'fill',
+							source: 'base',
+							'source-layer': 'water',
+							paint: { 'fill-color': c.water }
+						},
+						{
+							id: 'waterway',
+							type: 'line',
+							source: 'base',
+							'source-layer': 'waterway',
+							paint: { 'line-color': c.water, 'line-width': width(8, 0.5, 4) }
+						},
+						{
+							id: 'building',
+							type: 'fill',
+							source: 'base',
+							'source-layer': 'building',
+							minzoom: 14,
+							paint: { 'fill-color': c.building }
+						},
+						{
+							id: 'boundary',
+							type: 'line',
+							source: 'base',
+							'source-layer': 'boundary',
+							filter: ['all', ['<=', ['get', 'admin_level'], 4], ['!=', ['get', 'maritime'], 1]],
+							paint: { 'line-color': c.boundary, 'line-width': 0.6, 'line-dasharray': [3, 2] }
+						},
+						road('road-minor', ['minor', 'service', 'track'], c.minor, 12, 6),
+						road('road', ['secondary', 'tertiary'], c.road, 9, 9),
+						road('road-major', ['motorway', 'trunk', 'primary'], c.major, 5, 12),
+						{
+							id: 'road-name',
+							type: 'symbol',
+							source: 'base',
+							'source-layer': 'transportation_name',
+							minzoom: 14,
+							layout: {
+								'symbol-placement': 'line',
+								'text-field': NAME,
+								'text-font': [FONT],
+								'text-size': 10
+							},
+							paint: label(c.label)
+						},
+						{
+							id: 'water-name',
+							type: 'symbol',
+							source: 'base',
+							'source-layer': 'water_name',
+							layout: {
+								'text-field': NAME,
+								'text-font': [FONT],
+								'text-size': 10,
+								'text-letter-spacing': 0.1
+							},
+							paint: label(c.label)
+						},
+						{
+							id: 'place-minor',
+							type: 'symbol',
+							source: 'base',
+							'source-layer': 'place',
+							minzoom: 11,
+							filter: [
+								'in',
+								['get', 'class'],
+								['literal', ['suburb', 'neighbourhood', 'quarter', 'village']]
+							],
+							layout: { 'text-field': NAME, 'text-font': [FONT], 'text-size': 10 },
+							paint: label(c.label)
+						},
+						{
+							id: 'place',
+							type: 'symbol',
+							source: 'base',
+							'source-layer': 'place',
+							filter: ['in', ['get', 'class'], ['literal', ['city', 'town']]],
+							layout: {
+								'text-field': NAME,
+								'text-font': [FONT],
+								'text-size': ['interpolate', ['linear'], ['zoom'], 4, 10, 12, 13]
+							},
+							paint: label(c.place)
+						},
+						{
+							id: 'country',
+							type: 'symbol',
+							source: 'base',
+							'source-layer': 'place',
+							maxzoom: 7,
+							filter: ['==', ['get', 'class'], 'country'],
+							layout: {
+								'text-field': NAME,
+								'text-font': [FONT],
+								'text-size': 11,
+								'text-transform': 'uppercase',
+								'text-letter-spacing': 0.12
+							},
+							paint: label(c.place)
+						}
+					]
 	};
 }
 
@@ -239,8 +291,8 @@ export const basemap = (
 	Scope.Scope
 > =>
 	Effect.gen(function* () {
-		const maplibre = yield* Effect.tryPromise({
-			try: load_maplibre,
+		const [maplibre, tileSource] = yield* Effect.tryPromise({
+			try: () => Promise.all([load_maplibre(), load_tile_source()]),
 			catch: (cause): BasemapFailed => ({ _tag: 'BasemapFailed', cause })
 		});
 		const dark = () => node.closest('.dark') !== null;
@@ -249,7 +301,7 @@ export const basemap = (
 				try: () =>
 					new maplibre.Map({
 						container: node,
-						style: basemap_style(dark()),
+						style: basemap_style(dark(), tileSource),
 						center: options.center ?? [0, 20],
 						zoom: options.zoom ?? 1,
 						interactive: options.interactive,
@@ -277,7 +329,7 @@ export const basemap = (
 				const theme = new MutationObserver(() => {
 					if (dark() === was) return;
 					was = dark();
-					map.setStyle(basemap_style(was));
+					map.setStyle(basemap_style(was, tileSource));
 				});
 				theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
 				return theme;

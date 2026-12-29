@@ -92,7 +92,8 @@ export function create_resize(options: ResizeOptions) {
 			document.body.style.cursor = prevCursor;
 			document.body.style.userSelect = prevSelect;
 			try {
-				if (target?.hasPointerCapture?.(event.pointerId)) target.releasePointerCapture(event.pointerId);
+				if (target?.hasPointerCapture?.(event.pointerId))
+					target.releasePointerCapture(event.pointerId);
 			} catch {
 				// fuselage-check:allow empty-catch -- releasePointerCapture throws on synthetic DOMs or already-released pointer ids
 			}
@@ -228,7 +229,8 @@ export function create_resize_box(options: ResizeBoxOptions) {
 					window.removeEventListener('pointerup', up);
 					window.removeEventListener('pointercancel', up);
 					try {
-						if (target?.hasPointerCapture?.(down.pointerId)) target.releasePointerCapture(down.pointerId);
+						if (target?.hasPointerCapture?.(down.pointerId))
+							target.releasePointerCapture(down.pointerId);
 					} catch {
 						// fuselage-check:allow empty-catch -- releasePointerCapture throws on synthetic DOMs or already-released pointer ids
 					}
@@ -245,10 +247,14 @@ export function create_resize_box(options: ResizeBoxOptions) {
 				const cur = options.size();
 				const inc = step * (event.shiftKey ? 4 : 1);
 				let next: ResizeBox | null = null;
-				if (mode !== 'y' && event.key === 'ArrowRight') next = clampBox(cur.width + inc, cur.height);
-				else if (mode !== 'y' && event.key === 'ArrowLeft') next = clampBox(cur.width - inc, cur.height);
-				else if (mode !== 'x' && event.key === 'ArrowDown') next = clampBox(cur.width, cur.height + inc);
-				else if (mode !== 'x' && event.key === 'ArrowUp') next = clampBox(cur.width, cur.height - inc);
+				if (mode !== 'y' && event.key === 'ArrowRight')
+					next = clampBox(cur.width + inc, cur.height);
+				else if (mode !== 'y' && event.key === 'ArrowLeft')
+					next = clampBox(cur.width - inc, cur.height);
+				else if (mode !== 'x' && event.key === 'ArrowDown')
+					next = clampBox(cur.width, cur.height + inc);
+				else if (mode !== 'x' && event.key === 'ArrowUp')
+					next = clampBox(cur.width, cur.height - inc);
 				if (next === null) return;
 				event.preventDefault();
 				options.on_change(next);

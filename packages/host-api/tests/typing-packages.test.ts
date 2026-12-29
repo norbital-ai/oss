@@ -5,7 +5,8 @@ import { existsSync, lstatSync, readdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
-import { filePackages } from '../src/node/typing/packages.ts';
+import { filePackages, modulesOf } from '../src/node/typing/packages.ts';
+import { installation } from '../src/node/typing/folder.ts';
 import { written, type Files } from './support/typing.ts';
 
 const manifest = (name: string, more: object = {}) =>
@@ -44,10 +45,16 @@ const against = Effect.fnUntraced(function* (more: Files) {
 
 describe('one folder for packages', () => {
 	it.live.each<readonly [string, Files]>([
-		['of another version', { 'row/package.json': manifest('row', { ...EXPORTS, version: '1.0.1', scripts: { a: 'b' } }) }],
+		[
+			'of another version',
+			{ 'row/package.json': manifest('row', { ...EXPORTS, version: '1.0.1', scripts: { a: 'b' } }) }
+		],
 		['whose JavaScript differs', { 'app/index.js': 'export const rows = [1];\n' }],
 		['whose documents differ', { 'app/README.md': 'Two.\n' }],
-		['whose tests differ, which nothing leads to', { 'row/test/case.ts': 'export const one = 2;\n' }]
+		[
+			'whose tests differ, which nothing leads to',
+			{ 'row/test/case.ts': 'export const one = 2;\n' }
+		]
 	])('%s', ([, more]) =>
 		Effect.gen(function* () {
 			expect(yield* against(more)).toEqual([]);
@@ -55,21 +62,41 @@ describe('one folder for packages', () => {
 	);
 
 	it.live.each<readonly [string, Files, readonly string[]]>([
-		['a declaration', { 'unit/index.d.ts': 'export type Unit = string;\n' }, ['app', 'row', 'unit']],
-		['a file another one names', { 'row/lib/more.d.ts': 'export type More = 2;\n' }, ['app', 'row']],
+		[
+			'a declaration',
+			{ 'unit/index.d.ts': 'export type Unit = string;\n' },
+			['app', 'row', 'unit']
+		],
+		[
+			'a file another one names',
+			{ 'row/lib/more.d.ts': 'export type More = 2;\n' },
+			['app', 'row']
+		],
 		['what it exports', { 'unit/package.json': manifest('unit', EXPORTS) }, ['app', 'row', 'unit']],
 		['a manifest inside it', { 'row/lib/package.json': '{ "type": "commonjs" }' }, ['app', 'row']],
 		['that a JavaScript file is there at all', { 'row/lib/other.js': '' }, ['app', 'row']],
-		['a package of its own inside it', {
-			'row/node_modules/unit/package.json': manifest('unit'),
-			'row/node_modules/unit/index.d.ts': 'export type Unit = string;\n'
-		}, ['app', 'row']],
-		['the types beside a package without any', { '@types/plain/index.d.ts': 'declare const one: 2;\nexport = one;\n' }, ['@types/plain', 'user']],
+		[
+			'a package of its own inside it',
+			{
+				'row/node_modules/unit/package.json': manifest('unit'),
+				'row/node_modules/unit/index.d.ts': 'export type Unit = string;\n'
+			},
+			['app', 'row']
+		],
+		[
+			'the types beside a package without any',
+			{ '@types/plain/index.d.ts': 'declare const one: 2;\nexport = one;\n' },
+			['@types/plain', 'user']
+		],
 		['a component', { 'unit/Box.svelte': '<p>one</p>\n' }, ['app', 'row', 'unit']],
-		['a component, by its declarations', {
-			'unit/Box.svelte': '<p>one</p>\n',
-			'unit/Box.svelte.d.ts': 'export {};\n'
-		}, ['app', 'row', 'unit']]
+		[
+			'a component, by its declarations',
+			{
+				'unit/Box.svelte': '<p>one</p>\n',
+				'unit/Box.svelte.d.ts': 'export {};\n'
+			},
+			['app', 'row', 'unit']
+		]
 	])('not when it differs in %s, nor those that name it', ([, more, apart]) =>
 		Effect.gen(function* () {
 			expect((yield* against(more)).sort()).toEqual([...apart].sort());
@@ -103,7 +130,8 @@ describe('one folder for packages', () => {
 			symlinkSync(outside, join(at, 'app/outside'));
 			symlinkSync(join(outside, 'secret.d.ts'), join(at, 'app/secret.d.ts'));
 			const { names, folders } = yield* filePackages(at, store);
-			const inside = (name: string) => readdirSync(join(store, names[name] ?? '', 'node_modules')).sort();
+			const inside = (name: string) =>
+				readdirSync(join(store, names[name] ?? '', 'node_modules')).sort();
 			expect(inside('app')).toEqual(['app', 'row']);
 			expect(inside('row')).toEqual(['row', 'unit']);
 			// a name in a comment leads nowhere
@@ -114,5 +142,57 @@ describe('one folder for packages', () => {
 			expect(lstatSync(join(app, 'index.js')).size).toBe(0);
 			expect(folders.toSorted()).toEqual(readdirSync(store).toSorted());
 		})
+	);
+
+	it.live(
+		'modulesOf guards against Object.prototype keys, malformed folders, and missing package.json',
+		() =>
+			Effect.gen(function* () {
+				const store = yield* written({}),
+					at = yield* written(BASE);
+				const { names } = yield* filePackages(at, store);
+				expect(modulesOf(store, names, "Cannot find module 'row/missing'")).toEqual(['row']);
+				expect(modulesOf(store, {}, "Cannot find module 'toString'")).toEqual([]);
+				expect(modulesOf(store, {}, "Cannot find module 'constructor'")).toEqual([]);
+				expect(modulesOf(store, {}, "Cannot find module '__proto__'")).toEqual([]);
+				expect(modulesOf(store, { evil: '../escape' }, "Cannot find module 'evil'")).toEqual([]);
+				expect(
+					modulesOf(store, { missing: 'a'.repeat(32) }, "Cannot find module 'missing'")
+				).toEqual([]);
+			})
+	);
+
+	it.live(
+		'skips hidden dot-directories (e.g. .tenant_substrate) and scopes filing to requested roots',
+		() =>
+			Effect.gen(function* () {
+				const store = yield* written({});
+				const at = yield* written({
+					...BASE,
+					'app/.tenant_substrate/victoria-logs/metadata.json': '{"ts":1}',
+					'app/.svelte-kit/tsconfig.json': '{}'
+				});
+				const beforeStamp = yield* installation(at);
+				const full = yield* filePackages(at, store);
+				const appDir = join(store, full.names['app'] ?? '', 'node_modules/app');
+				expect(existsSync(join(appDir, '.tenant_substrate'))).toBe(false);
+				expect(existsSync(join(appDir, '.svelte-kit'))).toBe(false);
+
+				// Modifying a dot-directory inside a package never alters its installation stamp or hash
+				const at2 = yield* written({
+					...BASE,
+					'app/.tenant_substrate/victoria-logs/metadata.json': '{"ts":999999}'
+				});
+				const full2 = yield* filePackages(at2, store);
+				expect(full2.names['app']).toBe(full.names['app']);
+				expect(beforeStamp).toBeTruthy();
+
+				// Scoping via `roots` files only the requested package and its transitive dependencies
+				const scopedStore = yield* written({});
+				const scoped = yield* filePackages(at, scopedStore, ['app']);
+				expect(Object.keys(scoped.names)).toEqual(['app']);
+				expect(scoped.folders.length).toBe(3); // app, row, unit (not aside, plain, @types/plain, user)
+				expect(scoped.names['aside']).toBeUndefined();
+			})
 	);
 });

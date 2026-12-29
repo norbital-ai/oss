@@ -54,8 +54,12 @@ describe('next schema on PGlite', () => {
 		() =>
 			Effect.gen(function* () {
 				yield* setup();
-				const applied = present(yield* read_applied(db)), held = JSON.parse(JSON.stringify(slice()));
-				expect({ original: applied.original, schema: applied.schema }).toEqual({ original: held, schema: held });
+				const applied = present(yield* read_applied(db)),
+					held = JSON.parse(JSON.stringify(slice()));
+				expect({ original: applied.original, schema: applied.schema }).toEqual({
+					original: held,
+					schema: held
+				});
 				expect((yield* plan(yield* read_applied(db), slice())).steps).toEqual([]);
 
 				const [t] = yield* db.read([
@@ -91,9 +95,14 @@ describe('next schema on PGlite', () => {
 				placed: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
 				at: expect.stringMatching(/Z$/)
 			});
-			const row = Schema.decodeUnknownSync(Schema.Struct({
-				placed: Schema.String, due: Schema.String, month: Schema.String, label: Schema.String
-			}))(r?.rows[0]);
+			const row = Schema.decodeUnknownSync(
+				Schema.Struct({
+					placed: Schema.String,
+					due: Schema.String,
+					month: Schema.String,
+					label: Schema.String
+				})
+			)(r?.rows[0]);
 			expect(row.label).toBe(`SO-1 / ${row.placed} / 3`);
 			expect(row.month).toBe(`${row.placed.slice(0, 8)}01`);
 			const [c] = yield* db.read([
@@ -226,31 +235,64 @@ describe('runtime connections survive source schema changes', () => {
 				('mail','email','Support inbox',true,'{"folder":"in"}'),
 				('desk','whatsapp','Sales line',true,'{}'),
 				('ops','telegram','Operations',false,'{"lag":15}')`);
-			yield* exec(`INSERT INTO fus_credential (instance,name,sealed) VALUES ('mail','creds','sealed-original')`);
-			yield* exec(`INSERT INTO sys_conversation (id,integration) VALUES ('c1','mail')`);
-			yield* exec(`INSERT INTO sys_message (id,conversation,seq,integration) VALUES ('m1','c1',1,'mail')`);
-			const rows = () => db.rows(
-				Schema.Struct({ id: Schema.String, integration: Schema.String, name: Schema.String, active: Schema.Boolean, configuration: Schema.Json }),
-				{ text: 'SELECT id,integration,name,active,configuration FROM sys_integration ORDER BY id', params: [] }
+			yield* exec(
+				`INSERT INTO fus_credential (instance,name,sealed) VALUES ('mail','creds','sealed-original')`
 			);
+			yield* exec(`INSERT INTO sys_conversation (id,integration) VALUES ('c1','mail')`);
+			yield* exec(
+				`INSERT INTO sys_message (id,conversation,seq,integration) VALUES ('m1','c1',1,'mail')`
+			);
+			const rows = () =>
+				db.rows(
+					Schema.Struct({
+						id: Schema.String,
+						integration: Schema.String,
+						name: Schema.String,
+						active: Schema.Boolean,
+						configuration: Schema.Json
+					}),
+					{
+						text: 'SELECT id,integration,name,active,configuration FROM sys_integration ORDER BY id',
+						params: []
+					}
+				);
 			const before = yield* rows();
-			const current = slice(), notes = current.tables.notes;
+			const current = slice(),
+				notes = current.tables.notes;
 			if (notes === undefined) throw new Error('Missing notes schema');
 			yield* migrate({
 				...current,
-				tables: { ...current.tables, notes: { ...notes, fields: { ...notes.fields, reviewed: { kind: 'bool', default: false } } } }
+				tables: {
+					...current.tables,
+					notes: {
+						...notes,
+						fields: { ...notes.fields, reviewed: { kind: 'bool', default: false } }
+					}
+				}
 			});
 			expect(yield* rows()).toEqual(before);
-			expect(yield* db.rows(Schema.Struct({ sealed: Schema.String }), {
-				text: "SELECT sealed FROM fus_credential WHERE instance='mail'", params: []
-			})).toEqual([{ sealed: 'sealed-original' }]);
-			expect(yield* db.value(Schema.Number, {
-				text: "SELECT count(*)::int FROM sys_message WHERE id='m1' AND integration='mail' AND conversation='c1'", params: []
-			})).toBe(1);
+			expect(
+				yield* db.rows(Schema.Struct({ sealed: Schema.String }), {
+					text: "SELECT sealed FROM fus_credential WHERE instance='mail'",
+					params: []
+				})
+			).toEqual([{ sealed: 'sealed-original' }]);
+			expect(
+				yield* db.value(Schema.Number, {
+					text: "SELECT count(*)::int FROM sys_message WHERE id='m1' AND integration='mail' AND conversation='c1'",
+					params: []
+				})
+			).toBe(1);
 			// Reapplying the same source cannot activate, rename, delete or reset any runtime account.
 			yield* migrate({
 				...current,
-				tables: { ...current.tables, notes: { ...notes, fields: { ...notes.fields, reviewed: { kind: 'bool', default: false } } } }
+				tables: {
+					...current.tables,
+					notes: {
+						...notes,
+						fields: { ...notes.fields, reviewed: { kind: 'bool', default: false } }
+					}
+				}
 			});
 			expect(yield* rows()).toEqual(before);
 		})
@@ -286,8 +328,12 @@ describe('schema changes on a populated database', () => {
 				const e = yield* Effect.flip(TestDb.migrate(db, next));
 				expect(e).toBeInstanceOf(DbError);
 				expect(e.message).toContain('notNull:notes.pinned refuses 2 existing row');
-				const kept = present(yield* read_applied(db)), before = JSON.parse(JSON.stringify(s));
-				expect({ original: kept.original, schema: kept.schema }).toEqual({ original: before, schema: before });
+				const kept = present(yield* read_applied(db)),
+					before = JSON.parse(JSON.stringify(s));
+				expect({ original: kept.original, schema: kept.schema }).toEqual({
+					original: before,
+					schema: before
+				});
 				// with a default the same change applies
 				const withDefault: SchemaSlice = {
 					...s,
@@ -295,7 +341,10 @@ describe('schema changes on a populated database', () => {
 						...s.tables,
 						notes: {
 							...present(s.tables.notes),
-							fields: { ...present(s.tables.notes).fields, pinned: { kind: 'bool', default: false } }
+							fields: {
+								...present(s.tables.notes).fields,
+								pinned: { kind: 'bool', default: false }
+							}
 						}
 					}
 				};

@@ -1,7 +1,7 @@
 // What every workspace a suite starts would repeat: its committed history verified, and that history remembered.
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, FileSystem } from 'effect';
 import { canonical, checksum_of, sha256_hex } from '@norbital-ai/store';
@@ -58,7 +58,7 @@ describe('the kit’s migration histories', () => {
 				yield* prepare_migrations(directory, extended, { kind: 'generate' });
 				expect((yield* committedMigrations(migrations)).files).toHaveLength(first.files.length + 1);
 			})
-		).pipe(Effect.provide(NodeServices.layer))
+		).pipe(Effect.provide(BunServices.layer))
 	);
 
 	it.live('remembers a ledger’s history once per process', () =>
@@ -79,6 +79,6 @@ describe('the kit’s migration histories', () => {
 				yield* rememberMigrations(bundle, ledger);
 				expect(yield* fs.exists(kept)).toBe(false);
 			})
-		).pipe(Effect.provide(NodeServices.layer))
+		).pipe(Effect.provide(BunServices.layer))
 	);
 });

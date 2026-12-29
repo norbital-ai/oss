@@ -4,7 +4,12 @@
 import { Clock, DateTime, Effect, Option, Schema, Predicate, Semaphore } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import type { CalendarEvent } from '@norbital-ai/host-api';
-import { type DriverOpen, type DriverPage, type LinkStatus, OAUTH_CALLBACK } from '@norbital-ai/host-api';
+import {
+	type DriverOpen,
+	type DriverPage,
+	type LinkStatus,
+	OAUTH_CALLBACK
+} from '@norbital-ai/host-api';
 import type { Json } from 'effect/Schema';
 import type { ProviderDef } from '../abi.ts';
 import { answerFailure, LinkClosed, PairingInvalid, ProviderUnavailable } from '../errors.ts';
@@ -119,7 +124,9 @@ const open = Effect.fn('GoogleCalendar.open')(function* (ctx: DriverOpen) {
 	};
 	const client = () =>
 		Effect.gen(function* () {
-			const configured = yield* hostCall('read Google OAuth client', () => ctx.oauth_client('google'));
+			const configured = yield* hostCall('read Google OAuth client', () =>
+				ctx.oauth_client('google')
+			);
 			return yield* configured === undefined
 				? Effect.fail(
 						new ProviderUnavailable({ message: 'this host has no Google sign-in configured' })
@@ -559,8 +566,7 @@ const open = Effect.fn('GoogleCalendar.open')(function* (ctx: DriverOpen) {
 		completion.run(
 			query.get('state') ?? '',
 			() => pending,
-			() =>
-				page('This sign-in is unknown or has expired; start it again.', false),
+			() => page('This sign-in is unknown or has expired; start it again.', false),
 			(pairing) =>
 				Effect.gen(function* () {
 					pending = null;

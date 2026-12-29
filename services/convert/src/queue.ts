@@ -97,7 +97,9 @@ export function openQueue(file: string, maxAttempts = 3, clock: () => number = D
 			state = CASE WHEN attempts >= ? THEN 'failed' ELSE 'queued' END,
 			error = CASE WHEN attempts >= ? THEN 'The conversion stopped ' || attempts || ' times before it finished.' ELSE error END
 			WHERE state = 'running' AND lease_until < ?`),
-		purge: db.prepare(`DELETE FROM job WHERE state IN ('succeeded', 'failed') AND updated < ? RETURNING id`),
+		purge: db.prepare(
+			`DELETE FROM job WHERE state IN ('succeeded', 'failed') AND updated < ? RETURNING id`
+		),
 		depth: db.prepare(`SELECT count(*) AS n FROM job WHERE state = 'queued'`)
 	};
 	return {

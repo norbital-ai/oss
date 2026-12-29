@@ -75,7 +75,11 @@
 
 {#if chunk !== null}
 	{#await chunk}
-		<div role="status" aria-busy="true" class="flex items-center gap-2 text-sm text-muted-foreground">
+		<div
+			role="status"
+			aria-busy="true"
+			class="flex items-center gap-2 text-sm text-muted-foreground"
+		>
 			<Spinner class="size-4" /><span>{t('Loading…')}</span>
 		</div>
 	{:then module}
@@ -130,7 +134,9 @@
 					>
 						{statusLabel(status, t)}
 					</p>
-					{#if connecting && status !== null && status.state !== 'error' && status.detail !== undefined}<p class="text-meta wrap-anywhere">
+					{#if connecting && status !== null && status.state !== 'error' && status.detail !== undefined}<p
+							class="text-meta wrap-anywhere"
+						>
 							{formatDetail(status.detail)}
 						</p>{/if}
 				</Stack>
@@ -151,7 +157,9 @@
 						{statusLabel(status, t)}
 					</p>
 					<p class="text-meta">
-						{provider === undefined ? driverLabel(status.driver, t) : say(provider.name ?? provider.label)}
+						{provider === undefined
+							? driverLabel(status.driver, t)
+							: say(provider.name ?? provider.label)}
 					</p>
 					{#if status.detail !== undefined && status.detail.trim() !== ''}
 						<p class="max-w-sm text-meta wrap-anywhere">{formatDetail(status.detail)}</p>
@@ -172,10 +180,7 @@
 			>
 				{formatDetail(status.detail)}
 			</p>{/if}
-		{#if status?.state === 'error'}<p
-				role="alert"
-				class="text-sm text-destructive"
-			>
+		{#if status?.state === 'error'}<p role="alert" class="text-sm text-destructive">
 				{t(status.error)}
 			</p>{/if}
 		{#if connected && !again}

@@ -5,7 +5,17 @@ import assert from 'node:assert/strict';
 import { it } from '@effect/vitest';
 import { vi } from 'vitest';
 import { browser } from './view-fixture.ts';
-import { Deferred, Effect, Layer, ManagedRuntime, Option, Result, Schema, Stream, SubscriptionRef } from 'effect';
+import {
+	Deferred,
+	Effect,
+	Layer,
+	ManagedRuntime,
+	Option,
+	Result,
+	Schema,
+	Stream,
+	SubscriptionRef
+} from 'effect';
 // after `./dom.ts`: the edge's reactive watchers and the harness share svelte's client runtime
 const { async_action, attach, fork, mount_edge, reactive_query, run, running_fibers } =
 	await import('../src/effect/index.ts');
@@ -15,9 +25,8 @@ const { default: AttachHarness } = await import('./effect-attach-harness.svelte'
 const { default: QueryHarness } = await import('./reactive-query-harness.svelte');
 const { default: ClockHarness } = await import('./reactive-clock-harness.svelte');
 const { default: AsyncQueryHarness } = await import('./reactive-query-async-harness.svelte');
-const { default: InlineAwaitQueryHarness } = await import(
-	'./reactive-query-inline-await-harness.svelte'
-);
+const { default: InlineAwaitQueryHarness } =
+	await import('./reactive-query-inline-await-harness.svelte');
 
 class Nope extends Schema.TaggedError<Nope>()('Nope', { why: Schema.String }) {}
 const edge = () => mount_edge(ManagedRuntime.make(Layer.empty));
@@ -86,8 +95,9 @@ it.live('fork hands a failure to onFailure, and requires it when the effect can 
 			fork(Effect.fail(new Nope({ why: 'y' })), (e) => seen.push(e.why));
 			await settle();
 			assert.deepEqual(seen, ['y']);
-			const requires_handler: typeof fork extends
-				(effect: Effect.Effect<never, Nope>) => void ? false : true = true;
+			const requires_handler: typeof fork extends (effect: Effect.Effect<never, Nope>) => void
+				? false
+				: true = true;
 			assert.equal(requires_handler, true);
 		} finally {
 			await unmountEdge();
@@ -182,7 +192,8 @@ it.live('Query awaits and yields one read without starting a live subscription',
 				2
 			);
 			const failed = reactive_query(Effect.fail(new Nope({ why: 'read failed' })), Stream.never);
-			const isReadFailure = (error: unknown) => error instanceof Nope && error.why === 'read failed';
+			const isReadFailure = (error: unknown) =>
+				error instanceof Nope && error.why === 'read failed';
 			await assert.rejects(Promise.resolve(failed), isReadFailure);
 			await assert.rejects(run(failed), isReadFailure);
 			assert.equal(subscriptions, 0);
@@ -197,7 +208,9 @@ it.live(
 	() =>
 		browser(async () => {
 			const dispose = edge();
-			const values = await run(SubscriptionRef.make<Result.Result<number, Error>>(Result.succeed(1)));
+			const values = await run(
+				SubscriptionRef.make<Result.Result<number, Error>>(Result.succeed(1))
+			);
 			let released = false,
 				reads = 0,
 				subscriptions = 0;
@@ -341,58 +354,62 @@ it.live('Query awaited in a derived and markup follows live answers through one 
 	})
 );
 
-it.live('inline {#await reactive_query(...)} settles without looping and follows live updates', () =>
-	browser(async () => {
-		const dispose = edge();
-		const values = await run(SubscriptionRef.make<Result.Result<number, Error>>(Result.succeed(1)));
-		let created = 0,
-			subscriptions = 0,
-			released = 0;
-		const make = () => {
-			created++;
-			return {
-				once: Effect.succeed(0),
-				stream: Stream.suspend(() => {
-					subscriptions++;
-					return SubscriptionRef.changes(values).pipe(
-						Stream.ensuring(
-							Effect.sync(() => {
-								released++;
-							})
-						)
-					);
-				})
+it.live(
+	'inline {#await reactive_query(...)} settles without looping and follows live updates',
+	() =>
+		browser(async () => {
+			const dispose = edge();
+			const values = await run(
+				SubscriptionRef.make<Result.Result<number, Error>>(Result.succeed(1))
+			);
+			let created = 0,
+				subscriptions = 0,
+				released = 0;
+			const make = () => {
+				created++;
+				return {
+					once: Effect.succeed(0),
+					stream: Stream.suspend(() => {
+						subscriptions++;
+						return SubscriptionRef.changes(values).pipe(
+							Stream.ensuring(
+								Effect.sync(() => {
+									released++;
+								})
+							)
+						);
+					})
+				};
 			};
-		};
-		const target = document.createElement('div');
-		document.body.append(target);
-		const app = mount(InlineAwaitQueryHarness, { target, props: { make } });
-		try {
-			flushSync();
-			await settle();
-			flushSync();
-			await settle();
-			flushSync();
-			assert.equal(target.querySelector('[data-value]')?.textContent, '1');
-			assert.equal(created, 1);
-			assert.equal(subscriptions, 1);
-			await run(SubscriptionRef.set(values, Result.succeed(2)));
-			flushSync();
-			await settle();
-			flushSync();
-			await settle();
-			flushSync();
-			assert.equal(target.querySelector('[data-value]')?.textContent, '2');
-			assert.equal(created, 2);
-			assert.equal(subscriptions, 2);
-		} finally {
-			await unmount(app);
-			target.remove();
-			await settle();
-			await dispose();
-		}
-		assert.equal(released, subscriptions);
-	})
+			const target = document.createElement('div');
+			document.body.append(target);
+			const app = mount(InlineAwaitQueryHarness, { target, props: { make } });
+			try {
+				flushSync();
+				await settle();
+				flushSync();
+				await settle();
+				flushSync();
+				assert.equal(target.querySelector('[data-value]')?.textContent, '1');
+				assert.equal(created, 1);
+				assert.equal(subscriptions, 1);
+				await run(SubscriptionRef.set(values, Result.succeed(2)));
+				flushSync();
+				await settle();
+				flushSync();
+				await settle();
+				flushSync();
+				assert.equal(target.querySelector('[data-value]')?.textContent, '2');
+				assert.equal(created, 2);
+				assert.equal(subscriptions, 2);
+			} finally {
+				await unmount(app);
+				target.remove();
+				await settle();
+				await dispose();
+			}
+			assert.equal(released, subscriptions);
+		})
 );
 
 it.live('async_action tracks discriminated phases and interrupts superseded runs', () =>
@@ -410,9 +427,7 @@ it.live('async_action tracks discriminated phases and interrupts superseded runs
 					)
 				);
 			}
-			return mode === 'ok'
-				? Effect.succeed('saved')
-				: Effect.fail(new Nope({ why: 'rejected' }));
+			return mode === 'ok' ? Effect.succeed('saved') : Effect.fail(new Nope({ why: 'rejected' }));
 		});
 		try {
 			const phase = () => action.phase;

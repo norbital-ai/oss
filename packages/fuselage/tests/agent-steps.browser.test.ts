@@ -20,7 +20,12 @@ it('a workspace_list_dir step shows the tree itself, with no tabs', async () => 
 	const host = document.body.appendChild(document.createElement('div'));
 	const view = mount(Steps, {
 		target: host,
-		props: { ctx: { ui: { kinds: {} } }, steps: [step], t: (key: string) => key, opened: new SvelteSet(['listed']) }
+		props: {
+			ctx: { ui: { kinds: {} } },
+			steps: [step],
+			t: (key: string) => key,
+			opened: new SvelteSet(['listed'])
+		}
 	});
 	await tick();
 	expect(host.querySelector('[data-step-pane="tree"]')?.textContent).toBe(tree);
@@ -37,7 +42,10 @@ it('renders a Code Mode run_js step as one contiguous linear rail with collapsed
 		...Array.from({ length: 30 }, (_, i) => ({
 			seq: i + 1,
 			tool: 'query',
-			args: JSON.stringify({ model: 'contacts', read: { name: 'default', limit: 2, after: `p${i}` } }),
+			args: JSON.stringify({
+				model: 'contacts',
+				read: { name: 'default', limit: 2, after: `p${i}` }
+			}),
 			ms: 4,
 			ok: true,
 			summary: 'contacts: 2 rows'
@@ -71,7 +79,9 @@ it('renders a Code Mode run_js step as one contiguous linear rail with collapsed
 			name: 'run_js',
 			failed: false,
 			ms: 183,
-			args: JSON.stringify({ code: 'const r = await ctx.query.contacts({ name: "default" }); return { ok: true };' }),
+			args: JSON.stringify({
+				code: 'const r = await ctx.query.contacts({ name: "default" }); return { ok: true };'
+			}),
 			result: JSON.stringify({ answer: { ok: true, note: hostileLong } }),
 			trace
 		}
@@ -155,7 +165,12 @@ it('renders dynamic flat ResultView for single-encoded wire run_js output (with 
 	const host = document.body.appendChild(document.createElement('div'));
 	const view = mount(Steps, {
 		target: host,
-		props: { ctx: { ui: { kinds: {} } }, steps: [step], t: (key: string) => key, opened: new SvelteSet(['cm-res']) }
+		props: {
+			ctx: { ui: { kinds: {} } },
+			steps: [step],
+			t: (key: string) => key,
+			opened: new SvelteSet(['cm-res'])
+		}
 	});
 	await tick();
 	const resultPane = host.querySelector('[data-step-pane="data"]');
@@ -185,10 +200,17 @@ it('renders dynamic flat ResultView for single-encoded wire run_js output (with 
 	await unmount(view);
 	const view2 = mount(Steps, {
 		target: host,
-		props: { ctx: { ui: { kinds: {} } }, steps: [plainStep], t: (key: string) => key, opened: new SvelteSet(['cm-plain']) }
+		props: {
+			ctx: { ui: { kinds: {} } },
+			steps: [plainStep],
+			t: (key: string) => key,
+			opened: new SvelteSet(['cm-plain'])
+		}
 	});
 	await tick();
-	expect(host.querySelector('[data-step-pane="data"] [data-result-view="composed"]')).not.toBeNull();
+	expect(
+		host.querySelector('[data-step-pane="data"] [data-result-view="composed"]')
+	).not.toBeNull();
 	await unmount(view2);
 	host.remove();
 });
@@ -224,7 +246,12 @@ it('renders wait steps in a compact tool view instead of raw StructuredData tabl
 	const host = document.body.appendChild(document.createElement('div'));
 	const view = mount(Steps, {
 		target: host,
-		props: { ctx: { ui: { kinds: {} } }, steps: [step], t: (key: string) => key, opened: new SvelteSet(['wait-1']) }
+		props: {
+			ctx: { ui: { kinds: {} } },
+			steps: [step],
+			t: (key: string) => key,
+			opened: new SvelteSet(['wait-1'])
+		}
 	});
 	await tick();
 	const waitView = host.querySelector('[data-tool-view="wait"]');

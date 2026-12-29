@@ -48,6 +48,8 @@ const marked = new Marked({
 export const markdown_blocks = (text: string, breaks: boolean): readonly string[] => {
 	const options = { ...marked.defaults, async: false, breaks } as const;
 	const tokens = marked.lexer(text, options);
-	if (options.walkTokens) marked.walkTokens(tokens, options.walkTokens);
-	return tokens.flatMap((token) => (token.type === 'space' || token.type === 'def' ? [] : [marked.parser([token], options)]));
+	if (options.walkTokens) void marked.walkTokens(tokens, options.walkTokens);
+	return tokens.flatMap((token) =>
+		token.type === 'space' || token.type === 'def' ? [] : [marked.parser([token], options)]
+	);
 };

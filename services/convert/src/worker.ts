@@ -10,7 +10,11 @@ const env = process.env,
 	model = env['CONVERT_TRANSCRIBE_MODEL'],
 	transcribe =
 		apiKey && model
-			? transcriber({ baseUrl: env['CONVERT_AI_BASE_URL'] ?? 'https://openrouter.ai/api/v1', apiKey, model })
+			? transcriber({
+					baseUrl: env['CONVERT_AI_BASE_URL'] ?? 'https://openrouter.ai/api/v1',
+					apiKey,
+					model
+				})
 			: undefined;
 await Effect.runPromise(
 	Schema.decodeUnknownEffect(WorkerJob)(process.argv[2]).pipe(

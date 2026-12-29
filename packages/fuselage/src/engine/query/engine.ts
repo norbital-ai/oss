@@ -72,7 +72,22 @@ import {
 import { catalog_of } from '../access/pred.ts';
 import { grantedArms, queriesOf, recordQueries } from '../access/authority.ts';
 import { actor_ref } from '../access/actor.ts';
-import { composable, isComposable, isPrinted, printed, readOptions, reads_i18n, resolverOf } from './reader.ts';
+import {
+	composable,
+	isComposable,
+	isPrinted,
+	printed,
+	readOptions,
+	reads_i18n,
+	resolverOf
+} from './reader.ts';
+import {
+	checkStrictRootBounds,
+	computeFetchTake,
+	finalizePagedRows,
+	validateCursorForQuery
+} from './cursor.kernel.ts';
+import { selectReadVisibilityMode } from '../write/prospective.kernel.ts';
 const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
 /** A `search.indexes` entry's bodies, run in the guest: `probe` picks the vector, `rerank` re-measures a page. */
 export type IndexBodies = {
@@ -224,7 +239,8 @@ export function readTargets(cat: Catalog, ir: ReadIR, authority?: Authority): Re
 		if (info?.record_label?.stored === false)
 			for (const path of info.record_label.paths) {
 				const [field = path, leaf] = path.split('.');
-				if (leaf !== undefined) for (const target of info.one.get(field)?.targets ?? []) add(target);
+				if (leaf !== undefined)
+					for (const target of info.one.get(field)?.targets ?? []) add(target);
 			}
 		const grant = authority === undefined || authority.admin ? undefined : authority.models[model];
 		for (const arm of Object.values(grant?.read ?? {}).flatMap((paths) =>
@@ -275,7 +291,9 @@ const decodeCursorKey = Schema.decodeUnknownEffect(Schema.Array(Schema.NullOr(Sc
 const decodeFoundRows = Schema.decodeUnknownEffect(
 	Schema.Array(
 		Schema.Struct({
-			j: Schema.StructWithRest(Schema.Struct({ id: Schema.String }), [Schema.Record(Schema.String, Schema.Json)])
+			j: Schema.StructWithRest(Schema.Struct({ id: Schema.String }), [
+				Schema.Record(Schema.String, Schema.Json)
+			])
 		})
 	)
 );
@@ -289,7 +307,9 @@ const decodeComposedRow = Schema.decodeUnknownEffect(
 const decodePrintedRows = Schema.decodeUnknownEffect(
 	Schema.Array(Schema.Struct({ j: Schema.NullOr(Schema.fromJsonString(Schema.Json)) }))
 );
-const decodeRecords = Schema.decodeUnknownEffect(Schema.Array(Schema.Record(Schema.String, Schema.Json)));
+const decodeRecords = Schema.decodeUnknownEffect(
+	Schema.Array(Schema.Record(Schema.String, Schema.Json))
+);
 const decodeProbeOutput = Schema.decodeUnknownEffect(
 	Schema.Struct({
 		vector: Schema.Array(Schema.Number),
@@ -493,21 +513,37 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		cacheMisses = 0;
 	// the store refuses a query of a root its caller holds no arm of: the refusal names what the caller holds, logged once
 	const unheld = (model: string, query: string, reader: Reader) => (error: FuselageError) => {
-		if (error.code !== 'forbidden' || reader.as !== 'caller' || reader.authority.admin ||
-			grantedArms(reader.authority, model, query) !== undefined) return Effect.fail(error);
+		if (
+			error.code !== 'forbidden' ||
+			reader.as !== 'caller' ||
+			reader.authority.admin ||
+			grantedArms(reader.authority, model, query) !== undefined
+		)
+			return Effect.fail(error);
 		const logs = config.logs;
-		const holds = queriesOf(config.manifest, model).filter((o) => grantedArms(reader.authority, model, o) !== undefined);
-		const refused = FuselageError.make('forbidden', error.phase,
-			`${error.message}; the caller holds ${holds.length === 0 ? 'none' : holds.map((o) => `'${o}'`).join(', ')}`, error);
-		if (logs === undefined) return Effect.fail(refused);
-		return logs.write({ severity: 'warn', event: 'read.refused', attributes: { model, output: query, holds } }).pipe(
-			madeByCaller(reader.authority, uuidv7()),
-			Effect.andThen(Effect.fail(refused))
+		const holds = queriesOf(config.manifest, model).filter(
+			(o) => grantedArms(reader.authority, model, o) !== undefined
 		);
+		const refused = FuselageError.make(
+			'forbidden',
+			error.phase,
+			`${error.message}; the caller holds ${holds.length === 0 ? 'none' : holds.map((o) => `'${o}'`).join(', ')}`,
+			error
+		);
+		if (logs === undefined) return Effect.fail(refused);
+		return logs
+			.write({
+				severity: 'warn',
+				event: 'read.refused',
+				attributes: { model, output: query, holds }
+			})
+			.pipe(madeByCaller(reader.authority, uuidv7()), Effect.andThen(Effect.fail(refused)));
 	};
 	const compile = (cat: Catalog, ir: ReadIR, reader: Reader, bindings: Bindings, probe?: Probe) => {
 		if (ir.kind !== 'read' && ir.kind !== 'get' && ir.kind !== 'aggregate' && ir.kind !== 'similar')
-			return Effect.fail(FuselageError.make('invalid', 'decode', `'${ir.kind}' is not a statement read`));
+			return Effect.fail(
+				FuselageError.make('invalid', 'decode', `'${ir.kind}' is not a statement read`)
+			);
 		const query = ir.query ?? DEFAULT_QUERY;
 		const ctx: ShapeExtract = {
 			irValues: [],
@@ -538,16 +574,17 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 					computedHash = query_hash(rest);
 					let cursorMask: string | null = null;
 					if (page._tag === 'Limit' && page.after !== undefined) {
-						const decoded = decode_cursor_payload(page.after);
-						if (decoded === undefined || decoded.h !== computedHash) {
+						const checked = validateCursorForQuery(decode_cursor_payload(page.after), computedHash);
+						if (!checked.valid) {
 							ctx.cacheable = false;
 						} else {
-							cursorValues = decoded.k;
-							cursorMask = decoded.k.map((v) => (v === null ? '0' : '1')).join('');
+							cursorValues = checked.keys;
+							cursorMask = checked.nullMask;
 						}
 					}
-					computedLimit = page._tag === 'All' ? 'all' : page.limit;
-					const take = computedLimit === 'all' ? LIMITS.page.all + 1 : computedLimit + 1;
+					const fetch = computeFetchTake(page, LIMITS.page.all);
+					computedLimit = fetch.limit;
+					const take = fetch.take;
 					shapeObj = {
 						kind: 'read',
 						select: selectShape(ir.select, ctx),
@@ -576,16 +613,17 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 					const { page, ...rest } = ir;
 					computedHash = query_hash(rest);
 					if (page._tag === 'Limit' && page.after !== undefined) {
-						const decoded = decode_cursor_payload(page.after);
-						if (decoded === undefined || decoded.h !== computedHash) {
+						const checked = validateCursorForQuery(decode_cursor_payload(page.after), computedHash);
+						if (!checked.valid) {
 							ctx.cacheable = false;
 						} else {
-							cursorValues = decoded.k;
-							cursorMask = decoded.k.map((v) => (v === null ? '0' : '1')).join('');
+							cursorValues = checked.keys;
+							cursorMask = checked.nullMask;
 						}
 					}
-					computedLimit = page._tag === 'All' ? 'all' : page.limit;
-					take = computedLimit === 'all' ? LIMITS.page.all + 1 : computedLimit + 1;
+					const fetch = computeFetchTake(page, LIMITS.page.all);
+					computedLimit = fetch.limit;
+					take = fetch.take;
 				}
 				shapeObj = {
 					kind: 'aggregate',
@@ -751,7 +789,9 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			return yield* FuselageError.make(
 				'internal',
 				'decode',
-				ir.kind === 'request' ? 'a read request is answered by its roots' : 'history reads are answered together'
+				ir.kind === 'request'
+					? 'a read request is answered by its roots'
+					: 'history reads are answered together'
 			);
 		if (
 			ir.kind === 'transcript' ||
@@ -762,11 +802,15 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		) {
 			const d = config.delegate?.[ir.kind];
 			if (d === undefined)
-				return yield* FuselageError.make('unsupported', 'decode', `this host answers no '${ir.kind}' read`);
+				return yield* FuselageError.make(
+					'unsupported',
+					'decode',
+					`this host answers no '${ir.kind}' read`
+				);
 			return { _tag: 'answer', answer: d(ir, reader, bindings, from) };
 		}
 		if (
-			(ir.kind === 'read' && ir.page._tag === 'Limit' && ir.page.limit === 0) ||
+			(ir.kind === 'read' && computeFetchTake(ir.page, LIMITS.page.all).emptyShortCircuit) ||
 			(ir.kind === 'similar' && ir.limit === 0)
 		)
 			return { _tag: 'answer', answer: Effect.succeed({ rows: [], next: null }) };
@@ -778,7 +822,11 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		) {
 			const embed = config.embed;
 			if (embed === undefined)
-				return yield* FuselageError.make('unavailable', 'facility', 'this host embeds no text: $similar is unavailable');
+				return yield* FuselageError.make(
+					'unavailable',
+					'facility',
+					'this host embeds no text: $similar is unavailable'
+				);
 			const probes = new Map<string, Effect.Effect<readonly number[], EngineError>>();
 			const walk = (p: Pred, c: string): void => {
 				if (p.t === 'and' || p.t === 'or') p.of.forEach((x) => walk(x, c));
@@ -807,12 +855,28 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 				if (p.t === 'one' || p.t === 'many') return { ...p, pred: put(p.pred, p.target) };
 				if (p.t !== 'similar') return p;
 				const vector = vectors.get(`${c}\n${p.to}`);
-				if (vector === undefined) throw FuselageError.make('corrupt', 'decode', 'The similarity predicate has no embedding.');
+				if (vector === undefined)
+					throw FuselageError.make(
+						'corrupt',
+						'decode',
+						'The similarity predicate has no embedding.'
+					);
 				return { ...p, vector };
 			};
-			const predicate = ir.where, model = ir.model;
-			const where = yield* Effect.try({ try: () => put(predicate, model), catch: (error) =>
-				error instanceof FuselageError ? error : FuselageError.make('corrupt', 'decode', 'The similarity predicate did not assemble.', error) });
+			const predicate = ir.where,
+				model = ir.model;
+			const where = yield* Effect.try({
+				try: () => put(predicate, model),
+				catch: (error) =>
+					error instanceof FuselageError
+						? error
+						: FuselageError.make(
+								'corrupt',
+								'decode',
+								'The similarity predicate did not assemble.',
+								error
+							)
+			});
 			ir = { ...ir, where };
 		}
 		// `/semantic <text>` and `similar(c, { to })` over `search.semantic`
@@ -821,15 +885,27 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 				(yield* exposure_of(cat, ir.model).pipe(Effect.mapError(from_store))).model.semantic ===
 				undefined
 			)
-				return yield* FuselageError.make('invalid', 'decode', `'${ir.model}' declares no search.semantic`);
+				return yield* FuselageError.make(
+					'invalid',
+					'decode',
+					`'${ir.model}' declares no search.semantic`
+				);
 			if (config.embed === undefined)
-				return yield* FuselageError.make('unavailable', 'facility', 'this host embeds no text: semantic search is unavailable');
+				return yield* FuselageError.make(
+					'unavailable',
+					'facility',
+					'this host embeds no text: semantic search is unavailable'
+				);
 			return yield* config.embed(ir.model, text);
 		});
 		if (ir.kind === 'read' && ir.search !== undefined && /^\/semantic(\s|$)/.test(ir.search)) {
 			const text = ir.search.replace(/^\/semantic\s*/, '');
 			if (text === '')
-				return yield* FuselageError.make('invalid', 'decode', '/semantic needs something to search for');
+				return yield* FuselageError.make(
+					'invalid',
+					'decode',
+					'/semantic needs something to search for'
+				);
 			return {
 				_tag: 'compiled',
 				compiled: yield* compile(cat, ir, reader, bindings, {
@@ -842,7 +918,11 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		if (ir.kind === 'similar' && ir.index === SEMANTIC) {
 			const to = yield* decodeSemanticInput(ir.input).pipe(
 				Effect.mapError(() =>
-					FuselageError.make('invalid_input', 'decode', 'search.semantic takes text or { record: { id } }')
+					FuselageError.make(
+						'invalid_input',
+						'decode',
+						'search.semantic takes text or { record: { id } }'
+					)
 				)
 			);
 			return {
@@ -863,7 +943,11 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		const bodies = config.index?.(ir.model, ir.index, bindings);
 		const spec = config.manifest.models[ir.model]?.search?.indexes?.[ir.index];
 		if (bodies === undefined || spec === undefined)
-			return yield* FuselageError.make('invalid', 'decode', `'${ir.model}' has no search index '${ir.index}'`);
+			return yield* FuselageError.make(
+				'invalid',
+				'decode',
+				`'${ir.model}' has no search index '${ir.index}'`
+			);
 		const decoded = decodeInput(spec.input, ir.input, config.manifest.custom_fields ?? {});
 		if (!decoded.ok)
 			return yield* FuselageError.make(
@@ -881,7 +965,9 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 					]?.candidates ?? 4);
 		const take = ir.limit * candidates;
 		if (take > LIMITS.page.max)
-			return yield* too_large(`the search asks the index for ${take} rows (limit × candidates ≤ ${LIMITS.page.max})`);
+			return yield* too_large(
+				`the search asks the index for ${take} rows (limit × candidates ≤ ${LIMITS.page.max})`
+			);
 		const w: Pred | undefined =
 			probe.where === undefined
 				? undefined
@@ -971,26 +1057,33 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 				);
 			return { rows: ranked, next: null };
 		}
-		if (c.limit === 'all') {
-			if (js.length > LIMITS.page.all)
-				return yield* too_large(`the read${of} matches more than ${LIMITS.page.all} rows; page it`);
-			if (over)
-				return yield* too_large(`the read${of} is larger than ${allBytes} bytes; page it`);
-			return { rows: js, next: null, ...total };
-		}
-		// a page ends early at one crossing's bytes, its cursor after the last row that fits
-		if (over && js.length === 0)
-			return yield* too_large(`a row${of} is larger than ${LIMITS.crossingBytes} bytes; \`omit\` the fields it does not need`);
-		if (c.limit === null) return yield* FuselageError.make('corrupt', 'decode', 'The paged read has no limit.');
-		const more = over || js.length > c.limit;
-		const page = js.slice(0, c.limit);
+		if (c.limit === null)
+			return yield* FuselageError.make('corrupt', 'decode', 'The paged read has no limit.');
+		const finalized = finalizePagedRows({
+			limit: c.limit,
+			rowCount: js.length,
+			overBudget: over,
+			allCap: LIMITS.page.all
+		});
+		if (finalized.kind === 'error_all_rows')
+			return yield* too_large(`the read${of} matches more than ${LIMITS.page.all} rows; page it`);
+		if (finalized.kind === 'error_all_bytes')
+			return yield* too_large(`the read${of} is larger than ${allBytes} bytes; page it`);
+		if (finalized.kind === 'error_single_row_too_large')
+			return yield* too_large(
+				`a row${of} is larger than ${LIMITS.crossingBytes} bytes; \`omit\` the fields it does not need`
+			);
+		if (c.limit === 'all') return { rows: js, next: null, ...total };
+		const page = js.slice(0, finalized.emitCount);
 		const last = page.at(-1);
 		const next =
-			more && last !== undefined
+			finalized.emitCursor && last !== undefined
 				? encode_cursor(
 						c.hash,
 						yield* decodeCursorKey(last['$k']).pipe(
-							Effect.mapError(() => FuselageError.make('corrupt', 'decode', 'A paged row has no cursor key.'))
+							Effect.mapError(() =>
+								FuselageError.make('corrupt', 'decode', 'A paged row has no cursor key.')
+							)
 						)
 					)
 				: null;
@@ -1008,7 +1101,8 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			querySources: { sources: new Map([...(config.querySources?.sources ?? []), ...named]) },
 			db: {
 				...config.db,
-				read: (statements) => config.db.read(statements.map((statement) => with_ctes(statement, ctes)))
+				read: (statements) =>
+					config.db.read(statements.map((statement) => with_ctes(statement, ctes)))
 			}
 		});
 	});
@@ -1020,9 +1114,23 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 	) {
 		// a read request is its roots' reads, all in this one round trip, answered keyed by root
 		if (batch.some((ir) => ir.kind === 'request')) {
-			const act = batch.flatMap((ir) => (ir.kind === 'request' ? ir.roots : [])).find((r) => 'read' in r && r.prospective === true);
+			const act = batch
+				.flatMap((ir) => (ir.kind === 'request' ? ir.roots : []))
+				.find(
+					(r) =>
+						selectReadVisibilityMode({
+							prospective: 'read' in r && r.prospective === true,
+							approved: 'read' in r && r.approved === true,
+							inWriteCallback: false,
+							hasHeldModels: false
+						}) === 'invalid_prospective_outside_callback'
+				);
 			if (act !== undefined)
-				return yield* FuselageError.make('invalid', 'decode', `'${act.root}': as_of 'write' reads only in a write callback`);
+				return yield* FuselageError.make(
+					'invalid',
+					'decode',
+					`'${act.root}': as_of 'write' reads only in a write callback`
+				);
 			type Part = { readonly ir: ReadIR; readonly approved: boolean };
 			const asked = batch.flatMap((ir): readonly Part[] =>
 				ir.kind === 'request'
@@ -1035,14 +1143,30 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			);
 			const asksApproved = asked.some(({ approved }) => approved);
 			const settled = asksApproved ? yield* withoutHeld() : undefined;
-			const settles = (part: Part) => part.approved && settled !== undefined;
+			const settles = (part: Part) =>
+				selectReadVisibilityMode({
+					prospective: false,
+					approved: part.approved,
+					inWriteCallback: false,
+					hasHeldModels: settled !== undefined
+				}) === 'approved';
 			const [stored, approved] = yield* Effect.all(
 				[
-					run(asked.flatMap((part) => (settles(part) ? [] : [part.ir])), reader, bindings, from),
+					run(
+						asked.flatMap((part) => (settles(part) ? [] : [part.ir])),
+						reader,
+						bindings,
+						from
+					),
 					settled === undefined
 						? Effect.succeed<readonly Json[]>([])
 						: settled
-								.run(asked.flatMap((part) => (settles(part) ? [part.ir] : [])), reader, bindings, from)
+								.run(
+									asked.flatMap((part) => (settles(part) ? [part.ir] : [])),
+									reader,
+									bindings,
+									from
+								)
 								// a snapshot is kept by its read, and the same read of the stored rows keeps its own
 								.pipe(Effect.provideService(ReadSnapshots, undefined))
 				],
@@ -1050,44 +1174,61 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			);
 			let storedAt = 0,
 				approvedAt = 0;
-			const values = asked.map((part) => (settles(part) ? approved[approvedAt++] : stored[storedAt++]));
+			const values = asked.map((part) =>
+				settles(part) ? approved[approvedAt++] : stored[storedAt++]
+			);
 			let at = 0;
 			const next = (): Json => {
 				const value = values[at++];
-				if (value === undefined) throw FuselageError.make('corrupt', 'decode', 'The read request returned no root answer.');
+				if (value === undefined)
+					throw FuselageError.make(
+						'corrupt',
+						'decode',
+						'The read request returned no root answer.'
+					);
 				return value;
 			};
-			return yield* Effect.try({ try: () => batch.map((ir): Json => {
-				if (ir.kind !== 'request') return next();
-				const answers = ir.roots.map((r): readonly [string, Json] => {
-						if ('read' in r) {
-							const value = next();
-							if (
-								r.strict === true &&
-								Predicate.isObject(value) &&
-								((typeof value['total'] === 'number' && value['total'] > LIMITS.page.max) ||
-									(value['next'] !== null && value['next'] !== undefined))
-							)
-								throw too_large(
-									`'${r.root}' matches more than ${LIMITS.page.max} rows or exceeds the single-read byte cap; specify limit or use batched ctx.query.<model>(read, onBatch)`
-								);
-							return [r.root, value];
-						}
-						const keep = r.fields === undefined ? undefined : new Set(['id', ...r.fields]);
-						const rows = r.as_of.flatMap((): Json[] => {
-							const row = next();
-							if (!Predicate.isObject(row)) return [];
-							return [
-								keep === undefined
-									? row
-									: Object.fromEntries(Object.entries(row).filter(([k]) => keep.has(k)))
-							];
+			return yield* Effect.try({
+				try: () =>
+					batch.map((ir): Json => {
+						if (ir.kind !== 'request') return next();
+						const answers = ir.roots.map((r): readonly [string, Json] => {
+							if ('read' in r) {
+								const value = next();
+								if (
+									Predicate.isObject(value) &&
+									checkStrictRootBounds({
+										strict: r.strict === true,
+										total: typeof value['total'] === 'number' ? value['total'] : undefined,
+										hasNext: value['next'] !== null && value['next'] !== undefined,
+										maxPageLimit: LIMITS.page.max
+									})
+								)
+									throw too_large(
+										`'${r.root}' matches more than ${LIMITS.page.max} rows or exceeds the single-read byte cap; specify limit or use batched ctx.query.<model>(read, onBatch)`
+									);
+								return [r.root, value];
+							}
+							const keep = r.fields === undefined ? undefined : new Set(['id', ...r.fields]);
+							const rows = r.as_of.flatMap((): Json[] => {
+								const row = next();
+								if (!Predicate.isObject(row)) return [];
+								return [
+									keep === undefined
+										? row
+										: Object.fromEntries(Object.entries(row).filter(([k]) => keep.has(k)))
+								];
+							});
+							return [r.root, { rows, next: null, total: rows.length }];
 						});
-						return [r.root, { rows, next: null, total: rows.length }];
-					});
-				const [only] = answers;
-				return ir.one === true && only !== undefined ? only[1] : Object.fromEntries(answers);
-			}), catch: (error) => error instanceof FuselageError ? error : FuselageError.make('corrupt', 'decode', 'The read request did not assemble.', error) });
+						const [only] = answers;
+						return ir.one === true && only !== undefined ? only[1] : Object.fromEntries(answers);
+					}),
+				catch: (error) =>
+					error instanceof FuselageError
+						? error
+						: FuselageError.make('corrupt', 'decode', 'The read request did not assemble.', error)
+			});
 		}
 		if (config.ready !== undefined) yield* config.ready;
 		for (const model of config.held ?? []) approvals.add(model);
@@ -1120,20 +1261,24 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		const gets = irs.flatMap((ir, i) =>
 			ir.kind === 'get' && ir.cte === undefined ? [[ir, i] as const] : []
 		);
-		for (const g of Map.groupBy(gets, ([ir]) => JSON.stringify([ir.model, ir.select, ir.query])).values()) {
+		for (const g of Map.groupBy(gets, ([ir]) =>
+			JSON.stringify([ir.model, ir.select, ir.query])
+		).values()) {
 			const first = g[0];
 			if (g.length < 2 || first === undefined) continue;
 			mergedSql.push(
 				composable(
-					printed(yield* compileGets(
-						cat,
-						first[0].model,
-						g.map(([ir]) => ir.id),
-						first[0].select,
-						first[0].query ?? DEFAULT_QUERY,
-						reader,
-						bindings
-					))
+					printed(
+						yield* compileGets(
+							cat,
+							first[0].model,
+							g.map(([ir]) => ir.id),
+							first[0].select,
+							first[0].query ?? DEFAULT_QUERY,
+							reader,
+							bindings
+						)
+					)
 				)
 			);
 			g.forEach(([, i], n) => merged.set(i, { s: mergedSql.length - 1, n }));
@@ -1162,7 +1307,9 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 					Effect.flatMap(folded, (answers) => {
 						const answer = answers[n];
 						return answer === undefined
-							? Effect.fail(FuselageError.make('corrupt', 'decode', 'The history read answered no record.'))
+							? Effect.fail(
+									FuselageError.make('corrupt', 'decode', 'The history read answered no record.')
+								)
 							: Effect.succeed(answer);
 					})
 				)
@@ -1192,16 +1339,28 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		const base = statements.length;
 		statements.push(...mergedSql);
 		const snapshots = yield* ReadSnapshots;
-		const snapshotIndex = snapshots !== undefined && statements.length > 0 ? statements.length : undefined;
+		const snapshotIndex =
+			snapshots !== undefined && statements.length > 0 ? statements.length : undefined;
 		if (snapshotIndex !== undefined)
 			statements.push({ text: 'SELECT pg_current_snapshot()::text AS snapshot', params: [] });
-		const results = statements.length === 0 ? [] : yield* read_composed(config.db, statements, ctes);
+		const results =
+			statements.length === 0 ? [] : yield* read_composed(config.db, statements, ctes);
 		if (snapshotIndex !== undefined && snapshots !== undefined) {
 			const result = results[snapshotIndex];
-			if (result === undefined) return yield* FuselageError.make('corrupt', 'decode', 'The read batch returned no snapshot.');
+			if (result === undefined)
+				return yield* FuselageError.make(
+					'corrupt',
+					'decode',
+					'The read batch returned no snapshot.'
+				);
 			const value = yield* decodeValue(Schema.String, result);
-			const snapshot = yield* Effect.try({ try: () => readSnapshot(value), catch: (error) =>
-				error instanceof FuselageError ? error : FuselageError.make('corrupt', 'decode', 'The read snapshot did not decode.', error) });
+			const snapshot = yield* Effect.try({
+				try: () => readSnapshot(value),
+				catch: (error) =>
+					error instanceof FuselageError
+						? error
+						: FuselageError.make('corrupt', 'decode', 'The read snapshot did not decode.', error)
+			});
 			for (const [index, ir] of irs.entries()) {
 				const p = plans[index];
 				if (p !== undefined && (p._tag === 'compiled' || p._tag === 'merged'))
@@ -1213,25 +1372,41 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		const found = yield* Effect.forEach(mergedSql.keys(), (s) => {
 			const result = results[base + s];
 			return result === undefined
-				? Effect.fail(FuselageError.make('corrupt', 'decode', 'The grouped get returned no answer.'))
+				? Effect.fail(
+						FuselageError.make('corrupt', 'decode', 'The grouped get returned no answer.')
+					)
 				: decodeFoundRows(result.rows).pipe(
 						Effect.map((rows) => new Map(rows.map(({ j }) => [j.id, j] as const))),
-						Effect.mapError((error) => FuselageError.make('corrupt', 'decode', 'The grouped get returned an invalid row.', error))
+						Effect.mapError((error) =>
+							FuselageError.make(
+								'corrupt',
+								'decode',
+								'The grouped get returned an invalid row.',
+								error
+							)
+						)
 					);
 		});
 		const answers = yield* Effect.all(
 			plans.map(
 				Effect.fnUntraced(function* (p: Plan, k: number) {
 					const ir = irs[k];
-					if (ir === undefined) return yield* FuselageError.make('corrupt', 'decode', 'The read plan has no source.');
+					if (ir === undefined)
+						return yield* FuselageError.make('corrupt', 'decode', 'The read plan has no source.');
 					return yield* Effect.gen(function* () {
 						if (p._tag === 'answer') return yield* p.answer;
 						if (p._tag === 'compiled') {
 							const result = results[i++];
-							if (result === undefined) return yield* FuselageError.make('corrupt', 'decode', 'The read returned no statement answer.');
+							if (result === undefined)
+								return yield* FuselageError.make(
+									'corrupt',
+									'decode',
+									'The read returned no statement answer.'
+								);
 							return yield* finish(p, ir, result.rows);
 						}
-						if (ir.kind !== 'get') return yield* FuselageError.make('corrupt', 'decode', 'A grouped read is no get.');
+						if (ir.kind !== 'get')
+							return yield* FuselageError.make('corrupt', 'decode', 'A grouped read is no get.');
 						const j = found[p.at.s]?.get(ir.id) ?? null;
 						yield* checkedRead(() => armsFit(ir, j === null ? [] : [j]));
 						return j;
@@ -1239,7 +1414,8 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 						Effect.catch((e) =>
 							Effect.gen(function* () {
 								// a keyed read's member names itself in its cap (`ctx.read({ … })`)
-								const member = 'member' in ir && typeof ir.member === 'string' ? ir.member : undefined;
+								const member =
+									'member' in ir && typeof ir.member === 'string' ? ir.member : undefined;
 								return yield* Effect.fail(
 									member === undefined || !(e instanceof FuselageError)
 										? e
@@ -1254,7 +1430,10 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		);
 		// every reader's root rows carry `$sync` and the open request holding them as `$approval`
 		const rowsOf = (ir: ReadIR | undefined, answer: Json | undefined): readonly Json[] =>
-			ir === undefined || answer === undefined || answer === null || (ir.kind !== 'get' && ir.kind !== 'read' && ir.kind !== 'similar')
+			ir === undefined ||
+			answer === undefined ||
+			answer === null ||
+			(ir.kind !== 'get' && ir.kind !== 'read' && ir.kind !== 'similar')
 				? []
 				: ir.kind === 'get'
 					? [answer]
@@ -1274,9 +1453,13 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 					Map.groupBy(
 						answers.flatMap((answer, index) => {
 							const ir = irs[index];
-							return ir === undefined || (ir.kind !== 'get' && ir.kind !== 'read' && ir.kind !== 'similar')
+							return ir === undefined ||
+								(ir.kind !== 'get' && ir.kind !== 'read' && ir.kind !== 'similar')
 								? []
-								: records(rowsOf(ir, answer)).map((row) => ({ model: ir.model, id: String(row['id']) }));
+								: records(rowsOf(ir, answer)).map((row) => ({
+										model: ir.model,
+										id: String(row['id'])
+									}));
 						}),
 						(record) => record.model
 					),
@@ -1288,7 +1471,8 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			answers.map(
 				Effect.fnUntraced(function* (answer: Json, index: number) {
 					const ir = irs[index];
-					if (ir === undefined) return yield* FuselageError.make('corrupt', 'decode', 'The answer has no source read.');
+					if (ir === undefined)
+						return yield* FuselageError.make('corrupt', 'decode', 'The answer has no source read.');
 					if ((ir.kind !== 'get' && ir.kind !== 'read' && ir.kind !== 'similar') || answer === null)
 						return answer;
 					const rows = rowsOf(ir, answer);
@@ -1299,7 +1483,8 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 					const held = new Map<string, RowApproval>();
 					if (named)
 						for (const row of records(rows))
-							if (row['$approval'] != null) held.set(String(row['id']), yield* rowApproval(row['$approval']));
+							if (row['$approval'] != null)
+								held.set(String(row['id']), yield* rowApproval(row['$approval']));
 					const attach = (row: Json): Json => {
 						if (!Predicate.isObject(row) || typeof row['id'] !== 'string') return row;
 						const { $approval: _, ...rest } = row;
@@ -1322,7 +1507,8 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		const out: Json[] = [];
 		for (const key of keys) {
 			const answer = exposed[unique.indexOf(key)];
-			if (answer === undefined) return yield* FuselageError.make('corrupt', 'decode', 'The read batch returned no answer.');
+			if (answer === undefined)
+				return yield* FuselageError.make('corrupt', 'decode', 'The read batch returned no answer.');
 			out.push(answer);
 		}
 		return out;
@@ -1351,7 +1537,9 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 	/** A printed read's rows, each its JSON parsed: the answer decoded as one value. */
 	const parsed = (rows: readonly unknown[]) =>
 		decodePrintedRows(rows).pipe(
-			Effect.mapError((error) => DbError.make('22P02', `A read row is not its JSON: ${error.message}`))
+			Effect.mapError((error) =>
+				DbError.make('22P02', `A read row is not its JSON: ${error.message}`)
+			)
 		);
 	const named = ctes.some((name) => name !== undefined);
 	const folded = statements.flatMap((s, i) =>
@@ -1423,7 +1611,8 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 		return yield* corrupt('The composed read returned the wrong number of answers.');
 	const out: Rows[] = [];
 	for (const result of res.slice(0, composed.length)) {
-		if (result === undefined) return yield* corrupt('The composed read returned no statement answer.');
+		if (result === undefined)
+			return yield* corrupt('The composed read returned no statement answer.');
 		for (const row of result.rows) {
 			const decoded = yield* decodeComposedRow(row).pipe(
 				Effect.mapError((error) =>
@@ -1431,13 +1620,16 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 				)
 			);
 			const statement = statements[decoded.m];
-			if (statement === undefined) return yield* corrupt('The composed read answer is out of bounds.');
+			if (statement === undefined)
+				return yield* corrupt('The composed read answer is out of bounds.');
 			if (out[decoded.m] !== undefined)
 				return yield* corrupt('The composed read returned a duplicate answer.');
 			const rows = isPrinted(statement)
 				? decoded.j.map((j) => ({ j }))
 				: yield* decodeRecords(decoded.j).pipe(
-						Effect.mapError((error) => DbError.make('22P02', `A composed row is no record: ${error.message}`))
+						Effect.mapError((error) =>
+							DbError.make('22P02', `A composed row is no record: ${error.message}`)
+						)
 					);
 			out[decoded.m] = { rows, affected: rows.length };
 		}
@@ -1445,12 +1637,15 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 	for (const [n, [i, statement]] of others.entries()) {
 		const result = res[composed.length + n];
 		if (result === undefined) return yield* corrupt('The read returned no statement answer.');
-		out[i] = isPrinted(statement) ? { rows: yield* parsed(result.rows), affected: result.affected } : result;
+		out[i] = isPrinted(statement)
+			? { rows: yield* parsed(result.rows), affected: result.affected }
+			: result;
 	}
 	const answers: Rows[] = [];
 	for (const index of statements.keys()) {
 		const result = out[index];
-		if (result === undefined) return yield* corrupt('The composed read omitted a statement answer.');
+		if (result === undefined)
+			return yield* corrupt('The composed read omitted a statement answer.');
 		answers.push(result);
 	}
 	return answers;
@@ -1467,7 +1662,9 @@ export const memo_reads = Effect.fn('Fuselage.memo_reads')(function* (db: Tenant
 				const rows = yield* db.read([statement]);
 				const row = rows[0];
 				if (rows.length !== 1 || row === undefined)
-					return yield* Effect.fail(DbError.make('22P02', 'The memoized read returned no statement answer.'));
+					return yield* Effect.fail(
+						DbError.make('22P02', 'The memoized read returned no statement answer.')
+					);
 				return row;
 			});
 		}
@@ -1558,7 +1755,8 @@ function armsFit(
 		[k: string]: Json;
 	}[]
 ): void {
-	const select = ir.kind === 'read' || ir.kind === 'get' || ir.kind === 'similar' ? ir.select : undefined;
+	const select =
+		ir.kind === 'read' || ir.kind === 'get' || ir.kind === 'similar' ? ir.select : undefined;
 	if (select === undefined) return;
 	const walk = (
 		sel: SelectIR,
@@ -1613,7 +1811,9 @@ export const lower_read = Effect.fn('Fuselage.lower_read')(function* (
  */
 export const viewRows =
 	(read: ReadsShape['run'], m: EngineManifest, authority: Authority, b: Bindings) =>
-	(refs: readonly (readonly [model: string, id: string])[]): Effect.Effect<readonly (RowData | null)[], EngineError> =>
+	(
+		refs: readonly (readonly [model: string, id: string])[]
+	): Effect.Effect<readonly (RowData | null)[], EngineError> =>
 		Effect.gen(function* () {
 			const asked = yield* Effect.forEach(refs, ([model, id]) => {
 				const queries = recordQueries(m, authority, model);
@@ -1642,7 +1842,12 @@ export const viewRows =
 export const readableBy =
 	(read: ReadsShape['run'], m: EngineManifest, authority: Authority, b: Bindings): Readable =>
 	(refs) =>
-		viewRows(read, m, authority, b)(refs).pipe(Effect.map((rows) => rows.map((row) => row !== null)));
+		viewRows(
+			read,
+			m,
+			authority,
+			b
+		)(refs).pipe(Effect.map((rows) => rows.map((row) => row !== null)));
 
 /** No acquired Callables/Agents dependency: search bodies run in the guest. */
 export const ReadsLive = Layer.effect(
@@ -1694,7 +1899,11 @@ export const ReadsLive = Layer.effect(
 						Effect.succeed(
 							calls.map((): CrossAnswer => ({
 								ok: false,
-								error: { kind: 'fuselage', code: 'forbidden', message: 'A search body reads nothing.' }
+								error: {
+									kind: 'fuselage',
+									code: 'forbidden',
+									message: 'A search body reads nothing.'
+								}
 							}))
 						)
 				}
@@ -1715,7 +1924,9 @@ export const ReadsLive = Layer.effect(
 				delegate: {
 					approvals: (read, who, bindings) =>
 						read.kind !== 'approvals' || who.as !== 'caller'
-							? Effect.fail(FuselageError.make('invalid', 'decode', 'Expected a caller approvals read.'))
+							? Effect.fail(
+									FuselageError.make('invalid', 'decode', 'Expected a caller approvals read.')
+								)
 							: requests(
 									read.filter,
 									who.authority,
@@ -1788,11 +1999,7 @@ export const ReadsLive = Layer.effect(
 					const semantic = manifest.models[model]?.search?.semantic;
 					if (semantic === undefined)
 						return Effect.fail(
-							FuselageError.make(
-								'invalid',
-								'decode',
-								`'${model}' declares no search.semantic`
-							)
+							FuselageError.make('invalid', 'decode', `'${model}' declares no search.semantic`)
 						);
 					return ai.embed([text], semantic.model, semantic.dim).pipe(
 						Effect.mapError((error) =>
@@ -1831,7 +2038,8 @@ export const ReadsLive = Layer.effect(
 							(error._tag === 'FuselageError' && CODE[error.code].status >= 500);
 						if (!broke || read === undefined || batch.length > 1 || reader.as !== 'caller')
 							return Effect.void;
-						const model = read.kind === 'request' ? read.roots.map(({ root }) => root).join(', ') : read.model;
+						const model =
+							read.kind === 'request' ? read.roots.map(({ root }) => root).join(', ') : read.model;
 						return logs
 							.write({
 								event: 'read.failed',

@@ -50,10 +50,15 @@ describe('record label cost', () => {
 					expect(fn.match(/AS right_value OFFSET 0\)/g)).toHaveLength(4);
 					// the name versions the installed (fenced) body and its argument types
 					const [, hash = '', types = '', body = ''] =
-						/"fus_record_label_line_([0-9a-f]{8})"\(([^)]*)\)[^$]*\$record_label\$([\s\S]*)\$record_label\$/.exec(fn) ?? [];
+						/"fus_record_label_line_([0-9a-f]{8})"\(([^)]*)\)[^$]*\$record_label\$([\s\S]*)\$record_label\$/.exec(
+							fn
+						) ?? [];
 					expect(hash).toBe(sha256_hex(canonical([body, types.split(', ')])).slice(0, 8));
 
-					yield* script(pg, "insert into facility (id, name) values ('f1', 'Harbour'), ('f2', 'Meridian')");
+					yield* script(
+						pg,
+						"insert into facility (id, name) values ('f1', 'Harbour'), ('f2', 'Meridian')"
+					);
 					const [, insert] = yield* ms(
 						script(
 							pg,

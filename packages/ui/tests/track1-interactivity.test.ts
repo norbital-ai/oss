@@ -10,10 +10,7 @@ import type { BoardProps } from '../src/board/Board.svelte';
 import type { Row } from '../src/model/types.ts';
 import { fromWhere } from '../src/filter/where.ts';
 import { matches } from '../src/filter/local.ts';
-import {
-	active_shortcut_scopes,
-	matches_shortcut
-} from '../src/behaviors/shortcuts.svelte.ts';
+import { active_shortcut_scopes, matches_shortcut } from '../src/behaviors/shortcuts.svelte.ts';
 import { lightRowLabel } from '../src/relations/read-light.ts';
 import { unref as lightUnref } from '../src/read/index.ts';
 import { element } from './elements.ts';
@@ -69,9 +66,9 @@ describe('read-light non-CEL label & unref', () => {
 		expect(
 			lightRowLabel(catalog['customers'], { id: 'c1', name: 'Acme', $label: 'Server Label' })
 		).toBe('Server Label');
-		expect(
-			lightRowLabel(catalog['customers'], { id: 'c1', name: 'Acme', city: 'Singapore' })
-		).toBe('Acme · Singapore');
+		expect(lightRowLabel(catalog['customers'], { id: 'c1', name: 'Acme', city: 'Singapore' })).toBe(
+			'Acme · Singapore'
+		);
 		expect(
 			lightRowLabel(
 				{ label: ['org.name', 'code'], fields: { code: { kind: 'text' } } },
@@ -83,17 +80,22 @@ describe('read-light non-CEL label & unref', () => {
 	});
 
 	it('ui/read unref normalizes nested one- and many-relations without CEL evaluation', () => {
-		const out = lightUnref(catalog, 'jobs', ['customer', 'tags'], [
-			{
-				id: 'j1',
-				title: 'Inspect',
-				customer: { id: 'c1', name: 'Acme', city: 'SG' },
-				tags: [
-					{ id: 't1', code: 'URGENT' },
-					{ id: 't2', $label: 'Priority 1', code: 'P1' }
-				]
-			}
-		]);
+		const out = lightUnref(
+			catalog,
+			'jobs',
+			['customer', 'tags'],
+			[
+				{
+					id: 'j1',
+					title: 'Inspect',
+					customer: { id: 'c1', name: 'Acme', city: 'SG' },
+					tags: [
+						{ id: 't1', code: 'URGENT' },
+						{ id: 't2', $label: 'Priority 1', code: 'P1' }
+					]
+				}
+			]
+		);
 		const row = out[0];
 		assert.ok(row !== undefined);
 		expect(row['customer']).toBe('c1');
@@ -122,104 +124,114 @@ describe('shortcuts shifted punctuation & ShortcutHelp scope registry', () => {
 		expect(matches_shortcut(shiftedLetter, 'k')).toBe(false);
 	});
 
-	it.live('ShortcutHelp registers scopes, opens on shifted ?, ignores editable inputs, and cleans up on unmount', () =>
-		Effect.gen(function* () {
-			const target = document.body.appendChild(document.createElement('div'));
-			const app = mount(ShortcutHelpHarness, { target });
-			mounted.push(async () => {
-				await unmount(app);
-				target.remove();
-			});
-			yield* browser(settle);
+	it.live(
+		'ShortcutHelp registers scopes, opens on shifted ?, ignores editable inputs, and cleans up on unmount',
+		() =>
+			Effect.gen(function* () {
+				const target = document.body.appendChild(document.createElement('div'));
+				const app = mount(ShortcutHelpHarness, { target });
+				mounted.push(async () => {
+					await unmount(app);
+					target.remove();
+				});
+				yield* browser(settle);
 
-			expect(active_shortcut_scopes().map((s) => s.id)).toContain('board');
-			expect(document.querySelector('[data-shortcut-help]')).toBeNull();
+				expect(active_shortcut_scopes().map((s) => s.id)).toContain('board');
+				expect(document.querySelector('[data-shortcut-help]')).toBeNull();
 
-			// Typing ? inside an input does NOT open ShortcutHelp
-			const input = element<HTMLInputElement>(target, '[data-editable-input]');
-			input.focus();
-			input.dispatchEvent(new KeyboardEvent('keydown', { key: '?', shiftKey: true, bubbles: true }));
-			yield* browser(settle);
-			expect(document.querySelector('[data-shortcut-help]')).toBeNull();
+				// Typing ? inside an input does NOT open ShortcutHelp
+				const input = element<HTMLInputElement>(target, '[data-editable-input]');
+				input.focus();
+				input.dispatchEvent(
+					new KeyboardEvent('keydown', { key: '?', shiftKey: true, bubbles: true })
+				);
+				yield* browser(settle);
+				expect(document.querySelector('[data-shortcut-help]')).toBeNull();
 
-			// Pressing ? outside inputs opens ShortcutHelp and shows registered scopes
-			window.dispatchEvent(new KeyboardEvent('keydown', { key: '?', shiftKey: true, bubbles: true }));
-			yield* browser(settle);
-			const dialog = document.querySelector('[data-shortcut-help]');
-			assert.ok(dialog !== null, 'ShortcutHelp dialog opened');
-			expect(dialog.querySelector('[data-shortcut-scope="board"]')?.textContent).toContain('Open assistant');
-			expect(dialog.querySelectorAll('kbd').length).toBeGreaterThanOrEqual(2);
+				// Pressing ? outside inputs opens ShortcutHelp and shows registered scopes
+				window.dispatchEvent(
+					new KeyboardEvent('keydown', { key: '?', shiftKey: true, bubbles: true })
+				);
+				yield* browser(settle);
+				const dialog = document.querySelector('[data-shortcut-help]');
+				assert.ok(dialog !== null, 'ShortcutHelp dialog opened');
+				expect(dialog.querySelector('[data-shortcut-scope="board"]')?.textContent).toContain(
+					'Open assistant'
+				);
+				expect(dialog.querySelectorAll('kbd').length).toBeGreaterThanOrEqual(2);
 
-			// Unmounting removes the registered scope
-			const close = mounted.pop();
-			if (close !== undefined) yield* browser(close);
-			yield* browser(settle);
-			expect(active_shortcut_scopes().some((s) => s.id === 'board')).toBe(false);
-		})
+				// Unmounting removes the registered scope
+				const close = mounted.pop();
+				if (close !== undefined) yield* browser(close);
+				yield* browser(settle);
+				expect(active_shortcut_scopes().some((s) => s.id === 'board')).toBe(false);
+			})
 	);
 });
 
 describe('SelectionBar Ask Norbius handoff', () => {
-	it.live('renders Ask Norbius button when ask and ctx.ui.ask_agent are present and calls ask_agent on click', () =>
-		Effect.gen(function* () {
-			const { fuselage } = yield* browser(() => viewFixture());
-			const received: AgentSelection[] = [];
-			const ctxWithAgent: UiContext = {
-				ui: {
-					fuselage,
-					kinds: {},
-					ask_agent: (selection) => {
-						received.push(selection);
+	it.live(
+		'renders Ask Norbius button when ask and ctx.ui.ask_agent are present and calls ask_agent on click',
+		() =>
+			Effect.gen(function* () {
+				const { fuselage } = yield* browser(() => viewFixture());
+				const received: AgentSelection[] = [];
+				const ctxWithAgent: UiContext = {
+					ui: {
+						fuselage,
+						kinds: {},
+						ask_agent: (selection) => {
+							received.push(selection);
+						}
 					}
-				}
-			};
-			const target = document.body.appendChild(document.createElement('div'));
-			const app = mount(SelectionBar, {
-				target,
-				props: {
-					ctx: ctxWithAgent,
-					count: 2,
-					all: false,
-					range: '1–2',
-					ask: { model: 'jobs', ids: ['a', 'b'] },
-					on_page: () => {},
-					on_matching: () => {},
-					on_clear: () => {}
-				}
-			});
-			mounted.push(async () => {
-				await unmount(app);
-				target.remove();
-			});
-			yield* browser(settle);
+				};
+				const target = document.body.appendChild(document.createElement('div'));
+				const app = mount(SelectionBar, {
+					target,
+					props: {
+						ctx: ctxWithAgent,
+						count: 2,
+						all: false,
+						range: '1–2',
+						ask: { model: 'jobs', ids: ['a', 'b'] },
+						on_page: () => {},
+						on_matching: () => {},
+						on_clear: () => {}
+					}
+				});
+				mounted.push(async () => {
+					await unmount(app);
+					target.remove();
+				});
+				yield* browser(settle);
 
-			const askBtn = element<HTMLButtonElement>(target, '[data-ask-norbius]');
-			expect(askBtn.textContent).toContain('Ask Norbius');
-			askBtn.click();
-			expect(received).toEqual([{ model: 'jobs', ids: ['a', 'b'] }]);
+				const askBtn = element<HTMLButtonElement>(target, '[data-ask-norbius]');
+				expect(askBtn.textContent).toContain('Ask Norbius');
+				askBtn.click();
+				expect(received).toEqual([{ model: 'jobs', ids: ['a', 'b'] }]);
 
-			// Without ask_agent, button is omitted
-			const target2 = document.body.appendChild(document.createElement('div'));
-			const app2 = mount(SelectionBar, {
-				target: target2,
-				props: {
-					ctx: { ui: { fuselage, kinds: {} } },
-					count: 2,
-					all: false,
-					range: '1–2',
-					ask: { model: 'jobs', ids: ['a', 'b'] },
-					on_page: () => {},
-					on_matching: () => {},
-					on_clear: () => {}
-				}
-			});
-			mounted.push(async () => {
-				await unmount(app2);
-				target2.remove();
-			});
-			yield* browser(settle);
-			expect(target2.querySelector('[data-ask-norbius]')).toBeNull();
-		})
+				// Without ask_agent, button is omitted
+				const target2 = document.body.appendChild(document.createElement('div'));
+				const app2 = mount(SelectionBar, {
+					target: target2,
+					props: {
+						ctx: { ui: { fuselage, kinds: {} } },
+						count: 2,
+						all: false,
+						range: '1–2',
+						ask: { model: 'jobs', ids: ['a', 'b'] },
+						on_page: () => {},
+						on_matching: () => {},
+						on_clear: () => {}
+					}
+				});
+				mounted.push(async () => {
+					await unmount(app2);
+					target2.remove();
+				});
+				yield* browser(settle);
+				expect(target2.querySelector('[data-ask-norbius]')).toBeNull();
+			})
 	);
 });
 
@@ -229,7 +241,9 @@ describe('Board inline quick-add & Ask Norbius selection handoff', () => {
 		{ id: 'b', revision: 1, title: 'Finished task', status: 'done' }
 	];
 
-	function makeExposure(createGrant: 'allow' | 'conditional' | 'denied'): NonNullable<KindsHost['catalog']> {
+	function makeExposure(
+		createGrant: 'allow' | 'conditional' | 'denied'
+	): NonNullable<KindsHost['catalog']> {
 		return {
 			jobs: {
 				record_label: 'record.title',
@@ -290,7 +304,14 @@ describe('Board inline quick-add & Ask Norbius selection handoff', () => {
 					of: 'jobs',
 					by: 'status',
 					card: ['title'],
-					toolbar: { title: false, search: false, filter: false, export: false, new: false, select: true }
+					toolbar: {
+						title: false,
+						search: false,
+						filter: false,
+						export: false,
+						new: false,
+						select: true
+					}
 				} satisfies Omit<BoardProps, 'ctx'>
 			}
 		});
@@ -306,101 +327,107 @@ describe('Board inline quick-add & Ask Norbius selection handoff', () => {
 		return { target, acts };
 	}
 
-	it.live('allow grant: quick-add submits create with lane value and Escape cancels; SelectionBar forwards Ask Norbius', () =>
-		Effect.gen(function* () {
-			const asked: AgentSelection[] = [];
-			const { target, acts } = yield* browser(() =>
-				mountBoard({
-					exposure: makeExposure('allow'),
-					ask_agent: (selection) => {
-						asked.push(selection);
-					}
-				})
-			);
+	it.live(
+		'allow grant: quick-add submits create with lane value and Escape cancels; SelectionBar forwards Ask Norbius',
+		() =>
+			Effect.gen(function* () {
+				const asked: AgentSelection[] = [];
+				const { target, acts } = yield* browser(() =>
+					mountBoard({
+						exposure: makeExposure('allow'),
+						ask_agent: (selection) => {
+							asked.push(selection);
+						}
+					})
+				);
 
-			// Open via clicking + Add on todo lane
-			const addBtn = element<HTMLButtonElement>(target, '[data-lane-add=\'"todo"\']');
-			expect(addBtn.dataset['grant']).toBeUndefined();
-			addBtn.click();
-			yield* browser(settle);
+				// Open via clicking + Add on todo lane
+				const addBtn = element<HTMLButtonElement>(target, '[data-lane-add=\'"todo"\']');
+				expect(addBtn.dataset['grant']).toBeUndefined();
+				addBtn.click();
+				yield* browser(settle);
 
-			const input = element<HTMLInputElement>(target, '[data-lane-quick-add=\'"todo"\']');
-			input.value = 'Draft specs';
-			input.dispatchEvent(new Event('input', { bubbles: true }));
-			yield* browser(settle);
+				const input = element<HTMLInputElement>(target, '[data-lane-quick-add=\'"todo"\']');
+				input.value = 'Draft specs';
+				input.dispatchEvent(new Event('input', { bubbles: true }));
+				yield* browser(settle);
 
-			// Escape cancels without firing act
-			input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-			yield* browser(settle);
-			expect(target.querySelector('[data-lane-quick-add]')).toBeNull();
-			expect(acts).toEqual([]);
+				// Escape cancels without firing act
+				input.dispatchEvent(
+					new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+				);
+				yield* browser(settle);
+				expect(target.querySelector('[data-lane-quick-add]')).toBeNull();
+				expect(acts).toEqual([]);
 
-			// Pressing `n` on a focused card inside done lane opens quick-add for done lane
-			const doneCard = element<HTMLElement>(target, '[data-board-card="b"]');
-			doneCard.focus();
-			doneCard.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true, cancelable: true }));
-			yield* browser(settle);
+				// Pressing `n` on a focused card inside done lane opens quick-add for done lane
+				const doneCard = element<HTMLElement>(target, '[data-board-card="b"]');
+				doneCard.focus();
+				doneCard.dispatchEvent(
+					new KeyboardEvent('keydown', { key: 'n', bubbles: true, cancelable: true })
+				);
+				yield* browser(settle);
 
-			const doneInput = element<HTMLInputElement>(target, '[data-lane-quick-add=\'"done"\']');
-			doneInput.value = 'Shipped fix';
-			doneInput.dispatchEvent(new Event('input', { bubbles: true }));
-			doneInput.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-			yield* browser(settle);
+				const doneInput = element<HTMLInputElement>(target, '[data-lane-quick-add=\'"done"\']');
+				doneInput.value = 'Shipped fix';
+				doneInput.dispatchEvent(new Event('input', { bubbles: true }));
+				doneInput.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+				yield* browser(settle);
 
-			expect(acts).toEqual([
-				{ callable: 'jobs.create', input: [{ title: 'Shipped fix', status: 'done' }] }
-			]);
-			expect(target.querySelector('[data-lane-quick-add]')).toBeNull();
+				expect(acts).toEqual([
+					{ callable: 'jobs.create', input: [{ title: 'Shipped fix', status: 'done' }] }
+				]);
+				expect(target.querySelector('[data-lane-quick-add]')).toBeNull();
 
-			// Selecting a card exposes Ask Norbius in Board's SelectionBar
-			element<HTMLButtonElement>(target, '[data-select-row="a"]').click();
-			yield* browser(settle);
-			element<HTMLButtonElement>(target, '[data-selection] [data-ask-norbius]').click();
-			expect(asked).toEqual([{ model: 'jobs', ids: ['a'] }]);
-		})
+				// Selecting a card exposes Ask Norbius in Board's SelectionBar
+				element<HTMLButtonElement>(target, '[data-select-row="a"]').click();
+				yield* browser(settle);
+				element<HTMLButtonElement>(target, '[data-selection] [data-ask-norbius]').click();
+				expect(asked).toEqual([{ model: 'jobs', ids: ['a'] }]);
+			})
 	);
 
-	it.live('conditional grant: renders dashed conditional styling and handles pending_approval', () =>
-		Effect.gen(function* () {
-			const { target, acts } = yield* browser(() =>
-				mountBoard({
-					exposure: makeExposure('conditional'),
-					script: {
-						act: () => ({
-							kind: 'pending_approval',
-							request_id: 'req-1',
-							records: [{ model: 'jobs', id: 'new-1', revision: 1 }]
-						})
-					}
-				})
-			);
+	it.live(
+		'conditional grant: renders dashed conditional styling and handles pending_approval',
+		() =>
+			Effect.gen(function* () {
+				const { target, acts } = yield* browser(() =>
+					mountBoard({
+						exposure: makeExposure('conditional'),
+						script: {
+							act: () => ({
+								kind: 'pending_approval',
+								request_id: 'req-1',
+								records: [{ model: 'jobs', id: 'new-1', revision: 1 }]
+							})
+						}
+					})
+				);
 
-			const addBtn = element<HTMLButtonElement>(target, '[data-lane-add=\'"todo"\']');
-			expect(addBtn.dataset['grant']).toBe('conditional');
-			expect(addBtn.className).toContain('border-dashed');
-			addBtn.click();
-			yield* browser(settle);
+				const addBtn = element<HTMLButtonElement>(target, '[data-lane-add=\'"todo"\']');
+				expect(addBtn.dataset['grant']).toBe('conditional');
+				expect(addBtn.className).toContain('border-dashed');
+				addBtn.click();
+				yield* browser(settle);
 
-			const input = element<HTMLInputElement>(target, '[data-lane-quick-add=\'"todo"\']');
-			expect(input.dataset['grant']).toBe('conditional');
-			expect(input.className).toContain('border-dashed');
-			input.value = 'Needs review';
-			input.dispatchEvent(new Event('input', { bubbles: true }));
-			input.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-			yield* browser(settle);
+				const input = element<HTMLInputElement>(target, '[data-lane-quick-add=\'"todo"\']');
+				expect(input.dataset['grant']).toBe('conditional');
+				expect(input.className).toContain('border-dashed');
+				input.value = 'Needs review';
+				input.dispatchEvent(new Event('input', { bubbles: true }));
+				input.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+				yield* browser(settle);
 
-			expect(acts).toEqual([
-				{ callable: 'jobs.create', input: [{ title: 'Needs review', status: 'todo' }] }
-			]);
-			expect(target.querySelector('[data-lane-quick-add]')).toBeNull();
-		})
+				expect(acts).toEqual([
+					{ callable: 'jobs.create', input: [{ title: 'Needs review', status: 'todo' }] }
+				]);
+				expect(target.querySelector('[data-lane-quick-add]')).toBeNull();
+			})
 	);
 
 	it.live('denied grant: omits quick-add controls completely', () =>
 		Effect.gen(function* () {
-			const { target } = yield* browser(() =>
-				mountBoard({ exposure: makeExposure('denied') })
-			);
+			const { target } = yield* browser(() => mountBoard({ exposure: makeExposure('denied') }));
 			expect(target.querySelector('[data-lane-add]')).toBeNull();
 			expect(target.querySelector('[data-lane-quick-add]')).toBeNull();
 		})

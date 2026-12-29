@@ -15,8 +15,11 @@ at a time; picking one shows its preview with Download, and Remove when `on_remo
 	import FilePreview from './file-preview.svelte';
 	import { file_icon, type FileRef } from './kind.js';
 
-	let { ctx, refs, on_remove }: { ctx: UiContext; refs: readonly FileRef[]; on_remove?: (ref: FileRef) => void } =
-		$props();
+	let {
+		ctx,
+		refs,
+		on_remove
+	}: { ctx: UiContext; refs: readonly FileRef[]; on_remove?: (ref: FileRef) => void } = $props();
 	const host = $derived(ctx.ui.kinds);
 	const t = ui_text();
 	const pageSize = 6;
@@ -105,7 +108,8 @@ at a time; picking one shows its preview with Download, and Remove when `on_remo
 					{t('back')}
 				</Button>
 			{/if}
-			<FilePreview {ctx}
+			<FilePreview
+				{ctx}
 				file={active}
 				on_remove={on_remove
 					? () => {

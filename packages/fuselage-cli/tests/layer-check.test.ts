@@ -237,7 +237,10 @@ describe('layer maps at compile time (fuselage check)', () => {
 			findings({
 				exposures: {
 					orders,
-					parties: { queries: { default: { parties: { fields: 'all' } } }, erase: { fields: ['name'] } }
+					parties: {
+						queries: { default: { parties: { fields: 'all' } } },
+						erase: { fields: ['name'] }
+					}
 				},
 				policies: {
 					clerk: {
@@ -282,27 +285,27 @@ describe('layer maps at compile time (fuselage check)', () => {
 						alone: { description: 'Alone', policies: ['blind'] },
 						both: { description: 'Both', policies: ['blind', 'sound'] }
 					},
-				policies: {
-					blind: {
-						description: 'Blind',
-						grants: {
-							tickets: {
-								create: { columns: { tickets: ['note'] } },
-								update: { moves: { status: ['open->done', 'done->open'], stage: ['a->b'] } },
-								delete: {}
+					policies: {
+						blind: {
+							description: 'Blind',
+							grants: {
+								tickets: {
+									create: { columns: { tickets: ['note'] } },
+									update: { moves: { status: ['open->done', 'done->open'], stage: ['a->b'] } },
+									delete: {}
+								}
+							}
+						},
+						sound: {
+							description: 'Sound',
+							grants: {
+								tickets: {
+									queries: { default: {} },
+									create: { columns: { tickets: ['title'] } },
+									update: { moves: { status: ['open->done'] } }
+								}
 							}
 						}
-					},
-					sound: {
-						description: 'Sound',
-						grants: {
-							tickets: {
-								queries: { default: {} },
-								create: { columns: { tickets: ['title'] } },
-								update: { moves: { status: ['open->done'] } }
-							}
-						}
-					}
 					}
 				},
 				{ automations: [] },
@@ -322,7 +325,10 @@ describe('layer maps at compile time (fuselage check)', () => {
 	});
 	it('notes a written field no granted query shows, and a model no policy reads', () => {
 		const tickets: EngineManifest['exposures'][string] = {
-			queries: { default: { tickets: { fields: 'all' } }, brief: { tickets: { fields: ['title'] } } },
+			queries: {
+				default: { tickets: { fields: 'all' } },
+				brief: { tickets: { fields: ['title'] } }
+			},
 			update: { columns: { tickets: ['title', 'note'] } }
 		};
 		const models: EngineManifest['models'] = {
@@ -343,7 +349,10 @@ describe('layer maps at compile time (fuselage check)', () => {
 						narrow: {
 							description: 'Narrow',
 							grants: {
-								tickets: { queries: { brief: {} }, update: { columns: { tickets: ['title', 'note'] } } }
+								tickets: {
+									queries: { brief: {} },
+									update: { columns: { tickets: ['title', 'note'] } }
+								}
 							}
 						},
 						wide: {

@@ -9,8 +9,7 @@ export const use_record_view = () =>
 	getContext<{ readonly current: RecordView | null } | undefined>(RECORD_VIEW);
 const REPRESENTATIONS = Symbol('ui.views.representations');
 /** The workspace's representations per model (the generated registry), set by the shell above every page. */
-export const provide_representations = (map: {
-	readonly [model: string]: RepresentationLoader;
-}) => setContext(REPRESENTATIONS, map);
+export const provide_representations = (map: { readonly [model: string]: RepresentationLoader }) =>
+	setContext(REPRESENTATIONS, map);
 export const representations = () =>
 	getContext<{ readonly [c: string]: RepresentationLoader } | undefined>(REPRESENTATIONS);

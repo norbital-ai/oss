@@ -1,5 +1,12 @@
 // Field kinds and input kinds: one literal language for stored fields and every typed input.
-import type { ModelName, CustomFieldName, CustomShape, NamesPart, Row, TextKeyed } from './names.ts';
+import type {
+	ModelName,
+	CustomFieldName,
+	CustomShape,
+	NamesPart,
+	Row,
+	TextKeyed
+} from './names.ts';
 import type { ModelWhere } from './where.ts';
 import type {
 	DatePrecision,
@@ -35,7 +42,8 @@ import type {
  * cells, forms and history, so a page never maps labels or builds an editor by hand.
  */
 /** A `file` field's cap. */
-type FileSize = `${bigint}KiB` | `${bigint}MiB` | `${bigint}GiB` | `${bigint}KB` | `${bigint}MB` | `${bigint}GB`;
+type FileSize =
+	`${bigint}KiB` | `${bigint}MiB` | `${bigint}GiB` | `${bigint}KB` | `${bigint}MB` | `${bigint}GB`;
 /**
  * `markdown`: the text is Markdown, rendered as prose and edited as it reads (WYSIWYG); with `images` naming a sibling
  * many-`file` field, pictures pasted or dropped into it are stored there. The others are checked on write.
@@ -121,7 +129,12 @@ export type StoredArm =
 	 * generates the one-time data step that seeds each series' counter from the stored rows.
 	 * @example colour_number: { kind: 'seq', per: ['series'], start: { F: 350, K: 282 } }
 	 */
-	| { kind: 'seq'; pattern?: SeqPattern; per?: readonly string[]; start?: Readonly<Record<string, number>> }
+	| {
+			kind: 'seq';
+			pattern?: SeqPattern;
+			per?: readonly string[];
+			start?: Readonly<Record<string, number>>;
+	  }
 	| { kind: 'sum'; of: `${string}.${string}`; where?: KindWhere } // checked by `Verify`
 	| { kind: 'count'; of: string; where?: KindWhere }
 	| { kind: 'json'; shape?: InputKind }
@@ -149,7 +162,13 @@ type WithCardinality<A> = A extends { kind: ScalarOnlyKind }
  * @example title: { kind: 'text', translate: true }
  */
 type TranslatedText = FieldCommon &
-	ScalarCardinality & { kind: 'text'; translate: true; max?: number; format?: never; images?: never };
+	ScalarCardinality & {
+		kind: 'text';
+		translate: true;
+		max?: number;
+		format?: never;
+		images?: never;
+	};
 /** Every other text says so: a formatted or many-valued one is refused where `translate` is set. */
 type Untranslated<A> = A extends { kind: 'text' } ? A & { translate?: never } : A;
 
@@ -232,47 +251,47 @@ type PlainFieldValue<K> = K extends { kind: 'text'; format: 'zone' }
 	? ZoneValue
 	: K extends { kind: 'text' }
 		? string
-	: K extends { kind: 'state'; states: infer S }
-		? keyof S & string
-		: K extends { kind: 'int' | 'count' | 'number' }
-			? number
-			: K extends { kind: 'decimal' | 'money' | 'sum' }
-				? Decimal
-				: K extends { kind: 'currency' }
-					? CurrencyCode
-					: K extends { kind: 'bool' }
-						? boolean
-						: K extends { kind: 'date' }
-							? PlainDate
-							: K extends { kind: 'instant' }
-								? Instant
-								: K extends { kind: 'time' }
-									? PlainTime
-									: K extends { kind: 'period'; of: 'date' }
-										? DatePeriod
-										: K extends { kind: 'period' }
-											? InstantPeriod
-											: K extends { kind: 'enum'; values: readonly (infer V)[] }
-												? V
-												: K extends { kind: 'seq'; pattern: string }
-													? string
-													: K extends { kind: 'seq' }
-														? number
-														: K extends { kind: 'json'; shape: infer S }
-															? ValueOf<S>
-															: K extends { kind: 'json'; holds: infer V }
-																? V
-															: K extends { kind: 'json' }
-																? Json
-																: K extends { kind: 'file' }
-																	? FileRef
-																	: K extends { kind: 'point' }
-																		? Point
-																		: K extends { kind: 'vector' }
-																			? Vector
-																			: K extends { kind: 'custom'; of: infer F }
-																				? ValueOf<CustomShape<F>>
-																				: never;
+		: K extends { kind: 'state'; states: infer S }
+			? keyof S & string
+			: K extends { kind: 'int' | 'count' | 'number' }
+				? number
+				: K extends { kind: 'decimal' | 'money' | 'sum' }
+					? Decimal
+					: K extends { kind: 'currency' }
+						? CurrencyCode
+						: K extends { kind: 'bool' }
+							? boolean
+							: K extends { kind: 'date' }
+								? PlainDate
+								: K extends { kind: 'instant' }
+									? Instant
+									: K extends { kind: 'time' }
+										? PlainTime
+										: K extends { kind: 'period'; of: 'date' }
+											? DatePeriod
+											: K extends { kind: 'period' }
+												? InstantPeriod
+												: K extends { kind: 'enum'; values: readonly (infer V)[] }
+													? V
+													: K extends { kind: 'seq'; pattern: string }
+														? string
+														: K extends { kind: 'seq' }
+															? number
+															: K extends { kind: 'json'; shape: infer S }
+																? ValueOf<S>
+																: K extends { kind: 'json'; holds: infer V }
+																	? V
+																	: K extends { kind: 'json' }
+																		? Json
+																		: K extends { kind: 'file' }
+																			? FileRef
+																			: K extends { kind: 'point' }
+																				? Point
+																				: K extends { kind: 'vector' }
+																					? Vector
+																					: K extends { kind: 'custom'; of: infer F }
+																						? ValueOf<CustomShape<F>>
+																						: never;
 type ManyValue<K> = K extends { many: true } ? readonly Base<K>[] : Base<K>;
 /**
  * The runtime value type of a field-kind declaration. `optional: true` adds `null`; it does not make an object key
@@ -281,9 +300,7 @@ type ManyValue<K> = K extends { many: true } ? readonly Base<K>[] : Base<K>;
  * type Notes = ValueOf<{ kind: 'text'; optional: true }>; // string | null
  * @see InputOf
  */
-export type ValueOf<K> = K extends { optional: true }
-	? ManyValue<K> | null
-	: ManyValue<K>;
+export type ValueOf<K> = K extends { optional: true } ? ManyValue<K> | null : ManyValue<K>;
 type OptionalKeys<F> = {
 	[P in keyof F]-?: F[P] extends { optional: true }
 		? P
@@ -381,7 +398,11 @@ interface Slot<T, S, K extends keyof T, All> {
 			: { readonly 'no such key': K; readonly 'there are': KeyOfAny<All> & string };
 }
 // (a branded string and a list are objects to TypeScript, but their methods are no keys a literal may have)
-type KeyOfAny<U> = U extends Leaf | readonly unknown[] ? never : U extends unknown ? keyof U : never;
+type KeyOfAny<U> = U extends Leaf | readonly unknown[]
+	? never
+	: U extends unknown
+		? keyof U
+		: never;
 /** `T` checked against spec `S`: a key `S` lacks becomes a type that names it and those there are, recursively; a union spec is matched arm by arm. Plain
  * values and arrays of them are left to their spec as is: there is nothing to be exact about. Members recurse through Exact.
  * A spec arm's required `error` key survives, so a refused shape's type error names its rule. */
@@ -402,8 +423,11 @@ interface ExactResult<T, S, All = S> {
 				: S extends object
 					? S extends readonly unknown[]
 						? S
-						: { [K in keyof T]: Slot<T, S, K, All>['value'] } &
-								(S extends { readonly error: infer E extends string } ? { error: E } : unknown)
+						: { [K in keyof T]: Slot<T, S, K, All>['value'] } & (S extends {
+								readonly error: infer E extends string;
+							}
+								? { error: E }
+								: unknown)
 					: S;
 }
 
@@ -495,38 +519,41 @@ type IdWhere<C> = C extends string ? ModelWhere<C> : never;
 
 /** The spec one stored field literal must satisfy, given its model's own field literals `F`. */
 export type ValidField<T, F> = T extends
-	| { kind: 'state' | 'money' | DerivedKind | 'json' | 'number' | 'ref' | 'object' | 'union' | 'record' }
+	| {
+			kind:
+				'state' | 'money' | DerivedKind | 'json' | 'number' | 'ref' | 'object' | 'union' | 'record';
+	  }
 	| { kind: 'text'; images: string }
 	| { translate: true }
 	? T extends { translate: true }
 		? { kind: 'text'; translate: true; max?: number } & Common<string>
-	: T extends { kind: 'state'; states: infer S }
-		? {
-				kind: 'state';
-				initial: keyof S & string;
-				states: StateTransitions<S, KeyFor<F, { kind: 'instant'; many?: never }>>;
-			} & DerivedCommon
-		: T extends { kind: 'text'; images: string }
+		: T extends { kind: 'state'; states: infer S }
 			? {
-					kind: 'text';
-					format: 'markdown';
-					images: KeyFor<F, { kind: 'file'; many: true }>;
-					max?: number;
-				} & Common<DefaultOf<T>>
-			: T extends { kind: 'money' }
-			? {
-					kind: 'money';
-					currency?: CurrencyCode | FieldsOfKind<F, 'currency'>;
-					scale?: number;
-				} & Common<DefaultOf<T>> &
-					MoneyCurrency<T>
-			: T extends { kind: DerivedKind }
-				? ArmOf<KindKey<T>> & DerivedCommon
-				: T extends { kind: 'json' | 'object' }
-					? ValidInput<T, true>
-					: T extends { kind: 'number' | 'ref' | 'union' | 'record' }
-						? `error: '${KindKey<T>}' is an input-only kind`
-						: ValidInput<T>
+					kind: 'state';
+					initial: keyof S & string;
+					states: StateTransitions<S, KeyFor<F, { kind: 'instant'; many?: never }>>;
+				} & DerivedCommon
+			: T extends { kind: 'text'; images: string }
+				? {
+						kind: 'text';
+						format: 'markdown';
+						images: KeyFor<F, { kind: 'file'; many: true }>;
+						max?: number;
+					} & Common<DefaultOf<T>>
+				: T extends { kind: 'money' }
+					? {
+							kind: 'money';
+							currency?: CurrencyCode | FieldsOfKind<F, 'currency'>;
+							scale?: number;
+						} & Common<DefaultOf<T>> &
+							MoneyCurrency<T>
+					: T extends { kind: DerivedKind }
+						? ArmOf<KindKey<T>> & DerivedCommon
+						: T extends { kind: 'json' | 'object' }
+							? ValidInput<T, true>
+							: T extends { kind: 'number' | 'ref' | 'union' | 'record' }
+								? `error: '${KindKey<T>}' is an input-only kind`
+								: ValidInput<T>
 	: ValidInput<T>;
 /** String keys whose values fit a specification, shared by declaration field and remote-record checks. */
 export type KeyFor<R, V> = { [K in keyof R]: R[K] extends V ? K : never }[keyof R] & string;

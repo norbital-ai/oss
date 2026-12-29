@@ -38,19 +38,24 @@ layer(TestWorkspace.layer({ manifest }))('the team graph', (it) => {
 		})
 	);
 
-	it.effect('a staff member reads the teams that hold a policy, as a flow names its approvers', () =>
-		Effect.gen(function* () {
-			const t = yield* TestWorkspace,
-				finance = yield* team('Finance');
-			yield* team('Bystanders');
-			yield* update(finance, { policies: ['viewer'] });
-			yield* t.as(t.member([], { email: 'asker@example.test', teams: [finance.id] }));
-			const asker = yield* t.as(yield* t.sign_in('asker@example.test'));
-			const answer = yield* asker.query.sys_team({ name: 'default', where: { policies: { has: 'viewer' } }, });
-			const names = answer.rows.map((row) => row.name);
-			expect(names).toContain('Finance');
-			expect(names).not.toContain('Bystanders');
-		})
+	it.effect(
+		'a staff member reads the teams that hold a policy, as a flow names its approvers',
+		() =>
+			Effect.gen(function* () {
+				const t = yield* TestWorkspace,
+					finance = yield* team('Finance');
+				yield* team('Bystanders');
+				yield* update(finance, { policies: ['viewer'] });
+				yield* t.as(t.member([], { email: 'asker@example.test', teams: [finance.id] }));
+				const asker = yield* t.as(yield* t.sign_in('asker@example.test'));
+				const answer = yield* asker.query.sys_team({
+					name: 'default',
+					where: { policies: { has: 'viewer' } }
+				});
+				const names = answer.rows.map((row) => row.name);
+				expect(names).toContain('Finance');
+				expect(names).not.toContain('Bystanders');
+			})
 	);
 
 	it.effect('a parent chain that returns to its team is refused', () =>
@@ -69,7 +74,9 @@ layer(TestWorkspace.layer({ manifest }))('the team graph', (it) => {
 			const t = yield* TestWorkspace,
 				crew = yield* team('Crew');
 			yield* t.as(t.member([], { teams: [crew.id] }));
-			const remove = act({ 'sys_team.delete': [{ target: { id: crew.id, revision: crew.revision } }] });
+			const remove = act({
+				'sys_team.delete': [{ target: { id: crew.id, revision: crew.revision } }]
+			});
 			expect((yield* Effect.exit(remove))._tag).toBe('Failure');
 			const [kept] = yield* t.db.read([
 				{ text: 'SELECT id FROM sys_team WHERE id = $1', params: [crew.id] }

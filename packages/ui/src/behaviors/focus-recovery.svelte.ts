@@ -64,7 +64,8 @@ export function create_focus_recovery<T = undefined>(options: FocusRecoveryOptio
 				const active = typeof document === 'undefined' ? null : document.activeElement;
 				const held =
 					el.contains(active) ||
-					(holder === el && (active === null || active === document.body || active === document.documentElement));
+					(holder === el &&
+						(active === null || active === document.body || active === document.documentElement));
 				if (holder === el) holder = null;
 				if (!held) return;
 
@@ -73,7 +74,12 @@ export function create_focus_recovery<T = undefined>(options: FocusRecoveryOptio
 					if (typeof document === 'undefined') return;
 					const now = document.activeElement;
 					// Respect focus if something else already moved it intentionally.
-					if (now !== null && now !== document.body && now !== document.documentElement && now.isConnected) {
+					if (
+						now !== null &&
+						now !== document.body &&
+						now !== document.documentElement &&
+						now.isConnected
+					) {
 						return;
 					}
 					const next = options.fallback(lost);

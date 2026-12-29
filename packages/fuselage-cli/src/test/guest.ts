@@ -69,6 +69,7 @@ const compileProgram = (source: string): Effect.Effect<GuestProgram> =>
 					resolve: {
 						alias: [
 							{ find: /^@norbital-ai\/fuselage$/, replacement: resolve(root, 'src/index.ts') },
+							{ find: /^@norbital-ai\/fuselage\/pure$/, replacement: resolve(root, 'src/pure.ts') },
 							{
 								find: /^@norbital-ai\/fuselage\/errors$/,
 								replacement: resolve(root, 'src/decl/errors.ts')

@@ -5,7 +5,17 @@
 // component CSS the virtual style module reads from `meta`), so the output is unchanged.
 import type { Options } from '@sveltejs/vite-plugin-svelte';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	statSync,
+	unlinkSync,
+	utimesSync,
+	writeFileSync
+} from 'node:fs';
 import { join } from 'node:path';
 import { Schema } from 'effect';
 import type { Plugin } from 'vite';
@@ -43,9 +53,35 @@ const TOOLCHAIN = [
 	import.meta.resolve('@sveltejs/vite-plugin-svelte')
 ];
 
-/** `svelte(options)` with its compile step cached in `dir`. */
-// ponytail: entries are never pruned (~14 KB each; an edited component adds one), so a long-lived checkout grows; prune
-// by age when that matters. A sandbox build only hits when its `.norbital/cache` outlives the build.
+const MAX_ENTRIES = 2048;
+const prunedDirs = new Set<string>();
+
+/** Evicts least-recently-used compile cache entries when `dir` exceeds `MAX_ENTRIES`, once per process. */
+const pruneLru = (dir: string): void => {
+	if (prunedDirs.has(dir)) return;
+	prunedDirs.add(dir);
+	const files = readdirSync(dir).filter((name) => name.endsWith('.json'));
+	if (files.length <= MAX_ENTRIES) return;
+	const entries: Array<{ readonly file: string; readonly mtimeMs: number }> = [];
+	for (const name of files) {
+		const file = join(dir, name);
+		try {
+			entries.push({ file, mtimeMs: statSync(file).mtimeMs });
+		} catch {
+			// fuselage-check:allow empty-catch -- concurrent build may have removed or renamed entry
+		}
+	}
+	entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
+	for (const stale of entries.slice(MAX_ENTRIES)) {
+		try {
+			unlinkSync(stale.file);
+		} catch {
+			// fuselage-check:allow empty-catch -- concurrent build may have already pruned entry
+		}
+	}
+};
+
+/** `svelte(options)` with its compile step cached in `dir` with bounded LRU eviction (`MAX_ENTRIES`). */
 // repository-health:allow EFF3 -- Vite resolves a Promise plugin option; the compiler loads only when a build needs it.
 export async function cachedSvelte(options: Partial<Options>, dir: string): Promise<Plugin[]> {
 	mkdirSync(dir, { recursive: true });
@@ -74,13 +110,22 @@ export async function cachedSvelte(options: Partial<Options>, dir: string): Prom
 				.digest('hex');
 			const file = join(dir, `${key}.json`);
 			const hit = existsSync(file) ? cached(readFileSync(file, 'utf8')) : undefined;
-			if (hit?._tag === 'Some') return hit.value;
+			if (hit?._tag === 'Some') {
+				const now = new Date();
+				try {
+					utimesSync(file, now, now);
+				} catch {
+					// fuselage-check:allow empty-catch -- best-effort LRU touch
+				}
+				return hit.value;
+			}
 			const result = await compile.call(this, code, id, meta);
 			if (result !== undefined && result !== null && typeof result === 'object') {
 				// written whole, then renamed: a concurrent build never reads half an entry
 				const temporary = `${file}.${process.pid}.${randomUUID()}`;
 				writeFileSync(temporary, JSON.stringify(result));
 				renameSync(temporary, file);
+				pruneLru(dir);
 			}
 			return result;
 		};

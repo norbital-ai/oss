@@ -29,7 +29,11 @@ const named = (tools: readonly McpTool[], server: string, name: string): McpTool
 		return `Two connections are named '${server}': an administrator renames one of them in Settings.`;
 	if (tool !== undefined) return tool;
 	return held.length === 0
-		? `No MCP server '${server}'. Yours: ${mcpServersOf(tools).map((one) => one.server).join(', ') || 'none'}.`
+		? `No MCP server '${server}'. Yours: ${
+				mcpServersOf(tools)
+					.map((one) => one.server)
+					.join(', ') || 'none'
+			}.`
 		: `${server} has no tool '${name}': describe_workspace 'mcp:${server}' lists its tools.`;
 };
 /** A tool whole, as its server describes it and its input. */
@@ -71,7 +75,9 @@ export function mcpReport(all: readonly McpTool[], asked: string): string {
 		`${first.label}: ${matched.length} of ${tools.length} tools${wanted.length === 0 ? '' : ` hold '${words.join(' ')}'`}. describe_workspace 'mcp:${server}.<tool>' gives one's input.`,
 		...lines,
 		...(more > 0
-			? [`${more} more: put words after the server's name to narrow them ('mcp:${server} <words>').`]
+			? [
+					`${more} more: put words after the server's name to narrow them ('mcp:${server} <words>').`
+				]
 			: [])
 	].join('\n');
 }
@@ -83,7 +89,8 @@ export const useTool = Effect.fnUntraced(function* (
 	given: Json | undefined,
 	hold: (input: Json) => ToolAnswer | undefined
 ) {
-	if (!Predicate.isObject(tool.input)) return err(`${tool.name} of ${tool.label} declares no input.`);
+	if (!Predicate.isObject(tool.input))
+		return err(`${tool.name} of ${tool.label} declares no input.`);
 	const input = validatorFor(x.validators, tool.input)(given);
 	if (typeof input === 'string') return err(`${input}\n${toolCard(tool)}`);
 	if (!isObj(input)) return err('input is an object.');

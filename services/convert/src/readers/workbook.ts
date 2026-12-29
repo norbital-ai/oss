@@ -5,7 +5,16 @@ import { inflateRawSync } from 'node:zlib';
 import { openFile, type SheetResult } from 'calamine-node';
 import { Effect, Schema } from 'effect';
 import type { Images } from '../blocks.ts';
-import { cellCount, letters, MAX_CELLS, sheet, type Anchor, type Formula, type Sheet, type Value } from '../sheets.ts';
+import {
+	cellCount,
+	letters,
+	MAX_CELLS,
+	sheet,
+	type Anchor,
+	type Formula,
+	type Sheet,
+	type Value
+} from '../sheets.ts';
 
 const IMAGE: Record<string, string> = {
 	png: 'image/png',
@@ -34,7 +43,9 @@ function unzip(zip: Uint8Array): Map<string, () => Buffer> {
 			const data = zip
 				.subarray(local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true))
 				.subarray(0, size);
-			return method === 0 ? Buffer.from(data) : inflateRawSync(data, { maxOutputLength: MAX_ENTRY_BYTES });
+			return method === 0
+				? Buffer.from(data)
+				: inflateRawSync(data, { maxOutputLength: MAX_ENTRY_BYTES });
 		});
 	}
 	return entries;
@@ -46,14 +57,18 @@ const posix = (base: string, relative: string) => {
 		else if (part !== '.') parts.push(part);
 	return parts.join('/');
 };
-const attr = (tag: string, name: string) => new RegExp(`(?:^|\\s)(?:\\w+:)?${name}="([^"]*)"`).exec(tag)?.[1];
-const tags = (xml: string, name: string) => xml.match(new RegExp(`<(?:\\w+:)?${name}\\b[^>]*>`, 'g')) ?? [];
+const attr = (tag: string, name: string) =>
+	new RegExp(`(?:^|\\s)(?:\\w+:)?${name}="([^"]*)"`).exec(tag)?.[1];
+const tags = (xml: string, name: string) =>
+	xml.match(new RegExp(`<(?:\\w+:)?${name}\\b[^>]*>`, 'g')) ?? [];
 /** A part's relationships: id to package path. */
 const relations = (zip: Map<string, () => Buffer>, part: string) => {
 	const file = posix(part, `_rels/${part.split('/').pop()}.rels`);
 	return new Map(
 		tags(zip.get(file)?.().toString('utf8') ?? '', 'Relationship').flatMap((tag) =>
-			attr(tag, 'TargetMode') === 'External' ? [] : [[attr(tag, 'Id') ?? '', posix(part, attr(tag, 'Target') ?? '')]]
+			attr(tag, 'TargetMode') === 'External'
+				? []
+				: [[attr(tag, 'Id') ?? '', posix(part, attr(tag, 'Target') ?? '')]]
 		)
 	);
 };
@@ -67,12 +82,17 @@ function pictures(bytes: Uint8Array, images: Images) {
 		const path = sheets.get(attr(tag, 'id') ?? ''),
 			ws = path === undefined ? '' : (zip.get(path)?.().toString('utf8') ?? ''),
 			drawing = tags(ws, 'drawing')[0],
-			part = path === undefined || drawing === undefined ? undefined : relations(zip, path).get(attr(drawing, 'id') ?? ''),
+			part =
+				path === undefined || drawing === undefined
+					? undefined
+					: relations(zip, path).get(attr(drawing, 'id') ?? ''),
 			drawn = part === undefined ? undefined : zip.get(part)?.().toString('utf8');
 		if (drawn === undefined || part === undefined) continue;
 		const media = relations(zip, part),
 			anchors: Anchor[] = [];
-		for (const [anchor] of drawn.matchAll(/<(?:\w+:)?(twoCellAnchor|oneCellAnchor)\b[\s\S]*?<\/(?:\w+:)?\1>/g)) {
+		for (const [anchor] of drawn.matchAll(
+			/<(?:\w+:)?(twoCellAnchor|oneCellAnchor)\b[\s\S]*?<\/(?:\w+:)?\1>/g
+		)) {
 			const blip = tags(anchor, 'blip')[0],
 				target = blip === undefined ? undefined : media.get(attr(blip, 'embed') ?? ''),
 				mime = IMAGE[target?.split('.').pop()?.toLowerCase() ?? ''],
@@ -85,7 +105,10 @@ function pictures(bytes: Uint8Array, images: Images) {
 	}
 	return found;
 }
-const Special = Schema.Struct({ kind: Schema.String, value: Schema.Union([Schema.String, Schema.Number]) });
+const Special = Schema.Struct({
+	kind: Schema.String,
+	value: Schema.Union([Schema.String, Schema.Number])
+});
 const pad = (n: number | undefined, width = 2) => String(n ?? 0).padStart(width, '0');
 /** A datetime as ISO: a date, a date and time, or a time alone (a serial below one day). */
 const iso = (serial: number, calendar: readonly number[]) => {
@@ -98,7 +121,8 @@ const Calendar = Schema.Struct({ value: Schema.Number, calendar: Schema.Array(Sc
 /** A cell as the model's value: an empty string is an empty cell; an integer past a double stays exact, as text. */
 const value = (cell: unknown): Value => {
 	if (cell === '' || cell === null || cell === undefined) return null;
-	if (typeof cell === 'string' || typeof cell === 'number' || typeof cell === 'boolean') return cell;
+	if (typeof cell === 'string' || typeof cell === 'number' || typeof cell === 'boolean')
+		return cell;
 	if (!Schema.is(Special)(cell)) return null;
 	if (cell.kind === 'datetime' && Schema.is(Calendar)(cell)) return iso(cell.value, cell.calendar);
 	return cell.value;
@@ -127,11 +151,21 @@ export const workbook = (path: string, images: Images) =>
 			for (const info of book.sheets) {
 				if (info.kind !== 'worksheet') continue;
 				const one = await book.readSheet(info.index, { maxCells: remaining });
-				const expressions = await book.readSheet(info.index, { content: 'formulas', includeMergedCells: false, maxCells: remaining });
+				const expressions = await book.readSheet(info.index, {
+					content: 'formulas',
+					includeMergedCells: false,
+					maxCells: remaining
+				});
 				const { row, column } = one.origin ?? { row: 0, column: 0 };
-				const height = Math.max(row + one.rowCount, (expressions.origin?.row ?? 0) + expressions.rowCount);
-				const width = Math.max(column + one.columnCount, (expressions.origin?.column ?? 0) + expressions.columnCount,
-					(one.mergedCells ?? []).reduce((n, m) => Math.max(n, m.end.column + 1), 0));
+				const height = Math.max(
+					row + one.rowCount,
+					(expressions.origin?.row ?? 0) + expressions.rowCount
+				);
+				const width = Math.max(
+					column + one.columnCount,
+					(expressions.origin?.column ?? 0) + expressions.columnCount,
+					(one.mergedCells ?? []).reduce((n, m) => Math.max(n, m.end.column + 1), 0)
+				);
 				// Calamine bounds the used range. Also count the blanks before its origin and between ranges.
 				remaining -= cellCount(height, width, remaining);
 				const grid = Array.from({ length: height }, (_, r) => {
@@ -152,5 +186,6 @@ export const workbook = (path: string, images: Images) =>
 			}
 			return { sheets };
 		},
-		catch: (cause) => cause instanceof Error ? cause : new Error('The workbook could not be read.')
+		catch: (cause) =>
+			cause instanceof Error ? cause : new Error('The workbook could not be read.')
 	});

@@ -26,7 +26,11 @@ export function linesOf(words: readonly Word[]): Word[][] {
 	for (const w of [...words].sort((p, q) => q.y - p.y)) {
 		const line = lines.at(-1);
 		const head = line?.[0];
-		if (line !== undefined && head !== undefined && Math.abs(head.y - w.y) <= 0.35 * Math.max(head.size, w.size))
+		if (
+			line !== undefined &&
+			head !== undefined &&
+			Math.abs(head.y - w.y) <= 0.35 * Math.max(head.size, w.size)
+		)
 			line.push(w);
 		else lines.push([w]);
 	}
@@ -43,28 +47,40 @@ const glued = (line: readonly Word[], i: number) => {
 /** A line as inline HTML: words a space apart (touching ones joined), bold and italic runs wrapped (a heading's bold is its own). */
 const htmlOf = (line: readonly Word[], heading = false) => {
 	let out = '';
-	for (let i = 0; i < line.length; ) {
+	for (let i = 0; i < line.length;) {
 		const w = line[i];
 		if (w === undefined) break;
 		let j = i;
 		let run = '';
 		for (; j < line.length; j++) {
 			const next = line[j];
-			if (next === undefined || (!heading && next.bold !== w.bold) || next.italic !== w.italic) break;
+			if (next === undefined || (!heading && next.bold !== w.bold) || next.italic !== w.italic)
+				break;
 			run += (j > i && !glued(line, j) ? ' ' : '') + escape(next.text);
 		}
-		out += (i > 0 && !glued(line, i) ? ' ' : '') + inline(run, { strong: w.bold && !heading, em: w.italic });
+		out +=
+			(i > 0 && !glued(line, i) ? ' ' : '') +
+			inline(run, { strong: w.bold && !heading, em: w.italic });
 		i = j;
 	}
 	return out;
 };
-const joined = (line: readonly Word[]) => line.reduce((s, w, i) => s + (i > 0 && !glued(line, i) ? ' ' : '') + w.text, '');
+const joined = (line: readonly Word[]) =>
+	line.reduce((s, w, i) => s + (i > 0 && !glued(line, i) ? ' ' : '') + w.text, '');
 const cell = (words: readonly Word[], colspan = 1, rowspan = 1, nested: Block[] = []): Cell => {
-	const t = linesOf(words).map((l) => htmlOf(l)).join(' ');
-	return { header: false, colspan, rowspan, blocks: [...(t ? [{ t: 'p' as const, html: t }] : []), ...nested] };
+	const t = linesOf(words)
+		.map((l) => htmlOf(l))
+		.join(' ');
+	return {
+		header: false,
+		colspan,
+		rowspan,
+		blocks: [...(t ? [{ t: 'p' as const, html: t }] : []), ...nested]
+	};
 };
 const centre = (w: Word) => ({ x: (w.x0 + w.x1) / 2, y: w.y + 0.3 * w.size });
-const inside = (b: Box, x: number, y: number) => x >= b.x0 - TOL && x <= b.x1 + TOL && y >= b.y0 - TOL && y <= b.y1 + TOL;
+const inside = (b: Box, x: number, y: number) =>
+	x >= b.x0 - TOL && x <= b.x1 + TOL && y >= b.y0 - TOL && y <= b.y1 + TOL;
 
 // ---------- rules and pictures ----------
 /** Values within TOL of the previous one share the first one's value. */
@@ -83,13 +99,22 @@ const nearest = (grid: number[], x: number) => {
 	return grid.reduce((b, g) => (Math.abs(g - x) < Math.abs(b - x) ? g : b), first);
 };
 /** Collinear and touching segments joined. */
-function merge<S>(segs: S[], at: (s: S) => number, lo: (s: S) => number, hi: (s: S) => number, make: (at: number, lo: number, hi: number) => S) {
+function merge<S>(
+	segs: S[],
+	at: (s: S) => number,
+	lo: (s: S) => number,
+	hi: (s: S) => number,
+	make: (at: number, lo: number, hi: number) => S
+) {
 	const grid = snap(segs.map(at));
-	const sorted = segs.map((s) => make(nearest(grid, at(s)), lo(s), hi(s))).sort((a, b) => at(a) - at(b) || lo(a) - lo(b));
+	const sorted = segs
+		.map((s) => make(nearest(grid, at(s)), lo(s), hi(s)))
+		.sort((a, b) => at(a) - at(b) || lo(a) - lo(b));
 	const out: S[] = [];
 	for (const s of sorted) {
 		const last = out.at(-1);
-		if (last && at(last) === at(s) && lo(s) <= hi(last) + TOL) out[out.length - 1] = make(at(last), lo(last), Math.max(hi(last), hi(s)));
+		if (last && at(last) === at(s) && lo(s) <= hi(last) + TOL)
+			out[out.length - 1] = make(at(last), lo(last), Math.max(hi(last), hi(s)));
 		else out.push(s);
 	}
 	return out;
@@ -98,8 +123,20 @@ function merge<S>(segs: S[], at: (s: S) => number, lo: (s: S) => number, hi: (s:
 type Grid = { box: Box; cols: number[]; rows: Cell[][]; words: Word[] };
 /** Ruled tables: each connected set of rules is a grid; the words inside it fill its cells. A grid that is not clean holds none. */
 export function lattice(rules: { h: H[]; v: V[] }, words: readonly Word[]): Grid[] {
-	const hs = merge(rules.h, (s) => s.y, (s) => s.x0, (s) => s.x1, (y, x0, x1) => ({ y, x0, x1 }));
-	const vs = merge(rules.v, (s) => s.x, (s) => s.y0, (s) => s.y1, (x, y0, y1) => ({ x, y0, y1 }));
+	const hs = merge(
+		rules.h,
+		(s) => s.y,
+		(s) => s.x0,
+		(s) => s.x1,
+		(y, x0, x1) => ({ y, x0, x1 })
+	);
+	const vs = merge(
+		rules.v,
+		(s) => s.x,
+		(s) => s.y0,
+		(s) => s.y1,
+		(x, y0, y1) => ({ x, y0, y1 })
+	);
 	// ponytail: O(h·v) component search; a page of thousands of rules (a vector drawing) is skipped rather than gridded.
 	if (hs.length * vs.length > 250_000) return [];
 	const parent = [...hs, ...vs].map((_, i) => i);
@@ -109,17 +146,30 @@ export function lattice(rules: { h: H[]; v: V[] }, words: readonly Word[]): Grid
 	};
 	hs.forEach((h, i) =>
 		vs.forEach((v, j) => {
-			if (v.x >= h.x0 - TOL && v.x <= h.x1 + TOL && h.y >= v.y0 - TOL && h.y <= v.y1 + TOL) parent[find(i)] = find(hs.length + j);
+			if (v.x >= h.x0 - TOL && v.x <= h.x1 + TOL && h.y >= v.y0 - TOL && h.y <= v.y1 + TOL)
+				parent[find(i)] = find(hs.length + j);
 		})
 	);
 	const groups = new Map<number, { h: H[]; v: V[] }>();
 	hs.forEach((h, i) => groups.get(find(i))?.h.push(h) ?? groups.set(find(i), { h: [h], v: [] }));
-	vs.forEach((v, j) => groups.get(find(hs.length + j))?.v.push(v) ?? groups.set(find(hs.length + j), { h: [], v: [v] }));
+	vs.forEach(
+		(v, j) =>
+			groups.get(find(hs.length + j))?.v.push(v) ??
+			groups.set(find(hs.length + j), { h: [], v: [v] })
+	);
 	const comps = [...groups.values()]
 		.filter((g) => g.h.length >= 2 && g.v.length >= 2)
 		.flatMap((g) => {
-			const xs = snap([...g.v.map((v) => v.x), Math.min(...g.h.map((h) => h.x0)), Math.max(...g.h.map((h) => h.x1))]);
-			const ys = snap([...g.h.map((h) => h.y), Math.min(...g.v.map((v) => v.y0)), Math.max(...g.v.map((v) => v.y1))]).reverse();
+			const xs = snap([
+				...g.v.map((v) => v.x),
+				Math.min(...g.h.map((h) => h.x0)),
+				Math.max(...g.h.map((h) => h.x1))
+			]);
+			const ys = snap([
+				...g.h.map((h) => h.y),
+				Math.min(...g.v.map((v) => v.y0)),
+				Math.max(...g.v.map((v) => v.y1))
+			]).reverse();
 			const x0 = xs[0],
 				x1 = xs.at(-1),
 				y0 = ys.at(-1),
@@ -128,15 +178,33 @@ export function lattice(rules: { h: H[]; v: V[] }, words: readonly Word[]): Grid
 				? []
 				: [{ ...g, xs, ys, box: { x0, x1, y0, y1 } }];
 		})
-		.sort((a, b) => (a.box.x1 - a.box.x0) * (a.box.y1 - a.box.y0) - (b.box.x1 - b.box.x0) * (b.box.y1 - b.box.y0));
+		.sort(
+			(a, b) =>
+				(a.box.x1 - a.box.x0) * (a.box.y1 - a.box.y0) -
+				(b.box.x1 - b.box.x0) * (b.box.y1 - b.box.y0)
+		);
 	const taken = new Set<Word>();
 	const tables: (Grid & { nested?: boolean })[] = [];
 	for (const g of comps) {
 		const covered = (x: number, top: number, bottom: number) =>
-			g.v.reduce((s, v) => s + (Math.abs(v.x - x) <= TOL ? Math.max(0, Math.min(v.y1, top) - Math.max(v.y0, bottom)) : 0), 0) >=
+			g.v.reduce(
+				(s, v) =>
+					s +
+					(Math.abs(v.x - x) <= TOL
+						? Math.max(0, Math.min(v.y1, top) - Math.max(v.y0, bottom))
+						: 0),
+				0
+			) >=
 			0.5 * (top - bottom);
 		const coveredH = (y: number, left: number, right: number) =>
-			g.h.reduce((s, h) => s + (Math.abs(h.y - y) <= TOL ? Math.max(0, Math.min(h.x1, right) - Math.max(h.x0, left)) : 0), 0) >=
+			g.h.reduce(
+				(s, h) =>
+					s +
+					(Math.abs(h.y - y) <= TOL
+						? Math.max(0, Math.min(h.x1, right) - Math.max(h.x0, left))
+						: 0),
+				0
+			) >=
 			0.5 * (right - left);
 		// A rule that bounds no cell anywhere (a tick, a short underline) is no boundary.
 		const ys = g.ys.filter(
@@ -173,15 +241,26 @@ export function lattice(rules: { h: H[]; v: V[] }, words: readonly Word[]): Grid
 				const xLeft = xs[c];
 				const xRight = xs[c + 1];
 				if (xLeft === undefined || xRight === undefined) continue;
-				if (c + 1 < nC && !covered(xRight, yTop, yBot)) cells[root(r * nC + c + 1)] = root(r * nC + c);
-				if (r + 1 < nR && !coveredH(yBot, xLeft, xRight)) cells[root((r + 1) * nC + c)] = root(r * nC + c);
+				if (c + 1 < nC && !covered(xRight, yTop, yBot))
+					cells[root(r * nC + c + 1)] = root(r * nC + c);
+				if (r + 1 < nR && !coveredH(yBot, xLeft, xRight))
+					cells[root((r + 1) * nC + c)] = root(r * nC + c);
 			}
 		}
-		const span = new Map<number, { r0: number; r1: number; c0: number; c1: number; n: number; words: Word[]; nested: Block[] }>();
+		const span = new Map<
+			number,
+			{ r0: number; r1: number; c0: number; c1: number; n: number; words: Word[]; nested: Block[] }
+		>();
 		for (let i = 0; i < nR * nC; i++) {
 			const [r, c, k] = [Math.floor(i / nC), i % nC, root(i)];
 			const s = span.get(k) ?? { r0: r, r1: r, c0: c, c1: c, n: 0, words: [], nested: [] };
-			span.set(k, { ...s, r1: Math.max(s.r1, r), c0: Math.min(s.c0, c), c1: Math.max(s.c1, c), n: s.n + 1 });
+			span.set(k, {
+				...s,
+				r1: Math.max(s.r1, r),
+				c0: Math.min(s.c0, c),
+				c1: Math.max(s.c1, c),
+				n: s.n + 1
+			});
 		}
 		const bx0 = xs[0],
 			bx1 = xs[nC],
@@ -190,8 +269,20 @@ export function lattice(rules: { h: H[]; v: V[] }, words: readonly Word[]): Grid
 		if (bx0 === undefined || bx1 === undefined || by0 === undefined || by1 === undefined) continue;
 		const box: Box = { x0: bx0, x1: bx1, y0: by0, y1: by1 };
 		const slot = (x: number, y: number) => {
-			const c = Math.min(nC - 1, Math.max(0, xs.findLastIndex((v) => v <= x)));
-			const r = Math.min(nR - 1, Math.max(0, ys.findLastIndex((v) => v >= y)));
+			const c = Math.min(
+				nC - 1,
+				Math.max(
+					0,
+					xs.findLastIndex((v) => v <= x)
+				)
+			);
+			const r = Math.min(
+				nR - 1,
+				Math.max(
+					0,
+					ys.findLastIndex((v) => v >= y)
+				)
+			);
 			return span.get(root(r * nC + c));
 		};
 		let clean = [...span.values()].every((s) => s.n === (s.r1 - s.r0 + 1) * (s.c1 - s.c0 + 1));
@@ -206,7 +297,11 @@ export function lattice(rules: { h: H[]; v: V[] }, words: readonly Word[]): Grid
 			const slack = 0.25 * w.size;
 			const leftEdge = xs[s.c0];
 			const rightEdge = xs[s.c1 + 1];
-			if ((leftEdge !== undefined && w.x0 < leftEdge - slack && s.c0 > 0) || (rightEdge !== undefined && w.x1 > rightEdge + slack && s.c1 + 1 < nC)) clean = false;
+			if (
+				(leftEdge !== undefined && w.x0 < leftEdge - slack && s.c0 > 0) ||
+				(rightEdge !== undefined && w.x1 > rightEdge + slack && s.c1 + 1 < nC)
+			)
+				clean = false;
 			s.words.push(w);
 		}
 		// Text a space apart in two cells, or over other text, or running on past the grid's edge, crosses a rule.
@@ -214,14 +309,41 @@ export function lattice(rules: { h: H[]; v: V[] }, words: readonly Word[]): Grid
 			l.forEach((w, i) => {
 				const prev = l[i - 1];
 				const gap = prev ? w.x0 - prev.x1 : Infinity;
-				if (gap < -1 || (prev && gap < 0.3 * w.size && slot(centre(w).x, centre(w).y) !== slot(centre(prev).x, centre(prev).y))) clean = false;
+				if (
+					gap < -1 ||
+					(prev &&
+						gap < 0.3 * w.size &&
+						slot(centre(w).x, centre(w).y) !== slot(centre(prev).x, centre(prev).y))
+				)
+					clean = false;
 			});
 		const own = new Set(mine);
 		const near = (w: Word, o: Word) =>
-			!own.has(o) && !taken.has(o) && Math.abs(o.y - w.y) <= 0.35 * w.size && (Math.abs(o.x0 - w.x1) < 0.3 * w.size || Math.abs(w.x0 - o.x1) < 0.3 * w.size);
-		if (mine.some((w) => (w.x1 > box.x1 - 2 * w.size || w.x0 < box.x0 + 2 * w.size) && words.some((o) => near(w, o)))) clean = false;
-		const inner = tables.filter((t) => !t.nested && t.box.x0 >= box.x0 - TOL && t.box.x1 <= box.x1 + TOL && t.box.y0 >= box.y0 - TOL && t.box.y1 <= box.y1 + TOL);
-		const filled = [...span.values()].filter((s) => s.words.length > 0 || inner.some((t) => slot((t.box.x0 + t.box.x1) / 2, (t.box.y0 + t.box.y1) / 2) === s)).length;
+			!own.has(o) &&
+			!taken.has(o) &&
+			Math.abs(o.y - w.y) <= 0.35 * w.size &&
+			(Math.abs(o.x0 - w.x1) < 0.3 * w.size || Math.abs(w.x0 - o.x1) < 0.3 * w.size);
+		if (
+			mine.some(
+				(w) =>
+					(w.x1 > box.x1 - 2 * w.size || w.x0 < box.x0 + 2 * w.size) &&
+					words.some((o) => near(w, o))
+			)
+		)
+			clean = false;
+		const inner = tables.filter(
+			(t) =>
+				!t.nested &&
+				t.box.x0 >= box.x0 - TOL &&
+				t.box.x1 <= box.x1 + TOL &&
+				t.box.y0 >= box.y0 - TOL &&
+				t.box.y1 <= box.y1 + TOL
+		);
+		const filled = [...span.values()].filter(
+			(s) =>
+				s.words.length > 0 ||
+				inner.some((t) => slot((t.box.x0 + t.box.x1) / 2, (t.box.y0 + t.box.y1) / 2) === s)
+		).length;
 		// Mostly empty cells are a chart's grid or a blank form, not a table; an unclean grid stays text.
 		if (!clean || filled < 2 || filled < 0.4 * span.size) continue;
 		for (const t of inner) {
@@ -253,20 +375,27 @@ const chunksOf = (line: readonly Word[]) => {
 	});
 	return out;
 };
-const extent = (ws: readonly Word[]) => ({ x0: Math.min(...ws.map((w) => w.x0)), x1: Math.max(...ws.map((w) => w.x1)) });
+const extent = (ws: readonly Word[]) => ({
+	x0: Math.min(...ws.map((w) => w.x0)),
+	x1: Math.max(...ws.map((w) => w.x1))
+});
 
 /**
  * Unruled tables: runs of ≥ 3 lines of ≥ 2 chunks that share columns and hold short cells, with no vertical rule
  * between them (a chart's axis labels have its frame there). A run with any line astray stays text.
  */
 export function stream(words: readonly Word[], v: readonly V[] = []): Grid[] {
-	const lines = linesOf(words.filter((w) => !w.rotated)).map((l) => ({ words: l, chunks: chunksOf(l) }));
+	const lines = linesOf(words.filter((w) => !w.rotated)).map((l) => ({
+		words: l,
+		chunks: chunksOf(l)
+	}));
 	const runs: (typeof lines)[] = [];
 	lines.forEach((l, i) => {
 		const prev = lines[i - 1];
 		const prevHead = prev?.words[0];
 		const head = l.words[0];
-		const near = prevHead !== undefined && head !== undefined && prevHead.y - head.y <= 2.2 * head.size;
+		const near =
+			prevHead !== undefined && head !== undefined && prevHead.y - head.y <= 2.2 * head.size;
 		if (l.chunks.length < 2) return;
 		const lastRun = runs.at(-1);
 		if (near && lastRun !== undefined && lastRun.at(-1) === prev) lastRun.push(l);
@@ -300,7 +429,15 @@ export function stream(words: readonly Word[], v: readonly V[] = []): Grid[] {
 			y0: Math.min(...all.map((w) => w.y - 0.3 * w.size)),
 			y1: Math.max(...all.map((w) => w.y + w.size))
 		};
-		if (v.some((r) => r.x > box.x0 + TOL && r.x < box.x1 - TOL && Math.min(r.y1, box.y1) - Math.max(r.y0, box.y0) >= 0.5 * (box.y1 - box.y0))) continue;
+		if (
+			v.some(
+				(r) =>
+					r.x > box.x0 + TOL &&
+					r.x < box.x1 - TOL &&
+					Math.min(r.y1, box.y1) - Math.max(r.y0, box.y0) >= 0.5 * (box.y1 - box.y0)
+			)
+		)
+			continue;
 		const rows: Cell[][] = [];
 		let clean = true;
 		for (const l of run) {
@@ -336,7 +473,11 @@ const NUMBER = /^(\(?\d{1,3}[.)]|\(?[a-zA-Z][.)]|\([ivxIVX]{1,4}\))$/;
 /** The body text's size: the one most characters are set in. */
 export function bodySize(words: readonly Word[]) {
 	const chars = new Map<number, number>();
-	for (const w of words) chars.set(Math.round(w.size * 2) / 2, (chars.get(Math.round(w.size * 2) / 2) ?? 0) + w.text.length);
+	for (const w of words)
+		chars.set(
+			Math.round(w.size * 2) / 2,
+			(chars.get(Math.round(w.size * 2) / 2) ?? 0) + w.text.length
+		);
 	return [...chars].reduce((a, b) => (b[1] > a[1] ? b : a), [10, 0])[0];
 }
 /**
@@ -353,25 +494,42 @@ function textBlocks(lines: readonly Line[], body: number, levels: readonly numbe
 		const gap = prev ? prev.y - l.y : 0;
 		const firstLine = g?.lines[0];
 		const secondLine = g?.lines[1];
-		const lead = firstLine !== undefined && secondLine !== undefined ? firstLine.y - secondLine.y : 0;
+		const lead =
+			firstLine !== undefined && secondLine !== undefined ? firstLine.y - secondLine.y : 0;
 		const firstWord = l.words[0];
 		if (firstWord === undefined) continue;
 		const first = firstWord.text;
 		const secondWord = l.words[1];
 		const marker = secondWord !== undefined && (BULLET.test(first) || NUMBER.test(first));
-		const near = prev !== undefined && gap > 0.3 * l.size && gap <= Math.max(1.5 * l.size, lead + 0.25 * l.size) && Math.abs(prev.size - l.size) <= 0.5 && prev.bold === l.bold;
+		const near =
+			prev !== undefined &&
+			gap > 0.3 * l.size &&
+			gap <= Math.max(1.5 * l.size, lead + 0.25 * l.size) &&
+			Math.abs(prev.size - l.size) <= 0.5 &&
+			prev.bold === l.bold;
 		if (
 			g &&
 			near &&
 			!marker &&
-			(g.marker ? l.x0 >= g.indent - 0.5 * l.size : g.lines.length === 1 ? l.x0 <= g.indent + l.size : Math.abs(l.x0 - g.indent) <= l.size)
+			(g.marker
+				? l.x0 >= g.indent - 0.5 * l.size
+				: g.lines.length === 1
+					? l.x0 <= g.indent + l.size
+					: Math.abs(l.x0 - g.indent) <= l.size)
 		) {
 			if (!g.marker && g.lines.length === 1) g.indent = Math.min(g.indent, l.x0);
 			g.lines.push(l);
-		} else groups.push({ lines: [l], marker, ordered: marker && NUMBER.test(first), indent: marker && secondWord !== undefined ? secondWord.x0 : l.x0 });
+		} else
+			groups.push({
+				lines: [l],
+				marker,
+				ordered: marker && NUMBER.test(first),
+				indent: marker && secondWord !== undefined ? secondWord.x0 : l.x0
+			});
 	}
 	const out: Block[] = [];
-	const bold = (g: Group | undefined) => g !== undefined && !g.marker && g.lines.every((l) => l.bold);
+	const bold = (g: Group | undefined) =>
+		g !== undefined && !g.marker && g.lines.every((l) => l.bold);
 	for (const [i, g] of groups.entries()) {
 		const text = g.lines.map((l) => joined(l.words)).join(' ');
 		const size = Math.max(...g.lines.map((l) => l.size));
@@ -379,7 +537,11 @@ function textBlocks(lines: readonly Line[], body: number, levels: readonly numbe
 		const level =
 			short && size >= body * 1.15
 				? Math.min(6, levels.findIndex((s) => size >= s - 0.25) + 1)
-				: short && bold(g) && groups[i + 1] !== undefined && !bold(groups[i + 1]) && !/[.,;:]$/.test(text)
+				: short &&
+					  bold(g) &&
+					  groups[i + 1] !== undefined &&
+					  !bold(groups[i + 1]) &&
+					  !/[.,;:]$/.test(text)
 					? Math.min(6, levels.length + 1)
 					: 0;
 		const html = g.lines.map((l) => htmlOf(l.words, level > 0)).join(' ');
@@ -434,7 +596,8 @@ function continued(pages: readonly Page[]): Placed[][] {
 				open = { cols: t.cols, rows: t.rows };
 				placed = { box: t.box, block: { t: 'table', rows: open.rows } };
 			}
-			const last = i === sorted.length - 1 && free(t).every((w) => w.y >= t.box.y0 || w.y <= p.view.y0 + band);
+			const last =
+				i === sorted.length - 1 && free(t).every((w) => w.y >= t.box.y0 || w.y <= p.view.y0 + band);
 			if (!last) open = undefined;
 			return placed;
 		});
@@ -459,7 +622,8 @@ export function order(pieces: readonly Piece[]): Piece[][] {
 	let low = Infinity;
 	byTop.forEach((q, i) => {
 		const gap = i > 0 ? low - q.y1 : 0;
-		if (gap > 0 && gap > (best?.gap ?? 0)) best = { gap, parts: [byTop.slice(0, i), byTop.slice(i)] };
+		if (gap > 0 && gap > (best?.gap ?? 0))
+			best = { gap, parts: [byTop.slice(0, i), byTop.slice(i)] };
 		low = Math.min(low, q.y0);
 	});
 	const byLeft = [...pieces].sort((a, b) => a.x0 - b.x0);
@@ -467,7 +631,8 @@ export function order(pieces: readonly Piece[]): Piece[][] {
 	byLeft.forEach((q, i) => {
 		const gap = i > 0 ? q.x0 - right : 0;
 		const parts: [Piece[], Piece[]] = [byLeft.slice(0, i), byLeft.slice(i)];
-		if (gap > 0 && gap > (best?.gap ?? 0) && prose(parts[0]) && prose(parts[1])) best = { gap, parts };
+		if (gap > 0 && gap > (best?.gap ?? 0) && prose(parts[0]) && prose(parts[1]))
+			best = { gap, parts };
 		right = Math.max(right, q.x1);
 	});
 	return best ? [...order(best.parts[0]), ...order(best.parts[1])] : [[...pieces]];
@@ -484,10 +649,15 @@ const POINTS = 72;
 const rangesOf = (pages: number) => {
 	const ranges = Math.max(1, Math.min(READERS, Math.ceil(pages / RANGE_PAGES))),
 		size = Math.ceil(pages / ranges);
-	return Array.from({ length: ranges }, (_, i) => [i * size + 1, Math.min(pages, (i + 1) * size)] as const);
+	return Array.from(
+		{ length: ranges },
+		(_, i) => [i * size + 1, Math.min(pages, (i + 1) * size)] as const
+	);
 };
 const pageCount = (path: string) =>
-	Effect.map(tool('pdfinfo', [path]), (info) => Number(/^Pages:\s+(\d+)/m.exec(info.toString('utf8'))?.[1] ?? 0));
+	Effect.map(tool('pdfinfo', [path]), (info) =>
+		Number(/^Pages:\s+(\d+)/m.exec(info.toString('utf8'))?.[1] ?? 0)
+	);
 type Stored = { page: number; width: number; height: number; object: string; file: string };
 /** The pictures of pages `first` to `last` as Poppler wrote them out, in painting order. */
 const stored = (path: string, first: number, last: number) =>
@@ -496,14 +666,28 @@ const stored = (path: string, first: number, last: number) =>
 			range = ['-f', `${first}`, '-l', `${last}`];
 		yield* tool('pdfimages', ['-png', '-j', ...range, path, join(dir, 'p')]);
 		const files = new Map(
-			(yield* Effect.tryPromise(() => readdir(dir))).map((name) => [Number(/-(\d+)\./.exec(name)?.[1]), name])
+			(yield* Effect.tryPromise(() => readdir(dir))).map((name) => [
+				Number(/-(\d+)\./.exec(name)?.[1]),
+				name
+			])
 		);
-		const list = (yield* tool('pdfimages', ['-list', ...range, path])).toString('utf8').split('\n').slice(2);
+		const list = (yield* tool('pdfimages', ['-list', ...range, path]))
+			.toString('utf8')
+			.split('\n')
+			.slice(2);
 		return list.flatMap((row): Stored[] => {
 			const [page, num, type, width, height, , , , , , object] = row.trim().split(/\s+/),
 				file = files.get(Number(num));
 			return type === 'image' && file !== undefined
-				? [{ page: Number(page), width: Number(width), height: Number(height), object: object ?? '0', file: join(dir, file) }]
+				? [
+						{
+							page: Number(page),
+							width: Number(width),
+							height: Number(height),
+							object: object ?? '0',
+							file: join(dir, file)
+						}
+					]
 				: [];
 		});
 	});
@@ -519,15 +703,22 @@ const rendered = (path: string, page: Pictured, paint: Paint, at: Box) => {
 		dpi = Math.max(36, Math.round(longest * POINTS)),
 		scale = dpi / POINTS;
 	return tool('pdftoppm', [
-		'-f', `${page.n}`,
-		'-l', `${page.n}`,
-		'-r', `${dpi}`,
+		'-f',
+		`${page.n}`,
+		'-l',
+		`${page.n}`,
+		'-r',
+		`${dpi}`,
 		'-png',
 		'-singlefile',
-		'-x', `${Math.round(at.x0 * scale)}`,
-		'-y', `${Math.round((page.height - at.y1) * scale)}`,
-		'-W', `${Math.round((at.x1 - at.x0) * scale)}`,
-		'-H', `${Math.round((at.y1 - at.y0) * scale)}`,
+		'-x',
+		`${Math.round(at.x0 * scale)}`,
+		'-y',
+		`${Math.round((page.height - at.y1) * scale)}`,
+		'-W',
+		`${Math.round((at.x1 - at.x0) * scale)}`,
+		'-H',
+		`${Math.round((at.y1 - at.y0) * scale)}`,
 		path
 	]);
 };
@@ -550,12 +741,24 @@ const planned = (pages: readonly Pictured[], files: readonly Stored[]) => {
 				[a = 0, b = 0, c = 0, d = 0] = paint.m;
 			return file === undefined || paint.width < MIN_PICTURE || paint.height < MIN_PICTURE
 				? []
-				: [{ page, paint, at: box(paint), file, upright: Math.abs(b) < 1e-6 && Math.abs(c) < 1e-6 && a > 0 && d < 0 }];
+				: [
+						{
+							page,
+							paint,
+							at: box(paint),
+							file,
+							upright: Math.abs(b) < 1e-6 && Math.abs(c) < 1e-6 && a > 0 && d < 0
+						}
+					];
 		});
 	});
 };
 
-export const readPdf = Effect.fn('Convert.pdf')(function* (path: string, images: Images, pictures: boolean) {
+export const readPdf = Effect.fn('Convert.pdf')(function* (
+	path: string,
+	images: Images,
+	pictures: boolean
+) {
 	const count = yield* pageCount(path),
 		pictured: Pictured[] = [],
 		found: Page[] = [];
@@ -570,7 +773,13 @@ export const readPdf = Effect.fn('Convert.pdf')(function* (path: string, images:
 					n: page.n,
 					view: { x0: 0, y0: 0, x1: page.width, y1: page.height },
 					words: page.words,
-					tables: [...ruled, ...stream(page.words.filter((w) => !used.has(w)), page.v)],
+					tables: [
+						...ruled,
+						...stream(
+							page.words.filter((w) => !used.has(w)),
+							page.v
+						)
+					],
 					pictures: []
 				};
 				if (pictures && page.paints.length > 0)
@@ -579,10 +788,17 @@ export const readPdf = Effect.fn('Convert.pdf')(function* (path: string, images:
 		{ concurrency: 'unbounded' }
 	);
 	if (pictured.length > 0) {
-		const files = yield* Effect.forEach(rangesOf(count), ([first, last]) => stored(path, first, last), {
-				concurrency: 'unbounded'
-			}),
-			plans = planned(pictured.sort((a, b) => a.n - b.n), files.flat());
+		const files = yield* Effect.forEach(
+				rangesOf(count),
+				([first, last]) => stored(path, first, last),
+				{
+					concurrency: 'unbounded'
+				}
+			),
+			plans = planned(
+				pictured.sort((a, b) => a.n - b.n),
+				files.flat()
+			);
 		const bytes = yield* Effect.forEach(
 			plans,
 			(plan) =>
@@ -596,10 +812,13 @@ export const readPdf = Effect.fn('Convert.pdf')(function* (path: string, images:
 		plans.forEach((plan, i) => {
 			const key = `${plan.file.object}|${plan.upright}`,
 				mime = plan.upright && plan.file.file.endsWith('.jpg') ? 'image/jpeg' : 'image/png',
-				src = (plan.file.object !== '0' && added.get(key)) || images.add(bytes[i] ?? new Uint8Array(), mime);
+				src =
+					(plan.file.object !== '0' && added.get(key)) ||
+					images.add(bytes[i] ?? new Uint8Array(), mime);
 			added.set(key, src);
 			const page = found[plan.page.n - 1];
-			if (page !== undefined) page.pictures.push({ box: plan.at, block: { t: 'img', src, alt: '' } });
+			if (page !== undefined)
+				page.pictures.push({ box: plan.at, block: { t: 'img', src, alt: '' } });
 		});
 	}
 	const pages = found.filter((p) => p !== undefined);
@@ -609,11 +828,21 @@ export const readPdf = Effect.fn('Convert.pdf')(function* (path: string, images:
 		return p.words.filter((w) => !inTable.has(w));
 	});
 	// The body is the size prose is set in: lines of a few words or more (labels and figures are shorter).
-	const sample = free.flatMap((ws) => linesOf(ws).filter((l) => l.length >= 6).flat());
+	const sample = free.flatMap((ws) =>
+		linesOf(ws)
+			.filter((l) => l.length >= 6)
+			.flat()
+	);
 	const body = bodySize(sample.length > 0 ? sample : free.flat());
 	const levels = [
 		...new Set(
-			free.flatMap((ws) => linesOf(ws).filter((l) => joined(l).length <= HEADING_CHARS).flatMap((l) => l.filter((w) => w.size >= body * 1.15).map((w) => Math.round(w.size * 2) / 2)))
+			free.flatMap((ws) =>
+				linesOf(ws)
+					.filter((l) => joined(l).length <= HEADING_CHARS)
+					.flatMap((l) =>
+						l.filter((w) => w.size >= body * 1.15).map((w) => Math.round(w.size * 2) / 2)
+					)
+			)
 		)
 	].sort((a, b) => b - a);
 	return pages.map((p, i): Block => {
@@ -626,14 +855,22 @@ export const readPdf = Effect.fn('Convert.pdf')(function* (path: string, images:
 				l.forEach((w, k) => {
 					const prev = k > 0 ? l[k - 1] : undefined;
 					const lastSeg = segs.at(-1);
-					if (prev !== undefined && lastSeg !== undefined && w.x0 - prev.x1 <= 1.5 * w.size) lastSeg.push(w);
+					if (prev !== undefined && lastSeg !== undefined && w.x0 - prev.x1 <= 1.5 * w.size)
+						lastSeg.push(w);
 					else segs.push([w]);
 				});
 				return segs.flatMap((ws) => {
 					const head = ws[0];
 					return head === undefined
 						? []
-						: [{ ...extent(ws), y0: head.y - 0.25 * head.size, y1: head.y + 0.75 * head.size, words: ws }];
+						: [
+								{
+									...extent(ws),
+									y0: head.y - 0.25 * head.size,
+									y1: head.y + 0.75 * head.size,
+									words: ws
+								}
+							];
 				});
 			}),
 			...pagePlaced.map((t) => ({ ...t.box, block: t.block })),
@@ -667,7 +904,10 @@ export const readPdf = Effect.fn('Convert.pdf')(function* (path: string, images:
 			t: 'section',
 			kind: 'page',
 			n: p.n,
-			blocks: p.words.length + p.pictures.length === 0 ? [{ t: 'p', html: 'No text on this page.' }] : blocks
+			blocks:
+				p.words.length + p.pictures.length === 0
+					? [{ t: 'p', html: 'No text on this page.' }]
+					: blocks
 		};
 	});
 }, Effect.scoped);

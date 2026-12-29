@@ -150,7 +150,9 @@ it.live(
 			if (record === undefined) throw new Error('The fixture returned no customer.');
 			// the one customer this fixture holds
 			const readCustomer = () =>
-				caller.query.customers({ name: 'default', limit: 1 }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(CustomerPage)));
+				caller.query
+					.customers({ name: 'default', limit: 1 })
+					.pipe(Effect.flatMap(Schema.decodeUnknownEffect(CustomerPage)));
 			expect((yield* readCustomer()).rows[0]).toMatchObject({
 				name: 'created:Acme'
 			});
@@ -310,11 +312,11 @@ it.live(
 			const caller = yield* t.as(t.admin);
 			const nativeAnswer = pageOf(nativeRow);
 			const first = { name: 'default', limit: 1 } as const;
-			const called = yield* caller
-				.query.customers(first)
+			const called = yield* caller.query
+				.customers(first)
 				.pipe(Effect.flatMap(Schema.decodeUnknownEffect(nativeAnswer)));
-			const stored = yield* t
-				.stored_query.customers(first)
+			const stored = yield* t.stored_query
+				.customers(first)
 				.pipe(Effect.flatMap(Schema.decodeUnknownEffect(nativeAnswer)));
 			expect(called.rows[0]?.balance).toBeTypeOf('string');
 			expect(stored.rows[0]?.balance).toBeTypeOf('string');
@@ -333,8 +335,8 @@ it.live(
 					email_chain: Schema.Null
 				})
 			);
-			const own = yield* caller
-				.query.customers({ name: 'default' })
+			const own = yield* caller.query
+				.customers({ name: 'default' })
 				.pipe(Effect.flatMap(Schema.decodeUnknownEffect(computed)));
 			expect(own.rows[0]).toMatchObject({
 				name: 'Acme',
@@ -344,8 +346,8 @@ it.live(
 				email_default: 'unknown',
 				email_chain: null
 			});
-			const readable = yield* (yield* t.as(t.member(['reader'])))
-				.query.customers({ name: 'default' })
+			const readable = yield* (yield* t.as(t.member(['reader']))).query
+				.customers({ name: 'default' })
 				.pipe(Effect.flatMap(Schema.decodeUnknownEffect(computed)));
 			expect(readable.rows[0]).toMatchObject({
 				email_lower: null,
@@ -353,11 +355,15 @@ it.live(
 				email_default: 'unknown',
 				email_chain: null
 			});
-			const members = yield* caller.query.sys_user({ name: 'default' }).pipe(
-				Effect.flatMap(
-					Schema.decodeUnknownEffect(pageOf(Schema.Struct({ party_id: Schema.Null, phone_key: Schema.Null })))
-				)
-			);
+			const members = yield* caller.query
+				.sys_user({ name: 'default' })
+				.pipe(
+					Effect.flatMap(
+						Schema.decodeUnknownEffect(
+							pageOf(Schema.Struct({ party_id: Schema.Null, phone_key: Schema.Null }))
+						)
+					)
+				);
 			expect(members.rows[0]).toMatchObject({
 				party_id: null,
 				phone_key: null
@@ -647,8 +653,9 @@ it.live(
 			]);
 			expect(yield* t.syncs.deliver()).toEqual({ delivered: 0 });
 			expect(
-				(yield* (yield* t.as(t.admin)).wire_act({ 'customers.create': [{ name: 'Local customer' }] }))
-					.kind
+				(yield* (yield* t.as(t.admin)).wire_act({
+					'customers.create': [{ name: 'Local customer' }]
+				})).kind
 			).toBe('committed');
 			expect(yield* t.syncs.deliver()).toEqual({ delivered: 1 });
 			expect(yield* t.syncs.deliver()).toEqual({ delivered: 0 });
@@ -814,61 +821,65 @@ it.live('a member in a team is scoped as a sign-in is: the team and every team u
 	}).pipe(Effect.scoped)
 );
 
-it.live('answers carry their request\'s types, and the four helpers say what a test expects of a write', () =>
-	Effect.gen(function* () {
-		const editable = {
-			...manifest,
-			exposures: {
-				customers: {
-					...manifest.exposures.customers,
-					update: { columns: { customers: ['name'] } }
+it.live(
+	"answers carry their request's types, and the four helpers say what a test expects of a write",
+	() =>
+		Effect.gen(function* () {
+			const editable = {
+				...manifest,
+				exposures: {
+					customers: {
+						...manifest.exposures.customers,
+						update: { columns: { customers: ['name'] } }
+					}
 				}
-			}
-		} satisfies EngineManifest;
-		const t = Context.get(
-			yield* Layer.build(TestWorkspace.layer({ manifest: editable })),
-			TestWorkspace
-		);
-		const caller = yield* t.as(t.admin);
-		const made = committed(yield* caller.create.customers([{ name: 'Acme' }]));
-		const customer = made.of('customers');
-		expectTypeOf(customer).toEqualTypeOf<{ id: Id<'customers'>; revision: number }>();
-		expect(() => made.of('sys_user')).toThrow('The write committed no sys_user');
-		const rename = (target: typeof customer, name: string) =>
-			caller.update.customers([{ target, set: { name } }]);
-		// a helper typed on the untyped answers takes the typed ones
-		const kind = (answer: WriteAnswer) => answer.kind;
-		expect(kind(yield* rename(customer, 'Beta'))).toBe('committed');
-		// the row as it stands now is what the next write names
-		const target = yield* t.target('customers', customer.id);
-		expect(target).toEqual({ id: customer.id, revision: customer.revision + 1 });
-		yield* rename(target, 'Gamma');
-		const stale = yield* Effect.flip(rename(target, 'Delta'));
-		expect(stale._tag).toBe('ActConflict');
+			} satisfies EngineManifest;
+			const t = Context.get(
+				yield* Layer.build(TestWorkspace.layer({ manifest: editable })),
+				TestWorkspace
+			);
+			const caller = yield* t.as(t.admin);
+			const made = committed(yield* caller.create.customers([{ name: 'Acme' }]));
+			const customer = made.of('customers');
+			expectTypeOf(customer).toEqualTypeOf<{ id: Id<'customers'>; revision: number }>();
+			expect(() => made.of('sys_user')).toThrow('The write committed no sys_user');
+			const rename = (target: typeof customer, name: string) =>
+				caller.update.customers([{ target, set: { name } }]);
+			// a helper typed on the untyped answers takes the typed ones
+			const kind = (answer: WriteAnswer) => answer.kind;
+			expect(kind(yield* rename(customer, 'Beta'))).toBe('committed');
+			// the row as it stands now is what the next write names
+			const target = yield* t.target('customers', customer.id);
+			expect(target).toEqual({ id: customer.id, revision: customer.revision + 1 });
+			yield* rename(target, 'Gamma');
+			const stale = yield* Effect.flip(rename(target, 'Delta'));
+			expect(stale._tag).toBe('ActConflict');
 
-		const every = { name: 'default' } as const;
-		const customers = yield* caller.query.customers(every);
-		expectTypeOf(customers.rows[0]?.name).toEqualTypeOf<string | undefined>();
-		expect(customers.rows.map((row) => row.name)).toEqual(['Gamma']);
-		expect((yield* t.stored_query.customers(every)).total).toBe(1);
-		const rows = (answer: NativeReadAnswer, root: string) => answer[root];
-		expect(rows(yield* caller.wire_query({ customers: {} }), 'customers')).toMatchObject({ total: 1 });
-		// a caller's query is the reader a page's and server code's `ctx.query` are: a helper written for one takes it
-		const through = (ctx: SnapshotQuery) => ctx.query.customers(every);
-		expectTypeOf((yield* through(caller)).rows[0]?.name).toEqualTypeOf<string | undefined>();
+			const every = { name: 'default' } as const;
+			const customers = yield* caller.query.customers(every);
+			expectTypeOf(customers.rows[0]?.name).toEqualTypeOf<string | undefined>();
+			expect(customers.rows.map((row) => row.name)).toEqual(['Gamma']);
+			expect((yield* t.stored_query.customers(every)).total).toBe(1);
+			const rows = (answer: NativeReadAnswer, root: string) => answer[root];
+			expect(rows(yield* caller.wire_query({ customers: {} }), 'customers')).toMatchObject({
+				total: 1
+			});
+			// a caller's query is the reader a page's and server code's `ctx.query` are: a helper written for one takes it
+			const through = (ctx: SnapshotQuery) => ctx.query.customers(every);
+			expectTypeOf((yield* through(caller)).rows[0]?.name).toEqualTypeOf<string | undefined>();
 
-		const refused = yield* refusal(
-			(yield* t.as(t.member(['reader']))).wire_act({ 'customers.create': [{ name: 'Nope' }] })
-		);
-		expectTypeOf(refused).toEqualTypeOf<ActRefused>();
-		expect(refused.code).toBe('forbidden');
-		// a failure that is no refusal, and an outcome that is not the one named, fail the test
-		expect(Exit.hasDies(yield* Effect.exit(refusal(Effect.fail(stale))))).toBe(true);
-		const pending = { kind: 'pending_approval', request_id: 'request-1', records: [] } as const;
-		expect(held(pending)).toBe('request-1');
-		expect(() => held(made)).toThrow('Not held for approval');
-		expect(() => committed(pending)).toThrow('Not committed');
-	}).pipe(Effect.scoped)
+			const refused = yield* refusal(
+				(yield* t.as(t.member(['reader']))).wire_act({ 'customers.create': [{ name: 'Nope' }] })
+			);
+			expectTypeOf(refused).toEqualTypeOf<ActRefused>();
+			expect(refused.code).toBe('forbidden');
+			// a failure that is no refusal, and an outcome that is not the one named, fail the test
+			expect(Exit.hasDies(yield* Effect.exit(refusal(Effect.fail(stale))))).toBe(true);
+			const pending = { kind: 'pending_approval', request_id: 'request-1', records: [] } as const;
+			expect(held(pending)).toBe('request-1');
+			expect(() => held(made)).toThrow('Not held for approval');
+			expect(() => committed(pending)).toThrow('Not committed');
+		}).pipe(Effect.scoped)
 );
 
 it.live('a read fault is consumed once by its named roots and ends with its workspace', () =>

@@ -47,8 +47,7 @@ export const restorePreview = Effect.fn('Fuselage.restorePreview')(function* (
 	const gone = refused('not_found', 'Not found or no access.');
 	if (c === undefined || m.models[model] === undefined || !UUID_PATTERN.test(id)) return gone;
 	const caller = { as: 'caller', authority } as const;
-	const getOf = (col: string, i: string) =>
-		lower_read(m, 'get', [col, i]);
+	const getOf = (col: string, i: string) => lower_read(m, 'get', [col, i]);
 	const asRow = (answer: readonly Json[]): RowData | null => {
 		const row = answer[0];
 		return Schema.is(Row)(row) ? row : null;
@@ -62,8 +61,13 @@ export const restorePreview = Effect.fn('Fuselage.restorePreview')(function* (
 	const getIR = yield* getOf(model, id);
 	const live = yield* readable(model, id);
 	if (live === null) return gone;
-	const [caps] = yield* record_capabilities({ ...e, manifest: m }, model, [id], authority, bindings, (refs) =>
-		Effect.forEach(refs, ([col, i]) => readable(col, i))
+	const [caps] = yield* record_capabilities(
+		{ ...e, manifest: m },
+		model,
+		[id],
+		authority,
+		bindings,
+		(refs) => Effect.forEach(refs, ([col, i]) => readable(col, i))
 	);
 	if (caps === null || caps === undefined) return gone;
 	if (caps.update.reasons.includes('under_approval'))
@@ -205,7 +209,9 @@ FROM kept, ${q(table)} t WHERE t.id = $3::${key}`,
 			}
 			const reasons = cap.reasons;
 			if (
-				reasons.some((r) => r === 'sync_owned' || r === 'owned_parent' || r === 'owned_parent_locked')
+				reasons.some(
+					(r) => r === 'sync_owned' || r === 'owned_parent' || r === 'owned_parent_locked'
+				)
 			) {
 				skip('read_only');
 				continue;
@@ -279,7 +285,9 @@ export const restoreRecord = Effect.fn('Fuselage.restoreRecord')(function* (
 				input: [
 					{
 						target: target.record,
-						set: Object.fromEntries(preview.changes.map((change) => [change.field, change.restored]))
+						set: Object.fromEntries(
+							preview.changes.map((change) => [change.field, change.restored])
+						)
 					}
 				],
 				observed: request.observed ?? { [target.record]: preview.live }

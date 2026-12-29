@@ -33,28 +33,37 @@ const code = <E extends { readonly code: string }>(effect: Effect.Effect<unknown
 	);
 const nest = (n: number): object => (n === 0 ? { qty: { eq: 1 } } : { not: nest(n - 1) });
 
-it.effect('a read grant follows the workspace day in SQL and live evaluation on an unchanged authority', () =>
-	Effect.gen(function* () {
-		const scope = { span: { contains: { var: 'today' } } };
-		const pred = yield* toPred(manifest,'orders',scope,true);
-		expect((yield* Effect.flip(toPred(manifest,'orders',scope))).code).toBe('invalid');
-		const authority = {...rep,models:{...rep.models,orders:{
-			...present(rep.models.orders),read:{default:{orders:[{policy:'rep',where:pred}]}}
-		}}};
-		const readOrder = yield* read(cat,'orders',{limit:1});
-		const row={id:'one',span:{from:'2026-09-25',to:'2026-09-25'}};
-		for (const [instant,day,visible] of [
-			['2026-09-24T15:59:59.999Z','2026-09-24',false],
-			['2026-09-24T16:00:00.000Z','2026-09-25',true],
-			['2026-09-25T15:59:59.999Z','2026-09-25',true],
-			['2026-09-25T16:00:00.000Z','2026-09-26',false]
-		] as const) {
-			const clock = bindingsAt(instant,bindings.tz);
-			expect(evaluate({cat,authority,bindings:clock},'orders',pred,row)).toBe(visible);
-			const options=readOptions({as:'caller',authority},clock);
-			expect((yield* compile(cat,readOrder,options)).sql.params).toContain(day);
-		}
-	})
+it.effect(
+	'a read grant follows the workspace day in SQL and live evaluation on an unchanged authority',
+	() =>
+		Effect.gen(function* () {
+			const scope = { span: { contains: { var: 'today' } } };
+			const pred = yield* toPred(manifest, 'orders', scope, true);
+			expect((yield* Effect.flip(toPred(manifest, 'orders', scope))).code).toBe('invalid');
+			const authority = {
+				...rep,
+				models: {
+					...rep.models,
+					orders: {
+						...present(rep.models.orders),
+						read: { default: { orders: [{ policy: 'rep', where: pred }] } }
+					}
+				}
+			};
+			const readOrder = yield* read(cat, 'orders', { limit: 1 });
+			const row = { id: 'one', span: { from: '2026-09-25', to: '2026-09-25' } };
+			for (const [instant, day, visible] of [
+				['2026-09-24T15:59:59.999Z', '2026-09-24', false],
+				['2026-09-24T16:00:00.000Z', '2026-09-25', true],
+				['2026-09-25T15:59:59.999Z', '2026-09-25', true],
+				['2026-09-25T16:00:00.000Z', '2026-09-26', false]
+			] as const) {
+				const clock = bindingsAt(instant, bindings.tz);
+				expect(evaluate({ cat, authority, bindings: clock }, 'orders', pred, row)).toBe(visible);
+				const options = readOptions({ as: 'caller', authority }, clock);
+				expect((yield* compile(cat, readOrder, options)).sql.params).toContain(day);
+			}
+		})
 );
 
 describe('one invalid row per shape', () => {
@@ -114,7 +123,11 @@ describe('one invalid row per shape', () => {
 		['orders', 'an end a period of days has not', { span: { start: { gte: '2026-09-01' } } }],
 		['orders', 'an end with no operator', { span: { from: '2026-09-01' } }],
 		['orders', 'an unknown operator on an end', { span: { to: { like: '2026%' } } }],
-		['orders', 'an instant for a day at an end', { span: { from: { gte: '2026-09-01T00:00:00Z' } } }],
+		[
+			'orders',
+			'an instant for a day at an end',
+			{ span: { from: { gte: '2026-09-01T00:00:00Z' } } }
+		],
 		['orders', 'now on a date', { placed: { eq: { now: '' } } }],
 		['orders', 'today on an instant', { at: { lt: { today: '' } } }],
 		['orders', 'startOf on text', { note: { eq: { startOf: 'month' } } }],
@@ -320,7 +333,11 @@ describe('the widened language', () => {
 	it.effect('OrderBy: at most 4 keys, one field each, no field twice, sortable fields only', () =>
 		Effect.gen(function* () {
 			expect(
-				yield* order([{ total: 'desc' }, 'placed', { created_at: 'asc' }, { id: 'desc' }], cat, 'orders')
+				yield* order(
+					[{ total: 'desc' }, 'placed', { created_at: 'asc' }, { id: 'desc' }],
+					cat,
+					'orders'
+				)
 			).toEqual([
 				{ field: 'total', dir: 'desc' },
 				{ field: 'placed', dir: 'asc' },
@@ -329,7 +346,9 @@ describe('the widened language', () => {
 			]);
 			expect(yield* order('id', cat, 'orders')).toEqual([{ field: 'id', dir: 'asc' }]);
 			// a period sorts by where it starts
-			expect(yield* order({ span: 'desc' }, cat, 'orders')).toEqual([{ field: 'span', dir: 'desc' }]);
+			expect(yield* order({ span: 'desc' }, cat, 'orders')).toEqual([
+				{ field: 'span', dir: 'desc' }
+			]);
 			for (const bad of [
 				['qty', 'placed', 'at', 'total', 'note'],
 				['qty', { qty: 'desc' }],
@@ -391,7 +410,9 @@ describe('the widened language', () => {
 					);
 				const ok = (yield* sql({ account: { name: 'asc' } })).sql.text;
 				// the related value is joined once for every row the filter keeps: the order and the cursor read it
-				expect(ok).toMatch(/FROM \(SELECT a0\."id", (a\d+)\."name" AS "\$k0", .* FROM "orders" a0 LEFT JOIN "accounts" \1 ON .* OFFSET 0\) (a\d+) .* JOIN "orders" a0 ON a0\."id" = \2\."id"/);
+				expect(ok).toMatch(
+					/FROM \(SELECT a0\."id", (a\d+)\."name" AS "\$k0", .* FROM "orders" a0 LEFT JOIN "accounts" \1 ON .* OFFSET 0\) (a\d+) .* JOIN "orders" a0 ON a0\."id" = \2\."id"/
+				);
 				expect(ok).toMatch(/ORDER BY a\d+\."\$k0" asc/);
 				expect(ok).toMatch(/a\d+\."\$k0" AS "\$s0"/);
 				expect(ok).toMatch(/jsonb_build_array\(a0\."\$s0"::text/); // the cursor carries the related value

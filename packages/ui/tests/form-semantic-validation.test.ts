@@ -298,7 +298,10 @@ it.live("a form's one Save commits the writes the view's own editors leave with 
 	Effect.gen(function* () {
 		const acts: Json[] = [];
 		const { fuselage, client } = yield* browser(() =>
-			viewFixture({ catalog, act: (body) => (acts.push('acts' in body ? body.acts : null), committed(body)) })
+			viewFixture({
+				catalog,
+				act: (body) => (acts.push('acts' in body ? body.acts : null), committed(body))
+			})
 		);
 		const target = document.body.appendChild(document.createElement('div'));
 		let form: Form | undefined;
@@ -322,6 +325,8 @@ it.live("a form's one Save commits the writes the view's own editors leave with 
 		button(target, 'Create').click();
 		yield* browser(() => settle());
 		// a write of no rows is left out
-		assert.deepEqual(acts, [{ 'jobs.create': [{ title: 'Paint' }], 'sys_envoy.create': [{ name: 'Desk' }] }]);
+		assert.deepEqual(acts, [
+			{ 'jobs.create': [{ title: 'Paint' }], 'sys_envoy.create': [{ name: 'Desk' }] }
+		]);
 	})
 );

@@ -58,7 +58,9 @@ const acts = (input: Readonly<Record<string, Json>>): AiResponse => {
 		return `ctx.${verb}.${model}(${JSON.stringify(rows)})`;
 	});
 	const code = writes.length === 1 ? writes[0] : `ctx.transaction([${writes.join(', ')}])`;
-	return answer('', [{ id: randomUUID(), name: 'run_js', input: { code: `return await ${code};` } }]);
+	return answer('', [
+		{ id: randomUUID(), name: 'run_js', input: { code: `return await ${code};` } }
+	]);
 };
 const Quote = Schema.Struct({
 	id: Schema.String,
@@ -103,9 +105,7 @@ const setup = (replies: readonly AiResponse[]) =>
 			text: "INSERT INTO sys_user (id, email, name, admin, kind) VALUES ($1, 'ann@x.test', 'Ann', true, 'staff')",
 			params: [member]
 		});
-		const by = required(
-			yield* new Authorities(manifest, 'test').member(db, 'bootstrap', member)
-		);
+		const by = required(yield* new Authorities(manifest, 'test').member(db, 'bootstrap', member));
 		const conversation = yield* agent.start({ owner: member });
 		const waiting = Effect.map(agent.transcript(conversation), (rows) =>
 			rows.find((row) => row.state === 'confirm')
@@ -139,70 +139,83 @@ const setup = (replies: readonly AiResponse[]) =>
 		};
 	});
 
-it.live('a single create and a single update hold, and approved unchanged they run as written', () =>
-	Effect.scoped(
-		Effect.gen(function* () {
-			const id = randomUUID();
-			const { db, agent, by, propose, quotes, told } = yield* setup([
-				acts({ 'quotes.create': [{ title: 'New', amount: 1 }] }),
-				answer('Created.'),
-				acts({ 'quotes.update': [{ target: { id, revision: 1 }, set: { title: 'Old two' } }] }),
-				answer('Updated.')
-			]);
-			yield* db.write({ text: "INSERT INTO quotes (id, title) VALUES ($1, 'Old')", params: [id] });
-			const create = yield* propose;
-			expect(yield* quotes).toMatchObject([{ title: 'Old' }]);
-			expect((yield* agent.confirm(create.id, true, by)).reply?.text).toBe('Created.');
-			expect(told()).not.toContain('differ from yours');
-			const update = yield* propose;
-			expect(yield* quotes).toMatchObject([{ title: 'New', amount: 1 }, { title: 'Old' }]);
-			// the same rows sent back are no edit
-			yield* agent.confirm(update.id, true, by, {
-				edits: { 'quotes.update': [{ target: { id, revision: 1 }, set: { title: 'Old two' } }] }
-			});
-			expect(yield* quotes).toMatchObject([{ title: 'New' }, { title: 'Old two', revision: 2 }]);
-			expect(told()).not.toContain('differ from yours');
-		})
-	)
+it.live(
+	'a single create and a single update hold, and approved unchanged they run as written',
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const id = randomUUID();
+				const { db, agent, by, propose, quotes, told } = yield* setup([
+					acts({ 'quotes.create': [{ title: 'New', amount: 1 }] }),
+					answer('Created.'),
+					acts({ 'quotes.update': [{ target: { id, revision: 1 }, set: { title: 'Old two' } }] }),
+					answer('Updated.')
+				]);
+				yield* db.write({
+					text: "INSERT INTO quotes (id, title) VALUES ($1, 'Old')",
+					params: [id]
+				});
+				const create = yield* propose;
+				expect(yield* quotes).toMatchObject([{ title: 'Old' }]);
+				expect((yield* agent.confirm(create.id, true, by)).reply?.text).toBe('Created.');
+				expect(told()).not.toContain('differ from yours');
+				const update = yield* propose;
+				expect(yield* quotes).toMatchObject([{ title: 'New', amount: 1 }, { title: 'Old' }]);
+				// the same rows sent back are no edit
+				yield* agent.confirm(update.id, true, by, {
+					edits: { 'quotes.update': [{ target: { id, revision: 1 }, set: { title: 'Old two' } }] }
+				});
+				expect(yield* quotes).toMatchObject([{ title: 'New' }, { title: 'Old two', revision: 2 }]);
+				expect(told()).not.toContain('differ from yours');
+			})
+		)
 );
 
-it.live('an edit runs in place of the proposal, the model reads what ran, and the card keeps it', () =>
-	Effect.scoped(
-		Effect.gen(function* () {
-			const id = randomUUID();
-			const { db, agent, by, propose, quotes, shown, told } = yield* setup([
-				acts({ 'quotes.create': [{ title: 'Desk', amount: 10 }] }),
-				answer('Created.'),
-				acts({ 'quotes.update': [{ target: { id, revision: 1 }, set: { title: 'Chair two' } }] }),
-				answer('Updated.')
-			]);
-			yield* db.write({ text: "INSERT INTO quotes (id, title) VALUES ($1, 'Chair')", params: [id] });
-			const create = yield* propose;
-			yield* agent.confirm(create.id, true, by, {
-				edits: { 'quotes.create': [{ title: 'Standing desk', amount: null }] }
-			});
-			expect(yield* quotes).toMatchObject([
-				{ title: 'Chair' },
-				{ title: 'Standing desk', amount: null }
-			]);
-			expect(told()).toContain('differ from yours');
-			expect(told()).toContain('Standing desk');
-			expect((yield* shown(create.id)).call?.input).toEqual({
-				acts: { 'quotes.create': [{ title: 'Standing desk', amount: null }] }
-			});
-			const update = yield* propose;
-			// the record moved on after the proposal: the edit carries the revision its form loaded
-			yield* db.write({ text: 'UPDATE quotes SET amount = 5, revision = 2 WHERE id = $1', params: [id] });
-			yield* agent.confirm(update.id, true, by, {
-				edits: { 'quotes.update': [{ target: { id, revision: 2 }, set: { title: 'Armchair' } }] }
-			});
-			expect(yield* quotes).toMatchObject([
-				{ title: 'Armchair', amount: 5, revision: 3 },
-				{ title: 'Standing desk' }
-			]);
-			expect(told()).toContain('Armchair');
-		})
-	)
+it.live(
+	'an edit runs in place of the proposal, the model reads what ran, and the card keeps it',
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const id = randomUUID();
+				const { db, agent, by, propose, quotes, shown, told } = yield* setup([
+					acts({ 'quotes.create': [{ title: 'Desk', amount: 10 }] }),
+					answer('Created.'),
+					acts({ 'quotes.update': [{ target: { id, revision: 1 }, set: { title: 'Chair two' } }] }),
+					answer('Updated.')
+				]);
+				yield* db.write({
+					text: "INSERT INTO quotes (id, title) VALUES ($1, 'Chair')",
+					params: [id]
+				});
+				const create = yield* propose;
+				yield* agent.confirm(create.id, true, by, {
+					edits: { 'quotes.create': [{ title: 'Standing desk', amount: null }] }
+				});
+				expect(yield* quotes).toMatchObject([
+					{ title: 'Chair' },
+					{ title: 'Standing desk', amount: null }
+				]);
+				expect(told()).toContain('differ from yours');
+				expect(told()).toContain('Standing desk');
+				expect((yield* shown(create.id)).call?.input).toEqual({
+					acts: { 'quotes.create': [{ title: 'Standing desk', amount: null }] }
+				});
+				const update = yield* propose;
+				// the record moved on after the proposal: the edit carries the revision its form loaded
+				yield* db.write({
+					text: 'UPDATE quotes SET amount = 5, revision = 2 WHERE id = $1',
+					params: [id]
+				});
+				yield* agent.confirm(update.id, true, by, {
+					edits: { 'quotes.update': [{ target: { id, revision: 2 }, set: { title: 'Armchair' } }] }
+				});
+				expect(yield* quotes).toMatchObject([
+					{ title: 'Armchair', amount: 5, revision: 3 },
+					{ title: 'Standing desk' }
+				]);
+				expect(told()).toContain('Armchair');
+			})
+		)
 );
 
 it.live('an edit replaces only the one row the held call writes itself', () =>

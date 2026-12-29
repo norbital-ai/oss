@@ -67,7 +67,7 @@ const checkModels = Effect.fnUntraced(function* (
 });
 
 /** The row a change is reviewed against, rebuilt from the validated operation: its card stores the revision alone, never SQL. */
-const targetOf = (change: WorkspaceSettingsOp) => {
+export const targetOf = (change: WorkspaceSettingsOp) => {
 	const config = (id: string) => ({
 		id,
 		table: 'sys_config',
@@ -92,6 +92,19 @@ const targetOf = (change: WorkspaceSettingsOp) => {
 				id: change.input.id,
 				table: 'sys_invitation',
 				version: 'SELECT revision::text FROM sys_invitation WHERE id = $1'
+			};
+		case 'rotateKey':
+		case 'revokeKey':
+			return {
+				id: change.input.id,
+				table: 'sys_api_key',
+				version: 'SELECT revision::text FROM sys_api_key WHERE id = $1'
+			};
+		case 'endSessions':
+			return {
+				id: change.input.id,
+				table: 'sys_user',
+				version: "SELECT revision::text FROM sys_user WHERE id = $1 AND kind <> 'anonymous'"
 			};
 		default:
 			return undefined;
@@ -205,7 +218,9 @@ export function bindSettings(x: ToolContext, add: AddTool): void {
 			return err('Only a workspace administrator reads or changes workspace settings.');
 		if (op === 'get') return ok(yield* settingsNow(identity, x.engine.manifest));
 		if (op === 'set_agent' && limitsSpending(input))
-			return err('Spending limits are set by an administrator in Settings → Organization → Assistant, never here.');
+			return err(
+				'Spending limits are set by an administrator in Settings → Organization → Assistant, never here.'
+			);
 		const asked = { op, input },
 			change = yield* workspaceSettingsOp(db, asked);
 		if (change.op === 'set_agent') yield* checkModels(x, input, change.input);

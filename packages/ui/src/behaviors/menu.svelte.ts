@@ -2,7 +2,12 @@
 // incremental typeahead, checkbox/radio items, `{ x, y }` context-menu virtual anchor, LIFO dismiss,
 // and focus restoration.
 import type { Attachment } from 'svelte/attachments';
-import { create_floating, type FloatingAlign, type FloatingSide, type VirtualAnchor } from './floating.svelte.js';
+import {
+	create_floating,
+	type FloatingAlign,
+	type FloatingSide,
+	type VirtualAnchor
+} from './floating.svelte.js';
 import { create_roving_focus } from './roving-focus.svelte.js';
 import { create_typeahead } from './typeahead.svelte.js';
 

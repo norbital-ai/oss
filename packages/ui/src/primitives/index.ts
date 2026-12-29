@@ -18,16 +18,14 @@ export { Button, type ButtonProps } from './button/index.js';
 export { default as Checkbox } from './checkbox/checkbox.svelte';
 export {
 	default as Combobox,
+	type ComboboxCreateOption,
 	type ComboboxOption,
 	type ComboboxProps
 } from './combobox/combobox.svelte';
 export { default as Icon } from './icon/icon-wrapper.svelte';
 export { default as Image, type ImageProps } from './image/image.svelte';
 export { default as Input } from './input/input.svelte';
-export {
-	default as InputGroup,
-	type InputGroupProps
-} from './input-group/input-group.svelte';
+export { default as InputGroup, type InputGroupProps } from './input-group/input-group.svelte';
 export {
 	default as InputGroupLabel,
 	type InputGroupLabelProps

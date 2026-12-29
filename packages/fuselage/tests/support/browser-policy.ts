@@ -27,7 +27,8 @@ export async function guardBrowser({ context, page, testPath }: BrowserCommandCo
 		);
 	};
 	await context.route(
-		(url) => (url.protocol === 'http:' || url.protocol === 'https:') && url.origin !== origin.origin,
+		(url) =>
+			(url.protocol === 'http:' || url.protocol === 'https:') && url.origin !== origin.origin,
 		(route) => {
 			record(route.request().url());
 			return route.abort('blockedbyclient');

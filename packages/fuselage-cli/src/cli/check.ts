@@ -102,25 +102,28 @@ const assertionDiagnostics = (files: ReadonlyMap<string, string>, kept: Kept) =>
  * The type stage over a checked workspace, `names` its names index. A host whose own service gives the type errors leaves
  * them out here (`tsTypes: false`) and takes the index from `.norbital/names.ts` to ask it with.
  */
-export const types = Effect.fn('fuselage.types')(function* (
-	root: string,
-	names: string,
-	{ tsTypes = true, kept = FRESH }: { readonly tsTypes?: boolean; readonly kept?: Kept } = {}
-) {
-	const fs = yield* FileSystem.FileSystem,
-		path = yield* Path.Path;
-	if (!tsTypes) yield* fs.writeFileString(path.join(root, NAMES_INDEX), names);
-	const files = yield* workspaceFiles(root, names);
-	return {
-		errors: [
-			...(tsTypes ? yield* typeDiagnostics(root, files) : []),
-			...assertionDiagnostics(files, kept)
-		],
-		advice: yield* svelteWarnings(root, files, kept)
-	};
-}, Effect.catchTag('TypingError', ({ message }) =>
-	Effect.fail(new ToolFailure({ message: `the type check: ${message}` }))
-));
+export const types = Effect.fn('fuselage.types')(
+	function* (
+		root: string,
+		names: string,
+		{ tsTypes = true, kept = FRESH }: { readonly tsTypes?: boolean; readonly kept?: Kept } = {}
+	) {
+		const fs = yield* FileSystem.FileSystem,
+			path = yield* Path.Path;
+		if (!tsTypes) yield* fs.writeFileString(path.join(root, NAMES_INDEX), names);
+		const files = yield* workspaceFiles(root, names);
+		return {
+			errors: [
+				...(tsTypes ? yield* typeDiagnostics(root, files) : []),
+				...assertionDiagnostics(files, kept)
+			],
+			advice: yield* svelteWarnings(root, files, kept)
+		};
+	},
+	Effect.catchTag('TypingError', ({ message }) =>
+		Effect.fail(new ToolFailure({ message: `the type check: ${message}` }))
+	)
+);
 /** Every diagnostic of `root`: the compiler's checks, then (once they pass far enough to name the models) the types. */
 export const diagnose = Effect.fn('fuselage.diagnose')(function* (
 	root: string,
@@ -128,8 +131,7 @@ export const diagnose = Effect.fn('fuselage.diagnose')(function* (
 ) {
 	const { kept, save } = yield* keptAnswers(root);
 	const { stages, errors, advice, names } = yield* check(root, { kept });
-	const typed =
-		names === undefined ? undefined : yield* types(root, names, { ...options, kept });
+	const typed = names === undefined ? undefined : yield* types(root, names, { ...options, kept });
 	if (typed !== undefined) yield* save;
 	return {
 		stages,

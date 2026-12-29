@@ -88,19 +88,16 @@
 		return { status: 'applying', change: id };
 	};
 	// the same Studio view serves a new approval, an already-running merge and its eventual result
-	watch(
-		[() => held, () => found, () => phase.status] as const,
-		([request, change, status]) => {
-			const resumed =
-				(status === 'pending' || status === 'action_failed') &&
-				request === undefined &&
-				step.tool?.studio === 'merge' &&
-				(change?.merge !== undefined || change?.state === 'merged');
-			if (!resumed && status !== 'applying') return;
-			const next = settled(change);
-			if (next.status !== status) phase = next;
-		}
-	);
+	watch([() => held, () => found, () => phase.status] as const, ([request, change, status]) => {
+		const resumed =
+			(status === 'pending' || status === 'action_failed') &&
+			request === undefined &&
+			step.tool?.studio === 'merge' &&
+			(change?.merge !== undefined || change?.state === 'merged');
+		if (!resumed && status !== 'applying') return;
+		const next = settled(change);
+		if (next.status !== status) phase = next;
+	});
 
 	/** One act on the request at a time; interrupted, it waits again. */
 	const act = Effect.fnUntraced(function* (
@@ -342,18 +339,12 @@
 				<Inline gap="xs" align="center">
 					{#if merging !== undefined}
 						{@const change = merging}
-						<Button
-							variant="outline"
-							disabled={busy}
-							onclick={() => fork(preview(change, head))}>{t('Preview')}</Button
+						<Button variant="outline" disabled={busy} onclick={() => fork(preview(change, head))}
+							>{t('Preview')}</Button
 						>{/if}
 					<Button disabled={busy} onclick={() => fork(decide(id, 'approved'))}
 						>{t(
-							busy
-								? 'Working…'
-								: step.tool?.studio === 'rollback'
-									? 'Restore version'
-									: 'Merge'
+							busy ? 'Working…' : step.tool?.studio === 'rollback' ? 'Restore version' : 'Merge'
 						)}</Button
 					>
 					<Button variant="ghost" disabled={busy} onclick={() => fork(decide(id, 'rejected'))}
@@ -361,10 +352,7 @@
 					>
 				</Inline>
 			{/if}
-			{#if phase.status === 'action_failed'}<p
-					class="mt-2 text-sm text-destructive"
-					role="alert"
-				>
+			{#if phase.status === 'action_failed'}<p class="mt-2 text-sm text-destructive" role="alert">
 					{phase.error}
 				</p>{/if}
 		</div>

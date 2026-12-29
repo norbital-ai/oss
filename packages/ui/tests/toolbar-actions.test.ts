@@ -413,7 +413,8 @@ it.live("a model's import and export file syncs are rows of their own, run throu
 		yield* browser(() => settle());
 		assert.deepEqual(uploads, ['jobs.$import.sheet']);
 		assert.deepEqual(synced.at(-1), {
-			model: 'jobs', sync: 'sheet',
+			model: 'jobs',
+			sync: 'sheet',
 			input: { mode: 'import', file: 'f1' }
 		});
 		assert.equal(target.querySelectorAll<HTMLElement>('[data-run]').length, 2);
@@ -472,7 +473,8 @@ it.live(
 			assert.ok(row('template:sheet'), 'the template row comes with the import');
 			yield* browser(() => press('template:sheet'));
 			assert.deepEqual(synced.at(-1), {
-				model: 'jobs', sync: 'sheet',
+				model: 'jobs',
+				sync: 'sheet',
 				input: { mode: 'template' }
 			});
 			const input = element<HTMLInputElement>(target, '[data-view-import]');
@@ -483,7 +485,8 @@ it.live(
 			input.dispatchEvent(new Event('change', { bubbles: true }));
 			yield* browser(() => settle());
 			assert.deepEqual(synced.at(-1), {
-				model: 'jobs', sync: 'sheet',
+				model: 'jobs',
+				sync: 'sheet',
 				input: { mode: 'import', file: 'f1' }
 			});
 			const first = `run-${synced.length}`;
@@ -576,38 +579,40 @@ it.live('an import whose findings refuse says nothing was imported and lists the
 	})
 );
 
-it.live("two file syncs of one model are told apart by each one's catalogue label, else by its name", () =>
-	Effect.gen(function* () {
-		const catalog: NonNullable<KindsHost['catalog']> = {
-			jobs: {
-				record_label: 'record.name',
-				label: ['name'],
-				fields: { name: { kind: 'text' } },
-				syncs: {
-					sheet: { kind: 'file', import: true },
-					time_clock: { kind: 'file', import: true }
+it.live(
+	"two file syncs of one model are told apart by each one's catalogue label, else by its name",
+	() =>
+		Effect.gen(function* () {
+			const catalog: NonNullable<KindsHost['catalog']> = {
+				jobs: {
+					record_label: 'record.name',
+					label: ['name'],
+					fields: { name: { kind: 'text' } },
+					syncs: {
+						sheet: { kind: 'file', import: true },
+						time_clock: { kind: 'file', import: true }
+					}
 				}
-			}
-		};
-		const { fuselage } = yield* browser(() =>
-			fakeFuselage({
-				catalog,
-				t: (key) => (key === 'models.jobs.syncs.sheet.label' ? 'Feuille de paie' : key)
-			})
-		);
-		yield* browser(() =>
-			show({
-				fuselage,
-				catalog,
-				of: 'jobs',
-				upload: (file) => Effect.succeed({ id: 'f1', name: file.name, mime: file.type })
-			})
-		);
-		yield* browser(() => open());
-		assert.ok(textOf(row('import:sheet')).includes('Import… · Feuille de paie'));
-		assert.ok(textOf(row('template:sheet')).includes('Download template · Feuille de paie'));
-		assert.ok(textOf(row('import:time_clock')).includes('Import… · Time clock'));
-	})
+			};
+			const { fuselage } = yield* browser(() =>
+				fakeFuselage({
+					catalog,
+					t: (key) => (key === 'models.jobs.syncs.sheet.label' ? 'Feuille de paie' : key)
+				})
+			);
+			yield* browser(() =>
+				show({
+					fuselage,
+					catalog,
+					of: 'jobs',
+					upload: (file) => Effect.succeed({ id: 'f1', name: file.name, mime: file.type })
+				})
+			);
+			yield* browser(() => open());
+			assert.ok(textOf(row('import:sheet')).includes('Import… · Feuille de paie'));
+			assert.ok(textOf(row('template:sheet')).includes('Download template · Feuille de paie'));
+			assert.ok(textOf(row('import:time_clock')).includes('Import… · Time clock'));
+		})
 );
 
 /** One import of `jobs.sync.sheet` that already ended with `result`: the toolbar after its file was picked. */
@@ -615,7 +620,9 @@ const imported = (result: RunRow['result'], t?: ViewFuselage['t']) =>
 	Effect.gen(function* () {
 		const list: NonNullable<ViewFuselage['runs']>['list'] = () =>
 			Stream.make({
-				rows: [{ id: 'run-1', automation: 'jobs.sync.sheet', status: 'succeeded' as const, result }],
+				rows: [
+					{ id: 'run-1', automation: 'jobs.sync.sheet', status: 'succeeded' as const, result }
+				],
 				next: null
 			}).pipe(Stream.concat(Stream.never));
 		const catalog: NonNullable<KindsHost['catalog']> = {
@@ -646,31 +653,33 @@ const imported = (result: RunRow['result'], t?: ViewFuselage['t']) =>
 		yield* browser(() => settle());
 	});
 
-it.live("a finding that names a message key is read in the reader's language, else as its stored text", () =>
-	Effect.gen(function* () {
-		yield* imported(
-			{
-				applied: false,
-				findings: [
-					{
-						at: 2,
-						field: 'name',
-						message: 'Keep it under 5 letters.',
-						i18n: { key: 'jobs.long', values: { max: 5 } },
-						severity: 'refuse'
-					},
-					{ at: 3, message: 'Said as it is.', severity: 'refuse' },
-					// a key this reader's catalogue does not hold
-					{ at: 4, message: 'Kept as stored.', i18n: { key: 'jobs.gone' }, severity: 'refuse' }
-				]
-			},
-			(key, vars) => (key === 'jobs.long' ? `Au plus ${vars?.['max']} lettres.` : key)
-		);
-		const listed = textOf(element<HTMLElement>(document, '[data-import-findings]'));
-		assert.match(listed, /Row 2 · Name: Au plus 5 lettres\./);
-		assert.match(listed, /Row 3: Said as it is\./);
-		assert.match(listed, /Row 4: Kept as stored\./);
-	})
+it.live(
+	"a finding that names a message key is read in the reader's language, else as its stored text",
+	() =>
+		Effect.gen(function* () {
+			yield* imported(
+				{
+					applied: false,
+					findings: [
+						{
+							at: 2,
+							field: 'name',
+							message: 'Keep it under 5 letters.',
+							i18n: { key: 'jobs.long', values: { max: 5 } },
+							severity: 'refuse'
+						},
+						{ at: 3, message: 'Said as it is.', severity: 'refuse' },
+						// a key this reader's catalogue does not hold
+						{ at: 4, message: 'Kept as stored.', i18n: { key: 'jobs.gone' }, severity: 'refuse' }
+					]
+				},
+				(key, vars) => (key === 'jobs.long' ? `Au plus ${vars?.['max']} lettres.` : key)
+			);
+			const listed = textOf(element<HTMLElement>(document, '[data-import-findings]'));
+			assert.match(listed, /Row 2 · Name: Au plus 5 lettres\./);
+			assert.match(listed, /Row 3: Said as it is\./);
+			assert.match(listed, /Row 4: Kept as stored\./);
+		})
 );
 
 it.live("a finding's column is captioned as the sheet's header is, in the reader's language", () =>
@@ -814,7 +823,8 @@ it.live(
 			yield* browser(() => open());
 			yield* browser(() => press('template:sheet'));
 			assert.deepEqual(synced.at(-1), {
-				model: 'jobs', sync: 'sheet',
+				model: 'jobs',
+				sync: 'sheet',
 				input: { mode: 'template', context: { company_id: 'c1' } }
 			});
 			const succeed = () => {
@@ -846,7 +856,8 @@ it.live(
 			input.dispatchEvent(new Event('change', { bubbles: true }));
 			yield* browser(() => settle());
 			assert.deepEqual(synced.at(-1), {
-				model: 'jobs', sync: 'sheet',
+				model: 'jobs',
+				sync: 'sheet',
 				input: { mode: 'import', file: 'f1', context: { company_id: 'c1' } }
 			});
 		})

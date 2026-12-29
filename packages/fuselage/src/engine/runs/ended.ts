@@ -43,7 +43,9 @@ export const makeRunsEnded = Effect.gen(function* () {
 	const tell = ({ id, automation: name, message }: FailedRun) => {
 		const definition = definitions.get(name);
 		if (definition !== undefined)
-			return notices.failed(sync_fault({ definition }, id, `${own.has(name) ? `${name}: ` : ''}${message ?? ''}`));
+			return notices.failed(
+				sync_fault({ definition }, id, `${own.has(name) ? `${name}: ` : ''}${message ?? ''}`)
+			);
 		return authored(m, name)
 			? notices.failed({ kind: 'automation', name, run: id, error: message ?? '' })
 			: Effect.void;
@@ -57,7 +59,8 @@ export const makeRunsEnded = Effect.gen(function* () {
 			outcome: GuestOutcome,
 			{ due, ms }: { readonly due: number | null; readonly ms: number }
 		) {
-			const trigger = row.trigger?.kind === 'system' ? row.trigger.cause : (row.trigger?.kind ?? row.cause),
+			const trigger =
+					row.trigger?.kind === 'system' ? row.trigger.cause : (row.trigger?.kind ?? row.cause),
 				took = { trigger, attempt: row.attempts, ms };
 			if (outcome.kind === 'ok') {
 				// a person's start is answered here; the rest, done on its own, has its row in the queue

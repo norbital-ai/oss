@@ -5,7 +5,6 @@ and nothing leaves the browser. Colours are fixed rather than themed: a code is 
 low-contrast code in dark mode is one that simply does not scan.
 -->
 <script lang="ts">
-
 	import { ui_text } from '../utils.js';
 
 	let {

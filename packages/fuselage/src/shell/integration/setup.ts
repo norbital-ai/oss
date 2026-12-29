@@ -10,7 +10,12 @@ import type { Component } from 'svelte';
 import type { UiContext } from '@norbital-ai/ui';
 import type { ShellFuselage } from '../runtime.ts';
 import type { Json } from '../../decl/values.ts';
-import type { ImportStartInput, InstanceStatus, LocalText, ProviderChoice } from '@norbital-ai/host-api';
+import type {
+	ImportStartInput,
+	InstanceStatus,
+	LocalText,
+	ProviderChoice
+} from '@norbital-ai/host-api';
 import type { ConnectionState } from '../../decl/runtime/connection.ts';
 import { local_text } from '../../protocol/instance-status.ts';
 
@@ -119,16 +124,23 @@ export type ConnectionKind = (typeof CONNECTION_KINDS)[number];
 export const connectionKind = (
 	definition: { readonly driver: string; readonly conversation: boolean } | undefined
 ): ConnectionKind =>
-	definition?.driver === 'mcp' ? 'mcp' : definition?.conversation === true ? 'channel' : 'integration';
+	definition?.driver === 'mcp'
+		? 'mcp'
+		: definition?.conversation === true
+			? 'channel'
+			: 'integration';
 
 /** Every workspace-owned account (`owner === null`) appears in `/workspace/connection/*`. */
-export const workspaceConnection = (
-	instance: { readonly owner: string | null }
-): boolean => instance.owner === null;
+export const workspaceConnection = (instance: { readonly owner: string | null }): boolean =>
+	instance.owner === null;
 
 /** Strict prerequisite for binding an envoy: workspace-owned conversation channel that is active and connected. */
 export const isHealthyChannel = (
-	instance: { readonly owner: string | null; readonly active: boolean; readonly state: ConnectionState },
+	instance: {
+		readonly owner: string | null;
+		readonly active: boolean;
+		readonly state: ConnectionState;
+	},
 	definition: { readonly conversation: boolean } | undefined
 ): boolean =>
 	instance.owner === null &&
@@ -220,20 +232,23 @@ export const driverLabel = (driver: string, t: (key: string) => string = (key) =
 /** Show an account's service name even when several services share a transport. */
 export const connectionLabel = (
 	name: string,
-	offer?: { readonly driver: string; readonly custom?: boolean; readonly scope?: 'personal' | 'workspace' },
+	offer?: {
+		readonly driver: string;
+		readonly custom?: boolean;
+		readonly scope?: 'personal' | 'workspace';
+	},
 	t: (key: string) => string = (key) => key
 ) => {
 	if (offer?.custom) return t(humanise_word(name));
-	return offer?.scope === 'personal' ? driverLabel(offer.driver, t) : t(BRANDS[name] ?? humanise_word(name));
+	return offer?.scope === 'personal'
+		? driverLabel(offer.driver, t)
+		: t(BRANDS[name] ?? humanise_word(name));
 };
 /** A sensible default Iconify mark for a driver when no provider icon is supplied. */
 export const driverIcon = (driver: string): string => DRIVER_ICONS[driver] ?? 'lucide:plug';
 
 /** The state line every instance shows, so two providers never word the same state differently. */
-export const statusLabel = (
-	c: InstanceStatus | null,
-	t: (key: string) => string
-): string => {
+export const statusLabel = (c: InstanceStatus | null, t: (key: string) => string): string => {
 	if (c === null) return t('Asking the host…');
 	switch (c.state) {
 		case 'connected':

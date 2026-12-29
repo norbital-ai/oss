@@ -5,31 +5,41 @@ import {
 	Instant,
 	PlainDate,
 	PlainTime,
+	type brand,
 	type Cursor,
+	type DatePeriod,
 	type Duration,
-	type Offset
+	type Id,
+	type InstantPeriod,
+	type Offset,
+	type RecordRef,
+	type Vector
 } from '@norbital-ai/store';
 import { is_zone, ZONES, type IanaZone, type Zone, type ZoneValue } from './zones.ts';
 
-export { Decimal, Instant, PlainDate, PlainTime, is_zone, ZONES, type Duration, type IanaZone, type Offset, type Zone, type ZoneValue };
-export declare const brand: unique symbol;
-
-/** A row id, branded by its model so an id of one model never passes for another's. */
-export type Id<C extends string> = string & { readonly [brand]: C };
+export {
+	Decimal,
+	Instant,
+	PlainDate,
+	PlainTime,
+	is_zone,
+	ZONES,
+	type brand,
+	type DatePeriod,
+	type Duration,
+	type IanaZone,
+	type Id,
+	type InstantPeriod,
+	type Offset,
+	type RecordRef,
+	type Vector,
+	type Zone,
+	type ZoneValue
+};
 /** An id written out, of a built-in record whose ids are any text (`TextKeyed`): any but another model's `Id`. */
 export type TextId = string & { readonly [brand]?: never };
-/** A typed reference to one record: its model and id. */
-export type RecordRef<C extends string = string> = {
-	[K in C]: { readonly model: K; readonly id: Id<K> };
-}[C];
-/** A `period` of dates: `from` and `to` inclusive; `to: null` is open-ended. */
-export type DatePeriod = { readonly from: PlainDate; readonly to: PlainDate | null }; // inclusive
-/** A `period` of instants: `start` inclusive, `end` exclusive; `end: null` is open-ended. */
-export type InstantPeriod = { readonly start: Instant; readonly end: Instant | null }; // closed-open
 /** A `point` field's value: latitude and longitude in degrees. */
 export type { Point } from '@norbital-ai/host-api';
-/** A `vector` field's value: its numbers. */
-export type Vector = readonly number[];
 /** A `file` field's value: a handle to a stored file (id, name, MIME type, and its size in bytes when known), never its bytes. */
 export type FileRef = {
 	readonly [brand]: 'FileRef';
@@ -62,9 +72,30 @@ export type Rate = `${bigint}/${'s' | 'min' | 'h' | 'd' | Duration}`;
 type Digit = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
 type NonZeroDigit = '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
 type Hour24 =
-	| '00' | '01' | '02' | '03' | '04' | '05' | '06' | '07' | '08' | '09'
-	| '10' | '11' | '12' | '13' | '14' | '15' | '16' | '17' | '18' | '19'
-	| '20' | '21' | '22' | '23';
+	| '00'
+	| '01'
+	| '02'
+	| '03'
+	| '04'
+	| '05'
+	| '06'
+	| '07'
+	| '08'
+	| '09'
+	| '10'
+	| '11'
+	| '12'
+	| '13'
+	| '14'
+	| '15'
+	| '16'
+	| '17'
+	| '18'
+	| '19'
+	| '20'
+	| '21'
+	| '22'
+	| '23';
 type Ten0To5 = '0' | '1' | '2' | '3' | '4' | '5';
 type IsPos999<S extends string> = S extends `${NonZeroDigit}${infer R1}`
 	? R1 extends ''
@@ -77,7 +108,11 @@ type IsPos999<S extends string> = S extends `${NonZeroDigit}${infer R1}`
 					: false
 			: false
 	: false;
-type IsMinute60<M extends string> = M extends `${Ten0To5}${infer D}` ? (D extends Digit ? true : false) : false;
+type IsMinute60<M extends string> = M extends `${Ten0To5}${infer D}`
+	? D extends Digit
+		? true
+		: false
+	: false;
 
 /** A local time of day, `00:00` to `23:59` (validated at declaration/schedule sites via `CheckTimeOfDay`). */
 export type TimeOfDay = `${string}:${string}`;

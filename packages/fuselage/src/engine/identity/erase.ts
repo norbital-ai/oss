@@ -108,7 +108,8 @@ export const judgeErase = Effect.fnUntraced(function* (
 	const rules = yield* Effect.forEach(Object.values(spec.locks ?? {}), (rule) =>
 		Effect.map(toPred(m, model, rule.where), (where) => ({ where, except: rule.except }))
 	);
-	const locked = (row: RowData) => rules.filter((rule) => evaluate({ cat, bindings }, model, rule.where, row));
+	const locked = (row: RowData) =>
+		rules.filter((rule) => evaluate({ cat, bindings }, model, rule.where, row));
 	if (req.mode === 'remove')
 		return rows.some((row) => locked(row).length > 0)
 			? { ok: false, code: 'locked', message: 'A locked record can only be anonymised.' }

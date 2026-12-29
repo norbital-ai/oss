@@ -63,9 +63,7 @@ afterEach(async () => {
 	for (const close of mounted.splice(0).reverse()) await close();
 	localStorage.clear();
 });
-async function show(
-	act: ViewScript['act'] = committed
-) {
+async function show(act: ViewScript['act'] = committed) {
 	const sent: [string, Json][] = [];
 	const { fuselage } = await viewFixture({
 		catalog,
@@ -126,22 +124,24 @@ it.live(
 		})
 );
 
-it.live('every titled section renders an icon box (defaulting when omitted) and aligns its body to the title label', () =>
-	Effect.gen(function* () {
-		const { target } = yield* browser(() => show());
-		const icon = element<HTMLElement>(section(target, 'Job'), '[data-section-icon]');
-		assert.equal(icon.querySelectorAll('svg').length, 2, 'the icon and the hover chevron');
-		const fallbackIcon = element<HTMLElement>(section(target, 'Notes'), '[data-section-icon]');
-		assert.equal(
-			fallbackIcon.querySelectorAll('svg').length,
-			2,
-			'omitted icon falls back to the default section icon and hover chevron'
-		);
-		assert.ok(
-			body(target, 'Job').className.includes('ps-[1.625rem]'),
-			'section body carries inherent start padding to align content with the section title'
-		);
-	})
+it.live(
+	'every titled section renders an icon box (defaulting when omitted) and aligns its body to the title label',
+	() =>
+		Effect.gen(function* () {
+			const { target } = yield* browser(() => show());
+			const icon = element<HTMLElement>(section(target, 'Job'), '[data-section-icon]');
+			assert.equal(icon.querySelectorAll('svg').length, 2, 'the icon and the hover chevron');
+			const fallbackIcon = element<HTMLElement>(section(target, 'Notes'), '[data-section-icon]');
+			assert.equal(
+				fallbackIcon.querySelectorAll('svg').length,
+				2,
+				'omitted icon falls back to the default section icon and hover chevron'
+			);
+			assert.ok(
+				body(target, 'Job').className.includes('ps-[1.625rem]'),
+				'section body carries inherent start padding to align content with the section title'
+			);
+		})
 );
 
 it.live('a closed section always shows its chevron, so it never reads as an empty one', () =>
@@ -301,7 +301,7 @@ it.live(
 			const warn = vi.spyOn(console, 'warn');
 			const target = yield* browser(async () => {
 				const { fuselage } = await viewFixture({
-		catalog,
+					catalog,
 					get: (c) =>
 						c === 'jobs'
 							? { id: 'j1', revision: 1, title: 'Paint', notes: 'Back door', kind: 'a' }
@@ -345,7 +345,10 @@ it.live(
 			assert.equal(overview.querySelector<HTMLElement>('[data-field]')?.dataset.field, 'code');
 			assert.ok(section(target, 'meta').querySelector('[data-field=meta]'));
 			assert.equal(overview.querySelector('[data-field=title]'), null);
-			assert.equal(target.querySelector('[data-form-content] > :first-child [data-form-overview]'), overview);
+			assert.equal(
+				target.querySelector('[data-form-content] > :first-child [data-form-overview]'),
+				overview
+			);
 			assert.ok(warn.mock.calls.some(([message]) => /nope/.test(String(message))));
 		})
 );
@@ -379,12 +382,18 @@ it.live(
 			}
 			// two fields keep theirs with visible text-label styling
 			assert.ok(header(target, 'Job'));
-			const titleLabel = element<HTMLLabelElement>(section(target, 'Job'), '[data-field=title] label');
+			const titleLabel = element<HTMLLabelElement>(
+				section(target, 'Job'),
+				'[data-field=title] label'
+			);
 			assert.ok(titleLabel.classList.contains('text-label'));
 			assert.equal(titleLabel.classList.contains('sr-only'), false);
 			// a lone structure whose only field repeats the section's title suppresses both its FieldControl label and inner summary
 			assert.ok(header(target, 'Rates'));
-			const ratesLabel = element<HTMLLabelElement>(section(target, 'Rates'), '[data-field=rates] > label');
+			const ratesLabel = element<HTMLLabelElement>(
+				section(target, 'Rates'),
+				'[data-field=rates] > label'
+			);
 			assert.ok(ratesLabel.classList.contains('sr-only'));
 			assert.equal(section(target, 'Rates').querySelector('summary'), null);
 			assert.ok(section(target, 'Rates').querySelector('[data-view=table], button'));
@@ -440,9 +449,7 @@ it.live(
 						props: {
 							of: 'jobs',
 							id: 'j1',
-							sections: [
-								{ name: 'core', title: 'Job', fields: ['title', 'notes', 'code', 'meta'] }
-							]
+							sections: [{ name: 'core', title: 'Job', fields: ['title', 'notes', 'code', 'meta'] }]
 						}
 					}
 				});

@@ -3,6 +3,7 @@
 // `Error` named by its tag).
 import { Schema } from 'effect';
 import type { FacilityFailure, Fenced } from '@norbital-ai/host-api';
+import { classifyDeliveryFailure, parseRetryAfterMs } from './chat/delivery.kernel.ts';
 
 /**
  * The provider's API refused: `permanent` (a 4xx other than 429) fails a send at once, otherwise fuselage retries it.
@@ -46,10 +47,8 @@ export type ProviderFailure =
 	| Fenced;
 
 /** A `Retry-After` header's delay in seconds as milliseconds; absent, zero or a date gives none. */
-export const retry_after_ms = (header: string | null | undefined): number | undefined => {
-	const seconds = Number(header ?? Number.NaN);
-	return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : undefined;
-};
+export const retry_after_ms = (header: string | null | undefined): number | undefined =>
+	parseRetryAfterMs(header);
 /** The connection a call needs is not open (never paired, or closed). */
 export const notConnected = (what: string): ProviderUnavailable =>
 	new ProviderUnavailable({ message: `${what} is not connected` });
@@ -60,7 +59,9 @@ export const answerFailure = (
 	status: number,
 	code?: string,
 	retry_after_ms?: number
-): ProviderRefused | ProviderUnavailable =>
-	status >= 400 && status < 500 && status !== 429
+): ProviderRefused | ProviderUnavailable => {
+	const classified = classifyDeliveryFailure(status, retry_after_ms);
+	return classified.permanent
 		? new ProviderRefused({ message, code: code ?? String(status), permanent: true })
-		: new ProviderUnavailable({ message, status, retry_after_ms });
+		: new ProviderUnavailable({ message, status, retry_after_ms: classified.retryAfterMs });
+};

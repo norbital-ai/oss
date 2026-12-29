@@ -65,12 +65,7 @@ type OtherContent = {
 	readonly text?: string;
 };
 type Content =
-	| ReplyContent
-	| GroupContent
-	| RichLinkContent
-	| AttachmentContent
-	| TextContent
-	| OtherContent;
+	ReplyContent | GroupContent | RichLinkContent | AttachmentContent | TextContent | OtherContent;
 const OtherContentSchema = Schema.Struct({
 	type: Schema.String.check(Schema.makeFilter((value) => !KNOWN_CONTENT_TYPES.has(value))),
 	text: Schema.optionalKey(Schema.String)
@@ -103,7 +98,9 @@ const Content: Schema.Codec<Content, unknown> = Schema.suspend(() =>
 		}),
 		Schema.Struct({
 			type: Schema.Literal('group'),
-			items: Schema.optionalKey(Schema.Array(Schema.Struct({ content: Schema.optionalKey(Content) })))
+			items: Schema.optionalKey(
+				Schema.Array(Schema.Struct({ content: Schema.optionalKey(Content) }))
+			)
 		}),
 		Schema.Struct({
 			type: Schema.Literal('richlink'),
@@ -358,7 +355,10 @@ export const photon: ChatPlatform<'changes'> = {
 									(error: unknown) => {
 										if (Predicate.hasProperty(error, 'grpcCode') && error.grpcCode === 5)
 											return false;
-										console.warn(`[providers] Photon reply target ${reply_to} lookup failed`, error);
+										console.warn(
+											`[providers] Photon reply target ${reply_to} lookup failed`,
+											error
+										);
 										throw error;
 									}
 								)),

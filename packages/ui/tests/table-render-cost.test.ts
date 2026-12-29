@@ -189,9 +189,7 @@ it.live('a table locks each column at the width its header first lays out at', (
 		assert.equal(table.classList.contains('table-fixed'), true);
 		const headers = [...table.querySelectorAll('thead th[data-column]')];
 		assert.deepEqual(
-			[...table.querySelectorAll('colgroup > col')]
-				.slice(0, headers.length)
-				.map(widthStyle),
+			[...table.querySelectorAll('colgroup > col')].slice(0, headers.length).map(widthStyle),
 			headers.map((th) => `${Math.max(64, widthOf(th))}px`)
 		);
 	})
@@ -207,7 +205,9 @@ it.live('sibling nested tables laid out in one frame lock together at their wide
 		await layOut();
 		assert.equal(target.querySelectorAll('table[data-nested-locked]').length, 2);
 		const product = (table: Element) => widthStyle(table.querySelector('colgroup > col'));
-		const widest = widthOf(required(target.querySelector('[data-product-btn="n1a"]')?.closest('td')));
+		const widest = widthOf(
+			required(target.querySelector('[data-product-btn="n1a"]')?.closest('td'))
+		);
 		assert.deepEqual(tables.map(product), [`${widest}px`, `${widest}px`]);
 	})
 );
@@ -222,7 +222,10 @@ it('formats a page of cells through formatters built once', () => {
 	] as const;
 	const page = (n: number) => {
 		for (let i = 0; i < n; i++) {
-			format({ kind: 'money', currency: 'currency' }, `${i}.5`, { locale: 'en-SG', currency: 'SGD' });
+			format({ kind: 'money', currency: 'currency' }, `${i}.5`, {
+				locale: 'en-SG',
+				currency: 'SGD'
+			});
 			format(kinds[0], i, { locale: 'en-SG' });
 			format(kinds[1], `${i}.125`, { locale: 'en-SG' });
 			format(kinds[2], '2026-12-01', { locale: 'en-SG' });

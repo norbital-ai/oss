@@ -1,7 +1,31 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Exit, Schema } from 'effect';
 import { database, exec, schema, script, table } from './support.ts';
-import { INTROSPECT, IntrospectRow, archive_of, check_file, check_squash_sources, checksum_of, generate, generate_squash, lock_of, migration_status, pending, physical_hash, physical_definitions_of, read_lock, read_physical_definitions, read_snapshot, schema_snapshot, snapshot_of, verify, verify_squash, type Applied, type MigrationFile, type StoreError } from '../src/index.ts';
+import {
+	INTROSPECT,
+	IntrospectRow,
+	archive_of,
+	check_file,
+	check_squash_sources,
+	checksum_of,
+	generate,
+	generate_squash,
+	lock_of,
+	migration_status,
+	pending,
+	physical_hash,
+	physical_definitions_of,
+	read_lock,
+	read_physical_definitions,
+	read_snapshot,
+	schema_snapshot,
+	snapshot_of,
+	verify,
+	verify_squash,
+	type Applied,
+	type MigrationFile,
+	type StoreError
+} from '../src/index.ts';
 
 const originals: readonly MigrationFile[] = [
 	{ name: '0001_entry.sql', sql: 'create table entry (id uuid primary key, value text);' },
@@ -275,10 +299,14 @@ describe('replay proofs and planning status', () => {
 				expect(yield* read_physical_definitions(physical_definitions_of(definitions))).toEqual(
 					definitions
 				);
-				expect(yield* failure(read_physical_definitions(JSON.stringify(definitions)))).not.toBe('ok');
+				expect(yield* failure(read_physical_definitions(JSON.stringify(definitions)))).not.toBe(
+					'ok'
+				);
 				expect(
 					yield* failure(
-						read_physical_definitions(JSON.stringify({ format: 1, lines: [], prefixes: { '': [0] } }))
+						read_physical_definitions(
+							JSON.stringify({ format: 1, lines: [], prefixes: { '': [0] } })
+						)
 					)
 				).toContain('physical definition 0 is missing');
 				const large = `function lookup() ${'multilingual lookup '.repeat(1000)}`;
@@ -414,7 +442,11 @@ describe('safe baseline authoring', () => {
 					entry: table({ audit: true, fields: { value: { kind: 'text' } } })
 				});
 				const after = schema({
-					entry: table({ audit: true, unique: [{ fields: ['value'] }], fields: { value: { kind: 'text' } } })
+					entry: table({
+						audit: true,
+						unique: [{ fields: ['value'] }],
+						fields: { value: { kind: 'text' } }
+					})
 				});
 				const initial = yield* generate(null, before, { number: 1, name: 'initial' });
 				const unique = yield* generate(yield* read_snapshot(initial.snapshot), after, {

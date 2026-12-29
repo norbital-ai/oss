@@ -11,6 +11,7 @@
 			"@norbital-ai/fuselage/artifact": ["../../fuselage/src/engine/artifact/index.ts"],
 			"@norbital-ai/fuselage/engine": ["../../fuselage/src/engine/index.ts"],
 			"@norbital-ai/fuselage/errors": ["../../fuselage/src/decl/errors.ts"],
+			"@norbital-ai/fuselage/pure": ["../../fuselage/src/pure.ts"],
 			"@norbital-ai/fuselage/host-api": ["../../fuselage/src/host-api.ts"],
 			"@norbital-ai/fuselage/protocol": ["../../fuselage/src/protocol/index.ts"],
 			"@norbital-ai/fuselage/tooling": ["../../fuselage/src/tooling/index.ts"]

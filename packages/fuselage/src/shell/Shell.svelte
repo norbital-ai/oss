@@ -99,6 +99,7 @@
 	import { NorbiusStrip } from '@norbital-ai/ui/brand';
 	import type { ShellMountConfig } from './mount.ts';
 	import {
+		base,
 		based,
 		command_center_tabs,
 		is_open_route,
@@ -156,7 +157,11 @@
 	import SignIn from './auth/SignIn.svelte';
 	import Invite from './auth/Invite.svelte';
 	import VerifyEmail from './auth/VerifyEmail.svelte';
+	import InstallApp from './InstallApp.svelte';
+	import { buildInstallUrl } from './install-device.kernel.ts';
 	import Attention from './agent/Attention.svelte';
+	import ShellVoice from './agent/ShellVoice.svelte';
+	import type { VoiceSession } from './agent/voice.svelte.ts';
 	import Awaiting from './agent/Awaiting.svelte';
 	import Waiting from './inbox/Waiting.svelte';
 	import { awaitingAfter, type Awaiting as AwaitingKind } from './agent/chime.ts';
@@ -223,11 +228,11 @@
 	let challenge = $state<import('./runtime.ts').ChallengeQueue | null>(null);
 	// a print (`?record=…&print`, `ctx.convert.record`) shows the record alone, in the workspace's locale
 	const printing = new URL(location.href).searchParams.has('print');
-	// the framework's own copy in the viewer's locale (their choice, else the workspace's); the workspace's messages win
+	// the framework's own copy in the viewer's locale (stored choice, else browser language matching workspace languages, else workspace default)
 	// svelte-ignore state_referenced_locally
 	const locale = printing
 		? config.manifest.workspace.locale
-		: chosenLocale(config.manifest.workspace.locale);
+		: chosenLocale(config.manifest.workspace.locale, config.manifest.workspace.languages);
 	// what a screen reader speaks and a browser offers to translate goes by the page's own language
 	document.documentElement.lang = locale;
 	const framework = framework_text(locale);
@@ -306,7 +311,10 @@
 	const failure = $derived(bootState.status === 'failed' ? bootState.failure : null);
 	/** What the boot leaves to go stale, read again (`refreshMeta`): the host's sidebar notice, theme and surfaces' counts. */
 	let refreshed = $state<
-		(Pick<ShellBoot, 'notice' | 'host_surfaces'> & { readonly theme?: WorkspaceThemeDataType | null }) | null
+		| (Pick<ShellBoot, 'notice' | 'host_surfaces'> & {
+				readonly theme?: WorkspaceThemeDataType | null;
+		  })
+		| null
 	>(null);
 	const configuration = $derived(boot?.admin === true ? systemUiIntent(url) : null);
 	const personalRead = $derived(
@@ -389,10 +397,13 @@
 		() => personal?.preferences,
 		(preferences) => {
 			if (preferences === undefined) return;
-			theme = preferences.appearance ?? 'system';
-			fork(storeTheme(theme));
-			const language = preferences.locale ?? config.manifest.workspace.locale;
-			if (!savingLocale && language !== locale) fork(changeLocale(language));
+			if (preferences.appearance !== undefined) {
+				theme = preferences.appearance;
+				fork(storeTheme(theme));
+			}
+			if (preferences.locale !== undefined && !savingLocale && preferences.locale !== locale) {
+				fork(changeLocale(preferences.locale));
+			}
 			chimes = preferences.sounds ?? true;
 			if (chimeStore !== null) chimeStore.current = chimes;
 		}
@@ -447,6 +458,12 @@
 	let feedbackOpen = $state(false);
 	/** What the Feedback dialog opens with: a walkthrough's goal this workspace cannot reach yet. */
 	let feedbackDraft = $state('');
+	let installPhoneOpen = $state(false);
+	const installUrl = $derived(
+		typeof location === 'undefined'
+			? buildInstallUrl('', base())
+			: buildInstallUrl(location.origin, base())
+	);
 	let soundStatus = $state<SoundStatus>(
 		typeof AudioContext === 'undefined' ? 'unavailable' : 'needs-gesture'
 	);
@@ -510,6 +527,7 @@
 		return sharedViewContext;
 	};
 	let agentRequest = $state<AgentRequest | null>(null);
+	let liveVoice = $state<VoiceSession | null>(null);
 	// Norbius is `?agent=<conversation>` (`new`: a new one) beside any `?record=` stack, as the record sheets are: opening
 	// it pushes the param, closing removes it, a switch of conversation replaces it; a reload, back, forward or a shared
 	// link reopens it on that conversation
@@ -761,7 +779,7 @@
 			failure !== null ||
 			(current.kind === 'sign_in'
 				? signInReady
-				: current.kind === 'invite' || current.kind === 'verify_email'
+				: current.kind === 'invite' || current.kind === 'verify_email' || current.kind === 'install'
 					? bootState.status !== 'booting'
 					: boot !== null &&
 						((current.kind !== 'page' && current.kind !== 'kiosk') ||
@@ -771,13 +789,11 @@
 		(ready) => {
 			if (!ready) return;
 			Deferred.doneUnsafe(pageOpened, Effect.void);
-			void (config.ready ?? Promise.resolve())
-				.then(tick)
-				.then(() => {
-					const opening = document.getElementById('fuselage-loading');
-					const shell = document.getElementById('fuselage');
-					if (opening !== null && shell !== null) uncover(opening, shell);
-				});
+			void (config.ready ?? Promise.resolve()).then(tick).then(() => {
+				const opening = document.getElementById('fuselage-loading');
+				const shell = document.getElementById('fuselage');
+				if (opening !== null && shell !== null) uncover(opening, shell);
+			});
 		}
 	);
 
@@ -900,7 +916,8 @@
 					(result.failure.status === 401 &&
 						(current.kind === 'sign_in' ||
 							current.kind === 'invite' ||
-							current.kind === 'verify_email')) ||
+							current.kind === 'verify_email' ||
+							current.kind === 'install')) ||
 					((result.failure.status === 402 || result.failure.status === 403) &&
 						current.kind === 'sign_in')
 				)) {
@@ -1054,8 +1071,7 @@
 	const kioskRoute = $derived(current.kind === 'kiosk' ? current.kiosk : null);
 	/** The client here is the open route's own. Until it is, nothing of a page mounts: its `ctx` stays one for as long as it stands. */
 	const settled = $derived(
-		bootState.status !== 'ready' ||
-			(bootState.app === publicApp && bootState.kiosk === kioskRoute)
+		bootState.status !== 'ready' || (bootState.app === publicApp && bootState.kiosk === kioskRoute)
 	);
 	// lazy: the mount's own load is the first; an eager run would boot twice, cancelling the first request
 	watch(
@@ -1111,8 +1127,7 @@
 	const unloadable = new SvelteMap<string, unknown>();
 	const loading = new Set<string>();
 	const loadPage = (key: string) => {
-		const chunk =
-			loaded.has(key) || unloadable.has(key) || loading.has(key) ? null : pageOf(key);
+		const chunk = loaded.has(key) || unloadable.has(key) || loading.has(key) ? null : pageOf(key);
 		if (chunk === null) return;
 		loading.add(key);
 		chunk.then(
@@ -1380,11 +1395,11 @@
 				: current.kind === 'personal' && current.route.kind === 'approvals'
 					? t('Approvals')
 					: (app?.label ??
-							[...(model?.sections.flatMap((s) => s.items) ?? []), ...(model?.utilities ?? [])].find(
-								(i) => i.active
-							)?.label ??
-							boot?.workspace.name ??
-							'')
+						[...(model?.sections.flatMap((s) => s.items) ?? []), ...(model?.utilities ?? [])].find(
+							(i) => i.active
+						)?.label ??
+						boot?.workspace.name ??
+						'')
 	);
 	const mobileDescription = $derived(app?.description ?? null);
 	// the open app's own identity, the same on every page of it: the desktop hero, the phone's bar. A page adds its actions;
@@ -1570,13 +1585,17 @@
 		<!-- a page sits inset from the sidebar; a page's own AppShell inset finds this owner and stays flush -->
 		<svelte:boundary onerror={failures.failed}>
 			{#if requires.length === 0}
-				<Bound size="fill" inset>{#key fuselage}<Page ctx={pageContext()} />{/key}</Bound>
+				<Bound size="fill" inset
+					>{#key fuselage}<Page ctx={pageContext()} />{/key}</Bound
+				>
 			{:else}
 				{#await import('./DeviceWall.svelte')}
 					{@render openingFeature()}
 				{:then { default: DeviceWall }}
 					<DeviceWall {requires} {access} native={device.geolocation?.source === 'native'} {t}>
-						<Bound size="fill" inset>{#key fuselage}<Page ctx={pageContext()} />{/key}</Bound>
+						<Bound size="fill" inset
+							>{#key fuselage}<Page ctx={pageContext()} />{/key}</Bound
+						>
 					</DeviceWall>
 				{:catch error}
 					{@render failedFeature(error)}
@@ -1897,7 +1916,7 @@
 				</Button>
 			</AccessCard>
 		</Access>
-	{:else if current.kind === 'sign_in' || current.kind === 'invite' || current.kind === 'verify_email'}
+	{:else if current.kind === 'sign_in' || current.kind === 'invite' || current.kind === 'verify_email' || current.kind === 'install'}
 		<Access
 			{t}
 			environment={workspace?.environment}
@@ -1927,6 +1946,13 @@
 					id={current.id}
 					signed_in={boot?.actor?.kind === 'member'}
 					workspace={workspace?.name ?? config.workspace_name}
+				/>
+			{:else if current.kind === 'install'}
+				<InstallApp
+					{t}
+					workspace={workspace?.name ?? config.workspace_name}
+					logo={workspace?.logo}
+					signed_in={boot?.actor?.kind === 'member'}
 				/>
 			{:else}
 				<VerifyEmail
@@ -2001,6 +2027,10 @@
 					on_settings={() => {
 						navOpen = false;
 						navigate('/personal/settings');
+					}}
+					on_install_phone={() => {
+						navOpen = false;
+						installPhoneOpen = true;
 					}}
 					{...boot?.actor?.kind === 'member' &&
 					boot.surfaces.inbox &&
@@ -2193,7 +2223,10 @@
 						boot.preview === null &&
 						(boot.workspace.feedback || feedbackSurface !== null)
 							? (draft) => {
-									if (feedbackSurface !== null && feedbackSurface.segment !== 'workspace/bulletin') {
+									if (
+										feedbackSurface !== null &&
+										feedbackSurface.segment !== 'workspace/bulletin'
+									) {
 										const params = new URLSearchParams({ new: '1' });
 										if (draft.trim() !== '') params.set('draft', draft);
 										navigate(`/${feedbackSurface.segment}?${params.toString()}`);
@@ -2288,6 +2321,17 @@
 		{/if}
 		{#if boot.surfaces.agent && fuselage !== null}
 			<Attention {fuselage} active={agentRequest?.conversation ?? null} on_ended={ended} />
+			<ShellVoice
+				{fuselage}
+				{api}
+				{t}
+				about={agentRequest?.about}
+				sheet_open={agentRequest !== null}
+				storage_key={agentMemory}
+				on_ready={(voice) => (liveVoice = voice)}
+				on_open_voice={() => agent.open({})}
+				on_open_session={(id) => agent.open({ conversation: id })}
+			/>
 			<!-- non-modal, as every side sheet: the page stays usable; only Esc or × closes it -->
 			<Sheet
 				open={agentRequest !== null}
@@ -2322,6 +2366,7 @@
 							on_conversation={agentConversation}
 							on_walkthrough={tourAvailable ? openTour : null}
 							storage_key={agentMemory}
+							{...liveVoice === null ? {} : { voice: liveVoice }}
 						/>
 					{:catch error}
 						{@render failedFeature(error)}
@@ -2346,6 +2391,30 @@
 							`${t('The page could not be rendered.')} ${error instanceof Error ? error.message : String(error)}`
 						);
 						feedbackOpen = false;
+					}}
+				></span>
+			{/await}
+		{/if}
+		{#if installPhoneOpen}
+			{#await import('./InstallPhoneDialog.svelte') then { default: InstallPhoneDialog }}
+				<InstallPhoneDialog
+					workspace={workspace?.name ?? config.workspace_name ?? ''}
+					install_url={installUrl}
+					on_open_guide={() => {
+						installPhoneOpen = false;
+						navigate('/install');
+					}}
+					on_close={() => (installPhoneOpen = false)}
+					{t}
+				/>
+			{:catch error}
+				<span
+					hidden
+					{@attach () => {
+						toast.error(
+							`${t('The page could not be rendered.')} ${error instanceof Error ? error.message : String(error)}`
+						);
+						installPhoneOpen = false;
 					}}
 				></span>
 			{/await}

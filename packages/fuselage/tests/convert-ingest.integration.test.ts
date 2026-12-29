@@ -9,7 +9,11 @@ import { act_reply, route_fixture, type FixtureRoute } from './support/route-fix
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { expect } from '@effect/vitest';
 import type { Json } from '../src/decl/values.ts';
-import { respond_system_1, TestWorkspace, type WorkspaceServices } from '../../fuselage-cli/src/test/index.ts';
+import {
+	respond_system_1,
+	TestWorkspace,
+	type WorkspaceServices
+} from '../../fuselage-cli/src/test/index.ts';
 import { layer } from '../../fuselage-cli/src/test/effect.ts';
 
 const manifest = Result.getOrThrow(
@@ -107,7 +111,12 @@ const ports = Layer.mergeAll(
 			asked.push(request);
 			return Stream.succeed({
 				_tag: 'Response',
-				response: { content: 'Two hellos.', tool_calls: [], finish: 'stop', usage: { input: 1, output: 1 } }
+				response: {
+					content: 'Two hellos.',
+					tool_calls: [],
+					finish: 'stop',
+					usage: { input: 1, output: 1 }
+				}
 			});
 		}
 	})
@@ -219,7 +228,9 @@ layer(
 					expect.objectContaining({ name: 'image-1.png', mime: 'image/png', bytes: PNG.byteLength })
 				]);
 				seen.length = 0;
-				yield* run((file) => ({ file, options: { for: 'listen', pictures: false } }), { ingest: port });
+				yield* run((file) => ({ file, options: { for: 'listen', pictures: false } }), {
+					ingest: port
+				});
 				expect(seen[0]?.[1]).toEqual({ pictures: false });
 				seen.length = 0;
 				yield* run((file) => ({ file, options: { for: 'listen', page: 2 } }), { ingest: port });
@@ -253,12 +264,18 @@ layer(
 					{
 						name: 'Rates',
 						columns: ['A', 'B'],
-						rows: [['Labour', null], ['Fitter', 12.5]],
+						rows: [
+							['Labour', null],
+							['Fitter', 12.5]
+						],
 						merges: [{ row: 0, col: 0, rows: 1, cols: 2 }]
 					}
 				];
 				expect(yield* answered({ sheets })).toEqual({ kind: 'sheets', sheets });
-				expect(yield* answered({ rates: [1, 2] })).toEqual({ kind: 'json', json: { rates: [1, 2] } });
+				expect(yield* answered({ rates: [1, 2] })).toEqual({
+					kind: 'json',
+					json: { rates: [1, 2] }
+				});
 				seen.length = 0;
 				expect(
 					(yield* run((file) => ({ file, options: { speakers: 'two' } }), {
@@ -306,7 +323,9 @@ layer(
 				);
 				expect(crowded).toHaveLength(16);
 				expect(crowded[0]?.text).toContain('25 more pictures in this file are not shown.');
-				expect(yield* read(() => FacilityFailure.invalid('call.mp3 is password-protected'))).toEqual([
+				expect(
+					yield* read(() => FacilityFailure.invalid('call.mp3 is password-protected'))
+				).toEqual([
 					{
 						name: 'call.mp3',
 						mime: 'text/plain',

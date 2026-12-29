@@ -76,9 +76,13 @@ const AsSchema = Schema.Union([
 	Schema.Struct({
 		member: Schema.String,
 		team: Schema.optionalKey(Schema.String),
-		preview: Schema.optionalKey(Schema.Struct({
-			by: Schema.String, team: Schema.NullOr(Schema.String), impersonate: Schema.optionalKey(Schema.Literal(true))
-		}))
+		preview: Schema.optionalKey(
+			Schema.Struct({
+				by: Schema.String,
+				team: Schema.NullOr(Schema.String),
+				impersonate: Schema.optionalKey(Schema.Literal(true))
+			})
+		)
 	}),
 	Schema.Struct({
 		envoy: Schema.Struct({
@@ -159,10 +163,12 @@ const MetaSchema = Schema.Union([
 	Schema.Struct({
 		tag: Schema.Literal('reply'),
 		receipts: Schema.Array(ReceiptSchema),
-		learned: Schema.optionalKey(Schema.Struct({
-			scope: Schema.String,
-			keys: Schema.Array(Schema.String)
-		})),
+		learned: Schema.optionalKey(
+			Schema.Struct({
+				scope: Schema.String,
+				keys: Schema.Array(Schema.String)
+			})
+		),
 		question: Schema.optionalKey(AgentQuestion),
 		answered: Schema.optionalKey(Schema.Literal(true)),
 		/** A question to the person, or to the sub-agent's delegating agent. */
@@ -219,7 +225,10 @@ const ToolResultFields = {
 	ms: Schema.optionalKey(Schema.Number)
 };
 export const StepContent = Schema.StructWithRest(Schema.Struct(ToolResultFields), Rest);
-const StoredToolContent = Schema.StructWithRest(Schema.Struct({ ...ToolResultFields, assistant: Schema.String }), Rest);
+const StoredToolContent = Schema.StructWithRest(
+	Schema.Struct({ ...ToolResultFields, assistant: Schema.String }),
+	Rest
+);
 /**
  * Every other row's content: a message's text and the zone it was sent from, a reply's reasoning and tool calls. An
  * inference's prompt is a bare string; an inbound row the agent never received has none.
@@ -308,7 +317,9 @@ const scrub = (value: Json): Json =>
 			? value
 			: Array.isArray(value)
 				? value.map(scrub)
-				: Object.fromEntries(Object.entries(value).map(([k, v]) => [k.replaceAll('\0', '\ufffd'), scrub(v)]));
+				: Object.fromEntries(
+						Object.entries(value).map(([k, v]) => [k.replaceAll('\0', '\ufffd'), scrub(v)])
+					);
 /** Staff read a failed turn's reason and every instance's thread. */
 export const isStaff = (a: Authority) =>
 	a.admin || (a.actor.kind === 'member' && !a.actor.external);

@@ -1,19 +1,31 @@
+import * as BunFileSystem from '@effect/platform-bun/BunFileSystem';
+import { Effect, FileSystem } from 'effect';
+import { join } from 'node:path';
 import { expect, it } from '@effect/vitest';
 import { lintAssertions } from '../src/test/assertions.ts';
-import { asserted, lintCrossBrowser, lintTest } from '../src/test/lint.ts';
+import { asserted, lintCrossBrowser, lintTest, lintTree } from '../src/test/lint.ts';
 
 it('refuses non-null assertions and casts, but not `as const`, in TypeScript and Svelte scripts', () => {
-	expect(lintAssertions('a.ts', 'const a = [1] as const;\nconst b = x!.y;\nconst c = y as string;')).toEqual([
+	expect(
+		lintAssertions('a.ts', 'const a = [1] as const;\nconst b = x!.y;\nconst c = y as string;')
+	).toEqual([
 		{ line: 2, message: 'a non-null assertion' },
 		{ line: 3, message: 'a type assertion: decode it or fix the producer' }
 	]);
-	expect(lintAssertions('A.svelte', '<div>Hi!</div>\n<script lang="ts">\n\tconst v = w!;\n</script>')).toEqual([
-		{ line: 3, message: 'a non-null assertion' }
-	]);
+	expect(
+		lintAssertions('A.svelte', '<div>Hi!</div>\n<script lang="ts">\n\tconst v = w!;\n</script>')
+	).toEqual([{ line: 3, message: 'a non-null assertion' }]);
 });
 
 it('reads modules and components, never declarations, fixtures or generated output', () => {
-	const paths = ['src/a.ts', 'src/A.svelte', 'src/a.d.ts', 'tests/fixtures/a.ts', '.norbital/names.ts', 'a.js'];
+	const paths = [
+		'src/a.ts',
+		'src/A.svelte',
+		'src/a.d.ts',
+		'tests/fixtures/a.ts',
+		'.norbital/names.ts',
+		'a.js'
+	];
 	expect(paths.filter(asserted)).toEqual(['src/a.ts', 'src/A.svelte']);
 });
 
@@ -118,7 +130,9 @@ it('flags empty catch blocks universally and respects reasoned allow comments', 
 	]);
 
 	// Universal: still flagged inside test files
-	expect(lintAssertions('tests/a.test.ts', 'try { a(); } catch {}')).toEqual([{ line: 1, message: msg }]);
+	expect(lintAssertions('tests/a.test.ts', 'try { a(); } catch {}')).toEqual([
+		{ line: 1, message: msg }
+	]);
 });
 
 it('flags void run(...) universally and ignores fork(...) or other calls', () => {
@@ -150,7 +164,8 @@ it('flags void run(...) universally and ignores fork(...) or other calls', () =>
 });
 
 it('flags throw inside Effect generators in source only, never inside nested plain callbacks', () => {
-	const msg = 'throw inside Effect generator produces an unchecked defect: yield* Effect.fail(...) instead';
+	const msg =
+		'throw inside Effect generator produces an unchecked defect: yield* Effect.fail(...) instead';
 	const source = [
 		'const a = Effect.gen(function* () {',
 		'  throw new Error("boom");',
@@ -257,7 +272,10 @@ it('flags Promise.withResolvers only in source modules importing from effect', (
 		{ line: 6, message: msg }
 	]);
 	expect(
-		lintAssertions('src/subpath.ts', 'import * as Deferred from "effect/Deferred";\nconst d = Promise.withResolvers();')
+		lintAssertions(
+			'src/subpath.ts',
+			'import * as Deferred from "effect/Deferred";\nconst d = Promise.withResolvers();'
+		)
 	).toEqual([{ line: 2, message: msg }]);
 	expect(lintAssertions('src/plain.ts', 'const d = Promise.withResolvers<void>();')).toEqual([]);
 	expect(lintAssertions('tests/runtime.ts', effectFile)).toEqual([]);
@@ -305,7 +323,8 @@ it('flags Date.now() and JSON.parse() inside Effect workflows in source only', (
 });
 
 it('flags Effect.sleep inside loops within the same function body', () => {
-	const msg = 'Effect.sleep inside loop: use Effect.retry(Schedule...) or Effect.repeat(Schedule...) instead';
+	const msg =
+		'Effect.sleep inside loop: use Effect.retry(Schedule...) or Effect.repeat(Schedule...) instead';
 	const source = [
 		'const a = Effect.gen(function* () {',
 		'  for (let i = 0; i < 3; i++) { yield* Effect.sleep("100 millis"); }',
@@ -477,20 +496,29 @@ it('flags flat optional bags with a literal-union discriminator and 5+ optional 
 	expect(lintAssertions('src/types.test.ts', source)).toEqual([]);
 });
 
-it('flags multiple TestWorkspace.layer() boots in template tests unless explicitly allowed', () => {
-	const multi = [
-		'const A = TestWorkspace.layer({ root });',
-		'const B = TestWorkspace.layer({ root });'
-	].join('\n');
-	expect(lintTest('tests/a.test.ts', multi, { template: true })).toEqual([
-		'tests/a.test.ts:2 boots TestWorkspace.layer() more than once (2 times); share one TestWorkspace per file or allow with // fuselage-check:allow multi-boot-test -- <reason>'
-	]);
-	expect(lintTest('tests/a.test.ts', multi)).toEqual([]);
-	expect(lintTest('tests/a.test.ts', 'const A = TestWorkspace.layer({ root });', { template: true })).toEqual([]);
-	const allowed = [
-		'const A = TestWorkspace.layer({ root });',
-		'// fuselage-check:allow multi-boot-test -- separate AI cassettes',
-		'const B = TestWorkspace.layer({ root });'
-	].join('\n');
-	expect(lintTest('tests/a.test.ts', allowed, { template: true })).toEqual([]);
-});
+it.live('enforces sibling verification coverage on platform *.kernel.ts exports in lintTree', () =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'fuselage-lint-kernel-' });
+			yield* fs.makeDirectory(join(dir, 'src'), { recursive: true });
+			yield* fs.writeFileString(
+				join(dir, 'src/demo.kernel.ts'),
+				'export const a = (n: number) => n + 1;\nexport const b = (n: number) => n + 2;\n'
+			);
+			yield* fs.writeFileString(
+				join(dir, 'src/demo.verify.tla.ts'),
+				"import { a } from './demo.kernel.ts';\nlet x: 0 | 1 = 0;\nexport const step = () => { x = a(x) > 0 ? 1 : 0; };\nexport const ok = () => x === 0 || x === 1;\n"
+			);
+			const missing = yield* lintTree(dir);
+			expect(missing.some((line) => line.includes("exported service function 'b'"))).toBe(true);
+
+			yield* fs.writeFileString(
+				join(dir, 'src/demo.verify.tla.ts'),
+				"import { a, b } from './demo.kernel.ts';\nlet x: 0 | 1 = 0;\nexport const step = () => { x = a(x) + b(x) > 0 ? 1 : 0; };\nexport const ok = () => x === 0 || x === 1;\n"
+			);
+			const covered = yield* lintTree(dir);
+			expect(covered).toEqual([]);
+		}).pipe(Effect.provide(BunFileSystem.layer))
+	)
+);

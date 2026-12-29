@@ -73,7 +73,12 @@ export const requestOf = (a: JsonObject) => {
 		tool: text_of(op['tool']),
 		method,
 		sends: !['', 'GET', 'values', 'read'].includes(method) && !method.startsWith('cdc_'),
-		target: text_of(op['path']) || [table['schema'], table['name']].map(text_of).filter((part) => part !== '').join('.')
+		target:
+			text_of(op['path']) ||
+			[table['schema'], table['name']]
+				.map(text_of)
+				.filter((part) => part !== '')
+				.join('.')
 	};
 };
 
@@ -111,7 +116,9 @@ const VIEWS: { readonly [tool: string]: View } = {
 		verb: object_of(a['read'])['aggregate'] === undefined ? 'Read records' : 'Counted',
 		target: handle_words(text_of(a['model']))
 	}),
-	record_history: reads('lucide:history', 'Read the history', (a) => handle_words(text_of(a['model']))),
+	record_history: reads('lucide:history', 'Read the history', (a) =>
+		handle_words(text_of(a['model']))
+	),
 	approvals: reads('lucide:list-checks', 'Read approvals'),
 	approval: reads('lucide:list-checks', 'Read an approval'),
 	runs: reads('lucide:database', 'Read runs'),
@@ -170,6 +177,8 @@ const VIEWS: { readonly [tool: string]: View } = {
 		'Read source',
 		(a) => `${text_of(a['path'])}${lineRange(a['offset'], a['limit'])}`
 	),
+	workspace_diagnose: reads('lucide:stethoscope', 'Diagnosed workspace'),
+	workspace_verify: reads('lucide:shield-check', 'Verified workspace', field('spec')),
 	task: (a) =>
 		(a['action'] === 'read'
 			? reads('lucide:bot', 'Checked a subagent')
@@ -200,7 +209,11 @@ const VIEWS: { readonly [tool: string]: View } = {
 			: {
 					icon: 'lucide:globe',
 					verb: 'Used the browser',
-					target: Array.isArray(first) ? `${first.length} steps` : member === 'navigate' ? text_of(first) : ''
+					target: Array.isArray(first)
+						? `${first.length} steps`
+						: member === 'navigate'
+							? text_of(first)
+							: ''
 				};
 	},
 	signed_in: (a) => {
@@ -209,12 +222,22 @@ const VIEWS: { readonly [tool: string]: View } = {
 			? { icon: 'lucide:globe', verb: 'Read a site as you', target: text_of(memberOf(a).first) }
 			: { icon: 'lucide:globe', verb: 'Changed a site as you', target: `${site}: ${what}` };
 	},
-	mcp: (a) => ({ icon: 'lucide:plug-zap', verb: humanise(text_of(a['tool'])), target: handle_words(text_of(a['server'])) }),
-	view_page: reads('lucide:app-window', 'Viewed a page', (a) => text_of(object_of(a['workspace'])['path'])),
+	mcp: (a) => ({
+		icon: 'lucide:plug-zap',
+		verb: humanise(text_of(a['tool'])),
+		target: handle_words(text_of(a['server']))
+	}),
+	view_page: reads('lucide:app-window', 'Viewed a page', (a) =>
+		text_of(object_of(a['workspace'])['path'])
+	),
 	request: (a) => {
 		const { tool, sends, target } = requestOf(a);
 		if (tool !== '') return { icon: 'lucide:plug-zap', verb: humanise(tool), target };
-		return { icon: 'lucide:plug', verb: sends ? 'Sent a request' : 'Read from a connection', target };
+		return {
+			icon: 'lucide:plug',
+			verb: sends ? 'Sent a request' : 'Read from a connection',
+			target
+		};
 	},
 	// one that names no file is read by its trace (`scriptView`)
 	run_js: reads('lucide:code', 'Ran a script', field('file'))

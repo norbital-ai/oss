@@ -18,11 +18,7 @@ import {
 } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { bindingsAt } from '../query/reader.ts';
-import {
-	driver_name,
-	driver_of,
-	type IntegrationSpec
-} from '../../decl/runtime/integration.ts';
+import { driver_name, driver_of, type IntegrationSpec } from '../../decl/runtime/integration.ts';
 import type { ConnectionStatus } from '../../decl/runtime/connection.ts';
 import { Instant, type Json } from '../../decl/values.ts';
 import { under } from '../../protocol/wire.ts';
@@ -141,9 +137,7 @@ export type LinkManager = {
 		instance: string
 	) => Effect.Effect<readonly { readonly id: string; readonly label: string }[], LinkError>;
 	/** Known groups/channels and recent DMs on a conversation instance (live provider discovery + observed threads). */
-	readonly threads: (
-		instance: string
-	) => Effect.Effect<
+	readonly threads: (instance: string) => Effect.Effect<
 		{
 			readonly groups: readonly {
 				readonly id: string;
@@ -174,7 +168,9 @@ export type LinkManager = {
 };
 const PROVIDER = 'provider';
 /** Whether the row keeps a link's state: not while it is opening, pairing or coming back. */
-const isDurable = (status: LinkStatus): status is Extract<LinkStatus, { readonly state: 'connected' | 'unpaired' | 'error' }> =>
+const isDurable = (
+	status: LinkStatus
+): status is Extract<LinkStatus, { readonly state: 'connected' | 'unpaired' | 'error' }> =>
 	status.state === 'connected' || status.state === 'unpaired' || status.state === 'error';
 const REPLACED =
 	'Another host opened this account, so this link stopped. Pair it again here to take it back.';
@@ -286,7 +282,8 @@ export const integration_links = (
 			);
 		const choices = (definition: IntegrationSpec, personal: boolean) =>
 			h.providers.filter(
-				(provider) => provider.driver === driver_name(definition) && (!personal || provider.personal === true)
+				(provider) =>
+					provider.driver === driver_name(definition) && (!personal || provider.personal === true)
 			);
 		const pick = (definition: IntegrationSpec, stored: Json | undefined, personal: boolean) => {
 			const providers = choices(definition, personal);
@@ -447,9 +444,7 @@ export const integration_links = (
 						)
 					)
 				),
-				Effect.tap(() =>
-					status(instance, { state: 'connected', error: null, code: null })
-				),
+				Effect.tap(() => status(instance, { state: 'connected', error: null, code: null })),
 				Effect.tapError((refused) =>
 					status(instance, {
 						state: 'error',
@@ -470,8 +465,7 @@ export const integration_links = (
 			});
 		const persist = (held: HeldState, changes: ReadonlyMap<string, Json | null>) =>
 			Effect.gen(function* () {
-				if (held.replaced)
-					return yield* Effect.fail(fenced(held.instance));
+				if (held.replaced) return yield* Effect.fail(fenced(held.instance));
 				const epoch = yield* h.credentials
 					.write(held.instance, held.epoch, changes, held.request)
 					.pipe(
@@ -503,7 +497,9 @@ export const integration_links = (
 		const resumeSends = (held: HeldState) =>
 			Effect.suspend(() =>
 				held.status.state === 'connected' && live.get(held.instance) === held
-					? h.enter(Effect.flatMap(Outbound, (outbound) => outbound.resume(held.instance))).pipe(logged)
+					? h
+							.enter(Effect.flatMap(Outbound, (outbound) => outbound.resume(held.instance)))
+							.pipe(logged)
 					: Effect.void
 			);
 		const report = (held: HeldState, patch: LinkStatus) =>
@@ -523,7 +519,8 @@ export const integration_links = (
 				if (decoded.state !== 'pairing') held.pairing = null;
 				yield* moved(held);
 				// a database that signed in is not connected yet: `verifyDatabase` says when it is
-				if (!isDurable(decoded) || (decoded.state === 'connected' && isDatabase(held.definition))) return;
+				if (!isDurable(decoded) || (decoded.state === 'connected' && isDatabase(held.definition)))
+					return;
 				const durable: ConnectionStatus = {
 					state: decoded.state,
 					account: 'account' in decoded ? (decoded.account ?? null) : null,
@@ -734,7 +731,9 @@ export const integration_links = (
 					yield* resolveImportStart(
 						input,
 						now,
-						provider.import_start?.kind === 'timestamp' ? provider.import_start.precision : undefined
+						provider.import_start?.kind === 'timestamp'
+							? provider.import_start.precision
+							: undefined
 					)
 				);
 				const key = yield* newId;
@@ -988,7 +987,9 @@ export const integration_links = (
 				const lease = yield* Scope.make();
 				const opened = yield* RcMap.get(map, instance).pipe(
 					Effect.provideService(Scope.Scope, lease),
-					Effect.onError(() => Scope.close(lease, Exit.void).pipe(Effect.andThen(RcMap.invalidate(map, instance))))
+					Effect.onError(() =>
+						Scope.close(lease, Exit.void).pipe(Effect.andThen(RcMap.invalidate(map, instance)))
+					)
 				);
 				leases.set(instance, lease);
 				live.set(instance, opened);
@@ -997,19 +998,26 @@ export const integration_links = (
 				yield* resumeSends(opened);
 			});
 		/** Re-read durable state before each reopen; an account may be paused, removed or unpaired during startup. */
-		const restore = (instance: string) => Effect.gen(function* () {
-			const current = yield* row(instance);
-			if (current?.active === true && current.stored && !isRequest(current.definition))
-				yield* start(instance);
-		});
+		const restore = (instance: string) =>
+			Effect.gen(function* () {
+				const current = yield* row(instance);
+				if (current?.active === true && current.stored && !isRequest(current.definition))
+					yield* start(instance);
+			});
 		const retryOpening = (error: EngineError | PortFailure): boolean => {
 			if (stopped) return false;
 			switch (error._tag) {
-				case 'FacilityFailure': return error.kind === 'upstream' || error.kind === 'timeout';
+				case 'FacilityFailure':
+					return error.kind === 'upstream' || error.kind === 'timeout';
 				case 'Unavailable':
-				case 'Fenced': return false;
-				case 'FuselageError': return error.code !== 'fenced' && is_transient(error);
-				default: return (error._tag === 'DbError' && error.sqlstate.startsWith('08')) || is_transient(error);
+				case 'Fenced':
+					return false;
+				case 'FuselageError':
+					return error.code !== 'fenced' && is_transient(error);
+				default:
+					return (
+						(error._tag === 'DbError' && error.sqlstate.startsWith('08')) || is_transient(error)
+					);
 			}
 		};
 		const linked = (instance: string) =>
@@ -1047,7 +1055,12 @@ export const integration_links = (
 					}
 					const current = yield* row(instance);
 					if (current === undefined || current.personal || !conversational(current.definition))
-						return yield* Effect.fail(new FacilityFailure({ kind: 'invalid', message: `'${instance}' is not a workspace conversation account` }));
+						return yield* Effect.fail(
+							new FacilityFailure({
+								kind: 'invalid',
+								message: `'${instance}' is not a workspace conversation account`
+							})
+						);
 					return yield* Effect.fail(
 						new Unavailable({ facility: LINK_DOWN, reason: `'${instance}' is not connected` })
 					);
@@ -1125,8 +1138,11 @@ export const integration_links = (
 				if ('answer' in verified)
 					return new Response(verified.answer.body ?? null, { status: verified.answer.status });
 				// a delivery already answered within the window is a replay: answered, nothing run again
-				const replay = UNSTAMPED.includes(d.webhook.verify.scheme) ? `${instance}:${verified.delivery}` : undefined;
-				if (replay !== undefined && replays.has(replay, now)) return new Response(null, { status: 200 });
+				const replay = UNSTAMPED.includes(d.webhook.verify.scheme)
+					? `${instance}:${verified.delivery}`
+					: undefined;
+				if (replay !== undefined && replays.has(replay, now))
+					return new Response(null, { status: 200 });
 				const answered = (response: Response) => {
 					if (replay !== undefined && response.ok) replays.add(replay, now);
 					return response;
@@ -1134,16 +1150,17 @@ export const integration_links = (
 				const { authorization: _, ...shown } = headers;
 				// a handler answers each delivery itself; without one, a delivery is a sync's hint
 				if (d.webhook.handle === true)
-					return answered(yield* h.admit(
-						inbound(yield* newId, { id: instance, ...found.row },
-							d.webhook.policies ?? [], {
+					return answered(
+						yield* h.admit(
+							inbound(yield* newId, { id: instance, ...found.row }, d.webhook.policies ?? [], {
 								method: request.method,
 								headers: shown,
 								query: Object.fromEntries(new URL(request.url).searchParams),
 								body: verified.body ?? null,
 								text: new TextDecoder().decode(body)
 							})
-					));
+						)
+					);
 				if (verified.body === undefined) return new Response(null, { status: 400 });
 				yield* h.admit(
 					Effect.gen(function* () {
@@ -1155,7 +1172,9 @@ export const integration_links = (
 							headers: shown
 						});
 						yield* (yield* Logs).write({ event: 'connection.webhook' });
-					}).pipe(madeByConnection({ id: instance, ...found.row }, { invocation: verified.delivery }))
+					}).pipe(
+						madeByConnection({ id: instance, ...found.row }, { invocation: verified.delivery })
+					)
 				);
 				return answered(new Response(null, { status: 200 }));
 			});
@@ -1204,17 +1223,33 @@ export const integration_links = (
 				.pipe(
 					Effect.flatMap((ids) =>
 						Effect.gen(function* () {
-							const results = yield* Effect.forEach(ids, (instance) =>
-								serial(instance, restore(instance)).pipe(
-									Effect.retry({ times: 4, while: retryOpening,
-										schedule: Schedule.min([Schedule.exponential('100 millis'), Schedule.spaced('5 seconds')]) }),
-									Effect.tapError((error) => Effect.logWarning(error)),
-									Effect.result
-								), { concurrency: 'unbounded' });
+							const results = yield* Effect.forEach(
+								ids,
+								(instance) =>
+									serial(instance, restore(instance)).pipe(
+										Effect.retry({
+											times: 4,
+											while: retryOpening,
+											schedule: Schedule.min([
+												Schedule.exponential('100 millis'),
+												Schedule.spaced('5 seconds')
+											])
+										}),
+										Effect.tapError((error) => Effect.logWarning(error)),
+										Effect.result
+									),
+								{ concurrency: 'unbounded' }
+							);
 							// an instance this host cannot serve (no registered provider) stays closed; it does not fail the resume
-							const failure = results.find((result) => Result.isFailure(result)
-								&& !(result.failure._tag === 'FuselageError' && result.failure.code === 'unavailable'));
-							if (failure !== undefined && Result.isFailure(failure)) return yield* Effect.fail(failure.failure);
+							const failure = results.find(
+								(result) =>
+									Result.isFailure(result) &&
+									!(
+										result.failure._tag === 'FuselageError' && result.failure.code === 'unavailable'
+									)
+							);
+							if (failure !== undefined && Result.isFailure(failure))
+								return yield* Effect.fail(failure.failure);
 						})
 					)
 				),
@@ -1353,8 +1388,7 @@ export const integration_links = (
 							);
 							const next = yield* linked(instance);
 							const database = isDatabase(x.definition);
-							if (database)
-								yield* status(instance, { state: 'unpaired', error: null, code: null });
+							if (database) yield* status(instance, { state: 'unpaired', error: null, code: null });
 							yield* next.calls.pair(rest).pipe(
 								Effect.andThen(persist(next, new Map([[PROVIDER, provider.id]]))),
 								Effect.andThen(
@@ -1386,8 +1420,7 @@ export const integration_links = (
 							held?.status.state === 'connected' ||
 							held?.status.state === 'reconnecting' ||
 							(existing !== undefined &&
-								(existing.stored ||
-									(Option.isSome(stored) && stored.value.state === 'connected')));
+								(existing.stored || (Option.isSome(stored) && stored.value.state === 'connected')));
 						// the provider forgets this host first (a linked device logs out, a grant is revoked) …
 						if (held !== undefined && !held.replaced)
 							yield* held.calls.unpair.pipe(Effect.ensuring(shut(instance)));
@@ -1556,7 +1589,7 @@ export const integration_links = (
 							const label =
 								entry.title !== null && entry.title.trim() !== ''
 									? entry.title.trim()
-									: prev?.label ?? entry.thread;
+									: (prev?.label ?? entry.thread);
 							const last_at =
 								prev?.last_at !== undefined && entry.last_at !== null
 									? prev.last_at > entry.last_at
@@ -1572,14 +1605,14 @@ export const integration_links = (
 							const handle =
 								entry.sender !== null && entry.sender.trim() !== ''
 									? entry.sender.trim()
-									: entry.thread.split('\u001f')[0] ?? entry.thread;
+									: (entry.thread.split('\u001f')[0] ?? entry.thread);
 							if (handle === '') continue;
 							const prev = dms.get(handle);
 							const name = entry.sender_name ?? entry.title;
 							const label =
 								name !== null && name.trim() !== '' && name.trim() !== handle
 									? `${name.trim()} (${handle})`
-									: prev?.label ?? handle;
+									: (prev?.label ?? handle);
 							const last_at =
 								prev?.last_at !== undefined && entry.last_at !== null
 									? prev.last_at > entry.last_at
@@ -1610,13 +1643,10 @@ export const integration_links = (
 						const db = yield* TenantDb;
 						const guest = yield* Guest;
 						// Personal connections are strictly owner-isolated: never accessible to admins or other members.
-						const found = yield* db.one(
-							Schema.Struct({ owner: Schema.NullOr(Schema.String) }),
-							{
-								text: 'SELECT owner::text AS owner FROM sys_integration WHERE id = $1',
-								params: [instance]
-							}
-						);
+						const found = yield* db.one(Schema.Struct({ owner: Schema.NullOr(Schema.String) }), {
+							text: 'SELECT owner::text AS owner FROM sys_integration WHERE id = $1',
+							params: [instance]
+						});
 						if (Option.isNone(found)) return null;
 						if (found.value.owner !== null) {
 							return (

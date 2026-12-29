@@ -39,9 +39,7 @@ const hook = (message: object, phone = '100') =>
 							messaging_product: 'whatsapp',
 							metadata: { display_phone_number: '6591234567', phone_number_id: phone },
 							contacts: [{ wa_id: '6580000000', profile: { name: 'Mei' } }],
-							messages: [
-								{ from: '6580000000', id: 'wamid.1', timestamp: '1790000000', ...message }
-							]
+							messages: [{ from: '6580000000', id: 'wamid.1', timestamp: '1790000000', ...message }]
 						}
 					}
 				]
@@ -151,7 +149,13 @@ describe('WhatsApp Business Cloud', () => {
 			const h = yield* connected(whatsappCloud, settings);
 			const document = (id: string) => ({
 				type: 'document',
-				document: { id, mime_type: 'application/pdf', filename: 'a.pdf', caption: 'see', sha256: 'x' }
+				document: {
+					id,
+					mime_type: 'application/pdf',
+					filename: 'a.pdf',
+					caption: 'see',
+					sha256: 'x'
+				}
 			});
 			const good = hook(document('media1')),
 				bad = hook({ id: 'wamid.2', ...document('media2') });
@@ -197,9 +201,9 @@ describe('WhatsApp Business Cloud', () => {
 			});
 			const before = api.calls.length;
 			yield* required(h.link.send)({ to: '6580000000', text: 'a'.repeat(4097) }, []);
-			expect(
-				api.calls.slice(before).map((one) => JSON.parse(one.body).text.body.length)
-			).toEqual([4096, 1]);
+			expect(api.calls.slice(before).map((one) => JSON.parse(one.body).text.body.length)).toEqual([
+				4096, 1
+			]);
 		})
 	);
 	it.live('a token Meta refuses keeps nothing', () =>

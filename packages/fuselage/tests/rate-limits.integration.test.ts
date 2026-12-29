@@ -77,7 +77,11 @@ const manifest = Result.getOrThrow(
 );
 
 const ORIGIN = 'https://acme.example';
-const workspace = TestWorkspace.layer({ manifest, seed: { sys_team: team_rows(TEAMS) }, host: { public_url: ORIGIN } });
+const workspace = TestWorkspace.layer({
+	manifest,
+	seed: { sys_team: team_rows(TEAMS) },
+	host: { public_url: ORIGIN }
+});
 type Answer = { status: number; body: unknown; retry_after: string | null };
 const send = (
 	path: string,
@@ -184,42 +188,44 @@ layer(workspace)('rate limits over HTTP', (it) => {
 			})
 		);
 
-		it.effect('an API key is counted as a member is: each key has its own reads, saves and uploads', () =>
-			Effect.gen(function* () {
-				const t = yield* TestWorkspace;
-				const admin = yield* t.session(t.member([], { admin: true }).id);
-				const issued = Effect.fn(function* (name: string) {
-					const { answer } = yield* send(`${SHELL}/settings`, {
-						headers: { cookie: admin },
-						body: { op: 'issueKey', input: { name, team: 'Writers' } }
+		it.effect(
+			'an API key is counted as a member is: each key has its own reads, saves and uploads',
+			() =>
+				Effect.gen(function* () {
+					const t = yield* TestWorkspace;
+					const admin = yield* t.session(t.member([], { admin: true }).id);
+					const issued = Effect.fn(function* (name: string) {
+						const { answer } = yield* send(`${SHELL}/settings`, {
+							headers: { cookie: admin },
+							body: { op: 'issueKey', input: { name, team: 'Writers' } }
+						});
+						const { value } = yield* Schema.decodeUnknownEffect(
+							Schema.Struct({ value: Schema.Struct({ key: Schema.String }) })
+						)(answer.body);
+						return { authorization: `Bearer ${value.key}` };
 					});
-					const { value } = yield* Schema.decodeUnknownEffect(
-						Schema.Struct({ value: Schema.Struct({ key: Schema.String }) })
-					)(answer.body);
-					return { authorization: `Bearer ${value.key}` };
-				});
-				const key = yield* issued('nightly');
-				const read = (headers: Record<string, string>) =>
-					send('/__fuselage/q', {
-						headers,
-						body: { reads: [{ m: 'view', a: [{ notes: {} }] }] }
+					const key = yield* issued('nightly');
+					const read = (headers: Record<string, string>) =>
+						send('/__fuselage/q', {
+							headers,
+							body: { reads: [{ m: 'view', a: [{ notes: {} }] }] }
+						}).pipe(Effect.map((r) => r.answer));
+					const save = send('/__fuselage/act', {
+						headers: { ...key, 'Idempotency-Key': uuidv7() },
+						body: { acts: { 'notes.create': [{ title: 'k' }] }, issued_at: t.clock.now() }
 					}).pipe(Effect.map((r) => r.answer));
-				const save = send('/__fuselage/act', {
-					headers: { ...key, 'Idempotency-Key': uuidv7() },
-					body: { acts: { 'notes.create': [{ title: 'k' }] }, issued_at: t.clock.now() }
-				}).pipe(Effect.map((r) => r.answer));
-				const upload = send('/__fuselage/files/notes.title', {
-					method: 'PUT',
-					headers: { ...key, 'Idempotency-Key': uuidv7() },
-					body: {}
-				}).pipe(Effect.map((r) => r.answer));
-				const reads = [yield* read(key), yield* read(key), yield* read(key)];
-				expect(statuses(reads)).toEqual([200, 200, 429]);
-				expect(reads[2]?.retry_after).toMatch(/^[1-9]\d*$/);
-				expect(statuses([yield* save, yield* save, yield* save])).toEqual([200, 200, 429]);
-				expect(statuses([yield* upload, yield* upload, yield* upload])[2]).toBe(429);
-				expect((yield* read(yield* issued('weekly'))).status).toBe(200);
-			})
+					const upload = send('/__fuselage/files/notes.title', {
+						method: 'PUT',
+						headers: { ...key, 'Idempotency-Key': uuidv7() },
+						body: {}
+					}).pipe(Effect.map((r) => r.answer));
+					const reads = [yield* read(key), yield* read(key), yield* read(key)];
+					expect(statuses(reads)).toEqual([200, 200, 429]);
+					expect(reads[2]?.retry_after).toMatch(/^[1-9]\d*$/);
+					expect(statuses([yield* save, yield* save, yield* save])).toEqual([200, 200, 429]);
+					expect(statuses([yield* upload, yield* upload, yield* upload])[2]).toBe(429);
+					expect((yield* read(yield* issued('weekly'))).status).toBe(200);
+				})
 		);
 
 		it.effect(

@@ -2,7 +2,17 @@
 import { Environment, type ASTNode } from '@marcbachmann/cel-js';
 import type { Expr } from '../schema/spec.ts';
 
-const TEXT_OPS = ['concat', 'text', 'pad', 'lower', 'upper', 'trim', 'substring', 'regex_replace', 'json_text'] as const;
+const TEXT_OPS = [
+	'concat',
+	'text',
+	'pad',
+	'lower',
+	'upper',
+	'trim',
+	'substring',
+	'regex_replace',
+	'json_text'
+] as const;
 const UNITS = ['day', 'week', 'month', 'quarter', 'year'] as const;
 const env = new Environment();
 
@@ -13,16 +23,20 @@ const env = new Environment();
 export function computed_expr(expression: string, text_field: (field: string) => boolean): Expr {
 	const is_text = (e: Expr): boolean =>
 		typeof e === 'string' ||
-		(typeof e === 'object' && ('field' in e ? text_field(e.field) : TEXT_OPS.some((op) => op in e)));
-	const parts = (e: Expr): readonly Expr[] => (typeof e === 'object' && 'concat' in e ? e.concat : [e]);
+		(typeof e === 'object' &&
+			('field' in e ? text_field(e.field) : TEXT_OPS.some((op) => op in e)));
+	const parts = (e: Expr): readonly Expr[] =>
+		typeof e === 'object' && 'concat' in e ? e.concat : [e];
 	const literal = (n: ASTNode): string | number => {
 		if (n.op === 'value' && typeof n.args === 'string') return n.args;
-		if (n.op === 'value' && (typeof n.args === 'number' || typeof n.args === 'bigint')) return Number(n.args);
+		if (n.op === 'value' && (typeof n.args === 'number' || typeof n.args === 'bigint'))
+			return Number(n.args);
 		throw new Error(`'${n.input.slice(n.start, n.end)}' must be a literal`);
 	};
 	const text = (n: ASTNode): string => {
 		const value = literal(n);
-		if (typeof value !== 'string') throw new Error(`'${n.input.slice(n.start, n.end)}' must be a string`);
+		if (typeof value !== 'string')
+			throw new Error(`'${n.input.slice(n.start, n.end)}' must be a string`);
 		return value;
 	};
 	const walk = (n: ASTNode): Expr => {
@@ -81,7 +95,8 @@ export function computed_expr(expression: string, text_field: (field: string) =>
 					return walk(a);
 				};
 				const two = (): readonly [Expr, ASTNode] => {
-					if (a === undefined || b === undefined || args.length !== 2) throw new Error(`${fn}() takes two arguments`);
+					if (a === undefined || b === undefined || args.length !== 2)
+						throw new Error(`${fn}() takes two arguments`);
 					return [walk(a), b];
 				};
 				switch (fn) {
@@ -125,7 +140,9 @@ export function computed_expr(expression: string, text_field: (field: string) =>
 					case 'substring':
 						if (a === undefined || b === undefined || args.length > 3)
 							throw new Error('substring() takes two or three arguments');
-						return { substring: c === undefined ? [walk(a), walk(b)] : [walk(a), walk(b), walk(c)] };
+						return {
+							substring: c === undefined ? [walk(a), walk(b)] : [walk(a), walk(b), walk(c)]
+						};
 					case 'regex_replace':
 						if (a === undefined || b === undefined || c === undefined || args.length !== 3)
 							throw new Error('regex_replace() takes three arguments');

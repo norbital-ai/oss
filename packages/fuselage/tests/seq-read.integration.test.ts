@@ -80,18 +80,18 @@ layer(workspace, { excludeTestServices: true })('a patterned seq', (it) => {
 				'HR-0009',
 				'HR-0007'
 			]);
-			const stored = yield* admin.wire_query(
-				{ people: { fields: ['name', 'number'], order_by: 'name' } }
-			);
+			const stored = yield* admin.wire_query({
+				people: { fields: ['name', 'number'], order_by: 'name' }
+			});
 			expect(
 				(yield* Schema.decodeUnknownEffect(People)(stored)).people.rows.map((row) => row.number)
 			).toEqual(['HR-0008', 'HR-0009', 'HR-0007']);
 			yield* admin.wire_act(
 				untyped({ 'stints.create': people.people.rows.map((row) => ({ person: row.id })) })
 			);
-			const stints = yield* admin.wire_query(
-				{ stints: { fields: ['number'], order_by: 'number' } }
-			);
+			const stints = yield* admin.wire_query({
+				stints: { fields: ['number'], order_by: 'number' }
+			});
 			expect(
 				(yield* Schema.decodeUnknownEffect(Stints)(stints)).stints.rows.map((row) => row.number)
 			).toEqual(['HR-0007', 'HR-0008', 'HR-0009']);

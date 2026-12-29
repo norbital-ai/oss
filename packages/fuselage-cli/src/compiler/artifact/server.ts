@@ -9,6 +9,7 @@ import { build, type Rolldown } from 'vite';
 import type { EngineManifest } from '@norbital-ai/fuselage/engine';
 import { public_page_keys } from '@norbital-ai/fuselage/artifact';
 import { sha256_hex } from '@norbital-ai/store';
+import { lower_guest_module } from '@norbital-ai/host-api/node/guest-hooks';
 import type { Discovered } from '../discover.ts';
 import { BuildError, graphSources } from './client.ts';
 import { publicWrapper } from './public-wrapper.ts';
@@ -35,7 +36,10 @@ export const buildServerPages = Effect.fn('fuselage.buildServerPages')(function*
 	const fs = yield* FileSystem.FileSystem;
 	const root = yield* fs.realPath(directory);
 	const routes = public_page_keys(m);
-	const pages: Record<string, { file: string; sha256: string }> = {};
+	const pages: Record<
+		string,
+		{ file: string; sha256: string; script: string; script_sha256: string }
+	> = {};
 	if (routes.length === 0) return pages;
 	const base = files.find((file) => file.role === 'messages');
 	const locales = files.filter((file) => file.role === 'locale');
@@ -76,8 +80,9 @@ export default { page: { ${key(route)}: { body: attached(function* (input, ctx) 
 		const assets: Record<string, Uint8Array> = {};
 		let foreignAsyncHooks = false;
 		// vite-plugin-svelte dedupes `svelte` to the build root, so the runtime bundled is the root's copy, not
-		// necessarily the compiler's: its render context is whichever one this build resolves.
+		// necessarily the compiler's: its render context and crypto shims are whichever ones this build resolves.
 		let renderContext: string | undefined;
+		let svelteCrypto: string | undefined;
 		const built = yield* Effect.tryPromise({
 			try: (signal) =>
 				build({
@@ -86,7 +91,9 @@ export default { page: { ${key(route)}: { body: attached(function* (input, ctx) 
 					logLevel: 'silent',
 					define: { 'process.env.NODE_ENV': JSON.stringify('production') },
 					resolve: {
-						alias: [{ find: /^@norbital-ai\/fuselage$/, replacement: join(FUSELAGE, `index${EXT}`) }]
+						alias: [
+							{ find: /^@norbital-ai\/fuselage$/, replacement: join(FUSELAGE, `index${EXT}`) }
+						]
 					},
 					ssr: {
 						target: 'webworker',
@@ -106,8 +113,10 @@ export default { page: { ${key(route)}: { body: attached(function* (input, ctx) 
 										skipSelf: true
 									}
 								);
-								if (runtime !== null)
+								if (runtime !== null) {
 									renderContext = join(dirname(runtime.id), '../internal/server/render-context.js');
+									svelteCrypto = join(dirname(runtime.id), '../internal/server/crypto.js');
+								}
 							},
 							// repository-health:allow EFF3 -- Vite owns this asynchronous resolver boundary.
 							async resolveId(id, importer) {
@@ -118,7 +127,9 @@ export default { page: { ${key(route)}: { body: attached(function* (input, ctx) 
 									);
 								if (NODE.has(id)) {
 									const from =
-										importer === undefined ? undefined : relative(root, importer.replace(/\?.*$/, ''));
+										importer === undefined
+											? undefined
+											: relative(root, importer.replace(/\?.*$/, ''));
 									if (
 										from !== undefined &&
 										!from.startsWith('..') &&
@@ -152,6 +163,30 @@ export default { page: { ${key(route)}: { body: attached(function* (input, ctx) 
 								return null;
 							},
 							transform(source, id) {
+								if (id === renderContext) {
+									return {
+										code: source.replace(
+											/import\(\s*['"]node:async_hooks['"]\s*\)/g,
+											"Promise.reject(new Error('async SSR is disabled in guest'))"
+										),
+										map: null
+									};
+								}
+								if (id === svelteCrypto) {
+									return {
+										code: source.replace(
+											/import\([^)]*\)/g,
+											"Promise.reject(new Error('dynamic import is disabled in guest'))"
+										),
+										map: null
+									};
+								}
+								if (id.endsWith('/map/maplibre.js') || id.endsWith('/map/maplibre.ts')) {
+									return {
+										code: "export function load_maplibre() { return Promise.reject(new Error('maplibre is browser-only')); }",
+										map: null
+									};
+								}
 								const path = relative(root, id);
 								if (
 									id.startsWith('\0') ||
@@ -251,15 +286,23 @@ export default { page: { ${key(route)}: { body: attached(function* (input, ctx) 
 				cause: new Error(`Public page ${route} exceeds the 8 MiB guest program limit`)
 			});
 		const file = `server/${route}.mjs`;
+		const scriptFile = `server/${route}.script.js`;
+		const scriptCode = lower_guest_module(chunk.code);
 		yield* fs.makeDirectory(dirname(join(out, file)), { recursive: true });
 		yield* fs.writeFileString(join(out, file), chunk.code);
+		yield* fs.writeFileString(join(out, scriptFile), scriptCode);
 		if (chunk.map !== null && chunk.map !== undefined)
 			yield* fs.writeFileString(join(out, `${file}.map`), chunk.map.toString());
 		for (const [hash, bytes] of Object.entries(assets)) {
 			yield* fs.makeDirectory(join(out, `server/${route}.assets`), { recursive: true });
 			yield* fs.writeFile(join(out, `server/${route}.assets`, hash), bytes);
 		}
-		pages[route] = { file, sha256: sha256_hex(chunk.code) };
+		pages[route] = {
+			file,
+			sha256: sha256_hex(chunk.code),
+			script: scriptFile,
+			script_sha256: sha256_hex(scriptCode)
+		};
 	}
 	return pages;
 });

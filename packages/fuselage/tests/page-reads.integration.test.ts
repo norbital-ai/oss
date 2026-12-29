@@ -126,7 +126,10 @@ const fixture = () =>
 			Effect.gen(function* () {
 				const response = yield* route.handle(
 					who,
-					new Request('http://cell/__fuselage/q', { method: 'POST', body: JSON.stringify({ reads }) })
+					new Request('http://cell/__fuselage/q', {
+						method: 'POST',
+						body: JSON.stringify({ reads })
+					})
 				);
 				const body = yield* Schema.decodeUnknownEffect(Schema.Union([QReply, WireError]))(
 					yield* json(response)
@@ -159,7 +162,9 @@ const seeded = Layer.effectDiscard(
 			}
 			const first = ids[0];
 			if (first === undefined) throw new Error('first order missing');
-			yield* act('orders.update', [{ target: { id: first, revision: 1 }, set: { title: 'alpha 2' } }]);
+			yield* act('orders.update', [
+				{ target: { id: first, revision: 1 }, set: { title: 'alpha 2' } }
+			]);
 			yield* t.db.write({
 				text: `INSERT INTO sys_user (id, email, name, kind) VALUES ('ada', 'ada@x.test', 'Ada', 'staff')`,
 				params: []
@@ -255,29 +260,42 @@ layer(seeded, { excludeTestServices: true })('/q page reads', (it) => {
 			})
 	);
 
-	it.effect('an indexed search measures its rows on the query it names, for a caller who holds no other', () =>
-		Effect.gen(function* () {
-			const { t, q } = yield* setup();
-			const { authority: sampler } = yield* t.as(t.member(['sampler']));
-			const r = yield* q(
-				[{ m: 'query', a: ['orders', { name: 'swatch', search: { hue: { r: 0 } }, limit: 1, omit: ['color'] }] }],
-				sampler
-			);
-			expect(r.status, JSON.stringify(r.body)).toBe(200);
-			const Swatches = Schema.Struct({ rows: Schema.Array(Schema.Record(Schema.String, Schema.Json)) });
-			const [row] = (yield* Schema.decodeUnknownEffect(Swatches)(answers(r.body)[0])).rows;
-			expect(row).toMatchObject({ title: 'alder' });
-			expect(row).not.toHaveProperty('color');
-		})
+	it.effect(
+		'an indexed search measures its rows on the query it names, for a caller who holds no other',
+		() =>
+			Effect.gen(function* () {
+				const { t, q } = yield* setup();
+				const { authority: sampler } = yield* t.as(t.member(['sampler']));
+				const r = yield* q(
+					[
+						{
+							m: 'query',
+							a: [
+								'orders',
+								{ name: 'swatch', search: { hue: { r: 0 } }, limit: 1, omit: ['color'] }
+							]
+						}
+					],
+					sampler
+				);
+				expect(r.status, JSON.stringify(r.body)).toBe(200);
+				const Swatches = Schema.Struct({
+					rows: Schema.Array(Schema.Record(Schema.String, Schema.Json))
+				});
+				const [row] = (yield* Schema.decodeUnknownEffect(Swatches)(answers(r.body)[0])).rows;
+				expect(row).toMatchObject({ title: 'alder' });
+				expect(row).not.toHaveProperty('color');
+			})
 	);
 
 	it.effect('a read leaves out a revision it does not write by, and always answers the id', () =>
 		Effect.gen(function* () {
 			const { q, id } = yield* setup();
-			const read = (omit: readonly string[]) => q([{ m: 'query', a: ['orders', { name: 'default', where: { id: { eq: id(0) } }, omit }] }]);
-			const [row] = (yield* Schema.decodeUnknownEffect(Schema.Struct({ rows: Schema.Array(Schema.Record(Schema.String, Schema.Json)) }))(
-				answers((yield* read(['revision'])).body)[0]
-			)).rows;
+			const read = (omit: readonly string[]) =>
+				q([{ m: 'query', a: ['orders', { name: 'default', where: { id: { eq: id(0) } }, omit }] }]);
+			const [row] = (yield* Schema.decodeUnknownEffect(
+				Schema.Struct({ rows: Schema.Array(Schema.Record(Schema.String, Schema.Json)) })
+			)(answers((yield* read(['revision'])).body)[0])).rows;
 			expect(row).toMatchObject({ id: id(0) });
 			expect(row).not.toHaveProperty('revision');
 			expect(JSON.stringify((yield* read(['id'])).body)).toContain("'id' is nothing to omit");

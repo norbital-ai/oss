@@ -1,7 +1,11 @@
 // Record capabilities: current-row advice from the act's own admission. Locks, state moves and owned-parent locks are
 // enforced by the native rules at commit; this module evaluates them in memory only to advise what a change may touch.
 import { Effect } from 'effect';
-import type { RecordCapabilities, RecordParentContext, RecordRestriction } from '../../protocol/record-contracts.ts';
+import type {
+	RecordCapabilities,
+	RecordParentContext,
+	RecordRestriction
+} from '../../protocol/record-contracts.ts';
 import type { Authority, Bindings, RowData } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
 import { FuselageError, from_store } from '../../protocol/errors.ts';
@@ -40,8 +44,13 @@ const ownedLocks = Effect.fnUntraced(function* (
 	cat: Catalog,
 	writes: readonly Write[],
 	pre: Map<string, RowData>
-): Effect.fn.Return<{ child: string; parent: string; where: Pred; ids: string[] }[], FuselageError> {
-	const created = new Set(writes.filter((write) => write.op === 'create').map((write) => k(write.model, write.id)));
+): Effect.fn.Return<
+	{ child: string; parent: string; where: Pred; ids: string[] }[],
+	FuselageError
+> {
+	const created = new Set(
+		writes.filter((write) => write.op === 'create').map((write) => k(write.model, write.id))
+	);
 	const locks = new Map<string, { child: string; parent: string; where: Pred; ids: Set<string> }>();
 	for (const write of writes)
 		for (const [fk, one] of cat.models.get(write.model)?.one ?? []) {
@@ -50,14 +59,21 @@ const ownedLocks = Effect.fnUntraced(function* (
 			if (!relation?.owned || relation.inverse === undefined || parent === undefined) continue;
 			const id = write.op === 'create' ? write.values[fk] : pre.get(k(write.model, write.id))?.[fk];
 			if (typeof id !== 'string' || created.has(k(parent, id))) continue;
-			const blocked = Object.values(m.models[parent]?.locks ?? {}).filter((rule) =>
-				!rule.except?.includes(relation.inverse ?? '')
+			const blocked = Object.values(m.models[parent]?.locks ?? {}).filter(
+				(rule) => !rule.except?.includes(relation.inverse ?? '')
 			);
 			if (blocked.length === 0) continue;
 			const key = `${parent}.${relation.inverse}`;
 			const lock = locks.get(key) ?? {
-				child: write.model, parent,
-				where: { t: 'not' as const, of: { t: 'or' as const, of: yield* Effect.forEach(blocked, (rule) => toPred(m, parent, rule.where)) } },
+				child: write.model,
+				parent,
+				where: {
+					t: 'not' as const,
+					of: {
+						t: 'or' as const,
+						of: yield* Effect.forEach(blocked, (rule) => toPred(m, parent, rule.where))
+					}
+				},
 				ids: new Set<string>()
 			};
 			lock.ids.add(id);

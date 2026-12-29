@@ -46,7 +46,17 @@ import { typing_port } from '@norbital-ai/host-api/node';
 import { scriptWorkspace } from './support/script-checker.ts';
 import { checker, everything, lintScript, scopeFor } from './support/script-lint.ts';
 
-const READ_OPTIONS = ['name', 'where', 'order_by', 'limit', 'after', 'search', 'aggregate', 'as_of', 'omit'];
+const READ_OPTIONS = [
+	'name',
+	'where',
+	'order_by',
+	'limit',
+	'after',
+	'search',
+	'aggregate',
+	'as_of',
+	'omit'
+];
 /** What one call takes, as `describe_workspace` shows it; undefined for a call this scope does not hold. */
 const inputOf = async (
 	m: EngineManifest,
@@ -96,7 +106,9 @@ describe('code-mode static script & result linter', () => {
 		const spec = await defaultScope();
 		const of = async (code: string) => {
 			const answer = await lintScript(code, spec);
-			return answer.ok ? [] : answer.diagnostics.map(({ code, line, message }) => `${line} ${code} ${message}`);
+			return answer.ok
+				? []
+				: answer.diagnostics.map(({ code, line, message }) => `${line} ${code} ${message}`);
 		};
 		for (const code of [
 			`const top = [['a', 14.5], ['b', 12]] as const; return top.map(([n, v]) => ({ n, share: v / 26.5 }));`,
@@ -106,22 +118,46 @@ describe('code-mode static script & result linter', () => {
 		])
 			expect(await of(code), code).toEqual([]);
 		for (const [code, said] of [
-			[`const r = await ctx.query.quotes({ name: 'default' });\nreturn r.rows.map((q) => q.title * 2);`, /^2 TS2362/],
+			[
+				`const r = await ctx.query.quotes({ name: 'default' });\nreturn r.rows.map((q) => q.title * 2);`,
+				/^2 TS2362/
+			],
 			[`const first = (rows) => rows[0]; return first([1, 2]);`, /^1 TS7006/],
 			[`return (await ctx.query.quotes({ name: 'default' })).rows[0].title;`, /^1 TS2532/],
-			[`return await ctx.query.quotes({ name: 'default', limit: 'ten' });`, /^1 TS2322 Type 'string' is not assignable to type 'number'/],
-			[`return await ctx.query.pending({ name: 'default' });`, /^1 TS2339 Property 'pending' does not exist/],
-			[`return await ctx.query.quotes({ name: 'chosen' });`, /Type '"chosen"' is not assignable to type '"default"'/],
-			[`return await ctx.query.quotes({ name: 'default', omit: ['titel'] });`, /Did you mean '"title"'\?/],
+			[
+				`return await ctx.query.quotes({ name: 'default', limit: 'ten' });`,
+				/^1 TS2322 Type 'string' is not assignable to type 'number'/
+			],
+			[
+				`return await ctx.query.pending({ name: 'default' });`,
+				/^1 TS2339 Property 'pending' does not exist/
+			],
+			[
+				`return await ctx.query.quotes({ name: 'chosen' });`,
+				/Type '"chosen"' is not assignable to type '"default"'/
+			],
+			[
+				`return await ctx.query.quotes({ name: 'default', omit: ['titel'] });`,
+				/Did you mean '"title"'\?/
+			],
 			[`return await ctx.create.quotes([{ amount: 1 }]);`, /'title' is missing/],
-			[`return await ctx.create.quote([{ title: 'a' }]);`, /^1 TS2551 Property 'quote' does not exist .*Did you mean 'quotes'\?/],
+			[
+				`return await ctx.create.quote([{ title: 'a' }]);`,
+				/^1 TS2551 Property 'quote' does not exist .*Did you mean 'quotes'\?/
+			],
 			// the agent's own tools are no part of a script: it has the SDK
 			[`return await tools.describe_workspace({});`, /^1 TS2304 Cannot find name 'tools'/],
-			[`return await ctx.describe_workspace({});`, /^1 TS2339 Property 'describe_workspace' does not exist/],
+			[
+				`return await ctx.describe_workspace({});`,
+				/^1 TS2339 Property 'describe_workspace' does not exist/
+			],
 			[`return await fetch('https://example.com');`, /^1 TS2304/],
 			[`return await ctx.runs.list({ colour: 'red' });`, /'colour' does not exist/],
 			// a variable named `input` redeclares the script's own
-			[`const input = JSON.parse('{"a":1}'); return input.a;`, /^1 TS2300 Duplicate identifier 'input'/]
+			[
+				`const input = JSON.parse('{"a":1}'); return input.a;`,
+				/^1 TS2300 Duplicate identifier 'input'/
+			]
 		] as const) {
 			expect((await of(code))[0], code).toMatch(said);
 		}
@@ -155,7 +191,7 @@ describe('code-mode static script & result linter', () => {
 			}
 
 			const refSecretInDts = await lintScript(`return HOST_SECRET_TOKEN;`, spec, {
-				prependScopeDts: `/// <reference path="${secretDts}" />\n`,
+				prependScopeDts: `/// <reference path="${secretDts}" />\n`
 			});
 			expect(refSecretInDts.ok).toBe(false);
 			if (!refSecretInDts.ok) {
@@ -188,10 +224,7 @@ describe('code-mode static script & result linter', () => {
 			);
 			expect(tenantA.ok).toBe(true);
 
-			const tenantB = await lintScript(
-				`return TENANT_A_ONLY;`,
-				{ ...spec, tenant: 'cm-tenant-b' }
-			);
+			const tenantB = await lintScript(`return TENANT_A_ONLY;`, { ...spec, tenant: 'cm-tenant-b' });
 			expect(tenantB.ok).toBe(false);
 			if (!tenantB.ok) {
 				expect(tenantB.diagnostics.some((d) => d.code === 'TS2304')).toBe(true);
@@ -224,7 +257,9 @@ describe('code-mode static script & result linter', () => {
 			);
 		}
 
-		const dup = parseInputBlocks("// @input: a <<'E'\nx\nE\n// @input: a <<'E'\ny\nE\nreturn inputs.a;");
+		const dup = parseInputBlocks(
+			"// @input: a <<'E'\nx\nE\n// @input: a <<'E'\ny\nE\nreturn inputs.a;"
+		);
 		expect(dup.ok).toBe(false);
 
 		const collided = parseInputBlocks("// @input: a <<'END'\nx\nEND\nconst y = 1;\nEND");
@@ -244,10 +279,7 @@ describe('code-mode static script & result linter', () => {
 		expect(
 			formatCodeModeFailure({
 				error: 'ctx.update.orders: refused',
-				trace: [
-					{ ok: true },
-					{ ok: false }
-				]
+				trace: [{ ok: true }, { ok: false }]
 			})
 		).toBe(
 			"ctx.update.orders: refused\n\nOther calls completed: 1. A failed script doesn't undo them."
@@ -299,9 +331,13 @@ describe('code-mode static script & result linter', () => {
 		expect(permissionScopeOf('run', { automation: 'recalc' })).toBe('run:recalc');
 		// "allow similar" never covers an automation start: the person confirms every one
 		expect(expandPermissionScope('run:recalc')).toEqual([]);
-		expect(scopeMatches(new Set(expandPermissionScope('run:recalc')), 'run', { automation: 'recalc' })).toBe(false);
+		expect(
+			scopeMatches(new Set(expandPermissionScope('run:recalc')), 'run', { automation: 'recalc' })
+		).toBe(false);
 		// nor a settings change or a write to users, teams, envoys, their channels, connections or the workspace, alone or in a batch
-		expect(permissionScopeOf('settings', { op: 'set_agent', input: { system2: 'default' } })).toBe('settings:set_agent');
+		expect(permissionScopeOf('settings', { op: 'set_agent', input: { system2: 'default' } })).toBe(
+			'settings:set_agent'
+		);
 		for (const scope of [
 			'settings:set_agent',
 			'tool:request',
@@ -316,7 +352,11 @@ describe('code-mode static script & result linter', () => {
 			expect(sessionScoped(scope)).toBe(false);
 			expect(expandPermissionScope(scope)).toEqual([]);
 		}
-		expect(scopeMatches(new Set(expandPermissionScope('act:sys_team.update')), 'act', { acts: { 'sys_team.update': [] } })).toBe(false);
+		expect(
+			scopeMatches(new Set(expandPermissionScope('act:sys_team.update')), 'act', {
+				acts: { 'sys_team.update': [] }
+			})
+		).toBe(false);
 		expect(sessionScoped('act:quotes.create')).toBe(true);
 	});
 
@@ -363,8 +403,20 @@ describe('code-mode static script & result linter', () => {
 		const spec = await scopeFor(ranged, { files: true }, 'cm-ranged');
 		const lint = (code: string) => lintScript(code, spec);
 		// a period of days is filtered by its ends, `from` and `to`; those of a period of instants it has not
-		expect((await lint(`return await ctx.query.employments({ name: 'default', where: { effective_range: { from: { lte: '2026-12-08' }, to: { is_null: true } } } });`)).ok).toBe(true);
-		expect((await lint(`return await ctx.query.employments({ name: 'default', where: { effective_range: { start: { lte: '2026-12-08' } } } });`)).ok).toBe(false);
+		expect(
+			(
+				await lint(
+					`return await ctx.query.employments({ name: 'default', where: { effective_range: { from: { lte: '2026-12-08' }, to: { is_null: true } } } });`
+				)
+			).ok
+		).toBe(true);
+		expect(
+			(
+				await lint(
+					`return await ctx.query.employments({ name: 'default', where: { effective_range: { start: { lte: '2026-12-08' } } } });`
+				)
+			).ok
+		).toBe(false);
 		// or whole, by its own operators, at the root or through a link
 		expect(
 			(
@@ -375,7 +427,11 @@ describe('code-mode static script & result linter', () => {
 		).toBe(true);
 		// a link still filters by id
 		expect(
-			(await lint(`return await ctx.query.payslips({ name: 'default', where: { employment_id: { in: ['019ef5bc-9b31-70a5-b2d8-600000000001', '019ef5bc-9b31-70a5-b2d8-600000000002'] } } });`)).ok
+			(
+				await lint(
+					`return await ctx.query.payslips({ name: 'default', where: { employment_id: { in: ['019ef5bc-9b31-70a5-b2d8-600000000001', '019ef5bc-9b31-70a5-b2d8-600000000002'] } } });`
+				)
+			).ok
 		).toBe(true);
 		// an aggregate root answers its measures (sums as decimal text), grouped by `by` its buckets
 		expect(
@@ -393,9 +449,9 @@ describe('code-mode static script & result linter', () => {
 			).ok
 		).toBe(false);
 		// `erase` is no write the agent has; a document answers the files it made
-		expect(
-			(await lint(`return await ctx.erase.employments({ target: [{ id: 'e1' }] });`)).ok
-		).toBe(false);
+		expect((await lint(`return await ctx.erase.employments({ target: [{ id: 'e1' }] });`)).ok).toBe(
+			false
+		);
 		expect(
 			(
 				await lint(
@@ -404,40 +460,84 @@ describe('code-mode static script & result linter', () => {
 			).ok
 		).toBe(true);
 		for (const [code, ok] of [
-			[`return await ctx.convert.document({ file: { id: '1' } }, { to: 'pdf', name: 'a.pdf' });`, true],
+			[
+				`return await ctx.convert.document({ file: { id: '1' } }, { to: 'pdf', name: 'a.pdf' });`,
+				true
+			],
 			// a paper size is a PDF's
-			[`return await ctx.convert.document({ markdown: 'a' }, { to: 'pdf', name: 'a', page: 'A4' });`, true],
-			[`return await ctx.convert.document({ markdown: 'a' }, { to: 'docx', name: 'a', page: 'A4' });`, false],
+			[
+				`return await ctx.convert.document({ markdown: 'a' }, { to: 'pdf', name: 'a', page: 'A4' });`,
+				true
+			],
+			[
+				`return await ctx.convert.document({ markdown: 'a' }, { to: 'docx', name: 'a', page: 'A4' });`,
+				false
+			],
 			// the workspace's own members, as a page has them
 			[`return await ctx.runs.list({ automation: 'no_such_automation', limit: 1 });`, false],
-			[`const { rows } = await ctx.runs.list({ where: { status: { eq: 'failed' } } }); return rows.map((run) => [run.automation, run.error?.code]);`, true],
+			[
+				`const { rows } = await ctx.runs.list({ where: { status: { eq: 'failed' } } }); return rows.map((run) => [run.automation, run.error?.code]);`,
+				true
+			],
 			[`return await ctx.runs.list({ status: 'failed' });`, false],
-			[`return (await ctx.approvals.list({ all: true, limit: 5 })).map((request) => request.status);`, true],
+			[
+				`return (await ctx.approvals.list({ all: true, limit: 5 })).map((request) => request.status);`,
+				true
+			],
 			[`return await ctx.approvals.list({ limit: '5' });`, false],
-			[`return (await ctx.logs.list({ level: 'error', run: 'r1' })).rows.map((line) => line.attributes);`, true],
-			[`return (await ctx.audit.list({ model: 'payslips' })).rows.map((line) => [line.record, line.actor.label]);`, true],
+			[
+				`return (await ctx.logs.list({ level: 'error', run: 'r1' })).rows.map((line) => line.attributes);`,
+				true
+			],
+			[
+				`return (await ctx.audit.list({ model: 'payslips' })).rows.map((line) => [line.record, line.actor.label]);`,
+				true
+			],
 			[`return (await ctx.settings.set_retention({ runs_days: 30 })).runs_days;`, true],
 			[`return await ctx.settings.set_retention({ days: 30 });`, false],
 			[`return (await ctx.geo.search('Raffles Place'))[0]?.point.lat;`, true],
 			[`return (await ctx.web.read('https://example.com', { raw: true })).text;`, true],
 			[`return await ctx.web.read({ url: 'https://example.com' });`, false],
-			[`await ctx.browser.navigate('https://example.com'); const page = await ctx.browser.act([{ click: 'e1' }]); await ctx.browser.close(); return page.text;`, true],
+			[
+				`await ctx.browser.navigate('https://example.com'); const page = await ctx.browser.act([{ click: 'e1' }]); await ctx.browser.close(); return page.text;`,
+				true
+			],
 			[`return (await ctx.browser.download('https://example.com/a.pdf')).id;`, true],
 			// what a script makes is the person's own: the owner an automation names is no option here
-			[`return await ctx.browser.download('https://example.com/a.pdf', { for: 'payslips.file' });`, false],
-			[`return (await ctx.files.put(new TextEncoder().encode('a'), { name: 'a.txt', mime: 'text/plain' })).id;`, true],
+			[
+				`return await ctx.browser.download('https://example.com/a.pdf', { for: 'payslips.file' });`,
+				false
+			],
+			[
+				`return (await ctx.files.put(new TextEncoder().encode('a'), { name: 'a.txt', mime: 'text/plain' })).id;`,
+				true
+			],
 			[`return await ctx.files.put('a', { name: 'a.txt', mime: 'text/plain' });`, false],
 			// a request names a connection by its row
-			[`const { rows: [row] } = await ctx.query.sys_integration({ name: 'default', where: { integration: { eq: 'mcp' } } }); return row?.state === 'connected' ? await ctx.request(row.id, { tool: 'search', input: { words: 'a' } }) : row?.status?.error;`, true],
-			[`const { rows: [row] } = await ctx.query.sys_integration({ name: 'default', where: { integration: { eq: 'mcp' } } }); return row === undefined ? null : await ctx.request(row.id, { method: 'GET', path: '/a', output: { kind: 'json' } });`, false],
-			[`return (await ctx.query.sys_integration({ name: 'default', where: { integration: { eq: 'no_such' } } })).rows;`, false],
-			[`return await ctx.request('019ef5bc-9b31-70a5-b2d8-600000000001', { method: 'GET', path: '/a', output: { kind: 'json' } });`, false]
+			[
+				`const { rows: [row] } = await ctx.query.sys_integration({ name: 'default', where: { integration: { eq: 'mcp' } } }); return row?.state === 'connected' ? await ctx.request(row.id, { tool: 'search', input: { words: 'a' } }) : row?.status?.error;`,
+				true
+			],
+			[
+				`const { rows: [row] } = await ctx.query.sys_integration({ name: 'default', where: { integration: { eq: 'mcp' } } }); return row === undefined ? null : await ctx.request(row.id, { method: 'GET', path: '/a', output: { kind: 'json' } });`,
+				false
+			],
+			[
+				`return (await ctx.query.sys_integration({ name: 'default', where: { integration: { eq: 'no_such' } } })).rows;`,
+				false
+			],
+			[
+				`return await ctx.request('019ef5bc-9b31-70a5-b2d8-600000000001', { method: 'GET', path: '/a', output: { kind: 'json' } });`,
+				false
+			]
 		] as const)
 			expect((await lint(code)).ok, code).toBe(ok);
 	});
 
 	it('warns of a result that holds a number that is not one, at any depth', () => {
-		expect(resultWarnings({ total: Number.NaN, ratio: 'Infinity' }).map((d) => d.code)).toContain('result/non-finite-number');
+		expect(resultWarnings({ total: Number.NaN, ratio: 'Infinity' }).map((d) => d.code)).toContain(
+			'result/non-finite-number'
+		);
 		let deep: import('../src/decl/values.ts').Json = { leaf: 'ok' };
 		for (let i = 0; i < 12; i++) deep = { child: deep };
 		expect(resultWarnings(deep)).toEqual([]);
@@ -496,7 +596,9 @@ describe('code-mode static script & result linter', () => {
 			`const r = await ctx.query.projects({ name: 'default' }); return r.rows.map((project) => project.company?.stage);`,
 			spec
 		);
-		expect(ownField.ok ? '' : ownField.diagnostics.map(({ message }) => message).join()).toContain("Property 'stage' does not exist");
+		expect(ownField.ok ? '' : ownField.diagnostics.map(({ message }) => message).join()).toContain(
+			"Property 'stage' does not exist"
+		);
 
 		// Valid declared nested relation + separate aggregate read both pass
 		const good = await lintScript(
@@ -550,7 +652,9 @@ describe('code-mode static script & result linter', () => {
 					...relManifest.exposures,
 					companies: {
 						queries: { default: { companies: { fields: 'all' } } },
-						create: { columns: { companies: ['name', 'stage'], 'companies.projects': ['title', 'status'] } }
+						create: {
+							columns: { companies: ['name', 'stage'], 'companies.projects': ['title', 'status'] }
+						}
 					},
 					projects: {
 						queries: { default: { projects: { fields: ['title', 'status'] } } },
@@ -569,7 +673,9 @@ describe('code-mode static script & result linter', () => {
 				return ctx.create.projects([{ title: 'D', status: 'E', company }]);`,
 				nestedSpec
 			);
-		expect(await linked("made.records.find((r) => r.model === 'companies')?.id")).toMatchObject({ ok: true });
+		expect(await linked("made.records.find((r) => r.model === 'companies')?.id")).toMatchObject({
+			ok: true
+		});
 		expect(await linked('made.records[0]?.id')).toMatchObject({ ok: false });
 		// one read over several models' names is no call: each is written out
 		expect(
@@ -615,9 +721,19 @@ describe('code-mode static script & result linter', () => {
 			}
 		};
 		const fkSpec = await scopeFor(fkAllManifest, { files: true }, 'cm-fk');
-		expect(await lintScript(`const changes = await ctx.query.changes({ name: 'default', limit: 10 }); return { n: changes.rows.length, finding: changes.rows[0]?.finding_id?.title };`, fkSpec)).toMatchObject({ ok: true });
+		expect(
+			await lintScript(
+				`const changes = await ctx.query.changes({ name: 'default', limit: 10 }); return { n: changes.rows.length, finding: changes.rows[0]?.finding_id?.title };`,
+				fkSpec
+			)
+		).toMatchObject({ ok: true });
 		// order_by names what the store sorts by: of the system columns the id and its times
-		expect(await lintScript(`const r = await ctx.query.changes({ name: 'default', order_by: [{ updated_at: "desc" }, { id: "asc" }], limit: 5 }); return r.rows;`, fkSpec)).toMatchObject({ ok: true });
+		expect(
+			await lintScript(
+				`const r = await ctx.query.changes({ name: 'default', order_by: [{ updated_at: "desc" }, { id: "asc" }], limit: 5 }); return r.rows;`,
+				fkSpec
+			)
+		).toMatchObject({ ok: true });
 		const unsorted = await lintScript(
 			`const r = await ctx.query.changes({ name: 'default', order_by: [{ updated_at: "desc" }, { revision: "desc" }], limit: 5 }); return r.rows;`,
 			fkSpec
@@ -633,20 +749,48 @@ describe('code-mode static script & result linter', () => {
 			fkSpec
 		);
 		// a joined row may be missing: strict null checks are the page's own
-		expect(!unexpandedObjRead.ok && unexpandedObjRead.diagnostics.map((d) => d.code)).toEqual(['TS18047']);
+		expect(!unexpandedObjRead.ok && unexpandedObjRead.diagnostics.map((d) => d.code)).toEqual([
+			'TS18047'
+		]);
 		const plain = await lintScript(
 			`const r = await ctx.query.findings({ name: 'default', limit: 10 }); return r.rows.map((f) => f.title.id);`,
 			fkSpec
 		);
 		expect(!plain.ok && plain.diagnostics.some((d) => d.code === 'TS2339')).toBe(true);
 		// the rows that link here are there only when the query joins them
-		expect(await lintScript(`return (await ctx.query.findings({ name: 'default', limit: 10 })).rows.map((f) => f.law_changes);`, fkSpec)).toMatchObject({ ok: false });
+		expect(
+			await lintScript(
+				`return (await ctx.query.findings({ name: 'default', limit: 10 })).rows.map((f) => f.law_changes);`,
+				fkSpec
+			)
+		).toMatchObject({ ok: false });
 		// a system model reads the same way
-		expect(await lintScript(`const teams = await ctx.query.sys_team({ name: 'default', omit: ['policies'], limit: 10 }); return teams.rows.map((t) => t.name);`, fkSpec)).toMatchObject({ ok: true });
+		expect(
+			await lintScript(
+				`const teams = await ctx.query.sys_team({ name: 'default', omit: ['policies'], limit: 10 }); return teams.rows.map((t) => t.name);`,
+				fkSpec
+			)
+		).toMatchObject({ ok: true });
 		// Persistent TS 7 snapshot reuse stays strictly isolated across valid/invalid/valid calls and distinct inputNames
-		expect(await lintScript(`const r = await ctx.query.changes({ name: 'default', limit: 5 }); return { ok: r.rows.length, x: inputs.note };`, fkSpec, { inputNames: ['note'] })).toMatchObject({ ok: true });
-		expect(await lintScript(`const r = await ctx.query.changes({ name: 'default', omit: ['nope'], limit: 5 }); return { ok: r.rows.length };`, fkSpec)).toMatchObject({ ok: false });
-		expect(await lintScript(`const r = await ctx.query.changes({ name: 'default', limit: 5 }); return { ok: r.rows.length };`, fkSpec)).toMatchObject({ ok: true });
+		expect(
+			await lintScript(
+				`const r = await ctx.query.changes({ name: 'default', limit: 5 }); return { ok: r.rows.length, x: inputs.note };`,
+				fkSpec,
+				{ inputNames: ['note'] }
+			)
+		).toMatchObject({ ok: true });
+		expect(
+			await lintScript(
+				`const r = await ctx.query.changes({ name: 'default', omit: ['nope'], limit: 5 }); return { ok: r.rows.length };`,
+				fkSpec
+			)
+		).toMatchObject({ ok: false });
+		expect(
+			await lintScript(
+				`const r = await ctx.query.changes({ name: 'default', limit: 5 }); return { ok: r.rows.length };`,
+				fkSpec
+			)
+		).toMatchObject({ ok: true });
 	});
 });
 
@@ -969,8 +1113,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 					const card = pausedRows.find((r) => r.state === 'confirm');
 					if (card === undefined) throw new Error('expected confirm card');
 					expect(card.meta?.tag).toBe('confirm');
-					const frozenInput =
-						card.meta?.tag === 'confirm' ? card.meta.inner?.input : undefined;
+					const frozenInput = card.meta?.tag === 'confirm' ? card.meta.inner?.input : undefined;
 					const frozenTitle =
 						typeof frozenInput === 'object' &&
 						frozenInput !== null &&
@@ -995,10 +1138,13 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 					const afterApprove = yield* agent.confirm(card.id, true, adminAuth, { session: false });
 					expect(afterApprove.reply?.text).toBe('Created deterministic quote.');
 
-					const dbRows = yield* t.db.rows(Schema.Struct({ title: Schema.String, amount: Schema.Number }), {
-						text: 'SELECT title, amount FROM quotes ORDER BY amount ASC',
-						params: []
-					});
+					const dbRows = yield* t.db.rows(
+						Schema.Struct({ title: Schema.String, amount: Schema.Number }),
+						{
+							text: 'SELECT title, amount FROM quotes ORDER BY amount ASC',
+							params: []
+						}
+					);
 					expect(dbRows).toEqual([
 						{ title: frozenTitle, amount: 100 },
 						{ title: frozenTitle.replace(/-A$/, '-B'), amount: 200 }
@@ -1108,7 +1254,10 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 
 					// Zero quotes created despite unauthorized act attempt
 					const count = yield* t.db
-						.rows(Schema.Struct({ id: Schema.String }), { text: 'SELECT id FROM quotes', params: [] })
+						.rows(Schema.Struct({ id: Schema.String }), {
+							text: 'SELECT id FROM quotes',
+							params: []
+						})
 						.pipe(Effect.map((r) => r.length));
 					expect(count).toBe(0);
 
@@ -1119,9 +1268,9 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 					const readWire = transcriptRow(readStep, true, false);
 					expect(readWire?.tool?.trace).toHaveLength(1);
 					expect(readWire?.tool?.trace?.[0]).toMatchObject({ tool: 'query', ok: true });
-					expect(stepView('run_js', { code: 'return 1;' }, undefined, readWire?.tool?.trace).verb).toBe(
-						'Ran action'
-					);
+					expect(
+						stepView('run_js', { code: 'return 1;' }, undefined, readWire?.tool?.trace).verb
+					).toBe('Ran action');
 
 					// Step 2's unauthorized write failed (never even paused for confirmation or wrote rows)
 					const writeStep = rows.find((r) => r.role === 'tool' && r.content.id === 'rbac-2');
@@ -1163,10 +1312,14 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 				quotes: {
 					...baseQuoteExposure,
 					create: {
-						columns: { quotes: ['title', 'amount', 'total', 'rate', 'status', 'seq_num', 'seq_code'] }
+						columns: {
+							quotes: ['title', 'amount', 'total', 'rate', 'status', 'seq_num', 'seq_code']
+						}
 					},
 					update: {
-						columns: { quotes: ['title', 'amount', 'total', 'rate', 'status', 'seq_num', 'seq_code'] }
+						columns: {
+							quotes: ['title', 'amount', 'total', 'rate', 'status', 'seq_num', 'seq_code']
+						}
 					},
 					syncs: {
 						erp: { with: 'erp', read: true },
@@ -1208,7 +1361,9 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		};
 		const richScope = everything(richManifest);
 		const spec = await scopeFor(richManifest, { files: true }, 'cm-rich');
-		expect(automationSignatures(richManifest, richScope).get('allocate')).toContain('mode: "fifo" | "pro_rata"');
+		expect(automationSignatures(richManifest, richScope).get('allocate')).toContain(
+			'mode: "fifo" | "pro_rata"'
+		);
 		// one call's input is spelled out before a script is written: every name a literal may set, no alias left unopened
 		const takes = (path: string) => inputOf(richManifest, path, 'cm-rich');
 		const shown = {
@@ -1218,7 +1373,9 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		};
 		for (const [path, text = ''] of Object.entries(shown)) {
 			expect(text, path).toMatch(/^\(?\{ /);
-			expect(text, path).not.toMatch(/\b(any|unknown|never|undefined)\b|error:|__@|CodeMode|ScalarOps|\u0001/);
+			expect(text, path).not.toMatch(
+				/\b(any|unknown|never|undefined)\b|error:|__@|CodeMode|ScalarOps|\u0001/
+			);
 		}
 		expect(shown.read).toMatch(/\bwhere\?: \{ .*\btitle\?/);
 		expect(shown.read).toContain('in?: ("draft" | "sent")[]');
@@ -1228,11 +1385,19 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		expect(shown.create).not.toContain('"sent"');
 		expect(shown.sync).toContain('mode: "import"; file: ');
 		// a member no workspace changes is told as its types have it
-		expect(memberCall('ctx.convert.document')).toMatch(/^ctx\.convert\.document\(source: \{ markdown: string \} .*landscape\?: boolean/);
+		expect(memberCall('ctx.convert.document')).toMatch(
+			/^ctx\.convert\.document\(source: \{ markdown: string \} .*landscape\?: boolean/
+		);
 		expect(memberCall('ctx.audit.list')).toMatch(/; AuditLine = \{ /);
 		expect(memberCall('ctx.query.quotes')).toBeUndefined();
 		// nothing for what the actor cannot start: a remote sync, an automation kept from agents, a verb or model it does not hold
-		for (const path of ['quotes.erp', 'quotes.push_only', 'ctx.approve.quotes', 'ctx.erase.quotes', 'describe_workspace'])
+		for (const path of [
+			'quotes.erp',
+			'quotes.push_only',
+			'ctx.approve.quotes',
+			'ctx.erase.quotes',
+			'describe_workspace'
+		])
 			expect(await takes(path), path).toBeUndefined();
 		await expect(takes('ctx.query.ghost')).rejects.toThrow('ReadableName');
 		const api = codeModeApi(() => true);
@@ -1244,24 +1409,62 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		for (const option of READ_OPTIONS) expect(api, option).toMatch(new RegExp(`\\b${option}\\??:`));
 
 		// Valid automation calls (required input, input_file, no-input automation)
-		expect(await lintScript(`return await ctx.run('allocate', { quotes: ['019ef5bc-9b31-70a5-b2d8-600000000001'], mode: 'fifo', amount: '125.50' });`, spec)).toMatchObject({ ok: true });
-		expect(await lintScript(`return await ctx.run('allocate', { quotes: [], mode: 'fifo', amount: '1', note: 'x' });`, spec)).toMatchObject({ ok: true });
-		expect(await lintScript(`return await ctx.run('refresh', {});`, spec)).toMatchObject({ ok: true });
+		expect(
+			await lintScript(
+				`return await ctx.run('allocate', { quotes: ['019ef5bc-9b31-70a5-b2d8-600000000001'], mode: 'fifo', amount: '125.50' });`,
+				spec
+			)
+		).toMatchObject({ ok: true });
+		expect(
+			await lintScript(
+				`return await ctx.run('allocate', { quotes: [], mode: 'fifo', amount: '1', note: 'x' });`,
+				spec
+			)
+		).toMatchObject({ ok: true });
+		expect(await lintScript(`return await ctx.run('refresh', {});`, spec)).toMatchObject({
+			ok: true
+		});
 
 		// Invalid automation calls caught statically before execution
-		expect(await lintScript(`return await ctx.run('allocate', { quotes: ['019ef5bc-9b31-70a5-b2d8-600000000001'], mode: 'fifo', amount: '10', bogus: true });`, spec)).toMatchObject({ ok: false });
-		expect(await lintScript(`return await ctx.run('allocate', { quotes: ['019ef5bc-9b31-70a5-b2d8-600000000001'], mode: 'wrong_enum', amount: '10' });`, spec)).toMatchObject({ ok: false });
-		expect(await lintScript(`return await ctx.run('allocate', { quotes: [{ id: '019ef5bc-9b31-70a5-b2d8-600000000001' }], mode: 'fifo', amount: '10' });`, spec)).toMatchObject({ ok: false });
-		expect(await lintScript(`return await ctx.run('allocate', {});`, spec)).toMatchObject({ ok: false });
-		expect(await lintScript(`return await ctx.run('refresh', { extra: 1 });`, spec)).toMatchObject({ ok: false });
-		expect(await lintScript(`return await ctx.run('hidden_internal', {});`, spec)).toMatchObject({ ok: false });
+		expect(
+			await lintScript(
+				`return await ctx.run('allocate', { quotes: ['019ef5bc-9b31-70a5-b2d8-600000000001'], mode: 'fifo', amount: '10', bogus: true });`,
+				spec
+			)
+		).toMatchObject({ ok: false });
+		expect(
+			await lintScript(
+				`return await ctx.run('allocate', { quotes: ['019ef5bc-9b31-70a5-b2d8-600000000001'], mode: 'wrong_enum', amount: '10' });`,
+				spec
+			)
+		).toMatchObject({ ok: false });
+		expect(
+			await lintScript(
+				`return await ctx.run('allocate', { quotes: [{ id: '019ef5bc-9b31-70a5-b2d8-600000000001' }], mode: 'fifo', amount: '10' });`,
+				spec
+			)
+		).toMatchObject({ ok: false });
+		expect(await lintScript(`return await ctx.run('allocate', {});`, spec)).toMatchObject({
+			ok: false
+		});
+		expect(await lintScript(`return await ctx.run('refresh', { extra: 1 });`, spec)).toMatchObject({
+			ok: false
+		});
+		expect(await lintScript(`return await ctx.run('hidden_internal', {});`, spec)).toMatchObject({
+			ok: false
+		});
 
 		// Runtime-backed parity: ctx.run `file` (FileRef) + patternless/patterned `seq`
 		const archiveSpec = richManifest.automations['archive_doc'];
 		if (archiveSpec === undefined) throw new Error('expected archive_doc automation');
 		const validFileRef = { id: 'f-1', name: 'quote.pdf', mime: 'application/pdf', size: 512 };
 		const validArchiveInput = { attachment: validFileRef, seq_num: 42, seq_code: 'ARC-001' };
-		expect(await lintScript(`return await ctx.run('archive_doc', ${JSON.stringify(validArchiveInput)});`, spec)).toMatchObject({ ok: true });
+		expect(
+			await lintScript(
+				`return await ctx.run('archive_doc', ${JSON.stringify(validArchiveInput)});`,
+				spec
+			)
+		).toMatchObject({ ok: true });
 		expect(decodeAutomationInput(archiveSpec.input, validArchiveInput).ok).toBe(true);
 
 		for (const badArchiveInput of [
@@ -1269,19 +1472,35 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			{ attachment: validFileRef, seq_num: '42', seq_code: 'ARC-001' },
 			{ attachment: validFileRef, seq_num: 42, seq_code: 1 }
 		]) {
-			expect(await lintScript(`return await ctx.run('archive_doc', ${JSON.stringify(badArchiveInput)});`, spec)).toMatchObject({ ok: false });
+			expect(
+				await lintScript(
+					`return await ctx.run('archive_doc', ${JSON.stringify(badArchiveInput)});`,
+					spec
+				)
+			).toMatchObject({ ok: false });
 			expect(decodeAutomationInput(archiveSpec.input, badArchiveInput).ok).toBe(false);
 		}
 
 		// Runtime-backed parity: `<model>.import` contract (`importPlan`)
 		const validImport = {
-			rows: [{ title: 'Q1', total: '10.00', rate: '1.0000', status: 'draft', seq_num: 1, seq_code: 'Q-001' }],
+			rows: [
+				{
+					title: 'Q1',
+					total: '10.00',
+					rate: '1.0000',
+					status: 'draft',
+					seq_num: 1,
+					seq_code: 'Q-001'
+				}
+			],
 			on_conflict: 'update',
 			on_missing: 'create',
 			prune: { title: { ne: 'keep' } },
 			dry_run: true
 		};
-		expect(await lintScript(`return await ctx.import.quotes(${JSON.stringify(validImport)});`, spec)).toMatchObject({ ok: true });
+		expect(
+			await lintScript(`return await ctx.import.quotes(${JSON.stringify(validImport)});`, spec)
+		).toMatchObject({ ok: true });
 		const plannedOk = Effect.runSync(importPlan(richManifest, 'quotes', validImport, ['title']));
 		expect('kind' in plannedOk).toBe(false);
 
@@ -1291,7 +1510,9 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			{ rows: [{ title: 'Q1' }], on_conflict: 'update', prune: true },
 			{ rows: [{ title: 'Q1' }], on_conflict: 'update', dry_run: false }
 		]) {
-			expect(await lintScript(`return await ctx.import.quotes(${JSON.stringify(badImport)});`, spec)).toMatchObject({ ok: false });
+			expect(
+				await lintScript(`return await ctx.import.quotes(${JSON.stringify(badImport)});`, spec)
+			).toMatchObject({ ok: false });
 			const plannedBad = Effect.runSync(importPlan(richManifest, 'quotes', badImport, ['title']));
 			expect('kind' in plannedBad && plannedBad.kind === 'refused').toBe(true);
 		}
@@ -1308,7 +1529,9 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			seq_num: 7,
 			seq_code: 'Q-007'
 		};
-		expect(await lintScript(`return await ctx.create.quotes([${JSON.stringify(validRow)}]);`, spec)).toMatchObject({ ok: true });
+		expect(
+			await lintScript(`return await ctx.create.quotes([${JSON.stringify(validRow)}]);`, spec)
+		).toMatchObject({ ok: true });
 		expect(decodeInput(richQuoteFields, validRow).ok).toBe(true);
 
 		for (const badRow of [
@@ -1316,12 +1539,19 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			{ ...validRow, seq_num: '7' },
 			{ ...validRow, seq_code: 7 }
 		]) {
-			expect(await lintScript(`return await ctx.create.quotes([${JSON.stringify(badRow)}]);`, spec)).toMatchObject({ ok: false });
+			expect(
+				await lintScript(`return await ctx.create.quotes([${JSON.stringify(badRow)}]);`, spec)
+			).toMatchObject({ ok: false });
 			expect(decodeInput(richQuoteFields, badRow).ok).toBe(false);
 		}
 
 		// a state is no choice of a new row: the database starts it at its first
-		expect(await lintScript(`return await ctx.create.quotes([${JSON.stringify({ ...validRow, status: 'sent' })}]);`, spec)).toMatchObject({ ok: false });
+		expect(
+			await lintScript(
+				`return await ctx.create.quotes([${JSON.stringify({ ...validRow, status: 'sent' })}]);`,
+				spec
+			)
+		).toMatchObject({ ok: false });
 		// what a write answers names its own rows, in the type names a shape is told in
 		expect(
 			await lintScript(
@@ -1334,11 +1564,15 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		const cat = catalog_of(richManifest);
 		expect(
 			Result.isSuccess(
-				Effect.runSync(Effect.result(where(cat, 'quotes', { title: { ne: 'Old', like: '%Acme%' } })))
+				Effect.runSync(
+					Effect.result(where(cat, 'quotes', { title: { ne: 'Old', like: '%Acme%' } }))
+				)
 			)
 		).toBe(true);
 		expect(
-			Result.isFailure(Effect.runSync(Effect.result(where(cat, 'quotes', { title: { neq: 'Old' } }))))
+			Result.isFailure(
+				Effect.runSync(Effect.result(where(cat, 'quotes', { title: { neq: 'Old' } })))
+			)
 		).toBe(true);
 		expect(
 			Result.isFailure(
@@ -1347,23 +1581,67 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		).toBe(true);
 
 		// Valid & invalid ctx.sync_control calls: file syncs only
-		expect(await lintScript(`return await ctx.sync_control('quotes', 'erp', { partition: 'main' });`, spec)).toMatchObject({ ok: false });
-		expect(await lintScript(`return await ctx.sync_control('quotes', 'sheet', { mode: 'import', file: 'file-1' });`, spec)).toMatchObject({ ok: true });
-		expect(await lintScript(`return await ctx.sync_control('quotes', 'sheet', { mode: 'import' });`, spec)).toMatchObject({ ok: false });
-		expect(await lintScript(`return await ctx.sync_control('quotes', 'nonexistent', { mode: 'export' });`, spec)).toMatchObject({ ok: false });
-		expect(await lintScript(`return await ctx.sync_control('quotes', 'push_only', { mode: 'export' });`, spec)).toMatchObject({ ok: false });
+		expect(
+			await lintScript(
+				`return await ctx.sync_control('quotes', 'erp', { partition: 'main' });`,
+				spec
+			)
+		).toMatchObject({ ok: false });
+		expect(
+			await lintScript(
+				`return await ctx.sync_control('quotes', 'sheet', { mode: 'import', file: 'file-1' });`,
+				spec
+			)
+		).toMatchObject({ ok: true });
+		expect(
+			await lintScript(
+				`return await ctx.sync_control('quotes', 'sheet', { mode: 'import' });`,
+				spec
+			)
+		).toMatchObject({ ok: false });
+		expect(
+			await lintScript(
+				`return await ctx.sync_control('quotes', 'nonexistent', { mode: 'export' });`,
+				spec
+			)
+		).toMatchObject({ ok: false });
+		expect(
+			await lintScript(
+				`return await ctx.sync_control('quotes', 'push_only', { mode: 'export' });`,
+				spec
+			)
+		).toMatchObject({ ok: false });
 
 		// Valid decimal/money writes, input_file mutual exclusivity & order_by forms
-		expect(await lintScript(`
+		expect(
+			await lintScript(
+				`
 				const q = await ctx.query.quotes({ name: 'default', order_by: { title: 'asc' } });
 				const a = await ctx.create.quotes([{ title: 'T', total: '99.50', rate: '1.2500' }]);
 				return { n: q.rows.length, kind: a.kind };
-				`, spec)).toMatchObject({ ok: true });
-		expect(await lintScript(`return await ctx.create.quotes([{ title: 'T' }]);`, spec)).toMatchObject({ ok: false });
-		expect(await lintScript(`return await ctx.create.quotes([{ title: 'T', total: { amount: '99.50', currency: 'USD' } }]);`, spec)).toMatchObject({ ok: false });
-		expect(await lintScript(`return await ctx.run('refresh', { day: 1 });`, spec)).toMatchObject({ ok: false });
+				`,
+				spec
+			)
+		).toMatchObject({ ok: true });
+		expect(
+			await lintScript(`return await ctx.create.quotes([{ title: 'T' }]);`, spec)
+		).toMatchObject({ ok: false });
+		expect(
+			await lintScript(
+				`return await ctx.create.quotes([{ title: 'T', total: { amount: '99.50', currency: 'USD' } }]);`,
+				spec
+			)
+		).toMatchObject({ ok: false });
+		expect(await lintScript(`return await ctx.run('refresh', { day: 1 });`, spec)).toMatchObject({
+			ok: false
+		});
 
 		// Logical where operators: and, or, not
-		expect(await lintScript(`return await ctx.query.quotes({ name: 'default', where: { or: [{ title: { like: '%a%' } }, { title: { like: '%b%' } }] }, });`, spec)).toMatchObject({ ok: true });
+		expect(
+			await lintScript(
+				`return await ctx.query.quotes({ name: 'default', where: { or: [{ title: { like: '%a%' } }, { title: { like: '%b%' } }] }, });`,
+				spec
+			)
+		).toMatchObject({ ok: true });
 	});
 });

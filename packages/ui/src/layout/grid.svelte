@@ -34,7 +34,12 @@ An auto-fitting grid of cards at a minimum cell width (`compact`, `card`, `panel
 <script lang="ts">
 	import { cn } from '../primitives/utils.js';
 	import { setContext } from 'svelte';
-	import { ALIGN_CLASSES, COLUMN_PARENT_CONTEXT, GAP_CLASSES, ROW_GAP_CLASSES } from './layout.shared.js';
+	import {
+		ALIGN_CLASSES,
+		COLUMN_PARENT_CONTEXT,
+		GAP_CLASSES,
+		ROW_GAP_CLASSES
+	} from './layout.shared.js';
 
 	let {
 		as = 'div',

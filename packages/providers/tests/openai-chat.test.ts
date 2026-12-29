@@ -302,7 +302,11 @@ describe('open_ai_chat', () => {
 			Effect.gen(function* () {
 				const runAbort = (
 					generationId: string,
-					reconcileAnswer: (url: string, auth: string | null, signal?: AbortSignal) => Promise<Response>
+					reconcileAnswer: (
+						url: string,
+						auth: string | null,
+						signal?: AbortSignal
+					) => Promise<Response>
 				) =>
 					Effect.gen(function* () {
 						let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -348,7 +352,8 @@ describe('open_ai_chat', () => {
 							Effect.forkChild
 						);
 						yield* Port.attempt('fixture.fetch', () => fetched.promise);
-						if (controller === undefined) return yield* Effect.die(new Error('stream did not start'));
+						if (controller === undefined)
+							return yield* Effect.die(new Error('stream did not start'));
 						controller.enqueue(
 							new TextEncoder().encode(
 								`data: {"id":${JSON.stringify(generationId)},"choices":[{"delta":{"content":"Partial output"}}]}\n\n`
@@ -372,8 +377,9 @@ describe('open_ai_chat', () => {
 				expect(exact.metered).toEqual([{ id: 'gen-or/1', cost: 0.00425 }]);
 
 				// 2. HTTP error from /generation falls back to conservative estimate
-				const failed = yield* runAbort('gen-or-err', async () =>
-					new Response('unavailable', { status: 503 })
+				const failed = yield* runAbort(
+					'gen-or-err',
+					async () => new Response('unavailable', { status: 503 })
 				);
 				yield* Fiber.interrupt(failed.fiber);
 				expect(failed.queried[0]?.url).toBe(
@@ -454,7 +460,13 @@ describe('open_ai_chat', () => {
 				const { url, sent } = first(seen);
 				expect(url).toBe('https://llm.test/v1/chat/completions');
 				expect([sent.model, sent.stream]).toEqual(['gpt-y', true]);
-				expect(sent.messages.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'tool']);
+				expect(sent.messages.map((m) => m.role)).toEqual([
+					'system',
+					'user',
+					'assistant',
+					'tool',
+					'tool'
+				]);
 				expect(sent.messages[2]).toMatchObject({
 					tool_calls: [
 						{ id: 't0', type: 'function', function: { name: 'x', arguments: '{}' } },
@@ -1031,7 +1043,10 @@ describe('open_ai_chat', () => {
 					{ name: 'write', description: 'Write record', input: { type: 'object' } }
 				];
 				const anthropic = open_ai_chat(
-					{ endpoint: 'https://openrouter.ai/api/v1', models: { default: 'anthropic/claude-sonnet-4' } },
+					{
+						endpoint: 'https://openrouter.ai/api/v1',
+						models: { default: 'anthropic/claude-sonnet-4' }
+					},
 					{ fetch: f }
 				);
 				// >=2 conversation messages: system + last tool + penultimate non-system message
@@ -1048,7 +1063,9 @@ describe('open_ai_chat', () => {
 				const multi = seen[0]?.sent;
 				expect(multi?.messages[0]).toEqual({
 					role: 'system',
-					content: [{ type: 'text', text: 'You are Norbius.', cache_control: { type: 'ephemeral' } }]
+					content: [
+						{ type: 'text', text: 'You are Norbius.', cache_control: { type: 'ephemeral' } }
+					]
 				});
 				expect(multi?.tools?.[0]).not.toHaveProperty('cache_control');
 				expect(multi?.tools?.[1]).toMatchObject({
@@ -1103,7 +1120,10 @@ describe('open_ai_chat', () => {
 				});
 				yield* collect(
 					open_ai_chat(
-						{ endpoint: 'https://openrouter.ai/api/v1', models: { default: 'deepseek/deepseek-v3' } },
+						{
+							endpoint: 'https://openrouter.ai/api/v1',
+							models: { default: 'deepseek/deepseek-v3' }
+						},
 						{ fetch: f }
 					),
 					{
@@ -1123,113 +1143,126 @@ describe('open_ai_chat', () => {
 			})
 	);
 
-	it.effect('OpenAI models emit prompt_cache_key derived from session_of, and OpenRouter sends session_id for all models', () =>
-		Effect.gen(function* () {
-			const { f, seen } = capture(() =>
-				Response.json({ choices: [{ message: { content: 'ok' } }], usage: {} })
-			);
-			const req1: AiRequest = {
-				model: 'default',
-				system: 'You are Norbius.',
-				messages: [{ role: 'user', content: 'hello' }]
-			};
-			const req2: AiRequest = {
-				...req1,
-				messages: [
-					{ role: 'user', content: 'hello' },
-					{ role: 'assistant', content: 'hi' },
-					{ role: 'user', content: 'next' }
-				]
-			};
-			const expectedSession = session_of(req1);
-
-			for (const model of ['openai/gpt-4.1', 'gpt-4o', 'o3-mini']) {
-				const chat = open_router_chat(
-					{ endpoint: 'https://openrouter.ai/api/v1', models: { default: model } },
-					{ fetch: f }
+	it.effect(
+		'OpenAI models emit prompt_cache_key derived from session_of, and OpenRouter sends session_id for all models',
+		() =>
+			Effect.gen(function* () {
+				const { f, seen } = capture(() =>
+					Response.json({ choices: [{ message: { content: 'ok' } }], usage: {} })
 				);
-				yield* collect(chat, req1);
-				yield* collect(chat, req2);
-			}
-			for (let i = 0; i < 6; i++) {
-				expect(seen[i]?.sent.prompt_cache_key).toBe(expectedSession);
-				expect(seen[i]?.sent.session_id).toBe(expectedSession);
-				expect(seen[i]?.sent.provider).toBeUndefined();
-			}
+				const req1: AiRequest = {
+					model: 'default',
+					system: 'You are Norbius.',
+					messages: [{ role: 'user', content: 'hello' }]
+				};
+				const req2: AiRequest = {
+					...req1,
+					messages: [
+						{ role: 'user', content: 'hello' },
+						{ role: 'assistant', content: 'hi' },
+						{ role: 'user', content: 'next' }
+					]
+				};
+				const expectedSession = session_of(req1);
 
-			// Anthropic on OpenRouter gets session_id + cache_control, no prompt_cache_key and no DeepSeek provider pinning
-			yield* collect(
-				open_router_chat(
-					{
-						endpoint: 'https://openrouter.ai/api/v1',
-						models: { default: 'anthropic/claude-sonnet-4' }
-					},
-					{ fetch: f }
-				),
-				req1
-			);
-			expect(seen[6]?.sent.session_id).toBe(expectedSession);
-			expect(seen[6]?.sent.prompt_cache_key).toBeUndefined();
-			expect(seen[6]?.sent.provider).toBeUndefined();
+				for (const model of ['openai/gpt-4.1', 'gpt-4o', 'o3-mini']) {
+					const chat = open_router_chat(
+						{ endpoint: 'https://openrouter.ai/api/v1', models: { default: model } },
+						{ fetch: f }
+					);
+					yield* collect(chat, req1);
+					yield* collect(chat, req2);
+				}
+				for (let i = 0; i < 6; i++) {
+					expect(seen[i]?.sent.prompt_cache_key).toBe(expectedSession);
+					expect(seen[i]?.sent.session_id).toBe(expectedSession);
+					expect(seen[i]?.sent.provider).toBeUndefined();
+				}
 
-			// DeepSeek on OpenRouter keeps both session_id AND explicit provider pinning
-			yield* collect(
-				open_router_chat(
-					{ endpoint: 'https://openrouter.ai/api/v1', models: { default: 'deepseek/deepseek-v3' } },
-					{ fetch: f }
-				),
-				req1
-			);
-			expect(seen[7]?.sent.session_id).toBe(expectedSession);
-			expect(seen[7]?.sent.prompt_cache_key).toBeUndefined();
-			expect(seen[7]?.sent.provider).toMatchObject({
-				only: ['together', 'relace/fast', 'deepinfra/fp8', 'baseten'],
-				sort: 'latency',
-				require_parameters: true
-			});
+				// Anthropic on OpenRouter gets session_id + cache_control, no prompt_cache_key and no DeepSeek provider pinning
+				yield* collect(
+					open_router_chat(
+						{
+							endpoint: 'https://openrouter.ai/api/v1',
+							models: { default: 'anthropic/claude-sonnet-4' }
+						},
+						{ fetch: f }
+					),
+					req1
+				);
+				expect(seen[6]?.sent.session_id).toBe(expectedSession);
+				expect(seen[6]?.sent.prompt_cache_key).toBeUndefined();
+				expect(seen[6]?.sent.provider).toBeUndefined();
 
-			// Non-OpenRouter endpoint does not get session_id, while OpenAI direct model still gets prompt_cache_key
-			yield* collect(
-				open_router_chat(
-					{ endpoint: 'https://api.openai.com/v1', models: { default: 'gpt-4.1' } },
-					{ fetch: f }
-				),
-				req1
-			);
-			expect(seen[8]?.sent.session_id).toBeUndefined();
-			expect(seen[8]?.sent.prompt_cache_key).toBe(expectedSession);
-		})
+				// DeepSeek on OpenRouter keeps both session_id AND explicit provider pinning
+				yield* collect(
+					open_router_chat(
+						{
+							endpoint: 'https://openrouter.ai/api/v1',
+							models: { default: 'deepseek/deepseek-v3' }
+						},
+						{ fetch: f }
+					),
+					req1
+				);
+				expect(seen[7]?.sent.session_id).toBe(expectedSession);
+				expect(seen[7]?.sent.prompt_cache_key).toBeUndefined();
+				expect(seen[7]?.sent.provider).toMatchObject({
+					only: ['together', 'relace/fast', 'deepinfra/fp8', 'baseten'],
+					sort: 'latency',
+					require_parameters: true
+				});
+
+				// Non-OpenRouter endpoint does not get session_id, while OpenAI direct model still gets prompt_cache_key
+				yield* collect(
+					open_router_chat(
+						{ endpoint: 'https://api.openai.com/v1', models: { default: 'gpt-4.1' } },
+						{ fetch: f }
+					),
+					req1
+				);
+				expect(seen[8]?.sent.session_id).toBeUndefined();
+				expect(seen[8]?.sent.prompt_cache_key).toBe(expectedSession);
+			})
 	);
 });
 
 describe('what a provider lists and charges', () => {
-	it.effect('an endpoint that reports no charge is charged its tokens at the listed price; its own charge wins', () =>
-		Effect.gen(function* () {
-			const usage = (cost?: number) =>
-				capture(() =>
-					stream([
-						`data: ${JSON.stringify({
-							id: 'gen-1',
-							choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }],
-							usage: {
-								prompt_tokens: 1_000_000,
-								completion_tokens: 100_000,
-								prompt_tokens_details: { cached_tokens: 400_000 },
-								...(cost === undefined ? {} : { cost })
-							}
-						})}\n\n`,
-						'data: [DONE]\n\n'
-					])
-				);
-			const priced = { ...config, price: () => ({ input: 2, output: 10, cached: 0.5 }) };
-			// 600k fresh at $2/M, 400k cached at $0.50/M, 100k out at $10/M
-			expect((yield* collect(open_ai_chat(priced, { fetch: usage().f }))).response.usage).toMatchObject({
-				cost: 1.2 + 0.2 + 1,
-				call: 'gen-1'
-			});
-			expect((yield* collect(open_ai_chat(priced, { fetch: usage(0.5).f }))).response.usage.cost).toBe(0.5);
-			expect('cost' in (yield* collect(open_ai_chat(config, { fetch: usage().f }))).response.usage).toBe(false);
-		})
+	it.effect(
+		'an endpoint that reports no charge is charged its tokens at the listed price; its own charge wins',
+		() =>
+			Effect.gen(function* () {
+				const usage = (cost?: number) =>
+					capture(() =>
+						stream([
+							`data: ${JSON.stringify({
+								id: 'gen-1',
+								choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }],
+								usage: {
+									prompt_tokens: 1_000_000,
+									completion_tokens: 100_000,
+									prompt_tokens_details: { cached_tokens: 400_000 },
+									...(cost === undefined ? {} : { cost })
+								}
+							})}\n\n`,
+							'data: [DONE]\n\n'
+						])
+					);
+				const priced = { ...config, price: () => ({ input: 2, output: 10, cached: 0.5 }) };
+				// 600k fresh at $2/M, 400k cached at $0.50/M, 100k out at $10/M
+				expect(
+					(yield* collect(open_ai_chat(priced, { fetch: usage().f }))).response.usage
+				).toMatchObject({
+					cost: 1.2 + 0.2 + 1,
+					call: 'gen-1'
+				});
+				expect(
+					(yield* collect(open_ai_chat(priced, { fetch: usage(0.5).f }))).response.usage.cost
+				).toBe(0.5);
+				expect(
+					'cost' in (yield* collect(open_ai_chat(config, { fetch: usage().f }))).response.usage
+				).toBe(false);
+			})
 	);
 	it('lists what each system can run, priced per million tokens, never a free, batch or unstoppable variant', () => {
 		const model = (id: string, parameters: string[], input = ['text', 'image']) => ({
@@ -1255,7 +1288,13 @@ describe('what a provider lists and charges', () => {
 			stoppable: new Set(['a/agent', 'a/agent:free', 'a/text'])
 		});
 		expect(listed.sys_2).toEqual([
-			{ id: 'a/agent', label: 'a/agent', provider: 'Acme', context: 1000, price: { input: 2, output: 10 } }
+			{
+				id: 'a/agent',
+				label: 'a/agent',
+				provider: 'Acme',
+				context: 1000,
+				price: { input: 2, output: 10 }
+			}
 		]);
 		// a decision is not a stream anyone stops: System 1 keeps a model no cancellable provider serves
 		expect(listed.sys_1.map((m) => m.id)).toEqual(['a/agent', 'a/decider', 'a/unstoppable']);

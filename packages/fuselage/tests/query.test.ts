@@ -308,9 +308,9 @@ describe('next query: decode', () => {
 				expect(
 					guestIs(yield* where(cat, 'orders', { note: { eq: { var: 'actor.visitor' } } }))
 				).toBe(true);
-				expect(
-					is(yield* where(cat, 'orders', { note: { eq: { var: 'actor.visitor' } } }))
-				).toBe(false);
+				expect(is(yield* where(cat, 'orders', { note: { eq: { var: 'actor.visitor' } } }))).toBe(
+					false
+				);
 			})
 	);
 });

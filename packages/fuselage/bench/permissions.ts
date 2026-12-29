@@ -4,7 +4,7 @@
 // arrive. Each scenario runs with the option (`on`), without it (`off`) and without it again (`off'`), in turn and in a
 // fresh order each time, so `off' − off` is the machine's own noise and `on − off` is the option's cost.
 import { parseArgs } from 'node:util';
-import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
+import * as BunRuntime from '@effect/platform-bun/BunRuntime';
 import { Context, Deferred, Effect, Layer, Runtime, Schema, Scope, Stream } from 'effect';
 import { route_fixture, act_reply, type FixtureRoute } from '../tests/support/route-fixture.ts';
 import { teams_sql } from '../tests/support/teams.ts';
@@ -17,18 +17,30 @@ import type { Json } from '../src/decl/values.ts';
 
 const ROWS = 50;
 const HELD = 10;
-const orders = { title: { kind: 'text' }, note: { kind: 'text', optional: true }, amount: { kind: 'decimal', scale: 2 } } as const;
+const orders = {
+	title: { kind: 'text' },
+	note: { kind: 'text', optional: true },
+	amount: { kind: 'decimal', scale: 2 }
+} as const;
 const all = { queries: { default: {} } } as const;
 const manifest = {
 	workspace: { tz: 'UTC', locale: 'en' },
 	models: {
-		regions: { description: 'A region', record_label: 'record.name', fields: { name: { kind: 'text' } } },
+		regions: {
+			description: 'A region',
+			record_label: 'record.name',
+			fields: { name: { kind: 'text' } }
+		},
 		staff: {
 			description: 'A region’s staff',
 			record_label: 'record.member',
 			fields: { member: { kind: 'text' } }
 		},
-		accounts: { description: 'A customer', record_label: 'record.name', fields: { name: { kind: 'text' } } },
+		accounts: {
+			description: 'A customer',
+			record_label: 'record.name',
+			fields: { name: { kind: 'text' } }
+		},
 		orders: { description: 'An order', record_label: 'record.title', fields: orders },
 		lines: {
 			description: 'An order line',
@@ -43,16 +55,29 @@ const manifest = {
 		'lines.order': { to: 'orders', inverse: 'lines', owned: true }
 	},
 	exposures: {
-		regions: { queries: { default: { regions: { fields: 'all' } } }, create: { columns: { regions: ['name'] } } },
-		staff: { queries: { default: { staff: { fields: 'all' } } }, create: { columns: { staff: ['member', 'region'] } } },
+		regions: {
+			queries: { default: { regions: { fields: 'all' } } },
+			create: { columns: { regions: ['name'] } }
+		},
+		staff: {
+			queries: { default: { staff: { fields: 'all' } } },
+			create: { columns: { staff: ['member', 'region'] } }
+		},
 		accounts: {
 			queries: { default: { accounts: { fields: 'all' } } },
 			create: { columns: { accounts: ['name', 'region'] } }
 		},
 		orders: {
 			queries: { default: { orders: { fields: 'all' }, 'orders.lines': { fields: 'all' } } },
-			create: { columns: { orders: ['title', 'note', 'amount', 'account'], 'orders.lines': ['label', 'amount'] } },
-			update: { columns: { orders: ['title', 'note', 'amount'], 'orders.lines': ['label', 'amount'] } },
+			create: {
+				columns: {
+					orders: ['title', 'note', 'amount', 'account'],
+					'orders.lines': ['label', 'amount']
+				}
+			},
+			update: {
+				columns: { orders: ['title', 'note', 'amount'], 'orders.lines': ['label', 'amount'] }
+			},
 			delete: {}
 		},
 		lines: { queries: { default: { lines: { fields: 'all' } } } }
@@ -62,7 +87,12 @@ const manifest = {
 		// every grant unconditional: no verdict, no filter
 		simple: {
 			description: 'Sales',
-			grants: { orders: { ...all, create: {}, update: {}, delete: {} }, lines: all, accounts: all, regions: all }
+			grants: {
+				orders: { ...all, create: {}, update: {}, delete: {} },
+				lines: all,
+				accounts: all,
+				regions: all
+			}
 		},
 		// reads through three relations and a quantified child, update and delete judged by tenant code that reads, rows
 		// held by open approval requests
@@ -77,7 +107,11 @@ const manifest = {
 									and: [
 										{
 											account: {
-												is: { region: { is: { staff: { some: { member: { eq: { var: 'actor.id' } } } } } } }
+												is: {
+													region: {
+														is: { staff: { some: { member: { eq: { var: 'actor.id' } } } } }
+													}
+												}
 											}
 										},
 										{ lines: { some: { amount: { gte: '1' } } } },
@@ -121,7 +155,9 @@ export default { policy: { deep: { grants: { orders: {
 } } } } };`;
 
 const Written = Schema.Struct({
-	records: Schema.Array(Schema.Struct({ model: Schema.String, id: Schema.String, revision: Schema.Number }))
+	records: Schema.Array(
+		Schema.Struct({ model: Schema.String, id: Schema.String, revision: Schema.Number })
+	)
 });
 /** One page's connection over the real stream: each frame with the moment it arrived. */
 const page = (route: FixtureRoute, authority: Authority) =>
@@ -198,13 +234,19 @@ const open = (p: Page, asks: boolean) =>
 		const tag = `w${++opened}`;
 		const from = p.seen.length,
 			start = performance.now();
-		yield* p.post({
-			conn: p.conn,
-			add: Object.entries(VIEWS).map(([name, request]) => ({
-				view: `${tag}:${name}`,
-				read: { m: 'view', a: [request], ...(asks && name === 'orders' ? { permissions: true } : {}) }
-			}))
-		}).pipe(Effect.forkScoped({ startImmediately: true }));
+		yield* p
+			.post({
+				conn: p.conn,
+				add: Object.entries(VIEWS).map(([name, request]) => ({
+					view: `${tag}:${name}`,
+					read: {
+						m: 'view',
+						a: [request],
+						...(asks && name === 'orders' ? { permissions: true } : {})
+					}
+				}))
+			})
+			.pipe(Effect.forkScoped({ startImmediately: true }));
 		const rows = yield* Effect.forEach(
 			Object.keys(VIEWS),
 			(name) => p.when(from, (frame) => frame.t === 'answer' && frame.view === `${tag}:${name}`),
@@ -285,14 +327,18 @@ const scenario = (policy: 'simple' | 'deep', samples: number) =>
 			account: accounts[i % accounts.length] ?? '',
 			lines: Array.from({ length: 3 }, (_, j) => ({ label: `Line ${j}`, amount: '10.00' }))
 		});
-		const made = yield* write({ 'orders.create': Array.from({ length: ROWS * 4 }, (_, i) => draft(i + HELD)) });
+		const made = yield* write({
+			'orders.create': Array.from({ length: ROWS * 4 }, (_, i) => draft(i + HELD))
+		});
 		// the first page's first rows are held by open approval requests (the deep policy's create verdict)
 		if (policy === 'deep')
-			yield* Effect.forEach(Array.from({ length: HELD }, (_, i) => i), (i) =>
-				act_reply(route, clerk.authority, {
-					acts: { 'orders.create': [draft(i)] },
-					issued_at: new Date(t.clock.now()).toISOString()
-				})
+			yield* Effect.forEach(
+				Array.from({ length: HELD }, (_, i) => i),
+				(i) =>
+					act_reply(route, clerk.authority, {
+						acts: { 'orders.create': [draft(i)] },
+						issued_at: new Date(t.clock.now()).toISOString()
+					})
 			);
 		const ids = made.records.filter((row) => row.model === 'orders').map((row) => row.id);
 		const revisions = new Map(made.records.map((row) => [row.id, row.revision]));
@@ -301,7 +347,9 @@ const scenario = (policy: 'simple' | 'deep', samples: number) =>
 		const edit = Effect.gen(function* () {
 			const id = ids[edits++ % (ROWS - HELD)] ?? '';
 			const written = yield* write({
-				'orders.update': [{ target: { id, revision: revisions.get(id) ?? 0 }, set: { note: `Edit ${edits}` } }]
+				'orders.update': [
+					{ target: { id, revision: revisions.get(id) ?? 0 }, set: { note: `Edit ${edits}` } }
+				]
 			});
 			for (const row of written.records) revisions.set(row.id, row.revision);
 		});
@@ -340,7 +388,8 @@ const scenario = (policy: 'simple' | 'deep', samples: number) =>
 					yield* edit;
 					const arrived = yield* viewer.when(
 						from,
-						(frame) => (frame.t === 'delta' || frame.t === 'answer') && frame.view === `${mine.tag}:orders`
+						(frame) =>
+							(frame.t === 'delta' || frame.t === 'answer') && frame.view === `${mine.tag}:orders`
 					);
 					return arrived - start;
 				});
@@ -363,18 +412,27 @@ const scenario = (policy: 'simple' | 'deep', samples: number) =>
 			[`${policy}: another page's reads meanwhile`]: line(beside),
 			[`${policy}: a change reaches the page meanwhile`]: line(busy),
 			[`${policy}: a change reaches the page later`]: line(change),
-			[`${policy}: permissions in full`]: { on_p50: round(quantile(judged, 0.5)), on_p95: round(quantile(judged, 0.95)) }
+			[`${policy}: permissions in full`]: {
+				on_p50: round(quantile(judged, 0.5)),
+				on_p95: round(quantile(judged, 0.95))
+			}
 		};
 	}).pipe(Effect.scoped);
 
 export const main = (argv: readonly string[]) => {
-	const { values } = parseArgs({ args: [...argv], options: { samples: { type: 'string', default: '100' } } });
+	const { values } = parseArgs({
+		args: [...argv],
+		options: { samples: { type: 'string', default: '100' } }
+	});
 	const program = Effect.gen(function* () {
 		const samples = Number(values.samples);
-		console.table({ ...(yield* scenario('simple', samples)), ...(yield* scenario('deep', samples)) });
+		console.table({
+			...(yield* scenario('simple', samples)),
+			...(yield* scenario('deep', samples))
+		});
 	});
 	// the kit pools its PGlite databases for reuse, and their timers would hold the process open past the result
-	NodeRuntime.runMain(program, {
+	BunRuntime.runMain(program, {
 		teardown: (exit) => Runtime.defaultTeardown(exit, (code) => process.exit(code))
 	});
 };

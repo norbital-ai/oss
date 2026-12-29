@@ -48,7 +48,9 @@ export function schema_slice(m: EngineManifest): SchemaSlice {
 export const fingerprint = (s: SchemaSlice): string => sha256_hex(canonical(s));
 
 /** Private tables/functions and schema-derived history/audit objects; runtime account rows are untouched. */
-export const engineBeside = (s: SchemaSlice): Effect.Effect<readonly SchemaObject[], FuselageError> =>
+export const engineBeside = (
+	s: SchemaSlice
+): Effect.Effect<readonly SchemaObject[], FuselageError> =>
 	Effect.map(history_schema_objects(s.tables, s.currency), (history) => [
 		...engineObjects(),
 		...history,
@@ -65,22 +67,40 @@ const AppliedEnvelope = Schema.Struct({
 });
 
 /** Verify preserved metadata before any current-schema decoder can strip or rename its fields. */
-export const readAppliedRecord = Effect.fn('Fuselage.readAppliedRecord')(function* (db: TenantDbShape) {
+export const readAppliedRecord = Effect.fn('Fuselage.readAppliedRecord')(function* (
+	db: TenantDbShape
+) {
 	const [present] = yield* db.read([
 		{ text: `select to_regclass('fus_schema') is not null as present`, params: [] }
 	]);
 	if (present?.rows[0]?.present !== true) return null;
-	const [rows] = yield* db.read([{ text: 'select fingerprint, slice from fus_schema', params: [] }]);
-	const values = yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({
-		fingerprint: Schema.String,
-		slice: Schema.Record(Schema.String, Schema.Json)
-	})))(rows?.rows ?? []).pipe(Effect.mapError((error) => FuselageError.make('schema', 'decode', error.message, error)));
+	const [rows] = yield* db.read([
+		{ text: 'select fingerprint, slice from fus_schema', params: [] }
+	]);
+	const values = yield* Schema.decodeUnknownEffect(
+		Schema.Array(
+			Schema.Struct({
+				fingerprint: Schema.String,
+				slice: Schema.Record(Schema.String, Schema.Json)
+			})
+		)
+	)(rows?.rows ?? []).pipe(
+		Effect.mapError((error) => FuselageError.make('schema', 'decode', error.message, error))
+	);
 	if (values.length === 0) return null;
 	const [held] = values;
 	if (held === undefined || values.length !== 1)
-		return yield* FuselageError.make('schema', 'decode', 'the applied schema must have exactly one row');
+		return yield* FuselageError.make(
+			'schema',
+			'decode',
+			'the applied schema must have exactly one row'
+		);
 	if (sha256_hex(canonical(held.slice)) !== held.fingerprint)
-		return yield* FuselageError.make('schema', 'decode', 'the original applied schema does not match its recorded fingerprint');
+		return yield* FuselageError.make(
+			'schema',
+			'decode',
+			'the original applied schema does not match its recorded fingerprint'
+		);
 	return { fingerprint: held.fingerprint, original: held.slice };
 });
 export type AppliedSchemaRecord = NonNullable<Effect.Success<ReturnType<typeof readAppliedRecord>>>;
@@ -89,14 +109,19 @@ export type AppliedSchemaRecord = NonNullable<Effect.Success<ReturnType<typeof r
 export const read_applied = Effect.fn('Fuselage.read_applied')(function* (db: TenantDbShape) {
 	const held = yield* readAppliedRecord(db);
 	if (held === null) return null;
-	const envelope = yield* Schema.decodeUnknownEffect(AppliedEnvelope, { onExcessProperty: 'error' })(held.original).pipe(
+	const envelope = yield* Schema.decodeUnknownEffect(AppliedEnvelope, {
+		onExcessProperty: 'error'
+	})(held.original).pipe(
 		Effect.mapError((error) => FuselageError.make('schema', 'decode', error.message, error))
 	);
-	const projected = yield* schema_snapshot({ tables: envelope.tables, tz: envelope.tz, currency: envelope.currency }).pipe(
-		Effect.mapError(from_store)
-	);
+	const projected = yield* schema_snapshot({
+		tables: envelope.tables,
+		tz: envelope.tz,
+		currency: envelope.currency
+	}).pipe(Effect.mapError(from_store));
 	return {
-		...projected, ...held
+		...projected,
+		...held
 	} satisfies AppliedSchemaSlice;
 });
 /** The store's plan from `applied` to the manifest's (or a given) slice, the engine's objects beside both. */
@@ -121,11 +146,9 @@ export const destructiveSteps = (
 	next: EngineManifest | SchemaSlice
 ): Effect.Effect<readonly string[], FuselageError> => {
 	const slice = 'workspace' in next ? schema_slice(next) : next;
-	return storeDestructiveSteps(
-		applied,
-		slice,
-		engineBeside
-	).pipe(Effect.catchTag('StoreError', (e) => Effect.fail(from_store(e))));
+	return storeDestructiveSteps(applied, slice, engineBeside).pipe(
+		Effect.catchTag('StoreError', (e) => Effect.fail(from_store(e)))
+	);
 };
 const constraints = new WeakMap<EngineManifest, ReadonlyMap<string, RuleMeta>>();
 // by slice too: every load of one workspace is another manifest object over the same schema
@@ -148,10 +171,18 @@ export const constraintIndex = Effect.fnUntraced(function* (
 		for (const old of bySlice.keys()) if (bySlice.size >= 64) bySlice.delete(old);
 		bySlice.set(key, c);
 	}
-	const keyed = new Map<string, RuleMeta>([...c].map(([name, meta]) => {
-		const message = meta.rule === undefined ? undefined : m.models[meta.model]?.messages?.[meta.rule];
-		return [name, message === undefined ? meta : { ...meta, key: message, message: message_text(m.messages, message) }] as const;
-	}));
+	const keyed = new Map<string, RuleMeta>(
+		[...c].map(([name, meta]) => {
+			const message =
+				meta.rule === undefined ? undefined : m.models[meta.model]?.messages?.[meta.rule];
+			return [
+				name,
+				message === undefined
+					? meta
+					: { ...meta, key: message, message: message_text(m.messages, message) }
+			] as const;
+		})
+	);
 	constraints.set(m, keyed);
 	return keyed;
 });

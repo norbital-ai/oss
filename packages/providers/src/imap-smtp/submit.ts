@@ -22,7 +22,11 @@ const encoder = new TextEncoder();
  * the TLS socket as if the greeting had come over it, and opens its session with a fresh EHLO; anything the server sent
  * after its 220 is discarded.
  */
-const start_tls = async (plain: TcpSocket, name: string, signal: AbortSignal): Promise<TcpSocket> => {
+const start_tls = async (
+	plain: TcpSocket,
+	name: string,
+	signal: AbortSignal
+): Promise<TcpSocket> => {
 	const reader = plain.readable.getReader(),
 		writer = plain.writable.getWriter(),
 		decoder = new TextDecoder();

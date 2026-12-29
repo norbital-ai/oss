@@ -11,7 +11,9 @@ import type { DriverEvent } from '@norbital-ai/host-api';
 import { Cursor } from '../src/imap-smtp/model.ts';
 import { mailbox } from '../src/imap-smtp/index.ts';
 import { readMail } from '../src/imap-smtp/reports.ts';
-import { required, fakeFetch,
+import {
+	required,
+	fakeFetch,
 	HOOK,
 	host,
 	json,
@@ -216,11 +218,15 @@ describe('the mailbox link (password)', () => {
 		() =>
 			Effect.gen(function* () {
 				const { h, input, imap } = yield* setup();
-				expect(yield* Effect.flip(required(h.link.pair)({ ...input, password: 'nope' }))).toMatchObject({
+				expect(
+					yield* Effect.flip(required(h.link.pair)({ ...input, password: 'nope' }))
+				).toMatchObject({
 					message: expect.stringMatching(/IMAP 127.0.0.1/)
 				});
 				expect(h.writes).toEqual([]);
-				expect(yield* Effect.flip(required(h.link.pair)({ ...input, imapPort: 'x' }))).toMatchObject({
+				expect(
+					yield* Effect.flip(required(h.link.pair)({ ...input, imapPort: 'x' }))
+				).toMatchObject({
 					message: expect.stringMatching(/IMAP port is not a port number/)
 				});
 				yield* required(h.link.pair)(input);
@@ -243,7 +249,9 @@ describe('the mailbox link (password)', () => {
 				);
 				imap.deliver(dsn('failed', '5.1.1', '550 5.1.1 unknown user'));
 				imap.deliver(
-					mail('From: desk@acme.example\nTo: carol@else.example\nSubject: our own copy\nMessage-ID: <self@acme.example>')
+					mail(
+						'From: desk@acme.example\nTo: carol@else.example\nSubject: our own copy\nMessage-ID: <self@acme.example>'
+					)
 				);
 				yield* until(() => h.events.length >= 3);
 				expect(h.events).toHaveLength(3);
@@ -314,7 +322,9 @@ describe('the mailbox link (password)', () => {
 			const { smtpHost: _host, smtpPort: _port, ...readOnly } = input;
 			yield* required(personal.link.pair)(readOnly);
 			expect(
-				yield* Effect.flip(required(personal.link.send)({ id: 'never-send', text: 'hi' }, undefined))
+				yield* Effect.flip(
+					required(personal.link.send)({ id: 'never-send', text: 'hi' }, undefined)
+				)
 			).toMatchObject({ message: expect.stringMatching(/only synchronizes/) });
 			expect(yield* Effect.flip(required(personal.link.test)({}))).toMatchObject({
 				message: expect.stringMatching(/only synchronizes/)
@@ -354,22 +364,32 @@ describe('the mailbox link (password)', () => {
 				runtime = yield* Effect.context<never>();
 			yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined).pipe(Effect.asVoid));
 			const { h, input, smtp } = yield* setup('off', (event) =>
-				event.kind !== 'outbound_ref' ? Promise.resolve() :
-					Effect.runPromiseWith(runtime)(Deferred.succeed(registration, event).pipe(
-						Effect.andThen(Deferred.await(release))
-					))
+				event.kind !== 'outbound_ref'
+					? Promise.resolve()
+					: Effect.runPromiseWith(runtime)(
+							Deferred.succeed(registration, event).pipe(Effect.andThen(Deferred.await(release)))
+						)
 			);
 			yield* required(h.link.pair)(input);
-			const sending = yield* required(h.link.send)({
-				id: 'reference-first', to: ['carol@else.example'], subject: 'Quote', text: 'Hello'
-			}, []).pipe(Effect.forkChild);
+			const sending = yield* required(h.link.send)(
+				{
+					id: 'reference-first',
+					to: ['carol@else.example'],
+					subject: 'Quote',
+					text: 'Hello'
+				},
+				[]
+			).pipe(Effect.forkChild);
 			expect(yield* Deferred.await(registration)).toEqual({
-				kind: 'outbound_ref', message: 'reference-first', provider_id: '<reference-first@acme.example>'
+				kind: 'outbound_ref',
+				message: 'reference-first',
+				provider_id: '<reference-first@acme.example>'
 			});
 			expect(smtp.sent).toEqual([]);
 			yield* Deferred.succeed(release, undefined);
 			expect(yield* Fiber.join(sending)).toEqual({
-				provider_id: '<reference-first@acme.example>', presume_after_ms: 24 * 3_600_000
+				provider_id: '<reference-first@acme.example>',
+				presume_after_ms: 24 * 3_600_000
 			});
 			expect(smtp.sent).toHaveLength(1);
 			expect(h.events.filter((event) => event.kind === 'outbound_ref')).toHaveLength(1);
@@ -382,10 +402,19 @@ describe('the mailbox link (password)', () => {
 				if (event.kind === 'outbound_ref') throw new Error('registration refused');
 			});
 			yield* required(h.link.pair)(input);
-			expect(yield* required(h.link.send)({
-				id: 'reference-refused', to: ['carol@else.example'], subject: 'Quote', text: 'Hello'
-			}, []).pipe(Effect.flip)).toMatchObject({
-				_tag: 'ProviderUnavailable', message: 'store outbound mail reference: registration refused'
+			expect(
+				yield* required(h.link.send)(
+					{
+						id: 'reference-refused',
+						to: ['carol@else.example'],
+						subject: 'Quote',
+						text: 'Hello'
+					},
+					[]
+				).pipe(Effect.flip)
+			).toMatchObject({
+				_tag: 'ProviderUnavailable',
+				message: 'store outbound mail reference: registration refused'
 			});
 			expect(smtp.sent).toEqual([]);
 			expect(h.events.filter((event) => event.kind === 'outbound_ref')).toEqual([]);
@@ -410,7 +439,10 @@ describe('the mailbox link (password)', () => {
 					},
 					undefined
 				);
-				expect(sent).toEqual({ provider_id: '<m-5@acme.example>', presume_after_ms: 24 * 3_600_000 });
+				expect(sent).toEqual({
+					provider_id: '<m-5@acme.example>',
+					presume_after_ms: 24 * 3_600_000
+				});
 				const got = required(smtp.sent.at(-1));
 				expect(got.mailFrom).toMatch(/^MAIL FROM:<desk@acme\.example>.*RET=HDRS ENVID=m-5/);
 				expect(got.rcpts[0]).toMatch(/RCPT TO:<carol@else\.example> NOTIFY=SUCCESS,FAILURE,DELAY/);
@@ -419,7 +451,9 @@ describe('the mailbox link (password)', () => {
 				expect(got.data).toMatch(/From: Acme Desk <desk@acme\.example>/);
 				expect(got.data).not.toContain('/open/');
 				const refusal = (to: string) =>
-					Effect.flip(required(h.link.send)({ id: 'm-6', to: [to], subject: 's', text: 't' }, undefined));
+					Effect.flip(
+						required(h.link.send)({ id: 'm-6', to: [to], subject: 's', text: 't' }, undefined)
+					);
 				expect(yield* refusal('full@else.example')).toMatchObject({
 					_tag: 'ProviderRefused',
 					permanent: false,
@@ -484,13 +518,15 @@ describe('the mailbox link (password)', () => {
 				const pixel = /src=3D"([^"]+)"|src="([^"]+)"/.exec(
 					required(smtp.sent.at(-1)).data.replace(/=\r\n/g, '')
 				);
-				const url = required((pixel?.[1] ?? pixel?.[2])).replace(/=3D/g, '=');
+				const url = required(pixel?.[1] ?? pixel?.[2]).replace(/=3D/g, '=');
 				expect(url).toMatch(new RegExp(`^${HOOK}/open/m-7\\.[\\w-]{22}\\.gif$`));
 				const forged = yield* required(h.link.webhook)(
 					new Request(url.replace(/\.[\w-]{22}\.gif$/, '.AAAAAAAAAAAAAAAAAAAAAA.gif'))
 				);
 				expect(forged.headers.get('content-type')).toBe('image/gif');
-				expect(h.events).toEqual([{ kind: 'outbound_ref', message: 'm-7', provider_id: '<m-7@acme.example>' }]);
+				expect(h.events).toEqual([
+					{ kind: 'outbound_ref', message: 'm-7', provider_id: '<m-7@acme.example>' }
+				]);
 				const hit = yield* required(h.link.webhook)(new Request(url));
 				expect(hit.status).toBe(200);
 				expect(h.events).toEqual([
@@ -504,16 +540,14 @@ describe('the mailbox link (password)', () => {
 			})
 	);
 
-	it.live(
-		'the test sends to the mailbox itself and finds it in the folder',
-		() =>
-			Effect.gen(function* () {
-				const { h, input, smtp, imap } = yield* setup();
-				yield* required(h.link.pair)(input);
-				yield* until(() => h.status?.state === 'connected');
-				smtp.relayTo(imap); // the server delivers it back
-				yield* required(h.link.test)({});
-			})
+	it.live('the test sends to the mailbox itself and finds it in the folder', () =>
+		Effect.gen(function* () {
+			const { h, input, smtp, imap } = yield* setup();
+			yield* required(h.link.pair)(input);
+			yield* until(() => h.status?.state === 'connected');
+			smtp.relayTo(imap); // the server delivers it back
+			yield* required(h.link.test)({});
+		})
 	);
 });
 
@@ -543,9 +577,9 @@ describe("the mailbox link (the instance's own OAuth)", () => {
 			imap: { host: '127.0.0.1', port: imap.port },
 			smtp: { host: '127.0.0.1', port: smtp.port }
 		};
-		const provider = required(mailbox({ plain: true, servers: { microsoft: servers } }).find(
-			(p) => p.id === 'microsoft'
-		));
+		const provider = required(
+			mailbox({ plain: true, servers: { microsoft: servers } }).find((p) => p.id === 'microsoft')
+		);
 		const h = yield* host(provider, f, {}, { personal });
 		yield* Effect.addFinalizer(() => h.link.close ?? Effect.void);
 		return {
@@ -562,7 +596,8 @@ describe("the mailbox link (the instance's own OAuth)", () => {
 		clientId: 'app-1',
 		clientSecret: 'shh'
 	};
-	const callback = (link: LinkDef, q: string) => required(link.webhook)(new Request(`${REDIRECT}?${q}`));
+	const callback = (link: LinkDef, q: string) =>
+		required(link.webhook)(new Request(`${REDIRECT}?${q}`));
 	const authorize = oauthUrl;
 
 	it.effect(
@@ -723,9 +758,9 @@ describe('Gmail: one click, signed in with the host’s Google client', () => {
 			imap: { host: '127.0.0.1', port: imap.port },
 			smtp: { host: '127.0.0.1', port: smtp.port }
 		};
-		const provider = required(mailbox({ plain: true, servers: { google: servers } }).find(
-			(p) => p.id === 'google'
-		));
+		const provider = required(
+			mailbox({ plain: true, servers: { google: servers } }).find((p) => p.id === 'google')
+		);
 		const h = yield* host(
 			provider,
 			f,
@@ -802,7 +837,9 @@ describe('Gmail: one click, signed in with the host’s Google client', () => {
 			const { h, exchanged } = yield* setup();
 			yield* required(h.link.pair)({});
 			const state = required(oauthUrl(h).searchParams.get('state'));
-			const res = yield* required(h.link.webhook)(new Request(`${REDIRECT}?state=${state}&code=c1`));
+			const res = yield* required(h.link.webhook)(
+				new Request(`${REDIRECT}?state=${state}&code=c1`)
+			);
 			expect(yield* fixture(() => res.text())).toContain('Connected as desk@acme.example');
 			expect(Object.fromEntries(required(exchanged()))).toMatchObject({
 				client_id: 'host-client',
@@ -843,7 +880,8 @@ describe('Gmail: one click, signed in with the host’s Google client', () => {
 				});
 				yield* required(h.link.pair)({});
 				const state = required(oauthUrl(h).searchParams.get('state'));
-				const callback = () => required(h.link.webhook)(new Request(`${REDIRECT}?state=${state}&code=c1`));
+				const callback = () =>
+					required(h.link.webhook)(new Request(`${REDIRECT}?state=${state}&code=c1`));
 				const signingIn = yield* Effect.forkChild(callback());
 				yield* Effect.promise(() => entered.promise);
 				let disconnected = false;

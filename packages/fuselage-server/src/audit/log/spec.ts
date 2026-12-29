@@ -1,5 +1,6 @@
 import { Effect, Schema } from 'effect';
 import { StoreError, canonical, literal } from '@norbital-ai/store';
+import { validateRetentionPolicy } from '../chain.kernel.ts';
 
 const Strings = Schema.Array(Schema.String);
 const Path = Schema.Array(Schema.String);
@@ -75,12 +76,7 @@ export const log_spec = (input: AppendOnlyLogSpec) =>
 			new Set(spec.scope).size !== spec.scope.length
 		)
 			return yield* invalid('scope columns must be distinct identifiers outside the log envelope');
-		if (
-			spec.retention.days < 1 ||
-			spec.retention.days > 3650 ||
-			spec.retention.batch < 1 ||
-			spec.retention.batch > 1000
-		)
+		if (!validateRetentionPolicy(spec.retention.days, spec.retention.batch))
 			return yield* invalid('retention must be 1–3650 days in batches of 1–1000 rows');
 		const paths = [
 			spec.envelope.id,

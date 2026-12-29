@@ -1,6 +1,6 @@
 import { it } from '@effect/vitest';
 import { HOST_API_VERSION } from '@norbital-ai/host-api';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 import { Effect, FileSystem, Path } from 'effect';
 import { cpSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -95,7 +95,7 @@ const prepared = await Effect.runPromise(
 				return join(dir, 'migrations');
 			});
 		return { plain: yield* generate(manifest), public: yield* generate(publicManifest) };
-	}).pipe(Effect.provide(Pristine.layer), Effect.provide(NodeServices.layer))
+	}).pipe(Effect.provide(Pristine.layer), Effect.provide(BunServices.layer))
 );
 afterAll(() => {
 	for (const migrations of Object.values(prepared))
@@ -181,7 +181,7 @@ it.live('verifies private public-page programs and refuses server-tree tampering
 		expect(yield* read_artifact(fixture.dir).pipe(Effect.flip)).toMatchObject({
 			code: 'artifact_digest'
 		});
-	}).pipe(Effect.provide(NodeServices.layer))
+	}).pipe(Effect.provide(BunServices.layer))
 );
 
 it.live('a page that needs sign-in sends a signed-out document request to sign in, and back', () =>
@@ -198,7 +198,7 @@ it.live('a page that needs sign-in sends a signed-out document request to sign i
 		expect(res.headers.get('location')).toBe(
 			'https://acme.example/sign-in?next=%2Fapp%2Fsite%2Fhome%3Fx%3D1'
 		);
-	}).pipe(Effect.provide(NodeServices.layer))
+	}).pipe(Effect.provide(BunServices.layer))
 );
 
 it.live('a release its host admitted is checked again only for what runs in the cell', () =>
@@ -220,7 +220,7 @@ it.live('a release its host admitted is checked again only for what runs in the 
 		expect(yield* read_artifact(fixture.dir, 'executed').pipe(Effect.flip)).toMatchObject({
 			code: 'artifact_digest'
 		});
-	}).pipe(Effect.provide(NodeServices.layer))
+	}).pipe(Effect.provide(BunServices.layer))
 );
 
 it.live('requires exact public routes and validates each program digest independently', () =>
@@ -243,7 +243,7 @@ it.live('requires exact public routes and validates each program digest independ
 		expect(yield* read_artifact(fixture.dir).pipe(Effect.flip)).toMatchObject({
 			code: 'artifact_digest'
 		});
-	}).pipe(Effect.provide(NodeServices.layer))
+	}).pipe(Effect.provide(BunServices.layer))
 );
 
 it.live(
@@ -279,38 +279,36 @@ it.live(
 					Port.attempt('artifact', (signal) => release.read('server/app/site/home.mjs', signal))
 				)
 			).toMatchObject({ kind: 'invalid', message: expect.stringContaining('has no path') });
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 );
-it.live(
-	'Studio release source retains authored tests and excludes generated builds',
-	() =>
-		Effect.gen(function* () {
-			const fs = yield* FileSystem.FileSystem;
-			const path = yield* Path.Path;
-			const root = yield* fs.makeTempDirectoryScoped({ prefix: 'fuselage-release-source-' });
-			for (const [file, text] of Object.entries({
-				'src/+workspace.ts': 'workspace',
-				'src/notes.test.ts': 'colocated test',
-				'tests/flows.test.ts': 'workflow test',
-				'src/.DS_Store': 'finder',
-				'node_modules/x/index.js': 'installed',
-				'.norbital/bundle/manifest.json': 'built'
-			})) {
-				yield* fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true });
-				yield* fs.writeFileString(path.join(root, file), text);
-			}
-			// `fuselage build` writes the source under the workspace's own `.norbital/`
-			const out = path.join(root, '.norbital', '.next', 'source');
-			const digest = yield* writeSource(root, out);
-			expect((yield* fs.readDirectory(out, { recursive: true })).toSorted()).toEqual([
-				'src',
-				'src/+workspace.ts',
-				'src/notes.test.ts',
-				'tests',
-				'tests/flows.test.ts'
-			]);
-			expect(digest).toBe(yield* tree_hash(out));
-		}).pipe(Effect.provide(NodeServices.layer))
+it.live('Studio release source retains authored tests and excludes generated builds', () =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		const root = yield* fs.makeTempDirectoryScoped({ prefix: 'fuselage-release-source-' });
+		for (const [file, text] of Object.entries({
+			'src/+workspace.ts': 'workspace',
+			'src/notes.test.ts': 'colocated test',
+			'tests/flows.test.ts': 'workflow test',
+			'src/.DS_Store': 'finder',
+			'node_modules/x/index.js': 'installed',
+			'.norbital/bundle/manifest.json': 'built'
+		})) {
+			yield* fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true });
+			yield* fs.writeFileString(path.join(root, file), text);
+		}
+		// `fuselage build` writes the source under the workspace's own `.norbital/`
+		const out = path.join(root, '.norbital', '.next', 'source');
+		const digest = yield* writeSource(root, out);
+		expect((yield* fs.readDirectory(out, { recursive: true })).toSorted()).toEqual([
+			'src',
+			'src/+workspace.ts',
+			'src/notes.test.ts',
+			'tests',
+			'tests/flows.test.ts'
+		]);
+		expect(digest).toBe(yield* tree_hash(out));
+	}).pipe(Effect.provide(BunServices.layer))
 );
 it.live('artifact digests depend on bytes and sorted paths, never mtimes', () =>
 	Effect.gen(function* () {
@@ -329,7 +327,7 @@ it.live('artifact digests depend on bytes and sorted paths, never mtimes', () =>
 		expect(yield* tree_hash(root)).toBe(hash);
 		yield* fs.writeFileString(path.join(root, 'a'), 'changed');
 		expect(yield* tree_hash(root)).not.toBe(hash);
-	}).pipe(Effect.provide(NodeServices.layer))
+	}).pipe(Effect.provide(BunServices.layer))
 );
 
 it.live('reads lazily, decodes artifact files once and refuses a changed digest', () =>
@@ -370,7 +368,7 @@ it.live('reads lazily, decodes artifact files once and refuses a changed digest'
 		});
 		yield* fs.writeFileString(path.join(dir, 'artifact.json'), '{}');
 		expect(yield* read_artifact(dir).pipe(Effect.flip)).toMatchObject({ _tag: 'ManifestInvalid' });
-	}).pipe(Effect.provide(NodeServices.layer))
+	}).pipe(Effect.provide(BunServices.layer))
 );
 
 it.live('refuses a different contract and validates the current contract schema', () =>
@@ -435,7 +433,7 @@ it.live('refuses a different contract and validates the current contract schema'
 		expect(yield* read_artifact(dir).pipe(Effect.flip)).toMatchObject({ code: 'contract' });
 		yield* write(CONTRACT);
 		expect(yield* read_artifact(dir).pipe(Effect.flip)).toMatchObject({ code: 'schema_moved' });
-	}).pipe(Effect.provide(NodeServices.layer))
+	}).pipe(Effect.provide(BunServices.layer))
 );
 
 it.live('invalidates clientKey and pagesKey when Fuselage/UI versions or bun.lock change', () =>
@@ -450,8 +448,14 @@ it.live('invalidates clientKey and pagesKey when Fuselage/UI versions or bun.loc
 		yield* fs.makeDirectory(path.dirname(fuselagePkg), { recursive: true });
 		yield* fs.makeDirectory(path.dirname(uiPkg), { recursive: true });
 		yield* fs.makeDirectory(path.dirname(pageFile), { recursive: true });
-		yield* fs.writeFileString(fuselagePkg, JSON.stringify({ name: '@norbital-ai/fuselage', version: '0.0.35' }));
-		yield* fs.writeFileString(uiPkg, JSON.stringify({ name: '@norbital-ai/ui', version: '0.0.35' }));
+		yield* fs.writeFileString(
+			fuselagePkg,
+			JSON.stringify({ name: '@norbital-ai/fuselage', version: '0.0.35' })
+		);
+		yield* fs.writeFileString(
+			uiPkg,
+			JSON.stringify({ name: '@norbital-ai/ui', version: '0.0.35' })
+		);
 		yield* fs.writeFileString(lockFile, 'lock-v1');
 		yield* fs.writeFileString(pageFile, '<h1>Site</h1>');
 		const sources = ['src/app/site/home/+page.svelte'];
@@ -460,14 +464,20 @@ it.live('invalidates clientKey and pagesKey when Fuselage/UI versions or bun.loc
 		const p0 = yield* pagesKey(dir, k0, sources);
 
 		// Bump @norbital-ai/fuselage version -> invalidates clientKey and pagesKey
-		yield* fs.writeFileString(fuselagePkg, JSON.stringify({ name: '@norbital-ai/fuselage', version: '0.0.36' }));
+		yield* fs.writeFileString(
+			fuselagePkg,
+			JSON.stringify({ name: '@norbital-ai/fuselage', version: '0.0.36' })
+		);
 		const kFuselage = yield* clientKey(dir, 'Cache test', publicManifest, []);
 		const pFuselage = yield* pagesKey(dir, kFuselage, sources);
 		expect(kFuselage).not.toBe(k0);
 		expect(pFuselage).not.toBe(p0);
 
 		// Bump @norbital-ai/ui version -> invalidates clientKey and pagesKey
-		yield* fs.writeFileString(uiPkg, JSON.stringify({ name: '@norbital-ai/ui', version: '0.0.36' }));
+		yield* fs.writeFileString(
+			uiPkg,
+			JSON.stringify({ name: '@norbital-ai/ui', version: '0.0.36' })
+		);
 		const kUi = yield* clientKey(dir, 'Cache test', publicManifest, []);
 		const pUi = yield* pagesKey(dir, kUi, sources);
 		expect(kUi).not.toBe(kFuselage);
@@ -479,5 +489,5 @@ it.live('invalidates clientKey and pagesKey when Fuselage/UI versions or bun.loc
 		const pLock = yield* pagesKey(dir, kLock, sources);
 		expect(kLock).not.toBe(kUi);
 		expect(pLock).not.toBe(pUi);
-	}).pipe(Effect.provide(NodeServices.layer))
+	}).pipe(Effect.provide(BunServices.layer))
 );

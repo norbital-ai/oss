@@ -15,7 +15,10 @@ export const jobFailed = (result: Json): string | undefined =>
 	isObj(result) && typeof result['error'] === 'string' ? result['error'] : undefined;
 
 /** A finished job's line to the agent, as its note takes it: a job's cut line keeps the whole (`read_output` by its id). */
-export type JobLine = { readonly text: string; readonly meta: Extract<Meta, { readonly tag: 'note' }> };
+export type JobLine = {
+	readonly text: string;
+	readonly meta: Extract<Meta, { readonly tag: 'note' }>;
+};
 
 /** A failed call's answer: a host that could not serve it says so by code `unavailable`, as a host's refusal does. */
 export const failedAnswer = (error: EngineError | PortFailure): Json =>
@@ -58,7 +61,10 @@ type JobOptions = {
  */
 type JobRecords = {
 	readonly open: (job: string, label: string) => Effect.Effect<string | undefined, EngineError>;
-	readonly close: (record: string, late: JobLine | undefined) => Effect.Effect<boolean, EngineError>;
+	readonly close: (
+		record: string,
+		late: JobLine | undefined
+	) => Effect.Effect<boolean, EngineError>;
 };
 
 /** A turn as its jobs know it. An ended job's line waits in `lines` while the turn is open, and goes to `late` once it closed. */
@@ -82,10 +88,7 @@ const takeLines = ({ lines }: Turn): readonly JobLine[] => {
 
 /** An ended job's line as the transcript takes it: cut, the rest is read where `more` says, else its note keeps the whole. */
 const boundedLine = (id: string, whole: string, more: string | undefined): JobLine => {
-	const text = bound(
-		whole,
-		more ?? restOf(id)
-	);
+	const text = bound(whole, more ?? restOf(id));
 	const keeps = more === undefined && text !== whole;
 	return { text, meta: keeps ? { tag: 'note', job: id, full: whole } : { tag: 'note' } };
 };
@@ -106,7 +109,11 @@ const deliver = (turn: Turn, id: string, line: JobLine) =>
 
 const unrecorded = (_late: JobLine | undefined): Effect.Effect<boolean> => Effect.succeed(true);
 /** Opens a job's record, where it keeps one: what closes it, answering whether the job's line is still to deliver. */
-const openRecord = Effect.fnUntraced(function* (records: JobRecords | undefined, id: string, label: string) {
+const openRecord = Effect.fnUntraced(function* (
+	records: JobRecords | undefined,
+	id: string,
+	label: string
+) {
 	if (records === undefined) return unrecorded;
 	const record = yield* records.open(id, label);
 	if (record === undefined) return unrecorded;
@@ -156,7 +163,9 @@ const addJob = Effect.fn('AgentTool.jobAdd')(function* (
 				job.state = 'ended';
 				// a run ends by itself, and its end reaches the conversation once nothing here watches it
 				if (o.alias !== undefined) turn.watched?.delete(o.alias);
-				return reported ? Effect.void : say(`[job ${id} stopped] ${label}: cut short before it finished`);
+				return reported
+					? Effect.void
+					: say(`[job ${id} stopped] ${label}: cut short before it finished`);
 			})
 		)
 	);
@@ -174,7 +183,9 @@ const waitJob = Effect.fn('AgentTool.jobWait')(function* (
 	);
 	if (open.length === 0) return null;
 	const got = yield* Effect.raceAll(
-		open.map(([id, { result }]) => Effect.map(Deferred.await(result), (value) => [id, value] as const))
+		open.map(([id, { result }]) =>
+			Effect.map(Deferred.await(result), (value) => [id, value] as const)
+		)
 	).pipe(Effect.timeoutOption(ms));
 	if (Option.isNone(got)) return null;
 	const [job, result] = got.value,
@@ -222,8 +233,11 @@ export const jobs = Effect.fn('AgentTool.jobs')(function* (
 	const running = () =>
 		[...all.values()].filter((job) => job.life === 'turn' && job.state === 'running');
 	return {
-		add: (label: string, work: Effect.Effect<Json, EngineError | PortFailure>, o: JobOptions = {}) =>
-			addJob(turn, label, work, o),
+		add: (
+			label: string,
+			work: Effect.Effect<Json, EngineError | PortFailure>,
+			o: JobOptions = {}
+		) => addJob(turn, label, work, o),
 		/** The first of `ids` (every job when none) to settle, collected: its steering line is not sent. */
 		wait: (ids: readonly string[], ms: number) => waitJob(turn, ids, ms),
 		/** The finished jobs' steering lines, each once: the next step's input. */
@@ -236,7 +250,8 @@ export const jobs = Effect.fn('AgentTool.jobs')(function* (
 			const ended = running().map((job) => Deferred.await(job.result));
 			return Option.isSome(yield* Effect.all(ended).pipe(Effect.timeoutOption(ms)));
 		}),
-		pending: () => [...all].map(([job, { label, state }]) => ({ job, label, done: state === 'ended' })),
+		pending: () =>
+			[...all].map(([job, { label, state }]) => ({ job, label, done: state === 'ended' })),
 		/** Steering lines waiting for the next step. */
 		ready: () => lines.size,
 		/** Turn jobs still running: a reply meanwhile is interim. */

@@ -68,7 +68,9 @@
 			if (next.kind === 'ongoing' || next.kind === 'completed') lastTab = next.kind;
 		}
 	);
-	const activeTab = $derived(sub.kind === 'completed' ? 'completed' : sub.kind === 'ongoing' ? 'ongoing' : lastTab);
+	const activeTab = $derived(
+		sub.kind === 'completed' ? 'completed' : sub.kind === 'ongoing' ? 'ongoing' : lastTab
+	);
 	const on_request = (id: string | null) =>
 		on_navigate(
 			id === null
@@ -83,9 +85,14 @@
 	const openedTitle = $derived(
 		opened.current === undefined || opened.current === null
 			? t('Approvals')
-			: (requestTitle(fuselage, opened.current.model, opened.current.action, heldRows(opened.current).length) ??
-				opened.current.label ??
-				singular(fuselage, opened.current.model))
+			: (requestTitle(
+					fuselage,
+					opened.current.model,
+					opened.current.action,
+					heldRows(opened.current).length
+				) ??
+					opened.current.label ??
+					singular(fuselage, opened.current.model))
 	);
 	type Decision = InboxRequest['moves'][number];
 	type DecisionFlow =
@@ -148,10 +155,13 @@
 				})
 			);
 			if (result._tag === 'Success') {
-				const left = result.success.kind === 'committed' && result.success.output.skipped.length > 0;
+				const left =
+					result.success.kind === 'committed' && result.success.output.skipped.length > 0;
 				flow = {
 					status: 'idle',
-					error: left ? t('Some records were left as they are. The request says which and why.') : null
+					error: left
+						? t('Some records were left as they are. The request says which and why.')
+						: null
 				};
 				return;
 			}
@@ -260,7 +270,8 @@
 		more={t('More actions')}
 	/>{/snippet}
 {#snippet ongoingTab()}
-	<Table {ctx}
+	<Table
+		{ctx}
 		of={ongoing}
 		key="approvals"
 		toolbar={{ title: t('Ongoing'), export: true }}
@@ -287,7 +298,8 @@
 {/snippet}
 <!-- a closed request takes no decision: no Actions column -->
 {#snippet completedTab()}
-	<Table {ctx}
+	<Table
+		{ctx}
 		of={completed}
 		key="approvals_completed"
 		toolbar={{ title: t('Completed'), export: true }}
@@ -338,7 +350,12 @@
 					...(ongoing.length > 0 ? { count: ongoing.length } : {}),
 					body: ongoingTab
 				},
-				{ name: 'completed', title: t('Completed'), icon: 'lucide:circle-check', body: completedTab }
+				{
+					name: 'completed',
+					title: t('Completed'),
+					icon: 'lucide:circle-check',
+					body: completedTab
+				}
 			]}
 		/>
 	{/if}
@@ -354,7 +371,10 @@
 		}}
 	>
 		{#if opened.error}<p role="alert" class="text-sm text-destructive">{opened.error.message}</p>
-		{:else if opened.current === null}<EmptyState icon="shield" title={t('Not found or no access')} />
+		{:else if opened.current === null}<EmptyState
+				icon="shield"
+				title={t('Not found or no access')}
+			/>
 		{:else if opened.current !== undefined}<ApprovalPanel
 				{ctx}
 				requests={[opened.current]}
@@ -401,14 +421,20 @@
 						required
 						disabled={busy}
 						bind:value={
-							() => (flow.status === 'prompt' || flow.status === 'prompt_submitting' ? flow.reason : ''),
+							() =>
+								flow.status === 'prompt' || flow.status === 'prompt_submitting' ? flow.reason : '',
 							(next) => {
 								if (flow.status === 'prompt') flow = { ...flow, reason: next };
 							}
 						}
 					/>
 				</div>
-				{#if active.status === 'prompt' && active.error !== null}<p role="alert" class="text-sm text-destructive">{active.error}</p>{/if}
+				{#if active.status === 'prompt' && active.error !== null}<p
+						role="alert"
+						class="text-sm text-destructive"
+					>
+						{active.error}
+					</p>{/if}
 				<Dialog.Footer>
 					<Button
 						type="button"

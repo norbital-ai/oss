@@ -61,7 +61,15 @@ export type EngineError =
 
 /** Transaction races, cancellation, unavailable locks/connections and temporary server shutdown or saturation. */
 const TRANSIENT_SQLSTATES: ReadonlySet<string> = new Set([
-	'40001', '40P01', '57014', '55P03', '53300', '57P01', '57P02', '57P03', '57P05'
+	'40001',
+	'40P01',
+	'57014',
+	'55P03',
+	'53300',
+	'57P01',
+	'57P02',
+	'57P03',
+	'57P05'
 ]);
 const guestFacility = Schema.decodeUnknownOption(
 	Schema.Struct({ kind: Schema.Literals(FACILITY_KINDS) })

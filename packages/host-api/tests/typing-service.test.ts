@@ -42,41 +42,43 @@ const codes = (result: ScriptCheckResult) =>
 	result.ok ? [] : result.diagnostics.map((d) => d.code);
 
 describe('scripts', () => {
-	it.live('are answered with their JavaScript or their errors, and a type with its whole shape', () =>
-		Effect.gen(function* () {
-			const billed: [string, number][] = [];
-			const types = yield* typesClient({ onCpu: (...bill) => void billed.push(bill) });
-			const { workspace } = yield* scripts(types, 'a', yield* modules(fuselage('one')));
-			const port = typing_port(types, Effect.succeed(workspace));
-			const check = (code: string) =>
-				Effect.promise(() => port.check_script({ code, scopeDts: SCOPE }));
-			const good = yield* check(
-				'const rows: readonly { customer: string; total: number }[] = [{ customer: "Acme", total: 10 }];\nreturn await ctx.create.orders(rows);'
-			);
-			expect(good).toMatchObject({ ok: true, js: expect.stringContaining('ctx.create.orders') });
-			expect(good.ok && good.js).not.toContain('readonly {');
-			expect(
-				yield* Effect.promise(() =>
-					port.describe_types({
-						preamble:
-							"import type { Release } from '@norbital-ai/fuselage';\ntype Order = { readonly customer: string; readonly total: number };",
-						expressions: ['Order', 'Release', 'Missing', '(order: Order) => Promise<void>']
-					})
-				)
-			).toMatchObject([
-				{ ok: true, type: expect.stringContaining('customer: string') },
-				{ ok: true, type: '"one"' },
-				{ ok: false, error: expect.stringContaining('Missing') },
-				{ ok: true, type: '(order: Order) => Promise<void>' }
-			]);
-			// its workspace pays for both
-			expect(billed.map(([id]) => id)).toEqual(['a', 'a']);
-			expect(billed.reduce((sum, [, cpuMs]) => sum + cpuMs, 0)).toBeGreaterThan(0);
-			const none = typing_port(types, Effect.succeed(null));
-			expect(
-				codes(yield* Effect.promise(() => none.check_script({ code: '', scopeDts: '' })))
-			).toEqual(['code-mode/type-service-unavailable']);
-		})
+	it.live(
+		'are answered with their JavaScript or their errors, and a type with its whole shape',
+		() =>
+			Effect.gen(function* () {
+				const billed: [string, number][] = [];
+				const types = yield* typesClient({ onCpu: (...bill) => void billed.push(bill) });
+				const { workspace } = yield* scripts(types, 'a', yield* modules(fuselage('one')));
+				const port = typing_port(types, Effect.succeed(workspace));
+				const check = (code: string) =>
+					Effect.promise(() => port.check_script({ code, scopeDts: SCOPE }));
+				const good = yield* check(
+					'const rows: readonly { customer: string; total: number }[] = [{ customer: "Acme", total: 10 }];\nreturn await ctx.create.orders(rows);'
+				);
+				expect(good).toMatchObject({ ok: true, js: expect.stringContaining('ctx.create.orders') });
+				expect(good.ok && good.js).not.toContain('readonly {');
+				expect(
+					yield* Effect.promise(() =>
+						port.describe_types({
+							preamble:
+								"import type { Release } from '@norbital-ai/fuselage';\ntype Order = { readonly customer: string; readonly total: number };",
+							expressions: ['Order', 'Release', 'Missing', '(order: Order) => Promise<void>']
+						})
+					)
+				).toMatchObject([
+					{ ok: true, type: expect.stringContaining('customer: string') },
+					{ ok: true, type: '"one"' },
+					{ ok: false, error: expect.stringContaining('Missing') },
+					{ ok: true, type: '(order: Order) => Promise<void>' }
+				]);
+				// its workspace pays for both
+				expect(billed.map(([id]) => id)).toEqual(['a', 'a']);
+				expect(billed.reduce((sum, [, cpuMs]) => sum + cpuMs, 0)).toBeGreaterThan(0);
+				const none = typing_port(types, Effect.succeed(null));
+				expect(
+					codes(yield* Effect.promise(() => none.check_script({ code: '', scopeDts: '' })))
+				).toEqual(['code-mode/type-service-unavailable']);
+			})
 	);
 
 	it.live('are held to the strict rules source is held to, by their own lines', () =>
@@ -91,13 +93,25 @@ describe('scripts', () => {
 			])
 				expect(yield* check(code, SCOPE), code).toMatchObject({ ok: true });
 			for (const [code, said] of [
-				['\nawait ctx.create.orders([{ customer: "Acme", total: "ten" }]);', { code: 'TS2322', line: 2 }],
-				['const row = { customer: "Acme" };\nawait ctx.create.orders([row]);', { code: 'TS2741', line: 2 }],
+				[
+					'\nawait ctx.create.orders([{ customer: "Acme", total: "ten" }]);',
+					{ code: 'TS2322', line: 2 }
+				],
+				[
+					'const row = { customer: "Acme" };\nawait ctx.create.orders([row]);',
+					{ code: 'TS2741', line: 2 }
+				],
 				[`return ${orders}[0]?.worth;`, { code: 'TS2339', line: 1 }],
 				[`return ${orders}[0].customer;`, { code: 'TS2532', line: 1 }],
 				['const names = (rows) => rows.length; return names([]);', { code: 'TS7006', line: 1 }],
-				[`const by = {}; for (const o of ${orders}) by[o.customer] = o.total; return by;`, { code: 'TS7053', line: 1 }],
-				['try { await ctx.query.orders({ name: "default" }); } catch (e) { return e.message; }', { code: 'TS18046', line: 1 }]
+				[
+					`const by = {}; for (const o of ${orders}) by[o.customer] = o.total; return by;`,
+					{ code: 'TS7053', line: 1 }
+				],
+				[
+					'try { await ctx.query.orders({ name: "default" }); } catch (e) { return e.message; }',
+					{ code: 'TS18046', line: 1 }
+				]
 			] as const)
 				expect(yield* check(code, SCOPE), code).toMatchObject({
 					ok: false,
@@ -106,25 +120,32 @@ describe('scripts', () => {
 			// what it was given is held to its own type
 			const given = 'return await ctx.create.orders(input.rows);';
 			const rows = (type: string) => check(given, SCOPE, `{ readonly rows: readonly ${type}[] }`);
-			expect(
-				yield* rows('{ readonly customer: string; readonly total: number }')
-			).toMatchObject({ ok: true });
+			expect(yield* rows('{ readonly customer: string; readonly total: number }')).toMatchObject({
+				ok: true
+			});
 			expect(yield* rows('{ readonly customer: string }')).toMatchObject({ ok: false });
 			expect(codes(yield* check(given, SCOPE))).toEqual(['TS2339']);
 		})
 	);
 
-	it.live('are checked as one graph when they are modules, each error at its own file and line', () =>
-		Effect.gen(function* () {
-			const { graph } = yield* scripts(yield* typesClient(), 'a', yield* modules(fuselage('one')));
-			const entry = "import { value } from './lib/source.ts';\nexport default (): number => value;";
-			const check = (source: string) => graph(['entry.ts', entry], ['lib/source.ts', source]);
-			expect((yield* check('export const value = 4;')).ok).toBe(true);
-			expect(yield* check("export const value = '4';")).toMatchObject({
-				ok: false,
-				diagnostics: [{ code: 'TS2322', message: expect.stringMatching(/^entry\.ts:2:\d+ /) }]
-			});
-		})
+	it.live(
+		'are checked as one graph when they are modules, each error at its own file and line',
+		() =>
+			Effect.gen(function* () {
+				const { graph } = yield* scripts(
+					yield* typesClient(),
+					'a',
+					yield* modules(fuselage('one'))
+				);
+				const entry =
+					"import { value } from './lib/source.ts';\nexport default (): number => value;";
+				const check = (source: string) => graph(['entry.ts', entry], ['lib/source.ts', source]);
+				expect((yield* check('export const value = 4;')).ok).toBe(true);
+				expect(yield* check("export const value = '4';")).toMatchObject({
+					ok: false,
+					diagnostics: [{ code: 'TS2322', message: expect.stringMatching(/^entry\.ts:2:\d+ /) }]
+				});
+			})
 	);
 
 	it.live('are told when they take too much, and the others are answered still', () =>
@@ -134,7 +155,12 @@ describe('scripts', () => {
 			const a = yield* scripts(types, 'a', at),
 				b = yield* scripts(types, 'b', at);
 			const [stopped, ...others] = yield* Effect.all(
-				[a.check(ENDLESS, SCOPE), a.check('return 2;', SCOPE), b.check('return 1;', SCOPE), b.check('return 2;', SCOPE)],
+				[
+					a.check(ENDLESS, SCOPE),
+					a.check('return 2;', SCOPE),
+					b.check('return 1;', SCOPE),
+					b.check('return 2;', SCOPE)
+				],
 				{ concurrency: 'unbounded' }
 			);
 			expect(stopped).toMatchObject({
@@ -181,10 +207,17 @@ describe('two workspaces of two releases, four people', () => {
 				ben = yield* scripts(types, 'a', one, 'export type Seen = "names";\n');
 			// each a mistake of their own, one of them a file that moved
 			people[0].edit({
-				'src/order.ts': "import type { Release } from '@norbital-ai/fuselage';\nexport type Order = { readonly amount: number; readonly release: Release };\n"
+				'src/order.ts':
+					"import type { Release } from '@norbital-ai/fuselage';\nexport type Order = { readonly amount: number; readonly release: Release };\n"
 			});
-			people[1].edit({ 'src/lib/sum.ts': null, 'src/lib/total.ts': SOURCE('total')['src/lib/sum.ts'].replace('row.total', 'row.net') });
-			people[2].edit({ 'src/one.ts': "import type { Order } from './order.ts';\nexport const at: Order['release'] = 'one';\n" });
+			people[1].edit({
+				'src/lib/sum.ts': null,
+				'src/lib/total.ts': SOURCE('total')['src/lib/sum.ts'].replace('row.total', 'row.net')
+			});
+			people[2].edit({
+				'src/one.ts':
+					"import type { Order } from './order.ts';\nexport const at: Order['release'] = 'one';\n"
+			});
 			const round = Effect.gen(function* () {
 				const seen = (of: typeof ada, name: string) =>
 					of.check(`const seen: import('./names').Seen = "${name}"; return seen;`, SCOPE);
@@ -220,18 +253,20 @@ describe('two workspaces of two releases, four people', () => {
 		})
 	);
 
-	it.live('are answered of a workspace of many megabytes, and nothing installed below its root is sent', () =>
-		Effect.gen(function* () {
-			const root = yield* written({
-				'seed/rows.json': JSON.stringify(`律${'x'.repeat(20 * 1024 ** 2)}`),
-				'src/wrong.ts': 'export const wrong: string = 1;\n',
-				'tests/one/node_modules/.vite/kept.js': ''
-			});
-			const files = yield* workspaceFiles(root, undefined);
-			expect([...files.keys()]).toEqual(['seed/rows.json', 'src/wrong.ts']);
-			const one = editor(yield* typesClient(), 'a', Object.fromEntries(files), yield* modules());
-			expect(places(yield* one.errors())).toEqual(['src/wrong.ts:1:2322']);
-		})
+	it.live(
+		'are answered of a workspace of many megabytes, and nothing installed below its root is sent',
+		() =>
+			Effect.gen(function* () {
+				const root = yield* written({
+					'seed/rows.json': JSON.stringify(`律${'x'.repeat(20 * 1024 ** 2)}`),
+					'src/wrong.ts': 'export const wrong: string = 1;\n',
+					'tests/one/node_modules/.vite/kept.js': ''
+				});
+				const files = yield* workspaceFiles(root, undefined);
+				expect([...files.keys()]).toEqual(['seed/rows.json', 'src/wrong.ts']);
+				const one = editor(yield* typesClient(), 'a', Object.fromEntries(files), yield* modules());
+				expect(places(yield* one.errors())).toEqual(['src/wrong.ts:1:2322']);
+			})
 	);
 
 	it.live('are told which file’s types are too much, and the errors of the others', () =>
@@ -289,7 +324,8 @@ describe('one workspace cannot', () => {
 			{
 				'src/secret.ts':
 					"import { secret } from 'only-theirs';\nexport const theirs: typeof secret = secret;\n",
-				'src/Theirs.svelte': '<script lang="ts">\n\tconst mine = "synthetic-secret";\n</script>\n{mine}\n'
+				'src/Theirs.svelte':
+					'<script lang="ts">\n\tconst mine = "synthetic-secret";\n</script>\n{mine}\n'
 			},
 			at
 		);
@@ -329,9 +365,9 @@ describe('one workspace cannot', () => {
 					mine
 				);
 				expect(yield* refused(one, 'src/mine.ts'), path).toContain('src/mine.ts:3:2307');
-				expect(JSON.stringify(yield* one.type(`typeof import(${JSON.stringify(path)})`))).not.toContain(
-					'synthetic-secret'
-				);
+				expect(
+					JSON.stringify(yield* one.type(`typeof import(${JSON.stringify(path)})`))
+				).not.toContain('synthetic-secret');
 			}
 			// nor is a folder of the store listed that is not one of its own
 			const one = editor(types, 'me', { 'src/mine.ts': `import '${store}/';\n` }, mine);
@@ -358,7 +394,14 @@ describe('one workspace cannot', () => {
 			const types = yield* typesClient(),
 				mine = yield* modules(fuselage('one'));
 			const { workspace, graph } = yield* scripts(types, 'me', mine);
-			for (const name of ['../entry.ts', '/entry.ts', 'a/../../entry.ts', 'a\\entry.ts', 'a//entry.ts', '']) {
+			for (const name of [
+				'../entry.ts',
+				'/entry.ts',
+				'a/../../entry.ts',
+				'a\\entry.ts',
+				'a//entry.ts',
+				''
+			]) {
 				for (const said of [
 					yield* Effect.exit(graph([name, 'export default 1;'])),
 					yield* Effect.exit(
@@ -373,7 +416,9 @@ describe('one workspace cannot', () => {
 			}
 			for (const folder of ['..', '../../etc', 'a'.repeat(31)])
 				expect(
-					yield* Effect.flip(types.check({ ...workspace, fuselage: folder }, { code: '', scopeDts: '' }))
+					yield* Effect.flip(
+						types.check({ ...workspace, fuselage: folder }, { code: '', scopeDts: '' })
+					)
 				).toMatchObject({ reason: 'refused' });
 		})
 	);
@@ -409,7 +454,9 @@ describe('one workspace cannot', () => {
 			};
 			const one = editor(types, 'me', files, packages);
 			expect(places(yield* one.errors())).toEqual(['src/Card.svelte:2:2322']);
-			one.edit({ 'tsconfig.json': files['tsconfig.json'].replace('"strict":true', '"strict":false') });
+			one.edit({
+				'tsconfig.json': files['tsconfig.json'].replace('"strict":true', '"strict":false')
+			});
 			yield* one.errors();
 			expect(existsSync(ran)).toBe(false);
 		})
@@ -422,7 +469,10 @@ it.live('a package that changed is read again', () =>
 		const one = editor(
 			yield* typesClient(),
 			'a',
-			{ 'src/at.ts': "import type { Release } from '@norbital-ai/fuselage';\nexport const at: Release = 'one';\n" },
+			{
+				'src/at.ts':
+					"import type { Release } from '@norbital-ai/fuselage';\nexport const at: Release = 'one';\n"
+			},
 			at
 		);
 		expect(yield* one.errors()).toEqual([]);

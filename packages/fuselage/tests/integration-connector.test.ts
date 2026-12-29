@@ -24,7 +24,7 @@ import {
 	type ConnectionRow,
 	listedConnections,
 	resolveConnectionState
-} from '../src/page/connection-fsm.ts';
+} from '../src/page/connection-fsm.kernel.ts';
 import type { SyncHealth } from '../src/engine/sync/health-schema.ts';
 import type { Delivery } from '../src/shell/settings/data.ts';
 
@@ -73,7 +73,9 @@ function show(props: {
 }) {
 	const calls: string[] = [];
 	const paired: Json[] = [];
-	let current: LinkStatus & { readonly stored?: boolean } = props.connection ?? { state: 'unpaired' };
+	let current: LinkStatus & { readonly stored?: boolean } = props.connection ?? {
+		state: 'unpaired'
+	};
 	const status = (instance: string): InstanceStatus => ({
 		instance,
 		integration: 'email',
@@ -113,8 +115,12 @@ function show(props: {
 				render: () =>
 					`<div data-test-details>${['disconnect', 'uninstall'].flatMap((act) => (act in given() ? [`<button data-${act}></button>`] : [])).join('')}</div>`,
 				setup: (element) => {
-					element.querySelector<HTMLButtonElement>('[data-disconnect]')?.addEventListener('click', () => given().disconnect?.());
-					element.querySelector<HTMLButtonElement>('[data-uninstall]')?.addEventListener('click', () => given().uninstall?.());
+					element
+						.querySelector<HTMLButtonElement>('[data-disconnect]')
+						?.addEventListener('click', () => given().disconnect?.());
+					element
+						.querySelector<HTMLButtonElement>('[data-uninstall]')
+						?.addEventListener('click', () => given().uninstall?.());
 				}
 			}))
 		: undefined;
@@ -165,12 +171,18 @@ function show(props: {
 const cta = (el: HTMLElement) =>
 	required(el.querySelector<HTMLButtonElement>('[data-connector-action]'));
 const phase = (el: HTMLElement) =>
-	required(el.querySelector<HTMLElement>('[data-connector-phase]')).getAttribute('data-connector-phase');
+	required(el.querySelector<HTMLElement>('[data-connector-phase]')).getAttribute(
+		'data-connector-phase'
+	);
 const dialog = () => document.querySelector<HTMLElement>('[data-confirm-dialog]');
 const answerDialog = async (answer: 'accept' | 'cancel') => {
-	const button = await vi.waitFor(() => required(document.querySelector<HTMLButtonElement>(
-		`[data-confirm-dialog][data-state=open] [data-confirm-${answer}]`
-	)));
+	const button = await vi.waitFor(() =>
+		required(
+			document.querySelector<HTMLButtonElement>(
+				`[data-confirm-dialog][data-state=open] [data-confirm-${answer}]`
+			)
+		)
+	);
 	// The confirmation owns a separate Svelte root. Finish its close before happy-dom tears down.
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 	try {
@@ -197,7 +209,13 @@ it('resolves every connection FSM phase and CTA label deterministically', () => 
 	expect(
 		resolveConnectionState({
 			installed: true,
-			status: { instance: 'a', integration: 'whatsapp', driver: 'whatsapp', state: 'pairing', stored: false }
+			status: {
+				instance: 'a',
+				integration: 'whatsapp',
+				driver: 'whatsapp',
+				state: 'pairing',
+				stored: false
+			}
 		})
 	).toMatchObject({
 		phase: 'connecting',
@@ -208,7 +226,13 @@ it('resolves every connection FSM phase and CTA label deterministically', () => 
 		resolveConnectionState({
 			installed: true,
 			setupOpen: true,
-			status: { instance: 'a', integration: 'whatsapp', driver: 'whatsapp', state: 'pairing', stored: false }
+			status: {
+				instance: 'a',
+				integration: 'whatsapp',
+				driver: 'whatsapp',
+				state: 'pairing',
+				stored: false
+			}
 		})
 	).toMatchObject({
 		phase: 'connecting',
@@ -217,7 +241,14 @@ it('resolves every connection FSM phase and CTA label deterministically', () => 
 	expect(
 		resolveConnectionState({
 			installed: true,
-			status: { instance: 'a', integration: 'whatsapp', driver: 'whatsapp', state: 'connected', stored: true, account: '+6591234567' }
+			status: {
+				instance: 'a',
+				integration: 'whatsapp',
+				driver: 'whatsapp',
+				state: 'connected',
+				stored: true,
+				account: '+6591234567'
+			}
 		})
 	).toMatchObject({
 		phase: 'connected',
@@ -228,7 +259,13 @@ it('resolves every connection FSM phase and CTA label deterministically', () => 
 	expect(
 		resolveConnectionState({
 			installed: true,
-			status: { instance: 'a', integration: 'whatsapp', driver: 'whatsapp', state: 'unpaired', stored: false },
+			status: {
+				instance: 'a',
+				integration: 'whatsapp',
+				driver: 'whatsapp',
+				state: 'unpaired',
+				stored: false
+			},
 			storedStatus: { state: 'unpaired', code: 'disconnected' }
 		})
 	).toMatchObject({
@@ -239,7 +276,14 @@ it('resolves every connection FSM phase and CTA label deterministically', () => 
 	expect(
 		resolveConnectionState({
 			installed: true,
-			status: { instance: 'a', integration: 'whatsapp', driver: 'whatsapp', state: 'error', error: 'Logged out', stored: false }
+			status: {
+				instance: 'a',
+				integration: 'whatsapp',
+				driver: 'whatsapp',
+				state: 'error',
+				error: 'Logged out',
+				stored: false
+			}
 		})
 	).toMatchObject({
 		phase: 'error',
@@ -270,7 +314,9 @@ it('transitions Not yet installed → Not connected on Install and opens the set
 	await vi.waitFor(() => expect(calls).toEqual(['create']));
 	await vi.waitFor(() => expect(phase(el)).toBe('not_connected'));
 	expect(cta(el).textContent?.trim()).toBe('Connect');
-	await vi.waitFor(() => expect(document.querySelector('[data-connector-panel="pair"]')).not.toBeNull());
+	await vi.waitFor(() =>
+		expect(document.querySelector('[data-connector-panel="pair"]')).not.toBeNull()
+	);
 });
 
 it('a single one-click OAuth provider reserves the sign-in window and starts pairing on Connect', async () => {
@@ -327,7 +373,7 @@ it('cancelling while pairing unpairs without confirmation', async () => {
 	const { el, calls } = show({
 		providers: [LINKED],
 		instance: { id: 'phone', status: { state: 'pairing' } },
-		connection: { state: 'pairing', stored: true },
+		connection: { state: 'pairing', stored: true }
 	});
 	await vi.waitFor(() => expect(phase(el)).toBe('connecting'));
 	// Open setup panel first, then Cancel
@@ -364,7 +410,8 @@ it('opens its setup and its details in place, one at a time, and keeps Disconnec
 	});
 	await settle();
 	const card = required(unpaired.el.querySelector<HTMLElement>('[data-connector]'));
-	const panel = () => card.querySelector('[data-connector-panel]')?.getAttribute('data-connector-panel');
+	const panel = () =>
+		card.querySelector('[data-connector-panel]')?.getAttribute('data-connector-panel');
 	const manage = required(card.querySelector<HTMLButtonElement>('[data-manage]'));
 	expect(panel()).toBeUndefined();
 	cta(unpaired.el).click();
@@ -415,7 +462,12 @@ it('each connections page lists only its own kind of integration', () => {
 	).toEqual(['personal_whatsapp', 'google_calendar']);
 	// with nothing granted, the member's own accounts; a leftover member-owned row of a workspace definition is not one
 	expect(
-		listedConnections('personal', offers, [{ integration: 'personal_email' }, { integration: 'email' }], undefined)
+		listedConnections(
+			'personal',
+			offers,
+			[{ integration: 'personal_email' }, { integration: 'email' }],
+			undefined
+		)
 	).toEqual(['personal_email']);
 	// the workspace page: its accounts and the declared workspace definitions, never a personal one
 	expect(
@@ -426,7 +478,9 @@ it('each connections page lists only its own kind of integration', () => {
 			undefined
 		)
 	).toEqual(['telegram', 'email', 'whatsapp', 'kingdee']);
-	expect(listedConnections('workspace', offers, [], ['personal_email', 'kingdee'])).toEqual(['kingdee']);
+	expect(listedConnections('workspace', offers, [], ['personal_email', 'kingdee'])).toEqual([
+		'kingdee'
+	]);
 });
 
 const DELIVERY: Delivery = {
@@ -455,7 +509,9 @@ it("summarizes a connected account's health from what the host keeps: a failing 
 	expect(connectionHealth({ stored: { state: 'connected', since }, live: null })).toEqual({
 		tone: 'success',
 		line: { kind: 'healthy', since },
-		facts: [{ group: 'connection', label: 'Connected since', value: { kind: 'instant', at: since } }]
+		facts: [
+			{ group: 'connection', label: 'Connected since', value: { kind: 'instant', at: since } }
+		]
 	});
 	// a failing sync outranks every send; it failed since its earliest failing sync began
 	const failing = connectionHealth({
@@ -463,7 +519,10 @@ it("summarizes a connected account's health from what the host keeps: a failing 
 			state: 'connected',
 			since,
 			health: { state: 'attention', code: 'unreachable', message: 'The server refused the login.' },
-			failing: { 'orders.sync.erp': '2026-12-08T10:00:00.000Z', 'stock.sync.erp': '2026-12-08T09:00:00.000Z' }
+			failing: {
+				'orders.sync.erp': '2026-12-08T10:00:00.000Z',
+				'stock.sync.erp': '2026-12-08T09:00:00.000Z'
+			}
 		},
 		live: null,
 		delivery: { ...DELIVERY, failed: 3 }
@@ -472,20 +531,41 @@ it("summarizes a connected account's health from what the host keeps: a failing 
 	expect(failing.line).toEqual({ kind: 'sync_failing', since: '2026-12-08T09:00:00.000Z' });
 	// a sync that runs and only holds something to look at is not failing
 	const review = connectionHealth({
-		stored: { health: { state: 'attention', code: 'documentReview', message: 'Review payment 1.' }, failing: {} },
+		stored: {
+			health: { state: 'attention', code: 'documentReview', message: 'Review payment 1.' },
+			failing: {}
+		},
 		live: null
 	});
 	expect([review.tone, review.line]).toEqual(['warning', { kind: 'sync_review' }]);
 	expect(failing.facts.filter((f) => f.group === 'sync')).toEqual([
-		{ group: 'sync', label: 'Failing since', value: { kind: 'instant', at: '2026-12-08T09:00:00.000Z' } },
-		{ group: 'sync', label: 'Error', value: { kind: 'text', text: 'The server refused the login.' } }
+		{
+			group: 'sync',
+			label: 'Failing since',
+			value: { kind: 'instant', at: '2026-12-08T09:00:00.000Z' }
+		},
+		{
+			group: 'sync',
+			label: 'Error',
+			value: { kind: 'text', text: 'The server refused the login.' }
+		}
 	]);
 	expect(
-		connectionHealth({ stored: null, live: null, delivery: { ...DELIVERY, sent: 9, failed: 2, retrying: 1 } }).line
+		connectionHealth({
+			stored: null,
+			live: null,
+			delivery: { ...DELIVERY, sent: 9, failed: 2, retrying: 1 }
+		}).line
 	).toEqual({ kind: 'sends_failed', count: 2 });
-	const retrying = connectionHealth({ stored: null, live: null, delivery: { ...DELIVERY, sent: 9, retrying: 1 } });
+	const retrying = connectionHealth({
+		stored: null,
+		live: null,
+		delivery: { ...DELIVERY, sent: 9, retrying: 1 }
+	});
 	expect([retrying.tone, retrying.line]).toEqual(['warning', { kind: 'sends_retrying', count: 1 }]);
-	expect(connectionHealth({ stored: null, live: null, delivery: { ...DELIVERY, sent: 9 } }).line).toEqual({
+	expect(
+		connectionHealth({ stored: null, live: null, delivery: { ...DELIVERY, sent: 9 } }).line
+	).toEqual({
 		kind: 'sent',
 		count: 9
 	});
@@ -522,7 +602,9 @@ it('a connected card shows its health line and reads its sync health when the de
 	line.click();
 	await vi.waitFor(() => expect(calls).toEqual(['sync health']));
 	await vi.waitFor(() => {
-		const details = required(document.querySelector<HTMLElement>('[data-connection-health-details]'));
+		const details = required(
+			document.querySelector<HTMLElement>('[data-connection-health-details]')
+		);
 		expect(details.textContent).toContain('Last read');
 		expect(details.textContent).toContain('The number is not on WhatsApp.');
 	});
@@ -553,12 +635,19 @@ const failing = connection('failing', {
 	}
 });
 const unpaired = connection('unpaired', { state: 'unpaired', status: null }),
-	broken = connection('broken', { state: 'error', status: { state: 'error', error: 'Host not found' } }),
+	broken = connection('broken', {
+		state: 'error',
+		status: { state: 'error', error: 'Host not found' }
+	}),
 	paused = connection('paused', { state: 'paused' });
 
 it('one badge says the worst of an integration’s connections, and passes over a paused one beside a live one', () => {
 	const said = (...rows: readonly ConnectionRow[]) => {
-		const { label, tone } = connectionsStanding(rows, (key) => key, () => '1 day ago');
+		const { label, tone } = connectionsStanding(
+			rows,
+			(key) => key,
+			() => '1 day ago'
+		);
 		return [label, tone];
 	};
 	expect(said()).toEqual(['Not connected', 'neutral']);
@@ -569,7 +658,13 @@ it('one badge says the worst of an integration’s connections, and passes over 
 	expect(said(connection('a'), unpaired)).toEqual(['Needs review', 'warning']);
 	expect(said(connection('a'), failing)).toEqual(['Sync failing · 1 day ago', 'destructive']);
 	expect(said(connection('a'), broken)).toEqual(['Error', 'destructive']);
-	expect(connectionsStanding([broken], (key) => key, () => '').each[0]?.facts).toEqual([
+	expect(
+		connectionsStanding(
+			[broken],
+			(key) => key,
+			() => ''
+		).each[0]?.facts
+	).toEqual([
 		{ group: 'connection', label: 'Error', value: { kind: 'text', text: 'Host not found' } }
 	]);
 });
@@ -585,7 +680,11 @@ it('a page’s badge reads its integration’s connections, opens their details,
 			query: {
 				sys_integration: (request: unknown) => {
 					asked.push(request);
-					return { current: rows === undefined ? undefined : { rows }, loading: rows === undefined, error: undefined };
+					return {
+						current: rows === undefined ? undefined : { rows },
+						loading: rows === undefined,
+						error: undefined
+					};
 				}
 			}
 		};

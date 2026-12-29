@@ -24,5 +24,7 @@ export const teams_sql = (teams: Teams): string =>
 			(team) =>
 				`(${text(team.id)}, ${text(team.name)}, ${team.parent === null ? 'NULL' : text(team.parent)}, ARRAY[${team.policies.map(text).join(', ')}]::text[])`
 		)
-		.join(', ')} ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, parent = EXCLUDED.parent, policies = EXCLUDED.policies, revision = sys_team.revision + 1
+		.join(
+			', '
+		)} ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, parent = EXCLUDED.parent, policies = EXCLUDED.policies, revision = sys_team.revision + 1
 		WHERE (sys_team.name, sys_team.parent, sys_team.policies) IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.parent, EXCLUDED.policies)`;

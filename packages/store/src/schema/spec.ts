@@ -125,8 +125,12 @@ export const TableSpec = Schema.Struct({
 	natural: Schema.optionalKey(Strings),
 	unique: Schema.optionalKey(
 		Schema.Array(
-			Schema.Struct({ fields: Strings, where: Schema.optionalKey(WhereLiteral), name: Str,
-				import_key: Schema.optionalKey(Schema.Literal(true)) })
+			Schema.Struct({
+				fields: Strings,
+				where: Schema.optionalKey(WhereLiteral),
+				name: Str,
+				import_key: Schema.optionalKey(Schema.Literal(true))
+			})
 		)
 	),
 	index: Schema.optionalKey(Schema.Array(Schema.Union([Schema.String, Strings]))),
@@ -153,10 +157,15 @@ export const TableSpec = Schema.Struct({
 			Schema.Union([Schema.Struct({ where: WhereLiteral, message: Schema.String }), WhereLiteral])
 		)
 	),
-	locks: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({
-		where: WhereLiteral,
-		except: Schema.optionalKey(Strings)
-	}))),
+	locks: Schema.optionalKey(
+		Schema.Record(
+			Schema.String,
+			Schema.Struct({
+				where: WhereLiteral,
+				except: Schema.optionalKey(Strings)
+			})
+		)
+	),
 	no_overlap: Schema.optionalKey(
 		Schema.Array(
 			Schema.Struct({
@@ -167,9 +176,7 @@ export const TableSpec = Schema.Struct({
 			})
 		)
 	),
-	computed: Schema.optionalKey(
-		Schema.Record(Schema.String, computed_field({ expr: ExprSchema }))
-	),
+	computed: Schema.optionalKey(Schema.Record(Schema.String, computed_field({ expr: ExprSchema }))),
 	search: Schema.optionalKey(
 		Schema.Struct({
 			text: Strings,
@@ -261,7 +268,8 @@ function dangling(s: SchemaFields): string | undefined {
 				if (ref.inverse !== undefined && targetsOf(ref).includes(t)) editable.add(ref.inverse);
 		for (const [name, rule] of Object.entries(spec.locks ?? {}))
 			for (const field of rule.except ?? [])
-				if (!editable.has(field)) return `'${t}': lock '${name}' excepts unknown or unwritable field or relation '${field}'`;
+				if (!editable.has(field))
+					return `'${t}': lock '${name}' excepts unknown or unwritable field or relation '${field}'`;
 		for (const [f, kind] of Object.entries(spec.fields)) {
 			if (kind.kind !== 'state') continue;
 			if (!Object.hasOwn(kind.states, kind.initial))
@@ -270,7 +278,10 @@ function dangling(s: SchemaFields): string | undefined {
 				for (const to of rule.to ?? [])
 					if (!Object.hasOwn(kind.states, to))
 						return `'${t}.${f}': state '${state}' moves to undeclared state '${to}'`;
-				if (rule.stamp !== undefined && (spec.fields[rule.stamp]?.kind !== 'instant' || spec.fields[rule.stamp]?.many === true))
+				if (
+					rule.stamp !== undefined &&
+					(spec.fields[rule.stamp]?.kind !== 'instant' || spec.fields[rule.stamp]?.many === true)
+				)
 					return `'${t}.${f}': state '${state}' stamps an unknown or non-instant field '${rule.stamp}'`;
 			}
 		}
@@ -285,13 +296,19 @@ export const SchemaSpec = SchemaFields.check(
 export type SchemaSpec = typeof SchemaSpec.Type;
 
 /** Lossless archive definitions, never accepted as current field declarations or executable expressions. */
-export const HistoryTableMetadata = Schema.StructWithRest(Schema.Struct({
-	fields: Schema.Record(Schema.String, Schema.Json),
-	computed: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
-	audit: Schema.optionalKey(Schema.Boolean)
-}), [Schema.Record(
-	Schema.String.check(Schema.makeFilter((key) => !['fields', 'computed', 'audit'].includes(key))),
-	Schema.Json
-)]);
+export const HistoryTableMetadata = Schema.StructWithRest(
+	Schema.Struct({
+		fields: Schema.Record(Schema.String, Schema.Json),
+		computed: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
+		audit: Schema.optionalKey(Schema.Boolean)
+	}),
+	[
+		Schema.Record(
+			Schema.String.check(
+				Schema.makeFilter((key) => !['fields', 'computed', 'audit'].includes(key))
+			),
+			Schema.Json
+		)
+	]
+);
 export type HistoryTableMetadata = typeof HistoryTableMetadata.Type;
-

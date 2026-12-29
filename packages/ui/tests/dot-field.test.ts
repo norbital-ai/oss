@@ -24,7 +24,11 @@ function bounded_geometry<Seed, State extends string>(geometry: DotGeometry<Seed
 
 describe('dot field geometry', () => {
 	it('measures visible particles with their actual seed and stable index', () => {
-		const seeds = [{ x: 2, y: 3, vis: 1 }, { x: 6, y: 7, vis: 1 }, { x: 1000, y: 1000, vis: 0 }];
+		const seeds = [
+			{ x: 2, y: 3, vis: 1 },
+			{ x: 6, y: 7, vis: 1 },
+			{ x: 1000, y: 1000, vis: 0 }
+		];
 		const visited = new Map<number, (typeof seeds)[number]>();
 		const states = new Set<string>();
 		const geometry: DotGeometry<(typeof seeds)[number], 'ready'> = {

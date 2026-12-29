@@ -82,7 +82,8 @@ record, existing children to link, unlink or delete. Explicit commands only; its
 				<label class="text-sm font-medium" for={`${id}-${i}-${field.name}`}
 					>{field.kind.label ?? label(fuselage, child.model, field.name)}</label
 				>
-				<Editor {ctx}
+				<Editor
+					{ctx}
 					kind={field.kind}
 					value={row[field.name] ?? null}
 					on_change={(next) =>
@@ -136,8 +137,7 @@ record, existing children to link, unlink or delete. Explicit commands only; its
 	{#if parent_id === undefined}
 		{#if ops.length > 0}
 			<p class="text-meta">
-				{msg(fuselage, 'view.relationOne'
-				)}
+				{msg(fuselage, 'view.relationOne')}
 			</p>
 		{/if}
 	{:else}
@@ -146,7 +146,12 @@ record, existing children to link, unlink or delete. Explicit commands only; its
 				<label class="text-meta" for={`${id}-${op}`}>{opText(op)}</label>
 				{#each value[op] as chosen (chosen.id)}
 					<div class="flex min-w-0 items-center gap-2">
-						<Show {ctx} kind={{ kind: 'ref', to: child.model }} value={chosen.id ?? null} readonly />
+						<Show
+							{ctx}
+							kind={{ kind: 'ref', to: child.model }}
+							value={chosen.id ?? null}
+							readonly
+						/>
 						<Button
 							type="button"
 							variant="ghost"
@@ -157,23 +162,30 @@ record, existing children to link, unlink or delete. Explicit commands only; its
 						</Button>
 					</div>
 				{/each}
-				<Picker {ctx}
+				<Picker
+					{ctx}
 					of={child.model}
 					value={null}
 					on_change={(next) => {
 						if (next === null || value[op].some((row) => row.id === next)) return;
 						// an audited child is linked at the revision it was read at
 						const stamp = kinds.catalog?.[child.model]?.audit === false ? [] : ['revision'];
-						fork(fuselage.query(by_id(child.model, next, stamp)).pipe(
-							Effect.tap((answer) => Effect.sync(() => {
-								const row = first_of(answer, child.model);
-								if (row !== null && !value[op].some((chosen) => chosen.id === next))
-									on_change({ ...value, [op]: [...value[op], row] });
-							})),
-							Effect.catch((error) => Effect.sync(() => {
-								toast.error(fuselage.t(error.message));
-							}))
-						));
+						fork(
+							fuselage.query(by_id(child.model, next, stamp)).pipe(
+								Effect.tap((answer) =>
+									Effect.sync(() => {
+										const row = first_of(answer, child.model);
+										if (row !== null && !value[op].some((chosen) => chosen.id === next))
+											on_change({ ...value, [op]: [...value[op], row] });
+									})
+								),
+								Effect.catch((error) =>
+									Effect.sync(() => {
+										toast.error(fuselage.t(error.message));
+									})
+								)
+							)
+						);
 					}}
 					where={op === 'link' ? undefined : { [child.parent]: parent_id }}
 					id={`${id}-${op}`}

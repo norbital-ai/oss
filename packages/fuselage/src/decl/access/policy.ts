@@ -6,7 +6,13 @@
 // Everything a grant says is typed from the model's own declaration; nothing else type-checks.
 import { Effect, Schema } from 'effect';
 import { ApprovalRoute, type RouteGate } from '../../protocol/approval-flow.ts';
-import type { CreateVerdict, DeleteVerdict, MessageKey, SnapshotQuery, UpdateVerdict } from '../ctx.ts';
+import type {
+	CreateVerdict,
+	DeleteVerdict,
+	MessageKey,
+	SnapshotQuery,
+	UpdateVerdict
+} from '../ctx.ts';
 import type { ReadFailed } from '../errors.ts';
 import type { Checked, Exact } from '../fields.ts';
 import type {
@@ -101,7 +107,10 @@ const teamsHoldingImpl = Effect.fnUntraced(function* (
 	ctx: SnapshotQuery,
 	policy: PolicyName
 ): Effect.fn.Return<readonly Id<'sys_team'>[], ReadFailed> {
-	const teams = yield* ctx.query.sys_team({ name: 'default', where: { policies: { has: policy } } });
+	const teams = yield* ctx.query.sys_team({
+		name: 'default',
+		where: { policies: { has: policy } }
+	});
 	return teams.rows.map((team) => team.id).sort();
 });
 
@@ -190,12 +199,20 @@ type Scope<C extends ModelName, O, P extends string> = {
 	]?: Scope<C, O, Child>;
 };
 /** A grant of a query: `{}` for every row, or a scope on its root and any of its relations. History uses the root scope. */
-export type ReadGrant<C extends ModelName, O = 'default'> = Scope<C, O, C> & { history?: true } & object;
+export type ReadGrant<C extends ModelName, O = 'default'> = Scope<C, O, C> & {
+	history?: true;
+} & object;
 /** A write grant narrows the model's declared fields at each nested child; its root may name those it leaves out instead (`{ exclude }`). */
 type WriteColumns<C, O extends 'create' | 'update', P extends string = C & string> = {
-	readonly fields: readonly LayerColumn<C, O, P>[] | (P extends C ? { readonly exclude: readonly LayerColumn<C, O, P>[] } : never);
+	readonly fields:
+		| readonly LayerColumn<C, O, P>[]
+		| (P extends C ? { readonly exclude: readonly LayerColumn<C, O, P>[] } : never);
 } & {
-	readonly [Child in ChildPath<P, WritePath<C, O>> as Child extends `${P}.${infer Relation}` ? Relation : never]?: WriteColumns<C, O, Child>;
+	readonly [
+		Child in ChildPath<P, WritePath<C, O>> as Child extends `${P}.${infer Relation}`
+			? Relation
+			: never
+	]?: WriteColumns<C, O, Child>;
 };
 /**
  * A create or update grant: the `fields` it admits and one nested tree per child relation, as the model's write tree
@@ -206,15 +223,17 @@ type WriteColumns<C, O extends 'create' | 'update', P extends string = C & strin
  * executes; otherwise the least restrictive `approve` flow some team can approve (`compareFlows`: fewest total signatures, then fewest
  * steps, then canonical order) holds the write; otherwise it is refused.
  */
-export type WriteGrant<C extends ModelName, O extends 'create' | 'update'> = (WriteColumns<C, O> | { fields?: never }) & {
+export type WriteGrant<C extends ModelName, O extends 'create' | 'update'> = (
+	WriteColumns<C, O> | { fields?: never }
+) & {
 	/** Declarative predicate evaluated natively (`after` on create, `before` on update), without booting a guest isolate when no `verdict` is declared. */
 	where?: ModelWhere<C> & object;
 	/** Catalogue message key refused with when `where` does not match (default `'forbidden'`). */
 	refuse?: MessageKey;
 	verdict?: O extends 'create' ? CreateVerdict<C> : UpdateVerdict<C>;
 } & (O extends 'update'
-	? { moves?: 'all' | { [F in StateField<C>]?: readonly Edge<C, F>[] } }
-	: object);
+		? { moves?: 'all' | { [F in StateField<C>]?: readonly Edge<C, F>[] } }
+		: object);
 /** A delete grant: `{}`, `{ where, refuse? }`, or `{ verdict }`. */
 type DeleteGrant<C extends ModelName> = {
 	/** Declarative predicate evaluated natively on `before` rows, without booting a guest isolate when no `verdict` is declared. */

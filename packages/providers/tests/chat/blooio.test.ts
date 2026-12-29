@@ -233,10 +233,9 @@ describe('Blooio', () => {
 			expect(read?.complete).toBe(true);
 			expect(read?.messages.map((message) => message.id)).toEqual(['new', 'next']);
 			const first = read?.messages[0];
-			expect(first && 'files' in first ? first.files?.map((file) => file.name) : undefined).toEqual([
-				'a.png',
-				'b.pdf'
-			]);
+			expect(first && 'files' in first ? first.files?.map((file) => file.name) : undefined).toEqual(
+				['a.png', 'b.pdf']
+			);
 			expect(new URL(api.calls.at(-1)?.url ?? '').searchParams.get('direction')).toBe('inbound');
 		})
 	);

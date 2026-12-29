@@ -16,7 +16,13 @@ import type { GuestShape } from '../services.ts';
 import { prepareSend, sendPiece } from '../conversations/outbound.ts';
 import { stableId } from '../conversations/store.ts';
 import { parse_rate } from '../access/rate.ts';
-import { type DatabaseRequest, ImportStart, InstanceState, Port, type PortFailure } from '@norbital-ai/host-api';
+import {
+	type DatabaseRequest,
+	ImportStart,
+	InstanceState,
+	Port,
+	type PortFailure
+} from '@norbital-ai/host-api';
 import { canonical } from '@norbital-ai/store';
 import { KindSchema } from '@norbital-ai/store/kind';
 import type { EngineManifest } from '../manifest.ts';
@@ -67,30 +73,34 @@ export const definitionOf = (
 			? SYSTEM.integrations[name]
 			: undefined;
 /** The conversation a definition's driver carries, with the handle its senders are matched by. */
-export const conversationOf = (
-	def: IntegrationSpec
-): DriverContract['conversation'] => driver_of(def).conversation;
+export const conversationOf = (def: IntegrationSpec): DriverContract['conversation'] =>
+	driver_of(def).conversation;
 /** Whether a definition carries a conversation. */
 export const conversational = (def: IntegrationSpec): boolean => conversationOf(def) !== undefined;
 
 /** The same account scope and declaration shape for the setup picker and agent. */
 export function integrationChoices(m: EngineManifest) {
 	const declarations = new Map((m.workspace.connections ?? []).map((entry) => [entry.type, entry]));
-	return Object.entries({ ...SYSTEM.integrations, ...m.integrations }).map(([integration, definition]) => {
-		const custom = !Object.hasOwn(SYSTEM.integrations, integration);
-		const entry = declarations.get(integration);
-		const scope = scope_of(definition);
-		return {
-			integration, definition, custom, scope,
-			...(entry === undefined ? {} : { title: entry.title }),
-			description: entry?.description ?? definition.description,
-			// a connection that lends the agent tools serves no app: every workspace offers it, none has to declare it
-			declared:
-				scope === 'workspace' &&
-				(custom || entry !== undefined || driver_of(definition).tools !== undefined),
-			conversation: conversational(definition)
-		};
-	});
+	return Object.entries({ ...SYSTEM.integrations, ...m.integrations }).map(
+		([integration, definition]) => {
+			const custom = !Object.hasOwn(SYSTEM.integrations, integration);
+			const entry = declarations.get(integration);
+			const scope = scope_of(definition);
+			return {
+				integration,
+				definition,
+				custom,
+				scope,
+				...(entry === undefined ? {} : { title: entry.title }),
+				description: entry?.description ?? definition.description,
+				// a connection that lends the agent tools serves no app: every workspace offers it, none has to declare it
+				declared:
+					scope === 'workspace' &&
+					(custom || entry !== undefined || driver_of(definition).tools !== undefined),
+				conversation: conversational(definition)
+			};
+		}
+	);
 }
 
 /** Both direct HTTP requests and calls through a standing link use the same dispatch rules. */
@@ -154,9 +164,17 @@ export function instanceTransform(
 			return refuse(c.path, 'integration', `No integration '${name}' is defined.`);
 		const owner = pre === undefined ? (values['owner'] ?? null) : (pre['owner'] ?? null);
 		if (pre === undefined && owner !== null && !allows_personal(def))
-			return refuse(c.path, 'owner', `'${name}' is a workspace integration: it is never a member's own account.`);
+			return refuse(
+				c.path,
+				'owner',
+				`'${name}' is a workspace integration: it is never a member's own account.`
+			);
 		if (pre === undefined && owner === null && !allows_workspace(def))
-			return refuse(c.path, 'owner', `'${name}' is a personal integration: each member connects their own.`);
+			return refuse(
+				c.path,
+				'owner',
+				`'${name}' is a personal integration: each member connects their own.`
+			);
 		const start = values['import_start'];
 		if (start !== undefined && start !== null) {
 			const decoded = Schema.decodeUnknownOption(ImportStart)(start);
@@ -166,10 +184,7 @@ export function instanceTransform(
 				const at = Date.parse(decoded.value.at),
 					zone = decoded.value.zone;
 				// a zone the runtime does not know has no named zone
-				if (
-					!Number.isFinite(at) ||
-					Option.isNone(DateTime.zoneMakeNamed(zone))
-				)
+				if (!Number.isFinite(at) || Option.isNone(DateTime.zoneMakeNamed(zone)))
 					return refuse(
 						c.path,
 						'import_start',
@@ -235,7 +250,10 @@ export function instanceTransform(
 }
 
 /** An envoy answers under its policies alone, so one saved with none would stay silent. */
-export function envoyTransform(_m: EngineManifest, items: readonly Item[]): readonly Item[] | Refused {
+export function envoyTransform(
+	_m: EngineManifest,
+	items: readonly Item[]
+): readonly Item[] | Refused {
 	for (const { change: c } of items) {
 		if (c.model !== 'sys_envoy' || c.op === 'delete') continue;
 		const policies = (c.op === 'update' ? c.set : c.values)['policies'];
@@ -266,9 +284,14 @@ export function envoyChannelTransform(
 			if (!desk || desk['active'] === false)
 				return refuse(c.path, 'envoy', `No active envoy '${String(envoy ?? '')}' exists.`);
 			const integration = values['integration'];
-			const inst = typeof integration === 'string' ? lookup('sys_integration', integration) : undefined;
+			const inst =
+				typeof integration === 'string' ? lookup('sys_integration', integration) : undefined;
 			if (typeof inst?.['integration'] !== 'string')
-				return refuse(c.path, 'integration', `No integration instance '${String(integration ?? '')}' exists.`);
+				return refuse(
+					c.path,
+					'integration',
+					`No integration instance '${String(integration ?? '')}' exists.`
+				);
 			if (inst['owner'] != null)
 				return refuse(c.path, 'integration', 'A personal instance takes no envoy.');
 			const def = definitionOf(m, inst['integration']);
@@ -469,7 +492,13 @@ export const restore_instance = Effect.fn('Integrations.restore_instance')(
 		yield* branchCommit(db, publish, done, CapturedResult);
 	},
 	Effect.catchTag('Fenced', () =>
-		Effect.fail(FuselageError.make('conflict', 'facility', 'the integration changed during credential restore'))
+		Effect.fail(
+			FuselageError.make(
+				'conflict',
+				'facility',
+				'the integration changed during credential restore'
+			)
+		)
 	)
 );
 
@@ -486,11 +515,13 @@ export const writeStatus = (instance: string, patch: ConnectionStatus) =>
 			p = c.p(patch),
 			base = `coalesce(i.status, '{}'::jsonb) || ${p}::jsonb`;
 		// Concurrent feeds own separate entries: merged under the row lock.
-		const merged = patch.observed !== undefined && Object.keys(patch.observed).length > 0
-			? `${base} || jsonb_build_object('observed', coalesce(i.status -> 'observed', '{}'::jsonb) || (${p}::jsonb -> 'observed'))`
-			: base;
+		const merged =
+			patch.observed !== undefined && Object.keys(patch.observed).length > 0
+				? `${base} || jsonb_build_object('observed', coalesce(i.status -> 'observed', '{}'::jsonb) || (${p}::jsonb -> 'observed'))`
+				: base;
 		const since = `CASE WHEN ${p}::jsonb -> 'state' IS NOT NULL AND i.status -> 'state' IS DISTINCT FROM ${p}::jsonb -> 'state' THEN jsonb_build_object('since', ${c.p(at)}::text) ELSE '{}'::jsonb END`;
-		capturePiece(c,
+		capturePiece(
+			c,
 			'status',
 			'sys_integration',
 			`UPDATE sys_integration i SET status = ${merged} || ${since}, revision = i.revision + 1 WHERE i.id = ${c.p(instance)} AND ${merged} IS DISTINCT FROM coalesce(i.status, '{}'::jsonb)`,
@@ -502,7 +533,13 @@ export const writeStatus = (instance: string, patch: ConnectionStatus) =>
 		// a status that changed is a `sys_integration` update to its listeners, so a notice needs no sweep
 		const listening = triggers_of(manifest).writes.filter((w) => w.model === 'sys_integration');
 		if (listening.length > 0)
-			queue_writes(c, listening, `${c.p(at)}::timestamptz`, `(SELECT 'sys_integration'::text AS c, id, 'update'::text AS op, o, n FROM status)`, 0);
+			queue_writes(
+				c,
+				listening,
+				`${c.p(at)}::timestamptz`,
+				`(SELECT 'sys_integration'::text AS c, id, 'update'::text AS op, o, n FROM status)`,
+				0
+			);
 		if (patch.state === 'connected')
 			enqueue(
 				c,
@@ -511,7 +548,10 @@ export const writeStatus = (instance: string, patch: ConnectionStatus) =>
 					when: `EXISTS (SELECT 1 FROM status x JOIN sys_outbox o ON o.instance = x.id WHERE o.status IN ('queued', 'sending'))`
 				}
 			);
-		const answer = yield* nativeCommit(db.write, live.publish, c,
+		const answer = yield* nativeCommit(
+			db.write,
+			live.publish,
+			c,
 			Schema.Struct({
 				...CapturedResult.fields,
 				next_due: Schema.NullOr(Schema.String)
@@ -522,7 +562,8 @@ export const writeStatus = (instance: string, patch: ConnectionStatus) =>
 		for (const { id, old, new: now } of answer.captured) {
 			const from = stateOf(old),
 				to = stateOf(now);
-			if (now === null || to === undefined || (from?.state === to.state && from.error === to.error)) continue;
+			if (now === null || to === undefined || (from?.state === to.state && from.error === to.error))
+				continue;
 			// a connection that has never held a state has nothing to disconnect
 			if (from === undefined && to.state === 'unpaired') continue;
 			yield* logs
@@ -554,31 +595,39 @@ export const connectionChanges = (captured: readonly Captured[]) =>
 		const moved = (before: Json | undefined, after: Json | undefined) =>
 			Predicate.isObject(after)
 				? Object.keys(after).filter(
-						(key) => canonical(Predicate.isObject(before) ? (before[key] ?? null) : null) !== canonical(after[key] ?? null)
+						(key) =>
+							canonical(Predicate.isObject(before) ? (before[key] ?? null) : null) !==
+							canonical(after[key] ?? null)
 					)
 				: [];
-		const fields = op === 'update'
-			? [
-					...moved(old ?? undefined, now ?? undefined).filter((key) =>
-						['name', 'active', 'listen', 'classifier', 'import_start'].includes(key)
-					),
-					...moved(old?.['configuration'], now?.['configuration'])
-				]
-			: [];
+		const fields =
+			op === 'update'
+				? [
+						...moved(old ?? undefined, now ?? undefined).filter((key) =>
+							['name', 'active', 'listen', 'classifier', 'import_start'].includes(key)
+						),
+						...moved(old?.['configuration'], now?.['configuration'])
+					]
+				: [];
 		if (op === 'update' && fields.length === 0) return [];
-		return [{
-			change: CHANGES[op],
-			fields,
-			connection: id,
-			connection_name: row['name'] ?? null,
-			integration: row['integration'] ?? null
-		}];
+		return [
+			{
+				change: CHANGES[op],
+				fields,
+				connection: id,
+				connection_name: row['name'] ?? null,
+				integration: row['integration'] ?? null
+			}
+		];
 	});
 /** The link state a captured instance row holds, with the words of an error. */
 const stateOf = (row: Captured['new']) => {
 	const status = row?.['status'];
 	return Predicate.isObject(status) && Predicate.isString(status['state'])
-		? { state: status['state'], error: Predicate.isString(status['error']) ? status['error'] : null }
+		? {
+				state: status['state'],
+				error: Predicate.isString(status['error']) ? status['error'] : null
+			}
 		: undefined;
 };
 const HttpOp = Schema.Struct({
@@ -639,7 +688,8 @@ export const instanceRequest = (
 	Effect.gen(function* (): Effect.fn.Return<CrossAnswer, EngineError> {
 		const instance = yield* known ??
 			instancesOf(cfg.manifest, cfg.db, { ids: [to] }).pipe(Effect.map(([first]) => first));
-		if (instance === undefined) return cross_failure('invalid_input', `No integration instance '${to}'.`);
+		if (instance === undefined)
+			return cross_failure('invalid_input', `No integration instance '${to}'.`);
 		const kind = requestKind(instance.definition),
 			offers = driver_of(instance.definition).tools !== undefined,
 			tool = offers ? cfg.tool : undefined;
@@ -701,9 +751,9 @@ export const instanceRequest = (
 		let http: Json = plain;
 		if (fence !== undefined) {
 			if ('method' in plain) {
-				const headers = Object.fromEntries(Object.entries(plain.headers ?? {}).filter(
-					([h]) => h.toLowerCase() !== 'idempotency-key'
-				));
+				const headers = Object.fromEntries(
+					Object.entries(plain.headers ?? {}).filter(([h]) => h.toLowerCase() !== 'idempotency-key')
+				);
 				const key = yield* fence({ ...plain, headers });
 				http = { ...plain, headers: { ...headers, 'idempotency-key': key } };
 			} else yield* fence();
@@ -788,7 +838,8 @@ export const instanceRequest = (
 					}
 				};
 		}
-		if (res.status === 200 && 'method' in plain && plain.method === 'GET') observe?.(res.body ?? null);
+		if (res.status === 200 && 'method' in plain && plain.method === 'GET')
+			observe?.(res.body ?? null);
 		return { ok: true, value: res.body ?? null };
 	});
 type BodyConfig = RequestConfig & {
@@ -867,7 +918,10 @@ export const integrationBody = (
 									Effect.catch((error) =>
 										Effect.succeed(
 											reads.map(() =>
-												cross_failure(error._tag === 'FuselageError' ? error.code : 'internal', error.message)
+												cross_failure(
+													error._tag === 'FuselageError' ? error.code : 'internal',
+													error.message
+												)
 											)
 										)
 									)
@@ -878,7 +932,7 @@ export const integrationBody = (
 						(call): Effect.Effect<CrossAnswer> => {
 							if (call._tag === 'read')
 								return Effect.succeed(
-												answers[index++] ?? cross_failure('internal', 'the read returned no answer')
+									answers[index++] ?? cross_failure('internal', 'the read returned no answer')
 								);
 							const done =
 								call._tag === 'request' && call.to === null
@@ -897,12 +951,15 @@ export const integrationBody = (
 											: undefined;
 							return done === undefined
 								? Effect.succeed(
-												cross_failure('unsupported', `an integration body cannot ${call._tag} here`)
+										cross_failure('unsupported', `an integration body cannot ${call._tag} here`)
 									)
 								: done.pipe(
 										Effect.catch((error) =>
 											Effect.succeed(
-												cross_failure(error._tag === 'FuselageError' ? error.code : 'internal', error.message)
+												cross_failure(
+													error._tag === 'FuselageError' ? error.code : 'internal',
+													error.message
+												)
 											)
 										)
 									);
@@ -929,7 +986,8 @@ export const integrationBody = (
 					configuration: options.configuration
 				},
 				budget: {
-					crossings: options.kind === 'syncRead' ? LIMITS.crossings.syncRead : LIMITS.crossings.sync,
+					crossings:
+						options.kind === 'syncRead' ? LIMITS.crossings.syncRead : LIMITS.crossings.sync,
 					readBytes: LIMITS.readBytes
 				}
 			},
@@ -937,6 +995,8 @@ export const integrationBody = (
 		);
 		if (result.kind === 'ok') return result.output;
 		return yield* Effect.fail(
-			result.kind === 'failed' ? result.error : FuselageError.make('refused', 'guest', result.message)
+			result.kind === 'failed'
+				? result.error
+				: FuselageError.make('refused', 'guest', result.message)
 		);
 	});

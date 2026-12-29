@@ -25,7 +25,11 @@ import { Agents, ChannelTriage } from '../src/engine/services.ts';
 import { decode_projected_manifest } from '../src/engine/manifest.ts';
 import type { Json } from '../src/decl/values.ts';
 import { HOLD_MAX_MS, SmartThrottle, TAKEOVER_MS } from '../src/engine/agent/throttle.ts';
-import { TestWorkspace, type Kit, type WorkspaceServices } from '../../fuselage-cli/src/test/index.ts';
+import {
+	TestWorkspace,
+	type Kit,
+	type WorkspaceServices
+} from '../../fuselage-cli/src/test/index.ts';
 import { teams_sql } from './support/teams.ts';
 
 const TEAMS = { 't-con': { name: 'Contractors', policies: ['contractor'] } };
@@ -59,7 +63,6 @@ const manifest = Result.getOrThrow(
 			contractor: { description: 'Contractors', grants: { jobs: { queries: { default: {} } } } }
 		},
 		automations: {},
-		
 
 		apps: {},
 		custom_fields: {},
@@ -269,17 +272,20 @@ const shared = Effect.runSync(
 		Effect.gen(function* () {
 			const context = yield* Layer.build(
 				with_envoys(
-					with_accounts(TestWorkspace.layer({
-						manifest,
-						ports: Layer.succeed(Ai, {
-							...ai,
-							ask: (request) => port.ask(request),
-							maxChoices: undefined,
-							deciders: Effect.succeed({ models: [], default: '' }),
-							catalog: Port.unavailable('ai.catalog'),
-							embed: () => Port.unavailable('ai.embed')
-						})
-					}), runtime_accounts),
+					with_accounts(
+						TestWorkspace.layer({
+							manifest,
+							ports: Layer.succeed(Ai, {
+								...ai,
+								ask: (request) => port.ask(request),
+								maxChoices: undefined,
+								deciders: Effect.succeed({ models: [], default: '' }),
+								catalog: Port.unavailable('ai.catalog'),
+								embed: () => Port.unavailable('ai.embed')
+							})
+						}),
+						runtime_accounts
+					),
 					runtimeEnvoys
 				)
 			);
@@ -613,14 +619,19 @@ describe('filter: an envoy group, and mail no person wrote', () => {
 			});
 			yield* t.settled();
 			const question = 'Want me to assign a contractor to them?';
-			expect(t.fakes.links.sent.slice(sentBefore)).toContainEqual(expect.objectContaining({
-				instance: 'field_wa', message: expect.objectContaining({ text: question })
-			}));
-			expect(yield* q(
-				`SELECT status, sent_at IS NOT NULL AS accepted FROM sys_message
+			expect(t.fakes.links.sent.slice(sentBefore)).toContainEqual(
+				expect.objectContaining({
+					instance: 'field_wa',
+					message: expect.objectContaining({ text: question })
+				})
+			);
+			expect(
+				yield* q(
+					`SELECT status, sent_at IS NOT NULL AS accepted FROM sys_message
 				WHERE integration = 'field_wa' AND direction = 'outbound' AND text = $1 ORDER BY seq DESC LIMIT 1`,
-				question
-			)).toEqual([{ status: 'sent', accepted: true }]);
+					question
+				)
+			).toEqual([{ status: 'sent', accepted: true }]);
 			t.clock.advance('1min');
 			yield* say(DM, 'Ya put bob under them', group(2));
 			yield* t.settled();
@@ -760,38 +771,40 @@ describe('never wedged', () => {
 			expect(port.inputs).toHaveLength(1);
 		})
 	);
-	it.live('channel classifier guidance reaches System 1 and auto-process off suppresses triage', () =>
-		Effect.gen(function* () {
-			yield* open();
-			yield* t.db.write({
-				text: `UPDATE sys_integration SET classifier = $1::jsonb WHERE id = 'field_wa'`,
-				params: [{ enabled: true, guidance: 'Escalate urgent roof leaks immediately.' }]
-			});
-			port.script = ['ignore'];
-			yield* say(CAL_WA, 'passing group chatter', group(91));
-			expect(port.inputs[0]?.channel_classifier).toBe('Escalate urgent roof leaks immediately.');
-			expect(port.inputs[0]?.asked).toContain('m0');
-			expect(yield* row('passing group chatter')).toMatchObject({ addressed: false });
+	it.live(
+		'channel classifier guidance reaches System 1 and auto-process off suppresses triage',
+		() =>
+			Effect.gen(function* () {
+				yield* open();
+				yield* t.db.write({
+					text: `UPDATE sys_integration SET classifier = $1::jsonb WHERE id = 'field_wa'`,
+					params: [{ enabled: true, guidance: 'Escalate urgent roof leaks immediately.' }]
+				});
+				port.script = ['ignore'];
+				yield* say(CAL_WA, 'passing group chatter', group(91));
+				expect(port.inputs[0]?.channel_classifier).toBe('Escalate urgent roof leaks immediately.');
+				expect(port.inputs[0]?.asked).toContain('m0');
+				expect(yield* row('passing group chatter')).toMatchObject({ addressed: false });
 
-			yield* t.db.write({
-				text: `UPDATE sys_integration SET classifier = $1::jsonb WHERE id = 'field_wa'`,
-				params: [{ enabled: false }]
-			});
-			fresh();
-			port.script = ['respond'];
-			yield* say(CAL_WA, 'stored silently while auto-process off', group(92));
-			yield* t.settled();
-			expect(port.inputs).toHaveLength(0);
-			expect(yield* row('stored silently while auto-process off')).toMatchObject({
-				addressed: false,
-				delivered_turn: null
-			});
+				yield* t.db.write({
+					text: `UPDATE sys_integration SET classifier = $1::jsonb WHERE id = 'field_wa'`,
+					params: [{ enabled: false }]
+				});
+				fresh();
+				port.script = ['respond'];
+				yield* say(CAL_WA, 'stored silently while auto-process off', group(92));
+				yield* t.settled();
+				expect(port.inputs).toHaveLength(0);
+				expect(yield* row('stored silently while auto-process off')).toMatchObject({
+					addressed: false,
+					delivered_turn: null
+				});
 
-			yield* t.db.write({
-				text: `UPDATE sys_integration SET classifier = NULL WHERE id = 'field_wa'`,
-				params: []
-			});
-		})
+				yield* t.db.write({
+					text: `UPDATE sys_integration SET classifier = NULL WHERE id = 'field_wa'`,
+					params: []
+				});
+			})
 	);
 });
 
@@ -809,26 +822,28 @@ describe('what gets through: the connection’s words, then its description', ()
 			yield* use.pipe(Effect.ensuring(Effect.orDie(set(null))));
 		});
 
-	it.live('a word that keeps out wins, one that lets in passes, and neither asks System 1 whether to', () =>
-		under(
-			{ enabled: true, let_in: ['leak'], keep_out: ['lottery'] },
-			Effect.gen(function* () {
-				yield* say(DM, 'you won the lottery, no leak');
-				expect(yield* row('you won the lottery, no leak')).toMatchObject({
-					state: null,
-					addressed: false,
-					delivered_turn: null
-				});
-				expect(port.inputs).toEqual([]);
-				// in a group, the word stands for the assistant's name
-				yield* say(CAL_WA, 'there is a leak on level 3', group(71));
-				expect(yield* row('there is a leak on level 3')).toMatchObject({
-					state: 'consumed',
-					addressed: true
-				});
-				expect(port.inputs).toEqual([]);
-			})
-		)
+	it.live(
+		'a word that keeps out wins, one that lets in passes, and neither asks System 1 whether to',
+		() =>
+			under(
+				{ enabled: true, let_in: ['leak'], keep_out: ['lottery'] },
+				Effect.gen(function* () {
+					yield* say(DM, 'you won the lottery, no leak');
+					expect(yield* row('you won the lottery, no leak')).toMatchObject({
+						state: null,
+						addressed: false,
+						delivered_turn: null
+					});
+					expect(port.inputs).toEqual([]);
+					// in a group, the word stands for the assistant's name
+					yield* say(CAL_WA, 'there is a leak on level 3', group(71));
+					expect(yield* row('there is a leak on level 3')).toMatchObject({
+						state: 'consumed',
+						addressed: true
+					});
+					expect(port.inputs).toEqual([]);
+				})
+			)
 	);
 
 	it.live('with words alone, only they and what follows them get through', () =>
@@ -853,23 +868,25 @@ describe('what gets through: the connection’s words, then its description', ()
 		)
 	);
 
-	it.live('the description decides a direct chat and a mention; unsure or failed, they are answered', () =>
-		under(
-			{ enabled: true, guidance: 'Only repairs and leaks.' },
-			Effect.gen(function* () {
-				port.script = [{ action: 'ignore', hold: 0 }];
-				yield* say(DM, 'tell me a joke');
-				expect(port.inputs[0]?.asked).toContain('g0');
-				expect(yield* row('tell me a joke')).toMatchObject({ addressed: false });
-				yield* say(CAL_WA, '@Norbius another joke', { ...group(72), invocation: 'mention' });
-				expect(yield* row('@Norbius another joke')).toMatchObject({ addressed: false });
-				port.script = [{ action: 'ignore', hold: 0, p: 0.5 }];
-				yield* say(DM, 'the ceiling is wet');
-				expect(yield* row('the ceiling is wet')).toMatchObject({ state: 'consumed' });
-				port.mode = 'throws';
-				yield* say(DM, 'is anybody there');
-				expect(yield* row('is anybody there')).toMatchObject({ state: 'consumed' });
-			})
-		)
+	it.live(
+		'the description decides a direct chat and a mention; unsure or failed, they are answered',
+		() =>
+			under(
+				{ enabled: true, guidance: 'Only repairs and leaks.' },
+				Effect.gen(function* () {
+					port.script = [{ action: 'ignore', hold: 0 }];
+					yield* say(DM, 'tell me a joke');
+					expect(port.inputs[0]?.asked).toContain('g0');
+					expect(yield* row('tell me a joke')).toMatchObject({ addressed: false });
+					yield* say(CAL_WA, '@Norbius another joke', { ...group(72), invocation: 'mention' });
+					expect(yield* row('@Norbius another joke')).toMatchObject({ addressed: false });
+					port.script = [{ action: 'ignore', hold: 0, p: 0.5 }];
+					yield* say(DM, 'the ceiling is wet');
+					expect(yield* row('the ceiling is wet')).toMatchObject({ state: 'consumed' });
+					port.mode = 'throws';
+					yield* say(DM, 'is anybody there');
+					expect(yield* row('is anybody there')).toMatchObject({ state: 'consumed' });
+				})
+			)
 	);
 });

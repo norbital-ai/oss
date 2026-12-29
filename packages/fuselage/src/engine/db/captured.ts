@@ -33,8 +33,10 @@ const columns = (model: string, before: string, after: string, image?: Image) =>
 	cause: "'direct'::text"
 });
 /** A system-table mutation's RETURNING columns. `model` is a trusted SQL expression. */
-export const capturedFields = (model: string): string => Object.entries(columns(model, 'old', 'new'))
-	.map(([name, expression]) => `${expression} AS "${name}"`).join(', ');
+export const capturedFields = (model: string): string =>
+	Object.entries(columns(model, 'old', 'new'))
+		.map(([name, expression]) => `${expression} AS "${name}"`)
+		.join(', ');
 
 /** A native DML piece keeps its own projection and registers its images with the same statement. */
 export function capturePiece(
@@ -42,20 +44,31 @@ export function capturePiece(
 	name: string,
 	model: string,
 	statement: string,
-	options: { readonly returning?: string | ((before: string, after: string) => string); readonly image?: Image } = {}
+	options: {
+		readonly returning?: string | ((before: string, after: string) => string);
+		readonly image?: Image;
+	} = {}
 ): string {
-	const before = '__fuselage_before', after = '__fuselage_after';
-	const fields = Object.entries(columns(literal(model), before, after, options.image))
-		.flatMap(([name, expression]) => [`'${name}'`, expression]);
+	const before = '__fuselage_before',
+		after = '__fuselage_after';
+	const fields = Object.entries(columns(literal(model), before, after, options.image)).flatMap(
+		([name, expression]) => [`'${name}'`, expression]
+	);
 	c.captures.push(name);
-	const returning = typeof options.returning === 'function' ? options.returning(before, after) : options.returning;
-	return c.cte(name, `${statement} RETURNING WITH (OLD AS ${before}, NEW AS ${after})
+	const returning =
+		typeof options.returning === 'function' ? options.returning(before, after) : options.returning;
+	return c.cte(
+		name,
+		`${statement} RETURNING WITH (OLD AS ${before}, NEW AS ${after})
 		${returning ?? `coalesce(${after}.id, ${before}.id) AS id`},
-		jsonb_build_object(${fields.join(', ')}) AS __fuselage_capture`);
+		jsonb_build_object(${fields.join(', ')}) AS __fuselage_capture`
+	);
 }
 /** Every native row mutation registered by this statement, in piece order. */
-export const captureRows = (c: Chain): string => c.captures.length === 0 ? "'[]'::jsonb"
-	: `(SELECT coalesce(jsonb_agg(x.__fuselage_capture ORDER BY x.piece), '[]'::jsonb)
+export const captureRows = (c: Chain): string =>
+	c.captures.length === 0
+		? "'[]'::jsonb"
+		: `(SELECT coalesce(jsonb_agg(x.__fuselage_capture ORDER BY x.piece), '[]'::jsonb)
 		FROM (${c.captures.map((name, piece) => `SELECT ${piece} AS piece, __fuselage_capture FROM ${name}`).join(' UNION ALL ')}) x)`;
 
 /** Decode one native answer; active generations publish after commit, bootstrap has no subscriptions. */
@@ -67,11 +80,14 @@ export function nativeCommit<A extends typeof CapturedResult.Type>(
 	select = ''
 ) {
 	return Effect.gen(function* () {
-		const result = yield* decodeOne(schema, yield* write(c.sql(
-			`${select === '' ? '' : `${select}, `}${captureRows(c)} AS captured`
-		)));
+		const result = yield* decodeOne(
+			schema,
+			yield* write(c.sql(`${select === '' ? '' : `${select}, `}${captureRows(c)} AS captured`))
+		);
 		if (Option.isNone(result))
-			return yield* Effect.fail(FuselageError.make('corrupt', 'commit', 'a native statement returned no answer'));
+			return yield* Effect.fail(
+				FuselageError.make('corrupt', 'commit', 'a native statement returned no answer')
+			);
 		if (publication !== 'bootstrap') publication(result.value.captured);
 		return result.value;
 	}).pipe(Effect.withSpan('Fuselage.nativeCommit'));
@@ -85,12 +101,17 @@ export function nativeCommits<A extends typeof CapturedResult.Type>(
 	select: (c: Chain) => string
 ) {
 	return Effect.gen(function* () {
-		const results = yield* transaction({ statements: chains.map((c) => c.sql(`${select(c)}, ${captureRows(c)} AS captured`)) });
+		const results = yield* transaction({
+			statements: chains.map((c) => c.sql(`${select(c)}, ${captureRows(c)} AS captured`))
+		});
 		const answers = yield* Effect.forEach(results, (rows) =>
 			Effect.flatMap(decodeOne(schema, rows), (answer) =>
 				Option.isSome(answer)
 					? Effect.succeed(answer.value)
-					: Effect.fail(FuselageError.make('corrupt', 'commit', 'a native statement returned no answer')))
+					: Effect.fail(
+							FuselageError.make('corrupt', 'commit', 'a native statement returned no answer')
+						)
+			)
 		);
 		publication(answers.flatMap((answer) => answer.captured));
 		return answers;

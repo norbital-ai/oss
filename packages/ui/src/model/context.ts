@@ -30,7 +30,9 @@ export function use_enum_text(ctx: () => UiContext): (value: string, field?: str
 	};
 }
 /** A field's label beneath a view: the catalog's `models.<c>.fields.<field>`, else `declared`, else the name in words. */
-export function use_field_label(ctx: () => UiContext): (field: string, declared?: string) => string {
+export function use_field_label(
+	ctx: () => UiContext
+): (field: string, declared?: string) => string {
 	const of = getContext<(() => string) | undefined>(MODEL),
 		prefix = getContext<(() => string) | undefined>(FIELD_TEXT);
 	return (field, declared) => {

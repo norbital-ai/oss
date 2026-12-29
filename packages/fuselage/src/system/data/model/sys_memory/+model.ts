@@ -36,7 +36,9 @@ export default bind_system_model('sys_memory')({
 	},
 	constraints: {
 		title: { unique: ['owner', 'title'] },
-		replaced: { check: { or: [{ superseded_by: { is_null: true } }, { status: { eq: 'superseded' } }] } }
+		replaced: {
+			check: { or: [{ superseded_by: { is_null: true } }, { status: { eq: 'superseded' } }] }
+		}
 	},
 	indexes: {
 		// beside its title (the record label)

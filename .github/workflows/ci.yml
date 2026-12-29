@@ -28,12 +28,10 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.1
+          bun-version: 1.5.0
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 26
+      - name: Install TLA verification backend
+        run: mkdir -p "$RUNNER_TEMP/tla" && bun add --cwd "$RUNNER_TEMP/tla" --no-save tla-ts@0.0.33 && echo "FUSELAGE_TLA_BIN=$RUNNER_TEMP/tla/node_modules/.bin/tla" >> "$GITHUB_ENV"
 
       - name: Cache Bun packages
         uses: actions/cache@v6
@@ -100,12 +98,10 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.1
+          bun-version: 1.5.0
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 26
+      - name: Install TLA verification backend
+        run: mkdir -p "$RUNNER_TEMP/tla" && bun add --cwd "$RUNNER_TEMP/tla" --no-save tla-ts@0.0.33 && echo "FUSELAGE_TLA_BIN=$RUNNER_TEMP/tla/node_modules/.bin/tla" >> "$GITHUB_ENV"
 
       - name: Cache Bun packages
         uses: actions/cache@v6

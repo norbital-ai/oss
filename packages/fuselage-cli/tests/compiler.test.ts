@@ -1,5 +1,5 @@
 import { Effect } from 'effect';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import * as BunServices from '@effect/platform-bun/BunServices';
 /// <reference types="node" />
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -86,7 +86,7 @@ describe('next compiler: discover', () => {
 				} finally {
 					rmSync(root, { recursive: true, force: true });
 				}
-			}).pipe(Effect.provide(NodeServices.layer))
+			}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live('preserves model layout guards across grouping folders', () =>
 		Effect.gen(function* () {
@@ -123,7 +123,7 @@ describe('next compiler: discover', () => {
 					rmSync(root, { recursive: true, force: true });
 				}
 			}
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live('discovers model folders and policies', () =>
 		Effect.gen(function* () {
@@ -154,7 +154,7 @@ describe('next compiler: discover', () => {
 			} finally {
 				rmSync(root, { recursive: true, force: true });
 			}
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live('discovers named integration definitions and requires setup companions', () =>
 		Effect.gen(function* () {
@@ -185,7 +185,7 @@ describe('next compiler: discover', () => {
 			} finally {
 				rmSync(root, { recursive: true, force: true });
 			}
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live(
 		'loads +secrets.ts into the tenant manifest, indexes its names and rejects values or unknown keys',
@@ -225,7 +225,7 @@ describe('next compiler: discover', () => {
 				} finally {
 					rmSync(root, { recursive: true, force: true });
 				}
-			}).pipe(Effect.provide(NodeServices.layer))
+			}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live('names every role from its path', () =>
 		Effect.gen(function* () {
@@ -259,7 +259,7 @@ describe('next compiler: discover', () => {
 				'sync notices.messages',
 				'workspace '
 			]);
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live('refuses every layout mistake with a stable code and the role table as help', () =>
 		Effect.gen(function* () {
@@ -296,7 +296,7 @@ describe('next compiler: discover', () => {
 			expect(errors.find((e) => e.code === 'discover/plural-folder')?.message).toContain(
 				"'automations' is 'automation'"
 			);
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 
 	it.live('admits seed/public/sys_config.json as a valid seedable system table', () =>
@@ -315,7 +315,7 @@ describe('next compiler: discover', () => {
 			} finally {
 				rmSync(root, { recursive: true, force: true });
 			}
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 });
 describe('next compiler: load', () => {
@@ -347,110 +347,113 @@ describe('next compiler: load', () => {
 			} finally {
 				rmSync(root, { recursive: true, force: true });
 			}
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
-	it.live('splits inline model refs and merges sync files beside integration definitions and runtime accounts', () =>
-		Effect.gen(function* () {
-			const root = yield* scratchPath(`compiler-integration-load-${randomUUID()}`);
-			const write = (path: string, text: string) => {
-				mkdirSync(dirname(join(root, path)), { recursive: true });
-				writeFileSync(join(root, path), text);
-			};
-			try {
-				write(
-					'src/+workspace.ts',
-					"export default { tz: 'UTC', locale: 'en' };"
-				);
-				write(
-					'src/data/model/entries/+model.ts',
-					`export default { name: 'entries', spec: {
+	it.live(
+		'splits inline model refs and merges sync files beside integration definitions and runtime accounts',
+		() =>
+			Effect.gen(function* () {
+				const root = yield* scratchPath(`compiler-integration-load-${randomUUID()}`);
+				const write = (path: string, text: string) => {
+					mkdirSync(dirname(join(root, path)), { recursive: true });
+					writeFileSync(join(root, path), text);
+				};
+				try {
+					write('src/+workspace.ts', "export default { tz: 'UTC', locale: 'en' };");
+					write(
+						'src/data/model/entries/+model.ts',
+						`export default { name: 'entries', spec: {
 					description: 'Ledger entries', record_label: 'record.code', constraints: { one_code: { unique: ['source', 'code'], import_key: true } },
 					fields: { code: { kind: 'text' }, source: { kind: 'ref', to: 'sys_integration', where: { integration: { eq: 'books' } } } },
 					queries: { default: { fields: 'all' } }
 				}, bodies: {} };`
-				);
-				write(
-					'src/data/model/entries/+ledger.sync.ts',
-					"export default { model: 'entries', name: 'ledger', spec: { with: 'books', read: function* () { return { rows: [] }; } }, bodies: {} };"
-				);
-				write(
-					'src/integration/books/+integration.ts',
-					"export default { name: 'books', spec: { description: 'Books', driver: 'sqlserver', every: '1h', check: function* () { return {}; } }, bodies: {} };"
-				);
-				const found = yield* discover(root),
-					loaded = yield* load(root, found.files);
-				expect(found.errors).toEqual([]);
-				expect([...loaded.errors, ...manifestErrors(loaded.manifest)]).toEqual([]);
-				const manifest = engine_manifest(loaded.manifest);
-				expect(manifest.integrations['books']).toEqual({
-					description: 'Books',
-					driver: 'sqlserver',
-					every: '1h',
-					check: true
-				});
-				expect(manifest.relationships['entries.source']).toMatchObject({ to: 'sys_integration' });
-				expect(manifest.exposures['entries']?.syncs?.['ledger']).toEqual({
-					with: 'books',
-					read: true
-				});
-				expect(manifest).not.toHaveProperty('connections');
-				expect(manifest.workspace).not.toHaveProperty('connections');
-				const names = namesIndex(found.files, loaded.manifest);
-				expect(names).toContain('"syncs": {');
-				expect(names).toContain('"read": true;');
-				expect(names).not.toContain('typeof import');
-			} finally {
-				rmSync(root, { recursive: true, force: true });
-			}
-		}).pipe(Effect.provide(NodeServices.layer))
+					);
+					write(
+						'src/data/model/entries/+ledger.sync.ts',
+						"export default { model: 'entries', name: 'ledger', spec: { with: 'books', read: function* () { return { rows: [] }; } }, bodies: {} };"
+					);
+					write(
+						'src/integration/books/+integration.ts',
+						"export default { name: 'books', spec: { description: 'Books', driver: 'sqlserver', every: '1h', check: function* () { return {}; } }, bodies: {} };"
+					);
+					const found = yield* discover(root),
+						loaded = yield* load(root, found.files);
+					expect(found.errors).toEqual([]);
+					expect([...loaded.errors, ...manifestErrors(loaded.manifest)]).toEqual([]);
+					const manifest = engine_manifest(loaded.manifest);
+					expect(manifest.integrations['books']).toEqual({
+						description: 'Books',
+						driver: 'sqlserver',
+						every: '1h',
+						check: true
+					});
+					expect(manifest.relationships['entries.source']).toMatchObject({ to: 'sys_integration' });
+					expect(manifest.exposures['entries']?.syncs?.['ledger']).toEqual({
+						with: 'books',
+						read: true
+					});
+					expect(manifest).not.toHaveProperty('connections');
+					expect(manifest.workspace).not.toHaveProperty('connections');
+					const names = namesIndex(found.files, loaded.manifest);
+					expect(names).toContain('"syncs": {');
+					expect(names).toContain('"read": true;');
+					expect(names).not.toContain('typeof import');
+				} finally {
+					rmSync(root, { recursive: true, force: true });
+				}
+			}).pipe(Effect.provide(BunServices.layer))
 	);
 
-	it.live('merges each +<sync>.sync.ts into the model beside it and refuses one its path does not name', () =>
-		Effect.gen(function* () {
-			const root = yield* scratchPath(`compiler-sync-files-${randomUUID()}`);
-			const write = (path: string, text: string) => {
-				mkdirSync(dirname(join(root, path)), { recursive: true });
-				writeFileSync(join(root, path), text);
-			};
-			try {
-				write('src/+workspace.ts', "export default { tz: 'UTC', locale: 'en' };");
-				write(
-					'src/data/model/contacts/+model.ts',
-					"export default { name: 'contacts', spec: { description: 'Contacts', record_label: 'record.name', fields: { name: { kind: 'text' } }, queries: { default: { fields: 'all' } } }, bodies: {} };"
-				);
-				write(
-					'src/data/model/contacts/+crm.sync.ts',
-					"export default { model: 'contacts', name: 'crm', spec: { with: 'crm' }, bodies: { read: function* () { return { rows: [] }; }, parse: {} } };"
-				);
-				write(
-					'src/data/model/contacts/+sheet.sync.ts',
-					"export default { model: 'contacts', name: 'other', spec: { with: 'file' }, bodies: { parse: {} } };"
-				);
-				write(
-					'src/data/model/ghost/+feed.sync.ts',
-					"export default { model: 'ghost', name: 'feed', spec: { with: 'crm' }, bodies: { parse: {} } };"
-				);
-				const found = yield* discover(root);
-				expect(found.errors.map((e) => `${e.code} ${e.path}`)).toEqual([
-					'discover/sync-without-model src/data/model/ghost/+feed.sync.ts'
-				]);
-				const loaded = yield* load(root, found.files);
-				expect(loaded.errors).toEqual([]);
-				expect(loaded.manifest.model['contacts']).toMatchObject({
-					spec: { syncs: { crm: { with: 'crm' }, sheet: { with: 'file' } } },
-					bodies: { syncs: { sheet: { parse: {} } } }
-				});
-				expect(loaded.manifest.model['contacts']).toHaveProperty(
-					'bodies.syncs.crm.read',
-					expect.any(Function)
-				);
-				expect(
-					manifestErrors(loaded.manifest, 'workspace', found.files).map((e) => `${e.code} ${e.path}`)
-				).toEqual(['load/name-path src/data/model/contacts/+sheet.sync.ts']);
-			} finally {
-				rmSync(root, { recursive: true, force: true });
-			}
-		}).pipe(Effect.provide(NodeServices.layer))
+	it.live(
+		'merges each +<sync>.sync.ts into the model beside it and refuses one its path does not name',
+		() =>
+			Effect.gen(function* () {
+				const root = yield* scratchPath(`compiler-sync-files-${randomUUID()}`);
+				const write = (path: string, text: string) => {
+					mkdirSync(dirname(join(root, path)), { recursive: true });
+					writeFileSync(join(root, path), text);
+				};
+				try {
+					write('src/+workspace.ts', "export default { tz: 'UTC', locale: 'en' };");
+					write(
+						'src/data/model/contacts/+model.ts',
+						"export default { name: 'contacts', spec: { description: 'Contacts', record_label: 'record.name', fields: { name: { kind: 'text' } }, queries: { default: { fields: 'all' } } }, bodies: {} };"
+					);
+					write(
+						'src/data/model/contacts/+crm.sync.ts',
+						"export default { model: 'contacts', name: 'crm', spec: { with: 'crm' }, bodies: { read: function* () { return { rows: [] }; }, parse: {} } };"
+					);
+					write(
+						'src/data/model/contacts/+sheet.sync.ts',
+						"export default { model: 'contacts', name: 'other', spec: { with: 'file' }, bodies: { parse: {} } };"
+					);
+					write(
+						'src/data/model/ghost/+feed.sync.ts',
+						"export default { model: 'ghost', name: 'feed', spec: { with: 'crm' }, bodies: { parse: {} } };"
+					);
+					const found = yield* discover(root);
+					expect(found.errors.map((e) => `${e.code} ${e.path}`)).toEqual([
+						'discover/sync-without-model src/data/model/ghost/+feed.sync.ts'
+					]);
+					const loaded = yield* load(root, found.files);
+					expect(loaded.errors).toEqual([]);
+					expect(loaded.manifest.model['contacts']).toMatchObject({
+						spec: { syncs: { crm: { with: 'crm' }, sheet: { with: 'file' } } },
+						bodies: { syncs: { sheet: { parse: {} } } }
+					});
+					expect(loaded.manifest.model['contacts']).toHaveProperty(
+						'bodies.syncs.crm.read',
+						expect.any(Function)
+					);
+					expect(
+						manifestErrors(loaded.manifest, 'workspace', found.files).map(
+							(e) => `${e.code} ${e.path}`
+						)
+					).toEqual(['load/name-path src/data/model/contacts/+sheet.sync.ts']);
+				} finally {
+					rmSync(root, { recursive: true, force: true });
+				}
+			}).pipe(Effect.provide(BunServices.layer))
 	);
 
 	it.live("reserves fuselage's conversation definitions and the inbox", () =>
@@ -477,7 +480,7 @@ describe('next compiler: load', () => {
 			} finally {
 				rmSync(root, { recursive: true, force: true });
 			}
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live('imports each default export into the manifest', () =>
 		Effect.gen(function* () {
@@ -507,7 +510,7 @@ describe('next compiler: load', () => {
 				files: ['SKILL.md', 'scripts/count.js']
 			});
 			expect(manifest.page['sales/board']).toBe('src/app/sales/+board.page.svelte');
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live('refuses declarations that do not load or do not match their path', () =>
 		Effect.gen(function* () {
@@ -525,31 +528,29 @@ describe('next compiler: load', () => {
 				'load/skill-description src/agent/skill/nodesc/+skill.md'
 			]);
 			expect(errors.find((e) => e.code === 'load/failed')?.message).toContain('boom at load');
-		}).pipe(Effect.provide(NodeServices.layer))
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 });
 describe('next compiler: names index', () => {
-	it.live(
-		'prints each evaluated declaration as literal types, sorted',
-		() =>
-			Effect.gen(function* () {
-				const root = fixture('good');
-				const { files } = yield* discover(root);
-				const { manifest } = yield* load(root, files);
-				const text = namesIndex(files, manifest);
-				expect(text).toContain('models: {');
-				expect(text).toContain('"description": "Buyers";');
-				expect(text).toContain('"orders.customer": "customers";');
-				expect(text).toContain('"syncs": {');
-				expect(text).not.toContain('typeof import');
-				expect(text).toContain('"sales": "board" | "list";');
-				expect(text).toContain('"hr": "kiosk";');
-				expect(text).toContain('"triage": true;');
-				expect(text).toContain('"browser": true;');
-				expect(text).toContain('export const __verify: Check<Verify> = true;');
-				const parts = [...text.matchAll(/^\t\t(\w+):/gm)].map((m) => m[1]);
-				expect(parts).toEqual([...parts].sort());
-			}).pipe(Effect.provide(NodeServices.layer))
+	it.live('prints each evaluated declaration as literal types, sorted', () =>
+		Effect.gen(function* () {
+			const root = fixture('good');
+			const { files } = yield* discover(root);
+			const { manifest } = yield* load(root, files);
+			const text = namesIndex(files, manifest);
+			expect(text).toContain('models: {');
+			expect(text).toContain('"description": "Buyers";');
+			expect(text).toContain('"orders.customer": "customers";');
+			expect(text).toContain('"syncs": {');
+			expect(text).not.toContain('typeof import');
+			expect(text).toContain('"sales": "board" | "list";');
+			expect(text).toContain('"hr": "kiosk";');
+			expect(text).toContain('"triage": true;');
+			expect(text).toContain('"browser": true;');
+			expect(text).toContain('export const __verify: Check<Verify> = true;');
+			const parts = [...text.matchAll(/^\t\t(\w+):/gm)].map((m) => m[1]);
+			expect(parts).toEqual([...parts].sort());
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 });
 describe('next compiler: seed packs', () => {
@@ -597,7 +598,7 @@ describe('next compiler: seed packs', () => {
 				} finally {
 					rmSync(root, { recursive: true, force: true });
 				}
-			}).pipe(Effect.provide(NodeServices.layer))
+			}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live(
 		'fuselage seed reads the seeder’s bank tree rows into memory beside the public rows; a refused row or a missing tree is reported',
@@ -636,26 +637,29 @@ describe('next compiler: seed packs', () => {
 				} finally {
 					rmSync(root, { recursive: true, force: true });
 				}
-			}).pipe(Effect.provide(NodeServices.layer))
+			}).pipe(Effect.provide(BunServices.layer))
 	);
-	it.live('a model of hundreds of thousands of rows is read whole, its parts in natural order', () =>
-		Effect.gen(function* () {
-			const root = yield* scratchPath(`compiler-seed-${randomUUID()}`);
-			const rows = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ id: String(from + i) }));
-			try {
-				write(root, {
-					'rows/notes/2/notes.json': JSON.stringify(rows(0, 300_000)),
-					'rows/notes/10/notes.json': JSON.stringify(rows(300_000, 1))
-				});
-				const errors: CheckDiagnostic[] = [];
-				const pack = yield* rowsIn(join(root, 'rows'), 'rows', errors);
-				expect(errors).toEqual([]);
-				expect(pack['notes']?.length).toBe(300_001);
-				expect(pack['notes']?.at(-1)).toEqual({ id: '300000' });
-			} finally {
-				rmSync(root, { recursive: true, force: true });
-			}
-		}).pipe(Effect.provide(NodeServices.layer))
+	it.live(
+		'a model of hundreds of thousands of rows is read whole, its parts in natural order',
+		() =>
+			Effect.gen(function* () {
+				const root = yield* scratchPath(`compiler-seed-${randomUUID()}`);
+				const rows = (from: number, n: number) =>
+					Array.from({ length: n }, (_, i) => ({ id: String(from + i) }));
+				try {
+					write(root, {
+						'rows/notes/2/notes.json': JSON.stringify(rows(0, 300_000)),
+						'rows/notes/10/notes.json': JSON.stringify(rows(300_000, 1))
+					});
+					const errors: CheckDiagnostic[] = [];
+					const pack = yield* rowsIn(join(root, 'rows'), 'rows', errors);
+					expect(errors).toEqual([]);
+					expect(pack['notes']?.length).toBe(300_001);
+					expect(pack['notes']?.at(-1)).toEqual({ id: '300000' });
+				} finally {
+					rmSync(root, { recursive: true, force: true });
+				}
+			}).pipe(Effect.provide(BunServices.layer))
 	);
 });
 describe('next compiler: datatypes named in a seeded JSON Schema', () => {
@@ -701,7 +705,7 @@ describe('next compiler: datatypes named in a seeded JSON Schema', () => {
 			} finally {
 				rmSync(root, { recursive: true, force: true });
 			}
-		}).pipe(Effect.provide(NodeServices.layer));
+		}).pipe(Effect.provide(BunServices.layer));
 	it.live('a field naming a datatype in its exact shape builds', () =>
 		Effect.gen(function* () {
 			expect(yield* packErrors(schemaOf(period))).toEqual([]);

@@ -24,6 +24,12 @@ import { StoreError } from './errors.ts';
 import type { Json } from './values.ts';
 import type { Catalog, FieldInfo, KindSpec, ModelInfo } from './catalog.ts';
 import { SEMANTIC, SYSTEM_COLUMN_SET, exposure_of, family, field_info } from './catalog.ts';
+import {
+	admitAggregateWhere,
+	admitFieldOperator,
+	normalizeConjunction,
+	normalizeDisjunction
+} from './read/predicate.kernel.ts';
 
 /**
  * A value position's operand as a literal writes it: a same-row column, or a `{ var }` CEL expression (lang/vars)
@@ -65,8 +71,7 @@ const modelInfo = (cat: Catalog, name: string): Effect.Effect<ModelInfo, StoreEr
 	const m = cat.models.get(name);
 	return m === undefined ? invalid(`unknown model '${name}'`) : Effect.succeed(m);
 };
-const and = (of: readonly Pred[]): Pred =>
-	of.length === 1 && of[0] !== undefined ? of[0] : { t: 'and', of };
+const and = (of: readonly Pred[]): Pred => normalizeConjunction(of);
 /** An object's entries. An `undefined` one is refused with its path: dropped, the predicate would match more rows. */
 const entries = (o: Obj, path: string): Effect.Effect<[string, unknown][], StoreError> => {
 	const es = Object.entries(o);
@@ -128,7 +133,8 @@ function literalOf(f: FieldInfo, v: unknown): { readonly ok: Json } | string {
 	return { ok: v };
 }
 /** A `like` pattern PostgreSQL takes: text that does not end inside an escape. */
-const pattern = (v: unknown): v is string => typeof v === 'string' && !/(?:^|[^\\])(?:\\\\)*\\$/.test(v);
+const pattern = (v: unknown): v is string =>
+	typeof v === 'string' && !/(?:^|[^\\])(?:\\\\)*\\$/.test(v);
 /** A literal of `f`'s kind at `path`. */
 const literal = (f: FieldInfo, v: unknown, path: string): Effect.Effect<Json, StoreError> => {
 	const r = literalOf(f, v);
@@ -162,7 +168,13 @@ const operand = (
 	if (typeof o.var !== 'string') return refuse;
 	const c = compile_var(
 		o.var,
-		list ? 'list' : effective.kind === 'date' ? 'date' : effective.kind === 'instant' ? 'instant' : 'text'
+		list
+			? 'list'
+			: effective.kind === 'date'
+				? 'date'
+				: effective.kind === 'instant'
+					? 'instant'
+					: 'text'
 	);
 	if ('error' in c) return invalid(`${path}: '${f.name}' ${c.error}`);
 	if (c.time)
@@ -180,12 +192,16 @@ const val = (
 ): Effect.Effect<Arg, StoreError> =>
 	is_operand(v)
 		? operand(info, f, v, path, false, kind)
-		: Effect.map(literal(kind === undefined ? f : field_info(f.name, { kind }), v, path), (value): Arg => ({
-				_tag: 'Lit',
-				value
-			}));
-export const argument_list = (value: Extract<Pred, { t: 'in' }>['args']): value is readonly Json[] =>
-	EffectArray.isArray(value);
+		: Effect.map(
+				literal(kind === undefined ? f : field_info(f.name, { kind }), v, path),
+				(value): Arg => ({
+					_tag: 'Lit',
+					value
+				})
+			);
+export const argument_list = (
+	value: Extract<Pred, { t: 'in' }>['args']
+): value is readonly Json[] => EffectArray.isArray(value);
 
 const point = (v: unknown): v is { readonly lat: number; readonly lng: number } =>
 	Predicate.isObject(v) &&
@@ -234,17 +250,38 @@ const boolean = (v: unknown, at: string): Effect.Effect<boolean, StoreError> =>
 /** A period's ends as its value names them, a day's or an instant's. */
 const ENDS = { date: { from: 'lo', to: 'hi' }, instant: { start: 'lo', end: 'hi' } } as const;
 /** `{ slot: { start: { gte, lt } } }`: one end of a period by the operators a day or an instant takes. */
-const boundOps = Effect.fnUntraced(function* (field: string, of: 'date' | 'instant', end: 'lo' | 'hi', v: unknown, at: string) {
+const boundOps = Effect.fnUntraced(function* (
+	field: string,
+	of: 'date' | 'instant',
+	end: 'lo' | 'hi',
+	v: unknown,
+	at: string
+) {
 	const f = field_info(field, { kind: of });
 	const cmp = (op: Cmp, x: unknown, p: string) =>
-		Effect.map(literal(f, x, p), (arg): Pred => ({ t: 'bound', field, of, end, test: { op, arg } }));
+		Effect.map(literal(f, x, p), (arg): Pred => ({
+			t: 'bound',
+			field,
+			of,
+			end,
+			test: { op, arg }
+		}));
 	const tests = yield* Effect.forEach(yield* nonEmpty(v, at, 'takes operators'), ([op, x]) => {
 		const p = `${at}.${op}`;
 		if (op === 'is_null')
-			return Effect.map(boolean(x, p), (is): Pred => ({ t: 'bound', field, of, end, test: { op: 'null', is } }));
+			return Effect.map(boolean(x, p), (is): Pred => ({
+				t: 'bound',
+				field,
+				of,
+				end,
+				test: { op: 'null', is }
+			}));
 		if (op === 'in')
 			return Effect.flatMap(list(x, p), (items) =>
-				Effect.map(Effect.forEach(items, (item, i) => cmp('eq', item, `${p}[${i}]`)), (any): Pred => ({ t: 'or', of: any }))
+				Effect.map(
+					Effect.forEach(items, (item, i) => cmp('eq', item, `${p}[${i}]`)),
+					(any): Pred => normalizeDisjunction(any)
+				)
 			);
 		return isCmp(op) ? cmp(op, x, p) : invalid(`${p}: unknown operator '${op}'`);
 	});
@@ -259,6 +296,23 @@ const fieldOp = Effect.fnUntraced(function* (
 	depth: number,
 	readGrant: boolean
 ) {
+	const opVerdict = admitFieldOperator(
+		{
+			kind: f.kind,
+			pg: f.pg,
+			many: f.many === true,
+			periodOf: f.period_of,
+			hasShape: f.shape !== undefined
+		},
+		op
+	);
+	if (opVerdict === 'not_ordered') return yield* invalid(`${at}: '${f.name}' is not ordered`);
+	if (opVerdict === 'unsupported')
+		return yield* invalid(
+			f.kind === 'ref' || f.of !== undefined
+				? `${at}: unknown operator '${op}' on '${f.name}' (ref fields filter by id with eq/ne/in/is_null, or target fields with { is: { ... } })`
+				: `${at}: unknown operator '${op}' on '${f.name}'`
+		);
 	if (op === 'is_null' && (!f.many || f.pg !== 'jsonb')) {
 		const pred: Pred = { t: 'null', field: f.name, is: yield* boolean(v, at) };
 		return pred;
@@ -270,10 +324,18 @@ const fieldOp = Effect.fnUntraced(function* (
 	if (f.many) {
 		if (op === 'has')
 			return { t: 'has', field: f.name, arg: yield* literal(f, v, at) } satisfies Pred;
-		if (op === 'eq' || op === 'ne') return {
-			t: 'cmp', field: f.name, op,
-			arg: { _tag: 'Lit', value: yield* Effect.forEach(yield* list(v, at), (item, index) => literal(f, item, `${at}[${index}]`)) }
-		} satisfies Pred;
+		if (op === 'eq' || op === 'ne')
+			return {
+				t: 'cmp',
+				field: f.name,
+				op,
+				arg: {
+					_tag: 'Lit',
+					value: yield* Effect.forEach(yield* list(v, at), (item, index) =>
+						literal(f, item, `${at}[${index}]`)
+					)
+				}
+			} satisfies Pred;
 	} else if (f.kind === 'period') {
 		const of = f.period_of ?? 'instant',
 			end = new Map<string, 'lo' | 'hi'>(Object.entries(ENDS[of])).get(op);
@@ -285,11 +347,17 @@ const fieldOp = Effect.fnUntraced(function* (
 				op,
 				// Only a declared read scope may use the workspace date. A caller's own filter
 				// still takes a materialized date, never a client-supplied clock.
-				arg: readGrant && f.period_of === 'date' && is_operand(v) && 'var' in v && v.var === 'today'
-					? tagged_operand(v)
-					: yield* val(info, f, v, at, f.period_of)
+				arg:
+					readGrant && f.period_of === 'date' && is_operand(v) && 'var' in v && v.var === 'today'
+						? tagged_operand(v)
+						: yield* val(info, f, v, at, f.period_of)
 			} satisfies Pred;
-		if (op === 'overlaps' || op === 'contained_by' || op === 'starts_within' || op === 'ends_within')
+		if (
+			op === 'overlaps' ||
+			op === 'contained_by' ||
+			op === 'starts_within' ||
+			op === 'ends_within'
+		)
 			return {
 				t: 'period',
 				field: f.name,
@@ -336,7 +404,12 @@ const fieldOp = Effect.fnUntraced(function* (
 		if (op === 'contains')
 			return { t: 'json', field: f.name, contains: yield* jsonOf(v, at) } satisfies Pred;
 		if ((op === 'eq' || op === 'ne') && EffectArray.isArray(v))
-			return { t: 'cmp', field: f.name, op, arg: { _tag: 'Lit', value: yield* jsonOf(v, at) } } satisfies Pred;
+			return {
+				t: 'cmp',
+				field: f.name,
+				op,
+				arg: { _tag: 'Lit', value: yield* jsonOf(v, at) }
+			} satisfies Pred;
 		// a declared shape takes predicates at its paths
 		const shaped =
 			f.shape === undefined ? undefined : yield* shapeOp(f.name, f.shape, op, v, [], at, depth);
@@ -407,13 +480,17 @@ const shapeOp: (
 	at: string,
 	depth: number
 ) {
-	if (depth > WHERE_MAX_DEPTH) return yield* invalid(`${at}: nested deeper than ${WHERE_MAX_DEPTH}`);
+	if (depth > WHERE_MAX_DEPTH)
+		return yield* invalid(`${at}: nested deeper than ${WHERE_MAX_DEPTH}`);
 	const k = shaped(shape);
 	const test = (t: PathTest): Pred => ({ t: 'path', field, path, pg: 'jsonb', test: t });
 	if (op === 'contains') return test({ op: 'contains', arg: yield* jsonOf(v, at) });
 	if (op === 'is_null') return test({ op: 'null', is: yield* boolean(v, at) });
-	if ((op === 'eq' || op === 'ne') && EffectArray.isArray(v) &&
-		(k.many === true || ['object', 'record', 'json', 'union', 'custom'].includes(k.kind)))
+	if (
+		(op === 'eq' || op === 'ne') &&
+		EffectArray.isArray(v) &&
+		(k.many === true || ['object', 'record', 'json', 'union', 'custom'].includes(k.kind))
+	)
 		return test({ op, arg: yield* jsonOf(v, at) });
 	// An object's declared fields (or a record's keys) keep their meaning even when named `not`, `and` or `eq`.
 	if (k.many !== true && (k.kind === 'object' || k.kind === 'record')) {
@@ -444,12 +521,15 @@ const shapeOp: (
 			return { t: 'arm', field, path: [...path, k.by], arm: op, pred } satisfies Pred;
 		}
 	}
-	if (op === 'not') return { t: 'not', of: yield* shapeWhere(field, k, v, path, at, depth + 1) } satisfies Pred;
-	if (op === 'and' || op === 'or') return {
-		t: op,
-		of: yield* Effect.forEach(yield* list(v, at), (part, index) =>
-			shapeWhere(field, k, part, path, `${at}[${index}]`, depth + 1))
-	} satisfies Pred;
+	if (op === 'not')
+		return { t: 'not', of: yield* shapeWhere(field, k, v, path, at, depth + 1) } satisfies Pred;
+	if (op === 'and' || op === 'or')
+		return {
+			t: op,
+			of: yield* Effect.forEach(yield* list(v, at), (part, index) =>
+				shapeWhere(field, k, part, path, `${at}[${index}]`, depth + 1)
+			)
+		} satisfies Pred;
 	if (k.many === true) {
 		const { many: _many, optional: _optional, ...item } = k;
 		if (op === 'some' || op === 'every' || op === 'none') {
@@ -550,19 +630,16 @@ const fieldOps = Effect.fnUntraced(function* (
 	readGrant = false
 ) {
 	const es = yield* nonEmpty(shorthand(f, ops), path, `'${f.name}' takes an operator object`);
-	return yield* Effect.forEach(es, ([op, v]) => fieldOp(info, f, op, v, `${path}.${op}`, depth, readGrant));
+	return yield* Effect.forEach(es, ([op, v]) =>
+		fieldOp(info, f, op, v, `${path}.${op}`, depth, readGrant)
+	);
 });
 
 const AGG = ['sum', 'min', 'max', 'avg'] as const;
 const isAgg = (q: string): q is (typeof AGG)[number] => AGG.some((a) => a === q);
-const SUMMABLE = new Set(
-	Object.entries(KIND)
-		.filter(([, entry]) => entry.traits.summable)
-		.map(([kind]) => kind)
-);
 /** Whether a related row's scalar field can feed a filter aggregate. */
 export const can_aggregate_where = (kind: string, op: (typeof AGG)[number]): boolean =>
-	SUMMABLE.has(kind) || ((op === 'min' || op === 'max') && (kind === 'date' || kind === 'instant'));
+	admitAggregateWhere(kind, op);
 const syncStatus = (v: unknown, at: string): Effect.Effect<SyncStatus, StoreError> => {
 	const status = SYNC_STATUS.find((s) => s === v);
 	return status === undefined
@@ -575,13 +652,20 @@ const syncOps = Effect.fnUntraced(function* (sync: string, ops: unknown, path: s
 	const is = (status: readonly SyncStatus[]): Pred => ({ t: 'sync', sync, status });
 	const not = (of: Pred): Pred => ({ t: 'not', of });
 	const out: Pred[] = [];
-	for (const [op, v] of yield* nonEmpty(shorthand(field, ops), path, "'status' takes an operator object")) {
+	for (const [op, v] of yield* nonEmpty(
+		shorthand(field, ops),
+		path,
+		"'status' takes an operator object"
+	)) {
 		const at = `${path}.${op}`;
 		if (op === 'eq') out.push(is([yield* syncStatus(v, at)]));
 		else if (op === 'ne') out.push(not(is([yield* syncStatus(v, at)])));
 		else if (op === 'in')
-			out.push(is(yield* Effect.forEach(yield* list(v, at), (x, i) => syncStatus(x, `${at}[${i}]`))));
-		else if (op === 'is_null') out.push((yield* boolean(v, at)) ? not(is(SYNC_STATUS)) : is(SYNC_STATUS));
+			out.push(
+				is(yield* Effect.forEach(yield* list(v, at), (x, i) => syncStatus(x, `${at}[${i}]`)))
+			);
+		else if (op === 'is_null')
+			out.push((yield* boolean(v, at)) ? not(is(SYNC_STATUS)) : is(SYNC_STATUS));
 		else return yield* invalid(`${at}: unknown operator '${op}' on 'status'`);
 	}
 	return out;
@@ -628,8 +712,7 @@ export const where: (
 			});
 		else if (key === 'not') of.push({ t: 'not', of: yield* sub(v, at) });
 		else if (key === '$search') {
-			if (info.search.length === 0)
-				return yield* invalid(`${at}: '${m}' declares no search.text`);
+			if (info.search.length === 0) return yield* invalid(`${at}: '${m}' declares no search.text`);
 			if (typeof v !== 'string' || v.trim() === '' || v.length > SEARCH_MAX_TEXT)
 				return yield* invalid(`${at}: takes 1–${SEARCH_MAX_TEXT} characters`);
 			of.push({ t: 'search', text: v });
@@ -662,7 +745,9 @@ export const where: (
 			for (const [sync, state] of yield* nonEmpty(v, at, 'takes { <write sync>: { status } }')) {
 				const sa = `${at}.${sync}`;
 				if (!syncs.includes(sync))
-					return yield* invalid(`${sa}: '${m}' has no write sync '${sync}' (it has ${syncs.join(', ')})`);
+					return yield* invalid(
+						`${sa}: '${m}' has no write sync '${sync}' (it has ${syncs.join(', ')})`
+					);
 				for (const [field, ops] of yield* nonEmpty(state, sa, 'takes { status }')) {
 					if (field !== 'status') return yield* invalid(`${sa}.${field}: takes { status }`);
 					of.push(...(yield* syncOps(sync, ops, `${sa}.status`)));
@@ -738,7 +823,9 @@ export const where: (
 				for (const [arm, x] of es) {
 					if (!rel.targets.includes(arm))
 						return yield* invalid(`${at}.${arm}: not an arm of '${key}'`);
-					of.push(...(yield* refOps(cat, info, key, arm, x, depth, `${at}.${arm}`, hops, readGrant)));
+					of.push(
+						...(yield* refOps(cat, info, key, arm, x, depth, `${at}.${arm}`, hops, readGrant))
+					);
 				}
 			} else of.push(...(yield* refOps(cat, info, key, null, ops, depth, at, hops, readGrant)));
 		} else {
@@ -854,7 +941,9 @@ export const page = (
 export const SORTABLE_SYSTEM: ReadonlySet<string> = new Set(['id', 'created_at', 'updated_at']);
 /** Kinds that cannot be used as a scalar sort key. */
 export const UNSORTABLE: ReadonlySet<string> = new Set([
-	...Object.entries(KIND).filter(([, entry]) => !entry.traits.sortable).map(([kind]) => kind),
+	...Object.entries(KIND)
+		.filter(([, entry]) => !entry.traits.sortable)
+		.map(([kind]) => kind),
 	// Store's `ref` kind is a polymorphic reference; scalar refs lower to `id`.
 	'ref'
 ]);
@@ -924,7 +1013,12 @@ export const order = Effect.fnUntraced(function* (o: unknown, cat?: Catalog, m?:
 		if (inline?.shape !== undefined && field.includes('.')) {
 			// a scalar path inside an inline value sorts by its text cast to its kind
 			const leaf = inline_leaf(inline, field.split('.').slice(1));
-			if (leaf === undefined || leaf.kind === 'period' || UNSORTABLE.has(leaf.kind) || near !== undefined)
+			if (
+				leaf === undefined ||
+				leaf.kind === 'period' ||
+				UNSORTABLE.has(leaf.kind) ||
+				near !== undefined
+			)
 				return yield* invalid(`order_by[${i}]: '${field}' is no scalar path`);
 		} else if (cat !== undefined && m !== undefined) {
 			const steps = field.split('.');

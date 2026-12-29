@@ -61,7 +61,10 @@ export function uncover(cover: HTMLElement, view: HTMLElement): void {
 
 /** How far a skeleton's own `skeleton-in` has shown it. */
 const appeared = (skeleton: HTMLElement) =>
-	Math.max(0, ...skeleton.getAnimations().map((own) => own.effect?.getComputedTiming().progress ?? 0));
+	Math.max(
+		0,
+		...skeleton.getAnimations().map((own) => own.effect?.getComputedTiming().progress ?? 0)
+	);
 /** Skeletons fading out at most at once: each measures where it stands, which a page of nested tables would do by the row. */
 const MOST = 8;
 let fading = 0;

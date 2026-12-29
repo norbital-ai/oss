@@ -12,24 +12,31 @@
 	const fixture = getContext<FooterFixtureOptions>('test.record.footer');
 	const id = $derived(view.mode === 'create' ? undefined : view.record.id);
 	// Authored cleanup can still inspect the view being removed.
-	onDestroy(() => { void view.mode; });
+	onDestroy(() => {
+		void view.mode;
+	});
 </script>
 
 {#snippet formActions(form: FormState)}
 	{#if form.mode !== 'view'}
-		<Button type="submit" onclick={fixture.on_form_action} data-form-action>Submit inside form</Button>
+		<Button type="submit" onclick={fixture.on_form_action} data-form-action
+			>Submit inside form</Button
+		>
 	{/if}
 {/snippet}
 
 {#snippet nativeActions()}
-	<Button variant="outline" onclick={fixture.on_native_action} data-native-action>Native action</Button>
+	<Button variant="outline" onclick={fixture.on_native_action} data-native-action
+		>Native action</Button
+	>
 {/snippet}
 
 {#snippet detail()}
 	<!-- A normal authored h-full/min-height body must never push native chrome beyond the viewport. -->
 	<div style="height:100%;min-height:1600px" data-long-detail>
 		<p>Authored record detail</p>
-		<Form {ctx}
+		<Form
+			{ctx}
 			of={view.model}
 			{id}
 			mode={view.mode === 'create' ? 'create' : 'update'}
@@ -67,7 +74,8 @@
 {#if fixture.representation === 'raw'}
 	{@render detail()}
 {:else}
-	<RecordShell {ctx}
+	<RecordShell
+		{ctx}
 		of={view.model}
 		{id}
 		mode={view.mode}

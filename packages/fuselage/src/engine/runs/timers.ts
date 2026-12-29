@@ -23,20 +23,22 @@ import { cronFields, parse_cron } from './cron.ts';
 import { isDisabledSql } from './disabled.ts';
 import { duration, iso } from './time.ts';
 import { runPiece } from './rows.ts';
+import {
+	cronAdvanceStepMs,
+	cronDayMatches,
+	isCronSlotReusable,
+	parseCronPart,
+	parseGrainSeconds,
+	parseOffset,
+	parsePeriod,
+	resolveAtKind,
+	type AtKind,
+	type CompiledOffset,
+	type CompiledPeriod
+} from './timers.kernel.ts';
 
-export type AtKind = 'date' | 'instant' | 'date_from' | 'date_to' | 'instant_start' | 'instant_end';
-
-export type CompiledOffset = {
-	readonly raw: string;
-	readonly pgInterval: string;
-};
-
-export type CompiledPeriod = {
-	readonly raw: string;
-	readonly count: number;
-	readonly unit: 'd' | 'w' | 'mo' | 'y';
-	readonly pgInterval: string;
-};
+export { parseGrainSeconds, parseOffset, parsePeriod };
+export type { AtKind, CompiledOffset, CompiledPeriod };
 
 export type ZoneHop = {
 	readonly fk: string;
@@ -88,53 +90,6 @@ export type CompiledTimers = {
 	readonly digest: string;
 };
 
-const DATE_OFFSET_RE = /^(-?\d+)(d|w|mo|y)$/;
-const INSTANT_OFFSET_RE = /^(-?\d+)(s|min|h|d)$/;
-const PERIOD_RE = /^([1-9]\d{0,2})(d|w|mo|y)$/;
-const GRAIN_RE = /^([1-9]\d{0,2})(s|min|h)$/;
-
-const PG_UNIT: Readonly<Record<string, string>> = {
-	s: 'seconds',
-	min: 'minutes',
-	h: 'hours',
-	d: 'days',
-	w: 'weeks',
-	mo: 'months',
-	y: 'years'
-};
-
-export function parseOffset(raw: string, isDate: boolean): CompiledOffset | undefined {
-	const match = (isDate ? DATE_OFFSET_RE : INSTANT_OFFSET_RE).exec(raw);
-	if (match === null) return undefined;
-	const amount = match[1];
-	const unit = match[2];
-	const pgUnit = unit === undefined ? undefined : PG_UNIT[unit];
-	if (amount === undefined || pgUnit === undefined) return undefined;
-	return { raw, pgInterval: `${amount} ${pgUnit}` };
-}
-
-export function parsePeriod(raw: string): CompiledPeriod | undefined {
-	const match = PERIOD_RE.exec(raw);
-	if (match === null) return undefined;
-	const count = Number(match[1]);
-	const unit = match[2];
-	if (unit !== 'd' && unit !== 'w' && unit !== 'mo' && unit !== 'y') return undefined;
-	const pgUnit = PG_UNIT[unit];
-	if (pgUnit === undefined) return undefined;
-	return { raw, count, unit, pgInterval: `${count} ${pgUnit}` };
-}
-
-export function parseGrainSeconds(raw: string): number | undefined {
-	const match = GRAIN_RE.exec(raw);
-	if (match === null) return undefined;
-	const n = Number(match[1]);
-	const unit = match[2];
-	if (unit === 's') return n;
-	if (unit === 'min') return n * 60;
-	if (unit === 'h') return n * 3600;
-	return undefined;
-}
-
 export function resolveAtField(
 	m: EngineManifest,
 	model: string,
@@ -143,26 +98,12 @@ export function resolveAtField(
 	const info = catalog_of(m).models.get(model);
 	if (info === undefined) return undefined;
 	const dot = at.indexOf('.');
-	if (dot < 0) {
-		const field = info.fields.get(at);
-		if (field === undefined) return undefined;
-		if (field.pg === 'date') return { column: field.column, atKind: 'date' };
-		if (field.pg === 'timestamptz') return { column: field.column, atKind: 'instant' };
-		return undefined;
-	}
-	const base = at.slice(0, dot);
-	const bound = at.slice(dot + 1);
+	const base = dot < 0 ? at : at.slice(0, dot);
+	const bound = dot < 0 ? undefined : at.slice(dot + 1);
 	const field = info.fields.get(base);
 	if (field === undefined) return undefined;
-	if (field.pg === 'daterange') {
-		if (bound === 'from') return { column: field.column, atKind: 'date_from' };
-		if (bound === 'to') return { column: field.column, atKind: 'date_to' };
-	}
-	if (field.pg === 'tstzrange') {
-		if (bound === 'start') return { column: field.column, atKind: 'instant_start' };
-		if (bound === 'end') return { column: field.column, atKind: 'instant_end' };
-	}
-	return undefined;
+	const atKind = resolveAtKind(field.pg, bound);
+	return atKind === undefined ? undefined : { column: field.column, atKind };
 }
 
 export function resolveZoneSpec(
@@ -231,41 +172,6 @@ function zoneFmt(zone: string): Intl.DateTimeFormat {
 	}
 	return f;
 }
-function parseCronPart(
-	part: string,
-	min: number,
-	max: number,
-	wrap7: boolean
-): Set<number> | undefined {
-	const out = new Set<number>();
-	for (const seg of part.split(',')) {
-		const [rangeStr, stepStr] = seg.split('/');
-		const step = stepStr === undefined ? 1 : Number(stepStr);
-		if (!Number.isInteger(step) || step < 1 || rangeStr === undefined) return undefined;
-		let lo = min,
-			hi = max;
-		if (rangeStr !== '*') {
-			const dash = rangeStr.indexOf('-');
-			if (dash < 0) {
-				lo = Number(rangeStr);
-				hi = stepStr === undefined ? lo : max;
-			} else {
-				lo = Number(rangeStr.slice(0, dash));
-				hi = Number(rangeStr.slice(dash + 1));
-			}
-		}
-		if (
-			!Number.isInteger(lo) ||
-			!Number.isInteger(hi) ||
-			lo < min ||
-			hi > (wrap7 ? 7 : max) ||
-			lo > hi
-		)
-			return undefined;
-		for (let v = lo; v <= hi; v += step) out.add(wrap7 && v === 7 ? 0 : v);
-	}
-	return out.size > 0 ? out : undefined;
-}
 /** Each cron's last slot worked out, by its fields and zone, and the time it was worked out from. */
 const slots = new Map<string, { readonly from: number; readonly slot: string }>();
 /** Next matching minute strictly after `afterMs` for a 5-field cron in IANA `zone` (zero Effect Cron bundle cost). */
@@ -273,7 +179,7 @@ export function nextCronSlot(fields: string, zone: string, afterMs: number): str
 	const key = `${fields} ${zone}`,
 		known = slots.get(key);
 	// it is the next one of every moment between the two: a yearly cron's is far, and every start asks for it
-	if (known !== undefined && known.from <= afterMs && afterMs < Date.parse(known.slot))
+	if (known !== undefined && isCronSlotReusable(known.from, Date.parse(known.slot), afterMs))
 		return known.slot;
 	const slot = searchCronSlot(fields, zone, afterMs);
 	if (slot !== null) slots.set(key, { from: afterMs, slot });
@@ -315,31 +221,11 @@ function searchCronSlot(fields: string, zone: string, afterMs: number): string |
 			else if (p.type === 'minute') mi = Number(p.value);
 			else if (p.type === 'weekday') dow = DOW_MAP[p.value] ?? 0;
 		}
-		if (!mons.has(mo)) {
-			t += d < 27 ? (27 - d) * 86_400_000 : h < 21 ? (21 - h) * 3_600_000 : 60_000;
-			continue;
-		}
-		const dayOk =
-			domWild && dowWild
-				? true
-				: domWild
-					? dows.has(dow)
-					: dowWild
-						? doms.has(d)
-						: doms.has(d) || dows.has(dow);
-		if (!dayOk) {
-			t += h < 21 ? (21 - h) * 3_600_000 : 60_000;
-			continue;
-		}
-		if (!hrs.has(h)) {
-			t += mi < 25 ? (25 - mi) * 60_000 : 60_000;
-			continue;
-		}
-		if (!mins.has(mi)) {
-			t += 60_000;
-			continue;
-		}
-		return iso(t);
+		const monOk = mons.has(mo);
+		const dayOk = monOk && cronDayMatches(domWild, dowWild, doms, dows, d, dow);
+		const step = cronAdvanceStepMs(monOk, dayOk, hrs.has(h), mins.has(mi), d, h, mi);
+		if (step === 0) return iso(t);
+		t += step;
 	}
 	return null;
 }

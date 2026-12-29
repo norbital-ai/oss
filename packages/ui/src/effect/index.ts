@@ -28,7 +28,9 @@ let running = 0;
  * Binds the edge to a mount's runtime (the latest mount wins). The returned function disposes the runtime, which
  * interrupts every fiber still running on it and waits for them.
  */
-export function mount_edge<R, E>(runtime: ManagedRuntime.ManagedRuntime<R, E>): () => Promise<void> {
+export function mount_edge<R, E>(
+	runtime: ManagedRuntime.ManagedRuntime<R, E>
+): () => Promise<void> {
 	edge = runtime;
 	return () => {
 		if (edge === runtime) edge = null;
@@ -245,8 +247,11 @@ export function reactive_query<A, E>(
 		? { status: 'refreshing', value: initial.value }
 		: { status: 'initial' };
 	const retained = (): Option.Option<A> =>
-		phase.status === 'failure' ? phase.previous
-		: phase.status === 'initial' ? Option.none() : Option.some(phase.value);
+		phase.status === 'failure'
+			? phase.previous
+			: phase.status === 'initial'
+				? Option.none()
+				: Option.some(phase.value);
 	let gettersRead = false;
 	const waiting = new Set<{ resolve(value: A): void; reject(error: E): void }>();
 	const track = createSubscriber((update) => {
@@ -275,7 +280,11 @@ export function reactive_query<A, E>(
 		get current() {
 			gettersRead = true;
 			track();
-			return phase.status === 'initial' ? undefined : phase.status === 'failure' ? Option.getOrUndefined(phase.previous) : phase.value;
+			return phase.status === 'initial'
+				? undefined
+				: phase.status === 'failure'
+					? Option.getOrUndefined(phase.previous)
+					: phase.value;
 		},
 		get loading() {
 			gettersRead = true;

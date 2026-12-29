@@ -58,24 +58,27 @@ it.each([
 	{ level: 1, variant: 'default' },
 	{ level: 2, variant: 'underline' },
 	{ level: 3, variant: 'chips' }
-] as const)('a vertical rail at level $level keeps the $variant type', async ({ level, variant }) => {
-	const body = createRawSnippet(() => ({ render: () => '<p>Tab content</p>' }));
-	const tabs = ['Leave', 'Claim'].map((title) => ({ name: title, title, body }));
-	const target = document.body.appendChild(document.createElement('div'));
-	const view = mount(Tabs, { target, props: { tabs, orientation: 'vertical', level } });
-	await tick();
-	const list = target.querySelector('[role=tablist]');
-	expect(list?.getAttribute('data-tabs-variant')).toBe(variant);
-	const vertical = target.querySelector('[role=tab]')?.className ?? '';
-	const horizontal = document.body.appendChild(document.createElement('div'));
-	const flat = mount(Tabs, { target: horizontal, props: { tabs, level } });
-	await tick();
-	// the same type's look, laid out as a rail
-	for (const cls of (horizontal.querySelector('[role=tab]')?.className ?? '').split(/\s+/))
-		expect(vertical.split(/\s+/)).toContain(cls);
-	await unmount(view);
-	await unmount(flat);
-});
+] as const)(
+	'a vertical rail at level $level keeps the $variant type',
+	async ({ level, variant }) => {
+		const body = createRawSnippet(() => ({ render: () => '<p>Tab content</p>' }));
+		const tabs = ['Leave', 'Claim'].map((title) => ({ name: title, title, body }));
+		const target = document.body.appendChild(document.createElement('div'));
+		const view = mount(Tabs, { target, props: { tabs, orientation: 'vertical', level } });
+		await tick();
+		const list = target.querySelector('[role=tablist]');
+		expect(list?.getAttribute('data-tabs-variant')).toBe(variant);
+		const vertical = target.querySelector('[role=tab]')?.className ?? '';
+		const horizontal = document.body.appendChild(document.createElement('div'));
+		const flat = mount(Tabs, { target: horizontal, props: { tabs, level } });
+		await tick();
+		// the same type's look, laid out as a rail
+		for (const cls of (horizontal.querySelector('[role=tab]')?.className ?? '').split(/\s+/))
+			expect(vertical.split(/\s+/)).toContain(cls);
+		await unmount(view);
+		await unmount(flat);
+	}
+);
 
 it('default tabs use symmetric inset and concentric track radius without negative margin clipping', async () => {
 	const body = createRawSnippet(() => ({ render: () => '<p>Tab content</p>' }));
@@ -243,7 +246,11 @@ it('narrow vertical tabs collapse overflowing items into More instead of clippin
 	};
 	try {
 		const body = createRawSnippet(() => ({ render: () => '<p>Tab content</p>' }));
-		const tabs = ['Allowances', 'Overtime', 'Ad hoc'].map((title) => ({ name: title, title, body }));
+		const tabs = ['Allowances', 'Overtime', 'Ad hoc'].map((title) => ({
+			name: title,
+			title,
+			body
+		}));
 		const target = document.body.appendChild(document.createElement('div'));
 		const view = mount(Tabs, {
 			target,

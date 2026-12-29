@@ -104,9 +104,9 @@ describe('WeCom', () => {
 			const forgedEcho = seal('echo');
 			const params = query(forgedEcho, { echostr: forgedEcho });
 			params.set('msg_signature', 'forged');
-			expect((yield* required(h.link.webhook)(new Request(`https://hook.test/?${params}`))).status).toBe(
-				401
-			);
+			expect(
+				(yield* required(h.link.webhook)(new Request(`https://hook.test/?${params}`))).status
+			).toBe(401);
 			expect(h.events).toEqual([]);
 		})
 	);

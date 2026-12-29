@@ -5,10 +5,23 @@
 -->
 <script lang="ts">
 	import { Option, Schema } from 'effect';
-	import { Button, Field, Form, Spinner, Tabs, type FieldEditor, type TabItem, type UiContext } from '@norbital-ai/ui';
+	import {
+		Button,
+		Field,
+		Form,
+		Spinner,
+		Tabs,
+		type FieldEditor,
+		type TabItem,
+		type UiContext
+	} from '@norbital-ai/ui';
 	import { Grid, Stack } from '@norbital-ai/ui/layout';
 	import type { Fields } from '@norbital-ai/store/kind';
-	import { ImportStart as ImportStartSchema, type ImportStartInput, type ProviderChoice } from '@norbital-ai/host-api';
+	import {
+		ImportStart as ImportStartSchema,
+		type ImportStartInput,
+		type ProviderChoice
+	} from '@norbital-ai/host-api';
 	import type { Json } from '../../decl/values.ts';
 	import type { ChannelPanel, IntegrationPanel, McpPanel } from '../nav.ts';
 	import type { IntegrationClient } from '../../page/integrations.ts';
@@ -117,17 +130,15 @@
 		return localTab ?? defaultTab;
 	});
 	const activeTool = $derived(
-		panel !== undefined
-			? panel.kind === 'tools'
-				? (panel.tool ?? null)
-				: null
-			: localTool
+		panel !== undefined ? (panel.kind === 'tools' ? (panel.tool ?? null) : null) : localTool
 	);
 	const handleTabChange = (next: string) => {
 		localTab = next;
 		localTool = null;
 		if (on_panel !== undefined) {
-			on_panel(next.startsWith(VIEW) ? `view/${encodeURIComponent(next.slice(VIEW.length))}` : next);
+			on_panel(
+				next.startsWith(VIEW) ? `view/${encodeURIComponent(next.slice(VIEW.length))}` : next
+			);
 		}
 	};
 	const handleSelectTool = (tool: string | null) => {
@@ -160,7 +171,13 @@
 {#snippet activityTab()}
 	<!-- a log is read in a window of its own, however long it grows -->
 	<div class="h-[26rem] max-h-[60dvh]">
-		<ConnectionActivity {ctx} instance={connection.id} source={activity} {locale} t={(key) => (translate(key) === key ? t(key) : translate(key))} />
+		<ConnectionActivity
+			{ctx}
+			instance={connection.id}
+			source={activity}
+			{locale}
+			t={(key) => (translate(key) === key ? t(key) : translate(key))}
+		/>
 	</div>
 {/snippet}
 {#snippet importStartEditor(field: FieldEditor)}
@@ -193,17 +210,17 @@
 			{t}
 		/>
 	{:else}
-	<ConfigurationFields
-		{ctx}
-		{page}
-		connection={connection.id}
-		integration={connection.integration}
-		fields={configuration}
-		settings={ui?.settings}
-		{field}
-		{t}
-		{translate}
-	/>
+		<ConfigurationFields
+			{ctx}
+			{page}
+			connection={connection.id}
+			integration={connection.integration}
+			fields={configuration}
+			settings={ui?.settings}
+			{field}
+			{t}
+			{translate}
+		/>
 	{/if}
 {/snippet}
 {#snippet listenEditor(field: FieldEditor)}
@@ -230,7 +247,9 @@
 {#snippet settingsTab()}
 	<div class="flex h-full min-h-0 min-w-0 flex-col gap-3">
 		{#if shared_with.length > 0}
-			<p class="text-meta">{t('Shared with envoys: {names}').replace('{names}', shared_with.join(', '))}</p>
+			<p class="text-meta">
+				{t('Shared with envoys: {names}').replace('{names}', shared_with.join(', '))}
+			</p>
 		{/if}
 		<Form
 			{ctx}
@@ -271,10 +290,14 @@
 		{#if disconnect !== undefined || uninstall !== undefined}
 			<div class="flex flex-wrap gap-2 border-t border-border/60 pt-3">
 				{#if disconnect !== undefined}
-					<Button variant="ghost" class="text-destructive" data-disconnect onclick={disconnect}>{t('Disconnect')}</Button>
+					<Button variant="ghost" class="text-destructive" data-disconnect onclick={disconnect}
+						>{t('Disconnect')}</Button
+					>
 				{/if}
 				{#if uninstall !== undefined}
-					<Button variant="ghost" class="text-destructive" data-uninstall onclick={uninstall}>{t('Delete connection')}</Button>
+					<Button variant="ghost" class="text-destructive" data-uninstall onclick={uninstall}
+						>{t('Delete connection')}</Button
+					>
 				{/if}
 			</div>
 		{/if}
@@ -282,19 +305,36 @@
 {/snippet}
 {#snippet messagesTab()}
 	<div class="flex h-[26rem] max-h-[60dvh] min-h-0 flex-col">
-		<ConnectionHistory {ctx} {driver} instance={connection.id} load={(before) => client.messages(before)} {locale} {t} />
+		<ConnectionHistory
+			{ctx}
+			{driver}
+			instance={connection.id}
+			load={(before) => client.messages(before)}
+			{locale}
+			{t}
+		/>
 	</div>
 {/snippet}
 
 {#snippet own({ name }: TabItem)}
 	{#await ui?.views?.[name.slice(VIEW.length)]?.()}
-		<p role="status" aria-busy="true" class="inline-flex items-center gap-2 text-sm text-muted-foreground"><Spinner class="size-4" />{t('Loading…')}</p>
+		<p
+			role="status"
+			aria-busy="true"
+			class="inline-flex items-center gap-2 text-sm text-muted-foreground"
+		>
+			<Spinner class="size-4" />{t('Loading…')}
+		</p>
 	{:then module}
 		{#if module !== undefined}
-			<div class="h-full overflow-y-auto"><module.default ctx={page} connection={connection.id} /></div>
+			<div class="h-full overflow-y-auto">
+				<module.default ctx={page} connection={connection.id} />
+			</div>
 		{/if}
 	{:catch cause}
-		<p role="alert" class="text-sm text-destructive">{cause instanceof Error ? cause.message : String(cause)}</p>
+		<p role="alert" class="text-sm text-destructive">
+			{cause instanceof Error ? cause.message : String(cause)}
+		</p>
 	{/await}
 {/snippet}
 
@@ -306,14 +346,27 @@
 	tabs={[
 		...(isMcp ? [{ name: 'tools', title: t('Tools'), icon: 'lucide:wrench', body: toolsTab }] : []),
 		{ name: 'activity', title: t('Activity'), icon: 'lucide:activity', body: activityTab },
-		{ name: 'settings', title: t('Settings'), icon: 'lucide:settings-2', body: settingsTab, keep_alive: true },
+		{
+			name: 'settings',
+			title: t('Settings'),
+			icon: 'lucide:settings-2',
+			body: settingsTab,
+			keep_alive: true
+		},
 		...Object.keys(ui?.views ?? {}).map((name) => ({
 			name: `${VIEW}${name}`,
 			title: translate(`integrations.${connection.integration}.views.${name}`),
 			body: own
 		})),
 		...(conversation
-			? [{ name: 'messages', title: t('Messages'), icon: 'lucide:messages-square', body: messagesTab }]
+			? [
+					{
+						name: 'messages',
+						title: t('Messages'),
+						icon: 'lucide:messages-square',
+						body: messagesTab
+					}
+				]
 			: []),
 		{ name: 'account', title: t('Account'), icon: 'lucide:key-round', body: accountTab }
 	]}

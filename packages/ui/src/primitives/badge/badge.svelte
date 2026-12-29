@@ -13,12 +13,15 @@ A small label tag in a colour variant; `inline`, underlined text in that colour,
 			variant: {
 				default: 'bg-brand-muted text-brand-text hover:[&:any-link]:bg-brand/15 border-brand/20',
 				brand: 'bg-brand-muted text-brand-text hover:[&:any-link]:bg-brand/15 border-brand/20',
-				outline: 'border-border text-muted-foreground hover:[&:any-link]:bg-accent hover:[&:any-link]:text-accent-foreground',
+				outline:
+					'border-border text-muted-foreground hover:[&:any-link]:bg-accent hover:[&:any-link]:text-accent-foreground',
 				destructive:
 					'bg-destructive text-destructive-foreground hover:[&:any-link]:bg-destructive/80 border-destructive',
 				info: 'bg-info text-info-foreground hover:[&:any-link]:bg-info/80 border-info',
-				success: 'bg-success text-success-foreground hover:[&:any-link]:bg-success/80 border-success',
-				warning: 'bg-warning text-warning-foreground hover:[&:any-link]:bg-warning/80 border-warning'
+				success:
+					'bg-success text-success-foreground hover:[&:any-link]:bg-success/80 border-success',
+				warning:
+					'bg-warning text-warning-foreground hover:[&:any-link]:bg-warning/80 border-warning'
 			}
 		},
 		defaultVariants: {

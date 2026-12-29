@@ -103,10 +103,17 @@ export type CronTrigger = {
  * One committed write a write trigger carries: `verb` on record `id` of `model`. A delete also carries `refs`, the
  * references to one model the row held (it is gone, so they can no longer be read).
  */
-export type Written<M extends string = ModelName, V extends 'create' | 'update' | 'delete' = 'create' | 'update' | 'delete'> =
-	M extends unknown
-		? { readonly model: M; readonly verb: V; readonly id: Id<M>; readonly refs?: Readonly<Record<string, string>> }
-		: never;
+export type Written<
+	M extends string = ModelName,
+	V extends 'create' | 'update' | 'delete' = 'create' | 'update' | 'delete'
+> = M extends unknown
+	? {
+			readonly model: M;
+			readonly verb: V;
+			readonly id: Id<M>;
+			readonly refs?: Readonly<Record<string, string>>;
+		}
+	: never;
 /**
  * The committed writes an automation listens to (`on: [{ model, verbs?, changed?, where?, enters? }]`): `changes` lists
  * each once, typed by the models and verbs its listeners declare; a `batch` window lists every model and verb it held.
@@ -122,7 +129,11 @@ export type WriteTrigger<W = Written> = {
 	readonly by?: TriggerBy;
 };
 /** A time trigger fired for `records` of `model` on `field` at `offset` (narrowed to declared literals). */
-export type TimeTrigger<M extends string = ModelName, F extends string = string, O extends string = string> = {
+export type TimeTrigger<
+	M extends string = ModelName,
+	F extends string = string,
+	O extends string = string
+> = {
 	readonly kind: 'system';
 	readonly cause: 'time';
 	readonly model: M;
@@ -148,7 +159,9 @@ export type StartInput<A> = A extends AutomationName
 	: never;
 /** The result declared by an automation. */
 export type StartOutput<A> = A extends AutomationName ? OutputOf<AutomationSpecOf<A>> : never;
-type JobName = { [A in AutomationName]: AutomationSpecOf<A> extends { mode: 'call' } ? never : A }[AutomationName];
+type JobName = {
+	[A in AutomationName]: AutomationSpecOf<A> extends { mode: 'call' } ? never : A;
+}[AutomationName];
 /** Options for `ctx.schedule`: target instant (or local day/time/zone), deduplication key, conflict mode, and grain. */
 export type ScheduleOptions<G extends string = Grain, T extends string = TimeOfDay> = {
 	readonly at?: Instant | LocalTime<T>;
@@ -188,7 +201,10 @@ export interface Schedule {
  * yield* ctx.unschedule('invoice_remind', `invoice:${row.id}`);
  */
 export interface Unschedule {
-	<const A extends string>(automation: Is<A, JobName>, key: string): Eff<{ readonly cancelled: boolean }>;
+	<const A extends string>(
+		automation: Is<A, JobName>,
+		key: string
+	): Eff<{ readonly cancelled: boolean }>;
 }
 
 // ── notices: one shape for `ctx.notify` ──
@@ -198,7 +214,8 @@ export interface Unschedule {
  * names, the writer included: name them to tell them on purpose. An automation's notices are its results and reach
  * everyone they name, the person who started it included.
  */
-export type Recipient = { team: Id<'sys_team'> } | { user: Id<'sys_user'> } | { policy: PolicyName };
+export type Recipient =
+	{ team: Id<'sys_team'> } | { user: Id<'sys_user'> } | { policy: PolicyName };
 /**
  * A file a notice carries: a stored file, bytes the run holds (`ctx.convert.record`'s answer, kept by the delivery until
  * sent), or a document converted at delivery (after the commit, retried with the delivery) from Markdown or HTML to a
@@ -215,11 +232,9 @@ type ConversationDefinition = {
  * or an external `http(s)://` URL (`{ url }`). Optional `label` customizes the CTA text in the inbox and email;
  * WhatsApp, SMS, chat and plain-text email embed the resolved URL inline.
  */
-export type NoticeLink = (
-	| RecordRef
-	| { readonly path: string }
-	| { readonly url: string }
-) & { readonly label?: NoticeMsg };
+export type NoticeLink = (RecordRef | { readonly path: string } | { readonly url: string }) & {
+	readonly label?: NoticeMsg;
+};
 /**
  * One notice passed to `ctx.notify`.
  *
@@ -278,7 +293,9 @@ export type Notice = {
  * 		link: { model: 'projects', id: after.id }, once: `project-moved:${after.id}` })));
  * } }
  */
-export type Notify = (notice: Notice | readonly Notice[]) => Eff<{ readonly messages: readonly Id<'sys_message'>[] }>;
+export type Notify = (
+	notice: Notice | readonly Notice[]
+) => Eff<{ readonly messages: readonly Id<'sys_message'>[] }>;
 
 // ── facility errors ──
 /** What a facility call fails with. */
@@ -432,7 +449,11 @@ export type ConvertTarget = keyof ConvertTargets;
  * A file's bytes held by the run for one delivery, never stored as a record's file: `ctx.convert.record` answers one,
  * and `ctx.send` and `ctx.notify` attach it (the outbox keeps it until the message is sent).
  */
-export type TransientFile = { readonly name: string; readonly mime: string; readonly bytes: Uint8Array };
+export type TransientFile = {
+	readonly name: string;
+	readonly mime: string;
+	readonly bytes: Uint8Array;
+};
 /** `ctx.convert.record`'s options: a PDF (declared under `convert.to`), named `name` (default `<model>-<id>.pdf`). */
 export type RecordRenderOptions = { to: Extract<DeclaredConvertTarget, 'pdf'>; name?: string };
 /** A target, its file name and options. */
@@ -595,7 +616,9 @@ type InferRules = {
 	 */
 	rules?: readonly { readonly expression: string; readonly message: string }[];
 };
-type InferStructured<O> = [O] extends [{ readonly kind: 'text'; readonly many?: never }] ? false : true;
+type InferStructured<O> = [O] extends [{ readonly kind: 'text'; readonly many?: never }]
+	? false
+	: true;
 type InferModeBranch<Tools, Structured extends boolean> =
 	| {
 			/** Single-shot fast path: native `response_format: json_schema` (or plain text), no tools, no `initial` draft, at most 16 files and 20 MiB. */
@@ -636,7 +659,9 @@ type InferModeBranch<Tools, Structured extends boolean> =
 						tools?: readonly ('read' | HostToolName)[];
 					}
 				: {}));
-type InferRequest<O, Tools> = InferBase & { output?: Out<O> } & (InferStructured<NoInfer<O>> extends true
+type InferRequest<O, Tools> = InferBase & { output?: Out<O> } & (InferStructured<
+		NoInfer<O>
+	> extends true
 		? InferRules
 		: { rules?: never }) &
 	InferModeBranch<Tools, InferStructured<NoInfer<O>>>;

@@ -7,8 +7,8 @@
 import { findPackageJSON } from 'node:module';
 import os from 'node:os';
 import { parseArgs } from 'node:util';
-import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
-import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
+import * as BunFileSystem from '@effect/platform-bun/BunFileSystem';
+import * as BunRuntime from '@effect/platform-bun/BunRuntime';
 import {
 	Context,
 	Deferred,
@@ -62,10 +62,16 @@ export const manifest = {
 		orders: {
 			queries: { default: { orders: { fields: 'all' }, 'orders.lines': { fields: 'all' } } },
 			create: {
-				columns: { orders: ['title', 'region', 'note', 'amount'], 'orders.lines': ['label', 'amount'] }
+				columns: {
+					orders: ['title', 'region', 'note', 'amount'],
+					'orders.lines': ['label', 'amount']
+				}
 			},
 			update: {
-				columns: { orders: ['title', 'region', 'note', 'amount'], 'orders.lines': ['label', 'amount'] }
+				columns: {
+					orders: ['title', 'region', 'note', 'amount'],
+					'orders.lines': ['label', 'amount']
+				}
 			}
 		},
 		lines: { queries: { default: { lines: { fields: 'all' } } } },
@@ -102,13 +108,19 @@ export const observed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 	});
 
 /** What the workspace sent its database: calls, statements, and (while `trace`) each distinct statement's head. */
-export type Sent = { trips: number; statements: number; trace: boolean; readonly heads: Set<string> };
+export type Sent = {
+	trips: number;
+	statements: number;
+	trace: boolean;
+	readonly heads: Set<string>;
+};
 const counting = (inner: TenantDbShape, sent: Sent) => {
 	const note = (statements: readonly Sql[]) =>
 		Effect.sync(() => {
 			sent.trips++;
 			sent.statements += statements.length;
-			if (sent.trace) for (const s of statements) sent.heads.add(s.text.replace(/\s+/g, ' ').slice(0, 80));
+			if (sent.trace)
+				for (const s of statements) sent.heads.add(s.text.replace(/\s+/g, ' ').slice(0, 80));
 		});
 	return TenantDb.typed({
 		read: (statements) => Effect.andThen(note(statements), inner.read(statements)),
@@ -121,7 +133,9 @@ const counting = (inner: TenantDbShape, sent: Sent) => {
 const pad = (i: number) => String(i).padStart(6, '0');
 const TERMS = 'Payment is due within thirty days of the invoice date. '.repeat(36);
 const Written = Schema.Struct({
-	records: Schema.Array(Schema.Struct({ model: Schema.String, id: Schema.String, revision: Schema.Number }))
+	records: Schema.Array(
+		Schema.Struct({ model: Schema.String, id: Schema.String, revision: Schema.Number })
+	)
 });
 
 /** A workspace of `rows` orders, its live hub, a clerk who reads and edits them, and the database it counts. */
@@ -178,7 +192,9 @@ export const workspace = (rows: number) =>
 			query: () => clerk.wire_query({ orders: { limit: rows, lines: {} } }),
 			/** One order's title, the same width every time. */
 			edit: (i: number) =>
-				write({ 'orders.update': [{ target: target(order(i * 7919)), set: { title: `Edit  ${pad(i)}` } }] }),
+				write({
+					'orders.update': [{ target: target(order(i * 7919)), set: { title: `Edit  ${pad(i)}` } }]
+				}),
 			/** One act updating 25 orders (every order of a smaller fixture). */
 			batch: (i: number) => {
 				const n = Math.min(25, rows),
@@ -192,7 +208,9 @@ export const workspace = (rows: number) =>
 			},
 			/** The document configuration's template text. */
 			configure: (i: number) =>
-				write({ 'settings.update': [{ target: target(settings), set: { terms: `${TERMS}${pad(i)}` } }] })
+				write({
+					'settings.update': [{ target: target(settings), set: { terms: `${TERMS}${pad(i)}` } }]
+				})
 		};
 	});
 export type Fixture = Effect.Success<ReturnType<typeof workspace>>;
@@ -237,7 +255,8 @@ export const consumer = (live: LiveShape, authority: Authority) =>
 			Effect.callback<void>((resume) => {
 				const waiter = {
 					ready,
-					resume: () => resume(state.ended ? Effect.die(`live connection ${conn} ended`) : Effect.void)
+					resume: () =>
+						resume(state.ended ? Effect.die(`live connection ${conn} ended`) : Effect.void)
 				};
 				waiting.add(waiter);
 				wake();
@@ -347,7 +366,11 @@ export const cycle = (f: Fixture, read: LiveView) =>
  * `cycles` page cycles after `warmup`: the cost of each, what stays once they are done (retained live bytes, active fibers
  * and handles, against before them), and the retained heap's growth per cycle over their second half (diagnostic).
  */
-export const churn = (f: Fixture, read: LiveView, counts: { readonly warmup: number; readonly cycles: number }) =>
+export const churn = (
+	f: Fixture,
+	read: LiveView,
+	counts: { readonly warmup: number; readonly cycles: number }
+) =>
 	Effect.gen(function* () {
 		for (let i = 0; i < counts.warmup; i++) yield* cycle(f, read);
 		const before = yield* footprint(f),
@@ -420,7 +443,10 @@ export const idle = <E>(f: Fixture, consumers: readonly Consumer[], wait: Effect
 export type Metrics = Readonly<Record<string, number>>;
 const Budget = Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Number));
 /** Every scenario needs a budget and every budget a scenario: a blank budget is an open gate, not a pass. */
-export const judge = (results: Readonly<Record<string, Metrics>>, budget: Readonly<Record<string, Metrics>>) =>
+export const judge = (
+	results: Readonly<Record<string, Metrics>>,
+	budget: Readonly<Record<string, Metrics>>
+) =>
 	[...new Set([...Object.keys(results), ...Object.keys(budget)])].flatMap((name) => {
 		const result = results[name],
 			ceilings = budget[name];
@@ -428,7 +454,9 @@ export const judge = (results: Readonly<Record<string, Metrics>>, budget: Readon
 		if (ceilings === undefined) return [`${name}: no budget`];
 		return Object.entries(ceilings).flatMap(([metric, ceiling]) => {
 			const value = result[metric];
-			return value !== undefined && value <= ceiling ? [] : [`${name}.${metric}: ${value} over ${ceiling}`];
+			return value !== undefined && value <= ceiling
+				? []
+				: [`${name}.${metric}: ${value} over ${ceiling}`];
 		});
 	});
 
@@ -471,7 +499,8 @@ const reference = () => {
 const summary = (unit: number, measured: { cpu_ms: number; samples: readonly Sample[] }) => {
 	const { cpu_ms, samples } = measured,
 		ms = samples.map((s) => s.ms),
-		most = (key: 'statements' | 'trips' | 'bytes' | 'frames') => Math.max(...samples.map((s) => s[key]));
+		most = (key: 'statements' | 'trips' | 'bytes' | 'frames') =>
+			Math.max(...samples.map((s) => s[key]));
 	const p95_ms = quantile(ms, 0.95);
 	return {
 		cpu_ms: round(cpu_ms),
@@ -508,7 +537,10 @@ const suite = (sizes: readonly number[], unit: number) =>
 					const f = yield* workspace(rows),
 						page = yield* f.view(false),
 						preview = yield* f.view(true);
-					yield* scenario(`query/${rows}`, Effect.map(sampled(f, [], f.query, COUNTS), (m) => summary(unit, m)));
+					yield* scenario(
+						`query/${rows}`,
+						Effect.map(sampled(f, [], f.query, COUNTS), (m) => summary(unit, m))
+					);
 					for (const n of CONSUMERS)
 						yield* scenario(
 							`edit/${rows}/c${n}`,
@@ -520,11 +552,17 @@ const suite = (sizes: readonly number[], unit: number) =>
 						);
 					yield* scenario(
 						`batch/${rows}`,
-						Effect.map(holding(f, 1, page, (cs) => sampled(f, cs, f.batch, COUNTS)), (m) => summary(unit, m))
+						Effect.map(
+							holding(f, 1, page, (cs) => sampled(f, cs, f.batch, COUNTS)),
+							(m) => summary(unit, m)
+						)
 					);
 					yield* scenario(
 						`config/${rows}`,
-						Effect.map(holding(f, 1, preview, (cs) => sampled(f, cs, f.configure, COUNTS)), (m) => summary(unit, m))
+						Effect.map(
+							holding(f, 1, preview, (cs) => sampled(f, cs, f.configure, COUNTS)),
+							(m) => summary(unit, m)
+						)
 					);
 					yield* scenario(
 						`churn/${rows}`,
@@ -541,9 +579,12 @@ const suite = (sizes: readonly number[], unit: number) =>
 						`idle/${rows}`,
 						Effect.gen(function* () {
 							const quiet = yield* holding(f, 1, page, (pages) =>
-								holding(f, 1, preview, (previews) => idle(f, [...pages, ...previews], Effect.sleep('2 seconds')))
+								holding(f, 1, preview, (previews) =>
+									idle(f, [...pages, ...previews], Effect.sleep('2 seconds'))
+								)
 							);
-							if (quiet.heads.length > 0) yield* Effect.logWarning(`idle/${rows} ran: ${quiet.heads.join(' | ')}`);
+							if (quiet.heads.length > 0)
+								yield* Effect.logWarning(`idle/${rows} ran: ${quiet.heads.join(' | ')}`);
 							return {
 								statements: quiet.statements,
 								trips: quiet.trips,
@@ -582,7 +623,8 @@ export const main = (argv: readonly string[]) => {
 		}
 	});
 	const program = Effect.gen(function* () {
-		if (globalThis.gc === undefined) return yield* Effect.die('run with --expose-gc: retained heap needs a forced GC');
+		if (globalThis.gc === undefined)
+			return yield* Effect.die('run with --expose-gc: retained heap needs a forced GC');
 		const fs = yield* FileSystem.FileSystem;
 		const sizes = values.sizes.split(',').map(Number),
 			runs: Record<string, Metrics>[] = [],
@@ -597,7 +639,8 @@ export const main = (argv: readonly string[]) => {
 		for (const name of Object.keys(runs[0] ?? {})) {
 			const all = runs.flatMap((r) => (r[name] === undefined ? [] : [r[name]]));
 			const merged: Record<string, number> = {};
-			for (const metric of Object.keys(all[0] ?? {})) merged[metric] = median(all.map((m) => m[metric] ?? Number.NaN));
+			for (const metric of Object.keys(all[0] ?? {}))
+				merged[metric] = median(all.map((m) => m[metric] ?? Number.NaN));
 			for (const metric of ['cpu_ms', 'p95_ms'])
 				if (merged[metric] !== undefined && all.length > 1) {
 					const seen = all.map((m) => m[metric] ?? Number.NaN);
@@ -615,8 +658,9 @@ export const main = (argv: readonly string[]) => {
 			effect:
 				effect === undefined
 					? 'unknown'
-					: (yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Version))(yield* fs.readFileString(effect)))
-							.version,
+					: (yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Version))(
+							yield* fs.readFileString(effect)
+						)).version,
 			machine: `${os.cpus()[0]?.model ?? 'unknown'} x${os.availableParallelism()}, ${round(os.totalmem() / 2 ** 30, 1)} GiB, ${os.platform()} ${os.arch()}`,
 			runs: runs.length,
 			counts: { ...COUNTS, cycles: CYCLES },
@@ -628,14 +672,24 @@ export const main = (argv: readonly string[]) => {
 				Object.entries(scenarios).map(([name, m]) => [
 					name,
 					Object.fromEntries(
-						['cpu_ms', 'p50_ms', 'p95_ms', 'statements', 'live_bytes', 'frames', 'noise_cpu', 'noise_p95']
+						[
+							'cpu_ms',
+							'p50_ms',
+							'p95_ms',
+							'statements',
+							'live_bytes',
+							'frames',
+							'noise_cpu',
+							'noise_p95'
+						]
 							.filter((key) => m[key] !== undefined)
 							.map((key) => [key, m[key]])
 					)
 				])
 			)
 		);
-		if (values.out !== undefined) yield* fs.writeFileString(values.out, `${JSON.stringify(result, null, '\t')}\n`);
+		if (values.out !== undefined)
+			yield* fs.writeFileString(values.out, `${JSON.stringify(result, null, '\t')}\n`);
 		if (values.budget === undefined) return;
 		const budget = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Budget))(
 			yield* fs.readFileString(values.budget)
@@ -645,7 +699,7 @@ export const main = (argv: readonly string[]) => {
 		yield* Effect.logInfo(`every scenario is within ${values.budget}`);
 	});
 	// the kit pools its PGlite databases for reuse, and their timers would hold the process open past the result
-	NodeRuntime.runMain(program.pipe(Effect.provide(NodeFileSystem.layer)), {
+	BunRuntime.runMain(program.pipe(Effect.provide(BunFileSystem.layer)), {
 		teardown: (exit) => Runtime.defaultTeardown(exit, (code) => process.exit(code))
 	});
 };

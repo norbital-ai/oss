@@ -42,7 +42,8 @@ const manifest: EngineManifest = {
 		},
 		stints: {
 			description: 'Employments',
-			record_label: "(has(record.person_id.name) ? record.person_id.name + ' · ' : '') + record.code",
+			record_label:
+				"(has(record.person_id.name) ? record.person_id.name + ' · ' : '') + record.code",
 			fields: { code: { kind: 'text' } }
 		},
 		roster_days: {
@@ -85,7 +86,11 @@ const manifest: EngineManifest = {
 			grants: {
 				people: { queries: { default: {} } },
 				stints: { queries: { default: {} } },
-				roster_days: { queries: { default: {} }, create: { verdict: true }, update: { verdict: true } }
+				roster_days: {
+					queries: { default: {} },
+					create: { verdict: true },
+					update: { verdict: true }
+				}
 			}
 		},
 		lead: {
@@ -202,79 +207,81 @@ const fixture = Effect.gen(function* () {
 });
 
 layer(workspace)('localized approval notices and relation-based approval labels', (it) => {
-	it.effect('single and bulk relation-labelled requests carry the person name and localize approval notices for zh', () =>
-		Effect.gen(function* () {
-			const { t, approvals, lead, act, memberNotices, stints } = yield* fixture;
+	it.effect(
+		'single and bulk relation-labelled requests carry the person name and localize approval notices for zh',
+		() =>
+			Effect.gen(function* () {
+				const { t, approvals, lead, act, memberNotices, stints } = yield* fixture;
 
-			// 1. Single create: label resolves relation + target person name (Ahmad · EMP-001 · 2026-12-12) and approver notice localizes to zh
-			const single = yield* act('create', [{ stint_id: stints[0], work_date: '2026-12-12' }]);
-			if (single.kind !== 'pending_approval') throw new Error(JSON.stringify(single));
-			const boxSingle = yield* inbox(t.db, lead);
-			expect(boxSingle.requests[0]).toMatchObject({
-				id: single.request_id,
-				label: 'Ahmad · EMP-001 · 2026-12-12'
-			});
+				// 1. Single create: label resolves relation + target person name (Ahmad · EMP-001 · 2026-12-12) and approver notice localizes to zh
+				const single = yield* act('create', [{ stint_id: stints[0], work_date: '2026-12-12' }]);
+				if (single.kind !== 'pending_approval') throw new Error(JSON.stringify(single));
+				const boxSingle = yield* inbox(t.db, lead);
+				expect(boxSingle.requests[0]).toMatchObject({
+					id: single.request_id,
+					label: 'Ahmad · EMP-001 · 2026-12-12'
+				});
 
-			const leadNotes = yield* memberNotices(leadId);
-			expect(leadNotes).toHaveLength(1);
-			const firstLead = leadNotes[0];
-			if (firstLead === undefined) throw new Error('expected approver notice');
-			const alertZh = renderNoticeForLocale(
-				manifest,
-				'zh',
-				{ title: firstLead.title, body: firstLead.body, label: firstLead.link?.label },
-				firstLead.i18n
-			);
-			expect(alertZh.title).toBe('待审批 · Ahmad · EMP-001 · 2026-12-12');
-			expect(alertZh.body).toBe('主管审批：Ahmad · EMP-001 · 2026-12-12 的创建操作等待您审批。');
-			expect(alertZh.label).toBe('查看审批');
+				const leadNotes = yield* memberNotices(leadId);
+				expect(leadNotes).toHaveLength(1);
+				const firstLead = leadNotes[0];
+				if (firstLead === undefined) throw new Error('expected approver notice');
+				const alertZh = renderNoticeForLocale(
+					manifest,
+					'zh',
+					{ title: firstLead.title, body: firstLead.body, label: firstLead.link?.label },
+					firstLead.i18n
+				);
+				expect(alertZh.title).toBe('待审批 · Ahmad · EMP-001 · 2026-12-12');
+				expect(alertZh.body).toBe('主管审批：Ahmad · EMP-001 · 2026-12-12 的创建操作等待您审批。');
+				expect(alertZh.label).toBe('查看审批');
 
-			// 2. Approving sends requester a localized decision notice
-			const approved = yield* approvals.decide({
-				request_id: single.request_id,
-				decision: 'approve',
-				authority: lead,
-				now: t.clock.now()
-			});
-			expect(approved).toMatchObject({ kind: 'decided', status: 'Approved' });
-			const reqNotes = yield* memberNotices(requesterId);
-			expect(reqNotes).toHaveLength(1);
-			const firstReq = reqNotes[0];
-			if (firstReq === undefined) throw new Error('expected requester notice');
-			const decidedZh = renderNoticeForLocale(
-				manifest,
-				'zh',
-				{ title: firstReq.title, body: firstReq.body },
-				firstReq.i18n
-			);
-			expect(decidedZh.title).toBe('已批准 · Ahmad · EMP-001 · 2026-12-12');
+				// 2. Approving sends requester a localized decision notice
+				const approved = yield* approvals.decide({
+					request_id: single.request_id,
+					decision: 'approve',
+					authority: lead,
+					now: t.clock.now()
+				});
+				expect(approved).toMatchObject({ kind: 'decided', status: 'Approved' });
+				const reqNotes = yield* memberNotices(requesterId);
+				expect(reqNotes).toHaveLength(1);
+				const firstReq = reqNotes[0];
+				if (firstReq === undefined) throw new Error('expected requester notice');
+				const decidedZh = renderNoticeForLocale(
+					manifest,
+					'zh',
+					{ title: firstReq.title, body: firstReq.body },
+					firstReq.i18n
+				);
+				expect(decidedZh.title).toBe('已批准 · Ahmad · EMP-001 · 2026-12-12');
 
-			// 3. Multi-row import for 3 people summarizes who the import is for and localizes the bulk alert
-			const bulk = yield* act('import', {
-				rows: [
-					{ stint_id: stints[0], work_date: '2026-12-13' },
-					{ stint_id: stints[1], work_date: '2026-12-13' },
-					{ stint_id: stints[2], work_date: '2026-12-13' }
-				],
-				on_conflict: 'update'
-			});
-			if (bulk.kind !== 'pending_approval') throw new Error(JSON.stringify(bulk));
-			const boxBulk = yield* inbox(t.db, lead);
-			const bulkReq = boxBulk.requests.find((r) => r.id === bulk.request_id);
-			expect(bulkReq?.summary).toBe('Ahmad, Kumar +1');
+				// 3. Multi-row import for 3 people summarizes who the import is for and localizes the bulk alert
+				const bulk = yield* act('import', {
+					rows: [
+						{ stint_id: stints[0], work_date: '2026-12-13' },
+						{ stint_id: stints[1], work_date: '2026-12-13' },
+						{ stint_id: stints[2], work_date: '2026-12-13' }
+					],
+					on_conflict: 'update'
+				});
+				if (bulk.kind !== 'pending_approval') throw new Error(JSON.stringify(bulk));
+				const boxBulk = yield* inbox(t.db, lead);
+				const bulkReq = boxBulk.requests.find((r) => r.id === bulk.request_id);
+				expect(bulkReq?.summary).toBe('Ahmad, Kumar +1');
 
-			const leadNotesAfter = yield* memberNotices(leadId);
-			const bulkNote = leadNotesAfter.find((n) => n.title.includes('Import'));
-			if (bulkNote === undefined) throw new Error('expected bulk approver notice');
-			const bulkZh = renderNoticeForLocale(
-				manifest,
-				'zh',
-				{ title: bulkNote.title, body: bulkNote.body, label: bulkNote.link?.label },
-				bulkNote.i18n
-			);
-			expect(bulkZh.title).toBe('待审批 · 导入 · 3 条人员日程');
-			expect(bulkZh.body).toBe('主管审批：导入 · 3 条人员日程 等待您审批。');
-			expect(bulkZh.label).toBe('查看审批');
-		})
+				const leadNotesAfter = yield* memberNotices(leadId);
+				const bulkNote = leadNotesAfter.find((n) => n.title.includes('Import'));
+				if (bulkNote === undefined) throw new Error('expected bulk approver notice');
+				const bulkZh = renderNoticeForLocale(
+					manifest,
+					'zh',
+					{ title: bulkNote.title, body: bulkNote.body, label: bulkNote.link?.label },
+					bulkNote.i18n
+				);
+				expect(bulkZh.title).toBe('待审批 · 导入 · 3 条人员日程');
+				expect(bulkZh.body).toBe('主管审批：导入 · 3 条人员日程 等待您审批。');
+				expect(bulkZh.label).toBe('查看审批');
+			})
 	);
 });

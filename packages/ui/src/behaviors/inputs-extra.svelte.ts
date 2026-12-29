@@ -329,9 +329,15 @@ export type TriggerMenuOptions<T extends TriggerMenuItem = TriggerMenuItem> = {
 };
 
 /** Return value of `create_trigger_menu`. */
-export type TriggerMenu<T extends TriggerMenuItem = TriggerMenuItem> = ReturnType<typeof create_trigger_menu<T>>;
+export type TriggerMenu<T extends TriggerMenuItem = TriggerMenuItem> = ReturnType<
+	typeof create_trigger_menu<T>
+>;
 
-function detectTrigger(text: string, caret: number, triggers: readonly string[]): TriggerMatch | null {
+function detectTrigger(
+	text: string,
+	caret: number,
+	triggers: readonly string[]
+): TriggerMatch | null {
 	const before = text.slice(0, caret);
 	for (let i = before.length - 1; i >= 0; i--) {
 		const ch = before.charAt(i);
@@ -357,7 +363,9 @@ function detectTrigger(text: string, caret: number, triggers: readonly string[])
  * tracks caret trigger matches, fuzzy-filters items, supports nested sub-menus (`children`),
  * keyboard navigation (`ArrowUp`/`ArrowDown`/`Enter`/`Tab`/`Escape`), and floating anchor positioning.
  */
-export function create_trigger_menu<T extends TriggerMenuItem = TriggerMenuItem>(options: TriggerMenuOptions<T>) {
+export function create_trigger_menu<T extends TriggerMenuItem = TriggerMenuItem>(
+	options: TriggerMenuOptions<T>
+) {
 	type TriggerSession = {
 		readonly match: TriggerMatch;
 		readonly path: readonly T[];
@@ -491,16 +499,21 @@ export function create_trigger_menu<T extends TriggerMenuItem = TriggerMenuItem>
 			return {
 				'aria-expanded': open,
 				'aria-haspopup': 'listbox' as const,
-				'aria-activedescendant': open && active !== undefined ? `trigger-opt-${active.id}` : undefined,
+				'aria-activedescendant':
+					open && active !== undefined ? `trigger-opt-${active.id}` : undefined,
 				oninput: (event: Event) => {
-					if (event.currentTarget instanceof HTMLInputElement || event.currentTarget instanceof HTMLTextAreaElement) {
+					if (
+						event.currentTarget instanceof HTMLInputElement ||
+						event.currentTarget instanceof HTMLTextAreaElement
+					) {
 						syncFromField(event.currentTarget);
 					}
 				},
 				onkeyup: (event: KeyboardEvent) => {
 					if (
 						(event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
-						(event.currentTarget instanceof HTMLInputElement || event.currentTarget instanceof HTMLTextAreaElement)
+						(event.currentTarget instanceof HTMLInputElement ||
+							event.currentTarget instanceof HTMLTextAreaElement)
 					) {
 						syncFromField(event.currentTarget);
 					}
@@ -668,7 +681,10 @@ export type FileDropzoneOptions = {
 	/** Disabled state. */
 	readonly disabled?: () => boolean;
 	/** Called with validated accepted and rejected files. */
-	readonly on_files: (result: { readonly accepted: readonly File[]; readonly rejected: readonly RejectedFile[] }) => void;
+	readonly on_files: (result: {
+		readonly accepted: readonly File[];
+		readonly rejected: readonly RejectedFile[];
+	}) => void;
 };
 
 /** Return value of `create_file_dropzone`. */

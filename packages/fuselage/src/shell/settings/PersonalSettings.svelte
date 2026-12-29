@@ -5,12 +5,14 @@
 -->
 <script lang="ts">
 	import { Effect } from 'effect';
-	import { Button, Icon, Tabs, cn, type UiContext } from '@norbital-ai/ui';
+	import { onMount } from 'svelte';
+	import { Button, Icon, Qr, Tabs, cn, type UiContext } from '@norbital-ai/ui';
 	import { create_radio_group } from '@norbital-ai/ui/behaviors';
 	import { Inline, Scroll, Stack } from '@norbital-ai/ui/layout';
 	import type { ShellApi } from '../api-types.ts';
 	import { LOCALES, languageLabel } from '../i18n.ts';
-	import { based, type PersonalSettingsSubRoute, type ShellBoot } from '../nav.ts';
+	import { buildInstallUrl } from '../install-device.kernel.ts';
+	import { base, based, type PersonalSettingsSubRoute, type ShellBoot } from '../nav.ts';
 	import type { SoundStatus } from '../sounds.ts';
 	import { THEMES, type Theme } from '../theme.ts';
 	import Memory from '../agent/Memory.svelte';
@@ -71,9 +73,7 @@
 		if (exact !== undefined) return exact;
 		const primary = norm.split('-')[0] ?? norm;
 		return (
-			availableLanguages.find((l) => l.toLowerCase() === primary) ??
-			availableLanguages[0] ??
-			'en'
+			availableLanguages.find((l) => l.toLowerCase() === primary) ?? availableLanguages[0] ?? 'en'
 		);
 	});
 	const langRadio = create_radio_group({
@@ -112,12 +112,53 @@
 		return list;
 	});
 	const activeTab = $derived(availableTabs.includes(sub.kind) ? sub.kind : 'preferences');
+
+	type CopyState =
+		{ readonly _tag: 'idle' } | { readonly _tag: 'copied' } | { readonly _tag: 'failed' };
+
+	let copyState = $state<CopyState>({ _tag: 'idle' });
+	let copyTimer: ReturnType<typeof setTimeout> | undefined;
+
+	onMount(() => {
+		return () => {
+			if (copyTimer !== undefined) clearTimeout(copyTimer);
+		};
+	});
+
+	const installUrl = $derived(
+		typeof location === 'undefined'
+			? buildInstallUrl('', base())
+			: buildInstallUrl(location.origin, base())
+	);
+
+	async function copyInstallLink(): Promise<void> {
+		if (copyTimer !== undefined) {
+			clearTimeout(copyTimer);
+			copyTimer = undefined;
+		}
+		let ok = false;
+		if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText !== undefined) {
+			try {
+				await navigator.clipboard.writeText(installUrl);
+				ok = true;
+			} catch (error) {
+				console.warn('[fuselage] Clipboard write failed:', error);
+			}
+		}
+		copyState = ok ? { _tag: 'copied' } : { _tag: 'failed' };
+		copyTimer = setTimeout(() => {
+			copyState = { _tag: 'idle' };
+			copyTimer = undefined;
+		}, 2500);
+	}
 </script>
 
 {#snippet preferencesTab()}
 	<Scroll name="personal-preferences" size="fill">
 		<div class="flex w-full flex-col gap-5 pb-4 text-xs">
-			<div class={cn('grid gap-5', availableLanguages.length > 1 && 'md:grid-cols-2 md:items-start')}>
+			<div
+				class={cn('grid gap-5', availableLanguages.length > 1 && 'md:grid-cols-2 md:items-start')}
+			>
 				{#if availableLanguages.length > 1}
 					<section class="flex flex-col gap-2">
 						<p class="text-overline">{t('Language')}</p>
@@ -135,11 +176,16 @@
 									type="button"
 									class={cn(
 										'flex items-center justify-between gap-2 rounded-control border px-3 py-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-										selected ? 'border-primary bg-accent/60 font-medium' : 'border-border hover:bg-accent/40'
+										selected
+											? 'border-primary bg-accent/60 font-medium'
+											: 'border-border hover:bg-accent/40'
 									)}
 								>
 									<span class="truncate">{languageLabel(code)}</span>
-									{#if selected}<Icon name="lucide:check" class="size-3.5 shrink-0 text-primary" />{/if}
+									{#if selected}<Icon
+											name="lucide:check"
+											class="size-3.5 shrink-0 text-primary"
+										/>{/if}
 								</button>
 							{/each}
 						</div>
@@ -162,7 +208,9 @@
 								type="button"
 								class={cn(
 									'flex items-center justify-center gap-2 rounded-control border px-3 py-2 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-									selected ? 'border-primary bg-accent/60 font-medium' : 'border-border hover:bg-accent/40'
+									selected
+										? 'border-primary bg-accent/60 font-medium'
+										: 'border-border hover:bg-accent/40'
 								)}
 							>
 								<Icon name={THEME_ICON[x]} class="size-3.5 shrink-0" />
@@ -182,6 +230,90 @@
 					on_test={on_test_sound}
 					{t}
 				/>
+			</div>
+
+			<div class="border-t border-border/60 pt-4">
+				<section class="flex flex-col gap-3" data-personal-install-phone>
+					<p class="text-overline">{t('Install on phone')}</p>
+					<div class="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
+						<!-- Scanners need a white quiet zone, so the code stays on white in both themes. -->
+						<div class="shrink-0 rounded-lg border border-border/60 bg-white p-2 shadow-xs">
+							<Qr
+								value={installUrl}
+								size={148}
+								alt={t('QR code to install this workspace on your phone')}
+								class="block rounded-xs"
+							/>
+						</div>
+						<div class="flex min-w-0 flex-1 flex-col gap-2">
+							<p class="font-medium text-foreground">{t('Open this workspace as an app')}</p>
+							<p class="text-meta">
+								{t(
+									'Scan with your phone camera to install this workspace as an app. Instructions adapt automatically for iPhone and Android.'
+								)}
+							</p>
+							<div class="flex flex-wrap items-center gap-2 pt-0.5">
+								<Button
+									type="button"
+									variant="outline"
+									class="min-h-11 touch-manipulation sm:min-h-8"
+									onclick={() => void copyInstallLink()}
+									data-personal-install-copy
+								>
+									<span class="grid place-items-center">
+										<span
+											class={cn(
+												'col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5',
+												copyState._tag !== 'idle' && 'invisible'
+											)}
+											aria-hidden={copyState._tag !== 'idle'}
+										>
+											<Icon name="lucide:copy" class="size-3.5 shrink-0" />
+											<span>{t('Copy link')}</span>
+										</span>
+										<span
+											class={cn(
+												'col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5',
+												copyState._tag !== 'copied' && 'invisible'
+											)}
+											aria-hidden={copyState._tag !== 'copied'}
+										>
+											<Icon name="lucide:check" class="size-3.5 shrink-0 text-success" />
+											<span>{t('Link copied')}</span>
+										</span>
+										<span
+											class={cn(
+												'col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5',
+												copyState._tag !== 'failed' && 'invisible'
+											)}
+											aria-hidden={copyState._tag !== 'failed'}
+										>
+											<Icon name="lucide:info" class="size-3.5 shrink-0 text-destructive" />
+											<span>{t('Could not copy link')}</span>
+										</span>
+									</span>
+								</Button>
+								<Button
+									type="button"
+									variant="outline"
+									class="min-h-11 touch-manipulation sm:min-h-8"
+									onclick={() => on_navigate('/install')}
+									data-personal-install-guide
+								>
+									<Icon name="lucide:smartphone" class="size-3.5 shrink-0" />
+									<span>{t('Open install guide')}</span>
+								</Button>
+							</div>
+							<span class="sr-only" aria-live="polite">
+								{#if copyState._tag === 'copied'}
+									{t('Link copied')}
+								{:else if copyState._tag === 'failed'}
+									{t('Could not copy link')}
+								{/if}
+							</span>
+						</div>
+					</div>
+				</section>
 			</div>
 		</div>
 	</Scroll>
@@ -208,18 +340,18 @@
 		{ctx}
 		{api}
 		load={() =>
-			api.agent
-				.memory()
-				.pipe(
-					Effect.map(({ notes }) => ({
-						notes: notes.filter((note) => note.scope === 'personal')
-					}))
-				)}
+			api.agent.memory().pipe(
+				Effect.map(({ notes }) => ({
+					notes: notes.filter((note) => note.scope === 'personal')
+				}))
+			)}
 		create="personal"
 		selected={sub.kind === 'memory' ? (sub.id ?? null) : null}
 		on_select={(id) =>
 			on_navigate(
-				id === null ? '/personal/settings/memory' : `/personal/settings/memory/${encodeURIComponent(id)}`
+				id === null
+					? '/personal/settings/memory'
+					: `/personal/settings/memory/${encodeURIComponent(id)}`
 			)}
 		about="Norbius reads these in every chat with you. Your administrators can see and manage them too, and you can ask Norbius to remember or forget something."
 		{locale}
@@ -230,7 +362,10 @@
 {#snippet browserTab()}
 	{#if browser !== undefined}
 		<Scroll name="personal-browser" size="fill">
-			<section class="flex w-full flex-wrap items-center justify-between gap-3 pb-4 text-xs" data-browser-sign-ins>
+			<section
+				class="flex w-full flex-wrap items-center justify-between gap-3 pb-4 text-xs"
+				data-browser-sign-ins
+			>
 				<Inline align="start" gap="sm" class="min-w-0 flex-1">
 					<Icon name="lucide:globe" class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
 					<Stack gap="xs" class="min-w-0 flex-1">
@@ -263,15 +398,34 @@
 		value={activeTab}
 		on_value_change={(next) => on_navigate(`/personal/settings/${next}`)}
 		tabs={[
-			{ name: 'preferences', title: t('Preferences'), icon: 'lucide:sliders-horizontal', body: preferencesTab },
+			{
+				name: 'preferences',
+				title: t('Preferences'),
+				icon: 'lucide:sliders-horizontal',
+				body: preferencesTab
+			},
 			...(notifications !== undefined
-				? [{ name: 'notifications', title: t('Notifications'), icon: 'lucide:bell', body: notificationsTab }]
+				? [
+						{
+							name: 'notifications',
+							title: t('Notifications'),
+							icon: 'lucide:bell',
+							body: notificationsTab
+						}
+					]
 				: []),
 			...(has_memory
 				? [{ name: 'memory', title: t('Memory'), icon: 'lucide:brain', body: memoryTab }]
 				: []),
 			...(browser !== undefined
-				? [{ name: 'browser', title: t('Browser sign-ins'), icon: 'lucide:globe', body: browserTab }]
+				? [
+						{
+							name: 'browser',
+							title: t('Browser sign-ins'),
+							icon: 'lucide:globe',
+							body: browserTab
+						}
+					]
 				: [])
 		]}
 	/>

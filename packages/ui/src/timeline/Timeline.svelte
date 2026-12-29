@@ -54,7 +54,12 @@ always-visible content below.
 		return e.current ? 'border-brand text-brand' : 'text-muted-foreground';
 	};
 	type TimelineRow =
-		| { readonly kind: 'group'; readonly key: string; readonly label: string; readonly first: boolean }
+		| {
+				readonly kind: 'group';
+				readonly key: string;
+				readonly label: string;
+				readonly first: boolean;
+		  }
 		| {
 				readonly kind: 'entry';
 				readonly key: string;
@@ -124,20 +129,26 @@ always-visible content below.
 	});
 
 	const t = ui_text();
-	register_shortcut_scope('timeline', () => t('timelineShortcuts'), () =>
-		interactiveKeys.length === 0
-			? []
-			: [
-					{ keys: 'j', label: t('timelineKeyNext') },
-					{ keys: 'k', label: t('timelineKeyPrev') },
-					{ keys: 'Home', label: t('timelineKeyFirst') },
-					{ keys: 'End', label: t('timelineKeyLast') }
-				]
+	register_shortcut_scope(
+		'timeline',
+		() => t('timelineShortcuts'),
+		() =>
+			interactiveKeys.length === 0
+				? []
+				: [
+						{ keys: 'j', label: t('timelineKeyNext') },
+						{ keys: 'k', label: t('timelineKeyPrev') },
+						{ keys: 'Home', label: t('timelineKeyFirst') },
+						{ keys: 'End', label: t('timelineKeyLast') }
+					]
 	);
 
 	function onTimelineKeydown(e: KeyboardEvent): void {
 		if (e.metaKey || e.ctrlKey || e.altKey) return;
-		if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]'))
+		if (
+			e.target instanceof Element &&
+			e.target.closest('input, textarea, select, [contenteditable]')
+		)
 			return;
 		if (interactiveKeys.length === 0) return;
 
@@ -193,7 +204,12 @@ always-visible content below.
 		onkeydown={onTimelineKeydown}
 	>
 		{#if win.on}
-			<li aria-hidden="true" class="shrink-0" {@attach win.anchor} style:height="{win.before}px"></li>
+			<li
+				aria-hidden="true"
+				class="shrink-0"
+				{@attach win.anchor}
+				style:height="{win.before}px"
+			></li>
 		{/if}
 		{#each visibleRows as row (row.key)}
 			{#if row.kind === 'group'}
@@ -206,18 +222,13 @@ always-visible content below.
 							aria-hidden="true"
 							class="bg-border absolute top-0 left-2.5 h-3 w-px"
 						></span>{/if}
-					<span
-						aria-hidden="true"
-						class="bg-border absolute top-5 bottom-0 left-2.5 w-px"
-					></span>
-					<span
-						class="relative grid size-5 shrink-0 place-items-center"
-						aria-hidden="true"
-					>
+					<span aria-hidden="true" class="bg-border absolute top-5 bottom-0 left-2.5 w-px"></span>
+					<span class="relative grid size-5 shrink-0 place-items-center" aria-hidden="true">
 						<span class="bg-background border-border size-2 rounded-full border-2"></span>
 					</span>
-					<span class="min-w-0 truncate text-xs font-semibold text-muted-foreground" data-group-label
-						>{row.label}</span
+					<span
+						class="min-w-0 truncate text-xs font-semibold text-muted-foreground"
+						data-group-label>{row.label}</span
 					>
 				</li>
 			{:else}
@@ -289,7 +300,11 @@ always-visible content below.
 					</div>
 					{#if showItem}
 						<!-- Align body directly with the entry header (size-5 node + gap-2.5 = 1.875rem). -->
-						<div transition:disclosure_slide class="mt-2 min-w-0 ps-[1.875rem] empty:hidden" data-timeline-body>
+						<div
+							transition:disclosure_slide
+							class="mt-2 min-w-0 ps-[1.875rem] empty:hidden"
+							data-timeline-body
+						>
 							{@render item(e)}
 						</div>
 					{/if}
@@ -352,11 +367,16 @@ always-visible content below.
 					>{parts.join(' · ')}</span
 				>{/if}
 			{#if e.mark}
-				{#if e.mark.variant !== undefined}<Badge variant={e.mark.variant} class="max-w-full" data-mark
-						><span class="truncate">{e.mark.text}</span></Badge
+				{#if e.mark.variant !== undefined}<Badge
+						variant={e.mark.variant}
+						class="max-w-full"
+						data-mark><span class="truncate">{e.mark.text}</span></Badge
 					>
 				{:else}<span
-						class={['text-meta ml-auto min-w-0 truncate', e.mark.warn ? 'text-tone-warning-text' : 'text-brand-text']}
+						class={[
+							'text-meta ml-auto min-w-0 truncate',
+							e.mark.warn ? 'text-tone-warning-text' : 'text-brand-text'
+						]}
 						data-mark>{e.mark.text}</span
 					>{/if}
 			{/if}
@@ -365,11 +385,16 @@ always-visible content below.
 		<span class="text-meta flex min-h-5 items-center gap-2">
 			<span class="min-w-0 flex-1 truncate" data-line>{parts.join(' · ')}</span>
 			{#if e.mark}
-				{#if e.mark.variant !== undefined}<Badge variant={e.mark.variant} class="max-w-1/2" data-mark
-						><span class="truncate">{e.mark.text}</span></Badge
+				{#if e.mark.variant !== undefined}<Badge
+						variant={e.mark.variant}
+						class="max-w-1/2"
+						data-mark><span class="truncate">{e.mark.text}</span></Badge
 					>
 				{:else}<span
-						class={['max-w-1/2 truncate', e.mark.warn ? 'text-tone-warning-text' : 'text-brand-text']}
+						class={[
+							'max-w-1/2 truncate',
+							e.mark.warn ? 'text-tone-warning-text' : 'text-brand-text'
+						]}
 						data-mark>{e.mark.text}</span
 					>{/if}
 			{/if}

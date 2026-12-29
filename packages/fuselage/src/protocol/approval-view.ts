@@ -56,7 +56,13 @@ export const ApprovalLogFields = {
 const Who = Schema.Struct({ ref: Schema.String, name: Schema.NullOr(Schema.String) });
 const Operation = Schema.Literals(['create', 'update', 'delete']);
 /** The verb of the act a request holds: a row verb, or an `upsert` or `import` whose rows each say what it did to them. */
-export const ApprovalVerbSchema = Schema.Literals(['create', 'update', 'delete', 'upsert', 'import']);
+export const ApprovalVerbSchema = Schema.Literals([
+	'create',
+	'update',
+	'delete',
+	'upsert',
+	'import'
+]);
 const Names = Schema.Record(Schema.String, Schema.String);
 /** The request and its history as the viewer is allowed to read them. */
 export const ApprovalViewSchema = Schema.Struct({
@@ -90,8 +96,11 @@ export const ApprovalViewSchema = Schema.Struct({
 			model: Schema.String,
 			id: Schema.String,
 			op: Operation,
+			rebased: Schema.optionalKey(Schema.Literal(true)),
 			changes: Schema.optionalKey(
-				Schema.Array(Schema.Struct({ field: Schema.String, before: Schema.Json, after: Schema.Json }))
+				Schema.Array(
+					Schema.Struct({ field: Schema.String, before: Schema.Json, after: Schema.Json })
+				)
 			)
 		})
 	),

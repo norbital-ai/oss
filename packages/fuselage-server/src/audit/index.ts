@@ -18,14 +18,30 @@ import type { Sql, StoreError } from '@norbital-ai/store';
 import { log_statements } from './log/statements.ts';
 import { apply_audit_migrations, read_audit_migrations } from './migrations.ts';
 import { PgliteDb, Pristine } from '@norbital-ai/host-api/node';
-import { StoredAuditSummary, StoredAuditRecord, StoredAuditPreparedRecord, storedAuditEvent, auditSummary, auditRecord, auditPreparedRecord } from './storage.ts';
+import {
+	guardAuditLifecyclePhase,
+	sliceAuditPage,
+	validateAuditCursor,
+	type AuditOperation
+} from './chain.kernel.ts';
+import {
+	StoredAuditSummary,
+	StoredAuditRecord,
+	StoredAuditPreparedRecord,
+	storedAuditEvent,
+	auditSummary,
+	auditRecord,
+	auditPreparedRecord
+} from './storage.ts';
 
 const Cursor = Schema.Struct({
 	fingerprint: Schema.String,
 	at: Schema.String,
 	id: Schema.NonEmptyString
 });
-const PageRows = Schema.Array(Schema.Struct({ summary: StoredAuditSummary, position: Schema.String }));
+const PageRows = Schema.Array(
+	Schema.Struct({ summary: StoredAuditSummary, position: Schema.String })
+);
 const PendingRows = Schema.Array(
 	Schema.Struct({ record: StoredAuditPreparedRecord, position: Schema.String })
 );
@@ -62,11 +78,11 @@ const readCursor = (after: string, fingerprint: string) => {
 	const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(Cursor))(
 		Buffer.from(after, 'base64url').toString('utf8')
 	);
-	return Option.isNone(decoded) ||
-		decoded.value.fingerprint !== fingerprint ||
-		!instant(decoded.value.at)
+	return Option.isNone(decoded) || !validateAuditCursor(decoded.value, fingerprint)
 		? Effect.fail(
-				FacilityFailure.invalid('The audit cursor is invalid or belongs to another query or workspace.')
+				FacilityFailure.invalid(
+					'The audit cursor is invalid or belongs to another query or workspace.'
+				)
 			)
 		: Effect.succeed(decoded.value);
 };
@@ -132,10 +148,7 @@ const open_audit = (directory: string) =>
 			return opened;
 		}).pipe(
 			Effect.onError(() =>
-				Effect.tryPromise(() => pg.close()).pipe(
-					Effect.tapCause(Effect.logWarning),
-					Effect.ignore
-				)
+				Effect.tryPromise(() => pg.close()).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
 			)
 		);
 	});
@@ -154,15 +167,19 @@ export const local_audit = Effect.fn('server.local_audit')(function* (dataDir: s
 		).pipe(Effect.provideService(Scope.Scope, dbScope))
 	);
 	/** The port's one adapter: a call runs once, failing with its own typed error. */
-	const use = <A, E>(signal: AbortSignal, body: (opened: Opened) => Effect.Effect<A, E>): Promise<A> => {
-		if (Ref.getUnsafe(closed))
+	const use = <A, E>(
+		op: AuditOperation,
+		signal: AbortSignal,
+		body: (opened: Opened) => Effect.Effect<A, E>
+	): Promise<A> => {
+		if (!guardAuditLifecyclePhase(Ref.getUnsafe(closed) ? 'closed' : 'open', op))
 			return Promise.reject(
 				new Unavailable({ facility: 'audit', reason: 'The local audit database is closed.' })
 			);
 		return runtime(
 			Effect.result(
 				Effect.gen(function* () {
-					if (yield* Ref.get(closed))
+					if (!guardAuditLifecyclePhase((yield* Ref.get(closed)) ? 'closed' : 'open', op))
 						return yield* Effect.fail(
 							new Unavailable({ facility: 'audit', reason: 'The local audit database is closed.' })
 						);
@@ -178,7 +195,7 @@ export const local_audit = Effect.fn('server.local_audit')(function* (dataDir: s
 	const port: AuditPort = {
 		mode: 'durable',
 		append: (input, signal) =>
-			use(signal, ({ pg, commands }) =>
+			use('append', signal, ({ pg, commands }) =>
 				Effect.gen(function* () {
 					const events = yield* decodeAs(Schema.Array(AuditEvent), 'invalid')(input);
 					if (events.some((event) => !instant(event.at)))
@@ -188,20 +205,29 @@ export const local_audit = Effect.fn('server.local_audit')(function* (dataDir: s
 					if (events.length === 0) return [];
 					yield* execute(pg, commands.append([], events.map(storedAuditEvent)));
 					// each event's recording time, so the caller needs no `detail` call for it
-					const recorded = yield* execute(pg, commands.recorded([], events.map((event) => event.id))).pipe(
-						Effect.flatMap((result) => decodeAs(RecordedRows, 'upstream')(result.rows))
-					);
+					const recorded = yield* execute(
+						pg,
+						commands.recorded(
+							[],
+							events.map((event) => event.id)
+						)
+					).pipe(Effect.flatMap((result) => decodeAs(RecordedRows, 'upstream')(result.rows)));
 					const at = new Map(recorded.map((row) => [row.id, row.recorded_at]));
 					return yield* Effect.forEach(events, (event) => {
 						const time = at.get(event.id);
 						return time === undefined
-							? Effect.fail(new FacilityFailure({ kind: 'upstream', message: 'An appended audit event was not recorded.' }))
+							? Effect.fail(
+									new FacilityFailure({
+										kind: 'upstream',
+										message: 'An appended audit event was not recorded.'
+									})
+								)
 							: Effect.succeed(time);
 					});
 				})
 			),
 		query: (input, signal) =>
-			use(signal, ({ pg, scope, commands }) =>
+			use('query', signal, ({ pg, scope, commands }) =>
 				Effect.gen(function* () {
 					const x = yield* decodeAs(AuditQuery, 'invalid')(input),
 						order = x.order ?? 'newest',
@@ -222,8 +248,7 @@ export const local_audit = Effect.fn('server.local_audit')(function* (dataDir: s
 						invocation: x.invocation ?? null,
 						run: x.run ?? null
 					});
-					const after =
-						x.after === undefined ? undefined : yield* readCursor(x.after, fingerprint);
+					const after = x.after === undefined ? undefined : yield* readCursor(x.after, fingerprint);
 					const filters: ReadonlyArray<readonly [readonly string[], string | undefined]> = [
 						[['actor', 'kind'], x.actor_kind],
 						[['actor', 'id'], x.actor_id],
@@ -249,44 +274,43 @@ export const local_audit = Effect.fn('server.local_audit')(function* (dataDir: s
 							)
 						})
 					);
-					const rows = yield* decodeAs(PageRows, 'upstream')(result.rows),
-						page = rows.slice(0, limit),
-						last = page.at(-1);
+					const rows = yield* decodeAs(PageRows, 'upstream')(result.rows);
+					const { page, hasMore } = sliceAuditPage(rows, limit);
+					const last = page.at(-1);
 					return {
 						rows: page.map((row) => auditSummary(row.summary)),
 						next:
-							rows.length <= limit || last === undefined
+							!hasMore || last === undefined
 								? null
 								: cursorOf(fingerprint, last.position, last.summary.id)
 					};
 				})
 			),
 		detail: (id, signal) =>
-			use(signal, ({ pg, commands }) =>
+			use('detail', signal, ({ pg, commands }) =>
 				execute(pg, commands.detail([], id)).pipe(
 					Effect.flatMap((result) => decodeAs(DetailRows, 'upstream')(result.rows)),
 					Effect.map(([row]) => (row === undefined ? null : auditRecord(row.record)))
 				)
 			),
 		pending: (input, signal) =>
-			use(signal, ({ pg, scope, commands }) =>
+			use('pending', signal, ({ pg, scope, commands }) =>
 				Effect.gen(function* () {
 					const x = yield* decodeAs(AuditPendingQuery, 'invalid')(input),
 						limit = x.limit ?? 100;
 					const fingerprint = fingerprintOf(scope, 'pending');
-					const after =
-						x.after === undefined ? undefined : yield* readCursor(x.after, fingerprint);
+					const after = x.after === undefined ? undefined : yield* readCursor(x.after, fingerprint);
 					const result = yield* execute(
 						pg,
 						commands.pending([], { limit, ...(after === undefined ? {} : { after }) })
 					);
-					const rows = yield* decodeAs(PendingRows, 'upstream')(result.rows),
-						page = rows.slice(0, limit),
-						last = page.at(-1);
+					const rows = yield* decodeAs(PendingRows, 'upstream')(result.rows);
+					const { page, hasMore } = sliceAuditPage(rows, limit);
+					const last = page.at(-1);
 					return {
 						rows: page.map((row) => auditPreparedRecord(row.record)),
 						next:
-							rows.length <= limit || last === undefined
+							!hasMore || last === undefined
 								? null
 								: cursorOf(fingerprint, last.position, last.record.id)
 					};

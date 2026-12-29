@@ -450,12 +450,16 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		});
 	}
 
-	register_shortcut_scope('map', () => msg(fuselage, 'map.shortcuts'), () => [
-		...(interactive ? [{ keys: 'shift+drag', label: msg(fuselage, 'map.keyLasso') }] : []),
-		...(picked.size > 0 || selected !== null || lassoMode
-			? [{ keys: 'Escape', label: msg(fuselage, 'table.clearSelection') }]
-			: [])
-	]);
+	register_shortcut_scope(
+		'map',
+		() => msg(fuselage, 'map.shortcuts'),
+		() => [
+			...(interactive ? [{ keys: 'shift+drag', label: msg(fuselage, 'map.keyLasso') }] : []),
+			...(picked.size > 0 || selected !== null || lassoMode
+				? [{ keys: 'Escape', label: msg(fuselage, 'table.clearSelection') }]
+				: [])
+		]
+	);
 
 	let stopIds = $state<string[]>([]);
 	const stops = $derived(stopIds.flatMap((id) => points.find((p) => p.id === id) ?? []));
@@ -542,12 +546,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	];
 
 	function fit() {
-		const all = [
-			...points,
-			...overlays,
-			...pins,
-			...routes.flatMap((r) => r.points)
-		];
+		const all = [...points, ...overlays, ...pins, ...routes.flatMap((r) => r.points)];
 		// unanimated: an animation still running when the view unmounts writes to a removed map
 		if (map !== undefined && all.length > 0)
 			map.fitBounds(bounds(all), { maxZoom: 15, padding: 48, animate: false });
@@ -828,23 +827,25 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 						{/each}
 						{#each routes as r (r.id)}
 							{#if r.points.length >= 2}
-								{@const pts = r.points.map((pt) => {
-									const p = xy(pt.lat, pt.lng);
-									return `${p.x},${p.y}`;
-								}).join(' ')}
+								{@const pts = r.points
+									.map((pt) => {
+										const p = xy(pt.lat, pt.lng);
+										return `${p.x},${p.y}`;
+									})
+									.join(' ')}
 								{@const stroke = r.color ?? 'var(--brand)'}
 								<polyline
 									class="map-route-glow"
 									points={pts}
 									fill="none"
-									style:stroke={stroke}
+									style:stroke
 									data-map-polyline={r.id}
 								/>
 								<polyline
 									class="map-route"
 									points={pts}
 									fill="none"
-									style:stroke={stroke}
+									style:stroke
 									stroke-dasharray={r.dashed ? '6 4' : undefined}
 								/>
 							{/if}
@@ -861,10 +862,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 									style:top="{pos.y}px"
 									data-map-route-stop="{r.id}:{pt.sequence}"
 								>
-									<span
-										class="map-route-seq"
-										style:background={stroke}
-									>{pt.sequence}</span>
+									<span class="map-route-seq" style:background={stroke}>{pt.sequence}</span>
 									{#if pt.label}<span class="map-pill">{pt.label}</span>{/if}
 								</span>
 							{/if}
@@ -887,12 +885,12 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 									pin.on_click?.();
 								}}
 							>
-								<span
-									class="map-pin-dot"
-									style:border-color={pinColor}
-									style:color={pinColor}
-								>{pin.badge ?? initial(pin.label ?? '')}</span>
-								{#if pin.label}<span class="map-pill" class:map-pill-quiet={pin.badge !== undefined}>{pin.label}</span>{/if}
+								<span class="map-pin-dot" style:border-color={pinColor} style:color={pinColor}
+									>{pin.badge ?? initial(pin.label ?? '')}</span
+								>
+								{#if pin.label}<span class="map-pill" class:map-pill-quiet={pin.badge !== undefined}
+										>{pin.label}</span
+									>{/if}
 							</button>
 						{:else}
 							<span
@@ -901,12 +899,12 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 								style:top="{pos.y}px"
 								data-map-pin={pin.id}
 							>
-								<span
-									class="map-pin-dot"
-									style:border-color={pinColor}
-									style:color={pinColor}
-								>{pin.badge ?? initial(pin.label ?? '')}</span>
-								{#if pin.label}<span class="map-pill" class:map-pill-quiet={pin.badge !== undefined}>{pin.label}</span>{/if}
+								<span class="map-pin-dot" style:border-color={pinColor} style:color={pinColor}
+									>{pin.badge ?? initial(pin.label ?? '')}</span
+								>
+								{#if pin.label}<span class="map-pill" class:map-pill-quiet={pin.badge !== undefined}
+										>{pin.label}</span
+									>{/if}
 							</span>
 						{/if}
 					{/each}
@@ -917,7 +915,9 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 							{#if o.text}<span class="map-pill">{o.text}</span>{/if}
 						</span>
 					{/each}
-					{#each groups as group (group.kind === 'single' ? group.place.id : group.places.map((p) => p.id).join())}
+					{#each groups as group (group.kind === 'single' ? group.place.id : group.places
+								.map((p) => p.id)
+								.join())}
 						{#if group.kind === 'cluster'}
 							{@const c = centre(group.places)}
 							{@const at = xy(c.lat, c.lng)}
@@ -1114,7 +1114,11 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 				{:else}
 					{@render canvas()}
 				{/if}
-				{#if mapState.kind === 'failed'}<p role="alert" class="text-destructive text-xs" data-map-error="init">
+				{#if mapState.kind === 'failed'}<p
+						role="alert"
+						class="text-destructive text-xs"
+						data-map-error="init"
+					>
 						{t('mapUnavailable')}
 					</p>{:else if mapState.kind === 'ready' && mapState.tiles_failed}<p
 						class="text-muted-foreground text-xs"
@@ -1122,7 +1126,10 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 					>
 						{msg(fuselage, 'map.tiles')}
 					</p>{/if}
-				{#if points.length === 0 && pins.length === 0 && routes.length === 0 && overlays.length === 0}<p class="text-muted-foreground text-sm" data-read="empty">
+				{#if points.length === 0 && pins.length === 0 && routes.length === 0 && overlays.length === 0}<p
+						class="text-muted-foreground text-sm"
+						data-read="empty"
+					>
 						{msg(fuselage, 'map.empty')}
 					</p>{/if}
 				{#if failed && !list}<ul class="text-sm">

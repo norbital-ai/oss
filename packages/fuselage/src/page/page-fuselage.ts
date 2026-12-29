@@ -204,11 +204,16 @@ export interface PageFuselage extends Writer<Running, ProtocolFailed> {
 	 * its body wrote before that stands. A public page's visitor makes only the calls its public policies name, each
 	 * counted against its `act` limit; any other start is refused `forbidden`.
 	 */
-	run<const A extends string, const Batch extends readonly Given<StartInput<NoInfer<A>>>[] = readonly Given<StartInput<A>>[]>(
+	run<
+		const A extends string,
+		const Batch extends readonly Given<StartInput<NoInfer<A>>>[] = readonly Given<StartInput<A>>[]
+	>(
 		automation: Is<A, AutomationName>,
-		input: NoInfer<Given<StartInput<A>>> | (AutomationSpecOf<A> extends { mode: 'call' }
-			? never
-			: Batch & (Batch extends readonly [] ? never : unknown))
+		input:
+			| NoInfer<Given<StartInput<A>>>
+			| (AutomationSpecOf<A> extends { mode: 'call' }
+					? never
+					: Batch & (Batch extends readonly [] ? never : unknown))
 	): AutomationSpecOf<A> extends { mode: 'call' }
 		? PageCall<StartOutput<A>, ActRefused | ActConflict | ActUnknown | ProtocolFailed> & {
 				readonly mode: 'call';
@@ -293,7 +298,10 @@ export interface PageFuselage extends Writer<Running, ProtocolFailed> {
 	 * is none (yet). `row.title` stays the original, which is what to copy, print and save.
 	 * @example <h2>{ctx.text(job, 'title')}</h2>
 	 */
-	text<R extends { readonly id: string; readonly $i18n?: RowTranslations }, F extends keyof R & string>(
+	text<
+		R extends { readonly id: string; readonly $i18n?: RowTranslations },
+		F extends keyof R & string
+	>(
 		row: R,
 		field: F
 	): string | R[F];

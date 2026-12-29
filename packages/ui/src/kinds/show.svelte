@@ -97,7 +97,9 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 	const field = $derived(field_entry(kind, host));
 	// blank text is no value: every empty field reads the same "—", unless a custom renderer shows it
 	const held = (value: Value | undefined): Value =>
-		typeof value === 'string' && value.trim() === '' && !field?.entry.renderer ? null : (value ?? null);
+		typeof value === 'string' && value.trim() === '' && !field?.entry.renderer
+			? null
+			: (value ?? null);
 	const v = $derived(held(value));
 	const text = $derived(
 		format(kind, value, {
@@ -129,7 +131,9 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 
 {#snippet inline()}
 	{#if kind.kind === 'text' && kind.format === 'email'}
-		<a class={cn('min-w-0 break-words underline-offset-2 hover:underline', className)} href={`mailto:${text}`}>{text}</a
+		<a
+			class={cn('min-w-0 break-words underline-offset-2 hover:underline', className)}
+			href={`mailto:${text}`}>{text}</a
 		>
 	{:else if kind.kind === 'text' && kind.format === 'url'}
 		<a
@@ -144,7 +148,19 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 {/snippet}
 
 {#snippet one(value: Value, from: { readonly [field: string]: Value }, id?: string)}
-	<Self {ctx} kind={declared} {value} {name} row={from} class={className} {readonly} {dense} {relation} {address} {id} />
+	<Self
+		{ctx}
+		kind={declared}
+		{value}
+		{name}
+		row={from}
+		class={className}
+		{readonly}
+		{dense}
+		{relation}
+		{address}
+		{id}
+	/>
 {/snippet}
 {#snippet former()}{#if was}{@render one(was.value, was.row)}{/if}{/snippet}
 {#snippet current()}{@render one(v, row, id)}{/snippet}
@@ -163,12 +179,19 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 		/>
 	</div>
 {:else if was}
-	<Changed {dense} was={held(was.value) === null ? undefined : former} now={v === null ? undefined : current} />
+	<Changed
+		{dense}
+		was={held(was.value) === null ? undefined : former}
+		now={v === null ? undefined : current}
+	/>
 {:else if v === null || (readonly && Arr.isArray<Value>(v) && v.length === 0)}
-	<span {id} class={cn(dense ? 'text-content-tertiary' : 'text-muted-foreground', className)}>{t('none')}</span>
+	<span {id} class={cn(dense ? 'text-content-tertiary' : 'text-muted-foreground', className)}
+		>{t('none')}</span
+	>
 {:else if readonly && (relation !== undefined || kind.kind === 'ref')}
 	{@const arc = arcOf(v)}
-	<Picker {ctx}
+	<Picker
+		{ctx}
 		of={arc?.model ??
 			relation?.targets[0] ??
 			(kind.kind === 'ref' && typeof kind.to === 'string' ? kind.to : '')}
@@ -178,15 +201,23 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 		readonly
 	/>
 {:else if kind.kind === 'state' && typeof v === 'string'}
-	<span {id} class={cn('inline-flex max-w-full', className)}><StateBadge {ctx} state={v} label={words(v, name)} /></span>
+	<span {id} class={cn('inline-flex max-w-full', className)}
+		><StateBadge {ctx} state={v} label={words(v, name)} /></span
+	>
 {:else if kind.kind === 'enum' && (typeof v === 'string' || Arr.isArray<Value>(v))}
 	{#if dense && !readonly}
-		<span {id} class={cn('inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5', className)} data-enum-list>
+		<span
+			{id}
+			class={cn('inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5', className)}
+			data-enum-list
+		>
 			{#each Arr.isArray<Value>(v) ? v.map(String) : [v] as item (item)}<span
 					class="inline-flex max-w-full min-w-0 items-center gap-1.5"
 					data-enum-value={item}
-					><span class={['size-1.5 shrink-0 rounded-full opacity-85', ENUM_DOT[tone(item)]]} aria-hidden="true"></span
-					><span class="truncate">{words(item, name)}</span></span
+					><span
+						class={['size-1.5 shrink-0 rounded-full opacity-85', ENUM_DOT[tone(item)]]}
+						aria-hidden="true"
+					></span><span class="truncate">{words(item, name)}</span></span
 				>{/each}
 		</span>
 	{:else}
@@ -199,11 +230,9 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 		</span>
 	{/if}
 {:else if kind.kind === 'currency' && readonly}
-	<span {id} class={cn('inline-flex max-w-full', className)}><Badge
-			variant="outline"
-			class="font-medium"
-			data-currency-value>{text}</Badge
-		></span>
+	<span {id} class={cn('inline-flex max-w-full', className)}
+		><Badge variant="outline" class="font-medium" data-currency-value>{text}</Badge></span
+	>
 {:else if kind.kind === 'text' && kind.format === 'markdown' && typeof v === 'string'}
 	<ReadonlyMarkdown value={v} {id} class={className} />
 {:else if kind.kind === 'text' && kind.format === 'cel' && typeof v === 'string'}
@@ -231,7 +260,11 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 		>
 	{:else}<Icon
 			icon={v ? 'lucide:check' : 'lucide:x'}
-			class={cn(dense ? 'size-3.5' : 'size-4', v ? 'text-success' : 'text-muted-foreground', className)}
+			class={cn(
+				dense ? 'size-3.5' : 'size-4',
+				v ? 'text-success' : 'text-muted-foreground',
+				className
+			)}
 			aria-label={v ? t('yes') : t('no')}
 			aria-hidden={false}
 		/>{/if}
@@ -259,7 +292,8 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 	</div>
 {:else if kind.kind === 'union' && 'arms' in kind && object !== null}
 	{@const arm = kind.arms[String(object[kind.by])] ?? {}}
-	<Self {ctx}
+	<Self
+		{ctx}
 		kind={{ kind: 'object', fields: { [kind.by]: { kind: 'text' }, ...arm } }}
 		value={v}
 		{name}
@@ -281,8 +315,16 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 {:else if readonly && (kind.kind === 'period' || ((kind.kind === 'date' || kind.kind === 'instant') && (kind.precision === 'year' || kind.precision === 'month' || kind.precision === 'week')))}
 	{@const period = kind.kind === 'period'}
 	<span data-calendar-value class={cn('flex min-w-0 items-center gap-2 font-normal', className)}>
-		<Icon icon={period ? 'lucide:calendar-range' : 'lucide:calendar'} class="size-4 shrink-0 text-muted-foreground" />
-		<CopyText tap_to_copy {id} {text} class={cn('items-center', period ? 'text-sm' : 'text-xs pointer-coarse:text-[0.8125rem]')}>
+		<Icon
+			icon={period ? 'lucide:calendar-range' : 'lucide:calendar'}
+			class="size-4 shrink-0 text-muted-foreground"
+		/>
+		<CopyText
+			tap_to_copy
+			{id}
+			{text}
+			class={cn('items-center', period ? 'text-sm' : 'text-xs pointer-coarse:text-[0.8125rem]')}
+		>
 			<span class="block truncate" title={text}>{text}</span>
 		</CopyText>
 	</span>

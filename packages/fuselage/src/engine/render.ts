@@ -31,7 +31,11 @@ export class RenderGrants extends Context.Service<
 				grant: (authority: Authority) =>
 					Effect.acquireRelease(
 						Effect.sync(() => {
-							const token = `${RENDER_BEARER}${globalThis.crypto.randomUUID()}${globalThis.crypto.randomUUID()}`.replaceAll('-', '');
+							const token =
+								`${RENDER_BEARER}${globalThis.crypto.randomUUID()}${globalThis.crypto.randomUUID()}`.replaceAll(
+									'-',
+									''
+								);
 							held.set(token, { ...authority, render: true });
 							return token;
 						}),
@@ -82,7 +86,12 @@ export const render_record = (
 		const readable = yield* Effect.gen(function* () {
 			const level = yield* exposure_of(catalog, model);
 			const ir = yield* request(catalog, {
-				[model]: { query: 'default', fields: default_fields(level, true), where: { id: { in: [id] } }, limit: 1 }
+				[model]: {
+					query: 'default',
+					fields: default_fields(level, true),
+					where: { id: { in: [id] } },
+					limit: 1
+				}
 			});
 			const [answer] = yield* read([ir]);
 			const page = Schema.decodeUnknownOption(
@@ -90,7 +99,10 @@ export const render_record = (
 			)(answer);
 			if (Option.isNone(page))
 				return yield* Effect.fail(
-					new FacilityFailure({ kind: 'upstream', message: `unexpected read answer while printing ${model}` })
+					new FacilityFailure({
+						kind: 'upstream',
+						message: `unexpected read answer while printing ${model}`
+					})
 				);
 			return (page.value[model]?.rows.length ?? 0) > 0;
 		}).pipe(
@@ -110,7 +122,8 @@ export const render_record = (
 						error.code === 'unknown_model')
 				)
 					return Effect.succeed(false);
-				const message = 'message' in error && typeof error.message === 'string' ? error.message : error._tag;
+				const message =
+					'message' in error && typeof error.message === 'string' ? error.message : error._tag;
 				return Effect.fail(new FacilityFailure({ kind: 'upstream', message }));
 			})
 		);
@@ -122,11 +135,18 @@ export const render_record = (
 		);
 		if (bytes.byteLength > LIMITS.crossingBytes)
 			return yield* Effect.fail(
-				new FacilityFailure({ kind: 'too_large', message: `the printed ${model} is over ${LIMITS.crossingBytes} bytes` })
+				new FacilityFailure({
+					kind: 'too_large',
+					message: `the printed ${model} is over ${LIMITS.crossingBytes} bytes`
+				})
 			);
 		return {
 			ok: true,
-			value: { name: options.name ?? `${model}-${id}.pdf`, mime: 'application/pdf', bytes: { $bin: 0 } },
+			value: {
+				name: options.name ?? `${model}-${id}.pdf`,
+				mime: 'application/pdf',
+				bytes: { $bin: 0 }
+			},
 			bins: [bytes]
 		} satisfies CrossAnswer;
 	});

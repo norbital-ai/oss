@@ -1,6 +1,25 @@
 // One clock timer over absolute deadlines, shared by the hosts that schedule wakes (Colony's) and a release's in-process
 // deadline port: a due announcement during a wake signals its owner instead of starting another wake.
-import { Cause, Clock, Duration, Effect, Exit, FiberHandle, FiberSet, Semaphore, type Scope } from 'effect';
+import {
+	Cause,
+	Clock,
+	Duration,
+	Effect,
+	Exit,
+	FiberHandle,
+	FiberSet,
+	Semaphore,
+	type Scope
+} from 'effect';
+import {
+	isDeadlineEligible,
+	mergeWakeDeadline,
+	phaseOnDispatch,
+	phaseOnPulseComplete,
+	phaseOnRetire,
+	phaseOnWakeComplete,
+	type ActivePhase
+} from './deadline.kernel.ts';
 
 /** One armed deadline: its key, the subject it wakes and its instant in epoch milliseconds. */
 export type DeadlineEntry<Subject> = {
@@ -19,13 +38,6 @@ export interface DeadlineTimer<Subject> {
 	readonly retire: (key: string) => Effect.Effect<boolean>;
 	readonly armedFor: Effect.Effect<number | undefined>;
 }
-type ActivePhase =
-	| { readonly tag: 'waking'; readonly deferred: boolean }
-	| { readonly tag: 'waking_and_pulsing' }
-	| { readonly tag: 'draining_pulse'; readonly mergeAnnouncements: boolean }
-	| { readonly tag: 'retired_waking' }
-	| { readonly tag: 'retired_waking_and_pulsing' }
-	| { readonly tag: 'retired_pulsing' };
 type ActiveDeadline<Subject> = {
 	readonly entry: DeadlineEntry<Subject>;
 	phase: ActivePhase;
@@ -68,10 +80,7 @@ export const DeadlineTimer = {
 					active.clear();
 				})
 			);
-			const eligible = (key: string) => {
-				const owner = active.get(key);
-				return owner === undefined || (owner.phase.tag === 'waking' && !owner.phase.deferred);
-			};
+			const eligible = (key: string) => isDeadlineEligible(active.get(key)?.phase);
 			const arm: Effect.Effect<void> = Effect.gen(function* () {
 				if (stopped) return;
 				let earliest: number | undefined;
@@ -102,16 +111,11 @@ export const DeadlineTimer = {
 					held.set(entry.key, { subject: entry.subject, at: entry.at });
 			};
 			const applyWakeCompletion = (due: Due<Subject>, completion: DeadlineCompletion) => {
-				const callbackAt =
-					completion.callbackAtEpochMs != null && Number.isFinite(completion.callbackAtEpochMs)
-						? completion.callbackAtEpochMs
-						: undefined;
-				const announced = held.get(due.entry.key)?.at;
-				const at = completion.mergeAnnouncements
-					? callbackAt === undefined
-						? announced
-						: Math.min(callbackAt, announced ?? Infinity)
-					: callbackAt;
+				const at = mergeWakeDeadline(
+					completion.callbackAtEpochMs,
+					held.get(due.entry.key)?.at,
+					completion.mergeAnnouncements
+				);
 				if (at === undefined) held.delete(due.entry.key);
 				else held.set(due.entry.key, { subject: due.entry.subject, at });
 			};
@@ -133,28 +137,10 @@ export const DeadlineTimer = {
 								};
 						yield* change(() => {
 							if (stopped || active.get(due.entry.key) !== due.owner) return;
-							switch (due.owner.phase.tag) {
-								case 'waking':
-									applyWakeCompletion(due, completion);
-									active.delete(due.entry.key);
-									break;
-								case 'waking_and_pulsing':
-									applyWakeCompletion(due, completion);
-									due.owner.phase = {
-										tag: 'draining_pulse',
-										mergeAnnouncements: completion.mergeAnnouncements
-									};
-									break;
-								case 'retired_waking':
-									active.delete(due.entry.key);
-									break;
-								case 'retired_waking_and_pulsing':
-									due.owner.phase = { tag: 'retired_pulsing' };
-									break;
-								case 'draining_pulse':
-								case 'retired_pulsing':
-									break;
-							}
+							const step = phaseOnWakeComplete(due.owner.phase, completion.mergeAnnouncements);
+							if (step.applyCompletion) applyWakeCompletion(due, completion);
+							if (step.next === undefined) active.delete(due.entry.key);
+							else due.owner.phase = step.next;
 						});
 					})
 				);
@@ -171,25 +157,10 @@ export const DeadlineTimer = {
 						const accepted = Exit.isSuccess(result) && result.value;
 						yield* change(() => {
 							if (stopped || active.get(due.entry.key) !== due.owner) return;
-							switch (due.owner.phase.tag) {
-								case 'waking_and_pulsing':
-									if (!accepted) keep(due.entry);
-									due.owner.phase = { tag: 'waking', deferred: !accepted };
-									break;
-								case 'draining_pulse':
-									if (!accepted && due.owner.phase.mergeAnnouncements) keep(due.entry);
-									active.delete(due.entry.key);
-									break;
-								case 'retired_waking_and_pulsing':
-									due.owner.phase = { tag: 'retired_waking' };
-									break;
-								case 'retired_pulsing':
-									active.delete(due.entry.key);
-									break;
-								case 'waking':
-								case 'retired_waking':
-									break;
-							}
+							const step = phaseOnPulseComplete(due.owner.phase, accepted);
+							if (step.keepEntry) keep(due.entry);
+							if (step.next === undefined) active.delete(due.entry.key);
+							else due.owner.phase = step.next;
 						});
 					})
 				);
@@ -211,16 +182,21 @@ export const DeadlineTimer = {
 							if (taken === undefined) return undefined;
 							held.delete(taken.key);
 							const owner = active.get(taken.key);
+							const dispatched = phaseOnDispatch(owner?.phase);
 							if (owner !== undefined) {
-								owner.phase = { tag: 'waking_and_pulsing' };
-								return { entry: { ...taken, subject: owner.entry.subject }, owner, pulse: true };
+								owner.phase = dispatched.next;
+								return {
+									entry: { ...taken, subject: owner.entry.subject },
+									owner,
+									pulse: dispatched.pulse
+								};
 							}
 							const admitted: ActiveDeadline<Subject> = {
 								entry: taken,
-								phase: { tag: 'waking', deferred: false }
+								phase: dispatched.next
 							};
 							active.set(taken.key, admitted);
-							return { entry: taken, owner: admitted, pulse: false };
+							return { entry: taken, owner: admitted, pulse: dispatched.pulse };
 						});
 						if (due !== undefined)
 							yield* FiberSet.run(workers, due.pulse ? runPulse(due) : runWake(due));
@@ -244,21 +220,7 @@ export const DeadlineTimer = {
 						held.delete(key);
 						const owner = active.get(key);
 						if (owner === undefined) return true;
-						switch (owner.phase.tag) {
-							case 'waking':
-								owner.phase = { tag: 'retired_waking' };
-								break;
-							case 'waking_and_pulsing':
-								owner.phase = { tag: 'retired_waking_and_pulsing' };
-								break;
-							case 'draining_pulse':
-								owner.phase = { tag: 'retired_pulsing' };
-								break;
-							case 'retired_waking':
-							case 'retired_waking_and_pulsing':
-							case 'retired_pulsing':
-								break;
-						}
+						owner.phase = phaseOnRetire(owner.phase);
 						return false;
 					}),
 				armedFor: Effect.sync(() => armedFor)
@@ -273,29 +235,46 @@ export const DeadlineTimer = {
 export const scope_deadlines = <E, R>(callbacks: {
 	readonly wake: (scope: string) => Effect.Effect<void, E, R>;
 	readonly pulse: (scope: string) => Effect.Effect<boolean, E, R>;
-}) => Effect.gen(function* () {
-	const answers = new Map<string, number | null>();
-	const waking = new Set<string>();
-	const timer = yield* DeadlineTimer.make<string, R>({
-		wake: (entry) => Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
-			waking.add(entry.key);
-			answers.delete(entry.key);
-			const result = yield* restore(callbacks.wake(entry.subject)).pipe(Effect.tapCause(Effect.logWarning), Effect.exit);
-			waking.delete(entry.key);
-			const settled = Exit.isSuccess(result) || answers.has(entry.key);
-			const callbackAtEpochMs = settled ? answers.get(entry.key) : (yield* Clock.currentTimeMillis) + RETRY_MS;
-			answers.delete(entry.key);
-			return { callbackAtEpochMs, mergeAnnouncements: settled };
-		})),
-		pulse: (entry) => callbacks.pulse(entry.subject).pipe(
-			Effect.tapCause(Effect.logWarning), Effect.catchCause(() => Effect.succeed(false))
-		)
+}) =>
+	Effect.gen(function* () {
+		const answers = new Map<string, number | null>();
+		const waking = new Set<string>();
+		const timer = yield* DeadlineTimer.make<string, R>({
+			wake: (entry) =>
+				Effect.uninterruptibleMask((restore) =>
+					Effect.gen(function* () {
+						waking.add(entry.key);
+						answers.delete(entry.key);
+						const result = yield* restore(callbacks.wake(entry.subject)).pipe(
+							Effect.tapCause(Effect.logWarning),
+							Effect.exit
+						);
+						waking.delete(entry.key);
+						const settled = Exit.isSuccess(result) || answers.has(entry.key);
+						const callbackAtEpochMs = settled
+							? answers.get(entry.key)
+							: (yield* Clock.currentTimeMillis) + RETRY_MS;
+						answers.delete(entry.key);
+						return { callbackAtEpochMs, mergeAnnouncements: settled };
+					})
+				),
+			pulse: (entry) =>
+				callbacks.pulse(entry.subject).pipe(
+					Effect.tapCause(Effect.logWarning),
+					Effect.catchCause(() => Effect.succeed(false))
+				)
+		});
+		return {
+			announce: (scope: string, at: string) =>
+				timer.announce(scope, scope, Date.parse(at)).pipe(Effect.asVoid),
+			settle: (scope: string, at: string | null) =>
+				Effect.suspend(() =>
+					waking.has(scope)
+						? Effect.sync(() => {
+								answers.set(scope, at === null ? null : Date.parse(at));
+							})
+						: timer.settle(scope, scope, at === null ? null : Date.parse(at))
+				),
+			teardown: (scope: string) => timer.retire(scope).pipe(Effect.asVoid)
+		};
 	});
-	return {
-		announce: (scope: string, at: string) => timer.announce(scope, scope, Date.parse(at)).pipe(Effect.asVoid),
-		settle: (scope: string, at: string | null) => Effect.suspend(() => waking.has(scope)
-			? Effect.sync(() => { answers.set(scope, at === null ? null : Date.parse(at)); })
-			: timer.settle(scope, scope, at === null ? null : Date.parse(at))),
-		teardown: (scope: string) => timer.retire(scope).pipe(Effect.asVoid)
-	};
-});

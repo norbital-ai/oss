@@ -65,7 +65,9 @@ and optionally its tools (when rendered standalone outside the dedicated Tools t
 	);
 	const set = (name: string, value: Json) => field.on_change({ ...held, [name]: value });
 
-	const first = observe_once(() => (!show_tools || client === null || !connected ? null : client.tools()));
+	const first = observe_once(() =>
+		!show_tools || client === null || !connected ? null : client.tools()
+	);
 	/** What an act on the list answered, shown in place of the first read. */
 	let acted = $state.raw<McpLinkTools | null>(null);
 	type Acting =
@@ -97,7 +99,9 @@ and optionally its tools (when rendered standalone outside the dedicated Tools t
 
 <Stack gap="lg" id={field.id}>
 	{#if text('plugin') !== ''}
-		<p class="text-meta" data-mcp-plugin>{t('From the plugin {name}').replace('{name}', text('plugin'))}</p>
+		<p class="text-meta" data-mcp-plugin>
+			{t('From the plugin {name}').replace('{name}', text('plugin'))}
+		</p>
 	{/if}
 	<Grid minimum="card" gap="md">
 		<FieldControl id={`${field.id}-url`} label={t('Server address')} required wide>
@@ -212,7 +216,9 @@ and optionally its tools (when rendered standalone outside the dedicated Tools t
 						>
 							<div class="min-w-0 flex-1">
 								<Inline gap="xs" align="center" class="min-w-0">
-									<span class="min-w-0 font-mono text-sm text-foreground [overflow-wrap:anywhere]">{tool.name}</span>
+									<span class="min-w-0 font-mono text-sm text-foreground [overflow-wrap:anywhere]"
+										>{tool.name}</span
+									>
 									{#if tool.read_only}<Badge variant="outline" class="shrink-0">
 											{t('Reads only')}
 										</Badge>{/if}

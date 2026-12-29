@@ -14,7 +14,11 @@ const setup = () => {
 	const ctx: Writer = writer((acts, options) =>
 		Effect.sync(() => {
 			sent.push({ acts, options });
-			return { kind: 'committed', output: Object.fromEntries(Object.keys(acts).map((name) => [name, `of ${name}`])), records: [] };
+			return {
+				kind: 'committed',
+				output: Object.fromEntries(Object.keys(acts).map((name) => [name, `of ${name}`])),
+				records: []
+			};
 		})
 	);
 	return { ctx, sent };
@@ -42,7 +46,9 @@ it.effect('sends a transaction once, in the order given, and answers each write'
 			],
 			{ key: 'both' }
 		);
-		expect(answer).toMatchObject({ output: ['of orders.create', 'of customers.update', 'of orders.create'] });
+		expect(answer).toMatchObject({
+			output: ['of orders.create', 'of customers.update', 'of orders.create']
+		});
 		expect(sent).toEqual([
 			{
 				acts: {
@@ -59,10 +65,11 @@ it.effect('refuses in a transaction what it could not send as one', () =>
 	Effect.gen(function* () {
 		const { ctx, sent } = setup();
 		const file = ctx.import.notice_notes({ rows: [], on_conflict: 'keep' });
-		const said = (of: Effect.Effect<unknown, unknown>) => Effect.map(Effect.sandbox(Effect.flip(Effect.sandbox(of))), String);
-		expect(yield* said(ctx.transaction([ctx.create.orders([{ customer }], { key: 'own' })]))).toContain(
-			'orders.create has a key of its own'
-		);
+		const said = (of: Effect.Effect<unknown, unknown>) =>
+			Effect.map(Effect.sandbox(Effect.flip(Effect.sandbox(of))), String);
+		expect(
+			yield* said(ctx.transaction([ctx.create.orders([{ customer }], { key: 'own' })]))
+		).toContain('orders.create has a key of its own');
 		expect(yield* said(ctx.transaction([file, file]))).toContain('takes one notice_notes.import');
 		expect(() => acts_of([{}])).toThrow('takes writes that were not run');
 		expect(sent).toEqual([]);

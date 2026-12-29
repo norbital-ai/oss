@@ -1,18 +1,8 @@
-import { BigDecimal } from 'effect';
+// Sync version ordering & SQL expression; pure ordering lives in `version.kernel.ts` (verified by `version.verify.tla.ts`).
+export { remoteVersionNewer } from './version.kernel.ts';
 
 const NUMBER = '^-?[0-9]+([.][0-9]+)?$';
 const INSTANT = '^[0-9]{4}-[0-9]{2}-[0-9]{2}';
-const number = new RegExp(NUMBER), instant = new RegExp(INSTANT);
-
-/** Numeric and ISO versions compare by value; other changed tokens have no ordering. */
-export const remoteVersionNewer = (a: string, b: string): boolean => {
-	if (a === b) return false;
-	if (number.test(a) && number.test(b)) return BigDecimal.isGreaterThan(BigDecimal.fromStringUnsafe(a), BigDecimal.fromStringUnsafe(b));
-	const [x, y] = [Date.parse(a), Date.parse(b)];
-	return instant.test(a) && instant.test(b) && Number.isFinite(x) && Number.isFinite(y)
-		? x > y
-		: true;
-};
 
 /** Merge an acknowledgement with the current map. Unordered tokens may replace only an unchanged observation. */
 export const replaceVersionSql = (incoming: string, current: string, unchanged: string): string =>

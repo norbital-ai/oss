@@ -33,8 +33,7 @@ export const viaConnection = Effect.fn('Agents.viaConnection')(function* (
 			AND ($4::text IS NULL OR id = $4) LIMIT 2`,
 		params: [integration, member, workspace, request.instance ?? null]
 	});
-	if (row === undefined)
-		return request.instance === undefined ? undefined : yield* unavailable();
+	if (row === undefined) return request.instance === undefined ? undefined : yield* unavailable();
 	if (other !== undefined)
 		return yield* FacilityFailure.invalid(
 			'Multiple connections are available. Ask which account to use and pass its sys_integration id as instance.'

@@ -24,16 +24,25 @@ import { RETENTION_HOUR, RETENTION_PASS_KEY, retentionState, type Retention } fr
  * list or assistant can start it. It runs while the database is awake for other work and never wakes it.
  */
 export const PRUNE = 'fuselage.prune';
-const MAX_IDS = 10_000, HINT_BATCH = 32, DAY = 86_400_000;
+const MAX_IDS = 10_000,
+	HINT_BATCH = 32,
+	DAY = 86_400_000;
 
 /** Retention and its continuation belong to the run generation that admits the pass. */
 export const makePruner = Effect.fn('Runs.pruning')(function* () {
-	const m = yield* Manifest, db = yield* TenantDb, live = yield* Live, logs = yield* Logs;
+	const m = yield* Manifest,
+		db = yield* TenantDb,
+		live = yield* Live,
+		logs = yield* Logs;
 	const references = relations(layered(m)).all;
-	const unreferenced = (model: string, except: readonly string[] = []) => references
-		.filter((r) => !except.includes(r.from) && r.targets.includes(model))
-		.map((r) => ` AND NOT EXISTS (SELECT 1 FROM ${q(r.from)} r WHERE r.${q(r.targets.length > 1 ? `${r.fk}__${model}` : r.fk)} = ${q(model)}.id)`)
-		.join('');
+	const unreferenced = (model: string, except: readonly string[] = []) =>
+		references
+			.filter((r) => !except.includes(r.from) && r.targets.includes(model))
+			.map(
+				(r) =>
+					` AND NOT EXISTS (SELECT 1 FROM ${q(r.from)} r WHERE r.${q(r.targets.length > 1 ? `${r.fk}__${model}` : r.fk)} = ${q(model)}.id)`
+			)
+			.join('');
 	/** The workspace-zone date of `now` with its day starting at `03:00`: a pass belongs to that quiet boundary's day. */
 	const dayOf = (now: number) =>
 		DateTime.formatIsoDate(
@@ -51,8 +60,11 @@ export const makePruner = Effect.fn('Runs.pruning')(function* () {
 		const kept = cleanup.cte('retained_backfills', retainedBackfills(m, cleanup));
 		const runs = `$1::timestamptz - make_interval(days => ${cleanup.p(r.runs_days)}::int)`,
 			read = `$1::timestamptz - make_interval(days => ${cleanup.p(r.notifications_days)}::int)`;
-		cleanup.cte('retention_pass', `INSERT INTO sys_config (key, value) VALUES ('${RETENTION_PASS_KEY}', ${cleanup.p(dayOf(now))})
-			ON CONFLICT (key) DO UPDATE SET value = excluded.value RETURNING key`);
+		cleanup.cte(
+			'retention_pass',
+			`INSERT INTO sys_config (key, value) VALUES ('${RETENTION_PASS_KEY}', ${cleanup.p(dayOf(now))})
+			ON CONFLICT (key) DO UPDATE SET value = excluded.value RETURNING key`
+		);
 		const aged = {
 			sys_run: `state IN ('succeeded', 'failed', 'stopped', 'skipped') AND finished_at < ${runs}
 			AND NOT EXISTS (SELECT 1 FROM ${kept} retained WHERE retained.id = sys_run.id)`,
@@ -76,30 +88,54 @@ export const makePruner = Effect.fn('Runs.pruning')(function* () {
 		};
 		const tables = Object.keys(aged);
 		for (const [table, where] of Object.entries(aged)) {
-			cleanup.cte(`sel_${table}`, `SELECT ctid${table === 'sys_run' || table === 'sys_user' ? ', id' : ''} FROM ${table} WHERE ${where} LIMIT ${MAX_IDS}`);
+			cleanup.cte(
+				`sel_${table}`,
+				`SELECT ctid${table === 'sys_run' || table === 'sys_user' ? ', id' : ''} FROM ${table} WHERE ${where} LIMIT ${MAX_IDS}`
+			);
 			const statement = `DELETE FROM ${table} WHERE ctid IN (SELECT ctid FROM sel_${table})`;
-			if (table === 'sys_run') runPiece(cleanup, `del_${table}`, statement, { returning: '1 AS changed' });
+			if (table === 'sys_run')
+				runPiece(cleanup, `del_${table}`, statement, { returning: '1 AS changed' });
 			// a table keyed by its own field (sys_challenge) has no `id` to capture
-			else if (table === 'sys_outbox' || (Object.hasOwn(layered(m).models, table)
-				&& typeof layered(m).models[table]?.table?.primary !== 'object'))
+			else if (
+				table === 'sys_outbox' ||
+				(Object.hasOwn(layered(m).models, table) &&
+					typeof layered(m).models[table]?.table?.primary !== 'object')
+			)
 				capturePiece(cleanup, `del_${table}`, table, statement, { returning: '1 AS changed' });
 			else cleanup.cte(`del_${table}`, `${statement} RETURNING 1 AS changed`);
 		}
 		// Only remove the derived hint. The reply, other metadata and receipts remain part of the conversation.
 		// Message publication carries both images, so expire a small indexed batch on each pass.
-		cleanup.cte('expired_hints', `SELECT id FROM sys_message
+		cleanup.cte(
+			'expired_hints',
+			`SELECT id FROM sys_message
 			WHERE role = 'assistant' AND meta @> '{"tag":"reply","learned":{}}'::jsonb
 				AND created_at <= $1::timestamptz - interval '${LIMITS.workHintDays} days'
-			ORDER BY created_at LIMIT ${HINT_BATCH} FOR UPDATE SKIP LOCKED`);
-		const cleared = msg(cleanup, `UPDATE sys_message m SET meta = m.meta - 'learned'
-			FROM expired_hints h WHERE m.id = h.id`, '1 AS changed');
+			ORDER BY created_at LIMIT ${HINT_BATCH} FOR UPDATE SKIP LOCKED`
+		);
+		const cleared = msg(
+			cleanup,
+			`UPDATE sys_message m SET meta = m.meta - 'learned'
+			FROM expired_hints h WHERE m.id = h.id`,
+			'1 AS changed'
+		);
 		queueTranslations(m, cleanup, iso(now));
-		const { selected, deleted, more, expired } = yield* nativeCommit(db.write, live.publish, cleanup,
-			Schema.Struct({ ...CapturedResult.fields, selected: Schema.Number, deleted: Schema.Number, more: Schema.Boolean, expired: Schema.Number }),
+		const { selected, deleted, more, expired } = yield* nativeCommit(
+			db.write,
+			live.publish,
+			cleanup,
+			Schema.Struct({
+				...CapturedResult.fields,
+				selected: Schema.Number,
+				deleted: Schema.Number,
+				more: Schema.Boolean,
+				expired: Schema.Number
+			}),
 			`(SELECT count(*)::int FROM ${cleared}) AS expired,
 			${tables.map((t) => `(SELECT count(*)::int FROM sel_${t})`).join(' + ')} AS selected,
 			${tables.map((t) => `(SELECT count(*)::int FROM del_${t})`).join(' + ')} AS deleted,
-			${tables.map((t) => `(SELECT count(*) FROM sel_${t}) >= ${MAX_IDS}`).join(' OR ')} AS more`);
+			${tables.map((t) => `(SELECT count(*) FROM sel_${t}) >= ${MAX_IDS}`).join(' OR ')} AS more`
+		);
 		// the history horizon: 256 revisions per row, never an open restore point or an erased revision; a capped batch of
 		// records per pass, as the tables above
 		const pruned = yield* prune_history(db);
@@ -111,8 +147,7 @@ export const makePruner = Effect.fn('Runs.pruning')(function* () {
 					`fuselage.prune: a pass selected ${selected} rows and deleted 0; it stops`
 				)
 			);
-		if (!more && !pruned.more && expired < HINT_BATCH)
-			return { deleted: deleted + pruned.deleted };
+		if (!more && !pruned.more && expired < HINT_BATCH) return { deleted: deleted + pruned.deleted };
 		const c = new Chain();
 		enqueue(c, [{ automation: PRUNE, input: {}, due_at: iso(now), cause: 'continue', depth: 0 }], {
 			when: `NOT EXISTS (SELECT 1 FROM sys_run WHERE automation = ${c.p(PRUNE)} AND state = 'queued')`

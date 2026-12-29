@@ -4,7 +4,6 @@
 // the HTTP listener around the `ActiveWorkspace` the release answers.
 import { BlockList, isIP } from 'node:net';
 import { readdir } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -21,12 +20,16 @@ import {
 	Schema
 } from 'effect';
 import {
+	Etag,
 	HttpIncomingMessage,
 	HttpMiddleware,
+	HttpPlatform,
+	HttpServer,
+	type HttpServerError,
 	HttpServerRequest,
 	HttpServerResponse
 } from 'effect/http';
-import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer';
+import * as NodeServices from '@effect/platform-node/NodeServices';
 import {
 	type ActiveWorkspace,
 	ArtifactHeader,
@@ -87,6 +90,12 @@ export type ServeOptions = {
 	/** Optional draft workspace directory exposed through `WorkspacePort`. */
 	readonly draftDir?: string;
 	readonly maxConcurrent?: number;
+	/** Optional HTTP server layer (`HttpServer`, `HttpPlatform`, `Etag.Generator`).
+	 * Defaults once at boot to `BunHttpServer` on Bun and `NodeHttpServer` (`node:http`) on Node/Deno. */
+	readonly httpServer?: Layer.Layer<
+		HttpServer.HttpServer | HttpPlatform.HttpPlatform | Etag.Generator,
+		HttpServerError.ServeError
+	>;
 	readonly log?: (line: string) => void;
 };
 
@@ -193,6 +202,52 @@ const compressAssets = HttpMiddleware.compression({
 	compressible: (type) => /^(?:text\/(?:javascript|css)|application\/javascript)(?:;|$)/.test(type)
 });
 
+/** Resolves the runtime's native HTTP server layer once at boot (0 ns per-request overhead). */
+const defaultHttpServer = (
+	host: string,
+	port: number
+): Effect.Effect<
+	Layer.Layer<
+		HttpServer.HttpServer | HttpPlatform.HttpPlatform | Etag.Generator,
+		HttpServerError.ServeError
+	>,
+	ServerError
+> =>
+	'Bun' in globalThis
+		? Effect.tryPromise({
+				try: () => import('@effect/platform-bun/BunHttpServer'),
+				catch: (cause) =>
+					new ServerError({
+						code: 'internal',
+						message: `Failed to load @effect/platform-bun/BunHttpServer: ${String(cause)}`
+					})
+			}).pipe(
+				Effect.map((BunHttpServer) =>
+					BunHttpServer.layer({
+						hostname: host,
+						port,
+						gracefulShutdownTimeout: '10 seconds'
+					})
+				)
+			)
+		: Effect.tryPromise({
+				try: () =>
+					Promise.all([import('@effect/platform-node/NodeHttpServer'), import('node:http')]),
+				catch: (cause) =>
+					new ServerError({
+						code: 'internal',
+						message: `Failed to load @effect/platform-node/NodeHttpServer: ${String(cause)}`
+					})
+			}).pipe(
+				Effect.map(([NodeHttpServer, { createServer }]) =>
+					NodeHttpServer.layer(createServer, {
+						host,
+						port,
+						gracefulShutdownTimeout: '10 seconds'
+					})
+				)
+			);
+
 /** The process scope owns the host file's resources, admission, the served release and the HTTP listener. */
 export const ServerLive = (options: ServeOptions) =>
 	Layer.effect(
@@ -211,7 +266,9 @@ export const ServerLive = (options: ServeOptions) =>
 			);
 			const header = yield* fs.readFileString(join(options.artifact, 'artifact.json')).pipe(
 				Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(ArtifactHeader))),
-				Effect.mapError(() => refuse(`${options.artifact} holds no built release; run fuselage build`))
+				Effect.mapError(() =>
+					refuse(`${options.artifact} holds no built release; run fuselage build`)
+				)
 			);
 			if (!supports(header.host_api))
 				return yield* refuse(
@@ -234,7 +291,9 @@ export const ServerLive = (options: ServeOptions) =>
 						: refuse(`The release's host-api export is invalid: ${String(cause)}`)
 			});
 			if (api.contract !== header.contract)
-				return yield* refuse('The release was not built by its pinned Fuselage; rebuild it with that release');
+				return yield* refuse(
+					'The release was not built by its pinned Fuselage; rebuild it with that release'
+				);
 			const public_url = is_off(facilities.ports.webhooks)
 				? listening
 				: facilities.ports.webhooks.public_url;
@@ -298,7 +357,10 @@ export const ServerLive = (options: ServeOptions) =>
 								run(
 									Deferred.await(generation).pipe(
 										Effect.flatMap(({ workspace, admitted }) =>
-											admitted.admit(1, Effect.promise(() => work(workspace)))
+											admitted.admit(
+												1,
+												Effect.promise(() => work(workspace))
+											)
 										)
 									)
 								),
@@ -331,7 +393,10 @@ export const ServerLive = (options: ServeOptions) =>
 				wake: () =>
 					Effect.gen(function* () {
 						const { workspace, admitted } = yield* Deferred.await(generation);
-						yield* admitted.admit(1, call((signal) => workspace.wake({ signal })));
+						yield* admitted.admit(
+							1,
+							call((signal) => workspace.wake({ signal }))
+						);
 					}),
 				// the active wake owns admission; a pulse only hands a due notification to it
 				pulse: () =>
@@ -381,7 +446,8 @@ export const ServerLive = (options: ServeOptions) =>
 											: fs.readFileString(join(root, clean)).pipe(
 													Effect.catchIf(
 														(error) =>
-															error.reason._tag === 'NotFound' || error.reason._tag === 'BadResource',
+															error.reason._tag === 'NotFound' ||
+															error.reason._tag === 'BadResource',
 														() => Effect.succeed(null)
 													)
 												)
@@ -416,7 +482,10 @@ export const ServerLive = (options: ServeOptions) =>
 							web: serving.web ?? off,
 							browser: serving.browser ?? off,
 							links: links.port,
-							shell: { workspace: () => ({ name: header.name, handle: header.handle }), ...serving.shell },
+							shell: {
+								workspace: () => ({ name: header.name, handle: header.handle }),
+								...serving.shell
+							},
 							agent: {
 								host_tools: async (authority, subject) => [
 									lang_tool(types, source, authority, run),
@@ -443,13 +512,20 @@ export const ServerLive = (options: ServeOptions) =>
 			// and settles in-memory `scope_deadlines` with the next future timer without waiting for an HTTP request.
 			yield* Effect.forkScoped(
 				admitted
-					.admit(1, call((signal) => workspace.wake({ signal })))
+					.admit(
+						1,
+						call((signal) => workspace.wake({ signal }))
+					)
 					.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
 			);
 			const crons = yield* call(() => workspace.crons());
 			yield* cron_clock({
 				crons: Effect.succeed(crons),
-				fire: (id, slot) => admitted.admit(1, call((signal) => workspace.fire(id, slot, { signal })))
+				fire: (id, slot) =>
+					admitted.admit(
+						1,
+						call((signal) => workspace.fire(id, slot, { signal }))
+					)
 			});
 
 			/** Integration hooks, the integrations admin, then the workspace: guest work in the interactive lane. */
@@ -459,10 +535,9 @@ export const ServerLive = (options: ServeOptions) =>
 						return (yield* call(() => links.hook(request))) ?? missing();
 					// who this server is to an MCP server's authorization server that takes a client by its address
 					if (request.method === 'GET' && path === MCP_CLIENT_METADATA_PATH)
-						return Response.json(
-							mcp_client_document(new URL(OAUTH_CALLBACK, public_url).href),
-							{ headers: { 'cache-control': 'public, max-age=3600' } }
-						);
+						return Response.json(mcp_client_document(new URL(OAUTH_CALLBACK, public_url).href), {
+							headers: { 'cache-control': 'public, max-age=3600' }
+						});
 					if (path === '/__fuselage/integrations' || path.startsWith('/__fuselage/integrations/'))
 						return (yield* call(() => links.admin(request))) ?? missing();
 					const guest = yield* call(() => api.needs_guest(request.clone())).pipe(
@@ -501,7 +576,9 @@ export const ServerLive = (options: ServeOptions) =>
 				const page = yield* client_page(options.artifact, path);
 				if (page === undefined) return HttpServerResponse.empty({ status: 404 });
 				if (!page.document)
-					return yield* compressAssets(HttpServerResponse.file(page.file, { headers: page.headers }));
+					return yield* compressAssets(
+						HttpServerResponse.file(page.file, { headers: page.headers })
+					);
 				const policy = yield* call((signal) => api.frame_policy(release, path, { signal }));
 				return yield* HttpServerResponse.file(page.file, {
 					headers: { ...page.headers, 'content-security-policy': policy }
@@ -520,29 +597,35 @@ export const ServerLive = (options: ServeOptions) =>
 					Effect.logWarning(cause).pipe(Effect.as(json('internal', 'The request failed.', 500)))
 				)
 			);
-			const http = yield* NodeHttpServer.make(() => createServer(), {
-				host: options.host,
-				port: options.port,
-				gracefulShutdownTimeout: '10 seconds'
-			});
-			yield* http.serve(
-				Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
-					handle.pipe(
-						Effect.provideService(
-							HttpIncomingMessage.MaxBodySize,
-							ByteSize.bytes(
-								new URL(request.url, public_url).pathname.startsWith('/__fuselage/files/')
-									? HOST_LIMITS.storedFileBytes
-									: HOST_LIMITS.argsBytes + 1024 * 1024
+			const httpLayer =
+				options.httpServer ?? (yield* defaultHttpServer(options.host, options.port));
+			const httpServices = yield* Layer.build(httpLayer);
+			const http = Context.get(httpServices, HttpServer.HttpServer);
+			const httpPlatform = Context.get(httpServices, HttpPlatform.HttpPlatform);
+			const etag = Context.get(httpServices, Etag.Generator);
+			yield* http
+				.serve(
+					Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+						handle.pipe(
+							Effect.provideService(
+								HttpIncomingMessage.MaxBodySize,
+								ByteSize.bytes(
+									new URL(request.url, public_url).pathname.startsWith('/__fuselage/files/')
+										? HOST_LIMITS.storedFileBytes
+										: HOST_LIMITS.argsBytes + 1024 * 1024
+								)
 							)
 						)
 					)
 				)
-			);
+				.pipe(
+					Effect.provideService(HttpPlatform.HttpPlatform, httpPlatform),
+					Effect.provideService(Etag.Generator, etag)
+				);
 			const url =
 				http.address._tag !== 'UnixPathAddress'
 					? `http://${options.host.includes(':') ? `[${options.host}]` : options.host}:${http.address.port}`
 					: public_url;
 			return { url, workspace };
 		})
-	).pipe(Layer.provideMerge(NodeHttpServer.layerHttpServices));
+	).pipe(Layer.provideMerge(NodeServices.layer));

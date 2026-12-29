@@ -64,7 +64,8 @@ test('conditionals that only require keys keep their controls; stored schemas de
 	assert.equal(json_schema_kind({ ...base, allOf: [requires] }).kind, 'object');
 	assert.equal(json_schema_kind({ ...base, ...requires }).kind, 'object');
 	assert.equal(
-		json_schema_kind({ ...base, allOf: [{ then: { properties: { x: { type: 'string' } } } }] }).kind,
+		json_schema_kind({ ...base, allOf: [{ then: { properties: { x: { type: 'string' } } } }] })
+			.kind,
 		'json'
 	);
 	assert.equal(is_json_schema({ ...base, required: ['kind'], enum: [1, 'a', null] }), true);
@@ -101,7 +102,8 @@ test('unassigned fields lead each disclosure level without moving advanced value
 			ref: { type: 'string' }
 		}
 	});
-	assert.deepEqual(groups.map((g) => g.fields.map((field) => field.name)), [
-		['state', 'ref'], ['from', 'to'], ['note']
-	]);
+	assert.deepEqual(
+		groups.map((g) => g.fields.map((field) => field.name)),
+		[['state', 'ref'], ['from', 'to'], ['note']]
+	);
 });

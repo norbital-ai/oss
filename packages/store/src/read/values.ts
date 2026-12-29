@@ -39,7 +39,9 @@ export function cells(
 
 /** A literal json path (`'{"a","b"}'`): inline, so a predicate's expression is the one a path index is built on. */
 export const json_path = (path: readonly string[]): string =>
-	literal(`{${path.map((s) => `"${s.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`).join(',')}}`);
+	literal(
+		`{${path.map((s) => `"${s.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`).join(',')}}`
+	);
 
 /** Normalize numeric wire values at comparison/SQL boundaries; dates stay ISO strings. */
 export function comparable(v: Json | undefined): Json {

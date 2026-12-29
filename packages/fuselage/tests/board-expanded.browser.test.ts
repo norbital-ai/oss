@@ -34,7 +34,8 @@ it('expanding a lane leaves hints closed and keeps its search keyboard-accessibl
 								{ id: '1', revision: 1, title: 'Pump alpha', status: 'active' },
 								{ id: '2', revision: 1, title: 'Valve beta', status: 'active' }
 							],
-							total: 2, next: null
+							total: 2,
+							next: null
 						}
 					}
 	});
@@ -102,9 +103,16 @@ it('keeps selection actions inside the board at phone and desktop widths', async
 	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
 	const fixture = await scriptedFuselage({
 		catalog,
-		answer: (read) => read.m === 'aggregate'
-			? { rows: [{ key: { status: 'active' }, count: 1 }], next: null }
-			: { jobs: { total: 1, rows: [{ id: '1', revision: 1, title: 'Pump alpha', status: 'active' }], next: null } }
+		answer: (read) =>
+			read.m === 'aggregate'
+				? { rows: [{ key: { status: 'active' }, count: 1 }], next: null }
+				: {
+						jobs: {
+							total: 1,
+							rows: [{ id: '1', revision: 1, title: 'Pump alpha', status: 'active' }],
+							next: null
+						}
+					}
 	});
 	const target = document.createElement('div');
 	target.style.cssText = 'height:100%;padding:16px';
@@ -112,7 +120,10 @@ it('keeps selection actions inside the board at phone and desktop widths', async
 	const view = mount(Harness, {
 		target,
 		props: {
-			fuselage: fixture.fuselage, catalog, part: 'board', view: Board,
+			fuselage: fixture.fuselage,
+			catalog,
+			part: 'board',
+			view: Board,
 			props: { of: 'jobs', by: 'status', card: ['title'], toolbar: { select: true, new: () => {} } }
 		}
 	});
@@ -157,9 +168,13 @@ it('pages by one lane on a phone, preserving the card scroll and a direct picker
 		answer: (read) => {
 			if (read.m === 'aggregate')
 				return { rows: lanes.map((status) => ({ key: { status }, count: 20 })), next: null };
-			const status = lanes.find((value) => JSON.stringify(read).includes('"' + value + '"')) ?? 'waiting';
+			const status =
+				lanes.find((value) => JSON.stringify(read).includes('"' + value + '"')) ?? 'waiting';
 			const rows = Array.from({ length: 20 }, (_, i) => ({
-				id: status + '-' + i, revision: 1, title: status + ' job ' + i, status
+				id: status + '-' + i,
+				revision: 1,
+				title: status + ' job ' + i,
+				status
 			}));
 			return { jobs: { rows, total: rows.length, next: null } };
 		}
@@ -173,7 +188,10 @@ it('pages by one lane on a phone, preserving the card scroll and a direct picker
 	const view = mount(Harness, {
 		target,
 		props: {
-			fuselage: fixture.fuselage, catalog, part: 'board', view: Board,
+			fuselage: fixture.fuselage,
+			catalog,
+			part: 'board',
+			view: Board,
 			props: { of: 'jobs', by: 'status', lanes, columns: 3, card: ['title'], toolbar: false }
 		}
 	});
@@ -182,11 +200,15 @@ it('pages by one lane on a phone, preserving the card scroll and a direct picker
 		const port = required(target.querySelector<HTMLElement>('[data-lane-reel]'));
 		const active = () => required(port.querySelector<HTMLElement>('[data-lane]:not([inert])'));
 		const snapped = async (key: string) => {
-			const lane = required(Array.from(port.querySelectorAll<HTMLElement>('[data-lane]'))
-				.find((el) => el.dataset['lane'] === JSON.stringify(key)) ?? null);
+			const lane = required(
+				Array.from(port.querySelectorAll<HTMLElement>('[data-lane]')).find(
+					(el) => el.dataset['lane'] === JSON.stringify(key)
+				) ?? null
+			);
 			// Wait for the physical snap and the active lane independently.
-			await expect.poll(() => Math.abs(port.getBoundingClientRect().left -
-				lane.getBoundingClientRect().left)).toBeLessThanOrEqual(1);
+			await expect
+				.poll(() => Math.abs(port.getBoundingClientRect().left - lane.getBoundingClientRect().left))
+				.toBeLessThanOrEqual(1);
 			await expect.poll(() => active().dataset['lane']).toBe(JSON.stringify(key));
 		};
 		expect(getComputedStyle(port).scrollSnapType).toBe('x mandatory');
@@ -200,13 +222,17 @@ it('pages by one lane on a phone, preserving the card scroll and a direct picker
 			const scale = frame ? frame.width / innerWidth : 1;
 			const x = (frame?.left ?? 0) + (box.left + box.width / 2 - dx / 2) * scale;
 			const y = (frame?.top ?? 0) + (box.top + box.height / 2 - dy / 2) * scale;
-			await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+			await client.send('Input.dispatchTouchEvent', {
+				type: 'touchStart',
+				touchPoints: [{ x, y }]
+			});
 			// Pace the gesture on compositor frames. Back-to-back CDP calls
 			// otherwise simulate a different fling speed on each runner.
 			for (let i = 1; i <= 12; i++) {
 				await new Promise(requestAnimationFrame);
 				await client.send('Input.dispatchTouchEvent', {
-					type: 'touchMove', touchPoints: [{ x: x + dx * scale * i / 12, y: y + dy * scale * i / 12 }]
+					type: 'touchMove',
+					touchPoints: [{ x: x + (dx * scale * i) / 12, y: y + (dy * scale * i) / 12 }]
 				});
 			}
 			await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });

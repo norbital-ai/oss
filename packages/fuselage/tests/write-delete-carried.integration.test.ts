@@ -53,12 +53,23 @@ const manifest: EngineManifest = {
 		},
 		reviewer: {
 			description: 'Reviews',
-			grants: { approval_request: { queries: { default: {} } }, entries: { queries: { default: {} } } }
+			grants: {
+				approval_request: { queries: { default: {} } },
+				entries: { queries: { default: {} } }
+			}
 		}
 	},
 	automations: {
-		heard: { description: 'Hears deletes', policies: ['reviewer'], on: [{ model: 'entries', verbs: ['delete'] }] },
-		posted: { description: 'Hears postings', policies: ['reviewer'], on: [{ model: 'ledger', verbs: ['create'] }] }
+		heard: {
+			description: 'Hears deletes',
+			policies: ['reviewer'],
+			on: [{ model: 'entries', verbs: ['delete'] }]
+		},
+		posted: {
+			description: 'Hears postings',
+			policies: ['reviewer'],
+			on: [{ model: 'ledger', verbs: ['create'] }]
+		}
 	}
 };
 const source = `export default { model: {
@@ -126,27 +137,35 @@ const fixture = Effect.gen(function* () {
 		const key = randomUUID(),
 			now = t.clock.now();
 		return writes
-			.acts(one_act({
-				model: 'entries',
-				verb,
-				input,
-				authority,
-				key,
-				issuedAt: now,
-				invocationId: key,
-				bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
-			}))
+			.acts(
+				one_act({
+					model: 'entries',
+					verb,
+					input,
+					authority,
+					key,
+					issuedAt: now,
+					invocationId: key,
+					bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+				})
+			)
 			.pipe(Effect.map((result) => result.outcome));
 	};
 	const make = (...names: string[]) =>
 		Effect.gen(function* () {
-			expect(yield* act('create', names.map((name) => ({ name, owner: requesterId })))).toMatchObject({ kind: 'committed' });
+			expect(
+				yield* act(
+					'create',
+					names.map((name) => ({ name, owner: requesterId }))
+				)
+			).toMatchObject({ kind: 'committed' });
 			return yield* t.db.rows(Schema.Struct({ id: Schema.String }), {
 				text: 'SELECT id::text FROM entries WHERE name IN (SELECT jsonb_array_elements_text($1::jsonb)) ORDER BY name',
 				params: [names]
 			});
 		});
-	const targets = (rows: readonly { readonly id: string }[]) => rows.map(({ id }) => ({ target: id }));
+	const targets = (rows: readonly { readonly id: string }[]) =>
+		rows.map(({ id }) => ({ target: id }));
 	const decide = (request_id: string, decision: 'approve' | 'reject') =>
 		approvals.decide({
 			request_id,
@@ -177,16 +196,27 @@ const fixture = Effect.gen(function* () {
 	const read = (id: string, authority: Authority) => {
 		const now = t.clock.now();
 		return reads
-			.run([{ kind: 'get', model: 'entries', id, select: { fields: null, relations: {} } }], { as: 'caller', authority }, { now, today: now.slice(0, 10), tz: 'UTC' })
+			.run(
+				[{ kind: 'get', model: 'entries', id, select: { fields: null, relations: {} } }],
+				{ as: 'caller', authority },
+				{ now, today: now.slice(0, 10), tz: 'UTC' }
+			)
 			.pipe(Effect.map(([row]) => row));
 	};
 	const heard = (id: string) =>
-		t.db.rows(Schema.Struct({ verb: Schema.String, records: Schema.Array(Schema.String), refs: Schema.Json }), {
-			text: `SELECT trigger->'changes'->0->>'verb' AS verb, ARRAY(SELECT c->>'id' FROM jsonb_array_elements(trigger->'changes') c) AS records,
+		t.db.rows(
+			Schema.Struct({
+				verb: Schema.String,
+				records: Schema.Array(Schema.String),
+				refs: Schema.Json
+			}),
+			{
+				text: `SELECT trigger->'changes'->0->>'verb' AS verb, ARRAY(SELECT c->>'id' FROM jsonb_array_elements(trigger->'changes') c) AS records,
 				trigger->'changes'->0->'refs' AS refs
 			FROM sys_run WHERE automation = 'heard' AND trigger->'changes' @> jsonb_build_array(jsonb_build_object('id', $1::text))`,
-			params: [id]
-		});
+				params: [id]
+			}
+		);
 	// the ledger's model effect and write trigger: carried rows queue neither
 	const ledgerRuns = t.db
 		.rows(Schema.Struct({ automation: Schema.String }), {
@@ -194,7 +224,21 @@ const fixture = Effect.gen(function* () {
 			params: []
 		})
 		.pipe(Effect.map((rows) => rows.length));
-	return { t, requester, manager, act, make, targets, decide, entries, ledger, history, read, heard, ledgerRuns };
+	return {
+		t,
+		requester,
+		manager,
+		act,
+		make,
+		targets,
+		decide,
+		entries,
+		ledger,
+		history,
+		read,
+		heard,
+		ledgerRuns
+	};
 });
 const held = (outcome: Outcome) => {
 	if (outcome.kind !== 'pending_approval') throw new Error(JSON.stringify(outcome));
@@ -202,20 +246,22 @@ const held = (outcome: Outcome) => {
 };
 
 layer(workspace, { excludeTestServices: true })('delete.transform', (it) => {
-	it.effect('carries its rows into the delete commit with history, skipping their transform, effect and write trigger', () =>
-		Effect.gen(function* () {
-			const f = yield* fixture;
-			const rows = yield* f.make('annual');
-			const before = yield* f.ledgerRuns;
-			expect(yield* f.act('delete', f.targets(rows))).toMatchObject({ kind: 'committed' });
-			expect(yield* f.entries('annual')).toEqual([]);
-			expect(yield* f.ledger('undo annual', 'approved annual')).toEqual([
-				{ source: 'approved annual', carrier: null },
-				{ source: 'undo annual', carrier: null }
-			]);
-			expect(yield* f.ledgerRuns).toBe(before);
-			expect(yield* f.history('undo annual')).toEqual([{ op: 'create', source: 'undo annual' }]);
-		})
+	it.effect(
+		'carries its rows into the delete commit with history, skipping their transform, effect and write trigger',
+		() =>
+			Effect.gen(function* () {
+				const f = yield* fixture;
+				const rows = yield* f.make('annual');
+				const before = yield* f.ledgerRuns;
+				expect(yield* f.act('delete', f.targets(rows))).toMatchObject({ kind: 'committed' });
+				expect(yield* f.entries('annual')).toEqual([]);
+				expect(yield* f.ledger('undo annual', 'approved annual')).toEqual([
+					{ source: 'approved annual', carrier: null },
+					{ source: 'undo annual', carrier: null }
+				]);
+				expect(yield* f.ledgerRuns).toBe(before);
+				expect(yield* f.history('undo annual')).toEqual([{ op: 'create', source: 'undo annual' }]);
+			})
 	);
 
 	it.effect('writes nothing when the transform refuses', () =>
@@ -236,7 +282,10 @@ layer(workspace, { excludeTestServices: true })('delete.transform', (it) => {
 		Effect.gen(function* () {
 			const f = yield* fixture;
 			const rows = yield* f.make('paid', 'payable');
-			yield* f.t.db.write({ text: "INSERT INTO ledger (id, source) VALUES ($1::uuid, 'counted payable')", params: [randomUUID()] });
+			yield* f.t.db.write({
+				text: "INSERT INTO ledger (id, source) VALUES ($1::uuid, 'counted payable')",
+				params: [randomUUID()]
+			});
 			expect(yield* f.act('delete', f.targets(rows))).toMatchObject({
 				kind: 'refused',
 				message: 'A later run already counted it.',
@@ -251,10 +300,15 @@ layer(workspace, { excludeTestServices: true })('delete.transform', (it) => {
 		Effect.gen(function* () {
 			const f = yield* fixture;
 			const rows = yield* f.make('poison');
-			yield* f.t.db.write({ text: "INSERT INTO ledger (id, source) VALUES ($1::uuid, 'undo poison')", params: [randomUUID()] });
+			yield* f.t.db.write({
+				text: "INSERT INTO ledger (id, source) VALUES ($1::uuid, 'undo poison')",
+				params: [randomUUID()]
+			});
 			expect(yield* f.act('delete', f.targets(rows))).toMatchObject({ kind: 'refused' });
 			expect(yield* f.entries('poison')).toEqual(['poison']);
-			expect(yield* f.ledger('undo poison', 'approved poison')).toEqual([{ source: 'undo poison', carrier: null }]);
+			expect(yield* f.ledger('undo poison', 'approved poison')).toEqual([
+				{ source: 'undo poison', carrier: null }
+			]);
 		})
 	);
 
@@ -273,34 +327,40 @@ layer(workspace, { excludeTestServices: true })('delete.transform', (it) => {
 		})
 	);
 
-	it.effect('a held delete commits only its request and deletes on approval, with what it carries', () =>
-		Effect.gen(function* () {
-			const f = yield* fixture;
-			const rows = yield* f.make('sick', 'leave');
-			f.t.count.reset();
-			const request = held(yield* f.act('delete', f.targets(rows), f.requester));
-			expect(f.t.count.writes).toBe(1);
-			expect(yield* f.entries('sick', 'leave')).toEqual(['leave', 'sick']);
-			expect(yield* f.ledger('undo sick', 'approved sick', 'batch of 2')).toEqual([]);
-			for (const authority of [f.requester, f.manager])
-				expect(yield* f.read(rows[0]?.id ?? '', authority)).toMatchObject({
-					$approval: { request_id: request, status: 'Pending', pending_delete: true }
-				});
-			expect(yield* f.heard(rows[0]?.id ?? '')).toEqual([]);
-			expect(yield* f.decide(request, 'approve')).toMatchObject({ status: 'Approved' });
-			expect(yield* f.entries('sick', 'leave')).toEqual([]);
-			// the decision's own delete emits the write event, once, with what the rows referred to when they were held
-			expect(yield* f.heard(rows[0]?.id ?? '')).toEqual([
-				{ verb: 'delete', records: rows.map((row) => row.id).toSorted(), refs: { owner: requesterId } }
-			]);
-			expect(yield* f.ledger('undo sick', 'approved sick', 'batch of 2')).toEqual([
-				{ source: 'approved sick', carrier: null },
-				{ source: 'batch of 2', carrier: null },
-				{ source: 'undo sick', carrier: null }
-			]);
-			expect(yield* f.ledgerRuns).toBe(0);
-			expect(yield* f.history('undo sick')).toEqual([{ op: 'create', source: 'undo sick' }]);
-		})
+	it.effect(
+		'a held delete commits only its request and deletes on approval, with what it carries',
+		() =>
+			Effect.gen(function* () {
+				const f = yield* fixture;
+				const rows = yield* f.make('sick', 'leave');
+				f.t.count.reset();
+				const request = held(yield* f.act('delete', f.targets(rows), f.requester));
+				expect(f.t.count.writes).toBe(1);
+				expect(yield* f.entries('sick', 'leave')).toEqual(['leave', 'sick']);
+				expect(yield* f.ledger('undo sick', 'approved sick', 'batch of 2')).toEqual([]);
+				for (const authority of [f.requester, f.manager])
+					expect(yield* f.read(rows[0]?.id ?? '', authority)).toMatchObject({
+						$approval: { request_id: request, status: 'Pending', pending_delete: true }
+					});
+				expect(yield* f.heard(rows[0]?.id ?? '')).toEqual([]);
+				expect(yield* f.decide(request, 'approve')).toMatchObject({ status: 'Approved' });
+				expect(yield* f.entries('sick', 'leave')).toEqual([]);
+				// the decision's own delete emits the write event, once, with what the rows referred to when they were held
+				expect(yield* f.heard(rows[0]?.id ?? '')).toEqual([
+					{
+						verb: 'delete',
+						records: rows.map((row) => row.id).toSorted(),
+						refs: { owner: requesterId }
+					}
+				]);
+				expect(yield* f.ledger('undo sick', 'approved sick', 'batch of 2')).toEqual([
+					{ source: 'approved sick', carrier: null },
+					{ source: 'batch of 2', carrier: null },
+					{ source: 'undo sick', carrier: null }
+				]);
+				expect(yield* f.ledgerRuns).toBe(0);
+				expect(yield* f.history('undo sick')).toEqual([{ op: 'create', source: 'undo sick' }]);
+			})
 	);
 
 	it.effect('refuses a held delete at once when its transform refuses', () =>

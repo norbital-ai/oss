@@ -27,7 +27,9 @@ it('renders Chinese copy when locale starts with zh (case-insensitively) and kee
 
 	const zhPlain = code_mail('654321', undefined, 'zh');
 	expect(zhPlain.subject).toBe('您的 Norbital 验证码：654321');
-	expect(zhPlain.text).toBe('您的验证码为：654321。10 分钟内有效。如果您未请求此验证码，请忽略此邮件。');
+	expect(zhPlain.text).toBe(
+		'您的验证码为：654321。10 分钟内有效。如果您未请求此验证码，请忽略此邮件。'
+	);
 	expect(zhPlain.html).toContain('您的验证码为：');
 
 	expect(code_mail('123456', 'acme', 'en')).toEqual(code_mail('123456', 'acme'));

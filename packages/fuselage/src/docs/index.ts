@@ -24,12 +24,14 @@ export const docs = Effect.runSync(
 		corpus((file) =>
 			Effect.try({
 				try: () => readFileSync(new URL(file, DOCS_DIR), 'utf8'),
-				catch: (error) => new FacilityFailure({ kind: 'invalid', message: `docs ${file}: ${String(error)}` })
+				catch: (error) =>
+					new FacilityFailure({ kind: 'invalid', message: `docs ${file}: ${String(error)}` })
 			}).pipe(
 				Effect.flatMap((text) =>
 					decodeJson(text).pipe(
 						Effect.mapError(
-							(error) => new FacilityFailure({ kind: 'invalid', message: `docs ${file}: ${String(error)}` })
+							(error) =>
+								new FacilityFailure({ kind: 'invalid', message: `docs ${file}: ${String(error)}` })
 						)
 					)
 				)

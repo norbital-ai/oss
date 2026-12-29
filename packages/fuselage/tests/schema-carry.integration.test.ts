@@ -197,82 +197,88 @@ describe('schema.carry', () => {
 			expect(schema.tables.notes?.fields.priority).toEqual({ kind: 'int', optional: true });
 		})
 	);
-	it.live('stops on a data step that uses a column live changed, though the author’s schema left it', () =>
-		Effect.gen(function* () {
-			const first = yield* started,
-				wide = notes({ ...TITLE, size: { kind: 'int', optional: true } }),
-				retyped = notes({ ...TITLE, size: { kind: 'text', optional: true } }),
-				mineSchema = notes({
-					...TITLE,
-					size: { kind: 'int', optional: true },
-					score: { kind: 'int', optional: true }
-				}),
-				second = yield* generated(base, wide, 2),
-				merged = yield* generated(wide, retyped, 3),
-				written = yield* generated(wide, mineSchema, 3),
-				mine = { ...written, sql: `${written.sql}\nupdate "notes" set "score" = "size" + 1;\n` };
-			const [step] = yield* carry_migrations({
-				base: migrationsOf([first, second], wide),
-				live: migrationsOf([first, second, merged], retyped),
-				line: [migrationsOf([first, second, mine], mineSchema)]
-			});
-			expect(step?.target).toBe('migrations/0004_schema.sql');
-			expect(step?.clashes).toEqual([
-				'Your data step uses notes.size, which changed on live after your work started.'
-			]);
-			expect(carriedMerge(step).theirs).toContain('"score" = "size" + 1');
-		})
+	it.live(
+		'stops on a data step that uses a column live changed, though the author’s schema left it',
+		() =>
+			Effect.gen(function* () {
+				const first = yield* started,
+					wide = notes({ ...TITLE, size: { kind: 'int', optional: true } }),
+					retyped = notes({ ...TITLE, size: { kind: 'text', optional: true } }),
+					mineSchema = notes({
+						...TITLE,
+						size: { kind: 'int', optional: true },
+						score: { kind: 'int', optional: true }
+					}),
+					second = yield* generated(base, wide, 2),
+					merged = yield* generated(wide, retyped, 3),
+					written = yield* generated(wide, mineSchema, 3),
+					mine = { ...written, sql: `${written.sql}\nupdate "notes" set "score" = "size" + 1;\n` };
+				const [step] = yield* carry_migrations({
+					base: migrationsOf([first, second], wide),
+					live: migrationsOf([first, second, merged], retyped),
+					line: [migrationsOf([first, second, mine], mineSchema)]
+				});
+				expect(step?.target).toBe('migrations/0004_schema.sql');
+				expect(step?.clashes).toEqual([
+					'Your data step uses notes.size, which changed on live after your work started.'
+				]);
+				expect(carriedMerge(step).theirs).toContain('"score" = "size" + 1');
+			})
 	);
-	it.live('carries what no schema explains as it stands: a file by hand, in its place in the line', () =>
-		Effect.gen(function* () {
-			const first = yield* started,
-				ben = notes({ ...TITLE, priority: { kind: 'int', optional: true } }),
-				merged = yield* generated(base, ben, 2),
-				mine = {
-					name: '0002_tidy.sql',
-					sql: '-- 0002_tidy.sql\nupdate "notes" set "title" = trim("title");\n'
-				};
-			const [step] = yield* carry_migrations({
-				base: migrationsOf([first], base),
-				live: migrationsOf([first, merged], ben),
-				line: [migrationsOf([first, mine], base)]
-			});
-			expect(step).toMatchObject({
-				target: 'migrations/0003_tidy.sql',
-				text: '-- 0003_tidy.sql\nupdate "notes" set "title" = trim("title");\n',
-				clashes: []
-			});
-			yield* proved(
-				[first, merged, fileOf('0003_tidy.sql', carriedText(step))],
-				(yield* read_snapshot(step?.snapshot ?? '')).schema
-			);
-		})
+	it.live(
+		'carries what no schema explains as it stands: a file by hand, in its place in the line',
+		() =>
+			Effect.gen(function* () {
+				const first = yield* started,
+					ben = notes({ ...TITLE, priority: { kind: 'int', optional: true } }),
+					merged = yield* generated(base, ben, 2),
+					mine = {
+						name: '0002_tidy.sql',
+						sql: '-- 0002_tidy.sql\nupdate "notes" set "title" = trim("title");\n'
+					};
+				const [step] = yield* carry_migrations({
+					base: migrationsOf([first], base),
+					live: migrationsOf([first, merged], ben),
+					line: [migrationsOf([first, mine], base)]
+				});
+				expect(step).toMatchObject({
+					target: 'migrations/0003_tidy.sql',
+					text: '-- 0003_tidy.sql\nupdate "notes" set "title" = trim("title");\n',
+					clashes: []
+				});
+				yield* proved(
+					[first, merged, fileOf('0003_tidy.sql', carriedText(step))],
+					(yield* read_snapshot(step?.snapshot ?? '')).schema
+				);
+			})
 	);
-	it.live('two generations in one commit have no schema between them: the first carries as it stands', () =>
-		Effect.gen(function* () {
-			const first = yield* started,
-				ben = notes({ ...TITLE, priority: { kind: 'int', optional: true } }),
-				one = notes({ ...TITLE, a: { kind: 'text', optional: true } }),
-				two = notes({
-					...TITLE,
-					a: { kind: 'text', optional: true },
-					b: { kind: 'text', optional: true }
-				}),
-				merged = yield* generated(base, ben, 2),
-				mineOne = yield* generated(base, one, 2),
-				mineTwo = yield* generated(one, two, 3);
-			const steps = yield* carry_migrations({
-				base: migrationsOf([first], base),
-				live: migrationsOf([first, merged], ben),
-				line: [migrationsOf([first, mineOne, mineTwo], two)]
-			});
-			expect(steps.map(({ target }) => target)).toEqual([
-				'migrations/0003_schema.sql',
-				'migrations/0004_schema.sql'
-			]);
-			expect(carriedText(steps[0])).toContain('add column "a"');
-			expect(carriedMerge(steps[1]).theirs).toContain('add column "b"');
-		})
+	it.live(
+		'two generations in one commit have no schema between them: the first carries as it stands',
+		() =>
+			Effect.gen(function* () {
+				const first = yield* started,
+					ben = notes({ ...TITLE, priority: { kind: 'int', optional: true } }),
+					one = notes({ ...TITLE, a: { kind: 'text', optional: true } }),
+					two = notes({
+						...TITLE,
+						a: { kind: 'text', optional: true },
+						b: { kind: 'text', optional: true }
+					}),
+					merged = yield* generated(base, ben, 2),
+					mineOne = yield* generated(base, one, 2),
+					mineTwo = yield* generated(one, two, 3);
+				const steps = yield* carry_migrations({
+					base: migrationsOf([first], base),
+					live: migrationsOf([first, merged], ben),
+					line: [migrationsOf([first, mineOne, mineTwo], two)]
+				});
+				expect(steps.map(({ target }) => target)).toEqual([
+					'migrations/0003_schema.sql',
+					'migrations/0004_schema.sql'
+				]);
+				expect(carriedText(steps[0])).toContain('add column "a"');
+				expect(carriedMerge(steps[1]).theirs).toContain('add column "b"');
+			})
 	);
 	it.live('a file deleted and generated again under its number speaks for the new schema', () =>
 		Effect.gen(function* () {

@@ -91,7 +91,10 @@ it('discloses with icon summaries, warns in an alert and lists the merge facts',
 	try {
 		await vi.waitFor(() => expect(target.querySelector('[data-approval="ask"]')).not.toBeNull());
 		const toggles = [...target.querySelectorAll('details > summary')];
-		expect(toggles.map((one) => one.closest('details')?.dataset['role'])).toEqual(['summary', 'impact']);
+		expect(toggles.map((one) => one.closest('details')?.dataset['role'])).toEqual([
+			'summary',
+			'impact'
+		]);
 		for (const toggle of toggles) {
 			// a chevron icon, never the native marker or a text glyph
 			expect(toggle.classList.contains('list-none')).toBe(true);
@@ -101,7 +104,9 @@ it('discloses with icon summaries, warns in an alert and lists the merge facts',
 		const warning = target.querySelector('[data-role="warning"]');
 		expect(warning?.getAttribute('role')).toBe('alert');
 		expect(warning?.textContent).toContain('Some stored data will be removed or changed.');
-		expect([...target.querySelectorAll('[data-role="facts"] li')].map((li) => li.textContent?.trim())).toEqual([
+		expect(
+			[...target.querySelectorAll('[data-role="facts"] li')].map((li) => li.textContent?.trim())
+		).toEqual([
 			'Expected downtime about 2 s (measured on the preview)',
 			'Rolling back later would lose anything written after this merge'
 		]);
@@ -117,11 +122,18 @@ it('keeps showing live merge progress and outcome on mount after the approval wa
 	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
 	const change = studio.change_sets?.[0];
 	if (change === undefined) throw new Error('Missing change_set fixture');
-	const views = new SvelteMap<string, StudioView>([['current', {
-		...studio,
-		approvals: [],
-		change_sets: [{ ...change, merge: { state: 'running', at: '2026-11-06T00:00:01Z', head: 'head' } }]
-	}]]);
+	const views = new SvelteMap<string, StudioView>([
+		[
+			'current',
+			{
+				...studio,
+				approvals: [],
+				change_sets: [
+					{ ...change, merge: { state: 'running', at: '2026-11-06T00:00:01Z', head: 'head' } }
+				]
+			}
+		]
+	]);
 	const resumedStep: AgentRow = {
 		...step,
 		tool: {
@@ -131,7 +143,11 @@ it('keeps showing live merge progress and outcome on mount after the approval wa
 			approval: 'ask',
 			studio: 'merge',
 			args: JSON.stringify({ summary, commit: 'head' }),
-			result: JSON.stringify({ approval: { id: 'ask', op: { op: 'change.merge', id: '1' } }, merge: '1', commit: 'head' })
+			result: JSON.stringify({
+				approval: { id: 'ask', op: { op: 'change.merge', id: '1' } },
+				merge: '1',
+				commit: 'head'
+			})
 		}
 	};
 	const card = mount(StudioApproval, {
@@ -139,7 +155,9 @@ it('keeps showing live merge progress and outcome on mount after the approval wa
 		props: {
 			t: (key: string) => key,
 			step: resumedStep,
-			get studio() { return views.get('current'); },
+			get studio() {
+				return views.get('current');
+			},
 			api: shell_api(async () => Response.json({ value: null }))
 		}
 	});
@@ -147,7 +165,11 @@ it('keeps showing live merge progress and outcome on mount after the approval wa
 		await vi.waitFor(() =>
 			expect(target.textContent).toContain('Applying changes… You can keep using the app.')
 		);
-		views.set('current', { ...studio, approvals: [], change_sets: [{ ...change, state: 'merged' }] });
+		views.set('current', {
+			...studio,
+			approvals: [],
+			change_sets: [{ ...change, state: 'merged' }]
+		});
 		await vi.waitFor(() => expect(target.textContent).toContain('Changes applied.'));
 	} finally {
 		await unmount(card);
@@ -182,15 +204,24 @@ it('shows failed merge status on mount and hides the card when the change has no
 			studio: {
 				...studio,
 				approvals: [],
-				change_sets: [{
-					...change,
-					merge: { state: 'failed', at: '2026-11-06T00:00:01Z', head: 'head', error: 'Tests failed' }
-				}]
+				change_sets: [
+					{
+						...change,
+						merge: {
+							state: 'failed',
+							at: '2026-11-06T00:00:01Z',
+							head: 'head',
+							error: 'Tests failed'
+						}
+					}
+				]
 			}
 		}
 	});
 	try {
-		await vi.waitFor(() => expect(failedTarget.textContent).toContain('The update failed: Tests failed'));
+		await vi.waitFor(() =>
+			expect(failedTarget.textContent).toContain('The update failed: Tests failed')
+		);
 	} finally {
 		await unmount(failedCard);
 		await failedDispose();

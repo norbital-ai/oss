@@ -19,7 +19,16 @@ import { read_histories } from '../src/engine/query/history.ts';
 import type { ApprovalSnapshot } from '../src/protocol/approval-flow.ts';
 import type { WriteEngine } from '../src/engine/write/act.ts';
 import { restorePreview, restoreRecord, type RestoreTarget } from '../src/engine/write/restore.ts';
-import { admin, arm, authority, delete_arm, grants, NOW, TODAY, write_arm } from './write-fixture.ts';
+import {
+	admin,
+	arm,
+	authority,
+	delete_arm,
+	grants,
+	NOW,
+	TODAY,
+	write_arm
+} from './write-fixture.ts';
 import { manifest } from './write-p2.fixture.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { act_one, acts_on, type OneAct } from './support/act-one.ts';
@@ -154,9 +163,9 @@ const holding: Partial<WriteEngine> = {
 				request_id: REQUEST,
 				route: snapshot,
 				pieces: (c: Chain) => {
-				// the commit reads the opened request from the approval engine's `ap_state` piece; this seam persists none
-				c.cte('ap_state', "SELECT NULL::uuid AS id, '[]'::jsonb AS records WHERE false");
-			}
+					// the commit reads the opened request from the approval engine's `ap_state` piece; this seam persists none
+					c.cte('ap_state', "SELECT NULL::uuid AS id, '[]'::jsonb AS records WHERE false");
+				}
 			}),
 		resubmit: () => Effect.die('The approval fixture does not resubmit requests')
 	}
@@ -180,7 +189,7 @@ function callback(
 						: { create: { ...exposed.create, transform: true } }),
 					...(exposed.update === undefined
 						? {}
-						: { update: { ...exposed.update, transform: true } }),
+						: { update: { ...exposed.update, transform: true } })
 				}
 			}
 		},
@@ -201,9 +210,9 @@ describe('engine-owned callback identities', () => {
 				const engine = callback(
 					(inv) => ({
 						kind: 'ok',
-						output: Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ set: Schema.Struct({ title: Schema.String }) })))(
-							inv.input
-						).map(({ set: row }, index) =>
+						output: Schema.decodeUnknownSync(
+							Schema.Array(Schema.Struct({ set: Schema.Struct({ title: Schema.String }) }))
+						)(inv.input).map(({ set: row }, index) =>
 							index < 2
 								? {
 										...row,
@@ -276,20 +285,28 @@ describe('engine/write: erase', () => {
 		}).pipe(Effect.provide(P2FixtureLive))
 	);
 
-	it.effect('a model that declares no erase has none: the act fails as an undeclared callable', () =>
-		Effect.gen(function* () {
-			const tag = idOf((yield* run({ model: 'tags', verb: 'create', input: [{ name: 'red' }] })).outcome, 'tags');
-			expect(yield* Effect.flip(run({ model: 'tags', verb: 'erase', input: { target: tag } }))).toMatchObject({
-				code: 'unknown_callable'
-			});
-		}).pipe(Effect.provide(P2FixtureLive))
+	it.effect(
+		'a model that declares no erase has none: the act fails as an undeclared callable',
+		() =>
+			Effect.gen(function* () {
+				const tag = idOf(
+					(yield* run({ model: 'tags', verb: 'create', input: [{ name: 'red' }] })).outcome,
+					'tags'
+				);
+				expect(
+					yield* Effect.flip(run({ model: 'tags', verb: 'erase', input: { target: tag } }))
+				).toMatchObject({
+					code: 'unknown_callable'
+				});
+			}).pipe(Effect.provide(P2FixtureLive))
 	);
 
 	it.effect('an anonymise sets only the personal fields its model declares for erase', () =>
 		Effect.gen(function* () {
 			const id = yield* person('p1', 'Ada', 'ada@example.com');
 			expect(
-				(yield* run({ model: 'people', verb: 'erase', input: { target: id, set: { code: 'x' } } })).outcome
+				(yield* run({ model: 'people', verb: 'erase', input: { target: id, set: { code: 'x' } } }))
+					.outcome
 			).toMatchObject({ kind: 'refused', code: 'invalid_input', field: 'code' });
 		}).pipe(Effect.provide(P2FixtureLive))
 	);
@@ -319,37 +336,60 @@ describe('engine/write: erase', () => {
 		}).pipe(Effect.provide(P2FixtureLive))
 	);
 
-	it.effect("an erase grant's holder erases the rows its policy reads; no other member erases", () =>
-		Effect.gen(function* () {
-			const first = yield* person('p1', 'Ada', 'ada@example.com'),
-				second = yield* person('p2', 'Bob'),
-				third = yield* person('p3', 'Cy');
-			const holder = authority({ people: grants('people', { erase: [{ policy: 'p' }] }) });
-			expect(
-				(yield* run({ model: 'people', verb: 'erase', input: { target: first, set: { name: 'Erased', email: null } }, authority: holder }))
-					.outcome
-			).toMatchObject({ kind: 'committed' });
-			// a member reading people without the grant
-			expect(
-				(yield* run({ model: 'people', verb: 'erase', input: { target: second }, authority: authority({ people: grants('people') }) }))
-					.outcome
-			).toMatchObject({ kind: 'refused', code: 'forbidden' });
-			// the granting policy reads no person: the record is not there for it
-			const blind = authority({
-				people: grants('people', { read: { default: { people: [arm({ t: 'const', value: false })] } }, erase: [{ policy: 'p' }] })
-			});
-			expect((yield* run({ model: 'people', verb: 'erase', input: { target: third }, authority: blind })).outcome).toMatchObject({
-				kind: 'refused',
-				code: 'not_found'
-			});
-			expect(
-				yield* rows(Schema.Struct({ code: Schema.String, name: Schema.String }), `select code, name from people order by code`)
-			).toEqual([
-				{ code: 'p1', name: 'Erased' },
-				{ code: 'p2', name: 'Bob' },
-				{ code: 'p3', name: 'Cy' }
-			]);
-		}).pipe(Effect.provide(P2FixtureLive))
+	it.effect(
+		"an erase grant's holder erases the rows its policy reads; no other member erases",
+		() =>
+			Effect.gen(function* () {
+				const first = yield* person('p1', 'Ada', 'ada@example.com'),
+					second = yield* person('p2', 'Bob'),
+					third = yield* person('p3', 'Cy');
+				const holder = authority({ people: grants('people', { erase: [{ policy: 'p' }] }) });
+				expect(
+					(yield* run({
+						model: 'people',
+						verb: 'erase',
+						input: { target: first, set: { name: 'Erased', email: null } },
+						authority: holder
+					})).outcome
+				).toMatchObject({ kind: 'committed' });
+				// a member reading people without the grant
+				expect(
+					(yield* run({
+						model: 'people',
+						verb: 'erase',
+						input: { target: second },
+						authority: authority({ people: grants('people') })
+					})).outcome
+				).toMatchObject({ kind: 'refused', code: 'forbidden' });
+				// the granting policy reads no person: the record is not there for it
+				const blind = authority({
+					people: grants('people', {
+						read: { default: { people: [arm({ t: 'const', value: false })] } },
+						erase: [{ policy: 'p' }]
+					})
+				});
+				expect(
+					(yield* run({
+						model: 'people',
+						verb: 'erase',
+						input: { target: third },
+						authority: blind
+					})).outcome
+				).toMatchObject({
+					kind: 'refused',
+					code: 'not_found'
+				});
+				expect(
+					yield* rows(
+						Schema.Struct({ code: Schema.String, name: Schema.String }),
+						`select code, name from people order by code`
+					)
+				).toEqual([
+					{ code: 'p1', name: 'Erased' },
+					{ code: 'p2', name: 'Bob' },
+					{ code: 'p3', name: 'Cy' }
+				]);
+			}).pipe(Effect.provide(P2FixtureLive))
 	);
 	it.effect(
 		'remove deletes as a delete would, keeps one erased revision, and drops the rest of its history and its notices',
@@ -634,9 +674,9 @@ describe('engine/query: history', () => {
 						bindings
 					);
 					expect(count.reads).toBe(1);
-					return (yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Array(HistoryRevision)))(answers)).map(
-						(record) => record.map((r) => r.revision)
-					);
+					return (yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Array(HistoryRevision)))(
+						answers
+					)).map((record) => record.map((r) => r.revision));
 				});
 				const scoped = authority({
 					orders: grants('orders', {
@@ -679,7 +719,7 @@ describe('engine/query: history', () => {
 			}).pipe(Effect.provide(P2FixtureLive))
 	);
 
-	it.effect('answers a batch\'s history reads of one model, query and fold in one read', () =>
+	it.effect("answers a batch's history reads of one model, query and fold in one read", () =>
 		Effect.gen(function* () {
 			const { db } = yield* P2Fixture;
 			const desk = yield* order('desk'),
@@ -1019,9 +1059,17 @@ describe('engine/write: import', () => {
 				(yield* run({
 					model: 'receipts',
 					verb: 'import',
-					input: { rows: [{ memo: 'kept out', order: { title: 'desk' } }, null], on_conflict: 'refuse' }
+					input: {
+						rows: [{ memo: 'kept out', order: { title: 'desk' } }, null],
+						on_conflict: 'refuse'
+					}
 				})).outcome
-			).toMatchObject({ kind: 'refused', code: 'invalid_input', row: 1, message: expect.stringMatching(/expected an object/i) });
+			).toMatchObject({
+				kind: 'refused',
+				code: 'invalid_input',
+				row: 1,
+				message: expect.stringMatching(/expected an object/i)
+			});
 			expect(yield* one(Count, 'SELECT count(*)::int AS n FROM receipts')).toEqual({ n: 1 });
 		}).pipe(Effect.provide(P2FixtureLive))
 	);
@@ -1030,19 +1078,38 @@ describe('engine/write: import', () => {
 const tagModel = manifest.models.tags;
 if (tagModel === undefined) throw new Error('The tag model is required.');
 // a lock is native: the database is built with it
-const locked: EngineManifest = { ...manifest, models: { ...manifest.models, tags: {
-	...tagModel, locks: { in_use: { where: { name: { eq: 't' } } } }
-} } };
+const locked: EngineManifest = {
+	...manifest,
+	models: {
+		...manifest.models,
+		tags: {
+			...tagModel,
+			locks: { in_use: { where: { name: { eq: 't' } } } }
+		}
+	}
+};
 describe('engine/write: relation actions and cascades', () => {
 	it.effect('explicit model locks guard member and administrator deletions', () =>
-  Effect.gen(function* () {
-   const tag = idOf((yield* run({ model: 'tags', verb: 'create', input: [{ name: 't' }] })).outcome, 'tags');
-   for (const who of [authority({ tags: grants('tags', { delete: [delete_arm()] }) }), admin]) {
-    expect((yield* run({ model: 'tags', verb: 'delete', input: [{ target: tag }], authority: who }, { manifest: locked })).outcome).toMatchObject({ kind: 'refused', code: 'locked' });
-   }
-   expect(yield* rows(Schema.Struct({ name: Schema.String }), 'SELECT name FROM tags')).toEqual([{ name: 't' }]);
-  }).pipe(Effect.provide(Layer.effect(P2Fixture, fixture).pipe(Layer.provide(TestDb.layer(locked)))))
- );
+		Effect.gen(function* () {
+			const tag = idOf(
+				(yield* run({ model: 'tags', verb: 'create', input: [{ name: 't' }] })).outcome,
+				'tags'
+			);
+			for (const who of [authority({ tags: grants('tags', { delete: [delete_arm()] }) }), admin]) {
+				expect(
+					(yield* run(
+						{ model: 'tags', verb: 'delete', input: [{ target: tag }], authority: who },
+						{ manifest: locked }
+					)).outcome
+				).toMatchObject({ kind: 'refused', code: 'locked' });
+			}
+			expect(yield* rows(Schema.Struct({ name: Schema.String }), 'SELECT name FROM tags')).toEqual([
+				{ name: 't' }
+			]);
+		}).pipe(
+			Effect.provide(Layer.effect(P2Fixture, fixture).pipe(Layer.provide(TestDb.layer(locked))))
+		)
+	);
 });
 
 describe('engine/write: telemetry', () => {
@@ -1058,11 +1125,12 @@ describe('engine/write: telemetry', () => {
 						)
 					)
 				);
-				const log = () => Context.get(context, Telemetry).open('i', { actor: { kind: 'system', run: 'i', by: { platform: 'test' } } });
+				const log = () =>
+					Context.get(context, Telemetry).open('i', {
+						actor: { kind: 'system', run: 'i', by: { platform: 'test' } }
+					});
 				count.writes = 0;
-				ok(
-					(yield* run({ verb: 'create', input: [{ title: 'a' }] }, { log: log() })).outcome
-				);
+				ok((yield* run({ verb: 'create', input: [{ title: 'a' }] }, { log: log() })).outcome);
 				expect(count.writes).toBe(1);
 				expect(
 					(yield* run({ verb: 'create', input: [{ title: 1 }] }, { log: log() })).outcome
@@ -1070,10 +1138,8 @@ describe('engine/write: telemetry', () => {
 				expect(count.writes).toBe(1);
 				const refusing = callback(() => ({ kind: 'refused', message: 'no' }));
 				expect(
-					(yield* run(
-						{ verb: 'create', input: [{ title: 'b' }] },
-						{ ...refusing, log: log() }
-					)).outcome
+					(yield* run({ verb: 'create', input: [{ title: 'b' }] }, { ...refusing, log: log() }))
+						.outcome
 				).toMatchObject({ code: 'refused' });
 				expect(count.writes).toBe(2);
 				expect(

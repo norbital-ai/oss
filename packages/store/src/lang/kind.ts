@@ -188,7 +188,8 @@ export type Kind = WithCardinality<
 type ScalarKind = Extract<
 	Kind,
 	{
-		readonly kind: 'bool' | 'int' | 'number' | 'decimal' | 'text' | 'enum' | 'date' | 'instant' | 'time';
+		readonly kind:
+			'bool' | 'int' | 'number' | 'decimal' | 'text' | 'enum' | 'date' | 'instant' | 'time';
 		readonly many?: never;
 	}
 >;
@@ -218,10 +219,15 @@ const descriptor_many = /* @__PURE__ */ (() => {
 })();
 const closed_struct = <F extends Schema.Struct.Fields>(members: F) =>
 	Schema.StructWithRest(Schema.Struct(members), [
-		Schema.Record(Schema.String.check(Schema.makeFilter((key) => !Object.hasOwn(members, key))), Schema.Never)
+		Schema.Record(
+			Schema.String.check(Schema.makeFilter((key) => !Object.hasOwn(members, key))),
+			Schema.Never
+		)
 	]);
-const scalar_descriptor_arm = <K extends string, F extends Schema.Struct.Fields>(kind: K, fields: F) =>
-	closed_struct({ kind: Schema.Literal(kind), ...descriptor_base, ...fields });
+const scalar_descriptor_arm = <K extends string, F extends Schema.Struct.Fields>(
+	kind: K,
+	fields: F
+) => closed_struct({ kind: Schema.Literal(kind), ...descriptor_base, ...fields });
 const descriptor_arm = <K extends string, F extends Schema.Struct.Fields>(kind: K, fields: F) =>
 	Schema.Union([
 		scalar_descriptor_arm(kind, fields),
@@ -251,7 +257,10 @@ export const KindSchema: Schema.Codec<Kind> = /* @__PURE__ */ (() => {
 	const date_fields = { precision: Schema.optionalKey(DatePrecision) };
 	const instant_fields = { precision: Schema.optionalKey(Precision) };
 	const time_fields = { precision: Schema.optionalKey(Schema.Literals(['hour', 'minute'])) };
-	const enum_fields = { values: Strings, transitions: Schema.optionalKey(Schema.Record(Schema.String, Strings)) };
+	const enum_fields = {
+		values: Strings,
+		transitions: Schema.optionalKey(Schema.Record(Schema.String, Strings))
+	};
 	const ARMS = [
 		descriptor_arm('text', text_markdown_fields),
 		descriptor_arm('text', text_plain_fields),
@@ -265,21 +274,31 @@ export const KindSchema: Schema.Codec<Kind> = /* @__PURE__ */ (() => {
 		descriptor_arm('date', date_fields),
 		descriptor_arm('instant', instant_fields),
 		descriptor_arm('time', time_fields),
-		descriptor_arm('period', { of: Schema.Literal('date'), precision: Schema.optionalKey(DatePrecision) }),
-		descriptor_arm('period', { of: Schema.Literal('instant'), precision: Schema.optionalKey(Precision) }),
+		descriptor_arm('period', {
+			of: Schema.Literal('date'),
+			precision: Schema.optionalKey(DatePrecision)
+		}),
+		descriptor_arm('period', {
+			of: Schema.Literal('instant'),
+			precision: Schema.optionalKey(Precision)
+		}),
 		descriptor_arm('enum', enum_fields),
 		scalar_descriptor_arm('state', {
 			initial: Schema.String,
 			states: Schema.Record(
 				Schema.String,
-				Schema.StructWithRest(
-					Schema.Struct({ to: Schema.optionalKey(Strings), stamp: Str }),
-					[Schema.Record(Schema.String.check(Schema.makeFilter((key) => key !== 'to' && key !== 'stamp')), Schema.Never)]
-				)
+				Schema.StructWithRest(Schema.Struct({ to: Schema.optionalKey(Strings), stamp: Str }), [
+					Schema.Record(
+						Schema.String.check(Schema.makeFilter((key) => key !== 'to' && key !== 'stamp')),
+						Schema.Never
+					)
+				])
 			)
 		}),
 		scalar_descriptor_arm('seq', {
-			pattern: Schema.optionalKey(Schema.TemplateLiteral([Schema.String, '{', Schema.String, '}', Schema.String])),
+			pattern: Schema.optionalKey(
+				Schema.TemplateLiteral([Schema.String, '{', Schema.String, '}', Schema.String])
+			),
 			per: Schema.optionalKey(Strings),
 			start: Schema.optionalKey(Schema.Record(Schema.String, Schema.Int))
 		}),
@@ -301,7 +320,10 @@ export const KindSchema: Schema.Codec<Kind> = /* @__PURE__ */ (() => {
 				message: "Expected a file size like '10MiB', '512KiB', '1GiB', or '10MB' (no space)"
 			})
 		}),
-		scalar_descriptor_arm('vector', { dim: Schema.Number, metric: Schema.Literals(['l2', 'cosine', 'ip']) }),
+		scalar_descriptor_arm('vector', {
+			dim: Schema.Number,
+			metric: Schema.Literals(['l2', 'cosine', 'ip'])
+		}),
 		descriptor_arm('custom', { of: Schema.String }),
 		descriptor_arm('ref', {
 			to: Schema.Union([Schema.String, Schema.Array(Schema.String)]),
@@ -598,41 +620,51 @@ export const KIND: { readonly [K in FieldKind]: Entry<K> } = {
 		traits: ORDERED
 	},
 	int: {
-		schema: (k) => numeric(Schema.Int.check(inRange(k))), json: () => ({ type: 'integer' }),
+		schema: (k) => numeric(Schema.Int.check(inRange(k))),
+		json: () => ({ type: 'integer' }),
 		view: (k, { common }) => ({
 			...common,
 			type: 'integer',
 			...(k.min === undefined ? {} : { minimum: k.min }),
 			...(k.max === undefined ? {} : { maximum: k.max })
-		}), traits: NUMBER
+		}),
+		traits: NUMBER
 	},
 	number: {
-		schema: (k) => numeric(Schema.Finite.check(inRange(k))), json: () => ({ type: 'number' }),
+		schema: (k) => numeric(Schema.Finite.check(inRange(k))),
+		json: () => ({ type: 'number' }),
 		view: (k, { common }) => ({
 			...common,
 			type: 'number',
 			...(k.min === undefined ? {} : { minimum: k.min }),
 			...(k.max === undefined ? {} : { maximum: k.max })
 		}),
-		describe: (k, { optional }) => `number${k.min === undefined && k.max === undefined ? '' : ` ${k.min ?? ''}..${k.max ?? ''}`}${optional}`,
+		describe: (k, { optional }) =>
+			`number${k.min === undefined && k.max === undefined ? '' : ` ${k.min ?? ''}..${k.max ?? ''}`}${optional}`,
 		traits: NUMBER
 	},
 	decimal: {
-		schema: () => DecimalValue, json: () => ({ type: ['number', 'string'] }),
+		schema: () => DecimalValue,
+		json: () => ({ type: ['number', 'string'] }),
 		view: (k, { common }) => ({
 			...common,
 			type: 'number',
 			...(k.min === undefined ? {} : { minimum: k.min }),
 			...(k.max === undefined ? {} : { maximum: k.max })
-		}), traits: NUMBER
+		}),
+		traits: NUMBER
 	},
 	money: {
-		schema: () => DecimalValue, json: () => ({ type: ['number', 'string'] }),
-		view: (_k, { common }) => ({ ...common, type: 'number', format: 'money' }), traits: NUMBER
+		schema: () => DecimalValue,
+		json: () => ({ type: ['number', 'string'] }),
+		view: (_k, { common }) => ({ ...common, type: 'number', format: 'money' }),
+		traits: NUMBER
 	},
 	sum: {
-		schema: () => DecimalValue, view: (_k, { common }) => ({ ...common, type: 'number' }),
-		signature: (k) => `sum<${k.of}>`, traits: NUMBER
+		schema: () => DecimalValue,
+		view: (_k, { common }) => ({ ...common, type: 'number' }),
+		signature: (k) => `sum<${k.of}>`,
+		traits: NUMBER
 	},
 	count: {
 		schema: () => numeric(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
@@ -640,10 +672,29 @@ export const KIND: { readonly [K in FieldKind]: Entry<K> } = {
 		signature: (k) => `count<${k.of}>`,
 		traits: NUMBER
 	},
-	currency: { schema: () => Schema.String, view: (_k, { common }) => ({ ...common, type: 'string', format: 'currency' }), traits: PLAIN },
-	bool: { schema: () => Schema.Boolean, json: () => ({ type: 'boolean' }), view: (_k, { common }) => ({ ...common, type: 'boolean' }), traits: PLAIN },
-	date: { schema: () => DateValue, json: () => ({ type: 'string', format: 'date' }), view: (_k, { common }) => ({ ...common, type: 'string', format: 'date' }), traits: ORDERED },
-	instant: { schema: () => InstantValue, json: () => ({ type: 'string', format: 'date-time' }), view: (_k, { common }) => ({ ...common, type: 'string', format: 'date-time' }), traits: ORDERED },
+	currency: {
+		schema: () => Schema.String,
+		view: (_k, { common }) => ({ ...common, type: 'string', format: 'currency' }),
+		traits: PLAIN
+	},
+	bool: {
+		schema: () => Schema.Boolean,
+		json: () => ({ type: 'boolean' }),
+		view: (_k, { common }) => ({ ...common, type: 'boolean' }),
+		traits: PLAIN
+	},
+	date: {
+		schema: () => DateValue,
+		json: () => ({ type: 'string', format: 'date' }),
+		view: (_k, { common }) => ({ ...common, type: 'string', format: 'date' }),
+		traits: ORDERED
+	},
+	instant: {
+		schema: () => InstantValue,
+		json: () => ({ type: 'string', format: 'date-time' }),
+		view: (_k, { common }) => ({ ...common, type: 'string', format: 'date-time' }),
+		traits: ORDERED
+	},
 	time: {
 		schema: () =>
 			Schema.String.check(Schema.isPattern(TIME, { message: 'expected a time (HH:MM)' })),
@@ -653,17 +704,27 @@ export const KIND: { readonly [K in FieldKind]: Entry<K> } = {
 	period: {
 		schema: (k) => period(k.of),
 		view: (k, { common }) => {
-			const date = k.of === 'date', format = date ? 'date' : 'date-time',
+			const date = k.of === 'date',
+				format = date ? 'date' : 'date-time',
 				[from, to] = date ? ['from', 'to'] : ['start', 'end'];
-			return { ...common, type: 'object', format: 'period', properties: {
-				[from]: { type: 'string', format }, [to]: { type: ['string', 'null'], format }
-			}, required: [from, to] };
+			return {
+				...common,
+				type: 'object',
+				format: 'period',
+				properties: {
+					[from]: { type: 'string', format },
+					[to]: { type: ['string', 'null'], format }
+				},
+				required: [from, to]
+			};
 		},
 		// (a period sorts by its start)
-		signature: (k) => `period<${k.of}>`, traits: { ...OPAQUE, sortable: true }
+		signature: (k) => `period<${k.of}>`,
+		traits: { ...OPAQUE, sortable: true }
 	},
 	enum: {
-		schema: (k) => Schema.Literals(k.values), json: (k) => ({ enum: [...k.values] }),
+		schema: (k) => Schema.Literals(k.values),
+		json: (k) => ({ enum: [...k.values] }),
 		view: (k, { common }) => ({ ...common, type: 'string', enum: k.values }),
 		describe: (k, { optional }) => `enum ${k.values.join(' | ')}${optional}`,
 		traits: PLAIN
@@ -675,7 +736,8 @@ export const KIND: { readonly [K in FieldKind]: Entry<K> } = {
 	},
 	seq: {
 		schema: (k) => (k.pattern === undefined ? Schema.Int : Schema.String),
-		view: (_k, { common }) => ({ ...common, type: 'string' }), traits: PLAIN
+		view: (_k, { common }) => ({ ...common, type: 'string' }),
+		traits: PLAIN
 	},
 	json: {
 		schema: (k) => (k.shape === undefined ? Schema.Json : input_schema(k.shape)),
@@ -693,16 +755,19 @@ export const KIND: { readonly [K in FieldKind]: Entry<K> } = {
 			const shape = custom(k.of);
 			return shape === undefined ? `${k.of}${optional}` : project(shape);
 		},
-		signature: (k) => `custom<${k.of}>`, traits: OPAQUE
+		signature: (k) => `custom<${k.of}>`,
+		traits: OPAQUE
 	},
 	ref: {
 		schema: (k) =>
 			typeof k.to === 'string'
 				? Schema.String
 				: Schema.Struct({ model: Schema.Literals(k.to), id: Schema.String }),
-		json: (k) => typeof k.to === 'string' ? { type: 'string' } : { type: 'object' },
-		view: (k, { common }) => typeof k.to === 'string' ? { ...common, type: 'string' } : { ...common, type: 'object' },
-		describe: (k, { optional }) => `id of ${typeof k.to === 'string' ? k.to : k.to.join(' | ')}${optional}`,
+		json: (k) => (typeof k.to === 'string' ? { type: 'string' } : { type: 'object' }),
+		view: (k, { common }) =>
+			typeof k.to === 'string' ? { ...common, type: 'string' } : { ...common, type: 'object' },
+		describe: (k, { optional }) =>
+			`id of ${typeof k.to === 'string' ? k.to : k.to.join(' | ')}${optional}`,
 		traits: PLAIN
 	},
 	file: {
@@ -712,8 +777,13 @@ export const KIND: { readonly [K in FieldKind]: Entry<K> } = {
 	},
 	point: {
 		schema: () => Schema.Struct({ lat: numeric(Schema.Finite), lng: numeric(Schema.Finite) }),
-		view: (_k, { common }) => ({ ...common, type: 'object', format: 'point',
-			properties: { lat: { type: 'number' }, lng: { type: 'number' } }, required: ['lat', 'lng'] }),
+		view: (_k, { common }) => ({
+			...common,
+			type: 'object',
+			format: 'point',
+			properties: { lat: { type: 'number' }, lng: { type: 'number' } },
+			required: ['lat', 'lng']
+		}),
 		traits: OPAQUE
 	},
 	vector: {
@@ -722,20 +792,29 @@ export const KIND: { readonly [K in FieldKind]: Entry<K> } = {
 				Schema.isBetweenLength(k.dim, k.dim, { message: `expected ${k.dim} numbers` })
 			),
 		json: () => ({ type: 'array', items: { type: 'number' } }),
-		view: (k, { common }) => ({ ...common, type: 'array', items: { type: 'number' }, minItems: k.dim, maxItems: k.dim }),
+		view: (k, { common }) => ({
+			...common,
+			type: 'array',
+			items: { type: 'number' },
+			minItems: k.dim,
+			maxItems: k.dim
+		}),
 		traits: OPAQUE
 	},
 	object: {
 		schema: (k) => fieldsSchema(k.fields, undefined, k.rest),
 		view: (k, { object }) => object(k.fields, k.rest),
-		describe: (k, { project }) => Object.fromEntries(Object.entries(k.fields).map(([name, field]) => [name, project(field)])),
+		describe: (k, { project }) =>
+			Object.fromEntries(Object.entries(k.fields).map(([name, field]) => [name, project(field)])),
 		json: (k) => {
 			const fields = Object.entries(k.fields);
 			return {
 				type: 'object',
 				additionalProperties: k.rest === undefined ? false : json_schema(k.rest),
 				properties: Object.fromEntries(fields.map(([name, field]) => [name, json_schema(field)])),
-				required: fields.filter(([, field]) => field.optional !== true && field.default === undefined).map(([name]) => name)
+				required: fields
+					.filter(([, field]) => field.optional !== true && field.default === undefined)
+					.map(([name]) => name)
 			};
 		},
 		traits: OPAQUE
@@ -749,25 +828,43 @@ export const KIND: { readonly [K in FieldKind]: Entry<K> } = {
 						)
 					)
 				: Schema.Union(k.of.map(input_schema)),
-		view: (k, { common, project, object }) => 'of' in k
-			? { ...common, anyOf: k.of.map(project) }
-			: { ...common, anyOf: Object.entries(k.arms).map(([tag, fields]) => {
-				const arm = object(fields);
-				return { ...arm, properties: { ...arm.properties, [k.by]: { type: 'string', const: tag } },
-					required: [...new Set([k.by, ...(arm.required ?? [])])] };
-			}) },
-		signature: (k) => ('of' in k ? `union<${k.of.map((arm) => kind_signature(arm)).join(' | ')}>` : 'union'),
+		view: (k, { common, project, object }) =>
+			'of' in k
+				? { ...common, anyOf: k.of.map(project) }
+				: {
+						...common,
+						anyOf: Object.entries(k.arms).map(([tag, fields]) => {
+							const arm = object(fields);
+							return {
+								...arm,
+								properties: { ...arm.properties, [k.by]: { type: 'string', const: tag } },
+								required: [...new Set([k.by, ...(arm.required ?? [])])]
+							};
+						})
+					},
+		signature: (k) =>
+			'of' in k ? `union<${k.of.map((arm) => kind_signature(arm)).join(' | ')}>` : 'union',
 		json: (k) => ({
-			anyOf: 'of' in k ? k.of.map(json_schema) : Object.entries(k.arms).map(([tag, fields]) =>
-				json_schema({ kind: 'object', fields: { ...fields, [k.by]: { kind: 'enum', values: [tag] } } })
-			)
+			anyOf:
+				'of' in k
+					? k.of.map(json_schema)
+					: Object.entries(k.arms).map(([tag, fields]) =>
+							json_schema({
+								kind: 'object',
+								fields: { ...fields, [k.by]: { kind: 'enum', values: [tag] } }
+							})
+						)
 		}),
 		traits: OPAQUE
 	},
 	record: {
 		schema: (k) => Schema.Record(Schema.String, input_schema(k.of)),
 		json: (k) => ({ type: 'object', additionalProperties: json_schema(k.of) }),
-		view: (k, { common, project }) => ({ ...common, type: 'object', additionalProperties: project(k.of) }),
+		view: (k, { common, project }) => ({
+			...common,
+			type: 'object',
+			additionalProperties: project(k.of)
+		}),
 		signature: (k) => `record<${'of' in k.of ? String(k.of.of) : k.of.kind}>`,
 		traits: OPAQUE
 	}
@@ -790,22 +887,39 @@ export function item_kind(kind: OutputKind): OutputKind {
 }
 
 const one = <K extends FieldKind>(kind: K, spec: KindOf<K>): KindCodec => KIND[kind].schema(spec);
-const jsonOf = <K extends FieldKind>(kind: K, spec: KindOf<K>): Json => KIND[kind].json?.(spec) ?? {};
-const viewOf = <K extends FieldKind>(kind: K, spec: KindOf<K>, context: KindView): JsonSchema => KIND[kind].view(spec, context);
-const descriptionOf = <K extends FieldKind>(kind: K, spec: KindOf<K>, context: KindDescription): Json =>
-	KIND[kind].describe?.(spec, context) ?? `${kind}${context.optional}`;
-const signatureOf = <K extends FieldKind>(kind: K, spec: KindOf<K>): string => KIND[kind].signature?.(spec) ?? kind;
+const jsonOf = <K extends FieldKind>(kind: K, spec: KindOf<K>): Json =>
+	KIND[kind].json?.(spec) ?? {};
+const viewOf = <K extends FieldKind>(kind: K, spec: KindOf<K>, context: KindView): JsonSchema =>
+	KIND[kind].view(spec, context);
+const descriptionOf = <K extends FieldKind>(
+	kind: K,
+	spec: KindOf<K>,
+	context: KindDescription
+): Json => KIND[kind].describe?.(spec, context) ?? `${kind}${context.optional}`;
+const signatureOf = <K extends FieldKind>(kind: K, spec: KindOf<K>): string =>
+	KIND[kind].signature?.(spec) ?? kind;
 /** A renderer owns structure/visibility; the shared kind entry owns its schema projection. */
-export const view_schema = (spec: Kind, context: KindView): JsonSchema => viewOf(spec.kind, spec, context);
+export const view_schema = (spec: Kind, context: KindView): JsonSchema =>
+	viewOf(spec.kind, spec, context);
 /** An input descriptor in words, retaining resolved custom shapes and list bounds. */
-export function describe_kind(spec: Kind, custom: (name: string) => Kind | undefined = () => undefined): Json {
+export function describe_kind(
+	spec: Kind,
+	custom: (name: string) => Kind | undefined = () => undefined
+): Json {
 	const optional = spec.optional === true ? ' (optional)' : '';
 	if (spec.many === true) {
-		const size = spec.min_items !== undefined && spec.min_items === spec.max_items ? `${spec.min_items} ` : '';
+		const size =
+			spec.min_items !== undefined && spec.min_items === spec.max_items ? `${spec.min_items} ` : '';
 		const item = describe_kind(item_kind(spec), custom);
-		return typeof item === 'string' ? `list of ${size}${item}${optional}` : { [`list of ${size}`]: item };
+		return typeof item === 'string'
+			? `list of ${size}${item}${optional}`
+			: { [`list of ${size}`]: item };
 	}
-	return descriptionOf(spec.kind, spec, { optional, custom, project: (kind) => describe_kind(kind, custom) });
+	return descriptionOf(spec.kind, spec, {
+		optional,
+		custom,
+		project: (kind) => describe_kind(kind, custom)
+	});
 }
 /** The compact argument spelling used by declaration signatures. */
 export const kind_signature = (spec: Kind): string => signatureOf(spec.kind, spec);
@@ -815,9 +929,11 @@ export function json_schema(spec: Kind): Json {
 	return {
 		type: 'array',
 		items: json_schema(item_kind(spec)),
-		...(typeof spec.key !== 'string' ? {} : {
-			description: `Keyed by "${spec.key}": an item's path is …/<its ${spec.key}>, never its index.`
-		})
+		...(typeof spec.key !== 'string'
+			? {}
+			: {
+					description: `Keyed by "${spec.key}": an item's path is …/<its ${spec.key}>, never its index.`
+				})
 	};
 }
 const memo = new WeakMap<Kind, KindCodec>();
@@ -1027,9 +1143,15 @@ export function datatype_issues(schema: unknown, at = ''): string[] {
 
 /** Stored instant fields filled when a newly created row enters its initial state. */
 export type InitialStampFields<Fields> = {
-	[K in keyof Fields]: Fields[K] extends { kind: 'state'; initial: infer Initial; states: infer States }
+	[K in keyof Fields]: Fields[K] extends {
+		kind: 'state';
+		initial: infer Initial;
+		states: infer States;
+	}
 		? Initial extends keyof States
-			? States[Initial] extends { stamp: infer Field extends string } ? Field : never
+			? States[Initial] extends { stamp: infer Field extends string }
+				? Field
+				: never
 			: never
 		: never;
 }[keyof Fields];
@@ -1040,14 +1162,23 @@ const array = (value: unknown): value is readonly unknown[] => Array.isArray(val
  * results per object pair, so a draft compared, edited through its proxy and compared again would read the stale answer.
  */
 export function equal_json(a: unknown, b: unknown): boolean {
-	const x = a, y = b;
+	const x = a,
+		y = b;
 	if (x === y) return true;
 	if (array(x) || array(y))
-		return array(x) && array(y) && x.length === y.length && x.every((value, index) => equal_json(value, y[index]));
+		return (
+			array(x) &&
+			array(y) &&
+			x.length === y.length &&
+			x.every((value, index) => equal_json(value, y[index]))
+		);
 	if (!Predicate.isReadonlyObject(x) || !Predicate.isReadonlyObject(y)) return false;
 	const entries = (value: Readonly<Record<string, unknown>>) =>
 		Object.entries(value).filter(([, item]) => item !== undefined);
 	const left = entries(x);
 	const right = new Map(entries(y));
-	return left.length === right.size && left.every(([key, value]) => right.has(key) && equal_json(value, right.get(key)));
+	return (
+		left.length === right.size &&
+		left.every(([key, value]) => right.has(key) && equal_json(value, right.get(key)))
+	);
 }

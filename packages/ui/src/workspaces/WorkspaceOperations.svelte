@@ -54,7 +54,10 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 	import { viewState } from '../filter/view-state.svelte.js';
 	import type { Catalog, Offer } from '../filter/catalog.js';
 	import type { FilterCapabilities } from '../filter/operators.js';
-	import UsageChart, { format_metric_value, type UsageChartProps } from '../chart/UsageChart.svelte';
+	import UsageChart, {
+		format_metric_value,
+		type UsageChartProps
+	} from '../chart/UsageChart.svelte';
 	import { ui_text, type UiTextKey } from '../primitives/utils.js';
 	import { memberStatus, newestReleases, release_window } from './filters.js';
 
@@ -149,13 +152,55 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 		}
 	});
 	const runtimeLogOffers: readonly Offer[] = [
-		{ label: 'Level', path: [{ k: 'field', name: 'level' }], op: 'eq', opLabel: 'is', kind: 'enum' },
-		{ label: 'Level', path: [{ k: 'field', name: 'level' }], op: 'in', opLabel: 'is any of', kind: 'enum' },
-		{ label: 'Time', path: [{ k: 'field', name: 'at' }], op: 'gte', opLabel: 'after', kind: 'instant' },
-		{ label: 'Time', path: [{ k: 'field', name: 'at' }], op: 'lte', opLabel: 'before', kind: 'instant' },
-		{ label: 'Event', path: [{ k: 'field', name: 'event' }], op: 'like', opLabel: 'contains', kind: 'text' },
-		{ label: 'Event', path: [{ k: 'field', name: 'event' }], op: 'eq', opLabel: 'is', kind: 'text' },
-		{ label: 'Message', path: [{ k: 'field', name: 'message' }], op: 'like', opLabel: 'contains', kind: 'text' }
+		{
+			label: 'Level',
+			path: [{ k: 'field', name: 'level' }],
+			op: 'eq',
+			opLabel: 'is',
+			kind: 'enum'
+		},
+		{
+			label: 'Level',
+			path: [{ k: 'field', name: 'level' }],
+			op: 'in',
+			opLabel: 'is any of',
+			kind: 'enum'
+		},
+		{
+			label: 'Time',
+			path: [{ k: 'field', name: 'at' }],
+			op: 'gte',
+			opLabel: 'after',
+			kind: 'instant'
+		},
+		{
+			label: 'Time',
+			path: [{ k: 'field', name: 'at' }],
+			op: 'lte',
+			opLabel: 'before',
+			kind: 'instant'
+		},
+		{
+			label: 'Event',
+			path: [{ k: 'field', name: 'event' }],
+			op: 'like',
+			opLabel: 'contains',
+			kind: 'text'
+		},
+		{
+			label: 'Event',
+			path: [{ k: 'field', name: 'event' }],
+			op: 'eq',
+			opLabel: 'is',
+			kind: 'text'
+		},
+		{
+			label: 'Message',
+			path: [{ k: 'field', name: 'message' }],
+			op: 'like',
+			opLabel: 'contains',
+			kind: 'text'
+		}
 	];
 	const runtimeLogCapabilities: FilterCapabilities = {
 		groups: false,
@@ -188,8 +233,16 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 					message: `${row.event} ${JSON.stringify(row.attributes)}`,
 					...(Option.isSome(decoded) ? { payload: decoded.value } : {}),
 					meta: [
-						{ key: 'event', label: t('Event'), value: row.event, mono: true, pivot: { field: 'event', value: row.event } },
-						...(row.run === null ? [] : [{ key: 'run', label: tr('run', 'logSourceRun'), value: row.run, mono: true }])
+						{
+							key: 'event',
+							label: t('Event'),
+							value: row.event,
+							mono: true,
+							pivot: { field: 'event', value: row.event }
+						},
+						...(row.run === null
+							? []
+							: [{ key: 'run', label: tr('run', 'logSourceRun'), value: row.run, mono: true }])
 					]
 				};
 			});
@@ -347,14 +400,14 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 		{#each [['24h', 'range24h'], ['7d', 'range7d'], ['30d', 'range30d']] as const as [item, fallbackKey] (item)}<Button
 				variant={range === item ? 'secondary' : 'ghost'}
 				class="h-8 px-2.5 text-xs"
-				onclick={() => on_change({ range: item })}
-				>{tr(item, fallbackKey)}</Button
+				onclick={() => on_change({ range: item })}>{tr(item, fallbackKey)}</Button
 			>{/each}
 	</nav>
 {/snippet}
 {#snippet unserved()}
-	{#if can_inspect}<p class="text-meta">{t('This host does not serve this view.')}</p
-		>{:else}{@render restricted()}{/if}
+	{#if can_inspect}<p class="text-meta">
+			{t('This host does not serve this view.')}
+		</p>{:else}{@render restricted()}{/if}
 {/snippet}
 {#snippet routeCell({ row }: { row: (typeof pageRows)[number]; value: unknown })}
 	<span class="font-mono text-xs">{row.route}</span>
@@ -463,103 +516,132 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 	{/if}
 {/snippet}
 {#snippet bundle()}
-	{#if !can_inspect}{@render restricted()}{:else}<Scroll name="bundle" size="fill" layout="stack" gap="md">
-		<section class="grid min-w-0 gap-3" aria-labelledby="workspace-bundle-health">
-			<h3 id="workspace-bundle-health" class="text-sm font-semibold">
-				{t('Bundle')}
-			</h3>
-			{#if bundles}<p class="text-meta">
-					{bundles.commit
-						? `${t('Build')} ${bundles.commit.slice(0, 12)}`
-						: t('Current live release')} · {t(
-						bundles.live ? 'Serving live' : 'Retained build artifact'
-					)}
-				</p>{:else if studio?.build}<p class="text-meta">
-					{t(
-						studio.build.build.status === 'failed'
-							? 'This build failed; no retained bundle is available.'
-							: 'This build’s retained artifact is unavailable.'
-					)}
-				</p>{/if}
-			{#if data.errors?.bundles}<p role="alert" class="text-destructive">
-					{data.errors.bundles}
-				</p>{/if}
-			<dl class="grid gap-4 border-b border-border pb-3 @xl:grid-cols-2">
-				<div>
-					<dt class="text-meta">{t(bundles?.live ? 'Live artifact' : 'Selected build artifact')}</dt>
-					<dd class="mt-1 truncate font-mono" title={bundles?.digest}>
-						{bundles?.digest.slice(0, 16) ?? t('Unavailable')}
-					</dd>
-				</div>
-				<div>
-					<dt class="text-meta">{t('Artifact bytes')}</dt>
-					<dd class="mt-1 font-medium tabular-nums">{bytes(data.health?.artifact_bytes ?? null)}</dd>
-				</div>
-				<div>
-					<dt class="text-meta">{t('Public client bytes')}</dt>
-					<dd class="mt-1 font-medium tabular-nums">{bytes(bundles?.total_bytes ?? null)}</dd>
-				</div>
-				<div>
-					<dt class="text-meta">{t('Referenced cache bytes')}</dt>
-					<dd class="mt-1 font-medium tabular-nums">
-						{bundles?.asset_count === null ? t('Unavailable') : bytes(cache?.release_bytes ?? null)}
-					</dd>
-				</div>
-			</dl>
-			{#each data.health?.errors ?? [] as error, index (index)}<p class="text-meta">{error}</p>{/each}
-			{#if cache}<p class="text-meta">
-					{t('Shared host cache')}:
-					<span class="font-mono">{bytes(cache.host_bytes)} / {bytes(cache.budget_bytes)}</span>
-					· {cache.release_entries}
-					{t('entries referenced by this release')}
-				</p>{/if}
-			{#if data.errors?.cache}<p role="alert" class="text-destructive">{data.errors.cache}</p>{/if}
-			<details class="rounded-md border border-border p-3">
-				<summary class="cursor-pointer font-medium"
-					>{t('Recorded package versions')} · {data.health?.packages.length ?? 0}</summary
-				>
-				<div class="mt-2 h-72">
-					<Table
-						{ctx}
-						of={packageRows}
-						key="packages"
-						toolbar={{ title: false, description: false, export: false, select: false, new: false }}
-						columns={[
-							{ field: 'name', label: t('Package'), cell: monoCell },
-							{ field: 'version', label: t('Version'), cell: monoCell, width: 120 },
-							{ field: 'source_text', label: t('Recorded in'), width: 120 }
-						]}
-					/>
-				</div>
-			</details>
-			<details class="rounded-md border border-border p-3">
-				<summary class="cursor-pointer font-medium"
-					>{t('Bundle files')} · {bundles?.asset_count ?? t('Unavailable')}</summary
-				>
-				<div class="mt-2 h-80">
-					<Table
-						{ctx}
-						of={assetRows}
-						key="assets"
-						toolbar={{ title: false, description: false, export: false, select: false, new: false }}
-						columns={[
-							{ field: 'path', label: t('Client asset'), cell: monoCell },
-							{ field: 'size_text', label: t('On disk'), align: 'end', width: 110 },
-							{ field: 'variants', label: t('Cached variants'), cell: monoCell, width: 160 }
-						]}
-					/>
-				</div>
-				{#if bundles?.truncated}<p class="text-meta mt-2">
+	{#if !can_inspect}{@render restricted()}{:else}<Scroll
+			name="bundle"
+			size="fill"
+			layout="stack"
+			gap="md"
+		>
+			<section class="grid min-w-0 gap-3" aria-labelledby="workspace-bundle-health">
+				<h3 id="workspace-bundle-health" class="text-sm font-semibold">
+					{t('Bundle')}
+				</h3>
+				{#if bundles}<p class="text-meta">
+						{bundles.commit
+							? `${t('Build')} ${bundles.commit.slice(0, 12)}`
+							: t('Current live release')} · {t(
+							bundles.live ? 'Serving live' : 'Retained build artifact'
+						)}
+					</p>{:else if studio?.build}<p class="text-meta">
 						{t(
-							'Only the first 200 client assets are listed. Client byte totals are unavailable when the list is truncated.'
+							studio.build.build.status === 'failed'
+								? 'This build failed; no retained bundle is available.'
+								: 'This build’s retained artifact is unavailable.'
 						)}
 					</p>{/if}
-			</details>
-		</section>
-	</Scroll>{/if}
+				{#if data.errors?.bundles}<p role="alert" class="text-destructive">
+						{data.errors.bundles}
+					</p>{/if}
+				<dl class="grid gap-4 border-b border-border pb-3 @xl:grid-cols-2">
+					<div>
+						<dt class="text-meta">
+							{t(bundles?.live ? 'Live artifact' : 'Selected build artifact')}
+						</dt>
+						<dd class="mt-1 truncate font-mono" title={bundles?.digest}>
+							{bundles?.digest.slice(0, 16) ?? t('Unavailable')}
+						</dd>
+					</div>
+					<div>
+						<dt class="text-meta">{t('Artifact bytes')}</dt>
+						<dd class="mt-1 font-medium tabular-nums">
+							{bytes(data.health?.artifact_bytes ?? null)}
+						</dd>
+					</div>
+					<div>
+						<dt class="text-meta">{t('Public client bytes')}</dt>
+						<dd class="mt-1 font-medium tabular-nums">{bytes(bundles?.total_bytes ?? null)}</dd>
+					</div>
+					<div>
+						<dt class="text-meta">{t('Referenced cache bytes')}</dt>
+						<dd class="mt-1 font-medium tabular-nums">
+							{bundles?.asset_count === null
+								? t('Unavailable')
+								: bytes(cache?.release_bytes ?? null)}
+						</dd>
+					</div>
+				</dl>
+				{#each data.health?.errors ?? [] as error, index (index)}<p class="text-meta">
+						{error}
+					</p>{/each}
+				{#if cache}<p class="text-meta">
+						{t('Shared host cache')}:
+						<span class="font-mono">{bytes(cache.host_bytes)} / {bytes(cache.budget_bytes)}</span>
+						· {cache.release_entries}
+						{t('entries referenced by this release')}
+					</p>{/if}
+				{#if data.errors?.cache}<p role="alert" class="text-destructive">
+						{data.errors.cache}
+					</p>{/if}
+				<details class="rounded-md border border-border p-3">
+					<summary class="cursor-pointer font-medium"
+						>{t('Recorded package versions')} · {data.health?.packages.length ?? 0}</summary
+					>
+					<div class="mt-2 h-72">
+						<Table
+							{ctx}
+							of={packageRows}
+							key="packages"
+							toolbar={{
+								title: false,
+								description: false,
+								export: false,
+								select: false,
+								new: false
+							}}
+							columns={[
+								{ field: 'name', label: t('Package'), cell: monoCell },
+								{ field: 'version', label: t('Version'), cell: monoCell, width: 120 },
+								{ field: 'source_text', label: t('Recorded in'), width: 120 }
+							]}
+						/>
+					</div>
+				</details>
+				<details class="rounded-md border border-border p-3">
+					<summary class="cursor-pointer font-medium"
+						>{t('Bundle files')} · {bundles?.asset_count ?? t('Unavailable')}</summary
+					>
+					<div class="mt-2 h-80">
+						<Table
+							{ctx}
+							of={assetRows}
+							key="assets"
+							toolbar={{
+								title: false,
+								description: false,
+								export: false,
+								select: false,
+								new: false
+							}}
+							columns={[
+								{ field: 'path', label: t('Client asset'), cell: monoCell },
+								{ field: 'size_text', label: t('On disk'), align: 'end', width: 110 },
+								{ field: 'variants', label: t('Cached variants'), cell: monoCell, width: 160 }
+							]}
+						/>
+					</div>
+					{#if bundles?.truncated}<p class="text-meta mt-2">
+							{t(
+								'Only the first 200 client assets are listed. Client byte totals are unavailable when the list is truncated.'
+							)}
+						</p>{/if}
+				</details>
+			</section>
+		</Scroll>{/if}
 {/snippet}
 {#snippet runtime()}
-	{#if !can_inspect}{@render restricted()}{:else}<div class="flex h-full min-h-0 flex-1 flex-col gap-3">
+	{#if !can_inspect}{@render restricted()}{:else}<div
+			class="flex h-full min-h-0 flex-1 flex-col gap-3"
+		>
 			{#if data.errors?.logs}<p role="alert" class="text-destructive">
 					{data.errors.logs}
 				</p>{/if}<LogViewer

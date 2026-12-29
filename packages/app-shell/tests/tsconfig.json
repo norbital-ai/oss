@@ -3,10 +3,10 @@
 	"compilerOptions": {
 		"allowImportingTsExtensions": true,
 		"noEmit": true,
-		"rootDir": "..",
+		"rootDir": "../..",
 		"lib": ["ES2024", "DOM", "DOM.Iterable"],
 		"types": ["node"]
 	},
-	"include": ["./**/*.ts"],
+	"include": ["./**/*.ts", "../src/**/*.verify.tla.ts"],
 	"exclude": []
 }

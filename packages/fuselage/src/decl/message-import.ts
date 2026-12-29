@@ -50,7 +50,10 @@ export const classifier_of = Effect.fnUntraced(function* (
 ): Effect.fn.Return<ClassifierConfig> {
 	const decoded = Schema.decodeUnknownOption(Schema.NullishOr(ClassifierConfigSchema))(value);
 	if (Option.isNone(decoded))
-		yield* Effect.logWarning('A connection’s auto-processing setting cannot be read; it stays on', value);
+		yield* Effect.logWarning(
+			'A connection’s auto-processing setting cannot be read; it stays on',
+			value
+		);
 	return Option.getOrUndefined(decoded) ?? { enabled: true };
 });
 
@@ -268,15 +271,15 @@ export function handle_key(handle: string): string | null {
 	if (platform !== null) {
 		const kind = platform[1];
 		const id = platform[2];
-		if (kind !== undefined && id !== undefined)
-			return `${kind.toLowerCase()}:${id.toLowerCase()}`;
+		if (kind !== undefined && id !== undefined) return `${kind.toLowerCase()}:${id.toLowerCase()}`;
 	}
 	const telegram = trimmed.match(/^(?:telegram:\s*@?|@)([^\s@]+)$/i)?.[1];
 	if (telegram !== undefined) return `@${telegram.toLowerCase()}`;
 	const lowered = trimmed.toLowerCase();
 	if (lowered.endsWith('@lid') || lowered.endsWith('@g.us')) return null;
 	const mail = trimmed.match(/[^\s<>"]+@[^\s<>"]+\.[^\s<>"]+/)?.[0];
-	if (mail !== undefined && !mail.toLowerCase().endsWith('.whatsapp.net')) return mail.toLowerCase();
+	if (mail !== undefined && !mail.toLowerCase().endsWith('.whatsapp.net'))
+		return mail.toLowerCase();
 	const digits = trimmed
 		.replace(/^whatsapp:/i, '')
 		.replace(/[:@].*$/, '')

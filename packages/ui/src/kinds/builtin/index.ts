@@ -19,7 +19,11 @@ export const BUILTIN_FIELDS: { readonly [name: string]: CustomFieldEntry } = {
 		renderer: bundled_renderer(FileField)
 	},
 	point: { shape: { kind: 'point' }, label: 'Location', renderer: bundled_renderer(PointField) },
-	phone: { shape: { kind: 'text', format: 'phone' }, label: 'Phone', renderer: bundled_renderer(PhoneField) }
+	phone: {
+		shape: { kind: 'text', format: 'phone' },
+		label: 'Phone',
+		renderer: bundled_renderer(PhoneField)
+	}
 };
 
 /** The custom field a kind renders through (the host's, else a built-in), and the kind its renderer reads: a custom reference's shape, else the field's own literal. */

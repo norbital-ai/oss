@@ -85,13 +85,19 @@ it('UI_ZH and VIEW_ZH follow the canonical Chinese glossary and typography rules
 		assert.ok(!value.includes('你'), `${key} uses informal "你" instead of "您": ${value}`);
 		assert.ok(!value.includes('已抹除'), `${key} uses "已抹除" instead of "已擦除": ${value}`);
 		assert.ok(!value.includes('使者'), `${key} uses "使者" instead of "渠道助手": ${value}`);
-		assert.ok(!value.includes('请求审批'), `${key} uses "请求审批" instead of "提交审批": ${value}`);
+		assert.ok(
+			!value.includes('请求审批'),
+			`${key} uses "请求审批" instead of "提交审批": ${value}`
+		);
 		assert.ok(!/[\u4e00-\u9fff]\.\s/.test(value), `${key} contains ASCII ". " after CJK: ${value}`);
 	}
 
 	for (const [key, value] of Object.entries(VIEW_ZH)) {
 		if (key.startsWith('ui.child.') || key.includes('relation') || key.includes('link')) {
-			assert.ok(!value.includes('链接'), `${key} uses "链接" instead of "关联" for relations: ${value}`);
+			assert.ok(
+				!value.includes('链接'),
+				`${key} uses "链接" instead of "关联" for relations: ${value}`
+			);
 		}
 	}
 });

@@ -78,7 +78,9 @@ describe('QQ', () => {
 			});
 			const signature = yield* Effect.promise(async () => {
 				const answered = await Effect.runPromise(required(h.link.webhook)(webhook(body, {})));
-				return Schema.decodeUnknownSync(Schema.Struct({ plain_token: Schema.String, signature: Schema.String }))(await answered.json());
+				return Schema.decodeUnknownSync(
+					Schema.Struct({ plain_token: Schema.String, signature: Schema.String })
+				)(await answered.json());
 			});
 			expect(signature.plain_token).toBe('Arq0D5A61EgUu4OxUvOp');
 			expect(
@@ -214,11 +216,15 @@ describe('QQ', () => {
 				refusing ? json({ code: 304082, message: 'no' }) : answer(call)
 			);
 			const h = yield* connected(qq, settings);
-			expect(yield* Effect.flip(required(h.link.send)({ to: 'U1', text: 'Hello' }, []))).toMatchObject({
+			expect(
+				yield* Effect.flip(required(h.link.send)({ to: 'U1', text: 'Hello' }, []))
+			).toMatchObject({
 				_tag: 'ProviderRefused'
 			});
 			refusing = true;
-			expect(yield* Effect.flip(required(h.link.send)({ to: 'c2c:U1', text: 'Hello' }, []))).toMatchObject({
+			expect(
+				yield* Effect.flip(required(h.link.send)({ to: 'c2c:U1', text: 'Hello' }, []))
+			).toMatchObject({
 				_tag: 'ProviderRefused'
 			});
 		})

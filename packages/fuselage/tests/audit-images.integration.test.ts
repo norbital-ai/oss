@@ -1,7 +1,7 @@
 // A commit statement sends each changed row's images once, in `captured`: its audited rows name them, and the audit
 // trail takes them from there, as the rows' own JSON holds them.
 import { randomUUID } from 'node:crypto';
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import { expect, it } from '@effect/vitest';
 import { Context, Effect, Layer, Schema } from 'effect';
 import { audit_from_abi } from '../src/engine/audit.ts';
@@ -20,7 +20,11 @@ const manifest: EngineManifest = {
 		items: {
 			description: 'Item',
 			record_label: 'record.title',
-			fields: { title: { kind: 'text' }, amount: { kind: 'decimal', scale: 2 }, quantity: { kind: 'int' } }
+			fields: {
+				title: { kind: 'text' },
+				amount: { kind: 'decimal', scale: 2 },
+				quantity: { kind: 'int' }
+			}
 		}
 	},
 	relationships: {},
@@ -32,7 +36,9 @@ const manifest: EngineManifest = {
 		}
 	}
 };
-const Audited = Schema.Struct({ audited: Schema.Struct({ records: Schema.Array(Schema.Record(Schema.String, Schema.Json)) }) });
+const Audited = Schema.Struct({
+	audited: Schema.Struct({ records: Schema.Array(Schema.Record(Schema.String, Schema.Json)) })
+});
 const Terminal = Schema.Struct({
 	records: Schema.Array(
 		Schema.Struct({
@@ -69,7 +75,7 @@ it.live('the audit trail takes each row image from the one the commit captured',
 				TestWorkspace.layer({
 					manifest,
 					db: Layer.succeed(TenantDb, db),
-					ports: audit_from_abi(store.port).pipe(Layer.provide(NodeCrypto.layer))
+					ports: audit_from_abi(store.port).pipe(Layer.provide(BunCrypto.layer))
 				})
 			);
 			const t = Context.get(context, TestWorkspace),
@@ -99,7 +105,9 @@ it.live('the audit trail takes each row image from the one the commit captured',
 				});
 			const terminal = (revision: number) => {
 				const event = [...store.records.values()].find(
-					(record) => record.id.endsWith(':terminal') && JSON.stringify(record.payload).includes(`"revision":${revision}`)
+					(record) =>
+						record.id.endsWith(':terminal') &&
+						JSON.stringify(record.payload).includes(`"revision":${revision}`)
 				);
 				return Schema.decodeUnknownSync(Terminal)(event?.payload).records;
 			};
@@ -108,16 +116,27 @@ it.live('the audit trail takes each row image from the one the commit captured',
 			const id = created.outcome.records[0]?.id ?? '';
 			const first = yield* stored(id);
 			expect(first).toMatchObject({ amount: 12.5, quantity: 3 });
-			expect(terminal(1)).toEqual([{ model: 'items', id, revision: 1, op: 'create', cause: 'direct', old: null, new: first }]);
-			expect(yield* act('update', [{ target: id, set: { amount: '7.10' } }])).toMatchObject({ outcome: { kind: 'committed' } });
+			expect(terminal(1)).toEqual([
+				{ model: 'items', id, revision: 1, op: 'create', cause: 'direct', old: null, new: first }
+			]);
+			expect(yield* act('update', [{ target: id, set: { amount: '7.10' } }])).toMatchObject({
+				outcome: { kind: 'committed' }
+			});
 			expect(terminal(2)).toEqual([
-				{ model: 'items', id, revision: 2, op: 'update', cause: 'direct', old: first, new: yield* stored(id) }
+				{
+					model: 'items',
+					id,
+					revision: 2,
+					op: 'update',
+					cause: 'direct',
+					old: first,
+					new: yield* stored(id)
+				}
 			]);
 			// the statement named its audited rows; their images crossed once, captured
-			expect(audited.map((records) => records.map((record) => Object.keys(record).sort()))).toEqual([
-				[['cause', 'id', 'model', 'op', 'revision']],
-				[['cause', 'id', 'model', 'op', 'revision']]
-			]);
+			expect(audited.map((records) => records.map((record) => Object.keys(record).sort()))).toEqual(
+				[[['cause', 'id', 'model', 'op', 'revision']], [['cause', 'id', 'model', 'op', 'revision']]]
+			);
 		})
 	)
 );

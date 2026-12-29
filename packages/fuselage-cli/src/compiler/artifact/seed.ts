@@ -1,7 +1,7 @@
 /// <reference types="node" />
-// Seed packs (see `seeder`): the public `base` pack from `seed/public/**` and the `test` pack from
-// `seed/test/**`, rows as stored (the template's own tests seed from `test`; no host provisions it). A pack is a sibling of the artifact with its own hash: `pack.json`, `rows/<model>.jsonl`,
-// `assets/**`. A bank tree's private `rows/**` are never a pack: `seedRows` reads them into memory for `fuselage seed`.
+// Seed packs (see `seeder`): the public `base` pack from `seed/public/**`, rows as stored. A pack is a sibling of the
+// artifact with its own hash: `pack.json`, `rows/<model>.jsonl`, `assets/**`. A bank tree's private `rows/**` are
+// never a pack: `seedRows` reads them into memory for `fuselage seed`.
 import { createHash } from 'node:crypto';
 import { Clock, Effect, FileSystem, Predicate, Result, Schema } from 'effect';
 import { readFileSync } from 'node:fs';
@@ -103,10 +103,10 @@ const seederOf = Effect.fn('fuselage.seederOf')(function* (root: string, cache: 
 	).pipe(Effect.mapError((cause) => new SeedSourceError({ cause })));
 });
 
-/** `<dir>/assets.json` (`{ path, sha256, bytes, content_type }`) checked against `<dir>/assets/**`. */
+/** `seed/public/assets.json` (`{ path, sha256, bytes, content_type }`) checked against `seed/public/assets/**`. */
 const assetList = Effect.fn('fuselage.seedAssets')(function* (
 	root: string,
-	dir: 'seed/public' | 'seed/test',
+	dir: 'seed/public',
 	errors: CheckDiagnostic[]
 ) {
 	const fs = yield* FileSystem.FileSystem;
@@ -250,7 +250,8 @@ function checkPack(
 				m,
 				Object.fromEntries(
 					Object.entries(rows).filter(
-						([c]) => !IDENTITY.some((model) => model === c) && !CONFIG_SEED.some((model) => model === c)
+						([c]) =>
+							!IDENTITY.some((model) => model === c) && !CONFIG_SEED.some((model) => model === c)
 					)
 				)
 			);
@@ -342,33 +343,6 @@ const writePack = Effect.fn('fuselage.writePack')(function* (
 	return meta;
 });
 
-/**
- * The `test` pack: `seed/test/**` rows and `seed/test/assets*` as authored, no seeder and no bank. Without a
- * `seed/test/` directory there is none (an earlier one is removed). The kit builds it the same way.
- */
-export const buildTestPack = Effect.fn('fuselage.buildTestPack')(function* (
-	root: string,
-	m: EngineManifest,
-	out: string,
-	errors: CheckDiagnostic[]
-) {
-	const fs = yield* FileSystem.FileSystem;
-	if (!(yield* fs.exists(join(root, 'seed/test')))) {
-		yield* fs.remove(join(out, 'test'), { recursive: true, force: true });
-		return undefined;
-	}
-	return yield* writePack(
-		out,
-		'test',
-		m,
-		yield* seedPack(root, errors, 'test'),
-		[],
-		yield* assetList(root, 'seed/test', errors),
-		join(root, 'seed/test/assets'),
-		errors
-	);
-});
-
 /** The template's seeder (`seed/+seeder.ts`), none without one; a seeder that cannot load is a `seed/seeder` error. */
 const loadSeeder = Effect.fn('fuselage.loadSeeder')(function* (
 	root: string,
@@ -403,7 +377,7 @@ export const publicSeed = Effect.fn('fuselage.publicSeed')(function* (
 		: undefined;
 });
 
-/** The `base` pack (always, possibly empty) and the `test` pack when `seed/test/` exists. A release carries `base`. */
+/** The `base` pack (always, possibly empty). A release carries `base`. */
 export const buildPacks = Effect.fn('fuselage.buildPacks')(function* (
 	root: string,
 	m: EngineManifest,
@@ -422,8 +396,6 @@ export const buildPacks = Effect.fn('fuselage.buildPacks')(function* (
 		errors
 	);
 	if (base !== undefined) packs['base'] = base;
-	const test = yield* buildTestPack(root, m, out, errors);
-	if (test !== undefined) packs['test'] = test;
 	return packs;
 });
 
@@ -454,7 +426,13 @@ export const seedRows = Effect.fn('fuselage.seedRows')(function* (
 	if (seeder?.bank === undefined && treeOverride === undefined) return null;
 	const start = seeder?.bank?.start ?? [];
 	const tree = treeOverride ?? seeder?.bank?.tree ?? '';
-	if (tree.length === 0 || tree.includes('/') || tree.includes('\\') || tree === '.' || tree === '..') {
+	if (
+		tree.length === 0 ||
+		tree.includes('/') ||
+		tree.includes('\\') ||
+		tree === '.' ||
+		tree === '..'
+	) {
 		errors.push({
 			code: 'seed/bank',
 			path: 'seed',

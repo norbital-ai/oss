@@ -6,7 +6,10 @@ import { required } from './support/required.ts';
 import OverlayMotionHarness from './support/overlay-motion-harness.svelte';
 import '../../ui/src/base.css';
 
-async function sampleCoords(el: HTMLElement, frames = 10): Promise<Array<{ left: string; top: string; side: string | null }>> {
+async function sampleCoords(
+	el: HTMLElement,
+	frames = 10
+): Promise<Array<{ left: string; top: string; side: string | null }>> {
 	const samples: Array<{ left: string; top: string; side: string | null }> = [];
 	for (let i = 0; i < frames; i++) {
 		samples.push({ left: el.style.left, top: el.style.top, side: el.getAttribute('data-side') });
@@ -23,8 +26,12 @@ test('long tooltip is width-capped, anchor-originated, and never jitters coordin
 	try {
 		await tick();
 		await document.fonts.ready;
-		const trigger = required(target.querySelector<HTMLButtonElement>('[data-testid="edge-tooltip-trigger"]'));
-		trigger.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', bubbles: true }));
+		const trigger = required(
+			target.querySelector<HTMLButtonElement>('[data-testid="edge-tooltip-trigger"]')
+		);
+		trigger.dispatchEvent(
+			new PointerEvent('pointerenter', { pointerType: 'mouse', bubbles: true })
+		);
 		await expect.poll(() => document.querySelector('[data-slot="tooltip-content"]')).not.toBeNull();
 		const tip = required(document.querySelector<HTMLElement>('[data-slot="tooltip-content"]'));
 		await expect.poll(() => tip.getAttribute('data-positioned')).toBe('true');
@@ -48,10 +55,20 @@ test('long tooltip is width-capped, anchor-originated, and never jitters coordin
 		}
 
 		// Trigger near the top edge flips cleanly to bottom with top-edge origin
-		const flipTrigger = required(target.querySelector<HTMLButtonElement>('[data-testid="flip-tooltip-trigger"]'));
-		flipTrigger.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', bubbles: true }));
-		await expect.poll(() => document.querySelector('[data-slot="tooltip-content"]')?.getAttribute('data-side')).toBe('bottom');
-		const flippedTip = required(document.querySelector<HTMLElement>('[data-slot="tooltip-content"]'));
+		const flipTrigger = required(
+			target.querySelector<HTMLButtonElement>('[data-testid="flip-tooltip-trigger"]')
+		);
+		flipTrigger.dispatchEvent(
+			new PointerEvent('pointerenter', { pointerType: 'mouse', bubbles: true })
+		);
+		await expect
+			.poll(() =>
+				document.querySelector('[data-slot="tooltip-content"]')?.getAttribute('data-side')
+			)
+			.toBe('bottom');
+		const flippedTip = required(
+			document.querySelector<HTMLElement>('[data-slot="tooltip-content"]')
+		);
 		expect(flippedTip.style.getPropertyValue('--floating-origin-y')).toBe('0%');
 	} finally {
 		await unmount(view);
@@ -110,8 +127,12 @@ test('dialog scroll-lock prevents horizontal shift and nested tooltip never bloc
 		expect(Math.abs(afterRect.width - beforeRect.width)).toBeLessThanOrEqual(1);
 
 		// Hovering tooltip inside dialog leaves dialog Escape intact
-		const tipTrigger = required(document.querySelector<HTMLButtonElement>('[data-testid="dialog-tip-trigger"]'));
-		tipTrigger.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', bubbles: true }));
+		const tipTrigger = required(
+			document.querySelector<HTMLButtonElement>('[data-testid="dialog-tip-trigger"]')
+		);
+		tipTrigger.dispatchEvent(
+			new PointerEvent('pointerenter', { pointerType: 'mouse', bubbles: true })
+		);
 		await expect.poll(() => document.querySelector('[data-slot="tooltip-content"]')).not.toBeNull();
 
 		await userEvent.keyboard('{Escape}');

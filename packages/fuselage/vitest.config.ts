@@ -58,7 +58,10 @@ function localMapLibre(): Plugin {
 		transform(code, id) {
 			const file = id.split('?')[0];
 			if (file?.endsWith('/ui/src/map/maplibre.ts'))
-				return code.replace('https://cdn.jsdelivr.net/npm/maplibre-gl@${VERSION}/dist', `/@fs${dist}`);
+				return code.replace(
+					'https://cdn.jsdelivr.net/npm/maplibre-gl@${VERSION}/dist',
+					`/@fs${dist}`
+				);
 			if (file?.endsWith('/ui/src/map/basemap.ts'))
 				return code.replace('https://tiles.openfreemap.org/planet', '/__fixture/missing-tiles');
 		},
@@ -145,6 +148,10 @@ export default defineConfig({
 					include: ['tests/*.test.ts'],
 					exclude: ['build/**', '.norbital/**', 'tests/*.browser.test.ts'],
 					pool: 'forks',
+					execArgv: [
+						'--preload',
+						fileURLToPath(new URL('../fuselage-cli/test-offline.mjs', import.meta.url))
+					],
 					isolate: false,
 					testTimeout: 60_000,
 					hookTimeout: 60_000,

@@ -13,6 +13,7 @@ import type { Json } from '../../decl/values.ts';
 import { FuselageError, from_store } from '../../protocol/errors.ts';
 import { SYSTEM } from '../../system/index.ts';
 import { PERSONAL_CONNECTIONS } from '../access/authority.ts';
+import { resolveVerdictJoin, type ArmOutcome } from '../access/policy.kernel.ts';
 import { catalog_of } from '../access/pred.ts';
 import { evaluate, type EvalEnv } from '../query/eval.ts';
 import { resolverOf } from '../query/reader.ts';
@@ -543,15 +544,21 @@ export const judgeEach = Effect.fn('Fuselage.judgeEach')(function* (
 		? new Set(Object.values(teamPolicies(yield* teamGraph(db))).flat())
 		: undefined;
 	const verdicts = batches.map(({ verdict, fault, refusal, flows }): Judgement => {
-		if (fault !== undefined) return fault;
-		if (verdict !== undefined) return verdict;
-		const ordered = flows.toSorted(compareFlows);
-		const flow =
-			held === undefined
-				? ordered[0]
-				: (ordered.find((candidate) => gated(candidate).every((policy) => held.has(policy))) ??
-					ordered[0]);
-		return flow !== undefined ? { kind: 'approve', flow } : (refusal ?? ungranted());
+		const outcomes: ArmOutcome<ApprovalRoute, Refusal>[] = [
+			...(fault === undefined ? [] : [{ kind: 'fault' as const, refusal: fault }]),
+			...(verdict?.kind === 'allow' ? [{ kind: 'allow' as const }] : []),
+			...flows.map((flow) => ({ kind: 'approve' as const, flow })),
+			...(refusal === undefined ? [] : [{ kind: 'refuse' as const, refusal }])
+		];
+		const joined = resolveVerdictJoin(outcomes, {
+			compareFlows,
+			isHeld:
+				held === undefined
+					? undefined
+					: (candidate) => gated(candidate).every((policy) => held.has(policy)),
+			ungranted
+		});
+		return joined.kind === 'refuse' ? joined.refusal : joined;
 	});
 	return { guest: parts.length > 0, verdicts };
 });

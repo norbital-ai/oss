@@ -37,16 +37,7 @@ import type {
 	Is,
 	PolicyName
 } from '../names.ts';
-import type {
-	Duration,
-	FileRef,
-	Id,
-	Instant,
-	Json,
-	NonEmpty,
-	Rate,
-	RecordRef
-} from '../values.ts';
+import type { Duration, FileRef, Id, Instant, Json, NonEmpty, Rate, RecordRef } from '../values.ts';
 import type { SecretName } from './names.ts';
 
 /** The transport attachment with a workspace's typed file handle. */
@@ -83,11 +74,13 @@ export const DriverContract = Schema.Struct({
 	personal: Schema.optionalKey(Schema.Literal(true)),
 	items: Schema.optionalKey(Schema.Literal('calendar')),
 	tools: Schema.optionalKey(Schema.Literal('mcp')),
-	conversation: Schema.optionalKey(Schema.Struct({
-		kind: Schema.Literals(['chat', 'email']),
-		handle: Schema.NullOr(Schema.Literals(HANDLE_KINDS)),
-		address: Schema.optionalKey(Schema.String)
-	}))
+	conversation: Schema.optionalKey(
+		Schema.Struct({
+			kind: Schema.Literals(['chat', 'email']),
+			handle: Schema.NullOr(Schema.Literals(HANDLE_KINDS)),
+			address: Schema.optionalKey(Schema.String)
+		})
+	)
 });
 export type DriverContract = typeof DriverContract.Type;
 /**
@@ -109,7 +102,10 @@ export type DriverName = keyof typeof DRIVERS;
 /** A driver an integration declares: its name, which host providers register under, and its contract. */
 export const DeclaredDriver = Schema.Struct({ name: Schema.String, ...DriverContract.fields });
 /** What a definition's `driver` holds: one of Fuselage's kinds by name, or a driver it declares. */
-export const DriverSpec = Schema.Union([Schema.Literals(EffectRecord.keys(DRIVERS)), DeclaredDriver]);
+export const DriverSpec = Schema.Union([
+	Schema.Literals(EffectRecord.keys(DRIVERS)),
+	DeclaredDriver
+]);
 /** The name a definition's driver is registered under (host providers declare it). */
 export const driver_name = (def: Pick<IntegrationSpec, 'driver'>): string =>
 	typeof def.driver === 'string' ? def.driver : def.driver.name;
@@ -227,13 +223,18 @@ export type DeliveryEvent<E extends DeliveryKind = DeliveryKind, K = 'email'> = 
 	? { readonly reply: Inbound<K> }
 	: // fuselage fills a failure's reason from its code when the provider gave none
 		E extends 'bounced' | 'failed'
-		? { readonly reason: string; /** Whether retrying can never help (a hard bounce). */ readonly permanent?: boolean }
+		? {
+				readonly reason: string;
+				/** Whether retrying can never help (a hard bounce). */ readonly permanent?: boolean;
+			}
 		: E extends 'deferred'
 			? { /** Whether retrying can never help (a hard bounce). */ readonly permanent?: boolean }
 			: E extends 'delivered'
 				? { /** Delivered by inference, not confirmation. */ readonly presumed?: boolean }
 				: E extends 'opened'
-					? { /** A pixel is prefetched or blocked, so an open is a hint. */ readonly approximate?: boolean }
+					? {
+							/** A pixel is prefetched or blocked, so an open is a hint. */ readonly approximate?: boolean;
+						}
 					: {});
 
 // ── driver-owned read payloads ──
@@ -257,7 +258,8 @@ export type DeliveryOf<D, K = ConversationOf<D>> = [K] extends [never]
 	? WebhookDelivery
 	: MessageDelivery<K> | { [E in DeliveryKind]: DeliveryEvent<E, K> }[DeliveryKind];
 /** What definition `D`'s driver pushes to a sync's `read` as `items`; `never` for a driver that pushes nothing. */
-export type DriverItemOf<D> = Contract<DriverOf<D>> extends { items: 'calendar' } ? CalendarEvent : never;
+export type DriverItemOf<D> =
+	Contract<DriverOf<D>> extends { items: 'calendar' } ? CalendarEvent : never;
 
 // ── requests ──
 /** An HTTP request through an `http` instance: `path` resolves under the definition's base URL (never another host). */
@@ -282,7 +284,10 @@ interface DatabaseRequester {
 }
 
 /** One tool of an MCP server by its name, with the input that tool takes: `describe_workspace 'mcp:<server>'` lists them. */
-export type ToolCall = { readonly tool: string; readonly input?: { readonly [name: string]: Json } };
+export type ToolCall = {
+	readonly tool: string;
+	readonly input?: { readonly [name: string]: Json };
+};
 /** What an MCP server's tool answers: its parts in order, and the same as data where the tool gives it. */
 export type ToolResult = {
 	readonly content: readonly { readonly type: string; readonly text?: string }[];
@@ -388,35 +393,47 @@ export const IntegrationSpec = Schema.Struct({
 	 * The OAuth client an `oauth` driver (http, calendar) grants with, by secret name; tokens are per instance. An http
 	 * definition names its `authorize` and `token` endpoints too, and its requests carry the instance's token as a bearer.
 	 */
-	oauth: Schema.optionalKey(Schema.Struct({
-		client: Schema.String, secret: Schema.String,
-		authorize: Schema.optionalKey(Schema.String), token: Schema.optionalKey(Schema.String),
-		scopes: Schema.optionalKey(Schema.Array(Schema.String))
-	})),
+	oauth: Schema.optionalKey(
+		Schema.Struct({
+			client: Schema.String,
+			secret: Schema.String,
+			authorize: Schema.optionalKey(Schema.String),
+			token: Schema.optionalKey(Schema.String),
+			scopes: Schema.optionalKey(Schema.Array(Schema.String))
+		})
+	),
 	/**
 	 * `http` only: the base URL (a literal or a text configuration field), how requests authenticate and, with `allow`,
 	 * the only requests an instance sends: these methods on these paths under the base (`{name}` one segment, a final
 	 * `**` any rest). Anything else is refused before its credential is read.
 	 */
-	http: Schema.optionalKey(Schema.Struct({
-		base_url: Schema.String,
-		/** Set only when the provider deduplicates every sync mutation by Idempotency-Key across the retry window. */
-		idempotent_writes: Schema.optionalKey(Schema.Literal(true)),
-		auth: Schema.optionalKey(Schema.Union([
-			Schema.Struct({ bearer: Schema.String }),
-			Schema.Struct({ header: Schema.Struct({ name: Schema.String, value: Schema.String }) }),
-			Schema.Struct({ basic: Schema.Struct({ user: Schema.String, password: Schema.String }) })
-		])),
-		allow: Schema.optionalKey(Schema.Struct({
-			methods: Schema.NonEmptyArray(Schema.Literals(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'])),
-			paths: Schema.NonEmptyArray(Schema.String)
-		})),
-		/**
-		 * A workspace connection's requests serve every member's host tools (`HostToolContext.request`, a repository
-		 * reference's read); without it only an administrator's. A personal connection serves its owner alone.
-		 */
-		lend: Schema.optionalKey(Schema.Literal(true))
-	})),
+	http: Schema.optionalKey(
+		Schema.Struct({
+			base_url: Schema.String,
+			/** Set only when the provider deduplicates every sync mutation by Idempotency-Key across the retry window. */
+			idempotent_writes: Schema.optionalKey(Schema.Literal(true)),
+			auth: Schema.optionalKey(
+				Schema.Union([
+					Schema.Struct({ bearer: Schema.String }),
+					Schema.Struct({ header: Schema.Struct({ name: Schema.String, value: Schema.String }) }),
+					Schema.Struct({ basic: Schema.Struct({ user: Schema.String, password: Schema.String }) })
+				])
+			),
+			allow: Schema.optionalKey(
+				Schema.Struct({
+					methods: Schema.NonEmptyArray(
+						Schema.Literals(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'])
+					),
+					paths: Schema.NonEmptyArray(Schema.String)
+				})
+			),
+			/**
+			 * A workspace connection's requests serve every member's host tools (`HostToolContext.request`, a repository
+			 * reference's read); without it only an administrator's. A personal connection serves its owner alone.
+			 */
+			lend: Schema.optionalKey(Schema.Literal(true))
+		})
+	),
 	/**
 	 * `http` only: how the provider signs its webhooks, verified with a credential field. The instance page shows the
 	 * endpoint URL to paste into the provider. Without `handle`, a verified delivery is stored (a duplicate delivery id is
@@ -434,7 +451,10 @@ export const IntegrationSpec = Schema.Struct({
 			handle: Schema.optionalKey(Schema.Literal(true))
 		}).check(
 			Schema.makeFilter(
-				(w) => w.handle !== true || w.policies !== undefined || 'webhook.handle requires webhook.policies'
+				(w) =>
+					w.handle !== true ||
+					w.policies !== undefined ||
+					'webhook.handle requires webhook.policies'
 			)
 		)
 	),
@@ -521,7 +541,10 @@ export type WebhookCtx<S> = Omit<Clock, 'actor'> &
  * 422, a failure 500, so the provider redelivers). A provider that redelivers repeats the body: key a write by the
  * delivery's own id (`{ key }`) to write once.
  */
-type WebhookBody<N> = (request: WebhookRequest, ctx: WebhookCtx<SpecOf<N>>) => BodyReturn<WebhookReply>;
+type WebhookBody<N> = (
+	request: WebhookRequest,
+	ctx: WebhookCtx<SpecOf<N>>
+) => BodyReturn<WebhookReply>;
 
 // ── the test body ──
 /** The `test` body's ctx: the instance's configuration and its live request. */
@@ -543,7 +566,9 @@ interface CheckCtx<S> extends TestCtx<S>, Omit<Clock, 'actor'> {}
  * queried a model written since, one whose connection's configuration changed, and each at least once an hour. A check that
  * fails vouches for nothing: every sync reads.
  */
-type CheckBody<N> = (ctx: CheckCtx<SpecOf<N>>) => BodyReturn<{ readonly [S in SyncOver<N>]?: string }>;
+type CheckBody<N> = (
+	ctx: CheckCtx<SpecOf<N>>
+) => BodyReturn<{ readonly [S in SyncOver<N>]?: string }>;
 /** The remote syncs through integration `N`, each `'<model>.<sync>'`. */
 type SyncOver<N> = {
 	[M in AuthoredModelName]: ExposureSpecOf<M> extends { syncs: infer X }
@@ -581,7 +606,9 @@ interface IntegrationFor<N, S, D = DriverIn<S>> {
 	rate?: [RequestIn<S>] extends [never] ? 'error: only a request driver takes a rate' : Rate;
 	every?: Duration;
 	test?: TestBody<N>;
-	check?: [RequestIn<S>] extends [never] ? 'error: only a request driver has a source to check' : CheckBody<N>;
+	check?: [RequestIn<S>] extends [never]
+		? 'error: only a request driver has a source to check'
+		: CheckBody<N>;
 }
 /** What `integration()` returns: the name, the literal, and its bodies as the guest calls them. */
 export type Integration<N extends string, S> = {

@@ -17,7 +17,10 @@ type Check =
 const Version = Schema.Struct({ version: Schema.String });
 
 const isModuleNotFound = (error: unknown): boolean =>
-	typeof error === 'object' && error !== null && 'code' in error && error.code === 'MODULE_NOT_FOUND';
+	typeof error === 'object' &&
+	error !== null &&
+	'code' in error &&
+	error.code === 'MODULE_NOT_FOUND';
 
 /** What this machine and environment lack for the app in `appDir`, printed as a checklist. */
 export const doctor = Effect.fn('AppShell.doctor')(function* (appDir: string) {
@@ -54,10 +57,12 @@ export const doctor = Effect.fn('AppShell.doctor')(function* (appDir: string) {
 			);
 			continue;
 		}
-		const manifest = yield* fs.readFileString(resolved.success).pipe(
-			Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Version))),
-			Effect.result
-		);
+		const manifest = yield* fs
+			.readFileString(resolved.success)
+			.pipe(
+				Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Version))),
+				Effect.result
+			);
 		check(
 			name,
 			'required',

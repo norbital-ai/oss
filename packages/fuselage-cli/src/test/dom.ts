@@ -1,6 +1,5 @@
-// `fuselage test`'s setup file. In a DOM test environment, Node's own `localStorage` and `sessionStorage` globals (undefined
-// without `--localstorage-file`) shadow the environment's; the shell and its libraries read them on import, so an
-// unbacked one becomes an in-memory store.
+// Platform DOM test setup file. Ensures `localStorage` and `sessionStorage` use an in-memory store when the host runtime
+// exposes unbacked globals, and registers local UI icon sets so DOM tests never issue public fetches.
 import { addCollection } from '@iconify/svelte/dist/functions';
 import { icons as lucide } from '@iconify-json/lucide/index.js';
 import { Result } from 'effect';

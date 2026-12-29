@@ -44,7 +44,11 @@ const manifest: EngineManifest = {
 				default: { deal: { fields: 'all' }, 'deal.account': { fields: 'all' } },
 				brief: { deal: { fields: ['title'] } },
 				chain: { deal: { fields: ['title'] } },
-				deep: { deal: { fields: 'all' }, 'deal.account': { fields: 'all' }, 'deal.account.deals': { fields: 'all' } }
+				deep: {
+					deal: { fields: 'all' },
+					'deal.account': { fields: 'all' },
+					'deal.account.deals': { fields: 'all' }
+				}
 			},
 			create: { columns: { deal: ['account', 'title', 'stage', 'amount'] } }
 		}
@@ -60,7 +64,9 @@ const manifest: EngineManifest = {
 						ledger: {
 							scopes: {
 								account: { region: { eq: 'r1' } },
-								'account.deals': { account: { is: { owner: { is: { id: { eq: { var: 'actor.id' } } } } } } }
+								'account.deals': {
+									account: { is: { owner: { is: { id: { eq: { var: 'actor.id' } } } } } }
+								}
 							}
 						}
 					}
@@ -71,9 +77,15 @@ const manifest: EngineManifest = {
 							scopes: { deal: { account: { is: { owner: { eq: { var: 'actor.id' } } } } } }
 						},
 						// a policy's `is` crosses a relationship whatever layers the query declares
-						brief: { scopes: { deal: { account: { is: { owner: { eq: { var: 'actor.id' } } } } } } },
+						brief: {
+							scopes: { deal: { account: { is: { owner: { eq: { var: 'actor.id' } } } } } }
+						},
 						// …and a chain of two
-						chain: { scopes: { deal: { account: { is: { owner: { is: { id: { eq: { var: 'actor.id' } } } } } } } } }
+						chain: {
+							scopes: {
+								deal: { account: { is: { owner: { is: { id: { eq: { var: 'actor.id' } } } } } } }
+							}
+						}
 					}
 				}
 			}
@@ -321,20 +333,31 @@ it.live('each read shape answers as the stored rows say', () =>
 
 			// a chain of two hops on a root: the rep's deals, every page
 			const chained = yield* paged((after) =>
-				member.wire_query({ deal: { query: 'chain', limit: 7, ...(after === undefined ? {} : { after }) } })
+				member.wire_query({
+					deal: { query: 'chain', limit: 7, ...(after === undefined ? {} : { after }) }
+				})
 			);
 			expect(ids(chained.rows)).toEqual(ids(mine));
 			expect(chained.total).toBe(mine.length);
 			// …and in a layer's scope: every account of the region, its deals only where the rep owns it
 			const Ledger = Schema.Struct({
 				account: Schema.Struct({
-					rows: Schema.Array(Schema.Struct({ id: Schema.String, deals: Schema.Array(Schema.Struct({ id: Schema.String })) }))
+					rows: Schema.Array(
+						Schema.Struct({
+							id: Schema.String,
+							deals: Schema.Array(Schema.Struct({ id: Schema.String }))
+						})
+					)
 				})
 			});
 			const ledger = Schema.decodeUnknownSync(Ledger)(
-				yield* member.wire_query({ account: { query: 'ledger', limit: 1000, deals: { fields: ['title'], limit: 10 } } })
+				yield* member.wire_query({
+					account: { query: 'ledger', limit: 1000, deals: { fields: ['title'], limit: 10 } }
+				})
 			).account.rows;
-			const regional = [...new Set(stored.filter((row) => row.region === 'r1').map((row) => row.account))].sort();
+			const regional = [
+				...new Set(stored.filter((row) => row.region === 'r1').map((row) => row.account))
+			].sort();
 			expect(ledger.map((row) => row.id)).toEqual(regional);
 			expect(ledger.map((row) => ids(row.deals))).toEqual(
 				regional.map((account) =>
@@ -347,14 +370,22 @@ it.live('each read shape answers as the stored rows say', () =>
 				account: Schema.Struct({ rows: Schema.Array(Schema.Struct({ id: Schema.String })) })
 			});
 			const accounts = (where: object) =>
-				Effect.map(admin.wire_query({ account: { query: 'ledger', where, limit: 1000 } }), (answer) =>
-					ids(Schema.decodeUnknownSync(Accounts)(answer).account.rows)
+				Effect.map(
+					admin.wire_query({ account: { query: 'ledger', where, limit: 1000 } }),
+					(answer) => ids(Schema.decodeUnknownSync(Accounts)(answer).account.rows)
 				);
 			const dealsOf = Map.groupBy(stored, (row) => row.account);
 			const accountsWhere = (keep: (deals: readonly (typeof Stored.Type)[]) => boolean) =>
-				[...dealsOf].filter(([, deals]) => keep(deals)).map(([account]) => account).sort();
-			expect(yield* accounts({ deals: { some: { stage: { eq: 'won' }, amount: { gte: 900 } } } })).toEqual(
-				accountsWhere((deals) => deals.some((row) => row.stage === 'won' && Number(row.amount) >= 900))
+				[...dealsOf]
+					.filter(([, deals]) => keep(deals))
+					.map(([account]) => account)
+					.sort();
+			expect(
+				yield* accounts({ deals: { some: { stage: { eq: 'won' }, amount: { gte: 900 } } } })
+			).toEqual(
+				accountsWhere((deals) =>
+					deals.some((row) => row.stage === 'won' && Number(row.amount) >= 900)
+				)
 			);
 			expect(yield* accounts({ deals: { none: { amount: { gte: 900 } } } })).toEqual(
 				accountsWhere((deals) => !deals.some((row) => Number(row.amount) >= 900))
@@ -372,7 +403,9 @@ it.live('each read shape answers as the stored rows say', () =>
 					}
 				})
 			);
-			const rich = new Set(accountsWhere((deals) => deals.some((row) => Number(row.amount) >= 990)));
+			const rich = new Set(
+				accountsWhere((deals) => deals.some((row) => Number(row.amount) >= 990))
+			);
 			expect(ids(deepest.rows)).toEqual(ids(stored.filter((row) => rich.has(row.account))));
 
 			// a search across a label that follows a relation: the rows whose label the reader reads matches the term, every
@@ -395,7 +428,9 @@ it.live('each read shape answers as the stored rows say', () =>
 					).deal.rows;
 					expect(ids(whole).toSorted()).toEqual(ids(yield* matching(term, visible)));
 					const pages = yield* paged((after) =>
-						caller.wire_query({ deal: { search: term, limit: 9, ...(after === undefined ? {} : { after }) } })
+						caller.wire_query({
+							deal: { search: term, limit: 9, ...(after === undefined ? {} : { after }) }
+						})
 					);
 					expect(ids(pages.rows)).toEqual(ids(whole));
 				}
@@ -414,7 +449,9 @@ it.live('each read shape answers as the stored rows say', () =>
 				params: [renamed.account]
 			});
 			if (account === undefined) throw new Error('no account');
-			yield* admin.wire_act(untyped({ 'account.update': [{ target: { ...account }, set: { name: 'Zebra Quokka' } }] }));
+			yield* admin.wire_act(
+				untyped({ 'account.update': [{ target: { ...account }, set: { name: 'Zebra Quokka' } }] })
+			);
 			const quokka = () =>
 				Effect.map(admin.wire_query({ deal: { search: 'quokka', limit: 100 } }), (answer) =>
 					ids(Schema.decodeUnknownSync(Deals)(answer).deal.rows).toSorted()
@@ -422,7 +459,11 @@ it.live('each read shape answers as the stored rows say', () =>
 			expect(yield* quokka()).toEqual(before.map((row) => row.id));
 			expect(yield* revisions).toEqual(before);
 			yield* admin.wire_act(
-				untyped({ 'deal.create': [{ account: renamed.account, title: 'Late', stage: 'open', amount: '1.00' }] })
+				untyped({
+					'deal.create': [
+						{ account: renamed.account, title: 'Late', stage: 'open', amount: '1.00' }
+					]
+				})
 			);
 			expect(yield* quokka()).toHaveLength(before.length + 1);
 			// the upkeep writes only the kept search text: one that changes anything else is refused

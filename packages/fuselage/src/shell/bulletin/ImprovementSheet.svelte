@@ -186,17 +186,7 @@ An administrator's sheet of the open card: what it is about across all grouped r
 					<Icon name="lucide:scroll-text" class="size-4" />
 				</Button>
 			{/if}
-			<CardReports
-				{api}
-				{thread}
-				{reports}
-				{others}
-				{hosted}
-				{busy}
-				{act}
-				{onNavigate}
-				{t}
-			/>
+			<CardReports {api} {thread} {reports} {others} {hosted} {busy} {act} {onNavigate} {t} />
 		{/if}
 	{/snippet}
 	{#snippet footer()}
@@ -293,7 +283,8 @@ An administrator's sheet of the open card: what it is about across all grouped r
 													class="inline-flex cursor-pointer items-center gap-1 rounded border border-border/80 bg-muted/40 px-1.5 py-0.5 font-mono text-xs font-medium text-foreground hover:bg-accent"
 												>
 													#{entry.number}
-													<span class="max-w-40 truncate font-sans font-normal text-muted-foreground"
+													<span
+														class="max-w-40 truncate font-sans font-normal text-muted-foreground"
 														>{entry.title}</span
 													>
 												</button>
@@ -301,14 +292,11 @@ An administrator's sheet of the open card: what it is about across all grouped r
 											<span class="shrink-0 tabular-nums">{age(at, t)}</span>
 										</li>
 									{:else}
-										{@const isLegacyInternal =
-											entry._tag === 'Comment' && entry.internal === true}
+										{@const isLegacyInternal = entry._tag === 'Comment' && entry.internal === true}
 										<li
 											class={[
 												'flex flex-col gap-1.5 rounded-lg border p-3',
-												isLegacyInternal
-													? 'border-border/80 bg-muted/40'
-													: 'border-border bg-card'
+												isLegacyInternal ? 'border-border/80 bg-muted/40' : 'border-border bg-card'
 											]}
 										>
 											<div class="flex items-center justify-between gap-2">

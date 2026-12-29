@@ -64,11 +64,21 @@ export class Authorities {
 	private readonly compiled: BoundedLru<string, Authority>;
 	private readonly holds: BoundedLru<
 		string,
-		{ records: readonly { readonly collection: string; readonly id: string }[]; stamp: number; at: number }
+		{
+			records: readonly { readonly collection: string; readonly id: string }[];
+			stamp: number;
+			at: number;
+		}
 	>;
 	/** With the session cache: each database's active member rows, each with the identity writes it was read after and when. */
-	private readonly rows = new WeakMap<TenantDb, Cache.Cache<string, MemberRead, DbError | FuselageError>>();
-	private readonly personalMcpFlag = new WeakMap<TenantDb, { readonly enabled: boolean; readonly stamp: number; readonly at: number }>();
+	private readonly rows = new WeakMap<
+		TenantDb,
+		Cache.Cache<string, MemberRead, DbError | FuselageError>
+	>();
+	private readonly personalMcpFlag = new WeakMap<
+		TenantDb,
+		{ readonly enabled: boolean; readonly stamp: number; readonly at: number }
+	>();
 	private readonly m: EngineManifest;
 	private readonly release: string;
 	private readonly max: number;
@@ -126,7 +136,11 @@ export class Authorities {
 				if (address === null) return u;
 				const [rows] = yield* db.read([partyRow(signup, address)]);
 				if (rows === undefined)
-					return yield* FuselageError.make('corrupt', 'decode', 'The party query returned no result.');
+					return yield* FuselageError.make(
+						'corrupt',
+						'decode',
+						'The party query returned no result.'
+					);
 				const found = yield* decodeIdRows(rows.rows).pipe(
 					Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message, error))
 				);
@@ -139,12 +153,29 @@ export class Authorities {
 						: { model: signup.party.model, id: only, matched: true };
 				if (party === null && u.party === null) return u;
 				const s = new IdentityStatement();
-				identityPiece(s, 'bound', 'sys_user', `UPDATE sys_user SET party = ${s.p(jsonb(party))}::jsonb, revision = revision + 1
-	WHERE id = ${s.p(u.id)} AND party IS NOT DISTINCT FROM ${s.p(jsonb(u.party))}::jsonb`);
-				identityHistory(s, 'sys_user', 'bound', new Date(yield* Clock.currentTimeMillis), `member:${u.id}`, triggers_of(this.m).writes, 0);
-				const { revision } = yield* nativeCommit(db.write, publication, s,
+				identityPiece(
+					s,
+					'bound',
+					'sys_user',
+					`UPDATE sys_user SET party = ${s.p(jsonb(party))}::jsonb, revision = revision + 1
+	WHERE id = ${s.p(u.id)} AND party IS NOT DISTINCT FROM ${s.p(jsonb(u.party))}::jsonb`
+				);
+				identityHistory(
+					s,
+					'sys_user',
+					'bound',
+					new Date(yield* Clock.currentTimeMillis),
+					`member:${u.id}`,
+					triggers_of(this.m).writes,
+					0
+				);
+				const { revision } = yield* nativeCommit(
+					db.write,
+					publication,
+					s,
 					Schema.Struct({ ...CapturedResult.fields, revision: Schema.NullOr(Schema.Number) }),
-					"(SELECT (n->>'revision')::int FROM bound) AS revision");
+					"(SELECT (n->>'revision')::int FROM bound) AS revision"
+				);
 				// a concurrent request got there first with this answer: its revision, never the old record's
 				return { ...u, party, revision: typeof revision === 'number' ? revision : u.revision + 1 };
 			}.bind(this)
@@ -161,17 +192,24 @@ export class Authorities {
 						`SELECT u.id, u.email, u.phone, u.kind, u.active, u.admin, u.team, u.party, u.signup, u.revision
 						 ${this.m.workspace.memberships === undefined ? '' : ', ' + memberTeams(this.m.workspace, '$2') + ' AS granted_teams'}
 						 FROM sys_user u WHERE u.id = $1`,
-						userId, ...(this.m.workspace.memberships === undefined ? [] : [new Date(at).toISOString()])
+						userId,
+						...(this.m.workspace.memberships === undefined ? [] : [new Date(at).toISOString()])
 					)
 				]);
 				if (users === undefined)
-					return yield* FuselageError.make('corrupt', 'decode', 'The member query returned no result.');
+					return yield* FuselageError.make(
+						'corrupt',
+						'decode',
+						'The member query returned no result.'
+					);
 				const value = users.rows[0];
 				const found =
 					value === undefined
 						? null
 						: yield* decodeUser(value).pipe(
-								Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message, error))
+								Effect.mapError((error) =>
+									FuselageError.make('corrupt', 'decode', error.message, error)
+								)
 							);
 				const read: MemberRead = { found, stamp, at };
 				return read;
@@ -272,14 +310,14 @@ export class Authorities {
 					phone: u.phone,
 					external: u.kind === 'external',
 					teams: direct,
-					team_path: direct.flatMap(team => path(graph, team)),
+					team_path: direct.flatMap((team) => path(graph, team)),
 					// an administrator has the workspace's full authority; a preview clears it
 					admin: !preview && u.admin && u.kind === 'staff',
 					party: u.party === null ? null : { model: u.party.model, id: u.party.id }
 				};
 				const policies = [
 					...new Set([
-						...direct.flatMap(team => graph.teams[team]?.policies ?? []),
+						...direct.flatMap((team) => graph.teams[team]?.policies ?? []),
 						...(u.signup ? (signup_of(this.m)?.policies ?? []) : [])
 					])
 				];
@@ -288,13 +326,16 @@ export class Authorities {
 						actor,
 						admin: actor.admin,
 						policies,
-						teamTree: [...new Set(direct.flatMap(team => closure(graph, team)))],
+						teamTree: [...new Set(direct.flatMap((team) => closure(graph, team)))],
 						personalMcp
 					},
 					`${preview ? 'preview' : 'member'}:${u.id}:${u.revision}:${graph.revision}:${personalMcp ? '1' : '0'}${u.granted_teams === undefined ? '' : ':' + JSON.stringify(direct)}`
 				);
-				const member = u.granted_on === undefined ? compiled : { ...compiled, membershipDay: u.granted_on };
-				return member.admin ? member : yield* withHeld(this.m, member, yield* this.held(db, u.id, direct));
+				const member =
+					u.granted_on === undefined ? compiled : { ...compiled, membershipDay: u.granted_on };
+				return member.admin
+					? member
+					: yield* withHeld(this.m, member, yield* this.held(db, u.id, direct));
 			}.bind(this)
 		);
 	}
@@ -309,7 +350,8 @@ export class Authorities {
 					stamp = db.writes(),
 					key = `${id}:${direct.join(',')}`,
 					hit = this.cache === 'compiled' ? undefined : this.holds.get(key);
-				if (hit !== undefined && hit.stamp === stamp && now - hit.at < SESSION_MEMO_MS) return hit.records;
+				if (hit !== undefined && hit.stamp === stamp && now - hit.at < SESSION_MEMO_MS)
+					return hit.records;
 				const records = yield* db.rows(
 					Schema.Struct({ collection: Schema.String, id: Schema.String }),
 					sql(
@@ -320,7 +362,9 @@ export class Authorities {
 							SELECT 1 FROM jsonb_array_elements(a.route -> 'steps') AS step(s) CROSS JOIN LATERAL jsonb_array_elements(${gates_sql('s')}) AS gate(g)
 							WHERE g -> 'teams' ?| ARRAY(SELECT jsonb_array_elements_text($3::jsonb)) OR g -> 'users' ? $2))
 						 ORDER BY 1, 2 LIMIT 2000`,
-						`member:${id}`, id, JSON.stringify(direct)
+						`member:${id}`,
+						id,
+						JSON.stringify(direct)
 					)
 				);
 				if (this.cache !== 'compiled') this.holds.set(key, { records, stamp, at: now });
@@ -354,7 +398,13 @@ export class Authorities {
 					party: null
 				};
 				const authority = yield* this.compile(
-					{ actor, admin: false, policies: definition.policies, teamTree: closure(graph, team), personalMcp },
+					{
+						actor,
+						admin: false,
+						policies: definition.policies,
+						teamTree: closure(graph, team),
+						personalMcp
+					},
 					`preview:team:${team}:${previewer.id}:${graph.revision}:${personalMcp ? '1' : '0'}`
 				);
 				return { ...authority, preview: { by: previewer.id, team } };
@@ -372,7 +422,11 @@ export class Authorities {
 					)
 				]);
 				if (keys === undefined)
-					return yield* FuselageError.make('corrupt', 'decode', 'The API key query returned no result.');
+					return yield* FuselageError.make(
+						'corrupt',
+						'decode',
+						'The API key query returned no result.'
+					);
 				const raw = keys.rows[0];
 				if (raw === undefined) return null;
 				const k = yield* decodeApiKeyRow(raw).pipe(
@@ -424,7 +478,11 @@ export class Authorities {
 					)
 				]);
 				if (rows === undefined)
-					return yield* FuselageError.make('corrupt', 'decode', 'The envoy account query returned no result.');
+					return yield* FuselageError.make(
+						'corrupt',
+						'decode',
+						'The envoy account query returned no result.'
+					);
 				const row = rows.rows[0];
 				if (row === undefined) return null;
 				const { revision } = yield* decodeRevisionRow(row).pipe(
@@ -475,14 +533,20 @@ export class Authorities {
 	 * A visitor holds exactly the app's public policies. `visitor` is the visitor's anonymous user when
 	 * `anonymous`, else a per-request id that owns nothing.
 	 */
-	visitor(app: string, visitor: string, anonymous = false): Effect.Effect<Authority, FuselageError> {
+	visitor(
+		app: string,
+		visitor: string,
+		anonymous = false
+	): Effect.Effect<Authority, FuselageError> {
 		const audience = this.m.apps[app]?.audience;
 		const policies =
 			typeof audience === 'object' && audience !== null && 'public' in audience
 				? audience.public
 				: undefined;
 		if (policies === undefined)
-			return Effect.fail(FuselageError.make('forbidden', 'admission', `app '${app}' has no public audience`));
+			return Effect.fail(
+				FuselageError.make('forbidden', 'admission', `app '${app}' has no public audience`)
+			);
 		return this.compile(
 			{
 				actor: {
@@ -531,7 +595,9 @@ export const preview_as = Effect.fn('Fuselage.preview_as')(function* (
 			FuselageError.make(
 				'not_found',
 				'admission',
-				typeof target === 'string' || impersonate ? 'No active member to preview.' : 'No such team to preview.'
+				typeof target === 'string' || impersonate
+					? 'No active member to preview.'
+					: 'No such team to preview.'
 			)
 		);
 	return {

@@ -22,7 +22,9 @@ const nodes = (plan: Json): readonly { readonly [key: string]: Json }[] =>
 		: typeof plan === 'object' && plan !== null
 			? [
 					...('Node Type' in plan ? [plan] : []),
-					...Object.values(plan).flatMap((value) => (typeof value === 'object' && value !== null ? nodes(value) : []))
+					...Object.values(plan).flatMap((value) =>
+						typeof value === 'object' && value !== null ? nodes(value) : []
+					)
 				]
 			: [];
 const count = (node: { readonly [key: string]: Json } | undefined, key: string) => {
@@ -37,7 +39,10 @@ it.effect('a prospective read touches the same buffers over 1,000 stored rows as
 		const order = '0199a000-0000-7000-8000-000000000001',
 			stored = '0199a000-0000-7000-8000-000000000002',
 			staged = '0199a000-0000-7000-8000-000000000003';
-		yield* db.write({ text: `INSERT INTO orders (id, title, number) VALUES ($1, 'Parent', 'PO-2026-0001')`, params: [order] });
+		yield* db.write({
+			text: `INSERT INTO orders (id, title, number) VALUES ($1, 'Parent', 'PO-2026-0001')`,
+			params: [order]
+		});
 		yield* db.write({
 			text: `INSERT INTO lines (id, "order", label, amount) VALUES ($2, $1, 'Stored', 1)`,
 			params: [order, stored]
@@ -55,7 +60,9 @@ it.effect('a prospective read touches the same buffers over 1,000 stored rows as
 			db: TenantDb.typed({
 				...db,
 				read: (statements) => {
-					overlays.push(...statements.filter((statement) => statement.text.includes('__fuselage_prepared_')));
+					overlays.push(
+						...statements.filter((statement) => statement.text.includes('__fuselage_prepared_'))
+					);
 					return db.read(statements);
 				}
 			}),
@@ -69,7 +76,11 @@ it.effect('a prospective read touches the same buffers over 1,000 stored rows as
 		const original: Bridge = {
 			cross: (calls) =>
 				reader
-					.run(calls.flatMap((call) => (call._tag === 'read' ? [call.read] : [])), { as: 'workspace' }, bindings)
+					.run(
+						calls.flatMap((call) => (call._tag === 'read' ? [call.read] : [])),
+						{ as: 'workspace' },
+						bindings
+					)
 					.pipe(
 						Effect.map((answers) => answers.map((value) => ({ ok: true as const, value }))),
 						Effect.orDie
@@ -77,12 +88,25 @@ it.effect('a prospective read touches the same buffers over 1,000 stored rows as
 		};
 		const act: Item[] = [
 			{
-				change: { op: 'create', model: 'lines', id: staged, path: [], values: { order, label: 'Staged', amount: '2' } },
+				change: {
+					op: 'create',
+					model: 'lines',
+					id: staged,
+					path: [],
+					values: { order, label: 'Staged', amount: '2' }
+				},
 				supplied: ['order', 'label', 'amount'],
 				refs: []
 			}
 		];
-		const bridge = prospectiveBridge(engine, catalog(manifest), bindings, admin.actor, [{ items: act, pre: new Map() }], original);
+		const bridge = prospectiveBridge(
+			engine,
+			catalog(manifest),
+			bindings,
+			admin.actor,
+			[{ items: act, pre: new Map() }],
+			original
+		);
 		// a page with its total: the read names the staged rows twice
 		const plan = Effect.gen(function* () {
 			overlays.length = 0;
@@ -110,7 +134,18 @@ it.effect('a prospective read touches the same buffers over 1,000 stored rows as
 				}
 			]);
 			expect(answer).toMatchObject([
-				{ ok: true, value: { lines: { rows: [{ id: staged, label: 'Staged' }, { id: stored, label: 'Stored' }], total: 2 } } }
+				{
+					ok: true,
+					value: {
+						lines: {
+							rows: [
+								{ id: staged, label: 'Staged' },
+								{ id: stored, label: 'Stored' }
+							],
+							total: 2
+						}
+					}
+				}
 			]);
 			const [overlay] = overlays;
 			if (overlay === undefined) throw new Error('the prospective read sent no overlay statement');
@@ -129,7 +164,8 @@ it.effect('a prospective read touches the same buffers over 1,000 stored rows as
 			expect(read.filter((node) => node['Node Type'] === 'CTE Scan')).toEqual([]);
 			expect(count(read[0], 'Temp Written Blocks')).toBe(0);
 		}
-		const buffers = (read: typeof small) => count(read[0], 'Shared Hit Blocks') + count(read[0], 'Shared Read Blocks');
+		const buffers = (read: typeof small) =>
+			count(read[0], 'Shared Hit Blocks') + count(read[0], 'Shared Read Blocks');
 		const pages = yield* db.value(Schema.Number, {
 			text: `SELECT pg_relation_size('lines')::int / current_setting('block_size')::int AS pages`,
 			params: []

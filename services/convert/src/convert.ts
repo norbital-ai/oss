@@ -62,7 +62,9 @@ export type Converter = (
 export const pandoc = ({ timeoutMs, heap }: { timeoutMs: number; heap: string }): Converter =>
 	Effect.fn('Convert.pandoc')(function* (request: Request, reference: Uint8Array | null) {
 		if (request.from === 'layout-html')
-			return yield* new ConversionFailed({ message: 'Layout HTML requires a configured browser renderer.' });
+			return yield* new ConversionFailed({
+				message: 'Layout HTML requires a configured browser renderer.'
+			});
 		return yield* Effect.acquireUseRelease(
 			Effect.tryPromise({ try: () => mkdtemp(join(tmpdir(), 'convert-')), catch: failed }),
 			(dir) =>

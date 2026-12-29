@@ -203,7 +203,9 @@ it('names the records a write deletes, closed as it stands', async () => {
 		'jobs.delete': ['j1', 'j2', 'j3', 'j4'].map((id) => ({ target: { id, revision: 3 } })),
 		'notes.create': [{ body: 'Bring ladders' }]
 	});
-	expect(row('jobs.delete').querySelector('[data-act-named]')?.textContent).toBe('Paint, Paint, Paint +1');
+	expect(row('jobs.delete').querySelector('[data-act-named]')?.textContent).toBe(
+		'Paint, Paint, Paint +1'
+	);
 	expect(row('jobs.delete').querySelector('button')?.getAttribute('aria-expanded')).toBe('false');
 	expect(row('notes.create').querySelector('[data-act-named]')).toBeNull();
 });

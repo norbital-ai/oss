@@ -27,7 +27,10 @@ function normalizeWithMap(raw: string): NormalizedText {
 	const map: number[] = [];
 	for (let i = 0; i < raw.length; i++) {
 		const ch = raw.charAt(i);
-		const folded = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+		const folded = ch
+			.normalize('NFD')
+			.replace(/[\u0300-\u036f]/g, '')
+			.toLowerCase();
 		for (let j = 0; j < folded.length; j++) {
 			lower += folded.charAt(j);
 			map.push(i);
@@ -41,7 +44,12 @@ function isBoundary(text: string, index: number): boolean {
 	const prev = text.charAt(index - 1);
 	const cur = text.charAt(index);
 	if (/[\s\-_./:@]/.test(prev)) return true;
-	return prev === prev.toLowerCase() && prev !== prev.toUpperCase() && cur === cur.toUpperCase() && cur !== cur.toLowerCase();
+	return (
+		prev === prev.toLowerCase() &&
+		prev !== prev.toUpperCase() &&
+		cur === cur.toUpperCase() &&
+		cur !== cur.toLowerCase()
+	);
 }
 
 function mergeRanges(indices: readonly number[]): MatchRange[] {

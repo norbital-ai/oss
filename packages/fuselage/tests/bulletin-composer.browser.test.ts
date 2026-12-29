@@ -58,7 +58,9 @@ it('inserts removable WYSIWYG @person and #ticket badges, dismisses immediately 
 
 		// 3. Typing # opens ticket suggestions and selecting inserts a WYSIWYG #ticket badge matching CommentText.
 		await userEvent.keyboard('#1');
-		await expect.element(page.getByRole('option', { name: /#1 Quarterly invoice summary/ })).toBeVisible();
+		await expect
+			.element(page.getByRole('option', { name: /#1 Quarterly invoice summary/ }))
+			.toBeVisible();
 		await page.getByRole('option', { name: /#1 Quarterly invoice summary/ }).click();
 		await tick();
 
@@ -77,7 +79,9 @@ it('inserts removable WYSIWYG @person and #ticket badges, dismisses immediately 
 		expect(removePerson).not.toBeNull();
 		removePerson?.click();
 		await tick();
-		expect(target.querySelector('[data-composer-chip="mention"][data-chip-id="u-alice"]')).toBeNull();
+		expect(
+			target.querySelector('[data-composer-chip="mention"][data-chip-id="u-alice"]')
+		).toBeNull();
 
 		// Re-add Alice via space-collapsed search + Enter, then submit and verify serialized payload + editor reset.
 		await userEvent.keyboard(' @meilin');
@@ -85,7 +89,9 @@ it('inserts removable WYSIWYG @person and #ticket badges, dismisses immediately 
 		await userEvent.keyboard('{Enter}');
 		await tick();
 		expect(document.querySelector('[data-command-menu]')).toBeNull();
-		expect(target.querySelector('[data-composer-chip="mention"][data-chip-id="u-alice"]')).not.toBeNull();
+		expect(
+			target.querySelector('[data-composer-chip="mention"][data-chip-id="u-alice"]')
+		).not.toBeNull();
 
 		await page.getByRole('button', { name: 'Add comment' }).click();
 		await tick();
@@ -127,7 +133,9 @@ it('removes an inline mention badge atomically on Backspace', async () => {
 		await userEvent.keyboard('{Enter}');
 		await tick();
 
-		expect(target.querySelector('[data-composer-chip="mention"][data-chip-id="u-bob"]')).not.toBeNull();
+		expect(
+			target.querySelector('[data-composer-chip="mention"][data-chip-id="u-bob"]')
+		).not.toBeNull();
 		// First Backspace removes trailing auto-space; second Backspace removes the badge atomically.
 		await userEvent.keyboard('{Backspace}{Backspace}');
 		await tick();

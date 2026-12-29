@@ -21,7 +21,13 @@ const catalog: Catalog = {
 
 const offers: readonly Offer[] = [
 	{ label: 'Level', path: [{ k: 'field', name: 'level' }], op: 'eq', opLabel: 'is', kind: 'enum' },
-	{ label: 'Level', path: [{ k: 'field', name: 'level' }], op: 'in', opLabel: 'is any of', kind: 'enum' }
+	{
+		label: 'Level',
+		path: [{ k: 'field', name: 'level' }],
+		op: 'in',
+		opLabel: 'is any of',
+		kind: 'enum'
+	}
 ];
 
 it.effect('localFilterFields emits enum (with values) and instant fields', () =>

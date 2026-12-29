@@ -2,7 +2,14 @@
 <script lang="ts">
 	import type { Fields, Value } from '@norbital-ai/store/kind';
 	import { Schema } from 'effect';
-	import { DescriptionHint, Editor, Spinner, value_object, type FieldEditor, type UiContext } from '@norbital-ai/ui';
+	import {
+		DescriptionHint,
+		Editor,
+		Spinner,
+		value_object,
+		type FieldEditor,
+		type UiContext
+	} from '@norbital-ai/ui';
 	import { Inline, Stack } from '@norbital-ai/ui/layout';
 	import { humanise_word } from '../i18n.ts';
 	import type { ConnectionContext, IntegrationUi } from './setup.ts';
@@ -39,19 +46,35 @@
 		const text = translate(key);
 		return text === key ? undefined : text;
 	};
-	const held = $derived(Schema.is(Schema.Record(Schema.String, Schema.Json))(field.value) ? field.value : {});
+	const held = $derived(
+		Schema.is(Schema.Record(Schema.String, Schema.Json))(field.value) ? field.value : {}
+	);
 	const labelOf = (name: string) => configText(name, 'fields') ?? humanise_word(name);
 </script>
 
 {#if settings !== undefined}
 	{#await settings()}
-		<p role="status" aria-busy="true" class="inline-flex items-center gap-2 text-sm text-muted-foreground"><Spinner class="size-4" />{t('Loading…')}</p>
+		<p
+			role="status"
+			aria-busy="true"
+			class="inline-flex items-center gap-2 text-sm text-muted-foreground"
+		>
+			<Spinner class="size-4" />{t('Loading…')}
+		</p>
 	{:then module}
 		<div id={field.id}>
-			<module.default ctx={page} {connection} value={held} on_change={(next) => field.on_change(next)} disabled={field.disabled} />
+			<module.default
+				ctx={page}
+				{connection}
+				value={held}
+				on_change={(next) => field.on_change(next)}
+				disabled={field.disabled}
+			/>
 		</div>
 	{:catch cause}
-		<p role="alert" class="text-sm text-destructive">{cause instanceof Error ? cause.message : String(cause)}</p>
+		<p role="alert" class="text-sm text-destructive">
+			{cause instanceof Error ? cause.message : String(cause)}
+		</p>
 	{/await}
 {:else}
 	<Stack gap="sm" id={field.id}>
@@ -60,7 +83,9 @@
 			<Stack gap="xs" class="text-sm">
 				<Inline gap="xs" align="center" class="min-w-0">
 					<label class="text-label" for={`${field.id}-${name}`}>
-						{labelOf(name)}{#if kind.optional === true}{' '}<span class="text-meta">({t('optional')})</span>{/if}
+						{labelOf(name)}{#if kind.optional === true}{' '}<span class="text-meta"
+								>({t('optional')})</span
+							>{/if}
 					</label>
 					{#if help}<DescriptionHint text={help} />{/if}
 				</Inline>

@@ -52,9 +52,7 @@
 		<Stack as="header" gap="xs">
 			<h1 class="text-heading text-balance">{title}</h1>
 			{#if description}
-				<p
-					class="access-card-description max-w-[52ch] text-caption"
-				>
+				<p class="access-card-description max-w-[52ch] text-caption">
 					{description}
 				</p>
 			{/if}

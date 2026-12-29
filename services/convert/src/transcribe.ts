@@ -13,8 +13,19 @@ export type Segment = { speaker: string; start: number; end: number; text: strin
 export type Speaker = { label: string; description: string };
 /** `pictures` false reads a PDF's text alone; `page` answers that one page of a PDF as a picture. */
 export type TranscribeOptions = {
-	pictures?: boolean; page?: number; diarize?: boolean; language?: string; speakers?: number; prompt?: string };
-export type Transcript = { language: string | null; durationMs: number; speakers: Speaker[]; segments: Segment[] };
+	pictures?: boolean;
+	page?: number;
+	diarize?: boolean;
+	language?: string;
+	speakers?: number;
+	prompt?: string;
+};
+export type Transcript = {
+	language: string | null;
+	durationMs: number;
+	speakers: Speaker[];
+	segments: Segment[];
+};
 export type Usage = { calls: string[]; model: string; input: number; output: number; cost: number };
 export class TranscribeFailed extends Schema.TaggedError<TranscribeFailed>()('TranscribeFailed', {
 	message: Schema.String,
@@ -27,7 +38,11 @@ const FRAME_S = 0.036;
 const ms = (s: number) => Math.round(s * 1000) / 1000;
 
 /** The chunk windows over `duration` seconds: `chunk` long, each starting `overlap` before the previous one ends. */
-export function windows(duration: number, chunk: number, overlap: number): { start: number; end: number }[] {
+export function windows(
+	duration: number,
+	chunk: number,
+	overlap: number
+): { start: number; end: number }[] {
 	if (!Number.isFinite(duration) || duration < 0 || !Number.isFinite(chunk))
 		throw new Error('duration and chunk length must be finite and non-negative');
 	if (!(chunk > overlap && overlap >= 0)) throw new Error('a chunk is longer than its overlap');
@@ -79,7 +94,8 @@ export function merge(
 ): { segments: Segment[]; labels: Map<string, string> } {
 	const lo = next.start,
 		hi = prevEnd;
-	const shared = (a: Segment, b: Segment) => Math.max(0, Math.min(a.end, b.end, hi) - Math.max(a.start, b.start, lo));
+	const shared = (a: Segment, b: Segment) =>
+		Math.max(0, Math.min(a.end, b.end, hi) - Math.max(a.start, b.start, lo));
 	const labels = new Map<string, string>(),
 		rest: string[] = [];
 	for (const label of [...new Set(next.segments.map((s) => s.speaker))]) {
@@ -98,7 +114,8 @@ export function merge(
 	}
 	for (const label of rest.filter((l) => !labels.has(l))) {
 		let to = known.includes(label) ? known.find((k) => !claimed.has(k)) : undefined;
-		for (let n = 1; to === undefined; n++) if (!claimed.has(`S${n}`) && !known.includes(`S${n}`)) to = `S${n}`;
+		for (let n = 1; to === undefined; n++)
+			if (!claimed.has(`S${n}`) && !known.includes(`S${n}`)) to = `S${n}`;
 		labels.set(label, to);
 		claimed.add(to);
 	}
@@ -111,7 +128,13 @@ export function merge(
 	const bounds = [...before.map((s) => s.end), ...next.segments.map((s) => s.start)].filter(
 		(t) => t > lo + EDGE && t < hi - EDGE
 	);
-	if (bounds.length === 0 && b !== undefined && n !== undefined && b.end >= hi - EDGE && n.start <= lo + EDGE)
+	if (
+		bounds.length === 0 &&
+		b !== undefined &&
+		n !== undefined &&
+		b.end >= hi - EDGE &&
+		n.start <= lo + EDGE
+	)
 		return {
 			labels,
 			segments: [
@@ -126,12 +149,15 @@ export function merge(
 			]
 		};
 	const cut =
-		bounds.length === 0 ? middle : bounds.reduce((x, t) => (Math.abs(t - middle) < Math.abs(x - middle) ? t : x));
+		bounds.length === 0
+			? middle
+			: bounds.reduce((x, t) => (Math.abs(t - middle) < Math.abs(x - middle) ? t : x));
 	const kept = before.filter((s) => mid(s) < cut);
 	const added = next.segments.filter((s) => mid(s) >= cut).map(relabel);
 	const last = kept.at(-1),
 		first = added[0];
-	if (last !== undefined && first !== undefined && words(last.text) === words(first.text)) added.shift();
+	if (last !== undefined && first !== undefined && words(last.text) === words(first.text))
+		added.shift();
 	return { segments: [...kept, ...added], labels };
 }
 
@@ -140,7 +166,10 @@ export function merge(
  * the recording's own times: a chunk whose times all lie at or past its start and reach beyond its length is taken as
  * already absolute (shifting it again would clamp every segment to the chunk's end, losing the chunk).
  */
-export const placed = (heard: readonly Segment[], window: { readonly start: number; readonly end: number }): Segment[] => {
+export const placed = (
+	heard: readonly Segment[],
+	window: { readonly start: number; readonly end: number }
+): Segment[] => {
 	const length = window.end - window.start;
 	const absolute =
 		window.start > 0 &&
@@ -156,7 +185,10 @@ export const placed = (heard: readonly Segment[], window: { readonly start: numb
 };
 
 /** The instructions for one chunk: what is known so far, so labels carry across chunks. */
-export function instructions(o: TranscribeOptions, context: { speakers: readonly Speaker[]; before: string }): string {
+export function instructions(
+	o: TranscribeOptions,
+	context: { speakers: readonly Speaker[]; before: string }
+): string {
 	const diarize = o.diarize !== false;
 	return [
 		'Transcribe this audio verbatim, in the language spoken. Answer JSON only, in the given schema.',
@@ -175,7 +207,9 @@ export function instructions(o: TranscribeOptions, context: { speakers: readonly
 			: []),
 		...(context.before === ''
 			? []
-			: [`Its first seconds were already heard as (transcribe this audio in full all the same): ${context.before}`])
+			: [
+					`Its first seconds were already heard as (transcribe this audio in full all the same): ${context.before}`
+				])
 	].join('\n');
 }
 
@@ -183,13 +217,22 @@ const Heard = Schema.Struct({
 	language: Schema.NullOr(Schema.String),
 	speakers: Schema.Array(Schema.Struct({ label: Schema.String, description: Schema.String })),
 	segments: Schema.Array(
-		Schema.Struct({ speaker: Schema.String, start: Schema.Number, end: Schema.Number, text: Schema.String })
+		Schema.Struct({
+			speaker: Schema.String,
+			start: Schema.Number,
+			end: Schema.Number,
+			text: Schema.String
+		})
 	)
 });
 const ChatAnswer = Schema.Struct({
 	id: Schema.optionalKey(Schema.String),
 	choices: Schema.optionalKey(
-		Schema.Array(Schema.Struct({ message: Schema.optionalKey(Schema.Struct({ content: Schema.optionalKey(Schema.String) })) }))
+		Schema.Array(
+			Schema.Struct({
+				message: Schema.optionalKey(Schema.Struct({ content: Schema.optionalKey(Schema.String) }))
+			})
+		)
 	),
 	usage: Schema.optionalKey(
 		Schema.Struct({
@@ -259,12 +302,20 @@ export function transcriber(c: TranscriberConfig): Transcriber {
 						model: c.model,
 						temperature: 0,
 						usage: { include: true },
-						response_format: { type: 'json_schema', json_schema: { name: 'transcript', strict: true, schema: SCHEMA } },
+						response_format: {
+							type: 'json_schema',
+							json_schema: { name: 'transcript', strict: true, schema: SCHEMA }
+						},
 						messages: [
 							{ role: 'system', content: prompt },
 							{
 								role: 'user',
-								content: [{ type: 'input_audio', input_audio: { data: Buffer.from(audio).toString('base64'), format: 'mp3' } }]
+								content: [
+									{
+										type: 'input_audio',
+										input_audio: { data: Buffer.from(audio).toString('base64'), format: 'mp3' }
+									}
+								]
 							}
 						]
 					})
@@ -282,7 +333,10 @@ export function transcriber(c: TranscriberConfig): Transcriber {
 				});
 				return body;
 			},
-			catch: (e) => (e instanceof TranscribeFailed ? e : upstream('The transcription service could not be reached.', true))
+			catch: (e) =>
+				e instanceof TranscribeFailed
+					? e
+					: upstream('The transcription service could not be reached.', true)
 		}).pipe(
 			Effect.flatMap(parseHeard),
 			Effect.retry({ schedule: Schedule.exponential('1 second'), times: 2, while: (e) => e.retry })
@@ -361,18 +415,29 @@ export function transcriber(c: TranscriberConfig): Transcriber {
 				.map((s) => `${s.speaker}: ${s.text}`)
 				.join(' ')
 				.slice(-1500);
-			const heard = yield* hear(audio.subarray(from, to), instructions(options, { speakers, before }));
+			const heard = yield* hear(
+				audio.subarray(from, to),
+				instructions(options, { speakers, before })
+			);
 			calls.push(heard);
 			language ??= heard.language;
 			const absolute = placed(heard.segments, window).map((s) => ({
 				...s,
 				speaker: options.diarize === false ? 'S1' : s.speaker
 			}));
-			const merged = merge(segments, prevEnd, { start: window.start, segments: absolute }, speakers.map((s) => s.label));
+			const merged = merge(
+				segments,
+				prevEnd,
+				{ start: window.start, segments: absolute },
+				speakers.map((s) => s.label)
+			);
 			segments = merged.segments;
 			for (const s of heard.speakers) {
 				const label = merged.labels.get(s.label) ?? s.label;
-				speakers = [...speakers.filter((v) => v.label !== label), { label, description: s.description }];
+				speakers = [
+					...speakers.filter((v) => v.label !== label),
+					{ label, description: s.description }
+				];
 			}
 			prevEnd = window.end;
 		}
