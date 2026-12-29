@@ -29,7 +29,7 @@
 	const in_voice = $derived(voice.in_voice_view);
 </script>
 
-<Inline gap="sm" class="w-full min-w-0" data-agent-head>
+<Inline gap="sm" class="w-full min-w-0 max-sm:gap-1" data-agent-head>
 	<!-- while a turn runs the mark is the accretion disc -->
 	<span
 		class="grid size-5 shrink-0 place-items-center text-foreground {in_sheet

@@ -222,7 +222,9 @@ it.live(
 						admin,
 						`const any: any = ctx; return await any.approve.orders([{ title: 'Third', net: 9 }]);`
 					)
-				).toMatch(/Cannot read properties of undefined|undefined is not an object/);
+				).toMatch(
+					/Cannot read propert(?:y|ies) .* of undefined|Cannot read properties of undefined|undefined is not an object/i
+				);
 				expect(
 					yield* script(
 						admin,

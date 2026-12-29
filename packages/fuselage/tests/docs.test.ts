@@ -165,7 +165,7 @@ it.effect(
 			);
 			expect(
 				docs.symbol('fuselage-cli/cli', 'fuselage templates lock')?.params?.map((p) => p.name)
-			).toEqual(['--filter', '--check']);
+			).toEqual(['--filter', '--check', '--pm']);
 			// every source path is realm-relative under `packages/`, as the website links it
 			expect(docs.symbol('fuselage-cli/cli', 'fuselage templates lock')?.source).toMatch(
 				/^packages\/fuselage-cli\/src\/cli\/.+:\d+$/

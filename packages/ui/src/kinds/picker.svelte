@@ -21,10 +21,12 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		[K in keyof T]-?: undefined extends T[K] ? never : K;
 	}[keyof T] &
 		string;
-	type TextInsertKeys<T> = {
-		[K in keyof T]-?: Exclude<T[K], null | undefined> extends string ? K : never;
-	}[keyof T] &
-		string;
+	type TextInsertKeys<T> = string extends keyof T
+		? string
+		: {
+				[K in keyof T]-?: Exclude<T[K], null | undefined> extends string ? K : never;
+			}[keyof T] &
+				string;
 	type MissingCreateFields<
 		C extends ModelKey,
 		F extends string,
