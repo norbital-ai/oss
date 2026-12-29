@@ -113,7 +113,7 @@ export function listRequest(
 				? [[`${of}.${fk}`, { fields: [...new Set([...fields, ...refLabel(cat, of, fk)])] }]]
 				: []
 		),
-		...named
+		...refs
 			.filter((f) => many(f) && declared.includes(f))
 			.map((m) => [
 				`${of}.${m}`,

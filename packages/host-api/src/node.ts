@@ -75,7 +75,7 @@ export {
 	type PageWrite,
 	type Resolve
 } from './node/net.ts';
-export { loopback_tcp_port, tcp_port } from './node/tcp.ts';
+export { loopback_tcp_port, public_or_loopback_tcp_port, tcp_port } from './node/tcp.ts';
 export { TypingError, typingFailed } from './node/typing/process.ts';
 export type { PackageSet } from './node/typing/packages.ts';
 export { typesClient, type Source, type Types } from './node/typing/client.ts';

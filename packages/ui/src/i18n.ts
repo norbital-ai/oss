@@ -67,6 +67,7 @@ export const UI_TEXT = {
 	previous: 'Previous',
 	next: 'Next',
 	more: '+{n} more',
+	moreFilters: 'More filters',
 	selectedCount: '{n} selected',
 	day: 'Day',
 	week: 'Week',

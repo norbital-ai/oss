@@ -146,6 +146,7 @@
 </script>
 
 <script lang="ts" generics="R extends object = Row">
+	import type { Attachment } from 'svelte/attachments';
 	import { FiberSet, Option, Predicate, Schema } from 'effect';
 
 	import { fork, attach } from '../effect/index.js';
@@ -184,6 +185,8 @@
 	import ViewPopover from '../filter/ViewPopover.svelte';
 	import FilterSummary from '../filter/FilterSummary.svelte';
 	import ToolbarSearch from './toolbar/ToolbarSearch.svelte';
+	import { provide_toolbar_scope } from './toolbar/scope-context.js';
+	import { computeTrailingCollapse } from '../behaviors/overflow.kernel.js';
 	import { download_text_file } from '../utilities/download.js';
 	import { toast } from '../toast/toast.svelte.js';
 	import Spinner from '../primitives/spinner/spinner.svelte';
@@ -920,18 +923,83 @@
 						: []
 				)
 	);
-	// Keep the primary action with its title on phones. Roving focus follows the visual order.
-	const headingAction = $derived(
-		narrowViewport.current && Boolean(title) && (canNew || showDeniedNew)
-	);
+	// Single-row toolbar across desktop and mobile: trailing scope controls auto-compact into a More
+	// popover before `+ New` can ever wrap onto a second line.
+	const headingAction = false;
+	let managedScopeCount = $state(0);
+	provide_toolbar_scope({
+		register: () => {
+			managedScopeCount++;
+			return () => {
+				managedScopeCount = Math.max(0, managedScopeCount - 1);
+			};
+		}
+	});
+	let trailingCollapsed = $state(false);
+	let trailingOpen = $state(false);
+	let trailingNeededWidth = 0;
+	let trailingNarrow = narrowViewport.current;
+	const trailingSlot: Attachment<HTMLElement> = (el) => {
+		let frame = 0;
+		const measure = () => {
+			if (managedScopeCount > 0) {
+				if (trailingCollapsed) trailingCollapsed = false;
+				return;
+			}
+			// Reset cached desktop width when responsive breakpoint changes (e.g. phone hides text labels).
+			if (narrowViewport.current !== trailingNarrow) {
+				trailingNarrow = narrowViewport.current;
+				trailingNeededWidth = 0;
+				if (trailingCollapsed) {
+					trailingCollapsed = false;
+					trailingOpen = false;
+					return;
+				}
+			}
+			const room = el.clientWidth;
+			if (room <= 0) return;
+			if (!trailingCollapsed) {
+				const needed = el.scrollWidth;
+				if (needed > room + 1) trailingNeededWidth = Math.max(trailingNeededWidth, needed);
+				const next = computeTrailingCollapse({
+					room,
+					neededWidth: needed > room + 1 ? needed : 0,
+					currentlyCollapsed: false
+				});
+				if (next) trailingCollapsed = true;
+			} else {
+				const next = computeTrailingCollapse({
+					room,
+					neededWidth: trailingNeededWidth,
+					currentlyCollapsed: true
+				});
+				if (!next) {
+					trailingCollapsed = false;
+					trailingOpen = false;
+				}
+			}
+		};
+		const schedule = () => {
+			if (frame !== 0) return;
+			frame = requestAnimationFrame(() => {
+				frame = 0;
+				measure();
+			});
+		};
+		const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
+		observer?.observe(el);
+		return () => {
+			if (frame !== 0) cancelAnimationFrame(frame);
+			observer?.disconnect();
+		};
+	};
 	const toolbarItems = $derived.by((): readonly string[] => {
 		const keys: string[] = [];
 		if (about) keys.push('about');
-		if (canNew && headingAction) keys.push('new');
 		if (canSearch) keys.push('search');
 		if (canFilter && view !== undefined) keys.push('filter');
 		if (menu) keys.push('actions');
-		if (canNew && !headingAction) keys.push('new');
+		if (canNew) keys.push('new');
 		return keys;
 	});
 	const toolbar = create_toolbar({
@@ -1049,15 +1117,14 @@
 							{@attach anchor('new')}
 							size="default"
 							class={cfg.trailing && !headingAction
-								? 'border border-dashed px-2.5 @xl:px-3'
-								: 'ml-auto border border-dashed px-2.5 @xl:px-3'}
+								? 'shrink-0 border border-dashed px-2.5 @xl:px-3'
+								: 'ml-auto shrink-0 border border-dashed px-2.5 @xl:px-3'}
 							aria-label={msg(words, 'table.new')}
 							data-view-new
 							data-grant="conditional"
 							onclick={create}
 						>
-							<Glyph name="plus" class="size-4 shrink-0" /><span
-								class={headingAction ? 'truncate' : 'hidden @xl:inline'}
+							<Glyph name="plus" class="size-4 shrink-0" /><span class="hidden truncate sm:inline"
 								>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
 							>
 						</Button>
@@ -1069,14 +1136,15 @@
 					{@attach toolbar.item('new')}
 					{@attach anchor('new')}
 					size="default"
-					class={cfg.trailing && !headingAction ? 'px-2.5 @xl:px-3' : 'ml-auto px-2.5 @xl:px-3'}
+					class={cfg.trailing && !headingAction
+						? 'shrink-0 px-2.5 @xl:px-3'
+						: 'ml-auto shrink-0 px-2.5 @xl:px-3'}
 					aria-label={msg(words, 'table.new')}
 					data-view-new
 					data-grant="allow"
 					onclick={create}
 				>
-					<Glyph name="plus" class="size-4 shrink-0" /><span
-						class={headingAction ? 'truncate' : 'hidden @xl:inline'}
+					<Glyph name="plus" class="size-4 shrink-0" /><span class="hidden truncate sm:inline"
 						>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
 					>
 				</Button>
@@ -1086,19 +1154,20 @@
 				{#snippet trigger({ props })}
 					<span
 						{...props}
-						class={cfg.trailing && !headingAction ? 'inline-flex' : 'ml-auto inline-flex'}
+						class={cfg.trailing && !headingAction
+							? 'inline-flex shrink-0'
+							: 'ml-auto inline-flex shrink-0'}
 					>
 						<Button
 							size="default"
 							variant="outline"
-							class="text-muted-foreground px-2.5 opacity-50 @xl:px-3"
+							class="text-muted-foreground shrink-0 px-2.5 opacity-50 @xl:px-3"
 							aria-label={msg(words, 'table.new')}
 							disabled
 							data-view-new
 							data-grant="denied"
 						>
-							<Glyph name="plus" class="size-4 shrink-0" /><span
-								class={headingAction ? 'truncate' : 'hidden @xl:inline'}
+							<Glyph name="plus" class="size-4 shrink-0" /><span class="hidden truncate sm:inline"
 								>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
 							>
 						</Button>
@@ -1136,7 +1205,7 @@
 						toolbarRoot.onkeydown(event);
 					}
 				}}
-				class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-card px-2 py-1.5"
+				class="flex shrink-0 flex-nowrap items-center gap-1.5 border-b border-border bg-card px-2 py-1.5"
 			>
 				{#if canFilter && view !== undefined}
 					<ViewPopover
@@ -1344,7 +1413,7 @@
 						{@attach toolbar.item('new')}
 						{@attach anchor('new')}
 						size="default"
-						class="h-8 px-2.5 text-xs"
+						class="h-8 shrink-0 px-2.5 text-xs"
 						aria-label={msg(words, 'table.new')}
 						data-view-new
 						data-grant={createGrant === 'conditional' ? 'conditional' : 'allow'}
@@ -1429,13 +1498,9 @@
 						toolbarRoot.onkeydown(event);
 					}
 				}}
-				class="flex min-w-0 flex-wrap items-center gap-1 max-md:gap-y-0 @max-4xl:gap-x-0"
+				class="flex min-w-0 flex-nowrap items-center gap-1"
 			>
-				<div
-					class={headingAction || (narrowViewport.current && title && cfg.controls)
-						? 'flex min-w-0 basis-full items-center'
-						: 'contents'}
-				>
+				<div class="contents">
 					{#if title}<h2
 							class={[
 								'min-w-0 truncate text-sm font-semibold max-md:text-base',
@@ -1526,9 +1591,9 @@
 					{/if}
 					{#if headingAction}{@render createAction()}{/if}
 				</div>
-				<!-- view controls stay left; compact task controls and New share the right edge -->
+				<!-- view controls stay left; compact task controls and New share the right edge without wrapping -->
 				{#if cfg.controls}<div
-						class="flex min-w-0 max-w-full flex-wrap items-center gap-1 max-md:flex-1 max-md:basis-28 max-md:pr-1"
+						class="flex min-w-0 shrink-0 flex-nowrap items-center gap-1"
 						data-view-controls
 					>
 						{@render cfg.controls()}
@@ -1762,10 +1827,42 @@
 					</Popover.Root>
 				{/if}
 				{#if cfg.trailing}<div
-						class="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-1 max-sm:grow max-sm:justify-end"
+						{@attach trailingSlot}
+						class="ml-auto flex min-w-14 flex-1 flex-nowrap items-center justify-end gap-1 overflow-x-clip"
 						data-view-trailing
+						data-trailing-collapsed={trailingCollapsed && managedScopeCount === 0
+							? 'true'
+							: undefined}
 					>
-						{@render cfg.trailing()}
+						{#if trailingCollapsed && managedScopeCount === 0}
+							<Popover.Root bind:open={trailingOpen}>
+								<Popover.Trigger>
+									{#snippet child({ props })}
+										<Button
+											{...props}
+											type="button"
+											variant="outline"
+											size="icon"
+											class="shrink-0"
+											aria-label={t('moreFilters')}
+											title={t('moreFilters')}
+											data-view-trailing-more
+										>
+											<Glyph name="more" class="size-4 shrink-0" />
+										</Button>
+									{/snippet}
+								</Popover.Trigger>
+								<Popover.Content
+									align="end"
+									class="flex max-h-[min(70dvh,32rem)] w-[min(22rem,calc(100vw-1rem))] flex-col gap-2 overflow-y-auto p-3 [&>*]:w-full [&>*]:max-w-full"
+									data-view-trailing-popover
+								>
+									{@render cfg.trailing()}
+								</Popover.Content>
+							</Popover.Root>
+						{:else}
+							{@render cfg.trailing()}
+						{/if}
 					</div>{/if}
 				{#if !headingAction}{@render createAction()}{/if}
 			</div>

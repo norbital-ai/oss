@@ -107,6 +107,12 @@ export type { BoardProps, Lane } from './board/Board.svelte';
 export { default as Timeline } from './timeline/Timeline.svelte';
 export type { TimelineEntry, TimelineInteraction, TimelineTone } from './timeline/timeline.js';
 export type { Toolbar, ToolbarItem } from './model/ViewToolbar.svelte';
+/** Single-row auto-compacting scope bar that folds overflowing filters into a More popover with active count. */
+export {
+	default as ScopeBar,
+	type ScopeBarItem,
+	type ScopeBarProps
+} from './model/toolbar/ScopeBar.svelte';
 export { default as ToolbarSearch } from './model/toolbar/ToolbarSearch.svelte';
 /** The toolbar's condition, description and sort controls for a saved model filter. */
 export { default as FilterEditor, type FilterValue } from './filter/FilterEditor.svelte';

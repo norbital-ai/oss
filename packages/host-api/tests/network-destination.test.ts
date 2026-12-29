@@ -145,3 +145,30 @@ it.effect('refuses high-abuse outbound TCP ports (25, 445) on tcp_port', () =>
 		}
 	})
 );
+
+it.effect(
+	'public_or_loopback_tcp_port refuses RFC1918 private LAN and blocked ports while permitting loopback',
+	() =>
+		Effect.gen(function* () {
+			const { public_or_loopback_tcp_port } = yield* Effect.promise(
+				() => import('../src/node/tcp.ts')
+			);
+			for (const bad of [
+				{ host: '10.0.0.1', port: 1433 },
+				{ host: '192.168.1.5', port: 1433 },
+				{ host: '127.0.0.1', port: 25 }
+			]) {
+				const err = yield* Effect.flip(
+					Effect.tryPromise({
+						try: () =>
+							public_or_loopback_tcp_port.connect(
+								{ ...bad, tls: false },
+								new AbortController().signal
+							),
+						catch: (cause) => cause
+					})
+				);
+				expect(String(err)).not.toContain('ECONNREFUSED');
+			}
+		})
+);

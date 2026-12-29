@@ -453,7 +453,9 @@
 	);
 
 	const stoppable = (status: string) => status === 'queued' || status === 'running';
-	const retryable = (status: string) => status === 'failed' || status === 'stopped';
+	const startableNames = $derived(new Set(startable.map((a) => a.name)));
+	const retryable = (r: Pick<RunView, 'status' | 'automation'>) =>
+		(r.status === 'failed' || r.status === 'stopped') && startableNames.has(r.automation);
 	const stop = Effect.fn('Runs.stop')(function* (id: string) {
 		mutationError = null;
 		const r = yield* Effect.result(api.stop_run(id));
@@ -662,9 +664,9 @@
 		else if (o.success.kind === 'refused') mutationError = o.success.message;
 		else yield* automationsRead.refetch();
 	});
-	const acts = (r: Pick<RunView, 'id' | 'status'>): Act[] => [
+	const acts = (r: Pick<RunView, 'id' | 'status' | 'automation'>): Act[] => [
 		...(stoppable(r.status) ? [{ label: t('Stop'), run: () => fork(stop(r.id)) }] : []),
-		...(retryable(r.status) ? [{ label: t('Retry'), run: () => fork(retry(r.id)) }] : [])
+		...(retryable(r) ? [{ label: t('Retry'), run: () => fork(retry(r.id)) }] : [])
 	];
 	const when = (v: string | null | undefined) => (v ? date_time(v, fuselage.locale) : '—');
 	const warnings = (r: RunView) =>

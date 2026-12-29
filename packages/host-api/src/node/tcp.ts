@@ -149,6 +149,25 @@ const LOOPBACK: Readonly<Record<string, Address>> = {
 	'127.0.0.1': { address: '127.0.0.1', family: 4 },
 	'::1': { address: '::1', family: 6 }
 };
+
+/**
+ * Outbound TCP/TLS for local development: allows public destinations under the public guard plus loopback
+ * (`localhost`, `127.0.0.1`, `::1`) for local relays/tunnels; refuses RFC1918/private LAN addresses and high-abuse ports.
+ */
+export const public_or_loopback_tcp_port: TcpPort = tcpOver((host, port) => {
+	if (BLOCKED_TCP_PORTS.has(port))
+		return Effect.fail(
+			new FacilityFailure({
+				kind: 'invalid',
+				message: `Outbound TCP port ${port} is not allowed.`
+			})
+		);
+	const loopback = LOOPBACK[host];
+	return loopback !== undefined
+		? Effect.succeed({ hostname: loopback.address, addresses: [loopback] })
+		: public_destination(host, port);
+});
+
 /** Outbound TCP/TLS to this machine only (the test kit's fake servers); any other host is refused. */
 export const loopback_tcp_port: TcpPort = tcpOver((host) => {
 	const address = LOOPBACK[host];

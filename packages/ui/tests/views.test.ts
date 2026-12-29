@@ -219,8 +219,20 @@ it.effect('a FK column reads its target label in the page read and shows it besi
 			orders: { fields },
 			'orders.customer': { fields: ['name', 'code'] }
 		});
-		// an authored cell keeps the id
+		// an authored cell keeps the id (for both one-relations and many-relations)
 		assert.deepEqual(listRequest(cat, 'orders', {}, ['customer'], []), { orders: { fields } });
+		const withMany = {
+			...cat,
+			orders: { ...required(cat.orders), many: ['amendments'], layers: ['customer', 'amendments'] },
+			order_amendments: {
+				label: ['field_name'],
+				fields: { field_name: { kind: 'text' as const } },
+				relations: { order: { targets: ['orders'], inverse: 'amendments' } }
+			}
+		};
+		assert.deepEqual(listRequest(withMany, 'orders', {}, ['no', 'amendments'], ['no']), {
+			orders: { fields }
+		});
 		// a relation its root does not declare as a layer keeps the id
 		const undeclared = { ...cat, orders: { ...required(cat.orders), layers: [] } };
 		assert.deepEqual(listRequest(undeclared, 'orders', {}, ['customer']), { orders: { fields } });

@@ -3,7 +3,7 @@
 The Bulletin of an administrator: every card on the board, and the open one in its sheet.
 -->
 <script lang="ts">
-	import { Icon, TableSkeleton, type UiContext } from '@norbital-ai/ui';
+	import { Icon, ScopeBar, TableSkeleton, type UiContext } from '@norbital-ai/ui';
 	import { watch } from '@norbital-ai/ui/behaviors';
 	import { fork } from '@norbital-ai/ui/effect';
 	import { Bound, Inline, Stack } from '@norbital-ai/ui/layout';
@@ -146,24 +146,36 @@ The Bulletin of an administrator: every card on the board, and the open one in i
 	{/if}
 {/snippet}
 
+{#snippet originSegments()}
+	<Segments
+		label={t('Filter by source')}
+		options={(
+			[
+				['all', 'All'],
+				['ticket', 'Tickets'],
+				['system', 'System']
+			] as const
+		).map(([from, label]) => ({
+			label: t(label),
+			chosen: origin === from,
+			choose: () => (origin = from)
+		}))}
+	/>
+{/snippet}
+
 {#snippet controls()}
 	{#if board?.config && eventsUrl !== undefined}
-		<div
-			class="flex min-w-0 flex-wrap items-center gap-2 max-md:w-[100cqi] max-md:max-w-full max-md:justify-between max-md:gap-1"
-		>
-			<Segments
+		<div class="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1.5">
+			<ScopeBar
 				label={t('Filter by source')}
-				options={(
-					[
-						['all', 'All'],
-						['ticket', 'Tickets'],
-						['system', 'System']
-					] as const
-				).map(([from, label]) => ({
-					label: t(label),
-					chosen: origin === from,
-					choose: () => (origin = from)
-				}))}
+				items={[
+					{
+						key: 'origin',
+						label: t('Filter by source'),
+						active: origin !== 'all',
+						snippet: originSegments
+					}
+				]}
 			/>
 			<AutoFix {board} config={board.config} busy={write.busy} {save} {t} />
 		</div>

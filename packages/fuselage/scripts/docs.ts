@@ -127,6 +127,7 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 			'cells_to_text',
 			'text_to_cells',
 			'create_overflow',
+			'create_scope_overflow',
 			'create_reorder',
 			'move_item',
 			'bind_drag',

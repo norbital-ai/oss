@@ -117,6 +117,8 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		fit_content?: boolean;
 		/** The chrome: title, description, search, filter and sort, the actions menu and New (`ViewToolbar`). */
 		toolbar?: Toolbar<R>;
+		/** Roll-up metric strip rendered directly beneath the toolbar and above the table body. */
+		summary?: Snippet | undefined;
 		/** Card chrome style. */
 		chrome?: 'default' | 'integrated';
 		/** Custom integrated header. */
@@ -318,6 +320,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		layout = 'responsive',
 		fit_content = false,
 		toolbar = {},
+		summary,
 		chrome = 'default',
 		header,
 		footer: customFooter,
@@ -3671,6 +3674,9 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		>
 			{notice.message}
 		</p>{/if}
+	{#if !embedded && !integrated && summary !== undefined}
+		<div class="min-w-0 shrink-0" data-table-summary>{@render summary()}</div>
+	{/if}
 
 	<!-- The toolbar already owns creation, including its permission and landmark. -->
 	{#snippet newRow()}
@@ -5738,6 +5744,11 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 				>
 					{notice.message}
 				</p>{/if}
+			{#if summary !== undefined}
+				<div class="min-w-0 shrink-0 border-b border-border" data-table-summary>
+					{@render summary()}
+				</div>
+			{/if}
 			<ReadGate
 				{ctx}
 				state={displayView}

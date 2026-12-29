@@ -28,6 +28,8 @@ sort popover over the page's own rows, the actions menu and the page's scope con
 		key: string;
 		/** Title, description, `actions`, `controls`, `new`; `export: true` adds "Export CSV" of the rows shown. */
 		toolbar?: Exclude<Toolbar<R>, false>;
+		/** Roll-up metric strip rendered directly beneath the toolbar and above the custom view body. */
+		summary?: Snippet | undefined;
 		/** The custom view, over the rows the search, filter and sort leave. */
 		children: Snippet<[readonly R[]]>;
 		/** No rows: the kit's `EmptyState` by default, this snippet instead, or `false` to draw the view empty (a calendar). */
@@ -57,6 +59,7 @@ sort popover over the page's own rows, the actions menu and the page's scope con
 		fields,
 		key,
 		toolbar = {},
+		summary,
 		children,
 		empty,
 		model,
@@ -96,19 +99,24 @@ sort popover over the page's own rows, the actions menu and the page's scope con
 </script>
 
 {#snippet bar()}
-	<ViewToolbar
-		{ctx}
-		{landmark}
-		config={toolbar}
-		{model}
-		{view}
-		{catalog}
-		source={LOCAL}
-		sortable={sortable(catalog[LOCAL], false, catalog)}
-		bind:q
-		searchable
-		{exporter}
-	/>
+	<div class="flex min-w-0 flex-col gap-2">
+		<ViewToolbar
+			{ctx}
+			{landmark}
+			config={toolbar}
+			{model}
+			{view}
+			{catalog}
+			source={LOCAL}
+			sortable={sortable(catalog[LOCAL], false, catalog)}
+			bind:q
+			searchable
+			{exporter}
+		/>
+		{#if summary !== undefined}
+			<div class="min-w-0 shrink-0" data-view-summary>{@render summary()}</div>
+		{/if}
+	</div>
 {/snippet}
 
 <Cover gap="sm" top={bar} size="fill" {@attach ctx.ui.landmarks?.anchor(landmark)}>

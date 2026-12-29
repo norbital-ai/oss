@@ -91,7 +91,14 @@ export {
 	type InlineEditOptions,
 	type InlineEditReason
 } from './grid.svelte.js';
-export { create_overflow, type Overflow, type OverflowOptions } from './overflow.svelte.js';
+export {
+	create_overflow,
+	create_scope_overflow,
+	type Overflow,
+	type OverflowOptions,
+	type ScopeOverflow,
+	type ScopeOverflowOptions
+} from './overflow.svelte.js';
 export {
 	create_reorder,
 	move_item,

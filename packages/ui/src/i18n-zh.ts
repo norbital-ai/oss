@@ -67,6 +67,7 @@ export const UI_ZH: { readonly [k in UiTextKey]: string } = {
 	previous: '上一个',
 	next: '下一个',
 	more: '还有 {n} 项',
+	moreFilters: '更多筛选',
 	selectedCount: '已选 {n} 项',
 	day: '日',
 	week: '周',
