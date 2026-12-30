@@ -44,7 +44,7 @@ gives the form its model, mode, row and values; every other `Form` prop passes t
 		subtitle?: readonly string[];
 		/** Placed in the record header. */
 		actions?: Snippet;
-		/** Single-record actions hoisted into the header single-bolt (`zap`) menu beside History. */
+		/** Single-record actions hoisted into the header single-lightning (`zap`) menu beside History. */
 		record_actions?: readonly RecordAction[];
 		/** Beside the label in the chrome. */
 		trailing?: Snippet;

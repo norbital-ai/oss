@@ -213,7 +213,7 @@ it.live(
 				});
 			});
 
-			// Outside toolbar uses multi-bolt `zaps`
+			// Outside toolbar uses dual-lightning `zaps`
 			assert.ok(target.querySelector('[data-view-actions] [data-icon="zaps"]'));
 			// Sales draft stays flushed to row 0; Purchasing draft is isolated out
 			const rows = [
@@ -334,7 +334,7 @@ it.live(
 );
 
 it.live(
-	'RecordShell surfaces single-bolt zap record_actions in header with automatic native Delete',
+	'RecordShell surfaces single-lightning zap record_actions in header with automatic native Delete',
 	() =>
 		Effect.gen(function* () {
 			const deleted: unknown[] = [];
@@ -405,7 +405,7 @@ it.live(
 			assert.ok(foot.className.includes('flex-nowrap'));
 			assert.equal(foot.textContent?.includes('Generate contract'), false);
 
-			// Header has single-bolt `zap` trigger
+			// Header has single-lightning `zap` trigger
 			const trigger = element<HTMLButtonElement>(target, '[data-record-actions]');
 			assert.ok(trigger.querySelector('[data-icon="zap"]'));
 			trigger.click();

@@ -44,7 +44,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		pending?: boolean;
 		run(): void;
 	};
-	/** One single-record action surfaced in the record header's single-bolt (`zap`) actions menu beside History. */
+	/** One single-record action surfaced in the record header's single-lightning (`zap`) actions menu beside History. */
 	export type RecordAction = {
 		/** Stable key; defaults to `label`. */
 		readonly key?: string;
@@ -129,7 +129,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		 * draft is then never sent.
 		 */
 		create?: RecordCreate | false;
-		/** Single-record actions hoisted into the header single-bolt (`zap`) menu directly left of History; hidden while a request holds the record. */
+		/** Single-record actions hoisted into the header single-lightning (`zap`) menu directly left of History; hidden while a request holds the record. */
 		record_actions?: readonly RecordAction[];
 		/**
 		 * A short line at the start of the footer, opposite Edit / Save (a status, what saving does). While a draft has
@@ -2166,7 +2166,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 
 {#snippet tools()}
 	{@const hasHistory = (live !== null && latest >= 1) || goneRequest !== null}
-	<!-- single-record actions (single bolt) directly left of history scrubber, beside full screen and close -->
+	<!-- single-record actions (`zap`) directly left of history scrubber, beside full screen and close -->
 	{#if showRecordActions || hasHistory}
 		<div class="flex items-center gap-0.5" data-record-tools>
 			{#if showRecordActions}

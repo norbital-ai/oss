@@ -1472,7 +1472,7 @@ it.live(
 					new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })
 				);
 			assert.deepEqual(buttons(), ['Book']);
-			// Native action moved out of footer into header single-bolt (`zap`) menu
+			// Native action moved out of footer into header single-lightning (`zap`) menu
 			assert.ok(target.querySelector('[data-record-actions]'));
 			element<HTMLButtonElement>(nativeFooter(target), '[data-record-save]').click();
 			assert.deepEqual(booked, ['book']);

@@ -36,7 +36,7 @@ the view client through Svelte context. A component that renders one takes `ctx`
 Use `Form` and `RecordShell` for record editing; they own loading, drafts and mutation feedback.
 `RecordShell` always keeps its native header and footer outside the scrolling content, including custom
 representations and read-only records. Its `record_actions` hoist single-record actions into the header's
-single-bolt (`zap`) menu beside History, and its `footer` supplies an optional compact status note on the
+single-lightning (`zap`) menu beside History, and its `footer` supplies an optional compact status note on the
 single-row footer; workspace code supplies the body instead of recreating the frame or putting the whole record in a scrollport.
 Table, Board, RecordShell and the pickers read the caller's view query of the model
 (`ModelExposure.query`: `default` when granted, else the first granted named query).
