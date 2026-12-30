@@ -4,7 +4,7 @@
 // an idle workspace does. `run.ts` runs it against `budget.json`; `tests/resources.integration.test.ts` asserts its
 // deterministic counts. CPU and latency budgets are in reference units (the machine's fixed JSON round trip), so one
 // budget file serves a laptop and a CI runner.
-import { findPackageJSON } from 'node:module';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import { parseArgs } from 'node:util';
 import * as BunFileSystem from '@effect/platform-bun/BunFileSystem';
@@ -469,10 +469,23 @@ const quantile = (values: readonly number[], q: number) => {
 	return sorted[Math.max(0, Math.ceil(q * sorted.length) - 1)] ?? Number.NaN;
 };
 const round = (value: number, places = 3) => Math.round(value * 10 ** places) / 10 ** places;
+const forceGc: (() => void) | undefined = (() => {
+	const bun: unknown = Reflect.get(globalThis, 'Bun');
+	if (typeof bun === 'object' && bun !== null) {
+		const gc: unknown = Reflect.get(bun, 'gc');
+		if (typeof gc === 'function') {
+			return () => {
+				Reflect.apply(gc, bun, [true]);
+			};
+		}
+	}
+	return globalThis.gc;
+})();
+
 /** The heap after a forced full collection (twice: finalizers free more): what is retained, not what is garbage. */
 const heap = () => {
-	globalThis.gc?.();
-	globalThis.gc?.();
+	forceGc?.();
+	forceGc?.();
 	const { heapUsed, external, arrayBuffers } = process.memoryUsage();
 	return { heap_used: heapUsed, external, array_buffers: arrayBuffers };
 };
@@ -623,7 +636,7 @@ export const main = (argv: readonly string[]) => {
 		}
 	});
 	const program = Effect.gen(function* () {
-		if (globalThis.gc === undefined)
+		if (forceGc === undefined)
 			return yield* Effect.die('run with --expose-gc: retained heap needs a forced GC');
 		const fs = yield* FileSystem.FileSystem;
 		const sizes = values.sizes.split(',').map(Number),
@@ -651,7 +664,13 @@ export const main = (argv: readonly string[]) => {
 				}
 			scenarios[name] = merged;
 		}
-		const effect = findPackageJSON('effect', import.meta.url);
+		const require = createRequire(import.meta.url);
+		let effect: string | undefined;
+		try {
+			effect = require.resolve('effect/package.json');
+		} catch {
+			effect = undefined;
+		}
 		const result = {
 			label: values.label,
 			node: process.version,

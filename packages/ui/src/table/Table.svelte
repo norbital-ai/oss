@@ -1080,7 +1080,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		return out;
 	});
 	const rawCreateDrafts = $derived(
-		kind === 'model' && model !== '' && back.length === 0 && st.after === null
+		canNew && kind === 'model' && model !== '' && back.length === 0 && st.after === null
 			? localCreateDrafts(client?.actor, model)
 			: []
 	);
@@ -4663,11 +4663,11 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																: isCellConditional
 																	? msg(text, 'table.conditionalCell')
 																	: draftDiff.kind === 'removed'
-																		? `${show(valueAt(presentRow(row), col.field), client?.locale) || '—'} → —`
+																		? `${fullText(row, col.field) || '—'} → —`
 																		: draftDiff.kind === 'added'
-																			? `— → ${show(editDraftRow ? valueAt(editDraftRow, col.field) : draftDiff.next, client?.locale) || '—'}`
+																			? `— → ${(editDraftRow ? fullText(row, col.field, editDraftRow) : show(draftDiff.next, client?.locale)) || '—'}`
 																			: draftDiff.kind === 'changed'
-																				? `${show(valueAt(presentRow(row), col.field), client?.locale) || '—'} → ${show(editDraftRow ? valueAt(editDraftRow, col.field) : draftDiff.next, client?.locale) || '—'}`
+																				? `${fullText(row, col.field) || '—'} → ${(editDraftRow ? fullText(row, col.field, editDraftRow) : show(draftDiff.next, client?.locale)) || '—'}`
 																				: undefined}
 													{@attach gridFocus.cell(gridCoord)}
 													ondragover={(e) => {
