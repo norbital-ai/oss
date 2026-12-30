@@ -42,6 +42,9 @@ export type RowAccentState =
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const isValueRecord = (value: Value | undefined): value is Readonly<Record<string, Value>> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
 /** Stable actor scope key for localStorage isolation between accounts in the same browser. */
 export function actorKeyOf(actor: unknown): string {
 	if (isRecord(actor) && typeof actor['id'] === 'string' && actor['id'].trim() !== '') {
@@ -316,6 +319,35 @@ export function diffEditDraftCell(
 		return { kind: 'changed', prev: liveValue, next };
 	}
 	return { kind: 'unchanged' };
+}
+
+/**
+ * Merges an active edit draft onto a live table row while stripping stale `$refs` entries for any
+ * field whose value changed in the draft, so `label_wave` and `labelled` resolve fresh target labels
+ * for edited relations instead of reusing the original server row's pre-joined `$refs` entry.
+ */
+export function mergeEditDraftRow(
+	row: Readonly<Record<string, Value>>,
+	draft: Pick<LocalDraft, 'values'>
+): Record<string, Value> {
+	const merged: Record<string, Value> = { ...row, ...draft.values };
+	const rawRefs = row['$refs'];
+	if (!isValueRecord(rawRefs)) return merged;
+	let nextRefs: Record<string, Value> | null = null;
+	for (const key of Object.keys(rawRefs)) {
+		if (!Object.hasOwn(draft.values, key)) continue;
+		if (diffEditDraftCell(draft, key, row[key]).kind === 'unchanged') continue;
+		if (nextRefs === null) {
+			nextRefs = {};
+			for (const [k, v] of Object.entries(rawRefs)) {
+				if (k !== key) nextRefs[k] = v;
+			}
+		} else {
+			delete nextRefs[key];
+		}
+	}
+	if (nextRefs !== null) merged['$refs'] = nextRefs;
+	return merged;
 }
 
 /**

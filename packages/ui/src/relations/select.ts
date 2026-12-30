@@ -46,10 +46,14 @@ const labelableRefs = (cat: Catalog, of: string, refs: readonly string[]) =>
 	refs.flatMap((rel) => {
 		const targets = cat?.[of]?.relations?.[rel]?.targets ?? [];
 		const target = targets.length === 1 ? targets[0] : undefined;
-		return target !== undefined && (cat?.[target]?.label.length ?? 0) > 0 ? [{ rel, target }] : [];
+		const targetExposure = target === undefined ? undefined : cat?.[target];
+		const hasLabel =
+			targetExposure !== undefined &&
+			((targetExposure.label_paths?.length ?? 0) > 0 || targetExposure.label.length > 0);
+		return target !== undefined && hasLabel ? [{ rel, target }] : [];
 	});
 
-/** Those relations' labels for `rows`, every target's ids in one read after the rows' (null: nothing to label). */
+/** Those relations' labels for `rows`, every unlabelled target id in one read after the rows' (null: nothing to label). */
 export function label_wave(
 	cat: Catalog,
 	of: string,
@@ -60,6 +64,8 @@ export function label_wave(
 	for (const { rel, target } of labelableRefs(cat, of, refs)) {
 		const held = ids.get(target) ?? new Set<string>();
 		for (const row of rows) {
+			const existingRefs = Predicate.isObject(row['$refs']) ? row['$refs'] : null;
+			if (existingRefs !== null && rel in existingRefs) continue;
 			const id = row[rel];
 			if (typeof id === 'string' && id !== '') held.add(id);
 		}

@@ -38,7 +38,9 @@ export type VirtualOptions = {
 	key?: (index: number) => string;
 	/** Uniform item size in px along the axis (enables the O(1) fast path without ResizeObserver). */
 	size?: number | (() => number);
-	/** Unmeasured variable item size in px along the axis (used when `size` is not provided). */
+	/** Exact known variable item size in px for item `index` (enables O(log N) SizeTree without ResizeObserver). */
+	item_size?: (index: number) => number;
+	/** Unmeasured variable item size in px along the axis (used when `size` and `item_size` are not provided). */
 	estimate?: number | (() => number);
 	/** Scroll axis to virtualize: `'y'` (default, vertical) or `'x'` (horizontal). */
 	axis?: VirtualAxis;
@@ -46,6 +48,14 @@ export type VirtualOptions = {
 	gap?: number;
 	/** Render every item at or below this count (default 60). */
 	threshold?: number;
+	/** Optional reactive activation gate (default `true`); windowing runs only when `active()` and `count > threshold`. */
+	active?: () => boolean;
+	/** Leading pixel offset inside the anchor element where item 0 starts (e.g. sticky pinned columns width). */
+	origin_offset?: () => number;
+	/** Leading sticky viewport inset in px obscured by sticky headers or pinned columns along this axis. */
+	inset_start?: () => number;
+	/** Explicit scroll container element when known directly (e.g. a table's scroll viewport). */
+	scroll_port?: () => Element | null;
 	/** Minimum items rendered beyond each edge of the visible band (default 8). */
 	overscan?: number;
 	/** Maximum extra lookahead items added in the scroll direction during fast flings. */
@@ -123,9 +133,10 @@ export function virtual_list(o: VirtualOptions) {
 	const gap = $derived(o.gap ?? 0);
 	const fixedStride = $derived(fixedSize === undefined ? undefined : Math.max(1, fixedSize + gap));
 	const count = $derived(o.count());
-	const on = $derived(count > threshold);
+	const on = $derived((o.active?.() ?? true) && count > threshold);
+	const knownSizes = o.item_size;
 
-	// Variable-mode structure: rebuilt only when `on`, `count`, keys, or `estimate` change (never on ResizeObserver bumps).
+	// Variable-mode structure: rebuilt only when `on`, `count`, keys, `item_size`, or `estimate` change (never on ResizeObserver bumps).
 	const structure = $derived.by(() => {
 		const tree = new SizeTree();
 		const keyIndex = new Map<string, number>();
@@ -133,9 +144,14 @@ export function virtual_list(o: VirtualOptions) {
 		const n = count;
 		const fallback = Math.max(1, estimate + gap);
 		for (let i = 0; i < n; i++) keyIndex.set(keyAt(i), i);
-		tree.rebuild(n, (i) => sizes.get(keyAt(i)) ?? fallback);
+		tree.rebuild(
+			n,
+			knownSizes !== undefined
+				? (i) => Math.max(1, knownSizes(i) + gap)
+				: (i) => sizes.get(keyAt(i)) ?? fallback
+		);
 		// Prune stale cache entries in long-lived paged sessions without discarding active keys.
-		if (sizes.size > Math.max(4096, n * 2)) {
+		if (knownSizes === undefined && sizes.size > Math.max(4096, n * 2)) {
 			for (const cached of sizes.keys()) {
 				if (!keyIndex.has(cached)) sizes.delete(cached);
 			}
@@ -194,11 +210,11 @@ export function virtual_list(o: VirtualOptions) {
 	}
 
 	function scrollPort(): Element | null {
-		return (
+		const found =
 			scrollClips.find((c) =>
 				horizontal ? c.scrollWidth > c.clientWidth : c.scrollHeight > c.clientHeight
-			) ?? null
-		);
+			) ?? null;
+		return found ?? o.scroll_port?.() ?? null;
 	}
 
 	function measureBand(): { nextPos: number; nextBand: number } | null {
@@ -216,9 +232,13 @@ export function virtual_list(o: VirtualOptions) {
 			}
 		}
 		const anchorRect = anchorEl.getBoundingClientRect();
+		const originOffset = o.origin_offset?.() ?? 0;
+		const insetStart = o.inset_start?.() ?? 0;
+		const visibleLo = lo + insetStart;
+		const anchorStart = (horizontal ? anchorRect.left : anchorRect.top) + originOffset;
 		return {
-			nextPos: lo - (horizontal ? anchorRect.left : anchorRect.top),
-			nextBand: Math.max(0, hi - lo)
+			nextPos: visibleLo - anchorStart,
+			nextBand: Math.max(0, hi - visibleLo)
 		};
 	}
 
@@ -363,10 +383,10 @@ export function virtual_list(o: VirtualOptions) {
 		}
 	}
 
-	// Only allocate a ResizeObserver when item sizes are variable (fixed `size` skips measurements completely).
+	// Only allocate a ResizeObserver when item sizes are measured dynamically (fixed `size` and known `item_size` skip measurements).
 	// Measurements commit on the next animation frame so DOM/spacer updates never trigger a ResizeObserver loop error.
 	const observer =
-		o.size !== undefined || typeof ResizeObserver === 'undefined'
+		o.size !== undefined || knownSizes !== undefined || typeof ResizeObserver === 'undefined'
 			? null
 			: new ResizeObserver((entries) => {
 					if (!on || fixedStride !== undefined) return;
@@ -452,11 +472,13 @@ export function virtual_list(o: VirtualOptions) {
 			clips = [];
 			scrollClips = [];
 			const anchoredPorts: { el: HTMLElement; prev: string }[] = [];
+			const explicitPort = o.scroll_port?.() ?? null;
 			for (let p = el.parentElement; p !== null; p = p.parentElement) {
+				const isExplicit = explicitPort !== null && p === explicitPort;
 				const cs = getComputedStyle(p);
 				const overflow = horizontal ? cs.overflowX || cs.overflow : cs.overflowY || cs.overflow;
-				if (CLIPS.test(overflow)) clips.push(p);
-				if (SCROLLS.test(overflow)) {
+				if (isExplicit || CLIPS.test(overflow)) clips.push(p);
+				if (isExplicit || SCROLLS.test(overflow)) {
 					scrollClips.push(p);
 					const dir = cs.flexDirection;
 					reversedPorts.set(p, horizontal ? dir === 'row-reverse' : dir === 'column-reverse');
@@ -562,16 +584,19 @@ export function virtual_list(o: VirtualOptions) {
 			const itemEnd = itemStart + sizeOf(index);
 			const port = scrollPort();
 			const anchorRect = anchorEl.getBoundingClientRect();
-			const origin = horizontal ? anchorRect.left : anchorRect.top;
+			const origin = (horizontal ? anchorRect.left : anchorRect.top) + (o.origin_offset?.() ?? 0);
+			const insetStart = o.inset_start?.() ?? 0;
 			const [a, b] = [origin + itemStart, origin + itemEnd];
 			const box =
 				port === null
 					? horizontal
-						? { lo: 0, hi: innerWidth }
-						: { lo: 0, hi: innerHeight }
+						? { lo: insetStart, hi: innerWidth }
+						: { lo: insetStart, hi: innerHeight }
 					: (() => {
 							const r = port.getBoundingClientRect();
-							return horizontal ? { lo: r.left, hi: r.right } : { lo: r.top, hi: r.bottom };
+							return horizontal
+								? { lo: r.left + insetStart, hi: r.right }
+								: { lo: r.top + insetStart, hi: r.bottom };
 						})();
 			const by = a < box.lo ? a - box.lo : b > box.hi ? b - box.hi : 0;
 			if (by !== 0) {

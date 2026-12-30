@@ -221,7 +221,8 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	import { confirm_action } from '../primitives/dialog/confirm.js';
 	import * as Popover from '../primitives/popover/index.js';
 	import Tooltip from '../primitives/tooltip/tooltip.svelte';
-	import { virtual_list } from '../primitives/virtual/virtual.svelte.js';
+	import { virtual_grid } from '../primitives/virtual/virtual.svelte.js';
+	import { computeColumnWindow } from './column-window.kernel.js';
 	import { narrowViewport, ui_text } from '../primitives/utils.js';
 	import {
 		edgesFrom,
@@ -296,6 +297,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		diffEditDraftCell,
 		draftAsTableRow,
 		matchesDraftPartition,
+		mergeEditDraftRow,
 		resolveRowAccentState,
 		type LocalDraft,
 		type LocalDraftMeta
@@ -1137,13 +1139,29 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 			if (!recordRow(row)) continue;
 			const draft = editDraftsFull.get(String(row.id));
 			if (draft === undefined) continue;
-			out.push([String(row.id), { ...row, ...draft.values }]);
+			out.push([String(row.id), mergeEditDraftRow(row, draft)]);
 		}
 		return out;
 	});
+	const draftLabelRefs = $derived.by((): readonly string[] => {
+		if (kind !== 'model' || exposed?.relations === undefined) return queryRefs;
+		if (matchingDrafts.length === 0 && editDraftsFull.size === 0) return queryRefs;
+		const seen = new Set(queryRefs);
+		for (const { draft } of matchingDrafts) {
+			for (const f of Object.keys(draft.values)) {
+				if (f in exposed.relations) seen.add(f);
+			}
+		}
+		for (const draft of editDraftsFull.values()) {
+			for (const f of Object.keys(draft.values)) {
+				if (f in exposed.relations) seen.add(f);
+			}
+		}
+		return seen.size === queryRefs.length ? queryRefs : [...seen];
+	});
 	const labelRequest = $derived(
 		kind === 'model' && unnamed.kind === 'ready'
-			? label_wave(kinds.catalog, model, queryRefs, [
+			? label_wave(kinds.catalog, model, draftLabelRefs, [
 					...unnamed.value,
 					...matchingDrafts.map((entry) => entry.row),
 					...editDraftMergedRows.map(([, merged]) => merged)
@@ -1188,13 +1206,13 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		new Map<string, Values>(
 			matchingDrafts.map(({ draft, row }) => [
 				draft.id,
-				queryRefs.length === 0
+				draftLabelRefs.length === 0
 					? row
 					: (labelled(
 							kinds.catalog,
 							model,
-							queryRefs,
-							unref(kinds.catalog, model, queryRefs, [row]),
+							draftLabelRefs,
+							unref(kinds.catalog, model, draftLabelRefs, [row]),
 							labels?.current
 						)[0] ?? row)
 			])
@@ -1204,13 +1222,13 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		new Map<string, Values>(
 			editDraftMergedRows.map(([id, merged]) => [
 				id,
-				queryRefs.length === 0
+				draftLabelRefs.length === 0
 					? merged
 					: (labelled(
 							kinds.catalog,
 							model,
-							queryRefs,
-							unref(kinds.catalog, model, queryRefs, [merged]),
+							draftLabelRefs,
+							unref(kinds.catalog, model, draftLabelRefs, [merged]),
 							labels?.current
 						)[0] ?? merged)
 			])
@@ -1559,6 +1577,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		on_move: (cell, { shift, from }) => {
 			if (shift) cellRange.extend(cell, from ?? cell);
 			else cellRange.start(cell);
+			if (cell.col >= pinCount) colWin.reveal(cell.col - pinCount);
 		}
 	});
 	const focusInput = (el: HTMLInputElement) => {
@@ -2624,9 +2643,6 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	const isEditableTarget = (target: EventTarget | null) =>
 		target instanceof Element &&
 		target.closest('input, textarea, select, [contenteditable]') !== null;
-	const span = $derived(
-		ordered.length + (cols.locked ? 1 : 0) + (hasOverlay ? 1 : 0) + (hasActions ? 1 : 0)
-	);
 	const sortableSet = $derived(new Set(sorts));
 	const sortDirOf = (f: string): 'asc' | 'desc' | null =>
 		vs.order.find((k) => k.field === f && k.near === undefined)?.dir ?? null;
@@ -2982,14 +2998,82 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		if (item.kind === 'detail') return `${prefix}detail:${rowId}`;
 		return `${prefix}${rowId}`;
 	};
+	type ColSlot =
+		| { readonly kind: 'col'; readonly col: Column; readonly ci: number; readonly key: string }
+		| {
+				readonly kind: 'spacer';
+				readonly side: 'left' | 'right';
+				readonly width: number;
+				readonly key: string;
+		  };
+	const unpinnedFields = $derived(ordered.slice(pinCount).map((c) => colOf(c).field));
+	const orderedWidths = $derived(ordered.map((c) => cols.measured_width(colOf(c).field)));
 	const hasDetail = untrack(() => row_detail !== undefined);
-	const win = virtual_list({
-		count: () => displayItems.length,
-		key: winKey,
-		estimate: () => (hasDetail ? 80 : grid ? 36 : 54),
-		gap: 0,
-		threshold: hasDetail ? 120 : 40,
-		overscan: 10
+	const gridWin = virtual_grid({
+		rows: {
+			count: () => displayItems.length,
+			key: winKey,
+			estimate: () => (hasDetail ? 96 : grid ? 36 : 54),
+			gap: 0,
+			threshold: hasDetail ? 26 : 30,
+			overscan: hasDetail ? 4 : 8,
+			scroll_port: () => scrollPortEl
+		},
+		cols: {
+			count: () => unpinnedFields.length,
+			key: (i) => unpinnedFields[i] ?? String(i),
+			item_size: (i) => cols.resolved_width(unpinnedFields[i] ?? '') ?? 120,
+			gap: 0,
+			origin_offset: () => cols.pinned_width,
+			inset_start: () => cols.pinned_width,
+			active: () => cols.locked && cols.dragging === null,
+			threshold: 8,
+			overscan: 2,
+			scroll_port: () => scrollPortEl
+		}
+	});
+	const win = gridWin.rows;
+	const colWin = gridWin.cols;
+	const colWindow = $derived(
+		computeColumnWindow({
+			widths: orderedWidths,
+			pinCount,
+			active: colWin.on,
+			start: colWin.start,
+			end: colWin.end,
+			hasFiller: cols.locked,
+			hasOverlay,
+			hasActions
+		})
+	);
+	const span = $derived(colWindow.colSpan);
+	const renderedColSlots = $derived.by((): readonly ColSlot[] => {
+		const out: ColSlot[] = [];
+		for (let ci = 0; ci < colWindow.pinnedCount; ci++) {
+			const col = ordered[ci];
+			if (col !== undefined) out.push({ kind: 'col', col, ci, key: colOf(col).field });
+		}
+		if (colWindow.hasLeftSpacer) {
+			out.push({
+				kind: 'spacer',
+				side: 'left',
+				width: colWindow.leftSpacerPx,
+				key: '__col_spacer_left__'
+			});
+		}
+		for (let ci = colWindow.unpinnedStart; ci < colWindow.unpinnedEnd; ci++) {
+			const col = ordered[ci];
+			if (col !== undefined) out.push({ kind: 'col', col, ci, key: colOf(col).field });
+		}
+		if (colWindow.hasRightSpacer) {
+			out.push({
+				kind: 'spacer',
+				side: 'right',
+				width: colWindow.rightSpacerPx,
+				key: '__col_spacer_right__'
+			});
+		}
+		return out;
 	});
 
 	// ── optional row drag-reordering (`reorder_by`) ──
@@ -3980,6 +4064,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 							data-matrix={matrix || undefined}
 							data-inline-grid={inlineEditEnabled || undefined}
 							{@attach cols.table_node}
+							{@attach colWin.on ? colWin.anchor : undefined}
 							class={[
 								'group/table min-w-full border-separate border-spacing-0 text-xs [overflow-wrap:normal] [&>tbody>tr>td]:border-b [&>tbody>tr:not([data-row-detail])>td]:border-border/70 [&>tbody>tr[data-row-detail]>td]:border-border [&>tbody>tr:last-child>td]:border-b-0 [&>tbody>tr>td]:px-3 [&>tbody>tr>td]:py-0 [&>tbody>tr>td]:whitespace-nowrap [&>thead>tr>th]:border-b [&>thead>tr>th]:px-3 [&>thead>tr>th]:text-left [&>thead>tr>th]:text-muted-foreground [&>thead>tr>th]:font-medium',
 								integrated
@@ -3992,8 +4077,12 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 						>
 							{#if cols.locked}
 								<colgroup>
-									{#each ordered as c (colOf(c).field)}
-										<col style={`width:${cols.resolved_width(colOf(c).field)}px`} />
+									{#each renderedColSlots as slot (slot.key)}
+										{#if slot.kind === 'spacer'}
+											<col data-col-spacer={slot.side} style={`width:${slot.width}px`} />
+										{:else}
+											<col style={`width:${cols.resolved_width(colOf(slot.col).field)}px`} />
+										{/if}
 									{/each}
 									<col data-table-filler />
 									{#if hasOverlay}<col style={selectable ? 'width:36px' : 'width:0px'} />{/if}
@@ -4002,7 +4091,17 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 							{/if}
 							<thead class="group/thead bg-surface-table-header sticky top-0 z-20">
 								<tr>
-									{#each ordered as c, ci (colOf(c).field)}
+									{#each renderedColSlots as slot (slot.key)}
+										{#if slot.kind === 'spacer'}
+											<th
+												aria-hidden="true"
+												data-col-spacer={slot.side}
+												class="bg-surface-table-header border-r-0! p-0!"
+												style={`width:${slot.width}px`}
+											></th>
+										{:else}
+										{@const c = slot.col}
+										{@const ci = slot.ci}
 										{@const f = colOf(c).field}
 										{@const isPinned = ci < pinCount}
 										{@const isSlot = activeSlotField === f}
@@ -4173,6 +4272,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 												on_reset={() => cols.reset_width(f)}
 											/>
 										</th>
+										{/if}
 									{/each}
 									{#if cols.locked}<th
 											aria-hidden="true"
@@ -4254,7 +4354,17 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 												}
 											}}
 										>
-											{#each ordered as c, ci (colOf(c).field)}
+											{#each renderedColSlots as slot (slot.key)}
+												{#if slot.kind === 'spacer'}
+													<td
+														aria-hidden="true"
+														data-col-spacer={slot.side}
+														class="border-r-0! p-0!"
+														style={`width:${slot.width}px`}
+													></td>
+												{:else}
+												{@const c = slot.col}
+												{@const ci = slot.ci}
 												{@const col = colOf(c)}
 												{@const w = cols.locked
 													? cols.resolved_width(col.field)
@@ -4289,6 +4399,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 														{/if}
 													</div>
 												</td>
+												{/if}
 											{/each}
 											{#if cols.locked}<td
 													aria-hidden="true"
@@ -4493,7 +4604,17 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 												}
 											}}
 										>
-											{#each ordered as c, ci (colOf(c).field)}
+											{#each renderedColSlots as slot (slot.key)}
+												{#if slot.kind === 'spacer'}
+													<td
+														aria-hidden="true"
+														data-col-spacer={slot.side}
+														class="border-r-0! p-0!"
+														style={`width:${slot.width}px`}
+													></td>
+												{:else}
+												{@const c = slot.col}
+												{@const ci = slot.ci}
 												{@const col = colOf(c)}
 												{@const w = cols.locked
 													? cols.resolved_width(col.field)
@@ -5391,6 +5512,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 														{/if}
 													{/if}
 												</td>
+												{/if}
 											{/each}
 											{#if cols.locked}<td
 													aria-hidden="true"

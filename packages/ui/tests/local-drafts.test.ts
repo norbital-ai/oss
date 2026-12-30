@@ -309,6 +309,115 @@ it.live(
 );
 
 it.live(
+	'Table resolves fresh target labels for edited pre-joined ref columns without redundantly refetching untouched rows',
+	() =>
+		Effect.gen(function* () {
+			const refCatalog: NonNullable<KindsHost['catalog']> = {
+				orders: {
+					record_label: 'record.number',
+					label: ['number'],
+					layers: ['party'],
+					fields: {
+						number: { kind: 'text' },
+						party: { kind: 'ref', to: 'parties' }
+					},
+					relations: {
+						party: { targets: ['parties'] }
+					},
+					update: { columns: ['party'] }
+				},
+				parties: {
+					record_label: 'record.name',
+					label: ['name'],
+					label_paths: ['name'],
+					fields: { name: { kind: 'text' } }
+				}
+			};
+			saveLocalDraft({
+				id: 'ord-1',
+				record_id: 'ord-1',
+				kind: 'update',
+				actor: 'anonymous',
+				model: 'orders',
+				prefill: {},
+				values: { party: 'p-new' },
+				children: {},
+				saved_at: '2026-12-30T10:10:00.000Z'
+			});
+			const partyReads: unknown[] = [];
+			const { fuselage } = yield* browser(() =>
+				viewFixture({
+					catalog: refCatalog,
+					read: (model, options) => {
+						if (model === 'parties') {
+							partyReads.push(options.where);
+							return {
+								rows: [{ id: 'p-new', name: 'New Party Co' }],
+								next: null,
+								total: 1
+							};
+						}
+						// Return the real server wire shape with joined `party` layers (which `view_client` unrefs into `$refs.party`).
+						return {
+							rows: [
+								{
+									id: 'ord-1',
+									revision: 1,
+									number: 'SO-001',
+									party: { id: 'p-old', name: 'Old Party Co' }
+								},
+								{
+									id: 'ord-2',
+									revision: 1,
+									number: 'SO-002',
+									party: { id: 'p-keep', name: 'Untouched Party Co' }
+								}
+							],
+							next: null,
+							total: 2
+						};
+					}
+				})
+			);
+			const target = document.body.appendChild(document.createElement('div'));
+			const app = mount(Harness, {
+				target,
+				props: {
+					fuselage,
+					catalog: refCatalog,
+					part: 'table',
+					view: Table,
+					props: { of: 'orders', columns: ['number', 'party'] }
+				}
+			});
+			mounted.push(async () => {
+				await unmount(app);
+				target.remove();
+			});
+			yield* browser(async () => {
+				await vi.waitFor(async () => {
+					await settle();
+					const cell = target.querySelector<HTMLTableCellElement>(
+						'tbody tr:first-of-type td[data-column-cell="party"]'
+					);
+					assert.equal(cell?.textContent?.trim(), 'New Party Co');
+				});
+			});
+
+			// Only the draft's new party id was fetched — untouched pre-joined rows triggered zero redundant party lookups.
+			assert.deepEqual(partyReads, [{ id: { in: ['p-new'] } }]);
+			const partyCells = [
+				...target.querySelectorAll<HTMLTableCellElement>('td[data-column-cell="party"]')
+			];
+			assert.equal(partyCells[0]?.getAttribute('data-draft-diff'), 'changed');
+			assert.equal(partyCells[0]?.textContent?.trim(), 'New Party Co');
+			assert.equal(partyCells[0]?.getAttribute('title'), 'Old Party Co → New Party Co');
+			assert.equal(partyCells[1]?.getAttribute('data-draft-diff'), null);
+			assert.equal(partyCells[1]?.textContent?.trim(), 'Untouched Party Co');
+		})
+);
+
+it.live(
 	'Board flushes create drafts to the top of their matching lane (falling back to initial state)',
 	() =>
 		Effect.gen(function* () {

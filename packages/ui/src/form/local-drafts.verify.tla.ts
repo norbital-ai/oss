@@ -20,6 +20,7 @@ import {
 	listCreateDrafts,
 	listEditDrafts,
 	matchesDraftPartition,
+	mergeEditDraftRow,
 	removeLocalDraft,
 	resolveRowAccentState,
 	upsertLocalDraft,
@@ -180,6 +181,32 @@ export function localDraftsInvariants() {
 	if (diffEditDraftCell(sampleDraft, 'ref', { id: 'p2', name: 'Other' }).kind !== 'changed')
 		return false;
 	if (diffEditDraftCell(sampleDraft, 'num', 10).kind !== 'unchanged') return false;
+
+	// Merging an edit draft onto a pre-joined row strips stale `$refs` ONLY for edited/cleared refs
+	// while keeping untouched sibling `$refs` intact so `label_wave` avoids redundant fetches.
+	const preJoinedRow = {
+		id: 'ord-1',
+		party: 'p1',
+		warehouse: 'w1',
+		owner: 'u1',
+		$refs: {
+			party: { of: 'parties', text: 'Old Party' },
+			warehouse: { of: 'warehouses', text: 'Main Warehouse' },
+			owner: { of: 'sys_user', text: 'Alice' }
+		}
+	};
+	const mergedEdited = mergeEditDraftRow(preJoinedRow, {
+		values: { party: 'p2', warehouse: 'w1', owner: null }
+	});
+	const mergedRefs = mergedEdited['$refs'];
+	if (typeof mergedRefs !== 'object' || mergedRefs === null || Array.isArray(mergedRefs))
+		return false;
+	if ('party' in mergedRefs || 'owner' in mergedRefs) return false;
+	if (!('warehouse' in mergedRefs)) return false;
+	if (mergedEdited['party'] !== 'p2' || mergedEdited['owner'] !== null) return false;
+
+	const mergedSame = mergeEditDraftRow(preJoinedRow, { values: { party: 'p1' } });
+	if (mergedSame['$refs'] !== preJoinedRow.$refs) return false;
 
 	return true;
 }
