@@ -234,46 +234,52 @@ const satisfiesRequirement = (
 	return true;
 };
 
+const narrowingConfigs = new WeakMap<object, RuntimeNarrowingConfig>();
+
+/** Runtime policy-narrowing methods whose return type follows the calling context (`this`). */
+export type PolicyNarrowingMethods = {
+	readonly match: <R extends object>(
+		this: R,
+		buckets: Readonly<Record<string, readonly string[]>>
+	) => { readonly kind: string; readonly ctx: R };
+	readonly for: <R extends object>(this: R, ...roles: readonly string[]) => R | null;
+	readonly with: <R extends object>(this: R, req: Record<string, unknown>) => R | null;
+	readonly panels: <R extends object>(
+		this: R,
+		defs: Readonly<Record<string, readonly string[]>>
+	) => readonly { readonly id: string; readonly ctx: R }[];
+	readonly open: (model: string, id: string, carry?: Parameters<typeof open_record>[2]) => void;
+};
+
 /** Attaches runtime `match`, `for`, `with`, `panels`, and `open` onto a page context object. */
 export function attachPolicyNarrowing<T extends object>(
 	self: T,
 	cfg: RuntimeNarrowingConfig
-): T & {
-	readonly match: (buckets: Readonly<Record<string, readonly string[]>>) => {
-		readonly kind: string;
-		readonly ctx: T;
-	};
-	readonly for: (...roles: readonly string[]) => T | null;
-	readonly with: (req: Record<string, unknown>) => T | null;
-	readonly panels: (
-		defs: Readonly<Record<string, readonly string[]>>
-	) => readonly { readonly id: string; readonly ctx: T }[];
-	readonly open: (model: string, id: string, carry?: Parameters<typeof open_record>[2]) => void;
-} {
-	const methods = {
-		match(buckets: Readonly<Record<string, readonly string[]>>) {
+): T & PolicyNarrowingMethods {
+	const methods: PolicyNarrowingMethods & { readonly __policy: () => never } = {
+		match<R extends object>(this: R, buckets: Readonly<Record<string, readonly string[]>>) {
 			const kind = evalPolicyMatch(cfg.policies, cfg.effectiveAdmin, buckets);
 			if (kind === 'revoked') {
 				cfg.onRevoked?.();
 				throw new PolicyRevokedError();
 			}
-			return { kind, ctx: self };
+			return { kind, ctx: this };
 		},
-		for(...roles: readonly string[]) {
+		for<R extends object>(this: R, ...roles: readonly string[]) {
 			if (roles.length === 1 && roles[0] === 'admin') {
-				return cfg.effectiveAdmin ? self : null;
+				return cfg.effectiveAdmin ? this : null;
 			}
-			if (cfg.effectiveAdmin) return self;
-			return roles.some((r) => r !== 'admin' && cfg.policies.includes(r)) ? self : null;
+			if (cfg.effectiveAdmin) return this;
+			return roles.some((r) => r !== 'admin' && cfg.policies.includes(r)) ? this : null;
 		},
-		with(req: Record<string, unknown>) {
-			return satisfiesRequirement(cfg, req) ? self : null;
+		with<R extends object>(this: R, req: Record<string, unknown>) {
+			return satisfiesRequirement(cfg, req) ? this : null;
 		},
-		panels(defs: Readonly<Record<string, readonly string[]>>) {
-			const out: { readonly id: string; readonly ctx: T }[] = [];
+		panels<R extends object>(this: R, defs: Readonly<Record<string, readonly string[]>>) {
+			const out: { readonly id: string; readonly ctx: R }[] = [];
 			for (const [id, roles] of Object.entries(defs)) {
 				if (cfg.effectiveAdmin || roles.some((r) => r !== 'admin' && cfg.policies.includes(r))) {
-					out.push({ id, ctx: self });
+					out.push({ id, ctx: this });
 				}
 			}
 			return out;
@@ -285,5 +291,14 @@ export function attachPolicyNarrowing<T extends object>(
 			throw new Error('__policy is a compile-time phantom marker and must not be called.');
 		}
 	};
-	return Object.assign(self, methods);
+	const attached = Object.assign(self, methods);
+	narrowingConfigs.set(attached, cfg);
+	return attached;
+}
+
+/** Rebinds narrowing metadata when a context is shallow-copied (e.g. `page_context` adding `ui`). */
+export function rebindPolicyNarrowing<T extends object>(source: object, target: T): T {
+	const cfg = narrowingConfigs.get(source);
+	if (cfg !== undefined) attachPolicyNarrowing(target, cfg);
+	return target;
 }

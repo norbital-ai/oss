@@ -7,7 +7,7 @@ import type { Json } from '../decl/values.ts';
 import type { InputKind, ValueOf } from '../decl/fields.ts';
 import type { ModelName, CustomFieldName, CustomShape, Row as RowOf } from '../decl/names.ts';
 import { create_fuselage, page_live_mode, type FuselageConfig } from '../page/fuselage.ts';
-import { attachPolicyNarrowing } from '../page/policy-narrowing.ts';
+import { attachPolicyNarrowing, rebindPolicyNarrowing } from '../page/policy-narrowing.ts';
 import { file_ref } from '../page/file-ref.ts';
 import { toast, type AgentSelection, type UiContext } from '@norbital-ai/ui';
 import { run } from '@norbital-ai/ui/effect';
@@ -895,14 +895,14 @@ export type ShellPageContext = Omit<
 	'native_query' | 'native_act' | 'observe' | 'closed' | 'sync'
 > &
 	UiContext;
-export const page_context = (
-	{
+export const page_context = (fuselage: ShellFuselage, ui: UiContext['ui']): ShellPageContext => {
+	const {
 		native_query: _native,
 		native_act: _native_act,
 		observe: _observe,
 		closed: _closed,
 		sync: _sync,
 		...authored
-	}: ShellFuselage,
-	ui: UiContext['ui']
-): ShellPageContext => ({ ...authored, ui });
+	} = fuselage;
+	return rebindPolicyNarrowing(fuselage, { ...authored, ui });
+};

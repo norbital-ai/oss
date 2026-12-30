@@ -126,7 +126,9 @@ const publicServerContext = (boot: PublicBoot, now: string, lookup: Lookup) => {
 		boot.read_catalog,
 		boot.catalog
 	);
-	const ctx: PublicClient = { ...narrowedPage, ui: public_ui(boot, narrowedPage, views) };
+	const ctx: PublicClient = Object.assign(narrowedPage, {
+		ui: public_ui(boot, narrowedPage, views)
+	});
 	return ctx;
 };
 
