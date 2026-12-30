@@ -220,7 +220,7 @@ describe('fuselage check', () => {
 			[zhPath, "export default messages({ 'app.ops.title': '运营', 'app.ops.tab_home': '首页' });"],
 			[
 				appPath,
-				"export default app({ title: 'app.ops.title', description: 'Raw English', icon: 'lucide:box', pages: { home: { title: 'app.ops.tab_home' }, bad: { title: 'Work Orders' } } });"
+				"export default app({ title: 'app.ops.title', description: 'Raw English', icon: 'lucide:box', policies: 'admin', pages: { home: { title: 'app.ops.tab_home' }, bad: { title: 'Work Orders' } } });"
 			]
 		]);
 		const multi: EngineManifest = {
@@ -231,6 +231,7 @@ describe('fuselage check', () => {
 					title: 'app.ops.title',
 					description: 'Raw English',
 					icon: 'lucide:box',
+					policies: 'admin',
 					pages: { home: { title: 'app.ops.tab_home' }, bad: { title: 'Work Orders' } }
 				}
 			}
@@ -309,7 +310,7 @@ describe('fuselage check', () => {
 		const decode = (input: unknown) =>
 			decode_projected_manifest({
 				...Object.fromEntries(Object.entries(emptyManifest).filter(([key]) => key !== 'needs')),
-				policies: { treasury: { description: 'Treasury', grants: {} } },
+				policies: { treasury: { audience: 'system', description: 'Treasury', grants: {} } },
 				automations: { read_advice: { ...valid, input } }
 			});
 		// the manifest decoder itself refuses the malformed input, so no artifact carrying it reaches a shell
@@ -329,7 +330,7 @@ describe('fuselage check', () => {
 	it('a write listener names a template or system model (automation/write)', () => {
 		const m: EngineManifest = {
 			...emptyManifest,
-			policies: { staff: { description: 'Staff', grants: {} } },
+			policies: { staff: { audience: 'system', description: 'Staff', grants: {} } },
 			automations: {
 				greet: {
 					description: 'Greets members',
@@ -482,6 +483,7 @@ describe('fuselage check', () => {
 	});
 	it("checks a sync: its definition, a file's parsers, a remote's cadence, partitions and policies, and runtime account fanout (sync/*)", () => {
 		const scoped = (v: string) => ({
+			audience: 'system' as const,
 			description: 'Scoped customers',
 			grants: {
 				customers: { queries: { default: { scopes: { customers: { name: { eq: { var: v } } } } } } }
@@ -516,7 +518,11 @@ describe('fuselage check', () => {
 				}
 			},
 			policies: {
-				sync: { description: 'Sync', grants: { customers: { queries: { default: {} } } } },
+				sync: {
+					audience: 'system',
+					description: 'Sync',
+					grants: { customers: { queries: { default: {} } } }
+				},
 				instance: scoped('actor.instance'),
 				own: scoped('actor.id')
 			},
@@ -571,7 +577,7 @@ describe('fuselage check', () => {
 	it('a declared driver holds together and a webhook handler holds declared policies (integration/*)', () => {
 		const m: EngineManifest = {
 			...emptyManifest,
-			policies: { inbound: { description: 'i', grants: {} } },
+			policies: { inbound: { audience: 'system', description: 'i', grants: {} } },
 			integrations: {
 				line: {
 					description: 'LINE',
@@ -636,7 +642,7 @@ describe('fuselage check', () => {
 		const page = { title: 'P' };
 		const m: EngineManifest = {
 			...emptyManifest,
-			policies: { lobby: { description: 'l', grants: {} } },
+			policies: { lobby: { audience: 'kiosk', description: 'l', grants: {} } },
 			apps: {
 				lobby: {
 					title: 'L',
@@ -651,6 +657,7 @@ describe('fuselage check', () => {
 					title: 'S',
 					description: 'S',
 					icon: 'x',
+					policies: 'admin',
 					embed: ['https://*.example', 'https://partner.example'],
 					pages: { home: page, open: page }
 				}
@@ -688,12 +695,18 @@ describe('fuselage check', () => {
 				}
 			},
 			policies: {
-				anyone: { description: 'a', grants: { items: { queries: { public: {} } } } },
+				anyone: {
+					audience: 'visitor',
+					description: 'a',
+					grants: { items: { queries: { public: {} } } }
+				},
 				wide: {
+					audience: 'visitor',
 					description: 'w',
 					grants: { items: { queries: { default: {}, unlabelled: {} } } }
 				},
 				desk: {
+					audience: 'kiosk',
 					description: 'd',
 					grants: { items: { queries: { public: {} }, create: {}, delete: {} } }
 				}
@@ -725,22 +738,23 @@ describe('fuselage check', () => {
 			"access/kiosk-grant desk: kiosk 'lobby': items: a kiosk never deletes"
 		]);
 	});
-	it('a public policy starts nothing but calls whose output lists its fields, and holds no other capability (access/visitor-grant, access/kiosk-grant)', () => {
+	it('a public policy starts nothing but calls whose output lists its fields, and holds no tools (access/visitor-grant, access/kiosk-grant)', () => {
 		const app = { title: 'S', description: 'S', icon: 'x', pages: { home: { title: 'P' } } };
 		const m: EngineManifest = {
 			...emptyManifest,
 			models: { deliveries: { description: 'd', fields: { number: { kind: 'text' } } } },
 			policies: {
-				runs: { description: 'r', grants: {} },
+				runs: { audience: 'system', description: 'r', grants: {} },
 				tracking: {
+					audience: 'visitor',
 					description: 't',
-					grants: {},
-					capabilities: { automations: ['track', 'dump', 'resync'] }
+					grants: {}
 				},
 				desk: {
+					audience: 'visitor',
 					description: 'd',
 					grants: {},
-					capabilities: { automations: ['track'], apps: ['shop'] }
+					tools: ['web_search']
 				}
 			},
 			automations: {
@@ -748,15 +762,17 @@ describe('fuselage check', () => {
 					mode: 'call',
 					description: 't',
 					output: { kind: 'object', fields: { number: { kind: 'text' } } },
-					policies: ['runs']
+					policies: ['runs'],
+					starters: ['tracking', 'desk']
 				},
 				dump: {
 					mode: 'call',
 					description: 'd',
 					output: { kind: 'object', fields: { delivery: { kind: 'row', of: 'deliveries' } } },
-					policies: ['runs']
+					policies: ['runs'],
+					starters: ['tracking']
 				},
-				resync: { description: 'r', policies: ['runs'] }
+				resync: { description: 'r', policies: ['runs'], starters: ['tracking'] }
 			},
 			apps: {
 				shop: { ...app, audience: { public: ['tracking'] } },
@@ -768,9 +784,11 @@ describe('fuselage check', () => {
 				.filter((f) => f.code.startsWith('access/'))
 				.map((f) => `${f.code} ${f.message}`)
 		).toEqual([
+			"access/policy-tools desk: tools is only allowed on 'member' or 'system' policies (not 'visitor')",
+			"access/automation resync: visitor policy 'tracking' may only start mode: 'call' automations",
 			"access/visitor-grant tracking: public in app 'shop': automations: 'dump' answers a whole row; a visitor reads an output that lists its fields",
 			"access/visitor-grant tracking: public in app 'shop': automations: 'resync' is a job; a visitor only calls a mode: 'call' automation",
-			"access/kiosk-grant desk: kiosk 'lobby' (public audience): capabilities: a public kiosk policy holds only automations, never apps"
+			"access/kiosk-grant desk: kiosk 'lobby' (public audience): tools: a public kiosk policy holds no tools"
 		]);
 	});
 	it.live('parses cron strings at build', () =>
@@ -798,6 +816,7 @@ describe('fuselage check', () => {
 	);
 	it('refuses an automation holding a policy scoped by actor.* (check/actor-scoped-automation)', () => {
 		const scoped = (v: string) => ({
+			audience: 'system' as const,
 			description: 'Own notes',
 			grants: {
 				notes: { queries: { default: { scopes: { notes: { owner: { eq: { var: v } } } } } } }
@@ -942,7 +961,7 @@ describe('fuselage check', () => {
 		it('validates time trigger and write trigger manifest rules', () => {
 			const m: EngineManifest = {
 				...emptyManifest,
-				policies: { p: { description: 'P', grants: {} } },
+				policies: { p: { audience: 'system', description: 'P', grants: {} } },
 				models: {
 					tasks: {
 						description: 'Tasks',
@@ -1421,21 +1440,30 @@ describe('fuselage check', () => {
 	it('validates integration/scope and access/personal-connection rules', () => {
 		const valid: EngineManifest = {
 			...emptyManifest,
+			workspace: {
+				...emptyManifest.workspace,
+				personal_connections: [
+					{ type: 'personal_whatsapp', policies: ['sales'] },
+					{ type: 'personal_email', policies: ['sales'] }
+				]
+			},
 			integrations: {
-				gcal: { description: 'Personal calendar', driver: 'calendar', scope: 'personal' },
+				gcal: {
+					description: 'Personal calendar',
+					driver: 'calendar',
+					scope: 'personal',
+					policies: ['sales']
+				},
 				desk_mail: { description: 'Shared desk mailbox', driver: 'email' },
 				erp: { description: 'ERP', driver: 'http' }
 			},
 			policies: {
-				sales: {
-					description: 'Sales',
-					grants: {},
-					capabilities: { personal_connections: ['personal_whatsapp', 'personal_email', 'gcal'] }
-				}
+				sales: { audience: 'member', description: 'Sales', grants: {} },
+				guest: { audience: 'external', description: 'External', grants: {} }
 			}
 		};
 		const run = (m: EngineManifest) =>
-			checkRules(m, { automations: [] }, (_role, name) => name).filter(
+			checkRules(m, { automations: [] }, (role, name) => name || role).filter(
 				(f) => f.code === 'integration/scope' || f.code === 'access/personal-connection'
 			);
 		expect(run(valid)).toEqual([]);
@@ -1451,22 +1479,38 @@ describe('fuselage check', () => {
 		expect(
 			run({
 				...valid,
-				policies: {
-					bad: {
-						description: 'Bad',
-						grants: {},
-						// a workspace integration is never a member's own: the built-in shared channels included
-						capabilities: {
-							personal_connections: ['desk_mail', 'telegram', 'whatsapp', 'email', 'ghost']
-						}
+				integrations: {
+					...valid.integrations,
+					gcal: {
+						description: 'Personal calendar',
+						driver: 'calendar',
+						scope: 'personal',
+						policies: ['guest', 'missing']
 					}
+				},
+				workspace: {
+					...valid.workspace,
+					// a workspace integration is never a member's own: the built-in shared channels included
+					personal_connections: [
+						{ type: 'desk_mail', policies: ['sales'] },
+						{ type: 'telegram', policies: ['sales'] },
+						{ type: 'whatsapp', policies: ['sales'] },
+						{ type: 'email', policies: ['sales'] },
+						{ type: 'ghost', policies: ['guest', 'missing'] }
+					]
 				}
 			}).map((f) => f.message)
-		).toEqual(
-			['desk_mail', 'telegram', 'whatsapp', 'email', 'ghost'].map(
-				(name) => `bad: '${name}' is not a personal integration (scope: 'personal')`
-			)
-		);
+		).toEqual([
+			"gcal: personal integration policy 'guest' must have audience 'member'",
+			"gcal: policies names unknown policy 'missing'",
+			"workspace: 'desk_mail' is not a personal integration",
+			"workspace: 'telegram' is not a personal integration",
+			"workspace: 'whatsapp' is not a personal integration",
+			"workspace: 'email' is not a personal integration",
+			"workspace: 'ghost' is not a personal integration",
+			"workspace: personal_connections 'ghost' policy 'guest' must have audience 'member'",
+			"workspace: personal_connections 'ghost' names unknown policy 'missing'"
+		]);
 	});
 
 	it('enforces explicit non-empty title, description, valid type, and uniqueness on workspace.connections', () => {
@@ -1505,8 +1549,8 @@ describe('fuselage check', () => {
 			"workspace: connection 'email' must declare a non-empty title",
 			"workspace: connection 'email' is declared more than once",
 			"workspace: connection 'email' must declare a non-empty description",
-			"workspace: 'ghost' is not a workspace integration (a personal one is granted by capabilities.personal_connections)",
-			"workspace: 'personal_email' is not a workspace integration (a personal one is granted by capabilities.personal_connections)"
+			"workspace: 'ghost' is not a workspace integration (a personal one belongs in workspace.personal_connections)",
+			"workspace: 'personal_email' is not a workspace integration (a personal one belongs in workspace.personal_connections)"
 		]);
 	});
 
@@ -1904,6 +1948,7 @@ describe('fuselage check', () => {
 					title: 'app.sales.title',
 					description: 'Sales',
 					icon: 'lucide:box',
+					policies: 'admin',
 					pages: { home: { title: 'app.sales.home' } }
 				}
 			},
@@ -2075,6 +2120,7 @@ describe('fuselage check', () => {
 					title: 'ok.key',
 					description: 'ok.key',
 					icon: 'lucide:box',
+					policies: 'admin',
 					pages: { home: { title: 'ok.key', section: 'Raw Section' } }
 				}
 			}
@@ -2416,5 +2462,254 @@ describe('fuselage check', () => {
 			'check/cron-polling src/automation/+poll.automation.ts:2',
 			'check/sync-unchanged src/data/model/orders/+erp.sync.ts:2'
 		]);
+	});
+
+	it('validates RFC 0002 policy audience, reserved names, tools, extends DAG, and surface-owned admission', () => {
+		const page = { title: 'Home' };
+		const baseApp = { title: 'App', description: 'App', icon: 'lucide:box', pages: { home: page } };
+		const valid: EngineManifest = {
+			...emptyManifest,
+			workspace: {
+				tz: 'UTC',
+				locale: 'en',
+				signup: { via: ['email'], policies: ['customer'] },
+				limits: {
+					lead: { read: '100/min', act: '50/min' }
+				}
+			},
+			models: {
+				orders: {
+					description: 'Orders',
+					record_label: 'record.code',
+					fields: { code: { kind: 'text' } }
+				}
+			},
+			exposures: {
+				orders: {
+					queries: {
+						default: { orders: { fields: 'all' } },
+						public_list: { orders: { fields: ['code'] } }
+					},
+					create: { columns: { orders: ['code'] } },
+					syncs: {
+						erp: { with: 'erp', read: true, policies: ['sys_sync'], starters: ['staff'] }
+					}
+				}
+			},
+			integrations: {
+				erp: { description: 'ERP', driver: 'http' }
+			},
+			policies: {
+				staff: {
+					audience: 'member',
+					description: 'Staff',
+					grants: { orders: { queries: { default: {} }, create: {} } },
+					tools: ['web_search']
+				},
+				lead: {
+					audience: 'member',
+					extends: ['staff'],
+					description: 'Lead',
+					grants: {}
+				},
+				customer: { audience: 'external', description: 'Customer', grants: {} },
+				anon: {
+					audience: 'visitor',
+					description: 'Visitor',
+					grants: { orders: { queries: { public_list: {} } } }
+				},
+				terminal: {
+					audience: 'kiosk',
+					description: 'Kiosk',
+					grants: { orders: { queries: { public_list: {} } } }
+				},
+				sys_sync: {
+					audience: 'system',
+					description: 'System',
+					grants: { orders: { queries: { default: {} } } },
+					tools: ['http']
+				}
+			},
+			apps: {
+				ops: {
+					...baseApp,
+					policies: ['staff', 'lead'],
+					pages: {
+						home: { title: 'Home', policies: ['lead'] },
+						admin_only: { title: 'Admin', policies: 'admin' }
+					}
+				},
+				admin_app: { ...baseApp, policies: 'admin' },
+				portal: { ...baseApp, audience: 'external', policies: ['customer'] },
+				site: { ...baseApp, audience: { public: ['anon'], external: ['customer'] } },
+				counter: { ...baseApp, shell: 'kiosk', policies: ['terminal'], launchers: ['staff'] }
+			},
+			automations: {
+				lookup: {
+					mode: 'call',
+					description: 'Lookup',
+					output: { kind: 'object', fields: { ok: { kind: 'bool' } } },
+					policies: ['sys_sync'],
+					starters: ['anon', 'staff', 'customer', 'terminal']
+				},
+				nightly: {
+					description: 'Nightly',
+					policies: ['sys_sync'],
+					starters: ['staff', 'customer', 'terminal']
+				}
+			}
+		};
+		expect(
+			checkRules(valid, { automations: ['lookup', 'nightly'] }, (r, n) => `${r}:${n}`)
+		).toEqual([]);
+		// `lead` inherits read + create from `staff` via `extends`, so `limits.lead.read` and `limits.lead.act` are reachable!
+		expect(
+			checkAdvice(valid, (r, n) => `${r}:${n}`).filter((f) => f.code === 'limits/unused-target')
+		).toEqual([]);
+
+		// Schema-level rejections: missing/invalid audience and missing/empty app policies fail decode_projected_manifest
+		const baseProjected = Object.fromEntries(
+			Object.entries(valid).filter(([key]) => key !== 'needs')
+		);
+		expect(
+			Result.isFailure(
+				decode_projected_manifest({
+					...baseProjected,
+					policies: {
+						...valid.policies,
+						bad_aud: { audience: 'bogus', description: 'Bad audience', grants: {} }
+					}
+				})
+			)
+		).toBe(true);
+		expect(
+			Result.isFailure(
+				decode_projected_manifest({
+					...baseProjected,
+					apps: { no_policies: baseApp }
+				})
+			)
+		).toBe(true);
+		expect(
+			Result.isFailure(
+				decode_projected_manifest({
+					...baseProjected,
+					apps: { empty_policies: { ...baseApp, policies: [] } }
+				})
+			)
+		).toBe(true);
+
+		// Semantic checkRules rejections covering reserved names, tools audience, extends errors/cycles, and surface admission
+		const ordersExposure = valid.exposures['orders'];
+		if (ordersExposure === undefined) throw new Error('missing orders exposure');
+		const invalid: EngineManifest = {
+			...valid,
+			workspace: {
+				...valid.workspace,
+				signup: { via: ['email'], policies: ['staff'] }
+			},
+			exposures: {
+				orders: {
+					...ordersExposure,
+					syncs: {
+						file_starters: { with: 'file', starters: ['staff'] },
+						write_only: {
+							with: 'erp',
+							write: true,
+							policies: ['sys_sync'],
+							starters: ['customer', 'ghost']
+						}
+					}
+				}
+			},
+			policies: {
+				...valid.policies,
+				admin: { audience: 'member', description: 'Reserved', grants: {} },
+				$hidden: { audience: 'member', description: 'Reserved', grants: {} },
+				ext_tools: {
+					audience: 'external',
+					description: 'Ext tools',
+					grants: {},
+					tools: ['web_search']
+				},
+				kiosk_tools: {
+					audience: 'kiosk',
+					description: 'Kiosk tools',
+					grants: {},
+					tools: ['web_search']
+				},
+				bad_ext_unknown: {
+					audience: 'member',
+					extends: ['missing'],
+					description: 'Unknown parent',
+					grants: {}
+				},
+				bad_ext_cross: {
+					audience: 'member',
+					extends: ['sys_sync'],
+					description: 'Cross audience',
+					grants: {}
+				},
+				cycle_a: { audience: 'member', extends: ['cycle_b'], description: 'Cycle A', grants: {} },
+				cycle_b: { audience: 'member', extends: ['cycle_a'], description: 'Cycle B', grants: {} }
+			},
+			apps: {
+				wrong_member_aud: { ...baseApp, policies: ['customer', 'missing'] },
+				wrong_ext_aud: { ...baseApp, audience: 'external', policies: ['staff'] },
+				bad_public: {
+					...baseApp,
+					audience: { public: ['staff'], external: ['staff', 'missing'] }
+				},
+				bad_pages: {
+					...baseApp,
+					policies: ['staff'],
+					pages: {
+						unknown: { title: 'Unknown', policies: ['missing'] },
+						not_admitted: { title: 'Outside', policies: ['lead'] }
+					}
+				},
+				bad_kiosk: {
+					...baseApp,
+					shell: 'kiosk',
+					policies: ['sys_sync'],
+					launchers: ['customer', 'missing']
+				}
+			},
+			automations: {
+				bad_auto: {
+					description: 'Bad automation',
+					policies: ['staff'],
+					starters: ['sys_sync', 'anon', 'missing']
+				}
+			}
+		};
+
+		const findings = checkRules(invalid, { automations: ['bad_auto'] }, (r, n) => `${r}:${n}`).map(
+			(f) => `${f.code} ${f.path}`
+		);
+		expect(findings).toEqual(
+			expect.arrayContaining([
+				'access/policy-reserved policy:admin',
+				'access/policy-reserved policy:$hidden',
+				'access/policy-tools policy:ext_tools',
+				'access/policy-tools policy:kiosk_tools',
+				'access/policy-extends policy:bad_ext_unknown',
+				'access/policy-extends policy:bad_ext_cross',
+				'access/policy-extends policy:cycle_a',
+				'access/policy-extends policy:cycle_b',
+				'app/policy app:wrong_member_aud',
+				'app/policy app:wrong_ext_aud',
+				'app/public-policy app:bad_public',
+				'app/policy app:bad_public',
+				'app/page-policy app:bad_pages',
+				'kiosk/launcher app:bad_kiosk',
+				'access/kiosk-grant policy:sys_sync',
+				'access/automation-policy automation:bad_auto',
+				'access/automation automation:bad_auto',
+				'access/sync sync:orders.file_starters',
+				'access/sync sync:orders.write_only',
+				'access/signup workspace:'
+			])
+		);
 	});
 });

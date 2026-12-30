@@ -85,6 +85,14 @@
 		return counts;
 	});
 
+	const assignablePolicies = $derived(
+		settings.policy_catalogue.length > 0
+			? settings.policy_catalogue
+					.filter((policy) => policy.audience === 'member' || policy.audience === 'kiosk')
+					.map((policy) => policy.name)
+			: settings.policies
+	);
+
 	const openCreate = (parentId: string | null = null) => {
 		sheet = { kind: 'create', parent: parentId };
 		error = null;
@@ -334,38 +342,36 @@
 			/>
 		{/snippet}
 	</Field>
-	<Field {ctx} name="policies" label={t('Policies')}>
+	<Field {ctx} name="policies" label={t('Policy')}>
 		{#snippet editor(field)}
-			{@const chosenPolicies = Array.isArray(field.value)
-				? field.value.filter(
+			{@const chosenPolicy = Array.isArray(field.value)
+				? (field.value.find(
 						(value): value is string =>
-							typeof value === 'string' && settings.policies.includes(value)
-					)
-				: []}
+							typeof value === 'string' && assignablePolicies.includes(value)
+					) ?? null)
+				: null}
 			<div class="flex flex-col gap-2">
 				<Combobox
 					id={field.id}
-					multiple
-					aria-label={t('Policies')}
-					placeholder={t('Choose policies')}
-					options={settings.policies.map((policy) => ({ value: policy, label: policy }))}
-					value={chosenPolicies}
-					on_change={field.on_change}
+					clearable
+					aria-label={t('Policy')}
+					placeholder={t('Choose a policy')}
+					options={assignablePolicies.map((policy) => ({ value: policy, label: policy }))}
+					value={chosenPolicy}
+					on_change={(next) => field.on_change(typeof next === 'string' ? [next] : [])}
 					disabled={field.disabled}
 				/>
-				{#if on_inspect_policy !== undefined && chosenPolicies.length > 0}
+				{#if on_inspect_policy !== undefined && chosenPolicy !== null}
 					<div class="flex flex-wrap gap-1.5">
-						{#each chosenPolicies as policy (policy)}
-							<button
-								type="button"
-								data-policy-chip={policy}
-								onclick={() => on_inspect_policy(policy)}
-								class="inline-flex items-center gap-1 rounded-badge border border-border bg-muted/50 px-2 py-0.5 font-mono text-micro text-foreground transition-colors hover:border-border-active hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
-							>
-								<span>{policy}</span>
-								<Icon name="lucide:arrow-up-right" class="size-3 text-muted-foreground" />
-							</button>
-						{/each}
+						<button
+							type="button"
+							data-policy-chip={chosenPolicy}
+							onclick={() => on_inspect_policy(chosenPolicy)}
+							class="inline-flex items-center gap-1 rounded-badge border border-border bg-muted/50 px-2 py-0.5 font-mono text-micro text-foreground transition-colors hover:border-border-active hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+						>
+							<span>{chosenPolicy}</span>
+							<Icon name="lucide:arrow-up-right" class="size-3 text-muted-foreground" />
+						</button>
 					</div>
 				{/if}
 			</div>

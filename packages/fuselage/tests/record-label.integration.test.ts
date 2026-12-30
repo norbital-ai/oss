@@ -42,6 +42,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		public: {
+			audience: 'member',
 			description: 'Names only',
 			grants: {
 				entries: { queries: { public: {} } },
@@ -49,6 +50,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		directory: {
+			audience: 'member',
 			description: 'Named query only',
 			grants: {
 				entries: { queries: { directory: {} } },
@@ -56,6 +58,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		blocked: {
+			audience: 'member',
 			description: 'The label fields are visible but the target row is not',
 			grants: {
 				entries: { queries: { directory: { scopes: { entries: { code: { eq: 'P-NONE' } } } } } },

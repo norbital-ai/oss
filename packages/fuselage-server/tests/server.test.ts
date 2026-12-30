@@ -385,6 +385,7 @@ export default model('fired', {
 				path.join(workspace, 'src', 'access_control', 'policy', '+ops.policy.ts'),
 				`import { policy } from '@norbital-ai/fuselage';
 export default policy({
+	audience: 'system',
 	description: 'Ops',
 	grants: {
 		ping: { queries: { default: {} }, create: {} },

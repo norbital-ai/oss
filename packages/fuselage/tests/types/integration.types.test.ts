@@ -7,7 +7,18 @@ import type {
 	PersonalIntegrationName,
 	WorkspaceIntegrationName
 } from '../../src/decl/names.ts';
-import type { AutomationCtx, ConnectionState, ConnectionStatus, Id, InputOf, InstanceId, Row, StartInput, SyncRow, Where } from '../../src/index.ts';
+import type {
+	AutomationCtx,
+	ConnectionState,
+	ConnectionStatus,
+	Id,
+	InputOf,
+	InstanceId,
+	Row,
+	StartInput,
+	SyncRow,
+	Where
+} from '../../src/index.ts';
 import type { Attachment, CalendarEvent } from '../../src/decl/runtime/integration.ts';
 import type { SyncKey } from '../../src/decl/names.ts';
 import type { IntegrationSpecOf, StoredRow } from '../../src/decl/names.ts';
@@ -64,9 +75,7 @@ expectTypeOf<
 >().toEqualTypeOf<Id<'sys_integration'> | null>();
 expectTypeOf<InstanceId<'kingdee'>>().toExtend<Id<'sys_integration'>>();
 expectTypeOf<SyncRow<'products'>['external_code']>().toEqualTypeOf<string | undefined>();
-expectTypeOf<
-	'products.ledger' | 'notices.mail' | 'entries.calendar'
->().toExtend<SyncKey>();
+expectTypeOf<'products.ledger' | 'notices.mail' | 'entries.calendar'>().toExtend<SyncKey>();
 expectTypeOf<StartInput<'products.sync.ledger'>>().toBeNever();
 expectTypeOf<ConfigurationOf<'kingdee'>>().toEqualTypeOf<{
 	readonly max_lag_minutes: number;
@@ -89,7 +98,7 @@ void onAny;
 
 sync('products', 'ledger', {
 	with: 'kingdee',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	read: function* ({ cursor, instance }, ctx) {
 		expectTypeOf(instance).toEqualTypeOf<InstanceId<'kingdee'>>();
 		expectTypeOf(ctx.configuration.max_lag_minutes).toEqualTypeOf<number>();
@@ -106,7 +115,7 @@ sync('products', 'ledger', {
 });
 sync('entries', 'calendar', {
 	with: 'calendar',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	partitions: 'calendars',
 	read: function* ({ items, partition }, ctx) {
 		expectTypeOf(items).toEqualTypeOf<readonly CalendarEvent[]>();
@@ -117,7 +126,7 @@ sync('entries', 'calendar', {
 });
 sync('orders', 'ledger', {
 	with: 'kingdee',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	batch: 50,
 	write: function* (changes, ctx) {
 		expectTypeOf(ctx.configuration.max_lag_minutes).toEqualTypeOf<number>();
@@ -144,35 +153,59 @@ declare const erp: InstanceId<'erp'>;
 declare const kingdee: InstanceId<'kingdee'>;
 // a row read by its integration is that integration's: its id takes that integration's requests, its configuration is typed
 Effect.gen(function* () {
-	const { rows } = yield* ctx.query.sys_integration({ name: 'default', where: { integration: { eq: 'kingdee' } } });
+	const { rows } = yield* ctx.query.sys_integration({
+		name: 'default',
+		where: { integration: { eq: 'kingdee' } }
+	});
 	const [ledger] = rows;
 	if (ledger === undefined) return;
 	expectTypeOf(ledger.id).toEqualTypeOf<InstanceId<'kingdee'>>();
 	expectTypeOf(ledger.state).toEqualTypeOf<ConnectionState>();
 	expectTypeOf(ledger.status).toEqualTypeOf<ConnectionStatus | null>();
-	expectTypeOf<Extract<Row<'sys_integration'>, { integration: 'kingdee' }>['id']>().toEqualTypeOf<InstanceId<'kingdee'>>();
+	expectTypeOf<Extract<Row<'sys_integration'>, { integration: 'kingdee' }>['id']>().toEqualTypeOf<
+		InstanceId<'kingdee'>
+	>();
 	// a joined connection is of the integration its link is held to
-	const { rows: [product] } = yield* ctx.query.products({ name: 'sourced' });
+	const {
+		rows: [product]
+	} = yield* ctx.query.products({ name: 'sourced' });
 	expectTypeOf(product?.source).toEqualTypeOf<
-		{ readonly id: InstanceId<'kingdee'>; readonly revision: number; readonly name: string; readonly state: ConnectionState; readonly status: ConnectionStatus | null } | null | undefined
+		| {
+				readonly id: InstanceId<'kingdee'>;
+				readonly revision: number;
+				readonly name: string;
+				readonly state: ConnectionState;
+				readonly status: ConnectionStatus | null;
+		  }
+		| null
+		| undefined
 	>();
 	const channels = yield* ctx.query.sys_integration({
 		name: 'default',
 		where: { integration: { in: ['whatsapp', 'support_mail'] } }
 	});
 	const [channel] = channels.rows;
-	if (channel?.integration === 'whatsapp') yield* ctx.send(channel.id, { to: '+6590000000', text: 'x' });
+	if (channel?.integration === 'whatsapp')
+		yield* ctx.send(channel.id, { to: '+6590000000', text: 'x' });
 	// chats take one message, whichever of them it is
-	const chats = yield* ctx.query.sys_integration({ name: 'default', where: { integration: { in: ['whatsapp', 'telegram'] } } });
+	const chats = yield* ctx.query.sys_integration({
+		name: 'default',
+		where: { integration: { in: ['whatsapp', 'telegram'] } }
+	});
 	yield* Effect.forEach(chats.rows, (chat) => ctx.send(chat.id, { to: '+6590000000', text: 'x' }));
-	const mixed = yield* ctx.query.sys_integration({ name: 'default', where: { integration: { in: ['whatsapp', 'erp'] } } });
+	const mixed = yield* ctx.query.sys_integration({
+		name: 'default',
+		where: { integration: { in: ['whatsapp', 'erp'] } }
+	});
 	// @ts-expect-error -- one of them carries no conversation
 	yield* Effect.forEach(mixed.rows, (one) => ctx.send(one.id, { to: '+6590000000', text: 'x' }));
 	// @ts-expect-error -- no integration of that name
 	yield* ctx.query.sys_integration({ name: 'default', where: { integration: { eq: 'kingde' } } });
 	// @ts-expect-error -- a connection is never found by a state it cannot have
 	yield* ctx.query.sys_integration({ name: 'default', where: { state: { eq: 'reconnecting' } } });
-	expectTypeOf(yield* ctx.logs.list({ connection: ledger.id, level: 'error' })).toHaveProperty('rows');
+	expectTypeOf(yield* ctx.logs.list({ connection: ledger.id, level: 'error' })).toHaveProperty(
+		'rows'
+	);
 	// @ts-expect-error -- a run reads one connection's log, never the whole
 	yield* ctx.logs.list({ level: 'error' });
 });
@@ -274,16 +307,22 @@ model('orders', {
 const onText: Where<'orders'> = { note: { eq: { var: 'actor.instance' } } };
 void onText;
 policy({
+	audience: 'member',
 	description: 'x',
 	grants: {
 		// @ts-expect-error a customer reference is not an integration reference
 		orders: { queries: { default: { where: { customer: { eq: { var: 'actor.instance' } } } } } }
 	}
 });
-// @ts-expect-error only declared sync reads are startable
-policy({ description: 'x', grants: {}, capabilities: { syncs: ['products.stock'] } });
+policy({
+	audience: 'member',
+	description: 'x',
+	grants: {},
+	// @ts-expect-error policy.capabilities has been removed; sync starters live on the sync declaration
+	capabilities: { syncs: ['products.stock'] }
+});
 
-// integration.scope and policy.capabilities.personal_connections: a definition is the workspace's or each member's, never both
+// integration.scope and workspace.personal_connections: a definition is the workspace's or each member's, never both
 expectTypeOf<PersonalIntegrationName>().toEqualTypeOf<
 	'calendar' | 'personal_whatsapp' | 'personal_email' | 'personal_mcp'
 >();
@@ -300,29 +339,49 @@ expectTypeOf<WorkspaceIntegrationName>().toEqualTypeOf<
 	| 'wechat'
 	| 'mcp'
 >();
-integration('calendar', { description: 'x', driver: 'calendar', scope: 'personal' });
+integration('calendar', {
+	description: 'x',
+	driver: 'calendar',
+	scope: 'personal',
+	policies: ['sales_rep']
+});
 // @ts-expect-error there is no 'both': a shared mailbox and members' own are two definitions
 integration('support_mail', { description: 'x', driver: 'email', scope: 'both' });
 // @ts-expect-error HTTP driver does not support personal accounts
 integration('erp', { description: 'x', driver: 'http', scope: 'personal' });
 // @ts-expect-error database driver does not support personal accounts
 integration('kingdee', { description: 'x', driver: 'sqlserver', scope: 'personal' });
-policy({
-	description: 'x',
-	grants: {},
-	capabilities: { personal_connections: ['personal_whatsapp', 'personal_email', 'calendar'] }
-});
-// @ts-expect-error the built-in whatsapp is the workspace's number; a member's own is personal_whatsapp
-policy({ description: 'x', grants: {}, capabilities: { personal_connections: ['whatsapp'] } });
 workspace({
 	tz: 'UTC',
 	locale: 'en',
-	// @ts-expect-error a personal integration is never a workspace connection
-	connections: [{ type: 'personal_email', title: 'My mail', description: 'A member’s own mailbox.' }]
+	personal_connections: [
+		{ type: 'personal_whatsapp', policies: ['sales_rep'] },
+		{ type: 'personal_email', policies: ['sales_rep'] }
+	]
 });
-// @ts-expect-error workspace-only integrations cannot be granted as personal connections
-policy({ description: 'x', grants: {}, capabilities: { personal_connections: ['kingdee'] } });
-// @ts-expect-error custom email without scope: 'personal' is the workspace's
-policy({ description: 'x', grants: {}, capabilities: { personal_connections: ['support_mail'] } });
-// @ts-expect-error telegram is workspace-only
-policy({ description: 'x', grants: {}, capabilities: { personal_connections: ['telegram'] } });
+workspace({
+	tz: 'UTC',
+	locale: 'en',
+	// @ts-expect-error the built-in whatsapp is the workspace's number; a member's own is personal_whatsapp
+	personal_connections: [{ type: 'whatsapp', policies: ['sales_rep'] }]
+});
+workspace({
+	tz: 'UTC',
+	locale: 'en',
+	connections: [
+		// @ts-expect-error a personal integration is never a workspace connection
+		{ type: 'personal_email', title: 'My mail', description: 'A member’s own mailbox.' }
+	]
+});
+workspace({
+	tz: 'UTC',
+	locale: 'en',
+	// @ts-expect-error workspace-only integrations cannot be granted as personal connections
+	personal_connections: [{ type: 'kingdee', policies: ['sales_rep'] }]
+});
+workspace({
+	tz: 'UTC',
+	locale: 'en',
+	// @ts-expect-error telegram is workspace-only
+	personal_connections: [{ type: 'telegram', policies: ['sales_rep'] }]
+});

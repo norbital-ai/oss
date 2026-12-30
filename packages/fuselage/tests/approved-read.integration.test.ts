@@ -55,6 +55,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		requester: {
+			audience: 'member',
 			description: 'Requests',
 			grants: {
 				leaves: {
@@ -66,8 +67,8 @@ const manifest: EngineManifest = {
 			}
 		},
 		reviewer: {
+			audience: 'member',
 			description: 'Reviews',
-			capabilities: { automations: ['snapshot'] },
 			grants: {
 				leaves: { queries: { default: {} }, create: {} },
 				probes: { queries: { default: {} }, create: {} },
@@ -80,6 +81,7 @@ const manifest: EngineManifest = {
 			mode: 'call',
 			description: 'Reads approved rows from an automation',
 			policies: ['reviewer'],
+			starters: ['reviewer'],
 			input: { min: { kind: 'int' } },
 			output: { kind: 'text' }
 		}

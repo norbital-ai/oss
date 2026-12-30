@@ -35,6 +35,7 @@ const manifest: ShellMountConfig['manifest'] = {
 			title: 'Sales',
 			description: 'Sales workspace',
 			icon: 'lucide:briefcase',
+			policies: 'admin',
 			pages: {
 				orders: { title: 'Orders', icon: 'lucide:list' },
 				customers: { title: 'Customers', icon: 'lucide:users' }

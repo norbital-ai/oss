@@ -133,6 +133,8 @@ export const SyncData = Schema.Struct({
 	batch: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
 	/** A remote sync's: the policies its pages are written as. */
 	policies: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** Member policies allowed to manually trigger "Sync now" / `ctx.sync_control` on this remote read sync. */
+	starters: Schema.optionalKey(Schema.Array(Schema.String)),
 	read: ModelMarker,
 	write: ModelMarker
 });
@@ -256,6 +258,7 @@ const SourceModelData = Schema.Struct({
 				initialize: Schema.optionalKey(Schema.Literals(['all', 'unbound'])),
 				batch: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
 				policies: Schema.optionalKey(Schema.Array(Schema.String)),
+				starters: Schema.optionalKey(Schema.Array(Schema.String)),
 				read: Schema.optionalKey(Schema.Unknown),
 				write: Schema.optionalKey(Schema.Unknown)
 			})
@@ -561,6 +564,7 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 						...(x.initialize === undefined ? {} : { initialize: x.initialize }),
 						...(x.batch === undefined ? {} : { batch: x.batch }),
 						...(x.policies === undefined ? {} : { policies: x.policies }),
+						...(x.starters === undefined ? {} : { starters: x.starters }),
 						...(x.read === undefined ? {} : { read: true }),
 						...(x.write === undefined ? {} : { write: true })
 					}))

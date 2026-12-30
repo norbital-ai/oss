@@ -26,6 +26,7 @@ const manifest = Result.getOrThrow(
 		integrations: {},
 		policies: {
 			filer: {
+				audience: 'member',
 				description: 'Files items',
 				grants: { items: { queries: { default: {} }, create: { columns: { items: ['title'] } } } }
 			}

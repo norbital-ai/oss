@@ -1412,7 +1412,7 @@ export default { automation: { a: { body: () => formatter.resolvedOptions().loca
 					mkdirSync(join(root, 'src/access_control/policy'), { recursive: true });
 					writeFileSync(
 						join(root, 'src/access_control/policy/+runner.policy.ts'),
-						`import { policy } from '@norbital-ai/fuselage'; export default policy({ description: 'Runs', grants: {} });`
+						`import { policy } from '@norbital-ai/fuselage'; export default policy({ audience: 'system', description: 'Runs', grants: {} });`
 					);
 					writeFileSync(join(root, 'blob.bin'), 'bytes\u0000!');
 					writeFileSync(

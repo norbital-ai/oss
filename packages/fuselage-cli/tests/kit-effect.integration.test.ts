@@ -73,7 +73,13 @@ const manifest = {
 	},
 	policies: {
 		reader: {
+			audience: 'member',
 			description: 'Reads customers',
+			grants: { customers: { queries: { default: {} } } }
+		},
+		runner: {
+			audience: 'system',
+			description: 'Reads customers in automations',
 			grants: { customers: { queries: { default: {} } } }
 		}
 	},
@@ -199,7 +205,7 @@ it.live('a clock set back finds the crons it passed ahead of it again', () =>
 				nightly: {
 					description: 'Runs at two',
 					input: {},
-					policies: ['reader'],
+					policies: ['runner'],
 					on: [{ cron: '0 2 * * *' }]
 				}
 			}
@@ -234,7 +240,7 @@ it.live(
 					nightly: {
 						description: 'Runs at two',
 						input: {},
-						policies: ['reader'],
+						policies: ['runner'],
 						on: [{ cron: '0 2 * * *' }]
 					}
 				}
@@ -287,7 +293,7 @@ it.live(
 						description: 'One recorded row',
 						input: {},
 						output: row,
-						policies: ['reader']
+						policies: ['runner']
 					}
 				}
 			} satisfies EngineManifest;
@@ -532,11 +538,11 @@ it.live('run requires a real result decoder for queued receipts and native call 
 		const automation = {
 			...manifest,
 			automations: {
-				sweep: { description: 'A queued calculation', policies: ['reader'] },
+				sweep: { description: 'A queued calculation', policies: ['runner'] },
 				trig: {
 					description: 'An immediate calculation',
 					mode: 'call',
-					policies: ['reader'],
+					policies: ['runner'],
 					output: {
 						kind: 'object',
 						fields: {
@@ -614,6 +620,7 @@ it.live(
 				policies: {
 					...manifest.policies,
 					sync: {
+						audience: 'system',
 						description: 'Writes synced customers',
 						grants: { customers: { queries: { default: {} }, create: {} } }
 					}
@@ -673,7 +680,7 @@ it.live(
 			);
 			const queued = {
 				...manifest,
-				automations: { sweep: { description: 'Synthetic job', policies: ['reader'] } }
+				automations: { sweep: { description: 'Synthetic job', policies: ['runner'] } }
 			} satisfies EngineManifest;
 			const now = '2026-10-15T00:00:00.000Z';
 			const acquire = (name: string) =>
@@ -765,7 +772,7 @@ it.live('the run helper distinguishes settlement and failure from queue admissio
 		const automation = {
 			description: 'Fixture',
 			input: {},
-			policies: ['reader'],
+			policies: ['runner'],
 			output: { kind: 'text' }
 		} as const;
 		const fixture = {

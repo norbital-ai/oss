@@ -9,8 +9,11 @@ import './registry.ts';
 
 automation({
 	description: 'Hears members and invitations',
-	policies: ['sales_rep'],
-	on: [{ model: 'sys_user', verbs: ['create', 'update'] }, { model: 'sys_invitation', verbs: ['create'] }],
+	policies: ['worker'],
+	on: [
+		{ model: 'sys_user', verbs: ['create', 'update'] },
+		{ model: 'sys_invitation', verbs: ['create'] }
+	],
 	run: function* (_, ctx) {
 		const t = ctx.trigger;
 		if (t.kind === 'system' && t.cause === 'write') {
@@ -20,30 +23,38 @@ automation({
 			expectTypeOf(t.overflow).toEqualTypeOf<true | undefined>();
 			const users = t.changes.filter((change) => change.model === 'sys_user');
 			expectTypeOf(users).toEqualTypeOf<Written<'sys_user', 'create' | 'update'>[]>();
-			yield* ctx.query.sys_user({ name: 'default', where: { id: { in: users.map(({ id }) => id) } } });
-			const invited = t.changes.flatMap((change) => (change.model === 'sys_invitation' ? [change.id] : []));
+			yield* ctx.query.sys_user({
+				name: 'default',
+				where: { id: { in: users.map(({ id }) => id) } }
+			});
+			const invited = t.changes.flatMap((change) =>
+				change.model === 'sys_invitation' ? [change.id] : []
+			);
 			expectTypeOf(invited).toEqualTypeOf<Id<'sys_invitation'>[]>();
 			const sys_invitation = yield* ctx.query.sys_invitation({
-					name: 'default',
-					where: {
-						id: { in: invited },
-						accepted_at: { is_null: true },
-						revoked_at: { is_null: true },
-						expires_at: { gt: ctx.now },
-						team: { is_null: false },
-						or: [{ email: { eq: 'a@b.example' } }, { phone: { eq: '+6581234567' } }]
-					}
-				});
+				name: 'default',
+				where: {
+					id: { in: invited },
+					accepted_at: { is_null: true },
+					revoked_at: { is_null: true },
+					expires_at: { gt: ctx.now },
+					team: { is_null: false },
+					or: [{ email: { eq: 'a@b.example' } }, { phone: { eq: '+6581234567' } }]
+				}
+			});
 			expectTypeOf(sys_invitation.rows[0]?.id).toEqualTypeOf<Id<'sys_invitation'> | undefined>();
-			// @ts-expect-error a change of one model is no id of another
-			yield* ctx.query.sys_invitation({ name: 'default', where: { id: { in: users.map(({ id }) => id) } } });
+			yield* ctx.query.sys_invitation({
+				name: 'default',
+				// @ts-expect-error a change of one model is no id of another
+				where: { id: { in: users.map(({ id }) => id) } }
+			});
 		}
 	}
 });
 
 automation({
 	description: 'A cron run hears no write',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	on: [{ cron: '@daily' }],
 	run: function* (_, ctx) {
 		const t = ctx.trigger;

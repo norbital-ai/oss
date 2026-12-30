@@ -32,6 +32,7 @@ export const literal_team: Id<'sys_team'> = 'sales';
 // ── valid: today's template behaviour as literals ──
 const ownOrders = { owner: { eq: { var: 'actor.id' } } } as const;
 export const salesRep = policy({
+	audience: 'member',
 	description: 'Sell to our customers',
 	grants: {
 		orders: {
@@ -42,7 +43,10 @@ export const salesRep = policy({
 				// one read over the batch, never a relation-hop `where`; steps in order, `if` adds one only when it
 				// holds, finance may decide in any step's place
 				verdict: function* (rows, ctx) {
-					const customers = yield* ctx.query.customers({ name: 'default', where: { id: { in: rows.map((r) => r.after.customer) } }, });
+					const customers = yield* ctx.query.customers({
+						name: 'default',
+						where: { id: { in: rows.map((r) => r.after.customer) } }
+					});
 					if (customers.rows.some((c) => c.tier !== 'gold'))
 						return yield* ctx.refuse('errors.refused', { field: 'customer' });
 					return ctx.approve({
@@ -92,15 +96,11 @@ export const salesRep = policy({
 		},
 		sys_user: { queries: { directory: { where: { team: { in: { var: 'actor.team_tree' } } } } } }
 	},
-	capabilities: {
-		apps: ['sales'],
-		tools: ['browser'],
-		automations: ['nightly', 'orders_submit', 'orders_renote'],
-		syncs: ['products.ledger']
-	}
+	tools: ['browser']
 });
 // Date membership is checked on the workspace clock, only for declared read scopes.
 policy({
+	audience: 'member',
 	description: 'Open sites',
 	grants: {
 		sites: { queries: { summary: { where: { open: { contains: { var: 'today' } } } } } },
@@ -109,14 +109,38 @@ policy({
 });
 // @ts-expect-error Write predicates still require materialized date bounds.
 // prettier-ignore
-policy({ description: 'x', grants: { sites: { update: { where: { open: { contains: { var: 'today' } } } } } } });
+policy({ audience: 'member', description: 'x', grants: { sites: { update: { where: { open: { contains: { var: 'today' } } } } } } });
 // A visitor policy: the shape is ordinary; what a public policy may hold is the build's `access/visitor-grant`.
 export const applicant = policy({
+	audience: 'visitor',
 	description: 'Anyone may apply',
 	grants: {
 		customers: { queries: { directory: { where: { tier: { eq: 'gold' } } } } },
 		orders: { create: { fields: ['customer'] } }
 	}
+});
+// A system policy forbids person actor.* vars in where scopes
+policy({
+	audience: 'system',
+	description: 'System worker',
+	grants: {
+		// @ts-expect-error system policies cannot scope by person actor.id
+		orders: { queries: { default: { where: { owner: { eq: { var: 'actor.id' } } } } } }
+	}
+});
+// Same-audience extends check
+policy({
+	audience: 'member',
+	extends: ['sales_rep'],
+	description: 'Senior sales',
+	grants: {}
+});
+policy({
+	audience: 'member',
+	// @ts-expect-error cannot extend a policy from a different audience
+	extends: ['portal_visitor'],
+	description: 'Bad extends',
+	grants: {}
 });
 // Rate limits per policy are the workspace's.
 workspace({
@@ -141,6 +165,7 @@ workspace({
 });
 // A kiosk-style pre-image scope (once `previous` + `where`) is the update check over `before` and `set`; `moves: 'all'`.
 export const clerk = policy({
+	audience: 'kiosk',
 	description: 'Place orders',
 	grants: {
 		orders: {
@@ -162,82 +187,92 @@ export const updateCheck: UpdateVerdict<'orders'> = salesRep.grants.orders.updat
 // ── grants ──
 // @ts-expect-error A1 an unknown model
 // prettier-ignore
-policy({ description: 'x', grants: { oders: { queries: { default: {} } } } });
+policy({ audience: 'member', description: 'x', grants: { oders: { queries: { default: {} } } } });
 // @ts-expect-error A2 a read grant never names fields: the query's shape is the model's
 // prettier-ignore
-policy({ description: 'x', grants: { sites: { queries: { default: { sites: { fields: ['name'] } } } } } });
+policy({ audience: 'member', description: 'x', grants: { sites: { queries: { default: { sites: { fields: ['name'] } } } } } });
 // @ts-expect-error A2b nor does a named query's grant
 // prettier-ignore
-policy({ description: 'x', grants: { sites: { queries: { summary: { sites: { fields: ['name'] } } } } } });
+policy({ audience: 'member', description: 'x', grants: { sites: { queries: { summary: { sites: { fields: ['name'] } } } } } });
 // @ts-expect-error A2c a query the model does not declare
 // prettier-ignore
-policy({ description: 'x', grants: { sites: { queries: { full: {} } } } });
+policy({ audience: 'member', description: 'x', grants: { sites: { queries: { full: {} } } } });
 // The default query uses the same grant form as named queries.
 // prettier-ignore
-policy({ description: 'x', grants: { sites: { queries: { default: {} } } } });
+policy({ audience: 'member', description: 'x', grants: { sites: { queries: { default: {} } } } });
 // @ts-expect-error A2e a grant path outside its query (logistics has no orders.customer layer)
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { queries: { logistics: { customer: { where: { tier: { eq: 'gold' } } } } } } } });
+policy({ audience: 'member', description: 'x', grants: { orders: { queries: { logistics: { customer: { where: { tier: { eq: 'gold' } } } } } } } });
 // @ts-expect-error A2f a history-enabled query grants its model-defined shape
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { queries: { default: { history: true, where: { note: { is_null: true } }, fields: ['note'] } } } } });
+policy({ audience: 'member', description: 'x', grants: { orders: { queries: { default: { history: true, where: { note: { is_null: true } }, fields: ['note'] } } } } });
 // @ts-expect-error A2g an identity grant names no fields beside its read
 // prettier-ignore
-policy({ description: 'x', grants: { sys_user: { queries: { default: {} }, fields: ['name'] } } });
+policy({ audience: 'member', description: 'x', grants: { sys_user: { queries: { default: {} }, fields: ['name'] } } });
 // a named query's layer filter names that query's paths
 policy({
+	audience: 'member',
 	description: 'x',
 	grants: { orders: { queries: { logistics: { lines: { where: { qty: { gt: 0 } } } } } } }
 });
 // @ts-expect-error A3 a layer scope naming an unknown field
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { queries: { default: { where: { nope: { eq: 1 } } } } } } });
+policy({ audience: 'member', description: 'x', grants: { orders: { queries: { default: { where: { nope: { eq: 1 } } } } } } });
 // @ts-expect-error A3b a bare `Where` is wrapped in the query's `where`
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { queries: { default: { owner: { eq: { var: 'actor.id' } } } } } } });
+policy({ audience: 'member', description: 'x', grants: { orders: { queries: { default: { owner: { eq: { var: 'actor.id' } } } } } } });
 // @ts-expect-error A4 a create column outside the declared create columns
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { create: { fields: ['status'] } } } });
+policy({ audience: 'member', description: 'x', grants: { customers: { read: true }, orders: { create: { fields: ['status'] } } } });
 // A6b declarative write `where` is typed against the model's fields
-policy({ description: 'x', grants: { orders: { create: { where: { note: { is_null: true } } } } } });
+policy({
+	audience: 'member',
+	description: 'x',
+	grants: { customers: { read: true }, orders: { create: { where: { note: { is_null: true } } } } }
+});
 // @ts-expect-error A6c write `where` naming an unknown field is rejected
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { create: { where: { nope: { is_null: true } } } } } });
+policy({ audience: 'member', description: 'x', grants: { customers: { read: true }, orders: { create: { where: { nope: { is_null: true } } } } } });
 // @ts-expect-error A8 a write layer is a declared write path (orders.customer is a query layer only)
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { create: { fields: ['customer'], customer: { fields: ['name'] } } } } });
+policy({ audience: 'member', description: 'x', grants: { customers: { read: true }, orders: { create: { fields: ['customer'], customer: { fields: ['name'] } } } } });
 // @ts-expect-error A9 a move along an undeclared edge
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { update: { moves: { status: ['draft->ordered'] } } } } });
+policy({ audience: 'member', description: 'x', grants: { orders: { update: { moves: { status: ['draft->ordered'] } } } } });
 // @ts-expect-error A10 moves on a field that is not a state
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { update: { moves: { note: ['a->b'] } } } } });
-// @ts-expect-error A12 an automation the workspace does not declare
+policy({ audience: 'member', description: 'x', grants: { orders: { update: { moves: { note: ['a->b'] } } } } });
+// @ts-expect-error A12 capabilities has been removed from policies
 // prettier-ignore
-policy({ description: 'x', grants: {}, capabilities: { automations: ['orders_ship'] } });
+policy({ audience: 'member', description: 'x', grants: {}, capabilities: { automations: ['orders_ship'] } });
 // @ts-expect-error A13 `erase` on a model that does not opt into it
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { queries: { default: {} }, erase: {} } } });
+policy({ audience: 'member', description: 'x', grants: { orders: { queries: { default: {} }, erase: {} } } });
 // a model that opts into erasure grants it as `{}`
-policy({ description: 'x', grants: { customers: { queries: { default: {} }, erase: {} } } });
+policy({
+	audience: 'member',
+	description: 'x',
+	grants: { customers: { queries: { default: {} }, erase: {} } }
+});
 // @ts-expect-error A13b an erase grant has no predicate, verdict or flow
 // prettier-ignore
-policy({ description: 'x', grants: { customers: { queries: { default: {} }, erase: { where: { tier: { eq: 'gold' } } } } } });
+policy({ audience: 'member', description: 'x', grants: { customers: { queries: { default: {} }, erase: { where: { tier: { eq: 'gold' } } } } } });
 // @ts-expect-error A14 a create grant on a model that declares no create
 // prettier-ignore
-policy({ description: 'x', grants: { products: { queries: { default: {} }, create: {} } } });
+policy({ audience: 'member', description: 'x', grants: { products: { queries: { default: {} }, create: {} } } });
 // @ts-expect-error A15 a sync-owned model without a declared create takes no create grant
 // prettier-ignore
-policy({ description: 'x', grants: { notices: { queries: { default: {} }, create: {} } } });
+policy({ audience: 'member', description: 'x', grants: { notices: { queries: { default: {} }, create: {} } } });
 // @ts-expect-error A16 identity-field-write: sys_user grants read only
 // prettier-ignore
-policy({ description: 'x', grants: { sys_user: { queries: { default: {} }, update: {} } } });
+policy({ audience: 'member', description: 'x', grants: { sys_user: { queries: { default: {} }, update: {} } } });
 // @ts-expect-error A18 an unknown grant key
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { mutate: true } } });
+policy({ audience: 'member', description: 'x', grants: { orders: { mutate: true } } });
 
 // ── verdicts and approval flows of a write check ──
 policy({
+	audience: 'member',
 	description: 'x',
 	grants: {
 		orders: {
@@ -253,6 +288,7 @@ policy({
 	}
 });
 policy({
+	audience: 'member',
 	description: 'x',
 	grants: {
 		orders: {
@@ -269,59 +305,57 @@ policy({
 });
 // @ts-expect-error AP2 a step naming a team by a literal
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { update: { verdict: function* (_, ctx) { return ctx.approve({ steps: [{ name: 'x', teams: ['legal'] }] }); } } } } });
+policy({ audience: 'member', description: 'x', grants: { orders: { update: { verdict: function* (_, ctx) { return ctx.approve({ steps: [{ name: 'x', teams: ['legal'] }] }); } } } } });
 // @ts-expect-error AP3 a check returns a verdict, nothing else
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { update: { verdict: function* () { return true; } } } } });
+policy({ audience: 'member', description: 'x', grants: { orders: { update: { verdict: function* () { return true; } } } } });
 // @ts-expect-error AP3b a plain object is no verdict
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { update: { verdict: function* () { return { kind: 'allow' }; } } } } });
+policy({ audience: 'member', description: 'x', grants: { orders: { update: { verdict: function* () { return { kind: 'allow' }; } } } } });
 // @ts-expect-error AP5 `set` names the declared update columns
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { update: { verdict: function* (changes, ctx) { return changes[0]?.set.nte === undefined ? ctx.allow() : yield* ctx.refuse('errors.refused'); } } } } });
+policy({ audience: 'member', description: 'x', grants: { orders: { update: { verdict: function* (changes, ctx) { return changes[0]?.set.nte === undefined ? ctx.allow() : yield* ctx.refuse('errors.refused'); } } } } });
 // @ts-expect-error AP6 a superseder is a team id
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { update: { verdict: function* (_, ctx) { return ctx.approve({ steps: [{ name: 'x', teams: [sales] }], superseded_by: ['board'] }); } } } } });
+policy({ audience: 'member', description: 'x', grants: { orders: { update: { verdict: function* (_, ctx) { return ctx.approve({ steps: [{ name: 'x', teams: [sales] }], superseded_by: ['board'] }); } } } } });
 // @ts-expect-error AP7 a flow needs at least one step
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { update: { verdict: function* (_, ctx) { return ctx.approve({ steps: [] }); } } } } });
+policy({ audience: 'member', description: 'x', grants: { orders: { update: { verdict: function* (_, ctx) { return ctx.approve({ steps: [] }); } } } } });
 // @ts-expect-error AP8 approval steps accept teams
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { update: { verdict: function* (_, ctx) { return ctx.approve({ steps: [{ name: 'x', users: ['bob'] }] }); } } } } });
+policy({ audience: 'member', description: 'x', grants: { orders: { update: { verdict: function* (_, ctx) { return ctx.approve({ steps: [{ name: 'x', users: ['bob'] }] }); } } } } });
 // @ts-expect-error AP11 a row field the model lacks
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { create: { verdict: function* (rows, ctx) { return rows[0]?.after.amount === null ? ctx.allow() : yield* ctx.refuse('errors.refused'); } } } } });
+policy({ audience: 'member', description: 'x', grants: { customers: { read: true }, orders: { create: { verdict: function* (rows, ctx) { return rows[0]?.after.amount === null ? ctx.allow() : yield* ctx.refuse('errors.refused'); } } } } });
 // @ts-expect-error AP12 a refusal names a row and a root column, never a write path
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { create: { verdict: function* (_, ctx) { return yield* ctx.refuse('errors.refused', { path: 'orders.lines' }); } } } } });
+policy({ audience: 'member', description: 'x', grants: { customers: { read: true }, orders: { create: { verdict: function* (_, ctx) { return yield* ctx.refuse('errors.refused', { path: 'orders.lines' }); } } } } });
 // @ts-expect-error AP12b a refusal message is a catalogue key, never free text
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { create: { verdict: function* (_, ctx) { return yield* ctx.refuse('Only drafts.'); } } } } });
+policy({ audience: 'member', description: 'x', grants: { customers: { read: true }, orders: { create: { verdict: function* (_, ctx) { return yield* ctx.refuse('Only drafts.'); } } } } });
 // @ts-expect-error AP12c a grant is an object: `{}` grants every row or column
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { queries: { default: true }, update: true } } });
+policy({ audience: 'member', description: 'x', grants: { orders: { queries: { default: true }, update: true } } });
 // @ts-expect-error AP13 a check's ctx holds no `act`
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { delete: { verdict: function* (_, ctx) { yield* ctx.delete.orders([]); return ctx.allow(); } } } } });
+policy({ audience: 'member', description: 'x', grants: { orders: { delete: { verdict: function* (_, ctx) { yield* ctx.delete.orders([]); return ctx.allow(); } } } } });
 
-// ── the policy, capabilities and limits ──
+// ── the policy, tools and limits ──
 // @ts-expect-error A29 a policy without a description
 // prettier-ignore
-policy({ grants: {} });
+policy({ audience: 'member', grants: {} });
 // @ts-expect-error A30 an unknown top-level key
 // prettier-ignore
-policy({ description: 'x', grants: {}, elevate: true });
-// @ts-expect-error A31 an unknown automation
+policy({ audience: 'member', description: 'x', grants: {}, elevate: true });
+// @ts-expect-error A31 tools are forbidden on visitor policies
 // prettier-ignore
-policy({ description: 'x', grants: {}, capabilities: { automations: ['nightley'] } });
-// @ts-expect-error A32 a sync run the model does not declare (sheet is a file sync; ledger on orders only writes)
+policy({ audience: 'visitor', description: 'x', grants: {}, tools: ['browser'] });
+// @ts-expect-error A32 an unknown host tool
 // prettier-ignore
-policy({ description: 'x', grants: {}, capabilities: { syncs: ['orders.ledger'] } });
-// a group name covers every app under it (`canOpen`'s `<group>/` prefix)
-policy({ description: 'x', grants: {}, capabilities: { apps: ['ops'] } });
-// @ts-expect-error A33 an unknown app
+policy({ audience: 'member', description: 'x', grants: {}, tools: ['teleport'] });
+// @ts-expect-error A33 creating orders without reading required ref `customers` fails create-ref check
 // prettier-ignore
-policy({ description: 'x', grants: {}, capabilities: { apps: ['crm'] } });
+policy({ audience: 'member', description: 'x', grants: { orders: { create: { fields: ['customer'] } } } });
 // @ts-expect-error A35 an unknown limit key
 // prettier-ignore
 workspace({ tz: 'UTC', locale: 'en', limits: { sales_rep: { unknown_limit: '600/min' } } });
@@ -338,7 +372,9 @@ workspace({ tz: 'UTC', locale: 'en', limits: { sales_rep: { 'envoys.receive': { 
 // ── Actor ──
 const user_id = Schema.decodeUnknownSync(id_of('sys_user'))('0199a000-0000-7000-8000-0000000000a1');
 const run_id = Schema.decodeUnknownSync(id_of('sys_run'))('0199a000-0000-7000-8000-0000000000b1');
-const instance_id = Schema.decodeUnknownSync(id_of('sys_integration'))('0199a000-0000-7000-8000-0000000000c1');
+const instance_id = Schema.decodeUnknownSync(id_of('sys_integration'))(
+	'0199a000-0000-7000-8000-0000000000c1'
+);
 const member: Actor = {
 	kind: 'member',
 	id: user_id,

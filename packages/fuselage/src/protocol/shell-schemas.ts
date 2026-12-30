@@ -235,6 +235,8 @@ export type PolicyGrantView = typeof PolicyGrantView.Type;
 
 export const PolicySummary = Schema.Struct({
 	name: Schema.String,
+	audience: Schema.Literals(['member', 'external', 'visitor', 'kiosk', 'system']),
+	extends: Schema.Array(Schema.String),
 	description: Schema.String,
 	grants: Schema.Array(PolicyGrantView),
 	capabilities: Schema.Struct({

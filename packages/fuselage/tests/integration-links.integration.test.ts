@@ -149,6 +149,7 @@ const manifest = {
 
 	policies: {
 		self: {
+			audience: 'member',
 			description: 'Manages their own accounts',
 			grants: {
 				sys_integration: { queries: { default: {} }, update: { verdict: true } }

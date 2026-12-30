@@ -17,7 +17,9 @@ model('orders', {
 		fields: ['customer', 'note', 'due'],
 		lines: { fields: ['item', 'qty', 'price'] },
 		transform: function* (rows, ctx) {
-			expectTypeOf(rows).toEqualTypeOf<readonly Change<null, CreateSet<'orders'>, CreatedRow<'orders'>>[]>();
+			expectTypeOf(rows).toEqualTypeOf<
+				readonly Change<null, CreateSet<'orders'>, CreatedRow<'orders'>>[]
+			>();
 			expectTypeOf(ctx).toEqualTypeOf<WriteCtx<'orders'>>();
 			expectTypeOf(rows[0]?.before).toEqualTypeOf<null | undefined>();
 			// Proposed creates have no generated sequence until commit.
@@ -59,7 +61,8 @@ automation({
 		note: { kind: 'text' }
 	},
 	output: { kind: 'int' },
-	policies: ['sales_rep'],
+	policies: ['worker'],
+	starters: ['sales_rep'],
 	run: function* (input, ctx) {
 		expectTypeOf(input).toEqualTypeOf<{
 			readonly ids: readonly Id<'orders'>[];

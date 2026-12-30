@@ -99,7 +99,11 @@ model('orders', {
 	create: {
 		...m.orders.spec.create,
 		transform: function* (inputs, ctx) {
-			const stored = yield* ctx.query.orders({ name: 'default', where: { status: { eq: 'draft' } }, limit: 10 });
+			const stored = yield* ctx.query.orders({
+				name: 'default',
+				where: { status: { eq: 'draft' } },
+				limit: 10
+			});
 			// a workspace read is unmasked
 			is<Eq<(typeof stored.rows)[number]['note'], string | null>>();
 			is<Eq<'due_soon' extends keyof StoredRow<'orders'> ? 1 : 0, 0>>(); // never computed, seq or roll-up
@@ -132,8 +136,10 @@ model('orders', {
 	create: {
 		...m.orders.spec.create,
 		transform: function* (inputs, ctx) {
-			// @ts-expect-error T3 refuse naming a field the payload cannot hold
-			return inputs.length > 9 ? yield* ctx.refuse('errors.refused', { field: 'total' }) : inputs.map(({ set }) => set);
+			return inputs.length > 9
+				? // @ts-expect-error T3 refuse naming a field the payload cannot hold
+					yield* ctx.refuse('errors.refused', { field: 'total' })
+				: inputs.map(({ set }) => set);
 		}
 	}
 });
@@ -155,8 +161,11 @@ model('orders', {
 	create: {
 		...m.orders.spec.create,
 		transform: function* (inputs, ctx) {
-			// @ts-expect-error T5 a transform has no I/O facility
-			return (yield* ctx.ai.sys_2.infer({ mode: 'single', prompt: 'x' }), inputs.map(({ set }) => set));
+			return (
+				// @ts-expect-error T5 a transform has no I/O facility
+				yield* ctx.ai.sys_2.infer({ mode: 'single', prompt: 'x' }),
+				inputs.map(({ set }) => set)
+			);
 		}
 	}
 });
@@ -195,7 +204,12 @@ model('orders', {
 			is<
 				Eq<
 					(typeof selected.rows)[number],
-					{ readonly id: Id<'customers'>; readonly revision: number; readonly name: string; readonly tier: 'basic' | 'gold' } & RowState<'customers'>
+					{
+						readonly id: Id<'customers'>;
+						readonly revision: number;
+						readonly name: string;
+						readonly tier: 'basic' | 'gold';
+					} & RowState<'customers'>
 				>
 			>();
 			return inputs.map(({ set }) => set);
@@ -203,8 +217,10 @@ model('orders', {
 	}
 });
 policy({
+	audience: 'member',
 	description: 'x',
 	grants: {
+		customers: { read: true },
 		orders: {
 			create: {
 				verdict: function* (_, ctx) {
@@ -222,7 +238,8 @@ automation({
 	...rt.orders_submit.spec,
 	run: function* ({ target: targetId }, ctx) {
 		const target =
-			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 })).rows[0] ?? null;
+			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 }))
+				.rows[0] ?? null;
 		if (target === null) return yield* ctx.refuse('errors.refused');
 		yield* ctx.update.orders([
 			{
@@ -237,7 +254,8 @@ automation({
 	...rt.orders_submit.spec,
 	run: function* ({ target: targetId }, ctx) {
 		const target =
-			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 })).rows[0] ?? null;
+			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 }))
+				.rows[0] ?? null;
 		if (target === null) return yield* ctx.refuse('errors.refused');
 		// @ts-expect-error Q2 a relation array never replaces a set: relation actions are explicit
 		yield* ctx.update.orders([{ target, set: { lines: [] } }]);
@@ -247,7 +265,8 @@ automation({
 	...rt.orders_submit.spec,
 	run: function* ({ target: targetId }, ctx) {
 		const target =
-			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 })).rows[0] ?? null;
+			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 }))
+				.rows[0] ?? null;
 		if (target === null) return yield* ctx.refuse('errors.refused');
 		// @ts-expect-error Q3 a state value outside the state's states
 		yield* ctx.update.orders([{ target, set: { status: 'shipped' } }]);
@@ -256,8 +275,8 @@ automation({
 automation({
 	...rt.orders_renote.spec,
 	run: function* (_, ctx) {
-		const out = yield* ctx
-			.delete.orders([])
+		const out = yield* ctx.delete
+			.orders([])
 			.pipe(
 				Effect.catchTag('ActRefused', (refused) =>
 					Effect.succeed({ kind: 'refused' as const, code: refused.code })
@@ -291,15 +310,15 @@ automation({
 	...rt.orders_renote.spec,
 	run: function* (_, ctx) {
 		const page = yield* ctx.query.customers({
-				name: 'directory',
-				limit: 1
-			});
+			name: 'directory',
+			limit: 1
+		});
 		const first = page.rows[0];
 		const name: string | undefined = first?.name;
 		// @ts-expect-error K1 the directory query carries no email
 		void first?.email;
 		void name;
-		const orders = yield* ctx.query.orders({ name: 'logistics', limit: 1, });
+		const orders = yield* ctx.query.orders({ name: 'logistics', limit: 1 });
 		const qty = orders.rows[0]?.lines[0]?.qty;
 		// @ts-expect-error K2 a layer field outside the named query (logistics lines carry item and qty)
 		void orders.rows[0]?.lines[0]?.price;
@@ -345,6 +364,7 @@ model('order_lines', {
 const mine: Where<'customers'> = { email: { eq: { var: 'actor.email' } } };
 void mine;
 policy({
+	audience: 'member',
 	description: 'Customers read themselves',
 	grants: {
 		customers: { queries: { default: { where: { email: { eq: { var: 'actor.email' } } } } } }
@@ -352,8 +372,9 @@ policy({
 });
 // @ts-expect-error E1 on text that is not an email
 // prettier-ignore
-policy({ description: 'x', grants: { customers: { queries: { default: { where: { name: { eq: { var: 'actor.email' } } } } } } } });
+policy({ audience: 'member', description: 'x', grants: { customers: { queries: { default: { where: { name: { eq: { var: 'actor.email' } } } } } } } });
 policy({
+	audience: 'member',
 	description: 'x',
 	grants: {
 		// @ts-expect-error E2 on a number
@@ -362,7 +383,7 @@ policy({
 });
 // @ts-expect-error E3 an unknown actor operand
 // prettier-ignore
-policy({ description: 'x', grants: { customers: { queries: { default: { where: { email: { eq: { actor: 'mail' } } } } } } } });
+policy({ audience: 'member', description: 'x', grants: { customers: { queries: { default: { where: { email: { eq: { actor: 'mail' } } } } } } } });
 model('probe', {
 	description: 'x',
 	record_label: 'record.e',
@@ -375,12 +396,14 @@ model('probe', {
 const guest: Where<'customers'> = { name: { eq: { var: 'actor.visitor' } } };
 void guest;
 policy({
+	audience: 'visitor',
 	description: 'Guests read their own rows',
 	grants: {
 		customers: { queries: { default: { where: { name: { eq: { var: 'actor.visitor' } } } } } }
 	}
 });
 policy({
+	audience: 'visitor',
 	description: 'x',
 	grants: {
 		// @ts-expect-error V1 on a number
@@ -392,7 +415,7 @@ policy({
 const run: Id<'sys_run'> | undefined = undefined;
 void run;
 // @ts-expect-error L1 run-grant: no grant names sys_run
-policy({ description: 'x', grants: { sys_run: { queries: { default: {} } } } });
+policy({ audience: 'member', description: 'x', grants: { sys_run: { queries: { default: {} } } } });
 automation({
 	...rt.orders_renote.spec,
 	run: function* (_, ctx) {
@@ -410,14 +433,23 @@ automation({
 });
 // @ts-expect-error L4 nor trigger on it
 automation({ ...rt.nightly.spec, on: [{ created: 'sys_run' }] });
-policy({ description: 'x', grants: { sys_invitation: { queries: { default: {} } } } });
 policy({
+	audience: 'member',
+	description: 'x',
+	grants: { sys_invitation: { queries: { default: {} } } }
+});
+policy({
+	audience: 'member',
 	description: 'x',
 	// @ts-expect-error Invitations remain read-only.
 	grants: { sys_invitation: { queries: { default: {} }, create: {} } }
 });
-// @ts-expect-error API keys take no grant.
-policy({ description: 'x', grants: { sys_api_key: { queries: { default: {} } } } });
+policy({
+	audience: 'member',
+	description: 'x',
+	// @ts-expect-error API keys take no grant.
+	grants: { sys_api_key: { queries: { default: {} } } }
+});
 
 // ── a computed field in a unique constraint and a text search index; a floored seq per series ──
 model('probe_codes', {

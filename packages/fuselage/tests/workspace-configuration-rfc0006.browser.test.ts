@@ -100,6 +100,8 @@ const baseSettings: Settings = {
 	theme: null,
 	policy_catalogue: [
 		{
+			audience: 'member',
+			extends: [],
 			name: 'operator',
 			description: 'Day-to-day operations',
 			used_by: {
@@ -142,6 +144,8 @@ const baseSettings: Settings = {
 			has_custom_limits: true
 		},
 		{
+			audience: 'member',
+			extends: [],
 			name: 'public_portal',
 			description: 'Public booking portal',
 			used_by: {

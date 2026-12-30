@@ -84,6 +84,7 @@ export const manifest = {
 	integrations: {},
 	policies: {
 		clerk: {
+			audience: 'member',
 			description: 'Keeps orders and their document configuration',
 			grants: {
 				orders: { queries: { default: {} }, create: {}, update: {} },

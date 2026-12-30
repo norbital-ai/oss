@@ -86,6 +86,7 @@ const manifest = {
 	policies: {
 		// every grant unconditional: no verdict, no filter
 		simple: {
+			audience: 'member',
 			description: 'Sales',
 			grants: {
 				orders: { ...all, create: {}, update: {}, delete: {} },
@@ -97,6 +98,7 @@ const manifest = {
 		// reads through three relations and a quantified child, update and delete judged by tenant code that reads, rows
 		// held by open approval requests
 		deep: {
+			audience: 'member',
 			description: 'Sales, by region',
 			grants: {
 				orders: {

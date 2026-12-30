@@ -30,8 +30,8 @@ const manifest = Result.getOrThrow(
 		integrations: {},
 		policies: {
 			rep: {
+				audience: 'member',
 				description: 'Rep',
-				capabilities: { automations: ['put'] },
 				grants: {
 					rates: { queries: { default: {} }, create: {}, update: {} }
 				}
@@ -46,7 +46,8 @@ const manifest = Result.getOrThrow(
 					v: { kind: 'union', of: [{ kind: 'bool' }, { kind: 'number' }, { kind: 'text' }] }
 				},
 				output: { kind: 'text' },
-				policies: ['rep']
+				policies: ['rep'],
+				starters: ['rep']
 			}
 		},
 		custom_fields: {},

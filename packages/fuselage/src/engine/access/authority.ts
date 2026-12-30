@@ -29,12 +29,14 @@ import { acting_member } from './actor.ts';
 import { grantedArms, readPredicates, writable_columns, writePredicates } from './policy.kernel.ts';
 import {
 	admitStateMove,
+	appAdmits,
 	canGrantModelWrites,
 	computeNarrowerQueries,
 	intersectWriteColumns,
 	lendNarrowerReadArms,
 	mergePolicyLimits,
 	mergeStateMoveGrants,
+	resolvePolicyExtends,
 	resolveSyncOwnedLocalColumns,
 	selectOwnQueries
 } from './authority.kernel.ts';
@@ -305,11 +307,22 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 		'sys_team',
 		...(membershipWriter(holder.actor, holder.admin) ? [] : membershipModels(m.workspace))
 	];
-	const policySpecs = holder.policies.flatMap((name) => {
+	const directPolicySpecs = holder.policies.flatMap((name) => {
 		const spec = Object.hasOwn(m.policies, name) ? m.policies[name] : undefined;
 		return spec === undefined ? [] : [{ name, spec }];
 	}); // an unknown policy confers nothing
-	const policies = policySpecs.map(({ name }) => name);
+	const policies = directPolicySpecs.map(({ name }) => name);
+	const directPolicySet = new Set(policies);
+	const effectiveNames = resolvePolicyExtends(policies, m.policies);
+	const policySpecs = effectiveNames.flatMap((name) => {
+		const spec = Object.hasOwn(m.policies, name) ? m.policies[name] : undefined;
+		return spec === undefined ? [] : [{ name, spec }];
+	});
+	const isKioskOnly =
+		!bypass &&
+		directPolicySpecs.length > 0 &&
+		directPolicySpecs.every(({ spec }) => spec.audience === 'kiosk');
+	const isMemberStaff = holder.actor.kind === 'member' && !holder.actor.external && !isKioskOnly;
 	const cols: { [c: string]: Mutable } = {};
 	const col = (c: string) => (cols[c] ??= emptyModel());
 	const addRead = (c: string, query: string, arms: { readonly [path: string]: Arm }) => {
@@ -361,7 +374,7 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 				if (g.erase !== undefined) a.erase.push({ policy: p });
 				a.moves = mergeStateMoveGrants(a.moves, g.update?.moves, stateFieldsOf(c));
 			}
-		const kernel = directory(holder.actor);
+		const kernel = isKioskOnly ? undefined : directory(holder.actor);
 		if (kernel !== undefined)
 			addRead(
 				'sys_user',
@@ -374,12 +387,11 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 				)
 			);
 	}
-	// Staff read the teams: a verdict names the teams that hold a policy as a flow's approvers. A run reads them by a grant.
-	if (!bypass && holder.actor.kind === 'member' && !holder.actor.external)
+	// Staff members (never externals or kiosk device teams) read sys_team: verdicts resolve team policies.
+	if (!bypass && isMemberStaff)
 		addRead('sys_team', DEFAULT_QUERY, yield* readArms(m, 'sys_team', DEFAULT_QUERY, KERNEL, {}));
-	// The same generated update as any record: the matching personal read arm scopes a
-	// member's write to their own row, without lending directory or access-control fields.
-	if (holder.actor.kind === 'member') {
+	// Personal sys_user row & sys_workspace read for signed-in non-kiosk members/externals.
+	if (holder.actor.kind === 'member' && !isKioskOnly) {
 		const personal = '$personal';
 		addRead('sys_user', 'personal', {
 			sys_user: {
@@ -402,25 +414,54 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 	};
 	const automations = new Set<string>();
 	const declared: LimitRule[] = [];
+	// Surface-owned apps (direct held policies; admins see all apps in nav.ts)
+	for (const [appName, appSpec] of Object.entries(m.apps)) {
+		if (appAdmits(appSpec, directPolicySet, false)) caps.apps.add(appName);
+	}
+	// Surface-owned automation starters (direct held policies; visitors only start `mode: 'call'`)
+	for (const [autoName, autoSpec] of Object.entries(m.automations)) {
+		if (
+			(autoSpec.starters ?? []).some((p) => directPolicySet.has(p)) &&
+			(holder.actor.kind !== 'visitor' || autoSpec.mode === 'call')
+		) {
+			automations.add(autoName);
+		}
+	}
+	// Surface-owned remote read sync starters (direct held policies)
+	for (const [modelName, exp] of Object.entries(m.exposures)) {
+		for (const [syncName, syncSpec] of Object.entries(exp.syncs ?? {})) {
+			if ((syncSpec.starters ?? []).some((p) => directPolicySet.has(p))) {
+				caps.syncs.add(`${modelName}.${syncName}`);
+			}
+		}
+	}
+	// Surface-owned personal integrations (custom scope:'personal' + workspace.personal_connections)
+	if (isMemberStaff) {
+		for (const [intName, intSpec] of Object.entries(m.integrations)) {
+			if (
+				intSpec.scope === 'personal' &&
+				(intSpec.policies ?? []).some((p) => directPolicySet.has(p))
+			) {
+				caps.personal_connections.add(intName);
+			}
+		}
+		for (const entry of m.workspace.personal_connections ?? []) {
+			if (entry.policies.some((p) => directPolicySet.has(p))) {
+				caps.personal_connections.add(entry.type);
+			}
+		}
+	}
+	// Host tools (inherited via extends) & rate limits (direct policies first, then inherited parents)
 	for (const { name: policyName, spec } of policySpecs) {
-		for (const k of ['apps', 'syncs', 'tools', 'personal_connections'] as const)
-			for (const x of spec.capabilities?.[k] ?? []) caps[k].add(x);
-		// a visitor holds only the calls its public policies name: never a job, a run or its result
-		for (const x of spec.capabilities?.automations ?? [])
-			if (holder.actor.kind !== 'visitor' || m.automations[x]?.mode === 'call') automations.add(x);
+		for (const tool of spec.tools ?? []) caps.tools.add(tool);
 		for (const [k, v] of Object.entries(m.workspace.limits?.[policyName] ?? {}))
 			declared.push(...limitRules(k, v));
 	}
-	if (holder.personalMcp === true && holder.actor.kind === 'member' && !holder.actor.external) {
+	if (holder.personalMcp === true && isMemberStaff) {
 		caps.personal_connections.add('personal_mcp');
 	}
-	// Personal connections capability compiles into native own-row sys_integration grants (member-only, never envoy/external).
-	if (
-		!bypass &&
-		holder.actor.kind === 'member' &&
-		!holder.actor.external &&
-		caps.personal_connections.size > 0
-	) {
+	// Personal connections capability compiles into native own-row sys_integration grants (member-only, never envoy/external/kiosk).
+	if (!bypass && isMemberStaff && caps.personal_connections.size > 0) {
 		const allowed = [...caps.personal_connections];
 		addRead('sys_integration', DEFAULT_QUERY, {
 			sys_integration: {
@@ -468,10 +509,7 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 			apps: list(caps.apps),
 			syncs: list(caps.syncs),
 			tools: list(caps.tools),
-			personal_connections:
-				holder.actor.kind === 'member' && !holder.actor.external
-					? list(caps.personal_connections)
-					: []
+			personal_connections: isMemberStaff ? list(caps.personal_connections) : []
 		},
 		limits,
 		teamTree: holder.teamTree ?? []

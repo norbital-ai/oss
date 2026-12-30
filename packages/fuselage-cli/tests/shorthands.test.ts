@@ -54,6 +54,7 @@ describe('Phase 4A compiler rules', () => {
 			...base,
 			policies: {
 				owner: {
+					audience: 'member',
 					description: 'Valid write where predicates',
 					grants: {
 						tickets: {
@@ -76,6 +77,7 @@ describe('Phase 4A compiler rules', () => {
 			...base,
 			policies: {
 				bad: {
+					audience: 'member',
 					description: 'Invalid write where predicates',
 					grants: {
 						tickets: {

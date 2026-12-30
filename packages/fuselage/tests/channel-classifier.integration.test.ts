@@ -50,6 +50,7 @@ const manifest = Result.getOrThrow(
 		},
 		policies: {
 			filer: {
+				audience: 'member',
 				description: 'Files inbound messages and reads attachments',
 				grants: {
 					sys_integration: { queries: { default: {} } },
@@ -59,6 +60,7 @@ const manifest = Result.getOrThrow(
 				}
 			},
 			reviewer: {
+				audience: 'member',
 				description: 'Separate policy for worker isolation checks',
 				grants: {
 					notes: { queries: { default: {} } }

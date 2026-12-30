@@ -20,6 +20,8 @@ approval control and repeat no declared default.
 		ModelKey,
 		IdOf,
 		InsertOf,
+		PolicyFormSourceOf,
+		PolicyOf,
 		RecordFieldOf,
 		RecordOf
 	} from '../model/types.js';
@@ -57,11 +59,11 @@ approval control and repeat no declared default.
 				>;
 			};
 	/** The props of `Form`: what it edits (`of`), create or update, the row id, and the layout of its fields. */
-	export type FormProps<S = FormSource> = {
+	export type FormProps<S = FormSource, Ctx extends UiContext = UiContext> = {
 		/** The page context (`ctx`), passed whole. */
-		ctx: UiContext;
+		ctx: Ctx;
 		/** What it edits: a model handle, or `{ automation }` for an automation's input (a submit queues a run). */
-		of: S;
+		of: PolicyFormSourceOf<S, PolicyOf<Ctx>>;
 		/** `create` inserts; `update`/`edit` save the row `id`; `view` is `readonly`. Default: `update` with a model `id`, else `create`. */
 		mode?: 'view' | 'edit' | 'create' | 'update';
 		/** The row a model update edits. */
@@ -69,7 +71,7 @@ approval control and repeat no declared default.
 		/** A create's own id (`new_id(model)`), for the form's other `writes` to name. */
 		create_id?: S extends string ? IdOf<S> : never;
 		/** The stored row, when the page already reads it; else the enclosing `RecordShell`'s shown row for this record, else the form reads it once. */
-		record?: (S extends string ? RecordOf<S> : never) | null;
+		record?: (S extends string ? Partial<RecordOf<S>> & { readonly id: IdOf<S> } : never) | null;
 		/** Create and automation forms start from these direct input values over the defaults. */
 		values?: S extends { automation: infer A }
 			? Partial<AutomationInputOf<A>>
@@ -123,7 +125,7 @@ approval control and repeat no declared default.
 	};
 </script>
 
-<script lang="ts" generics="S extends FormSource">
+<script lang="ts" generics="S extends FormSource, Ctx extends UiContext = UiContext">
 	import { dissolve } from '../behaviors/handover.js';
 	import { Effect } from 'effect';
 	import { observe_once } from '../effect/index.js';
@@ -161,7 +163,7 @@ approval control and repeat no declared default.
 		actions,
 		writes,
 		size
-	}: FormProps<S> = $props();
+	}: FormProps<S, Ctx> = $props();
 	const fuselage = $derived(fuselage_of(ctx));
 	const host = $derived(ctx.ui.kinds);
 	const t = ui_text();
@@ -212,7 +214,17 @@ approval control and repeat no declared default.
 			? v.record
 			: undefined;
 	});
-	const directRow = $derived(!updating ? null : record !== undefined ? record : shown);
+	const directRow: Row | null | undefined = $derived.by(() => {
+		if (!updating) return null;
+		const src: Readonly<Record<string, Value | undefined>> | null | undefined =
+			record !== undefined ? record : shown;
+		if (src === undefined || src === null) return src;
+		return Object.fromEntries(
+			Object.entries(src).flatMap<[string, Value]>(([name, value]) =>
+				value === undefined ? [] : [[name, value]]
+			)
+		);
+	});
 	const rowRead = observe_once(() =>
 		directRow !== undefined || id === undefined
 			? null

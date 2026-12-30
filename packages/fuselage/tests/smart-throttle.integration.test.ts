@@ -59,8 +59,16 @@ const manifest = Result.getOrThrow(
 		},
 		integrations: {},
 		policies: {
-			desk: { description: 'Desk', grants: { jobs: { queries: { default: {} } } } },
-			contractor: { description: 'Contractors', grants: { jobs: { queries: { default: {} } } } }
+			desk: {
+				audience: 'member',
+				description: 'Desk',
+				grants: { jobs: { queries: { default: {} } } }
+			},
+			contractor: {
+				audience: 'member',
+				description: 'Contractors',
+				grants: { jobs: { queries: { default: {} } } }
+			}
 		},
 		automations: {},
 

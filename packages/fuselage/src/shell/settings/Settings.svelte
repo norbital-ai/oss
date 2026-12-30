@@ -64,6 +64,7 @@
 		workspace,
 		manifest_workspace = undefined,
 		has_foundry = false,
+		on_preview_policy = undefined,
 		on_logo_change = undefined,
 		on_theme_change = undefined,
 		read_catalog,
@@ -80,6 +81,7 @@
 		workspace: ShellBoot['workspace'];
 		manifest_workspace?: ShellManifest['workspace'] | undefined;
 		has_foundry?: boolean;
+		on_preview_policy?: ((policy: string) => void) | undefined;
 		on_logo_change?: ((logo: string | null) => void) | undefined;
 		on_theme_change?: ((theme: WorkspaceThemeDataType | null) => void) | undefined;
 		read_catalog: ShellBoot['read_catalog'];
@@ -469,6 +471,7 @@
 				policies={s.policy_catalogue}
 				selected={orgSub?.kind === 'policies' ? (orgSub.name ?? null) : null}
 				{has_foundry}
+				{on_preview_policy}
 				{on_navigate}
 			/>
 		{/snippet}

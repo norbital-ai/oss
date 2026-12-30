@@ -32,7 +32,11 @@ const manifest = {
 		}
 	},
 	policies: {
-		inbound: { description: 'Inbound', grants: { leads: { queries: { default: {} }, create: {} } } }
+		inbound: {
+			audience: 'member',
+			description: 'Inbound',
+			grants: { leads: { queries: { default: {} }, create: {} } }
+		}
 	},
 	automations: {},
 	integrations: {

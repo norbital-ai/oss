@@ -51,11 +51,13 @@ export const manifest = Result.getOrThrow(
 		integrations: {},
 		policies: {
 			viewer: {
+				audience: 'member',
 				description: 'Reads the catalogue',
 				grants: { products: { queries: { default: {} } } }
 			},
-			integration: { description: 'Holds no catalogue grant', grants: {} },
+			integration: { audience: 'member', description: 'Holds no catalogue grant', grants: {} },
 			sales: {
+				audience: 'member',
 				description: 'Sales',
 				grants: { products: { queries: { default: {} }, create: {}, update: {} } }
 			}

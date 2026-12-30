@@ -2,6 +2,7 @@ import { Effect, Exit, Layer, ManagedRuntime, Queue, Scope } from 'effect';
 import { hydrate, mount, tick, unmount, type Component } from 'svelte';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import { create_fuselage, type Fuselage, type FuselageConfig } from '../../page/fuselage.ts';
+import { attachPolicyNarrowing } from '../../page/policy-narrowing.ts';
 import { await_device } from '../../page/device.ts';
 import { public_context, public_ui } from './context.ts';
 import { view_client } from '../../page/view-client.ts';
@@ -17,11 +18,12 @@ import Turnstile from '../auth/Turnstile.svelte';
 import type { ChallengeQueue } from '../runtime.ts';
 import { HEADERS, PATHS } from '../../protocol/wire.ts';
 
-export type PublicClient = Omit<
-	Fuselage,
-	'native_query' | 'native_act' | 'observe' | 'closed' | 'sync'
+export type PublicClient = ReturnType<
+	typeof attachPolicyNarrowing<
+		Omit<Fuselage, 'native_query' | 'native_act' | 'observe' | 'closed' | 'sync'> &
+			ReturnType<typeof public_context>
+	>
 > &
-	ReturnType<typeof public_context> &
 	UiContext;
 
 const scopedFetch =
@@ -133,7 +135,13 @@ export const hydrate_public_page = (
 			sync: _sync,
 			...authored
 		} = pageClient;
-		const page = Object.assign(authored, public_context(props.boot));
+		const page = attachPolicyNarrowing(Object.assign(authored, public_context(props.boot)), {
+			policies: props.boot.policies,
+			effectiveAdmin: false,
+			catalog: props.boot.catalog,
+			readCatalog: props.boot.read_catalog,
+			automations: props.boot.automations
+		});
 		const views = view_client(
 			{ ...pageClient, ...public_context(props.boot) },
 			props.boot.read_catalog,

@@ -222,6 +222,7 @@ const manifest: EngineManifest = {
 	agent: { skills: {} },
 	policies: {
 		staff: {
+			audience: 'member',
 			description: '',
 			grants: { tasks: { create: { verdict: true } } }
 		}
@@ -1317,7 +1318,7 @@ describe('fewer calls for the common paths', () => {
 			}
 		},
 		policies: {
-			viewer: { description: '', grants: { tasks: { queries: { brief: {} } } } }
+			viewer: { audience: 'member', description: '', grants: { tasks: { queries: { brief: {} } } } }
 		}
 	};
 	const viewer = Effect.runSync(
@@ -1460,6 +1461,7 @@ return makers;`
 						},
 						policies: {
 							viewer: {
+								audience: 'member',
 								description: '',
 								grants: {
 									tasks: {
@@ -1557,6 +1559,7 @@ return makers;`
 				},
 				policies: {
 					clerk: {
+						audience: 'member',
 						description: '',
 						grants: {
 							tasks: { queries: { default: {} }, create: { columns: { tasks: ['title'] } } }
@@ -1586,6 +1589,7 @@ return makers;`
 					...manifest,
 					policies: {
 						clerk: {
+							audience: 'member',
 							description: '',
 							grants: {
 								tasks: {
@@ -2158,7 +2162,13 @@ describe('reading the source is every staff member’s; changing it is an admini
 		compile_authority(
 			{
 				...manifest,
-				policies: { staff: { description: '', grants: { tasks: { queries: { default: {} } } } } }
+				policies: {
+					staff: {
+						audience: 'member',
+						description: '',
+						grants: { tasks: { queries: { default: {} } } }
+					}
+				}
 			},
 			{ actor: member().actor, policies: ['staff'], admin: false },
 			'reader'
@@ -2437,15 +2447,16 @@ describe('describe_workspace', () => {
 		},
 		policies: {
 			matcher: {
+				audience: 'member',
 				description: '',
-				grants: { trial: { queries: { default: {} }, create: {} } },
-				capabilities: { apps: ['lab/trials'], automations: ['close_month'] }
+				grants: { trial: { queries: { default: {} }, create: {} } }
 			}
 		},
 		automations: {
 			close_month: {
 				description: 'closes the month',
 				policies: ['matcher'],
+				starters: ['matcher'],
 				input: { month: { kind: 'date' } },
 				on: [{ cron: '0 2 1 * *' }],
 				agent: 'confirm'
@@ -2464,6 +2475,7 @@ describe('describe_workspace', () => {
 				title: 'app.trials.title',
 				description: 'app.trials.description',
 				icon: 'lucide:flask',
+				policies: ['matcher'],
 				pages: { list: { title: 'page.list' }, kiosk: { title: 'page.kiosk', portal: true } }
 			}
 		}
@@ -2515,6 +2527,7 @@ describe('describe_workspace', () => {
 				},
 				policies: {
 					fitter: {
+						audience: 'member',
 						description: '',
 						grants: {
 							job: {
@@ -2668,6 +2681,7 @@ describe('describe_workspace', () => {
 				},
 				policies: {
 					matcher: {
+						audience: 'member',
 						description: '',
 						grants: { trial: { queries: { default: {} }, create: {}, update: {} } }
 					}
@@ -2730,6 +2744,7 @@ describe('describe_workspace', () => {
 					},
 					policies: {
 						matcher: {
+							audience: 'member',
 							description: '',
 							grants: { trial: { queries: { default: {} }, create: { verdict: true } } }
 						}
@@ -8148,11 +8163,15 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 			Effect.gen(function* () {
 				const policied: EngineManifest = {
 					...manifest,
+					workspace: {
+						...manifest.workspace,
+						personal_connections: [{ type: 'personal_email', policies: ['connector'] }]
+					},
 					policies: {
 						connector: {
+							audience: 'member',
 							description: 'Connects a personal mailbox',
-							grants: {},
-							capabilities: { personal_connections: ['personal_email'] }
+							grants: {}
 						}
 					}
 				};

@@ -16,8 +16,6 @@ import type {
 import type { ReadFailed } from '../errors.ts';
 import type { Checked, Exact } from '../fields.ts';
 import type {
-	AppName,
-	AutomationName,
 	ModelName,
 	ExposureSpecOf,
 	Columns,
@@ -25,16 +23,23 @@ import type {
 	LayerColumn,
 	QueryName,
 	PathModel,
-	PersonalIntegrationName,
 	PolicyName,
 	ReadPath,
 	ReadableName,
-	SyncKey,
 	WritePath
 } from '../names.ts';
+import type {
+	MemberPolicyName,
+	MissingCreateRefReads,
+	PoliciesOfAudience,
+	PolicyAudience,
+	ValidateModelGrant
+} from '../policy-types.ts';
 import type { Id, NonEmpty } from '../values.ts';
-import type { GroupName } from '../runtime/names.ts';
 import type { ModelWhere } from '../where.ts';
+
+export type { PolicyAudience } from '../policy-types.ts';
+export { POLICY_AUDIENCES, RESERVED_POLICY_NAMES, isReservedPolicyName } from '../policy-types.ts';
 
 // ── names a grant uses ──
 /** The names of `C`'s `state` fields: what a policy's `moves` grant is keyed by. */
@@ -80,8 +85,8 @@ export type ApprovalGate = {
 			readonly no_approver?: never;
 	  }
 	| {
-			/** Policy handle whose holding teams are resolved internally when the request opens or resubmits. */
-			readonly policy: PolicyName;
+			/** Member policy handle whose holding teams are resolved internally when the request opens or resubmits. */
+			readonly policy: [MemberPolicyName] extends [never] ? PolicyName : MemberPolicyName;
 			readonly teams?: never;
 			readonly users?: never;
 			/** Optional message key refused with when no team holds `policy`. */
@@ -188,18 +193,24 @@ type ChildPath<Parent extends string, Path> = Path extends `${Parent}.${infer Re
 		? never
 		: Path
 	: never;
-type Scope<C extends ModelName, O, P extends string> = {
+type Scope<C extends ModelName, O, P extends string, Sys extends boolean = false> = {
 	/** A date period may use `contains: { var: 'today' }` to follow the workspace day on each read. */
-	where?: ModelWhere<PathModel<C, P>, 'read_grant'> & object;
+	where?: ModelWhere<PathModel<C, P>, Sys extends true ? 'system_read_grant' : 'read_grant'> &
+		object;
 } & {
 	[
 		Child in ChildPath<P, ReadPath<C, O>> as Child extends `${P}.${infer Relation}`
 			? Relation
 			: never
-	]?: Scope<C, O, Child>;
+	]?: Scope<C, O, Child, Sys>;
 };
 /** A grant of a query: `{}` for every row, or a scope on its root and any of its relations. History uses the root scope. */
-export type ReadGrant<C extends ModelName, O = 'default'> = Scope<C, O, C> & {
+export type ReadGrant<C extends ModelName, O = 'default', Sys extends boolean = false> = Scope<
+	C,
+	O,
+	C,
+	Sys
+> & {
 	history?: true;
 } & object;
 /** A write grant narrows the model's declared fields at each nested child; its root may name those it leaves out instead (`{ exclude }`). */
@@ -223,11 +234,13 @@ type WriteColumns<C, O extends 'create' | 'update', P extends string = C & strin
  * executes; otherwise the least restrictive `approve` flow some team can approve (`compareFlows`: fewest total signatures, then fewest
  * steps, then canonical order) holds the write; otherwise it is refused.
  */
-export type WriteGrant<C extends ModelName, O extends 'create' | 'update'> = (
-	WriteColumns<C, O> | { fields?: never }
-) & {
+export type WriteGrant<
+	C extends ModelName,
+	O extends 'create' | 'update',
+	Sys extends boolean = false
+> = (WriteColumns<C, O> | { fields?: never }) & {
 	/** Declarative predicate evaluated natively (`after` on create, `before` on update), without booting a guest isolate when no `verdict` is declared. */
-	where?: ModelWhere<C> & object;
+	where?: ModelWhere<C, Sys extends true ? 'system_grant' : 'default'> & object;
 	/** Catalogue message key refused with when `where` does not match (default `'forbidden'`). */
 	refuse?: MessageKey;
 	verdict?: O extends 'create' ? CreateVerdict<C> : UpdateVerdict<C>;
@@ -235,9 +248,9 @@ export type WriteGrant<C extends ModelName, O extends 'create' | 'update'> = (
 		? { moves?: 'all' | { [F in StateField<C>]?: readonly Edge<C, F>[] } }
 		: object);
 /** A delete grant: `{}`, `{ where, refuse? }`, or `{ verdict }`. */
-type DeleteGrant<C extends ModelName> = {
+type DeleteGrant<C extends ModelName, Sys extends boolean = false> = {
 	/** Declarative predicate evaluated natively on `before` rows, without booting a guest isolate when no `verdict` is declared. */
-	where?: ModelWhere<C> & object;
+	where?: ModelWhere<C, Sys extends true ? 'system_grant' : 'default'> & object;
 	/** Catalogue message key refused with when `where` does not match (default `'forbidden'`). */
 	refuse?: MessageKey;
 	verdict?: DeleteVerdict<C>;
@@ -249,10 +262,10 @@ type Declares<C, V> = ExposureSpecOf<C> extends { [P in V & string]: unknown } ?
  * A model grant names the `queries` its holders may read (or `read` / `crud` shorthands) and the model verbs they may call.
  * State `moves` are part of `update`.
  */
-export type Grant<C extends ModelName> = {
-	queries?: { [O in QueryName<C>]?: ReadGrant<C, O> };
+export type Grant<C extends ModelName, Sys extends boolean = false> = {
+	queries?: { [O in QueryName<C>]?: ReadGrant<C, O, Sys> };
 	/** Shorthand for `queries: { default: {} }` (`true`) or `queries: { default: grant }`. */
-	read?: true | ReadGrant<C, 'default'>;
+	read?: true | ReadGrant<C, 'default', Sys>;
 	/** Shorthand for `{ queries: { default: {} }, create: {}, update: {}, delete: {} }`; explicit keys override. */
 	crud?: Declares<C, 'create'> extends true
 		? Declares<C, 'update'> extends true
@@ -261,17 +274,17 @@ export type Grant<C extends ModelName> = {
 				: never
 			: never
 		: never;
-	create?: Declares<C, 'create'> extends true ? WriteGrant<C, 'create'> : never;
-	update?: Declares<C, 'update'> extends true ? WriteGrant<C, 'update'> : never;
-	delete?: Declares<C, 'delete'> extends true ? DeleteGrant<C> : never;
+	create?: Declares<C, 'create'> extends true ? WriteGrant<C, 'create', Sys> : never;
+	update?: Declares<C, 'update'> extends true ? WriteGrant<C, 'update', Sys> : never;
+	delete?: Declares<C, 'delete'> extends true ? DeleteGrant<C, Sys> : never;
 	/** Remove or anonymise records: only on a model that declares `erase` (not part of `crud`). */
 	erase?: Declares<C, 'erase'> extends true ? EraseGrant : never;
 };
 /** Identity models are read-only to every policy: their `default` query or a named one (`directory`), rows by scope. */
-type IdentityGrant<C extends ModelName> = {
-	queries?: { [O in QueryName<C>]?: ReadGrant<C, O> };
+type IdentityGrant<C extends ModelName, Sys extends boolean = false> = {
+	queries?: { [O in QueryName<C>]?: ReadGrant<C, O, Sys> };
 	/** Shorthand for `queries: { default: {} }` (`true`) or `queries: { default: grant }`. */
-	read?: true | ReadGrant<C, 'default'>;
+	read?: true | ReadGrant<C, 'default', Sys>;
 };
 type Identity = 'sys_user' | 'sys_invitation';
 // Ledgers and API keys take no grant. Invitations are readable for provisioning automations.
@@ -279,87 +292,73 @@ type Grantable = Exclude<ReadableName, 'sys_api_key'>;
 /** Contextual typing for each write grant's verdict callback. */
 type VerdictSlots = {
 	readonly [C in Grantable]?: {
-		readonly create?: object & { readonly verdict?: CreateVerdict<C> };
-		readonly update?: object & { readonly verdict?: UpdateVerdict<C> };
-		readonly delete?: object & { readonly verdict?: DeleteVerdict<C> };
+		readonly create?: { readonly verdict?: CreateVerdict<C>; readonly [key: string]: unknown };
+		readonly update?: { readonly verdict?: UpdateVerdict<C>; readonly [key: string]: unknown };
+		readonly delete?: { readonly verdict?: DeleteVerdict<C>; readonly [key: string]: unknown };
 	} & { readonly [key: string]: unknown };
 };
 
 // ── the policy ──
-type Grants<P> = P extends { grants: infer G } ? G : {};
-interface PolicyFor<C extends Grantable> {
+type Grants<P> = P extends { readonly grants: infer G } ? G : {};
+type AudienceOf<P> = P extends { readonly audience: infer A extends PolicyAudience } ? A : 'member';
+type ExtendsOf<P> = P extends { readonly extends: readonly (infer E extends PolicyName)[] }
+	? readonly E[]
+	: readonly [];
+type SameAudienceParents<A extends PolicyAudience> = [PolicyName] extends [never]
+	? readonly PolicyName[]
+	: readonly PoliciesOfAudience<A>[];
+
+interface PolicyFor<
+	C extends Grantable,
+	A extends PolicyAudience,
+	Ext extends readonly PolicyName[],
+	G
+> {
+	/** Principal audience this policy belongs to (`member`, `external`, `visitor`, `kiosk`, or `system`). */
+	audience: A;
+	/** Acyclic parent policies of the same audience whose grants this policy inherits. */
+	extends?: SameAudienceParents<A>;
 	description: string;
-	grants: { [K in C]?: K extends Identity ? IdentityGrant<K> : Grant<K> };
-	capabilities?: {
-		/**
-		 * Automations holders start by hand (a page's `run`, the command center, the agent). A policy a public app or
-		 * kiosk names holds only `mode: 'call'` automations, its pages' RPC, each answering an output without a whole `row`.
-		 */
-		automations?: readonly AutomationName[];
-		/** Remote reads the holder may refresh through the native sync controls (`model.sync_name`). */
-		syncs?: readonly SyncKey[];
-		apps?: readonly (AppName | GroupName)[];
-		tools?: readonly HostToolName[];
-		/** Personal integration definitions holders may connect and manage as their own accounts. */
-		personal_connections?: readonly PersonalIntegrationName[];
-	};
+	grants: {
+		[K in C]?: K extends Identity
+			? IdentityGrant<K, A extends 'system' ? true : false>
+			: Grant<K, A extends 'system' ? true : false> &
+					(K extends keyof G ? ValidateModelGrant<K, G[K]> : unknown);
+	} & ([MissingCreateRefReads<Ext, G>] extends [never]
+		? unknown
+		: {
+				readonly error: `error: create requires read grant on referenced model '${MissingCreateRefReads<Ext, G>}'`;
+			});
+	/** Host-provided tools (`member` and `system` audiences only). */
+	tools?: A extends 'member' | 'system' ? readonly HostToolName[] : never;
 }
 type PolicyBase = {
+	/** Principal audience this policy belongs to (`member`, `external`, `visitor`, `kiosk`, or `system`). */
+	audience: PolicyAudience;
+	/** Optional parent policies of the same audience whose grants this policy inherits (acyclic DAG). */
+	extends?: readonly string[];
 	/** What holding the policy is for, for people and the agent. */
 	description: string;
 	/** Per model, the granted queries and their scopes and history, and the admitted model verbs. */
 	grants: { readonly [model: string]: object } & VerdictSlots;
-	/** The apps, manual automation starts, remote `syncs`, host tools and `personal_connections` holders may use; every agent skill is open to all. */
-	capabilities?: { readonly [k: string]: readonly string[] };
+	/** Host-provided tools (`member` and `system` audiences only). */
+	tools?: readonly string[];
 };
 
 /**
- * `src/access_control/policy/+<name>.policy.ts`: what holders may do: per-model `grants` (the read queries they read —
- * the default and named `queries` and a row filter per layer of each, `create`, `update` and `delete`
- * with the `fields` they admit per layer and a `verdict` returning `allow` or `approve`, or refusing, and `erase: {}` on a
- * model that declares `erase`), the
- * automations they may start, remote `syncs` they may refresh and capabilities (`apps`, `tools`, `personal_connections`).
- * A public audience's policy grants only narrow queries, creates and `mode: 'call'` automations, each of which answers
- * its visitors its declared output and grants them no read.
- * A model's policy guards every caller request at its access points and every layer under them; rows a write callback
- * carries (`with`, `on_approved`, owned children) are admitted by the root write's grant, while native constraints,
- * locks and state rules still apply. Teams, envoys and automations hold policies; rate limits per policy are declared in
- * `+workspace.ts` (`limits`).
- * `approve(flow)` is the whole approval mechanism: the write is held as a native approval request, and the named step
- * approvers decide it in the record's approval panel (`approve`, `reject`, `request_changes` so the requester can edit
- * and resubmit on Save, or `withdraw` by the requester; `reject` and `withdraw` restore the checkpoint). A pending step
- * with no active eligible approver besides the requester surfaces as `stalled` so an administrator can add an approver
- * or close the request. A page needs no separate approval control. A held write's effect runs once the decision
- * stands; a write trigger on `approval_request` hears each move of a request, whose row names every row it holds
- * (`$records`).
- * Returns the literal.
- * @example
- * export default policy({
- * 	description: 'Contractors raise variations on their own jobs.',
- * 	grants: {
- * 		variation_requests: {
- * 			queries: { default: { where: { raised_by: { eq: { var: 'actor.id' } } } } },
- * 			create: {
- * 				fields: ['job_assignment_id', 'title', 'amount'],
- * 				verdict: function* (rows, ctx) {
- * 					const job_assignments = yield* ctx.query.job_assignments({
- * 						name: 'default',
- * 						where: { id: { in: rows.map((r) => r.after.job_assignment_id) } }
- * 					});
- * 					const [job] = job_assignments.rows;
- * 					const mine = job_assignments.rows.every((j) => j.assignee_user_id === ctx.actor.id);
- * 					return mine && job !== undefined
- * 						? ctx.approve({ steps: [{ name: 'Controller review', teams: [job.controller_team] }] })
- * 						: yield* ctx.refuse('errors.own_jobs_only', { field: 'job_assignment_id' });
- * 				}
- * 			}
- * 		}
- * 	},
- * 	capabilities: { apps: ['field_ops'] }
- * });
+ * `src/access_control/policy/+<name>.policy.ts`: declares who a policy is for (`audience`), optional parent policies
+ * (`extends`), per-model `grants`, and optional host-provided `tools`. Surface admission (apps, pages, kiosks,
+ * automation/sync starters, personal integrations) is declared on each owning surface rather than on the policy.
  */
 export function policy<const P extends PolicyBase>(
-	spec: P & NoInfer<Checked<PolicyBase, P, Exact<P, PolicyFor<keyof Grants<P> & Grantable>>>>
+	spec: P &
+		NoInfer<
+			Checked<
+				PolicyBase,
+				P,
+				Exact<P, PolicyFor<keyof Grants<P> & Grantable, AudienceOf<P>, ExtendsOf<P>, Grants<P>>>
+			>
+		>
 ): P {
 	return spec;
 }

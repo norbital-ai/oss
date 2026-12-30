@@ -3,6 +3,15 @@
 /** The shell's copy in Chinese, keyed by its English text. */
 export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Server address': '服务器地址',
+	Extends: '继承自',
+	'Preview as policy': '按策略预览',
+	'Preview as a policy': '按策略预览',
+	'Choose a policy': '选择策略',
+	'Could not load policies.': '无法加载策略。',
+	'Your permissions changed. Refreshing…': '您的权限已变更，正在刷新…',
+	'Your permissions changed and this page is no longer open.': '您的权限已变更，此页面已不可访问。',
+	'Previewing as the {policy} policy. Admin authority is disabled; only this policy’s views and grants apply.':
+		'正在以 {policy} 策略预览。管理员权限已停用，仅应用此策略的视图与权限。',
 	'Each person': '每个人',
 	Tools: '工具',
 	'Use these tools': '使用这些工具',

@@ -63,6 +63,7 @@ const manifest = {
 	},
 	policies: {
 		desk: {
+			audience: 'member',
 			description: 'Desk',
 			grants: { tickets: { queries: { default: {} }, create: {}, update: {} } }
 		}

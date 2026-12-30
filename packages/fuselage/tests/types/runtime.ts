@@ -1,7 +1,15 @@
 // Type corpus for the runtime roles. Each `@ts-expect-error` line
 // is a planted mistake; a clean tsc proves every valid line compiles and every mistake is refused at its literal.
 import { app, automation, group, id_of, msg, secrets, sync, workspace } from '../../src/index.ts';
-import type { Actor, CurrencyCode, FileRef, Id, InstanceId, Instant, Row } from '../../src/index.ts';
+import type {
+	Actor,
+	CurrencyCode,
+	FileRef,
+	Id,
+	InstanceId,
+	Instant,
+	Row
+} from '../../src/index.ts';
 import type { RunInput } from '../../src/decl/runtime/automation.ts';
 import type { StartInput } from '../../src/decl/runtime/facilities.ts';
 import type { MessageValues, PlainMessageKey } from '../../src/decl/ctx.ts';
@@ -19,7 +27,16 @@ declare const mail_account: InstanceId<'support_mail'>;
 declare const either: InstanceId<'whatsapp'> | InstanceId<'support_mail'>;
 declare const billing_account: InstanceId<'billing'>;
 
-is<Eq<MessageValues<'errors.short'>, { readonly have: string | number; readonly need: string | number; readonly item: string | number }>>();
+is<
+	Eq<
+		MessageValues<'errors.short'>,
+		{
+			readonly have: string | number;
+			readonly need: string | number;
+			readonly item: string | number;
+		}
+	>
+>();
 // a placeholder is `{name}` as the runtime fills it; any other braces are the text's own
 is<Eq<MessageValues<'errors.shape'>, { readonly detail: string | number }>>();
 msg('errors.shape', { detail: 'not a list' });
@@ -35,7 +52,7 @@ is<Eq<StartInput<'products.sync.ledger'>, never>>(); // sync control is separate
 const mixed = automation({
 	...rt.follow_up.spec,
 	description: 'x',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	on: [
 		{ cron: '@daily' },
 		// @ts-expect-error a row write runs its model's effect, never an automation trigger
@@ -140,49 +157,49 @@ rt.render.body; // inline in the fixture
 automation({
 	...rt.nightly.spec,
 	description: 'x',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error A1 a cron with six fields
 	on: [{ cron: '0 0 2 * * *' }]
 });
 automation({
 	...rt.nightly.spec,
 	description: 'x',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error A2 a cron with four fields
 	on: [{ cron: '0 2 * *' }]
 });
 automation({
 	...rt.nightly.spec,
 	description: 'x',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error A3 a trigger on an unknown model
 	on: [{ created: 'ordres' }]
 });
 automation({
 	...rt.nightly.spec,
 	description: 'x',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error A4 `fields` only on `updated`
 	on: [{ created: 'orders', fields: ['status'] }]
 });
 automation({
 	...rt.nightly.spec,
 	description: 'x',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error A5 a delay that is not a Duration
 	on: [{ created: 'orders', delay: '3 days' }]
 });
 automation({
 	...rt.nightly.spec,
 	description: 'x',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error A6 a trigger where on a field orders lacks
 	on: [{ updated: 'orders', where: { stauts: { eq: 'draft' } } }]
 });
 automation({
 	...rt.nightly.spec,
 	description: 'x',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error A7 `fields` names an unknown field
 	on: [{ updated: 'orders', fields: ['stauts'] }]
 });
@@ -211,49 +228,49 @@ automation({
 automation({
 	...rt.nightly.spec,
 	description: 'x',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error A10 retry attempts outside 2–8
 	retry: { attempts: 9 }
 });
 automation({
 	...rt.nightly.spec,
 	description: 'x',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error A11 concurrency above 64
 	concurrency: { max: 65 }
 });
 automation({
 	...rt.nightly.spec,
 	description: 'x',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error A14 a ledger is never a trigger target
 	on: [{ created: 'sys_run' }]
 });
 automation({
 	...rt.nightly.spec,
 	description: 'x',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error A15 a misspelt trigger arm
 	on: [{ create: 'orders' }]
 });
 automation({
 	...rt.nightly.spec,
 	description: 'x',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error A16 an operator the field's kind lacks, in the second trigger of an array
 	on: [{ cron: '@daily' }, { updated: 'orders', where: { due: { like: '2026%' } } }]
 });
 automation({
 	...rt.nightly.spec,
 	description: 'x',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error A18 an unknown input kind
 	input: { n: { kind: 'integer' } }
 });
 
 automation({
 	description: 'x',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	input: { n: { kind: 'int' } },
 	output: { kind: 'text' },
 	// @ts-expect-error B1 the body returns what `output` does not declare
@@ -264,7 +281,7 @@ automation({
 
 automation({
 	description: 'x',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	run: function* (_, ctx) {
 		// B2 a run holds its policies: host tools and record reads are its own
 		yield* ctx.ai.sys_2.infer({ mode: 'multi', prompt: 'x', tools: ['browser', 'read'] });
@@ -273,7 +290,8 @@ automation({
 		const trigger = ctx.trigger;
 		if (trigger.kind === 'person')
 			void (trigger.actor satisfies Exclude<Actor, { kind: 'system' }>);
-		else void (trigger.cause satisfies 'cron' | 'webhook' | 'effect' | 'write' | 'time' | 'schedule');
+		else
+			void (trigger.cause satisfies 'cron' | 'webhook' | 'effect' | 'write' | 'time' | 'schedule');
 		void (ctx.trigger.id satisfies Id<'sys_run'>);
 		// B2b the member who asked, with the policies they hold; null when no member did
 		if (ctx.starter !== null) {
@@ -286,7 +304,16 @@ automation({
 		yield* ctx.unschedule('nightly', 'horizon');
 		// @ts-expect-error B2f unschedule rejects unknown automation
 		yield* ctx.unschedule('nigthly', 'horizon');
-		yield* ctx.schedule('nightly', {}, { at: { day: ctx.today, time: '09:00', zone: 'Asia/Singapore' }, key: 'k', conflict: 'earliest', grain: '5min' });
+		yield* ctx.schedule(
+			'nightly',
+			{},
+			{
+				at: { day: ctx.today, time: '09:00', zone: 'Asia/Singapore' },
+				key: 'k',
+				conflict: 'earliest',
+				grain: '5min'
+			}
+		);
 		// @ts-expect-error B2c server code starts runs only with schedule
 		void ctx.run;
 		// @ts-expect-error B3 scheduling an unknown automation
@@ -360,10 +387,10 @@ sync('notice_notes', 'sheet', {
 	read: function* ({ records, context }, ctx) {
 		is<Eq<typeof context.notice, Id<'notices'>>>();
 		const notices = yield* ctx.query.notices({
-				name: 'default',
-				where: { id: { eq: context.notice } },
-				limit: 1
-			});
+			name: 'default',
+			where: { id: { eq: context.notice } },
+			limit: 1
+		});
 		return {
 			rows:
 				notices.rows.length === 0
@@ -378,7 +405,11 @@ sync('notice_notes', 'sheet', {
 					message: r.code,
 					severity: 'warn' as const
 				})),
-				{ at: 0, message: msg('errors.short', { have: 1, need: 2, item: 'note' }), severity: 'refuse' as const }
+				{
+					at: 0,
+					message: msg('errors.short', { have: 1, need: 2, item: 'note' }),
+					severity: 'refuse' as const
+				}
 			],
 			related: { notice_notes: records.map((r) => ({ notice: context.notice, note: r.code })) }
 		};
@@ -481,17 +512,24 @@ app({
 	description: 'Orders',
 	icon: 'lucide:store',
 	banner: 'assets/sales.png',
+	policies: ['sales_rep', 'auditor'],
 	pages: { overview: { title: 'Overview' }, orders: { title: 'Orders', section: 'Work' } }
 });
 app({
 	title: 'Portal',
 	description: 'x',
 	icon: 'lucide:life-buoy',
-	audience: { public: ['sales_rep'], challenge: true },
+	audience: { public: ['portal_visitor'], challenge: true },
 	pages: { tickets: { title: 'Tickets', portal: true } }
 });
-// @ts-expect-error AP1 a page with no page file in the app's folder
-app({ title: 'x', description: 'x', icon: 'x', pages: { dashboard: { title: 'x' } } });
+app({
+	title: 'x',
+	description: 'x',
+	icon: 'x',
+	policies: ['worker'],
+	// @ts-expect-error AP1 a page with no page file in the app's folder
+	pages: { dashboard: { title: 'x' } }
+});
 app({
 	title: 'x',
 	description: 'x',
@@ -501,7 +539,7 @@ app({
 	pages: {}
 });
 // @ts-expect-error AP3 the path names the app
-app('crm', { title: 'x', description: 'x', icon: 'x', pages: {} });
+app('crm', { title: 'x', description: 'x', icon: 'x', policies: ['worker'], pages: {} });
 group({ title: 'Operations', icon: 'lucide:folder', default_child: 'sales' });
 // @ts-expect-error GR1 default_child must be a child folder
 group({ title: 'x', icon: 'x', default_child: 'finance' });
@@ -524,8 +562,11 @@ id_of('no_such_model');
 
 // Selection inputs cross as ids and load complete admitted rows before a call body runs.
 const selected_call = automation({
-	description: 'Count selected orders', mode: 'call', policies: ['sales_rep'],
-	input: { orders: { kind: 'rows', of: 'orders' } }, output: { kind: 'int' },
+	description: 'Count selected orders',
+	mode: 'call',
+	policies: ['worker'],
+	input: { orders: { kind: 'rows', of: 'orders' } },
+	output: { kind: 'int' },
 	run: function* ({ orders }) {
 		is<Eq<typeof orders, readonly Row<'orders'>[]>>();
 		return orders.length;
@@ -534,7 +575,8 @@ const selected_call = automation({
 is<Eq<RunInput<typeof selected_call.spec>, { readonly orders: readonly Row<'orders'>[] }>>();
 // A loaded row is the write target as it is: it carries the revision the engine checks.
 automation({
-	description: 'Note selected orders', policies: ['sales_rep'],
+	description: 'Note selected orders',
+	policies: ['worker'],
 	input: { orders: { kind: 'rows', of: 'orders' } },
 	run: function* ({ orders }, ctx) {
 		yield* ctx.update.orders(orders.map((order) => ({ target: order, set: { note: 'checked' } })));
@@ -542,7 +584,7 @@ automation({
 });
 // @ts-expect-error rows inputs select readable models
 // prettier-ignore
-automation({ description: 'x', mode: 'call', policies: ['sales_rep'], input: { rows: { kind: 'rows', of: 'missing_model' } }, run: function* () {} });
+automation({ description: 'x', mode: 'call', policies: ['worker'], input: { rows: { kind: 'rows', of: 'missing_model' } }, run: function* () {} });
 
 // ── reactive triggers: top-level `batch`, narrowed `ctx.trigger` (`write` / `schedule`) ──
 automation({
@@ -553,7 +595,7 @@ automation({
 		{ model: 'customers', verbs: ['update'] }
 	],
 	batch: '2s',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	run: function* (input, ctx) {
 		if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'write') {
 			is<Eq<(typeof ctx.trigger.changes)[number]['model'], 'orders' | 'customers'>>();
@@ -561,7 +603,11 @@ automation({
 			if (first !== undefined) {
 				is<Eq<typeof first.id, Id<'orders'>>>();
 				is<Eq<typeof first.verb, 'create' | 'update'>>();
-				yield* ctx.schedule('render', { order: first.id }, { key: `order:${first.id}`, at: ctx.now });
+				yield* ctx.schedule(
+					'render',
+					{ order: first.id },
+					{ key: `order:${first.id}`, at: ctx.now }
+				);
 				// @ts-expect-error schedule input field type must match declared input
 				yield* ctx.schedule('render', { order: 123 }, { key: `order:${first.id}` });
 			}
@@ -576,7 +622,7 @@ automation({
 });
 automation({
 	description: 'Bad model in on trigger',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	on: [
 		// @ts-expect-error unknown model in on trigger
 		{ model: 'no_such_model', verbs: ['create'] }
@@ -585,7 +631,7 @@ automation({
 });
 automation({
 	description: 'Bad batch duration',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	on: [{ model: 'orders', verbs: ['create'] }],
 	// @ts-expect-error invalid batch duration
 	batch: '5x',
@@ -594,7 +640,7 @@ automation({
 automation({
 	description: 'Call automation has no ctx.wake',
 	mode: 'call',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	run: function* (_, ctx) {
 		// @ts-expect-error ctx.wake is only available on job automations
 		void ctx.wake;
@@ -602,4 +648,4 @@ automation({
 });
 // @ts-expect-error batch is only available on job automations
 // prettier-ignore
-automation({ description: 'Call automation has no batch', mode: 'call', batch: '2s', policies: ['sales_rep'], run: function* () {} });
+automation({ description: 'Call automation has no batch', mode: 'call', batch: '2s', policies: ['worker'], run: function* () {} });

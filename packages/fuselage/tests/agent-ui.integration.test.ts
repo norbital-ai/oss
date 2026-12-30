@@ -46,7 +46,13 @@ const manifest = Result.getOrThrow(
 				create: { columns: { quotes: ['title'] } }
 			}
 		},
-		policies: { rep: { description: 'Rep', grants: { quotes: { queries: { default: {} } } } } },
+		policies: {
+			rep: {
+				audience: 'member',
+				description: 'Rep',
+				grants: { quotes: { queries: { default: {} } } }
+			}
+		},
 
 		agent: { internal: 'Staff brief.', external: 'Customer brief.', skills: {} },
 		integrations: {},

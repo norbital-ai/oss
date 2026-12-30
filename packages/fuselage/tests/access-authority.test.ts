@@ -89,12 +89,14 @@ const m: EngineManifest = {
 	integrations: {},
 	policies: {
 		clerk: {
+			audience: 'member',
 			description: '',
 			grants: {
 				orders: { queries: { summary: { scopes: { orders: { region: { eq: 'south' } } } } } }
 			}
 		},
 		rep: {
+			audience: 'member',
 			description: '',
 			grants: {
 				orders: {
@@ -113,6 +115,7 @@ const m: EngineManifest = {
 		},
 		// a device reading only a named query, writing through it
 		counter: {
+			audience: 'member',
 			description: '',
 			grants: {
 				orders: {
@@ -121,24 +124,32 @@ const m: EngineManifest = {
 				}
 			}
 		},
-		auditor: { description: '', grants: { orders: { queries: { default: {} } } } },
+		auditor: {
+			audience: 'member',
+			description: '',
+			grants: { orders: { queries: { default: {} } } }
+		},
 		root_only: {
+			audience: 'member',
 			description: '',
 			grants: { orders: { queries: { default: { scopes: { orders: {} } } } } }
 		},
 		kiosk: {
+			audience: 'member',
 			description: '',
 			grants: {
 				employees: { update: { columns: { employees: ['face'] }, verdict: true } }
 			}
 		},
 		stamp: {
+			audience: 'member',
 			description: '',
 			grants: {
 				employees: { update: { verdict: true } }
 			}
 		},
 		desk: {
+			audience: 'member',
 			description: '',
 			grants: {}
 		}
@@ -244,6 +255,7 @@ describe('engine/access: Authority', () => {
 					policies: {
 						...m.policies,
 						over: {
+							audience: 'member',
 							description: '',
 							grants: {
 								orders: {
@@ -253,7 +265,7 @@ describe('engine/access: Authority', () => {
 								}
 							}
 						},
-						lurker: { description: '', grants: { orders: {} } }
+						lurker: { audience: 'member', description: '', grants: { orders: {} } }
 					}
 				};
 				const over = yield* compile_authority(
@@ -380,6 +392,7 @@ describe('engine/access: Authority', () => {
 					policies: {
 						...m.policies,
 						open: {
+							audience: 'member',
 							description: '',
 							grants: { orders: { queries: { default: {} }, update: { verdict: true } } }
 						}
@@ -500,20 +513,29 @@ describe('engine/access: Authority', () => {
 	);
 
 	it.effect(
-		'capabilities.personal_connections compiles native own-row sys_integration arms for internal members only',
+		'surface-owned personal connections compile native own-row sys_integration arms for internal members only',
 		() =>
 			Effect.gen(function* () {
 				const withPersonal: EngineManifest = {
 					...m,
+					workspace: {
+						...m.workspace,
+						personal_connections: [{ type: 'personal_whatsapp', policies: ['connector'] }]
+					},
 					integrations: {
-						gcal: { description: 'Calendar', driver: 'calendar', scope: 'personal' }
+						gcal: {
+							description: 'Calendar',
+							driver: 'calendar',
+							scope: 'personal',
+							policies: ['connector']
+						}
 					},
 					policies: {
 						...m.policies,
 						connector: {
+							audience: 'member',
 							description: 'Personal connections',
-							grants: {},
-							capabilities: { personal_connections: ['personal_whatsapp', 'gcal'] }
+							grants: {}
 						}
 					}
 				};
@@ -522,7 +544,7 @@ describe('engine/access: Authority', () => {
 					{ actor: member(), admin: false, policies: ['connector'] },
 					'staff'
 				);
-				expect(staff.capabilities.personal_connections).toEqual(['personal_whatsapp', 'gcal']);
+				expect(staff.capabilities.personal_connections).toEqual(['gcal', 'personal_whatsapp']);
 				const sys = required(staff.models.sys_integration);
 				expect(sys.read.default?.sys_integration).toEqual([
 					{
@@ -535,7 +557,7 @@ describe('engine/access: Authority', () => {
 									t: 'in',
 									field: 'integration',
 									negated: false,
-									args: ['personal_whatsapp', 'gcal']
+									args: ['gcal', 'personal_whatsapp']
 								}
 							]
 						}
@@ -594,6 +616,126 @@ describe('engine/access: Authority', () => {
 				);
 				expect(visitor.capabilities.personal_connections).toEqual([]);
 				expect(visitor.models.sys_integration).toBeUndefined();
+			})
+	);
+
+	it.effect(
+		'extends inherits grants, tools, and surface admission transitively; kiosk-only omits sys_team kernel; manifestAccess indexes both directions',
+		() =>
+			Effect.gen(function* () {
+				const { manifestAccess } = yield* Effect.promise(
+					() => import('../src/engine/access/manifest-access.ts')
+				);
+				const rich: EngineManifest = {
+					...m,
+					policies: {
+						...m.policies,
+						base_rep: {
+							audience: 'member',
+							description: 'Base rep',
+							grants: {
+								orders: { queries: { default: {} } }
+							},
+							tools: ['browser']
+						},
+						senior_rep: {
+							audience: 'member',
+							extends: ['base_rep'],
+							description: 'Senior rep',
+							grants: {
+								orders: { update: { moves: { status: ['draft->submitted'] } } }
+							}
+						},
+						floor_kiosk: {
+							audience: 'kiosk',
+							description: 'Shop floor kiosk',
+							grants: {
+								orders: { queries: { default: {} } }
+							}
+						},
+						bg_worker: {
+							audience: 'system',
+							description: 'Background worker',
+							grants: {
+								orders: { queries: { default: {} }, update: {} }
+							}
+						}
+					},
+					apps: {
+						sales: {
+							title: 'Sales',
+							description: 'Sales',
+							icon: 'lucide:store',
+							policies: ['base_rep', 'senior_rep'],
+							pages: {
+								list: { title: 'List' },
+								margins: { title: 'Margins', policies: ['senior_rep'] }
+							}
+						},
+						floor: {
+							title: 'Floor',
+							description: 'Floor kiosk',
+							icon: 'lucide:tablet',
+							shell: 'kiosk',
+							policies: ['floor_kiosk'],
+							launchers: ['senior_rep'],
+							pages: { scan: { title: 'Scan' } }
+						}
+					},
+					automations: {
+						recompute: {
+							description: 'Recompute',
+							policies: ['bg_worker'],
+							starters: ['senior_rep']
+						}
+					}
+				};
+
+				const senior = yield* compile_authority(
+					rich,
+					{ actor: member(), admin: false, policies: ['senior_rep'] },
+					'senior'
+				);
+				expect(senior.models.orders?.read.default).toBeDefined();
+				expect(senior.models.orders?.update.length).toBeGreaterThan(0);
+				expect(senior.capabilities.tools).toEqual(['browser']);
+				expect(senior.capabilities.apps).toContain('sales');
+				expect(senior.automations).toContain('recompute');
+
+				// Kiosk-only holder gets NO member kernel sys_team grant
+				const kioskAuth = yield* compile_authority(
+					rich,
+					{ actor: member(), admin: false, policies: ['floor_kiosk'] },
+					'kiosk'
+				);
+				expect(kioskAuth.models.orders?.read.default).toBeDefined();
+				expect(kioskAuth.models.sys_team).toBeUndefined();
+
+				// Authorities.policy compiles a standalone policy POV cleanly
+				const mockDb = TenantDb.typed({
+					read: () => Effect.succeed([{ rows: [], affected: 0 }]),
+					write: () => Effect.succeed({ rows: [], affected: 0 }),
+					transaction: () => Effect.die(new Error('unused'))
+				});
+				const auths = new Authorities(rich, 'r1');
+				const previewer = member();
+				if (previewer.kind !== 'member') throw new Error('expected member actor');
+				const previewSenior = yield* auths.policy(mockDb, previewer, 'senior_rep');
+				expect(previewSenior?.admin).toBe(false);
+				expect(previewSenior?.policies).toEqual(['senior_rep']);
+				expect(previewSenior?.capabilities.apps).toContain('sales');
+
+				// Bidirectional manifestAccess query
+				const access = manifestAccess(rich);
+				expect(access.policies.senior_rep?.extends).toEqual(['base_rep']);
+				expect(access.policies.senior_rep?.apps.sales).toEqual(['list', 'margins']);
+				expect(access.policies.base_rep?.apps.sales).toEqual(['list']);
+				expect(access.policies.senior_rep?.launchable_kiosks).toEqual(['floor']);
+				expect(access.policies.floor_kiosk?.executed_kiosks).toEqual(['floor']);
+				expect(access.policies.senior_rep?.automations).toEqual(['recompute']);
+				expect(access.surfaces.pages['sales/margins']).toEqual(['senior_rep']);
+				expect(access.surfaces.kiosks.floor?.policies).toEqual(['floor_kiosk']);
+				expect(access.surfaces.kiosks.floor?.launchers).toEqual(['senior_rep']);
 			})
 	);
 });

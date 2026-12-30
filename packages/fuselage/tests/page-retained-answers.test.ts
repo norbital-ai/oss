@@ -52,9 +52,7 @@ describe('page retained answers', () => {
 				});
 				expect(pending()).toBe(31);
 				const taken = yield* Effect.forEach(keys(100), (key) => retained.take(key));
-				expect(taken).toEqual(
-					keys(100).map((_, i) => (i < 69 ? undefined : { value: large(i) }))
-				);
+				expect(taken).toEqual(keys(100).map((_, i) => (i < 69 ? undefined : { value: large(i) })));
 				expect(pending()).toBe(0);
 			})
 		)

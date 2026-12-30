@@ -18,9 +18,15 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {},
 		integrations: {},
-		policies: { staff: { description: 'Staff', capabilities: { apps: ['ops'] }, grants: {} } },
+		policies: { staff: { audience: 'member', description: 'Staff', grants: {} } },
 		apps: {
-			ops: { title: 'Ops', description: 'Ops', icon: 'i', pages: { home: { title: 'Home' } } }
+			ops: {
+				title: 'Ops',
+				description: 'Ops',
+				icon: 'i',
+				policies: ['staff'],
+				pages: { home: { title: 'Home' } }
+			}
 		},
 		automations: {
 			classify: {

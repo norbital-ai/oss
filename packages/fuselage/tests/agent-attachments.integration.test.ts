@@ -45,7 +45,11 @@ const manifest = Result.getOrThrow(
 			}
 		},
 		policies: {
-			inspector: { description: 'Inspectors', grants: { photos: { queries: { default: {} } } } }
+			inspector: {
+				audience: 'member',
+				description: 'Inspectors',
+				grants: { photos: { queries: { default: {} } } }
+			}
 		},
 		agent: { internal: 'Staff brief.', skills: {} },
 		integrations: {},

@@ -58,6 +58,7 @@ const manifest = {
 	},
 	policies: {
 		feeds: {
+			audience: 'member',
 			description: 'Writes synced rows',
 			grants: Object.fromEntries(
 				['orders', 'lines', 'stock'].map((model) => [
@@ -67,6 +68,7 @@ const manifest = {
 			)
 		},
 		asker: {
+			audience: 'member',
 			description: 'Asks for a place',
 			grants: { places: { queries: { default: {} }, create: { verdict: true } } }
 		}

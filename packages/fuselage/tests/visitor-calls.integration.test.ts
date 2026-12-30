@@ -31,13 +31,13 @@ const manifest = Result.getOrThrow(
 		exposures: { deliveries: { queries: { default: { deliveries: { fields: 'all' } } } } },
 		integrations: {},
 		policies: {
-			// the build refuses the job it names; the host refuses it too
 			tracking: {
+				audience: 'visitor',
 				description: 'Track a delivery by its token',
-				grants: {},
-				capabilities: { automations: ['track', 'resync'] }
+				grants: {}
 			},
 			tracker: {
+				audience: 'system',
 				description: 'What tracking reads',
 				grants: { deliveries: { queries: { default: {} } } }
 			}
@@ -48,7 +48,8 @@ const manifest = Result.getOrThrow(
 				description: 'The delivery a token names',
 				input: { token: { kind: 'text' } },
 				output: { kind: 'object', fields: { number: { kind: 'text' } } },
-				policies: ['tracker']
+				policies: ['tracker'],
+				starters: ['tracking']
 			},
 			list: {
 				mode: 'call',
@@ -56,7 +57,8 @@ const manifest = Result.getOrThrow(
 				output: { kind: 'text' },
 				policies: ['tracker']
 			},
-			resync: { description: 'A job', policies: ['tracker'] }
+			// the build refuses a visitor starter on a job; the host refuses it too
+			resync: { description: 'A job', policies: ['tracker'], starters: ['tracking'] }
 		},
 		custom_fields: {},
 		agent: { skills: {} },

@@ -36,22 +36,22 @@ A file whose name has a `server` part (`pricing.server.ts`, `server.ts`), or tha
 
 A model page is its view: no heading card, paragraph or button row above it.
 
-| Thing                        | Home                                                                                                                         |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| App identity                 | `+app.ts` `title`, `description`, `icon`, `banner`: the hero, the same on every page of the app                              |
-| Page identity                | `AppShell` `title` (the browser tab) and `description`; in the hero only on a visitor's page                                 |
-| Page-wide scope              | `AppShell` `actions` (one picker set every tab reads; scope status inside `Combobox` `badge`)                                |
-| View-local display control   | `toolbar.controls` (never scope, never view switching); one choice of a few is a `SegmentedControl`                          |
-| Model action, export, report | `toolbar.actions` (`zaps` dual-lightning outside lists) or a model file sync                                                    |
-| Single-record lifecycle move | `RecordShell` `record_actions` (`zap` single-lightning in header directly left of History; native Delete included automatically)  |
-| Create, filter, paging       | `toolbar.new` (`RecordShell mode="create"`), the toolbar popover (`where` fixed, `initial_filter` default), the table footer |
+| Thing                        | Home                                                                                                                             |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| App identity                 | `+app.ts` `title`, `description`, `icon`, `banner`: the hero, the same on every page of the app                                  |
+| Page identity                | `AppShell` `title` (the browser tab) and `description`; in the hero only on a visitor's page                                     |
+| Page-wide scope              | `AppShell` `actions` (one picker set every tab reads; scope status inside `Combobox` `badge`)                                    |
+| View-local display control   | `toolbar.controls` (never scope, never view switching); one choice of a few is a `SegmentedControl`                              |
+| Model action, export, report | `toolbar.actions` (`zaps` dual-lightning outside lists) or a model file sync                                                     |
+| Single-record lifecycle move | `RecordShell` `record_actions` (`zap` single-lightning in header directly left of History; native Delete included automatically) |
+| Create, filter, paging       | `toolbar.new` (`RecordShell mode="create"`), the toolbar popover (`where` fixed, `initial_filter` default), the table footer     |
 
 - The toolbar is one row: a 1–3 word title in plain words, ⓘ `description` explaining the view, view-local controls flush left (`toolbar.controls`), view switchers or tab-local period/date scope pickers in `toolbar.trailing` flush right (beside `+ New` when present), `+ New` flush right. Never hand-roll search, `<select>` or action bars.
 - Phone hero collapses to one line (title, info button, `actions` popover that stays mounted while closed).
 
 ## The ⚡ menu and mutations
 
-- `⚡` holds every model-level action: Sync now (`capabilities.syncs`), file sync Import/Export/Template, and author `toolbar.actions`. Bulk Edit and Delete appear in the selection footer once rows are selected.
+- `⚡` holds every model-level action: Sync now (`sync.starters`), file sync Import/Export/Template, and author `toolbar.actions`. Bulk Edit and Delete appear in the selection footer once rows are selected.
 - Standalone buttons run through `const save = use_act(ctx)` and `onclick={() => save.run(ctx.run('name', input))}` (an Effect not run writes nothing). A chain (upload, write, follow-up) is one Effect passed to `save.run`: `save.pending` covers all of it, `then` receives its success, `catch` its typed failure (already toasted); never `fork` it with your own busy state. Custom record-header actions pass outcomes to `notify_outcome`.
 - Print a page failure as it is: `.error.message` of a read, a write or `ctx.run` is one or two sentences for the person, in their language (a lost connection, a conflict, no permission, a fault of ours, a write to check before repeating), with no id or code, naming fields by `models.<model>.fields.<field>`; `ctx.refuse` keeps its own words. Never map tags to texts or add a prefix of your own. Outside production the console holds what the platform said; `call.failed` and `read.failed` in Logs hold why.
 - `toolbar.actions` items (`icon`, `name`, `description?`, `run(selected)`, `requires_selection?`, `disabled?`) return nothing (closes the menu), an Effect (spinner, then Done or inline + toast failure), a write (toasts committed / `pending_approval`) or `ctx.run` (live `RunStatus` under the toolbar). Never manage spinners or toasts by hand.

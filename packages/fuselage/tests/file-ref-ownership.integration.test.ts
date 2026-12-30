@@ -28,6 +28,7 @@ const manifest = {
 	},
 	policies: {
 		own: {
+			audience: 'member',
 			description: 'Own documents',
 			grants: {
 				docs: {
@@ -35,15 +36,15 @@ const manifest = {
 					create: {},
 					update: {}
 				}
-			},
-			capabilities: { automations: ['ingest'] }
+			}
 		}
 	},
 	automations: {
 		ingest: {
 			description: 'Reads the given file',
 			input: { file },
-			policies: ['own']
+			policies: ['own'],
+			starters: ['own']
 		}
 	},
 	integrations: {},

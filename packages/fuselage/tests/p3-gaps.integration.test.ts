@@ -43,12 +43,12 @@ const manifest = Result.getOrThrow(
 		},
 		policies: {
 			p: {
+				audience: 'member',
 				description: 'P',
-				grants: { docs: { queries: { default: {} }, create: {}, update: {} } },
-				capabilities: { automations: ['tidy'] }
+				grants: { docs: { queries: { default: {} }, create: {}, update: {} } }
 			}
 		},
-		automations: { tidy: { description: 'Tidy', policies: ['p'] } },
+		automations: { tidy: { description: 'Tidy', policies: ['p'], starters: ['p'] } },
 		integrations: {},
 		apps: {},
 		custom_fields: {},

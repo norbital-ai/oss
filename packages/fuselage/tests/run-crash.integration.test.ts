@@ -24,12 +24,12 @@ const manifest = {
 	},
 	policies: {
 		ops: {
+			audience: 'member',
 			description: 'Ops',
-			grants: { logs: { queries: { default: {} }, create: {} } },
-			capabilities: { automations: ['note'] }
+			grants: { logs: { queries: { default: {} }, create: {} } }
 		}
 	},
-	automations: { note: { description: 'Writes a log line', policies: ['ops'] } },
+	automations: { note: { description: 'Writes a log line', policies: ['ops'], starters: ['ops'] } },
 	integrations: {},
 	apps: {},
 	custom_fields: {},

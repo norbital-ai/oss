@@ -11,6 +11,11 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	import type {
 		OrderByOf,
 		Page,
+		PolicyColumnsIn,
+		PolicyOf,
+		PolicyRowIn,
+		PolicyTableSourceOf,
+		PolicyWhereOf,
 		Row,
 		SourceColumns,
 		SourceRow,
@@ -93,20 +98,25 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 			context?: MatrixAggregationContext
 		) => MatrixAggregationResult;
 	};
-	/** Typed by the source `of` names, including the native row and authored column field types. */
-	export type TableProps<S = TableSource, R extends Values = RowIn<S>, K = ColumnsIn<S>> = {
+	/** Typed by the source `of` names and policy context `ctx`, including shared columns and scoped `where` guards. */
+	export type TableProps<
+		S = TableSource,
+		R extends Values = RowIn<S>,
+		K = ColumnsIn<S>,
+		Ctx extends UiContext = UiContext
+	> = {
 		/** The page context (`ctx`), passed whole. */
-		ctx: UiContext;
+		ctx: Ctx;
 		/** The rows: a model name (paged, filtered and sorted by the host, read in the viewer's query: `default` when held, else the first named query they hold), or a local array. */
-		of: S & TableSource<R & Partial<K>>;
+		of: PolicyTableSourceOf<S, R, K, PolicyOf<Ctx>>;
 		/** The columns in order. Default: every field the model exposes to the viewer. */
 		columns?: readonly Col<R, K>[];
 		/** The author's fixed scope: ANDed under every viewer filter, shown read-only in the view popover, never clearable. */
-		where?: S extends string ? WhereOf<S> : Where;
+		where?: S extends string ? WhereOf<S> & PolicyWhereOf<S, PolicyOf<Ctx>> : Where;
 		/** A fixed scope ANDed under every reader filter like `where`, but not shown in the view popover. */
-		hidden_where?: S extends string ? WhereOf<S> : Where;
+		hidden_where?: S extends string ? WhereOf<S> & PolicyWhereOf<S, PolicyOf<Ctx>> : Where;
 		/** Seed rows of the view popover the viewer may edit or clear; a cleared choice is kept in the URL. */
-		initial_filter?: S extends string ? WhereOf<S> : Where;
+		initial_filter?: S extends string ? WhereOf<S> & PolicyWhereOf<S, PolicyOf<Ctx>> : Where;
 		/** The initial sort; a viewer's sort replaces it and clearing restores it. */
 		order_by?: S extends string ? OrderByOf<S> : OrderBy;
 		/** Rows per page (default 25); the viewer's choice in the footer replaces it and is remembered. */
@@ -190,7 +200,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	};
 </script>
 
-<script lang="ts" generics="S extends TableSource">
+<script lang="ts" generics="S extends TableSource, Ctx extends UiContext = UiContext">
 	import { format_value as show } from '../kinds/kind.js';
 	import { recordText } from '../kinds/record-text.js';
 	import { in_language } from '../i18n.js';
@@ -351,7 +361,12 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		group_by,
 		reorder_by,
 		selection_matrix_aggregation
-	}: TableProps<S, RowIn<S>, ColumnsIn<S>> = $props();
+	}: TableProps<
+		S,
+		PolicyRowIn<S, PolicyOf<Ctx>>,
+		PolicyColumnsIn<S, PolicyOf<Ctx>>,
+		Ctx
+	> = $props();
 	const client = $derived(optional_fuselage_of(ctx));
 	if (untrack(() => client === undefined && !localSource(of)))
 		throw new Error('A view needs the shell: pass the page ctx with its ui.fuselage.');

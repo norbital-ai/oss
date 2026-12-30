@@ -54,13 +54,19 @@ const manifest = Result.getOrThrow(
 		},
 		policies: {
 			staff: {
+				audience: 'member',
 				description: 'Staff',
-				capabilities: { apps: ['ops'] },
 				grants: { contacts: { queries: { default: {} }, create: {} } }
 			}
 		},
 		apps: {
-			ops: { title: 'Ops', description: 'Ops', icon: 'i', pages: { home: { title: 'Home' } } }
+			ops: {
+				title: 'Ops',
+				description: 'Ops',
+				icon: 'i',
+				policies: ['staff'],
+				pages: { home: { title: 'Home' } }
+			}
 		},
 		automations: {
 			nightly: { description: 'Nightly job', on: [{ cron: '0 3 1 1 *' }], policies: ['staff'] },

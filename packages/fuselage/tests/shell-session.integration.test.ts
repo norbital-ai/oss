@@ -195,6 +195,7 @@ describe('the session cookie', () => {
 							},
 							policies: {
 								viewer: {
+									audience: 'member',
 									description: 'Visible photos',
 									grants: {
 										photos: {
@@ -215,6 +216,7 @@ describe('the session cookie', () => {
 									title: 'Internal',
 									description: 'Private app',
 									icon: 'x',
+									policies: 'admin',
 									pages: { home: { title: 'Home' } }
 								},
 								lobby: {

@@ -82,6 +82,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		rostering: {
+			audience: 'member',
 			description: 'Creates and imports roster days for lead review',
 			grants: {
 				people: { queries: { default: {} } },
@@ -94,6 +95,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		lead: {
+			audience: 'member',
 			description: 'Approves roster days',
 			grants: {
 				people: { queries: { default: {} } },

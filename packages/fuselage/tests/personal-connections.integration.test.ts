@@ -15,7 +15,11 @@ const integrationId = Schema.decodeUnknownSync(id_of('sys_integration'));
 const manifest: EngineManifest = Result.getOrThrow(
 	decode_manifest({
 		needs: [],
-		workspace: { tz: 'UTC', locale: 'en' },
+		workspace: {
+			tz: 'UTC',
+			locale: 'en',
+			personal_connections: [{ type: 'personal_whatsapp', policies: ['connector'] }]
+		},
 		models: {},
 		relationships: {},
 		exposures: {},
@@ -24,6 +28,7 @@ const manifest: EngineManifest = Result.getOrThrow(
 				description: 'Personal Google Calendar',
 				driver: 'calendar',
 				scope: 'personal',
+				policies: ['connector'],
 				configuration: { calendars: { kind: 'text', many: true, default: ['primary'] } }
 			},
 			desk_mail: {
@@ -37,11 +42,12 @@ const manifest: EngineManifest = Result.getOrThrow(
 		},
 		policies: {
 			connector: {
+				audience: 'member',
 				description: 'Connect personal WhatsApp and calendar',
-				grants: {},
-				capabilities: { personal_connections: ['personal_whatsapp', 'gcal'] }
+				grants: {}
 			},
 			reader: {
+				audience: 'member',
 				description: 'Read all integration rows',
 				grants: {
 					sys_integration: { queries: { default: {} } }

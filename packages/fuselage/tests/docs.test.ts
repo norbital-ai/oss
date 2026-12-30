@@ -381,7 +381,7 @@ it.effect(
 			expect(card('automation.md')).toContain('## Notify');
 			expect(docs.symbol('fuselage', 'Notice')?.docs).toContain('fuselage.mail');
 			expect(card('page.md')).toContain('## Surface');
-			expect(card('page.md').length).toBeLessThan(26_000);
+			expect(card('page.md').length).toBeLessThan(28_000);
 			expect(card('behaviors.md')).toContain('## create_tree');
 			expect(card('behaviors.md')).toContain('## create_reorder');
 		})

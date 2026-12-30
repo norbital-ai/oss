@@ -70,6 +70,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		erp_sync: {
+			audience: 'member',
 			description: 'ERP sync',
 			grants: {
 				orders: { queries: { default: {} }, create: {}, update: {}, delete: {} },

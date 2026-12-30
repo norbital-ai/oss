@@ -13,7 +13,9 @@ const manifest: EngineManifest = {
 	models: {},
 	relationships: {},
 	exposures: {},
-	policies: { server: { description: 'Server configuration fixture', grants: {} } },
+	policies: {
+		server: { audience: 'member', description: 'Server configuration fixture', grants: {} }
+	},
 	automations: { check: { description: 'Check server configuration', policies: ['server'] } },
 	integrations: {},
 	apps: {},

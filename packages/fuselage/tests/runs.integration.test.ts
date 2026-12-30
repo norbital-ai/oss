@@ -99,12 +99,13 @@ const base: EngineManifest = {
 	agent: { skills: {} },
 	policies: {
 		ops: {
+			audience: 'member',
 			description: 'Ops',
-			grants: { quotes: { queries: { default: {} }, create: {}, update: {}, delete: {} } },
-			capabilities: { automations: ['classify'] }
+			grants: { quotes: { queries: { default: {} }, create: {}, update: {}, delete: {} } }
 		},
 		// a writer that reads the `titles` query only: its effects see the rows it wrote as that query
 		clerk: {
+			audience: 'member',
 			description: 'Write quotes, read their titles',
 			grants: {
 				quotes: {
@@ -116,26 +117,29 @@ const base: EngineManifest = {
 			}
 		},
 		limited: {
+			audience: 'member',
 			description: 'Read quote titles and start a manual review',
-			grants: { quotes: { queries: { titles: {} } } },
-			capabilities: { automations: ['review'] }
+			grants: { quotes: { queries: { titles: {} } } }
 		},
 		writer: {
+			audience: 'member',
 			description: 'Write quotes; starts nothing',
 			grants: { quotes: { queries: { default: {} }, create: {} } }
 		},
 		// a writer that reads no query of quotes: its effects see its own write as stored
 		blind: {
+			audience: 'member',
 			description: 'Create quotes, read none',
 			grants: { quotes: { create: {} } }
 		},
 		starter: {
+			audience: 'member',
 			description: 'Starts a retitle',
-			grants: {},
-			capabilities: { automations: ['retitle'] }
+			grants: {}
 		},
 		// the requestor's own quotes: in a run the requestor is the system identity, which owns none
 		own: {
+			audience: 'member',
 			description: "Retitle the requestor's quotes",
 			grants: {
 				quotes: {
@@ -163,13 +167,15 @@ const base: EngineManifest = {
 					many: true
 				}
 			},
-			policies: ['limited']
+			policies: ['limited'],
+			starters: ['limited']
 		},
 		pair: { description: 'Two independent reviews', policies: ['ops'], concurrency: { max: 2 } },
 		wide: { description: 'A research batch', policies: ['ops'], concurrency: { max: 64 } },
 		classify: {
 			description: 'Re-queues itself while work is left',
 			policies: ['ops'],
+			starters: ['ops'],
 			output: { kind: 'json' }
 		},
 		flaky: {
@@ -181,7 +187,8 @@ const base: EngineManifest = {
 		retitle: {
 			description: "Retitle the requestor's quote",
 			input: { quote: { kind: 'text' }, revision: { kind: 'int' } },
-			policies: ['own']
+			policies: ['own'],
+			starters: ['starter']
 		}
 	}
 };

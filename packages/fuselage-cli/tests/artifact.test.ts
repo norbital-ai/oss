@@ -49,11 +49,15 @@ it.effect('selects public SSR routes by audience, independently of portal chrome
 			public_page_keys({
 				...manifest,
 				apps: {
-					internal: { ...app, pages: { home: { title: 'Home', portal: true } } },
+					internal: {
+						...app,
+						policies: ['staff'],
+						pages: { home: { title: 'Home', portal: true } }
+					},
 					site: { ...app, audience: { public: ['visitors'] } },
-					portal: { ...app, audience: 'external' },
-					shared: { ...app, audience: 'all' },
-					'kiosk/clock': { ...app, audience: 'external' },
+					portal: { ...app, audience: 'external', policies: ['customers'] },
+					shared: { ...app, audience: 'all', policies: ['staff', 'customers'] },
+					'kiosk/clock': { ...app, audience: 'external', policies: ['customers'] },
 					private: { ...app, shell: 'kiosk', policies: ['kiosk'] },
 					clock: { ...app, shell: 'kiosk', audience: { public: ['kiosk'] } },
 					account: { ...app, shell: 'kiosk', audience: 'external', policies: ['kiosk'] },
@@ -74,12 +78,16 @@ it.effect('selects public SSR routes by audience, independently of portal chrome
 
 const publicManifest: EngineManifest = {
 	...manifest,
+	policies: {
+		customers: { audience: 'external', description: 'Customers', grants: {} }
+	},
 	apps: {
 		site: {
 			title: 'Site',
 			description: 'Example',
 			icon: 'lucide:globe',
 			audience: 'external',
+			policies: ['customers'],
 			pages: { home: { title: 'Home' } }
 		}
 	}

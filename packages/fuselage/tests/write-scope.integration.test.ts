@@ -27,6 +27,7 @@ const manifest = {
 	},
 	policies: {
 		staff: {
+			audience: 'member',
 			description: 'Everyone’s card; one’s own record',
 			grants: {
 				people: {
@@ -35,20 +36,20 @@ const manifest = {
 					update: { columns: { people: ['phone'] } },
 					delete: {}
 				}
-			},
-			capabilities: { automations: ['call'] }
+			}
 		},
 		directory: {
+			audience: 'member',
 			description: 'Everyone’s card only',
-			grants: { people: { queries: { card: {} } } },
-			capabilities: { automations: ['call'] }
+			grants: { people: { queries: { card: {} } } }
 		}
 	},
 	automations: {
 		call: {
 			description: 'Calls a person',
 			input: { person: { kind: 'ref', to: 'people' } },
-			policies: ['staff']
+			policies: ['staff'],
+			starters: ['staff', 'directory']
 		}
 	},
 	integrations: {},

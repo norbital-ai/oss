@@ -24,8 +24,8 @@ const manifest: EngineManifest = {
 	exposures: { documents: { queries: { default: { documents: { fields: 'all' } } } } },
 	policies: {
 		starter: {
+			audience: 'member',
 			description: 'Start with a readable document',
-			capabilities: { automations: ['inspect'] },
 			grants: {
 				documents: { queries: { default: { scopes: { documents: { visible: { eq: true } } } } } }
 			}
@@ -36,7 +36,8 @@ const manifest: EngineManifest = {
 			description: 'Inspect the admitted document after dequeue',
 			input: { document: { kind: 'ref', to: 'documents', where: { ready: { eq: true } } } },
 			output: { kind: 'text' },
-			policies: ['starter']
+			policies: ['starter'],
+			starters: ['starter']
 		}
 	}
 };

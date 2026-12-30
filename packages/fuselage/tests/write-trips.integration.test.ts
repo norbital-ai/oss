@@ -54,10 +54,15 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		requester: {
+			audience: 'member',
 			description: 'Requests item creation',
 			grants: { items: { queries: { default: {} }, create: { verdict: true } } }
 		},
-		reviewer: { description: 'Reviews', grants: { items: { queries: { default: {} } } } }
+		reviewer: {
+			audience: 'member',
+			description: 'Reviews',
+			grants: { items: { queries: { default: {} } } }
+		}
 	}
 };
 const guest = program(`export default {

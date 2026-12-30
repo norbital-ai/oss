@@ -27,6 +27,7 @@ describe('runtime declarations', () => {
 				title: 'Portal',
 				description: 'Portal',
 				icon: 'x',
+				audience: { public: ['portal_visitor'] },
 				pages: { tickets: { title: 'Tickets' } }
 			}).pages.tickets.title
 		).toBe('Tickets');
@@ -35,7 +36,8 @@ describe('runtime declarations', () => {
 		expect(declared.spec).toBe(rt.nightly.spec);
 		expect(original(declared.body)).toBe(rt.nightly.spec.run);
 		const submitted = automation(rt.orders_submit.spec);
-		expect(submitted.spec.policies).toEqual(['sales_rep']);
+		expect(submitted.spec.policies).toEqual(['worker']);
+		expect(submitted.spec.starters).toEqual(['sales_rep']);
 		expect(original(submitted.body)).toBe(rt.orders_submit.spec.run);
 	});
 

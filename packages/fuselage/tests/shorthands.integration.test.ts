@@ -134,6 +134,7 @@ describe('Phase 4A authoring shorthands', () => {
 			}
 		};
 		loaded.policy['reader'] = {
+			audience: 'member',
 			description: 'Read default + slim',
 			grants: {
 				docs: {
@@ -143,6 +144,7 @@ describe('Phase 4A authoring shorthands', () => {
 			}
 		};
 		loaded.policy['scoped_crud'] = {
+			audience: 'member',
 			description: 'CRUD with explicit overrides',
 			grants: {
 				docs: {
@@ -157,6 +159,7 @@ describe('Phase 4A authoring shorthands', () => {
 			}
 		};
 		loaded.policy['all_but'] = {
+			audience: 'member',
 			description: 'Every declared field but one',
 			grants: { docs: { read: true, update: { fields: { exclude: ['secret'] } } } }
 		};
@@ -179,6 +182,7 @@ describe('Phase 4A authoring shorthands', () => {
 			columns: { docs: ['title', 'owner'] }
 		});
 		loaded.policy['all_but'] = {
+			audience: 'member',
 			description: 'An unknown excluded field',
 			grants: { docs: { read: true, update: { fields: { exclude: ['missing'] } } } }
 		};
@@ -241,6 +245,7 @@ describe('Phase 4A authoring shorthands', () => {
 						}
 					};
 					loaded.policy['reader'] = {
+						audience: 'member',
 						description: 'Read-only via read: true',
 						grants: {
 							projects: { read: true },
@@ -248,6 +253,7 @@ describe('Phase 4A authoring shorthands', () => {
 						}
 					};
 					loaded.policy['full_crud'] = {
+						audience: 'member',
 						description: 'Full CRUD via crud: true',
 						grants: {
 							projects: { crud: true },
@@ -255,6 +261,7 @@ describe('Phase 4A authoring shorthands', () => {
 						}
 					};
 					loaded.policy['owner_guarded'] = {
+						audience: 'member',
 						description: 'Declarative write/delete where without guest verdicts',
 						grants: {
 							projects: { read: true },
@@ -289,6 +296,7 @@ describe('Phase 4A authoring shorthands', () => {
 						}
 					};
 					loaded.policy['default_refuse'] = {
+						audience: 'member',
 						description: 'Declarative delete where without explicit refuse key',
 						grants: {
 							tickets: {
@@ -465,10 +473,12 @@ describe('Phase 4A authoring shorthands', () => {
 					};
 					const own = { owner: { eq: { var: 'actor.id' } } } as const;
 					loaded.policy['reader'] = {
+						audience: 'member',
 						description: 'Every note',
 						grants: { notes: { read: true } }
 					};
 					loaded.policy['writer'] = {
+						audience: 'member',
 						description: 'Writes their own notes, and reads no other',
 						grants: {
 							notes: {
@@ -544,6 +554,7 @@ describe('Phase 4A authoring shorthands', () => {
 						}
 					};
 					loaded.policy['rel_guarded'] = {
+						audience: 'member',
 						description: 'Declarative relation where on create and update',
 						grants: {
 							projects: { read: true },
@@ -559,6 +570,7 @@ describe('Phase 4A authoring shorthands', () => {
 						}
 					};
 					loaded.policy['bad_create_many'] = {
+						audience: 'member',
 						description: 'Unsupported count/many relation predicate on create where',
 						grants: {
 							projects: {

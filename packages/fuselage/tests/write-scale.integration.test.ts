@@ -95,6 +95,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		clerk: {
+			audience: 'member',
 			description: 'Keeps items, regions and sites',
 			grants: {
 				boxes: { queries: { default: {} } },
@@ -102,10 +103,10 @@ const manifest: EngineManifest = {
 				regions: { queries: { default: {} }, update: {} },
 				sites: { queries: { default: {} }, update: {} },
 				visits: { queries: { default: {} } }
-			},
-			capabilities: { automations: ['tally'] }
+			}
 		},
 		rostering: {
+			audience: 'member',
 			description: 'Adds items, each held for a lead',
 			grants: {
 				boxes: { queries: { default: {} } },
@@ -113,6 +114,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		lead: {
+			audience: 'member',
 			description: 'Approves items',
 			grants: {
 				boxes: { queries: { default: {} } },
@@ -122,7 +124,12 @@ const manifest: EngineManifest = {
 		}
 	},
 	automations: {
-		tally: { description: 'Tallies', input: { n: { kind: 'int' } }, policies: ['clerk'] },
+		tally: {
+			description: 'Tallies',
+			input: { n: { kind: 'int' } },
+			policies: ['clerk'],
+			starters: ['clerk']
+		},
 		remind: {
 			description: 'Reminds of each visit yearly, at eight in its region',
 			policies: ['clerk'],

@@ -15,10 +15,11 @@ import {
 import type { ViewNames } from '../../src/decl/ctx.ts';
 import type { CreateInput, Id, ListRow, Row, StartInput } from '../../src/index.ts';
 import type { AutomationName } from '../../src/decl/names.ts';
-import type { PageContext } from '../../src/page/index.ts';
+import type { AdminPageContext, PageContext } from '../../src/page/index.ts';
 import './registry.ts';
 
-declare const ctx: PageContext;
+declare const ctx: AdminPageContext;
+declare const bare: PageContext;
 declare const ui: UiContext;
 
 expectTypeOf<Workspace['names']>().toEqualTypeOf<ViewNames>();
@@ -31,7 +32,13 @@ expectTypeOf<InsertOf<'orders'>>().toEqualTypeOf<CreateInput<'orders'>>();
 declare const order: Id<'orders'>;
 declare const site: Row<'sites'>;
 
-Form(null, { ctx: ui, of: 'sites', mode: 'view', record: site, fields: ['name', 'rating', 'checklist'] });
+Form(null, {
+	ctx: ui,
+	of: 'sites',
+	mode: 'view',
+	record: site,
+	fields: ['name', 'rating', 'checklist']
+});
 Form(null, { ctx: ui, of: { automation: 'render' }, values: { order }, fields: ['order'] });
 Form(null, { ctx: ui, of: { automation: 'body' }, values: { n: 1 }, fields: ['n'] });
 // @ts-expect-error An unknown model never falls back to an arbitrary string.
@@ -72,3 +79,5 @@ ctx.query.sites({ name: 'default', limit: 1 }).pipe(
 		Table(null, { ctx: ui, of: sites.rows, columns: ['due'] });
 	})
 );
+// @ts-expect-error Bare PageContext has zero data grants until parameterized or narrowed.
+bare.query.sites({ name: 'default', limit: 1 });

@@ -27,7 +27,7 @@ const manifest = {
 			queries: { default: { orders: { fields: 'all' } } },
 			create: { columns: { orders: ['name'] } },
 			update: { columns: { orders: ['name'] } },
-			syncs: { erp: { with: 'erp', policies: ['keeper'], read: true } }
+			syncs: { erp: { with: 'erp', policies: ['keeper'], starters: ['keeper'], read: true } }
 		}
 	},
 	integrations: {
@@ -47,8 +47,8 @@ const manifest = {
 	},
 	policies: {
 		keeper: {
+			audience: 'member',
 			description: 'Keeps the connections running',
-			capabilities: { syncs: ['orders.erp'] },
 			grants: {
 				orders: { queries: { default: {} }, create: {}, update: {} },
 				sys_integration: {
@@ -58,6 +58,7 @@ const manifest = {
 			}
 		},
 		reader: {
+			audience: 'member',
 			description: 'Reads how the connections stand',
 			grants: {
 				orders: { queries: { default: {} } },
@@ -65,14 +66,24 @@ const manifest = {
 			}
 		},
 		starter: {
+			audience: 'member',
 			description: 'Starts them',
-			capabilities: { automations: ['keep', 'look'] },
 			grants: {}
 		}
 	},
 	automations: {
-		keep: { description: 'keep', policies: ['keeper'], output: { kind: 'json' } },
-		look: { description: 'look', policies: ['reader'], output: { kind: 'json' } },
+		keep: {
+			description: 'keep',
+			policies: ['keeper'],
+			starters: ['starter'],
+			output: { kind: 'json' }
+		},
+		look: {
+			description: 'look',
+			policies: ['reader'],
+			starters: ['starter'],
+			output: { kind: 'json' }
+		},
 		down: {
 			description: 'Listens for a connection that goes down',
 			policies: ['reader'],

@@ -37,6 +37,7 @@
 
 <script lang="ts">
 	import { page_live_mode } from '../page/fuselage.ts';
+	import { PolicyRevokedError } from '../page/policy-narrowing.ts';
 	import { discard_stream } from '../page/preboot.ts';
 	import { ReadFailed } from '../decl/errors.ts';
 	import { view_client } from '../page/view-client.ts';
@@ -954,6 +955,10 @@
 				billing_paused: () => {
 					billingPaused = true;
 				},
+				on_policy_revoked: () => {
+					toast.info(t('Your permissions changed. Refreshing…'));
+					requestLoad?.(publicApp, kioskRoute);
+				},
 				...(config.fetch === undefined ? {} : { fetch: config.fetch }),
 				...(config.open_stream === undefined ? {} : { open_stream: config.open_stream }),
 				first_batch: Deferred.await(pageOpened)
@@ -1469,8 +1474,22 @@
 		const res = yield* api.settings();
 		return res.teams.map((x) => ({ id: String(x['id']), name: String(x['name'] ?? x['id']) }));
 	});
+	const previewablePolicies = Effect.fn('Shell.previewablePolicies')(function* () {
+		const res = yield* api.settings();
+		return res.policy_catalogue
+			.filter((policy) => policy.audience !== 'system')
+			.map((policy) => ({ name: policy.name, audience: policy.audience }));
+	});
 	const previewTeam = Effect.fn('Shell.previewTeam')(function* (team: string) {
 		const r = yield* Effect.result(api.preview({ team }));
+		if (r._tag === 'Failure') {
+			toast.error(t(r.failure.message));
+			return;
+		}
+		location.reload();
+	});
+	const previewPolicy = Effect.fn('Shell.previewPolicy')(function* (policy: string) {
+		const r = yield* Effect.result(api.preview({ policy }));
 		if (r._tag === 'Failure') {
 			toast.error(t(r.failure.message));
 			return;
@@ -1604,10 +1623,17 @@
 			{#snippet failed(error)}
 				<span hidden {@attach initialPageMounted}></span>
 				<Center>
-					<p role="alert">
-						{t('The page could not be rendered.')}
-						{error instanceof Error ? error.message : String(error)}
-					</p>
+					{#if error instanceof PolicyRevokedError}
+						<Stack gap="sm" align="center">
+							<p role="alert">{t('Your permissions changed and this page is no longer open.')}</p>
+							<Button variant="outline" onclick={() => location.reload()}>{t('Reload')}</Button>
+						</Stack>
+					{:else}
+						<p role="alert">
+							{t('The page could not be rendered.')}
+							{error instanceof Error ? error.message : String(error)}
+						</p>
+					{/if}
 				</Center>
 			{/snippet}
 		</svelte:boundary>
@@ -1742,6 +1768,7 @@
 				workspace={workspace ?? boot.workspace}
 				manifest_workspace={config.manifest.workspace}
 				has_foundry={boot.surfaces.studio}
+				on_preview_policy={(policy) => fork(previewPolicy(policy))}
 				on_logo_change={(logo) => {
 					logoOverride = { value: logo };
 				}}
@@ -2051,7 +2078,9 @@
 					{...boot?.admin && boot.surfaces.settings && boot.preview === null && !previewEnv
 						? {
 								load_teams: () => run(teams()),
-								on_preview_team: (team: string) => fork(previewTeam(team))
+								load_policies: () => run(previewablePolicies()),
+								on_preview_team: (team: string) => fork(previewTeam(team)),
+								on_preview_policy: (policy: string) => fork(previewPolicy(policy))
 							}
 						: {}}
 					on_search={() => {
@@ -2250,18 +2279,22 @@
 					{#if boot.preview !== null}
 						<Inline role="status" justify="between" class="bg-warning/15 px-4 py-2 text-xs">
 							<span>
-								{'team' in boot.preview
+								{'policy' in boot.preview
 									? t(
-											'Previewing as the {team} team. Its grants apply; you are recorded as the previewer.'
-										).replace('{team}', boot.preview.name)
-									: boot.preview.impersonate
-										? t('Acting as {member}. Your admin identity is recorded.').replace(
-												'{member}',
-												boot.name ?? ''
-											)
-										: t(
-												'Previewing as another member. Their grants apply; you are recorded as the previewer.'
-											)}
+											'Previewing as the {policy} policy. Admin authority is disabled; only this policy’s views and grants apply.'
+										).replace('{policy}', boot.preview.policy)
+									: 'team' in boot.preview
+										? t(
+												'Previewing as the {team} team. Its grants apply; you are recorded as the previewer.'
+											).replace('{team}', boot.preview.name)
+										: boot.preview.impersonate
+											? t('Acting as {member}. Your admin identity is recorded.').replace(
+													'{member}',
+													boot.name ?? ''
+												)
+											: t(
+													'Previewing as another member. Their grants apply; you are recorded as the previewer.'
+												)}
 							</span>
 							<Button variant="outline" onclick={() => fork(endPreview())}>
 								{t(

@@ -87,6 +87,7 @@ export const manifest = {
 	integrations: {},
 	policies: {
 		rep: {
+			audience: 'member',
 			description: 'Sales rep',
 			grants: {
 				customers: { queries: { default: {} } },
@@ -109,6 +110,7 @@ export const manifest = {
 			}
 		},
 		auditor: {
+			audience: 'member',
 			description: 'Reads every order',
 			grants: {
 				customers: { queries: { default: {} } },

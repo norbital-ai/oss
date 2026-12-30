@@ -109,10 +109,21 @@ export function decode_identity(
 		const { id, parent, policies } = row;
 		if (typeof id !== 'string' || typeof row['name'] !== 'string')
 			fail('a team carries its id and name');
-		const unknown = (jsonArray(policies) ? policies : [policies]).find(
+		const policyList = jsonArray(policies) ? policies : [policies];
+		if (policyList.length > 1)
+			fail('a team may hold at most one policy; compose policies with extends in source');
+		const unknown = policyList.find(
 			(policy) => typeof policy !== 'string' || !Object.hasOwn(m.policies, policy)
 		);
 		if (unknown !== undefined) fail(`'${String(unknown)}' is not a policy declared in source`);
+		const wrongAudience = policyList.find((policy) => {
+			const spec = typeof policy === 'string' ? m.policies[policy] : undefined;
+			return spec !== undefined && spec.audience !== 'member' && spec.audience !== 'kiosk';
+		});
+		if (wrongAudience !== undefined)
+			fail(
+				`'${String(wrongAudience)}' cannot be assigned to a team (only 'member' and 'kiosk' policies may be assigned to teams)`
+			);
 		if (parent !== null && (typeof parent !== 'string' || !parents.has(parent)))
 			fail('parent must be a team of the same pack');
 		if (cyclic((team) => parents.get(team), String(id))) fail('a team cannot sit under itself');

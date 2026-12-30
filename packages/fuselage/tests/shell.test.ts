@@ -75,18 +75,21 @@ const m: EngineManifest = {
 			title: 'Sales',
 			description: 'd',
 			icon: 'i',
+			policies: ['rep'],
 			pages: { deals: { title: 'Deals' }, quotes: { title: 'Quotes' } }
 		},
 		'hr/kiosk': {
 			title: 'Kiosk',
 			description: 'd',
 			icon: 'i',
+			policies: ['hr_staff'],
 			pages: { clock: { title: 'Clock', portal: true } }
 		},
 		'hr/people': {
 			title: 'People',
 			description: 'd',
 			icon: 'i',
+			policies: ['hr_staff'],
 			pages: { list: { title: 'List' } }
 		},
 		portal: {
@@ -94,6 +97,7 @@ const m: EngineManifest = {
 			description: 'd',
 			icon: 'i',
 			audience: 'external',
+			policies: ['ext_user'],
 			pages: { home: { title: 'Home' } }
 		},
 		both: {
@@ -101,6 +105,7 @@ const m: EngineManifest = {
 			description: 'd',
 			icon: 'i',
 			audience: 'all',
+			policies: ['rep', 'ext_user'],
 			pages: { home: { title: 'Home' } }
 		},
 		careers: {
@@ -926,6 +931,40 @@ describe('nav tree', () => {
 		expect(hr).toMatchObject({ kind: 'group', href: '/app/hr/people/list' });
 	});
 
+	it('filters per-page policies in nav while admins see every page', () => {
+		const scoped: EngineManifest = {
+			...m,
+			apps: {
+				...m.apps,
+				sales: {
+					title: 'Sales',
+					description: 'd',
+					icon: 'i',
+					policies: ['rep', 'auditor'],
+					pages: {
+						deals: { title: 'Deals' },
+						quotes: { title: 'Quotes', policies: ['rep'] }
+					}
+				}
+			}
+		};
+		const audAuth: Authority = { ...member(['sales']), policies: ['auditor'] };
+		const repAuth: Authority = { ...member(['sales']), policies: ['rep'] };
+		const adminAuth: Authority = member([], {}, true);
+		const audSales = nav(scoped, audAuth).find((n) => n.name === 'sales');
+		const repSales = nav(scoped, repAuth).find((n) => n.name === 'sales');
+		const adminSales = nav(scoped, adminAuth).find((n) => n.name === 'sales');
+		expect(audSales?.kind === 'app' ? audSales.pages.map((p) => p.name) : []).toEqual(['deals']);
+		expect(repSales?.kind === 'app' ? repSales.pages.map((p) => p.name) : []).toEqual([
+			'deals',
+			'quotes'
+		]);
+		expect(adminSales?.kind === 'app' ? adminSales.pages.map((p) => p.name) : []).toEqual([
+			'deals',
+			'quotes'
+		]);
+	});
+
 	it('nests a group under another group', () => {
 		const nested: EngineManifest = {
 			...m,
@@ -935,12 +974,14 @@ describe('nav tree', () => {
 					title: 'Lineage',
 					description: 'd',
 					icon: 'i',
+					policies: ['hr_staff'],
 					pages: { lineage: { title: 'Lineage' } }
 				},
 				'hr/settings/change_log': {
 					title: 'Change log',
 					description: 'd',
 					icon: 'i',
+					policies: ['hr_staff'],
 					pages: { change_log: { title: 'Change log' } }
 				}
 			},
@@ -968,6 +1009,7 @@ describe('nav tree', () => {
 					title: 'Entities',
 					description: 'd',
 					icon: 'i',
+					policies: ['hr_staff'],
 					pages: { entities: { title: 'Entities' } }
 				}
 			}
@@ -1608,8 +1650,16 @@ describe('Studio port boundary', () => {
 						fields: { name: { kind: 'text' } }
 					}
 				},
-				apps: { x: { title: 'X', description: 'X workspace', icon: 'lucide:box', pages: {} } },
-				policies: { rep: { description: 'Representative', grants: {} } },
+				apps: {
+					x: {
+						title: 'X',
+						description: 'X workspace',
+						icon: 'lucide:box',
+						policies: ['rep'],
+						pages: {}
+					}
+				},
+				policies: { rep: { audience: 'member', description: 'Representative', grants: {} } },
 
 				automations: { nightly: { description: 'Nightly task', policies: ['rep'] } },
 				integrations: {
@@ -1682,7 +1732,15 @@ describe('Studio port boundary', () => {
 						fields: { name: { kind: 'text' } }
 					}
 				},
-				apps: { x: { title: 'X', description: 'X workspace', icon: 'lucide:box', pages: {} } },
+				apps: {
+					x: {
+						title: 'X',
+						description: 'X workspace',
+						icon: 'lucide:box',
+						policies: 'admin',
+						pages: {}
+					}
+				},
 				policies: {},
 
 				automations: {},
@@ -1839,6 +1897,7 @@ describe('embedding', () => {
 				title: 'Kiosk',
 				description: 'd',
 				icon: 'i',
+				policies: ['hr_staff'],
 				embed: [partner, 'https://b.example:8443'],
 				pages: { clock: { title: 'Clock' } }
 			},

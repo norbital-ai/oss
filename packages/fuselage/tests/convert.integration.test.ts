@@ -39,15 +39,16 @@ const manifest = Result.getOrThrow(
 		agent: { skills: {} },
 		policies: {
 			ops: {
+				audience: 'member',
 				description: 'Ops',
-				grants: { docs: { queries: { default: {} } } },
-				capabilities: { automations: ['make'] }
+				grants: { docs: { queries: { default: {} } } }
 			}
 		},
 		automations: {
 			make: {
 				description: 'Converts a document',
 				policies: ['ops'],
+				starters: ['ops'],
 				input: { options: { kind: 'json' } },
 				output: { kind: 'json' }
 			}

@@ -23,7 +23,7 @@ import type {
 	ReadBase,
 	Revision,
 	Running,
-	Writer
+	ScopedWriter
 } from '../decl/ctx.ts';
 import type { ConvertSource, PreviewPdfOptions, Unavailable } from '@norbital-ai/host-api';
 import type {
@@ -44,6 +44,15 @@ import type {
 	ReadableName,
 	RowTranslations
 } from '../decl/names.ts';
+import type {
+	PolicyBound,
+	ReadableModels,
+	ScopedWhereGuard,
+	SharedQueries,
+	SharedUploadFields,
+	StartableAutomationsFor,
+	StartableSyncsFor
+} from '../decl/policy-types.ts';
 import type { StartInput } from '../decl/runtime/facilities.ts';
 import type { FileRef, Id, Instant, Json, PlainDate, RequestId } from '../decl/values.ts';
 import type { ApprovalDecided, ApprovalView } from '../protocol/approval-view.ts';
@@ -133,55 +142,46 @@ type ApprovalFilter = {
 	limit?: number;
 };
 
+/** Policy-scoped read literal: restricts `name` to `SharedQueries<P, C>` and `where` via `ScopedWhereGuard`. */
+type PolicyReadBase<C, P extends PolicyBound> = Omit<ReadBase<C>, 'name'> & {
+	readonly name: SharedQueries<P, C> & string;
+};
+type PolicyRead<C, P extends PolicyBound, R extends PolicyReadBase<C, P>> = Read<C, R> &
+	(R extends { readonly where: infer W }
+		? { readonly where: NoInfer<ScopedWhereGuard<P, C, R['name'], W>> }
+		: unknown);
+
 /** One model's reads on a page: `ctx.query.orders({ name: 'list', where: { … }, limit: 100 })`. */
-export interface PageModelQuery<C extends string> {
-	/**
-	 * A read of one of the model's declared queries, as server code's `ctx.query`: the name fixes the row's fields and
-	 * joins, `omit` drops what this read does without; live by every row it read, joined ones included.
-	 * Bind the handle once in `<script>`. Use `$derived` if its inputs change. Read `orders.loading`, `orders.current`
-	 * and `orders.error` in markup: the first load, the last good answer and the latest answer's failure.
-	 * Avoid calling it inline inside `{#await …}` or markup expressions. Awaiting inside an async event handler reads once.
-	 * @returns A Query whose `error` marks `current` as an answer retained from before a failure.
-	 * @see Query
-	 * @example
-	 * const orders = $derived(ctx.query.orders({
-	 * 	name: 'list', where: { status: { eq: 'issued' } }, order_by: { due_on: 'asc' }, limit: 100
-	 * }));
-	 * // orders.current?.rows[0]?.number
-	 */
-	<const R extends ReadBase<C>>(read: Read<C, R>): Query<QueryAnswer<C, R>>;
-	/**
-	 * The same read with each row's field and operation permissions, live with it: what the viewer may change,
-	 * delete or propose. They follow the rows on the same stream, so the rows never wait on them.
-	 * @param options.permissions `true` for the rows as records; `{ parent }` for child rows edited through their parent.
-	 * @example
-	 * const orders = ctx.query.orders({ name: 'list', limit: 50 }, { permissions: true });
-	 * const may = (id: string) => orders.permissions.rows.orders?.[id]?.delete.allowed === true;
-	 */
-	<const R extends ReadBase<C>>(
-		read: Read<C, R>,
+export interface PageModelQuery<C extends string, P extends PolicyBound = never> {
+	<const R extends PolicyReadBase<C, P>>(read: PolicyRead<C, P, R>): Query<QueryAnswer<C, R>>;
+	<const R extends PolicyReadBase<C, P>>(
+		read: PolicyRead<C, P, R>,
 		options: { readonly permissions: PermissionScope }
 	): PermittedQuery<QueryAnswer<C, R>>;
 }
 
 /**
- * The typed members of a page context; a page reads and writes as its viewer, so rows are caller rows. Its writes (`Writer`) may
- * also answer `running`, and fail `ProtocolFailed`.
+ * The typed members of a page context, parameterized by the admitting policy union `P`
+ * (`never` = Admin with all grants; `PolicyBound` = bare context with zero data grants when `Names` is populated).
  */
-export interface PageFuselage extends Writer<Running, ProtocolFailed> {
+export interface PageFuselage<P extends PolicyBound = never> extends ScopedWriter<
+	P,
+	Running,
+	ProtocolFailed
+> {
 	/** Re-reads mounted queries and waits until each subscriber has its answer. */
 	refresh(): Effect.Effect<void, ReadFailed | TransportFailed>;
 	/**
-	 * Reads by model and query name: the name fixes the rows' fields and joins. Reads started together travel as one.
-	 * @returns A live `Query` of the answer: `{ rows, next, total }`, or the totals an `aggregate` asks for.
-	 * @see PageModelQuery
+	 * Reads records by model and named query (`ctx.query.<model>({ name, where?, order_by?, limit? })`); only models
+	 * and queries granted to every policy in `P` compile.
+	 * @returns Live `Query` handles whose `.current`, `.loading`, and `.error` update reactively, and that also await or `yield*`.
 	 * @example
-	 * const orders = ctx.query.orders({ name: 'list', where: { status: { eq: 'issued' } }, limit: 100 });
+	 * const orders = $derived(ctx.query.orders({ name: 'default', limit: 20 }));
 	 */
-	readonly query: { readonly [C in ReadableName]: PageModelQuery<C> };
+	readonly query: { readonly [C in ReadableModels<P>]: PageModelQuery<C, P> };
 	/** A record's revisions, oldest first, up to an instant, a revision or just before an approval request. */
 	history<C extends string>(
-		model: Is<C, ReadableName>,
+		model: Is<C, ReadableModels<P>>,
 		id: NoInfer<Given<Id<C>>>,
 		options?: HistoryOptions<C>
 	): Query<readonly Revision[]>;
@@ -192,23 +192,17 @@ export interface PageFuselage extends Writer<Running, ProtocolFailed> {
 	clock(unit?: 'minute' | 'hour' | 'day'): PageClock;
 	/** Whether deleting these records would commit, be held for approval or be refused, in one read. */
 	delete_verdict<C extends string>(
-		model: Is<C, ReadableName>,
+		model: Is<C, ReadableModels<P>>,
 		ids: readonly NoInfer<Given<Id<C>>>[]
 	): PageCall<'allow' | 'approve' | 'refuse', TransportFailed | ProtocolFailed>;
 	/**
-	 * Starts an automation as the viewer (their policy's `capabilities.automations`). A `call` is the page RPC, the one
-	 * request/response path to server code: it runs in this request and answers its declared output. A job queues one
-	 * run per input, with `id`/`ids` available before admission settles so native controls can follow them; yielding it
-	 * confirms queue admission, not completed execution. A job batch needs at least one input. Every failure is typed:
-	 * recover a refusal with `Effect.catchTag('ActRefused', …)`; a call that failed on the server is `ActUnknown`, as what
-	 * its body wrote before that stands. A public page's visitor makes only the calls its public policies name, each
-	 * counted against its `act` limit; any other start is refused `forbidden`.
+	 * Starts an automation startable by every policy in `P` (`automation.starters`).
 	 */
 	run<
 		const A extends string,
 		const Batch extends readonly Given<StartInput<NoInfer<A>>>[] = readonly Given<StartInput<A>>[]
 	>(
-		automation: Is<A, AutomationName>,
+		automation: Is<A, StartableAutomationsFor<P>>,
 		input:
 			| NoInfer<Given<StartInput<A>>>
 			| (AutomationSpecOf<A> extends { mode: 'call' }
@@ -221,25 +215,19 @@ export interface PageFuselage extends Writer<Running, ProtocolFailed> {
 			}
 		: PageRun<A>;
 	/**
-	 * Native sync controls: the run is `<model>.sync.<name>` in the run ledger, and its id follows progress and the exported
-	 * file. Grants as `SyncControlInput`.
-	 * @example
-	 * ctx.sync_control('work_logs', 'work_sheet', { mode: 'import', file, context: { company } });
+	 * Native sync controls: file syncs and remote read syncs startable by every policy in `P`.
 	 */
 	sync_control<const M extends string, const S extends string>(
-		model: Is<M, ModelName>,
-		sync: Is<S, FileSyncName<M> | ReadSyncName<M>>,
+		model: Is<M, ReadableModels<P>>,
+		sync: Is<S, FileSyncName<M> | StartableSyncsFor<P, M & ModelName>>,
 		input: NoInfer<SyncControlInput<M, S>>
 	): PageRun<`${M}.sync.${S}`>;
 	/**
-	 * Stores a file for a model's file field, a file sync's import (`<model>.$import.<sync>`) or an automation's `file`
-	 * input (`<automation>.$input.<input>`, then pass the answered `FileRef` in the start); `accept` and `max` are checked
-	 * before bytes are stored; a refusal is `ActRefused`. Identical content, name and media type uploaded by the same
-	 * actor to the same destination reuse one `FileRef`; changed content remains a distinct file.
+	 * Stores a file for a model's file field, a file sync's import, or a startable automation's file input.
 	 */
 	upload(
 		file: Blob & { name?: string },
-		field: UploadField | InputUploadField
+		field: SharedUploadFields<P> & (UploadField | InputUploadField)
 	): PageCall<FileRef, ActRefused | TransportFailed>;
 	/**
 	 * Renders a PDF for this page and returns its bytes without storing a file or a conversion job, for content the

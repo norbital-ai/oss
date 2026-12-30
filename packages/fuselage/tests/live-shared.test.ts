@@ -54,6 +54,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		team_reader: {
+			audience: 'member',
 			description: 'Reads orders by team',
 			grants: {
 				orders: {
@@ -65,6 +66,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		owner_reader: {
+			audience: 'member',
 			description: 'Reads only own orders',
 			grants: {
 				orders: {
@@ -536,6 +538,7 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 						},
 						policies: {
 							all_accounts: {
+								audience: 'member',
 								description: 'All invoices and all accounts',
 								grants: {
 									invoices: { queries: { default: { history: true } } },
@@ -543,6 +546,7 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 								}
 							},
 							eu_accounts: {
+								audience: 'member',
 								description: 'All invoices and only EU accounts',
 								grants: {
 									invoices: { queries: { default: { history: true } } },
@@ -552,12 +556,14 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 								}
 							},
 							slim_history: {
+								audience: 'member',
 								description: 'Slim-only invoice query with history',
 								grants: {
 									invoices: { queries: { slim: { history: true } } }
 								}
 							},
 							recent_only: {
+								audience: 'member',
 								description: 'Age-scoped invoices',
 								grants: {
 									invoices: {

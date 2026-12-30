@@ -74,6 +74,7 @@ export const shop = {
 	},
 	policies: {
 		clerk: {
+			audience: 'member',
 			description: 'Reads orders and the products of one maker code',
 			grants: {
 				orders: { queries: { default: {} } },

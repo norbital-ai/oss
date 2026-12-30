@@ -24,8 +24,8 @@ const manifest: EngineManifest = Result.getOrThrow(
 		exposures: {},
 		integrations: {},
 		policies: {
-			support: { description: 'Support', grants: {} },
-			sales: { description: 'Sales', grants: {} }
+			support: { audience: 'member', description: 'Support', grants: {} },
+			sales: { audience: 'member', description: 'Sales', grants: {} }
 		},
 		automations: {},
 		apps: {},

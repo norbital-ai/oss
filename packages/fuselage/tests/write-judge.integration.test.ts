@@ -54,6 +54,7 @@ const m = Result.getOrThrow(
 		},
 		policies: {
 			rep: {
+				audience: 'member',
 				description: '',
 				grants: {
 					orders: {
@@ -63,6 +64,7 @@ const m = Result.getOrThrow(
 				}
 			},
 			routed: {
+				audience: 'member',
 				description: '',
 				grants: {
 					orders: {
@@ -72,14 +74,17 @@ const m = Result.getOrThrow(
 				}
 			},
 			deletion: {
+				audience: 'member',
 				description: 'Judges deletions',
 				grants: { orders: { queries: { default: {} }, delete: { verdict: true } } }
 			},
 			mover: {
+				audience: 'member',
 				description: '',
 				grants: { orders: { queries: { default: {} }, update: { verdict: true } } }
 			},
 			kiosk: {
+				audience: 'member',
 				description: '',
 				grants: {
 					employees: {
@@ -89,6 +94,7 @@ const m = Result.getOrThrow(
 				}
 			},
 			stamp: {
+				audience: 'member',
 				description: '',
 				grants: {
 					employees: { queries: { default: {} }, update: { verdict: true } }

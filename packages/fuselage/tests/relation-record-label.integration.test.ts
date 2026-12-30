@@ -134,6 +134,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		visible: {
+			audience: 'member',
 			description: 'Visit and nested helper, no helper root grant',
 			grants: {
 				visits: { queries: { default: {} } },
@@ -142,6 +143,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		named: {
+			audience: 'member',
 			description: 'Named visit query only',
 			grants: {
 				visits: { queries: { directory: {} } },
@@ -149,18 +151,21 @@ const manifest: EngineManifest = {
 			}
 		},
 		named_only: {
+			audience: 'member',
 			description: 'Related label through a named query only',
 			grants: {
 				named_visits: { queries: { directory: {} } }
 			}
 		},
 		default_only: {
+			audience: 'member',
 			description: 'Default query hides the label relation',
 			grants: {
 				named_visits: { queries: { default: {} } }
 			}
 		},
 		hidden: {
+			audience: 'member',
 			description: 'The helper name is outside this query',
 			grants: {
 				visits: { queries: { hidden: {} } },
@@ -168,10 +173,12 @@ const manifest: EngineManifest = {
 			}
 		},
 		plain: {
+			audience: 'member',
 			description: 'No helper layer',
 			grants: { visits: { queries: { plain: {} } }, approval_request: { queries: { default: {} } } }
 		},
 		blocked: {
+			audience: 'member',
 			description: 'The helper row is outside the layer scope',
 			grants: {
 				visits: {

@@ -181,3 +181,136 @@ export function selectOwnQueries(
 	if (isAdmin) return [defaultQuery];
 	return declaredQueries.filter(grantsItself);
 }
+
+/**
+ * Cycle-safe transitive closure of policy `extends` (same-audience only).
+ * Returns each held policy followed by all transitively inherited ancestors in deterministic order.
+ */
+export function resolvePolicyExtends(
+	held: readonly string[],
+	policies: Readonly<
+		Record<string, { readonly audience: string; readonly extends?: readonly string[] | undefined }>
+	>
+): readonly string[] {
+	const out: string[] = [];
+	const seen = new Set<string>();
+	const visit = (name: string, expectedAudience?: string) => {
+		if (seen.has(name)) return;
+		const spec = Object.hasOwn(policies, name) ? policies[name] : undefined;
+		if (spec === undefined) return;
+		if (expectedAudience !== undefined && spec.audience !== expectedAudience) return;
+		seen.add(name);
+		out.push(name);
+		for (const parent of spec.extends ?? []) visit(parent, spec.audience);
+	};
+	for (const name of held) visit(name);
+	return out;
+}
+
+export type SurfaceAppSpec = {
+	readonly shell?: 'kiosk' | undefined;
+	readonly audience?:
+		| 'members'
+		| 'external'
+		| 'all'
+		| {
+				readonly public: readonly string[];
+				readonly external?: readonly string[] | undefined;
+		  }
+		| undefined;
+	readonly policies?: 'admin' | readonly string[] | undefined;
+	readonly launchers?: readonly string[] | undefined;
+	readonly pages: Readonly<
+		Record<string, { readonly policies?: 'admin' | readonly string[] | undefined }>
+	>;
+};
+
+/** Whether a single page of an app is open to a caller holding `heldPolicies` (or `admin`). */
+export function appPageAdmits(
+	app: SurfaceAppSpec,
+	pageName: string,
+	heldPolicies: ReadonlySet<string>,
+	admin: boolean
+): boolean {
+	if (!Object.hasOwn(app.pages, pageName)) return false;
+	const page = app.pages[pageName];
+	const pagePolicies = page?.policies;
+	if (app.shell === 'kiosk') {
+		if (admin) return true;
+		if (typeof app.audience === 'object' && app.audience !== null && 'public' in app.audience)
+			return app.audience.public.some((p) => heldPolicies.has(p));
+		const kioskPolicies = Array.isArray(app.policies) ? app.policies : [];
+		const launchers = app.launchers ?? [];
+		return (
+			kioskPolicies.some((p) => heldPolicies.has(p)) || launchers.some((p) => heldPolicies.has(p))
+		);
+	}
+	if (admin) return true;
+	if (pagePolicies === 'admin') return false;
+	if (Array.isArray(pagePolicies)) return pagePolicies.some((p) => heldPolicies.has(p));
+	if (app.policies === 'admin') return false;
+	if (Array.isArray(app.policies)) return app.policies.some((p) => heldPolicies.has(p));
+	if (typeof app.audience === 'object' && app.audience !== null && 'public' in app.audience) {
+		return (
+			app.audience.public.some((p) => heldPolicies.has(p)) ||
+			(app.audience.external ?? []).some((p) => heldPolicies.has(p))
+		);
+	}
+	return false;
+}
+
+/** Whether at least one page of `app` is open to `heldPolicies` (or `admin`). */
+export function appAdmits(
+	app: SurfaceAppSpec,
+	heldPolicies: ReadonlySet<string>,
+	admin: boolean
+): boolean {
+	return Object.keys(app.pages).some((pageName) =>
+		appPageAdmits(app, pageName, heldPolicies, admin)
+	);
+}
+
+/**
+ * Pure order-independent `ctx.match` evaluation with explicit `'admin'` token:
+ * - Effective admin enters the unique bucket containing `'admin'` (else fails closed `'revoked'`).
+ * - Non-admin enters the bucket containing one of `actorPolicies` (else fails closed `'revoked'`).
+ */
+export function evalPolicyMatch<K extends string>(
+	actorPolicies: readonly string[],
+	effectiveAdmin: boolean,
+	buckets: Readonly<Record<K, readonly string[]>>
+): K | 'revoked' {
+	if (effectiveAdmin) {
+		for (const kind in buckets) {
+			if (Object.hasOwn(buckets, kind) && buckets[kind].includes('admin')) return kind;
+		}
+		return 'revoked';
+	}
+	for (const kind in buckets) {
+		if (
+			Object.hasOwn(buckets, kind) &&
+			buckets[kind].some((p) => p !== 'admin' && actorPolicies.includes(p))
+		)
+			return kind;
+	}
+	return 'revoked';
+}
+
+export type PreviewSessionResult =
+	| { readonly allowed: false; readonly effectiveAdmin: false; readonly policy: null }
+	| { readonly allowed: true; readonly effectiveAdmin: boolean; readonly policy: string | null };
+
+/**
+ * Pure Admin Policy Preview transition kernel:
+ * - Non-admins can neither enter nor exit preview (`allowed: false`).
+ * - Entering preview (`targetPolicy !== null`) deterministically sets `effectiveAdmin = false`.
+ * - Exiting preview (`targetPolicy === null`) unconditionally restores `effectiveAdmin = true` for `realAdmin`.
+ */
+export function resolvePreviewSession(
+	realAdmin: boolean,
+	targetPolicy: string | null
+): PreviewSessionResult {
+	if (!realAdmin) return { allowed: false, effectiveAdmin: false, policy: null };
+	if (targetPolicy === null) return { allowed: true, effectiveAdmin: true, policy: null };
+	return { allowed: true, effectiveAdmin: false, policy: targetPolicy };
+}

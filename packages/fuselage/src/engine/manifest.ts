@@ -72,17 +72,11 @@ const PolicyLimits = Schema.Record(
 );
 /** A `+*.policy.ts` literal; its grants decode here once, and the access compiler reads them (`access/authority.ts`). */
 const PolicyData = Schema.Struct({
+	audience: Schema.Literals(['member', 'external', 'visitor', 'kiosk', 'system']),
+	extends: Schema.optionalKey(Schema.Array(Schema.String)),
 	description: Schema.String,
 	grants: Schema.Record(Schema.String, GrantData),
-	capabilities: Schema.optionalKey(
-		Schema.Struct({
-			apps: Schema.optionalKey(Schema.Array(Schema.String)),
-			automations: Schema.optionalKey(Schema.Array(Schema.String)),
-			syncs: Schema.optionalKey(Schema.Array(Schema.String)),
-			tools: Schema.optionalKey(Schema.Array(Schema.String)),
-			personal_connections: Schema.optionalKey(Schema.Array(Schema.String))
-		})
-	)
+	tools: Schema.optionalKey(Schema.Array(Schema.String))
 });
 const Marker = Schema.optionalKey(Schema.Literal(true));
 const IntegrationData = Schema.Struct({ ...IntegrationSpec.fields, test: Marker, check: Marker });
@@ -189,6 +183,15 @@ const Workspace = Schema.Struct({
 			})
 		)
 	),
+	/** Built-in personal integrations (`personal_whatsapp`, `personal_email`) opted into for named member policies. */
+	personal_connections: Schema.optionalKey(
+		Schema.Array(
+			Schema.Struct({
+				type: Schema.NonEmptyString,
+				policies: Schema.NonEmptyArray(Schema.String)
+			})
+		)
+	),
 	/** Rate limits by policy: what a caller holding that policy may send. */
 	limits: Schema.optionalKey(Schema.Record(Schema.String, PolicyLimits))
 });
@@ -205,6 +208,7 @@ const AutomationBase = {
 	input: Schema.optionalKey(AutomationInputSchema),
 	output: Schema.optionalKey(OutputData),
 	policies: Schema.NonEmptyArray(Schema.String),
+	starters: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
 	agent: Schema.optionalKey(Schema.Literals(['confirm', 'never']))
 };
 const Absent = Schema.optionalKey(Schema.Never);

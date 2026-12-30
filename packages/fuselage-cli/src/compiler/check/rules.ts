@@ -5,7 +5,13 @@
 // origins, and an automation holding a policy scoped by `actor.*`. The source checks are `source.ts`'s. Each finding
 // names the declaring file.
 import { Array, Effect, Predicate, Result, Schema } from 'effect';
-import { LIMITS, size_bytes, stateField } from '@norbital-ai/fuselage/engine';
+import {
+	LIMITS,
+	manifestAccess,
+	resolvePolicyExtends,
+	size_bytes,
+	stateField
+} from '@norbital-ai/fuselage/engine';
 import type { EngineManifest, GrantData } from '@norbital-ai/fuselage/engine';
 import {
 	FieldsSchema,
@@ -853,7 +859,16 @@ function grantRules({ m, at }: RuleContext): void {
 						}
 					}
 				}
-			const queries = grantedQueries(g);
+			const effectivePolicies = resolvePolicyExtends([p], m.policies);
+			const queries = [
+				...grantedQueries(g),
+				...effectivePolicies
+					.filter((parent) => parent !== p)
+					.flatMap((parent) => {
+						const parentGrant = m.policies[parent]?.grants[c];
+						return parentGrant !== undefined ? grantedQueries(parentGrant) : [];
+					})
+			];
 			if (
 				(g.update !== undefined || g.delete !== undefined || g.erase !== undefined) &&
 				queries.length === 0
@@ -1361,7 +1376,8 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 	}
 }
 
-function policyRules({ m, bodies, at }: RuleContext): void {
+function policyRules({ m, at }: RuleContext): void {
+	const VALID_AUDIENCES = new Set(['member', 'external', 'visitor', 'kiosk', 'system']);
 	const publicOf = new Map<string, string[]>(); // policy → apps naming it in audience.public
 	for (const [app, spec] of Object.entries(m.apps)) {
 		const aud = spec.audience;
@@ -1369,31 +1385,52 @@ function policyRules({ m, bodies, at }: RuleContext): void {
 			for (const p of aud.public) publicOf.set(p, [...(publicOf.get(p) ?? []), app]);
 	}
 	for (const [p, spec] of Object.entries(m.policies)) {
-		for (const automation of spec.capabilities?.automations ?? [])
-			if (m.automations[automation] === undefined)
+		if (p === 'admin' || p.startsWith('$'))
+			at(
+				'access/policy-reserved',
+				'policy',
+				p,
+				`policy name '${p}' is reserved ('admin' and '$*' cannot be declared as policies)`
+			);
+		if (!VALID_AUDIENCES.has(spec.audience))
+			at(
+				'access/policy-audience',
+				'policy',
+				p,
+				`audience must be one of 'member', 'external', 'visitor', 'kiosk', or 'system'`
+			);
+		if (spec.tools !== undefined && spec.audience !== 'member' && spec.audience !== 'system')
+			at(
+				'access/policy-tools',
+				'policy',
+				p,
+				`tools is only allowed on 'member' or 'system' policies (not '${spec.audience}')`
+			);
+		for (const parent of spec.extends ?? []) {
+			const parentSpec = m.policies[parent];
+			if (parentSpec === undefined)
+				at('access/policy-extends', 'policy', p, `extends names unknown policy '${parent}'`);
+			else if (parentSpec.audience !== spec.audience)
 				at(
-					'access/automation',
+					'access/policy-extends',
 					'policy',
 					p,
-					`'${automation}' is not an automation; manual sync controls use capabilities.syncs`
+					`extends '${parent}' has audience '${parentSpec.audience}', expected '${spec.audience}'`
 				);
-		for (const key of spec.capabilities?.syncs ?? []) {
-			const dot = key.lastIndexOf('.'),
-				model = key.slice(0, dot),
-				sync = key.slice(dot + 1);
-			const entry = m.exposures[model]?.syncs?.[sync];
-			if (dot < 1 || entry === undefined || entry.with === 'file' || entry.read !== true)
-				at('access/sync', 'policy', p, `'${key}' is not a remote read sync (model.sync_name)`);
 		}
-		for (const integration of spec.capabilities?.personal_connections ?? []) {
-			const def = definition(m, integration);
-			if (def === undefined || !allows_personal(def))
-				at(
-					'access/personal-connection',
-					'policy',
-					p,
-					`'${integration}' is not a personal integration (scope: 'personal')`
-				);
+		// Cycle check on extends DAG
+		const seen = new Set<string>([p]);
+		const stack = [...(spec.extends ?? [])];
+		while (stack.length > 0) {
+			const cur = stack.pop();
+			if (cur === undefined) continue;
+			if (cur === p) {
+				at('access/policy-extends', 'policy', p, `cyclic extends graph involving '${p}'`);
+				break;
+			}
+			if (seen.has(cur)) continue;
+			seen.add(cur);
+			for (const next of m.policies[cur]?.extends ?? []) stack.push(next);
 		}
 		for (const [key, v] of Object.entries(m.workspace.limits?.[p] ?? {})) {
 			// a rate admits at least one request per window
@@ -1416,6 +1453,222 @@ function policyRules({ m, bodies, at }: RuleContext): void {
 				);
 		}
 	}
+	// Surface-owned app admission checks
+	for (const [appName, appSpec] of Object.entries(m.apps)) {
+		if (appSpec.shell === 'kiosk') {
+			for (const launcher of appSpec.launchers ?? []) {
+				const ls = m.policies[launcher];
+				if (ls === undefined)
+					at('kiosk/launcher', 'app', appName, `launchers names unknown policy '${launcher}'`);
+				else if (ls.audience !== 'member')
+					at(
+						'kiosk/launcher',
+						'app',
+						appName,
+						`launchers policy '${launcher}' must have audience 'member' (got '${ls.audience}')`
+					);
+			}
+			continue;
+		}
+		const aud = appSpec.audience;
+		const admitted = new Set<string>();
+		if (Predicate.isObject(aud) && Array.isArray(aud.public)) {
+			for (const p of aud.public) {
+				admitted.add(p);
+				const ps = m.policies[p];
+				if (ps !== undefined && ps.audience !== 'visitor')
+					at(
+						'app/public-policy',
+						'app',
+						appName,
+						`audience.public policy '${p}' must have audience 'visitor' (got '${ps.audience}')`
+					);
+			}
+			if (Array.isArray(aud.external)) {
+				for (const p of aud.external) {
+					admitted.add(p);
+					const ps = m.policies[p];
+					if (ps === undefined)
+						at('app/policy', 'app', appName, `audience.external names unknown policy '${p}'`);
+					else if (ps.audience !== 'external')
+						at(
+							'app/policy',
+							'app',
+							appName,
+							`audience.external policy '${p}' must have audience 'external' (got '${ps.audience}')`
+						);
+				}
+			}
+		} else {
+			const expectedAudience = aud === 'external' ? 'external' : 'member';
+			if (appSpec.policies === undefined) {
+				at(
+					'app/policy',
+					'app',
+					appName,
+					`app '${appName}' must declare policies ('admin' or a non-empty list of '${expectedAudience}' policies)`
+				);
+			} else if (appSpec.policies !== 'admin') {
+				if (appSpec.policies.length === 0)
+					at('app/policy', 'app', appName, `app '${appName}' policies list must not be empty`);
+				for (const p of appSpec.policies) {
+					admitted.add(p);
+					const ps = m.policies[p];
+					if (ps === undefined)
+						at('app/policy', 'app', appName, `policies names unknown policy '${p}'`);
+					else if (ps.audience !== expectedAudience)
+						at(
+							'app/policy',
+							'app',
+							appName,
+							`policy '${p}' has audience '${ps.audience}', expected '${expectedAudience}'`
+						);
+				}
+			}
+		}
+		for (const [pageName, pageSpec] of Object.entries(appSpec.pages)) {
+			if (pageSpec.policies === undefined || pageSpec.policies === 'admin') continue;
+			if (pageSpec.policies.length === 0)
+				at('app/page-policy', 'app', appName, `page '${pageName}' policies list must not be empty`);
+			for (const p of pageSpec.policies) {
+				if (m.policies[p] === undefined)
+					at('app/page-policy', 'app', appName, `page '${pageName}' names unknown policy '${p}'`);
+				else if (appSpec.policies !== 'admin' && !admitted.has(p))
+					at(
+						'app/page-policy',
+						'app',
+						appName,
+						`page '${pageName}' policy '${p}' must be a subset of the app's admitted policies`
+					);
+			}
+		}
+	}
+	// Surface-owned automation policy & starter checks
+	for (const [autoName, autoSpec] of Object.entries(m.automations)) {
+		for (const p of autoSpec.policies) {
+			const ps = m.policies[p];
+			if (ps !== undefined && ps.audience !== 'system')
+				at(
+					'access/automation-policy',
+					'automation',
+					autoName,
+					`policies entry '${p}' must have audience 'system' (got '${ps.audience}')`
+				);
+		}
+		for (const starter of autoSpec.starters ?? []) {
+			const ps = m.policies[starter];
+			if (ps === undefined) {
+				at(
+					'access/automation',
+					'automation',
+					autoName,
+					`starters names unknown policy '${starter}'`
+				);
+				continue;
+			}
+			if (ps.audience === 'system')
+				at(
+					'access/automation',
+					'automation',
+					autoName,
+					`starters cannot include system policy '${starter}' (system automations use ctx.schedule)`
+				);
+			else if (ps.audience === 'visitor' && autoSpec.mode !== 'call')
+				at(
+					'access/automation',
+					'automation',
+					autoName,
+					`visitor policy '${starter}' may only start mode: 'call' automations`
+				);
+		}
+	}
+	// Surface-owned remote read sync starters
+	for (const [modelName, exp] of Object.entries(m.exposures)) {
+		for (const [syncName, syncSpec] of Object.entries(exp.syncs ?? {})) {
+			if (syncSpec.starters === undefined) continue;
+			if (syncSpec.with === 'file' || syncSpec.read !== true)
+				at(
+					'access/sync',
+					'sync',
+					`${modelName}.${syncName}`,
+					`starters is only allowed on remote read syncs`
+				);
+			for (const p of syncSpec.starters) {
+				const ps = m.policies[p];
+				if (ps === undefined)
+					at(
+						'access/sync',
+						'sync',
+						`${modelName}.${syncName}`,
+						`starters names unknown policy '${p}'`
+					);
+				else if (ps.audience !== 'member')
+					at(
+						'access/sync',
+						'sync',
+						`${modelName}.${syncName}`,
+						`sync starter '${p}' must have audience 'member' (got '${ps.audience}')`
+					);
+			}
+		}
+	}
+	// Personal integration policies & workspace personal_connections
+	for (const [intName, intSpec] of Object.entries(m.integrations)) {
+		for (const p of intSpec.policies ?? []) {
+			const ps = m.policies[p];
+			if (ps === undefined)
+				at(
+					'access/personal-connection',
+					'integration_definition',
+					intName,
+					`policies names unknown policy '${p}'`
+				);
+			else if (ps.audience !== 'member')
+				at(
+					'access/personal-connection',
+					'integration_definition',
+					intName,
+					`personal integration policy '${p}' must have audience 'member'`
+				);
+		}
+	}
+	for (const entry of m.workspace.personal_connections ?? []) {
+		const def = definition(m, entry.type);
+		if (def === undefined || !allows_personal(def))
+			at(
+				'access/personal-connection',
+				'workspace',
+				'',
+				`'${entry.type}' is not a personal integration`
+			);
+		for (const p of entry.policies) {
+			const ps = m.policies[p];
+			if (ps === undefined)
+				at(
+					'access/personal-connection',
+					'workspace',
+					'',
+					`personal_connections '${entry.type}' names unknown policy '${p}'`
+				);
+			else if (ps.audience !== 'member')
+				at(
+					'access/personal-connection',
+					'workspace',
+					'',
+					`personal_connections '${entry.type}' policy '${p}' must have audience 'member'`
+				);
+		}
+	}
+	for (const p of m.workspace.signup?.policies ?? []) {
+		const ps = m.policies[p];
+		if (ps !== undefined && ps.audience !== 'external')
+			at(
+				'access/signup',
+				'workspace',
+				'',
+				`signup policy '${p}' must have audience 'external' (got '${ps.audience}')`
+			);
+	}
 	for (const p of Object.keys(m.workspace.limits ?? {}))
 		if (m.policies[p] === undefined)
 			at('access/limit', 'workspace', '', `limits names '${p}', which is not a policy`);
@@ -1427,7 +1680,7 @@ function policyRules({ m, bodies, at }: RuleContext): void {
 				'access/workspace-connection',
 				'workspace',
 				'',
-				`'${entry.type}' is not a workspace integration (a personal one is granted by capabilities.personal_connections)`
+				`'${entry.type}' is not a workspace integration (a personal one belongs in workspace.personal_connections)`
 			);
 		if (seenConnections.has(entry.type))
 			at(
@@ -1513,17 +1766,20 @@ function kioskRules({ m, bodies, at }: RuleContext): void {
 				if (g.delete !== undefined) narrow(`${c}: a kiosk never deletes`);
 			}
 		}
-		// audience 'external': every signed-in external opens it, so its policies are their portal authority and never
-		// open apps, kiosks or agent tools beyond it
-		if (s.audience === 'external')
-			for (const p of policies)
-				if (m.policies[p]?.capabilities !== undefined)
+		// Kiosk policy audience check: public kiosks take 'visitor', member/device kiosks take 'kiosk' (or 'external' on external kiosks)
+		if (!isPublic) {
+			const allowedAudiences = s.audience === 'external' ? ['external'] : ['kiosk', 'member'];
+			for (const p of policies) {
+				const ps = m.policies[p];
+				if (ps !== undefined && !allowedAudiences.includes(ps.audience))
 					at(
 						'access/kiosk-grant',
 						'policy',
 						p,
-						`kiosk '${kiosk}' (audience 'external'): a portal policy holds no capabilities`
+						`kiosk '${kiosk}': policy '${p}' has audience '${ps.audience}', expected ${allowedAudiences.join(' or ')}`
 					);
+			}
+		}
 		// A public kiosk is open with no requestor policy, so its assigned policies run
 		// envoy-style inside — they hold the same visitor shape as a public app's policies.
 		if (isPublic) {
@@ -1796,10 +2052,13 @@ export function checkAdvice(
 	const hasConversationalIntegration =
 		(m.workspace.connections ?? []).some((conn) => conversational(definition(m, conn.type))) ||
 		Object.values(m.integrations).some((d) => conversational(d));
+	const access = manifestAccess(m);
 	for (const [p, targets] of Object.entries(m.workspace.limits ?? {})) {
 		const spec = m.policies[p];
 		if (spec === undefined) continue;
-		const grants = Object.entries(spec.grants);
+		const effectiveNames = resolvePolicyExtends([p], m.policies);
+		const grants = effectiveNames.flatMap((name) => Object.entries(m.policies[name]?.grants ?? {}));
+		const summary = access.policies[p];
 		const canRead = grants.some(([, g]) => grantedQueries(g).length > 0);
 		const canWrite =
 			grants.some(
@@ -1809,8 +2068,8 @@ export function checkAdvice(
 					g.delete !== undefined ||
 					g.erase !== undefined
 			) ||
-			(spec.capabilities?.automations?.length ?? 0) > 0 ||
-			(spec.capabilities?.syncs?.length ?? 0) > 0;
+			(summary?.automations.length ?? 0) > 0 ||
+			(summary?.syncs.length ?? 0) > 0;
 		const canUpload =
 			grants.some(([modelName, g]) => {
 				if (g.create === undefined && g.update === undefined) return false;
@@ -1916,23 +2175,21 @@ function visitorShape(
 	);
 	for (const [p, s] of policies) {
 		const bad = (message: string) => options.bad(p, message);
-		// a visitor starts nothing but the calls its pages make, and reads of each exactly the fields its query lists
-		for (const [capability, names] of Object.entries(s.capabilities ?? {}))
-			if (capability !== 'automations')
-				bad(`capabilities: a ${options.forbidden} holds only automations, never ${capability}`);
-			else
-				for (const name of names ?? []) {
-					const spec = m.automations[name];
-					if (spec === undefined) continue; // access/automation names it
-					if (spec.mode !== 'call')
-						bad(
-							`automations: '${name}' is a job; a ${options.title} only calls a mode: 'call' automation`
-						);
-					else if (spec.output !== undefined && answersRow(spec.output))
-						bad(
-							`automations: '${name}' answers a whole row; a ${options.title} reads an output that lists its fields`
-						);
-				}
+		// a visitor starts nothing but the calls its pages make, holds no tools, and reads of each model only listed fields
+		if (s.tools !== undefined && s.tools.length > 0)
+			bad(`tools: a ${options.forbidden} holds no tools`);
+		for (const [name, spec] of Object.entries(m.automations)) {
+			const starters: readonly string[] = spec.starters ?? [];
+			if (!starters.includes(p)) continue;
+			if (spec.mode !== 'call')
+				bad(
+					`automations: '${name}' is a job; a ${options.title} only calls a mode: 'call' automation`
+				);
+			else if (spec.output !== undefined && answersRow(spec.output))
+				bad(
+					`automations: '${name}' answers a whole row; a ${options.title} reads an output that lists its fields`
+				);
+		}
 		for (const [c, g] of Object.entries(s.grants)) {
 			if (c.startsWith('sys_')) {
 				bad(`no grant on ${c}`);

@@ -30,6 +30,7 @@ const manifest: EngineManifest = {
 	exposures: { documents: { queries: { default: { documents: { fields: 'all' } } } } },
 	policies: {
 		north: {
+			audience: 'member',
 			description: 'Only northern documents',
 			grants: {
 				documents: {
@@ -38,6 +39,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		south: {
+			audience: 'member',
 			description: 'Only southern documents',
 			grants: {
 				documents: {

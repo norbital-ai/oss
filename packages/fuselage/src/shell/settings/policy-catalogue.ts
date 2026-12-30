@@ -4,6 +4,7 @@
 // `PolicySummary[]` with exact resolved limits (`workspace` vs `default` vs `platform`).
 import { Option, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
+import { manifestAccess } from '../../engine/access/manifest-access.ts';
 import type { EngineManifest, GrantData, LimitData } from '../../engine/manifest.ts';
 import type {
 	PolicyGrantView,
@@ -220,6 +221,7 @@ export function policyCatalogue(
 	}
 
 	const signupPolicies = new Set(manifest.workspace.signup?.policies ?? []);
+	const access = manifestAccess(manifest);
 
 	return Object.entries(manifest.policies)
 		.sort(([a], [b]) => a.localeCompare(b))
@@ -248,8 +250,10 @@ export function policyCatalogue(
 				.slice()
 				.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 			const signup = signupPolicies.has(name);
+			const summary = access.policies[name];
 
-			const isVisitorPolicy = public_apps.length > 0 || public_kiosks.length > 0;
+			const isVisitorPolicy =
+				spec.audience === 'visitor' || public_apps.length > 0 || public_kiosks.length > 0;
 			const envoyOnly =
 				envoys.length > 0 &&
 				teams.length === 0 &&
@@ -270,21 +274,23 @@ export function policyCatalogue(
 					per: rule.key === 'agent' && envoyOnly ? 'envoy' : rule.per,
 					source: 'default' as const
 				}));
-			const capAutomations = [...(spec.capabilities?.automations ?? [])];
+			const capAutomations = [...(summary?.automations ?? [])];
 			const platformLimits: PolicyLimitView[] = capAutomations.length > 0 ? [START_RATE_LIMIT] : [];
 
 			return {
 				name,
+				audience: spec.audience,
+				extends: [...(spec.extends ?? [])],
 				description: spec.description,
 				grants: Object.entries(spec.grants)
 					.sort(([a], [b]) => a.localeCompare(b))
 					.map(([model, grant]) => projectGrant(manifest, model, grant)),
 				capabilities: {
-					apps: [...(spec.capabilities?.apps ?? [])],
+					apps: Object.keys(summary?.apps ?? {}).sort(),
 					automations: capAutomations,
-					syncs: [...(spec.capabilities?.syncs ?? [])],
-					tools: [...(spec.capabilities?.tools ?? [])],
-					personal_connections: [...(spec.capabilities?.personal_connections ?? [])]
+					syncs: [...(summary?.syncs ?? [])],
+					tools: [...(summary?.tools ?? [])],
+					personal_connections: [...(summary?.personal_connections ?? [])]
 				},
 				limits: [...declared, ...inherited, ...platformLimits],
 				has_custom_limits: declared.length > 0,

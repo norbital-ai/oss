@@ -314,14 +314,12 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		if (matched === undefined) return undefined;
 		const baseSpec = yield* envoySpec(db, matched.envoy);
 		if (baseSpec === undefined) {
-			yield* logs
-				.write({ severity: 'warn', event: 'envoy.unknown' })
-				.pipe(
-					madeBy({
-						...originOfConversation({ ...conv, owner: null, envoy: matched.envoy }),
-						invocation: first.id
-					})
-				);
+			yield* logs.write({ severity: 'warn', event: 'envoy.unknown' }).pipe(
+				madeBy({
+					...originOfConversation({ ...conv, owner: null, envoy: matched.envoy }),
+					invocation: first.id
+				})
+			);
 			return undefined;
 		}
 		const spec: EnvoySpec =

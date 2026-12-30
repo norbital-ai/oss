@@ -18,7 +18,19 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 <script lang="ts" module>
 	import type { UiContext } from '../client/contract.js';
 	import type { Snippet } from 'svelte';
-	import type { ModelKey, FieldOf, RecordFieldOf, RowOf, WhereOf } from '../model/types.js';
+	import type {
+		ModelKey,
+		FieldOf,
+		PolicyFieldOf,
+		PolicyModelRowOf,
+		PolicyOf,
+		PolicyReadModelOf,
+		PolicyRecordFieldOf,
+		PolicyWhereOf,
+		RecordFieldOf,
+		RowOf,
+		WhereOf
+	} from '../model/types.js';
 	import type { IdIn, Toolbar } from '../model/ViewToolbar.svelte';
 	/** Extra marks drawn over the rows: a labelled point, and optionally a glowing route to it from `from`. */
 	export type MapOverlay = {
@@ -56,31 +68,31 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		readonly on_click?: () => void;
 	};
 	/** Rows of `of` with a `point` field `at`, on our basemap; a click opens the record. */
-	type MapProps<C = ModelKey> = {
+	type MapProps<C = ModelKey, Ctx extends UiContext = UiContext> = {
 		/** The page context (`ctx`), passed whole. */
-		ctx: UiContext;
+		ctx: Ctx;
 		/** The model whose records are placed, read in the viewer's query (`default` when held, else the first named query they hold): a mark holds only that query's fields. */
-		of: C;
+		of: PolicyReadModelOf<C, PolicyOf<Ctx>>;
 		/** The `point` field that places each record; rows without one are left out. */
-		at: FieldOf<C>;
+		at: PolicyFieldOf<C, PolicyOf<Ctx>>;
 		/** The author's fixed scope; the viewer's filter is ANDed under it. */
-		where?: WhereOf<C>;
+		where?: WhereOf<C> & PolicyWhereOf<C, PolicyOf<Ctx>>;
 		/** The field (or relation, by its target's label) that names each point; default the record label. */
-		label?: RecordFieldOf<C>;
+		label?: PolicyRecordFieldOf<C, PolicyOf<Ctx>>;
 		/** A field shown beside the title in the card and the list (a `state` shows as its badge). */
-		status?: RecordFieldOf<C>;
+		status?: PolicyRecordFieldOf<C, PolicyOf<Ctx>>;
 		/** A count or metric hung as a pill under each mark. */
-		badge?: RecordFieldOf<C>;
+		badge?: PolicyRecordFieldOf<C, PolicyOf<Ctx>>;
 		/** Fields shown as small chips in the selected record's card. */
-		fields?: readonly RecordFieldOf<C>[];
+		fields?: readonly PolicyRecordFieldOf<C, PolicyOf<Ctx>>[];
 		/** A short text shown in the card under the chips. */
-		description?: RecordFieldOf<C>;
+		description?: PolicyRecordFieldOf<C, PolicyOf<Ctx>>;
 		/** A list of the places beside the map, synced with its selection. */
 		list?: boolean;
 		/** The selected place's floating card body, in place of its title, status, chips and description. */
-		card?: Snippet<[{ row: RowOf<C> }]>;
+		card?: Snippet<[{ row: PolicyModelRowOf<C, PolicyOf<Ctx>> }]>;
 		/** A side `list` row's content, in place of its mark, title, status and badge. */
-		item?: Snippet<[{ row: RowOf<C> }]>;
+		item?: Snippet<[{ row: PolicyModelRowOf<C, PolicyOf<Ctx>> }]>;
 		/** Opening a place (one that stands for another record); default its own record. */
 		on_open?: (id: string) => void;
 		/** Pan, zoom, selection and click-to-open. Default true; false is a static picture. */
@@ -112,7 +124,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	};
 </script>
 
-<script lang="ts" generics="C extends ModelKey">
+<script lang="ts" generics="C extends ModelKey, Ctx extends UiContext = UiContext">
 	import { Effect } from 'effect';
 	import { SvelteSet } from 'svelte/reactivity';
 	import {
@@ -182,7 +194,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		overlays = [],
 		routes = [],
 		pins = []
-	}: MapProps<C> = $props();
+	}: MapProps<C, Ctx> = $props();
 	const fuselage = $derived(fuselage_of(ctx));
 	const host = $derived(ctx.ui.kinds);
 	const catalog = $derived(host.catalog ?? {});

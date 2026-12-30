@@ -7,6 +7,7 @@
 // workspace setting.
 export { custom_field } from './decl/custom-field.ts';
 export { policy, teams_holding } from './decl/access/policy.ts';
+export type { PolicyAudience } from './decl/access/policy.ts';
 export type {
 	WorkspaceTheme,
 	ThemeTokens,
@@ -90,8 +91,19 @@ export type {
 	Row,
 	StoredRow
 } from './decl/names.ts';
-/** For the generated names index only: its declarations' compile-time verdict. */
-export type { Check, Verify } from './decl/verify.ts';
+/** For the generated names index only: its declarations' compile-time verdict and component seals. */
+export type { Check, CheckPage, CheckRepresentation, Verify } from './decl/verify.ts';
+export type {
+	AdminToken,
+	ApprovalToken,
+	ExternalPolicyName,
+	KioskPolicyName,
+	MemberPolicyName,
+	PolicyBound,
+	SharedRow,
+	SystemPolicyName,
+	VisitorPolicyName
+} from './decl/policy-types.ts';
 export { Decimal, Instant, PlainDate, PlainTime, is_zone } from './decl/values.ts';
 export type {
 	CurrencyCode,
@@ -172,7 +184,15 @@ export type {
 export type { ConnectionState, ConnectionStatus, Health } from './decl/runtime/connection.ts';
 export type { Finding, SyncControlInput, SyncCtx, SyncRow } from './decl/runtime/sync.ts';
 export type { DatabaseRequest, DatabaseResult } from '@norbital-ai/host-api';
-export type { CustomFieldView, RecordView } from './shell/runtime.ts'; // a representation's and a custom field's view props
+export type { CustomFieldView } from './shell/runtime.ts'; // a custom field's view props
+export type {
+	RecordView,
+	ModelRecordView,
+	AppPageContext,
+	ModelPageContext,
+	AdminPageContext,
+	PageContextFor
+} from './page/types.ts';
 
 export {
 	classifier_keeps_out,

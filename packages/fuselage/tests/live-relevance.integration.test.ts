@@ -68,6 +68,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		member: {
+			audience: 'member',
 			description: 'Reads the tasks of the projects they own',
 			grants: {
 				projects: { queries: { default: {} } },

@@ -59,29 +59,29 @@ const manifest = {
 	},
 	policies: {
 		ops: {
+			audience: 'member',
 			description: 'Ops',
 			grants: {
 				shifts: { queries: { default: {} }, create: {}, update: {}, delete: {} },
 				settings: { queries: { default: {} }, create: {}, update: {} },
 				logs: { queries: { default: {} }, create: {} }
-			},
-			capabilities: {
-				automations: ['horizon', 'fail_wake', 'keyed', 'canceller', 'burst', 'asked', 'twice']
 			}
 		},
-		audit: { description: 'Audit', grants: {} }
+		audit: { audience: 'member', description: 'Audit', grants: {} }
 	},
 	automations: {
 		horizon: {
 			description: 'Single-cursor exact horizon over shifts',
 			policies: ['ops'],
+			starters: ['ops'],
 			on: [{ model: 'shifts', verbs: ['create', 'update', 'delete'] }],
 			batch: '0s'
 		},
 		fail_wake: {
 			description: 'Stages wake then refuses',
 			input: { at: { kind: 'instant' } },
-			policies: ['ops']
+			policies: ['ops'],
+			starters: ['ops']
 		},
 		keyed: {
 			description: 'Scoped keyed timers with typed input',
@@ -92,28 +92,33 @@ const manifest = {
 				label: { kind: 'text', optional: true },
 				conflict: { kind: 'text', optional: true }
 			},
-			policies: ['ops']
+			policies: ['ops'],
+			starters: ['ops']
 		},
 		canceller: {
 			description: 'Cancels a keyed timer of another automation',
 			input: { key: { kind: 'text' } },
-			policies: ['ops']
+			policies: ['ops'],
+			starters: ['ops']
 		},
 		asked: {
 			description: 'Records who asked, then once more by itself',
 			input: { again: { kind: 'bool', optional: true } },
-			policies: ['ops']
+			policies: ['ops'],
+			starters: ['ops']
 		},
 		twice: {
 			description:
 				'Reads the settings, waits on an outside call, then reads them again or writes at once',
 			input: { again: { kind: 'bool' } },
 			policies: ['ops'],
+			starters: ['ops'],
 			retry: { attempts: 2, backoff: '1s' }
 		},
 		burst: {
 			description: 'Fixed-window multi-model batched listener',
 			policies: ['ops'],
+			starters: ['ops'],
 			on: [
 				{ model: 'shifts', verbs: ['create', 'update'] },
 				{ model: 'settings', verbs: ['create', 'update'] }

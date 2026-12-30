@@ -107,15 +107,20 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		narrow: {
+			audience: 'member',
 			description: 'Titles only',
 			grants: { quotes: { queries: { titles: {} } } }
 		},
 		rep: {
+			audience: 'member',
 			description: 'Rep',
-			grants: { quotes: { queries: { default: {} }, create: {}, update: {} } },
-			capabilities: { automations: ['quotes_mark'] }
+			grants: { quotes: { queries: { default: {} }, create: {}, update: {} } }
 		},
-		reader: { description: 'Reads quotes', grants: { quotes: { queries: { default: {} } } } }
+		reader: {
+			audience: 'member',
+			description: 'Reads quotes',
+			grants: { quotes: { queries: { default: {} } } }
+		}
 	},
 
 	agent: {
@@ -143,6 +148,7 @@ const manifest: EngineManifest = {
 			input: { title: { kind: 'text' } },
 			output: { kind: 'text' },
 			policies: ['rep'],
+			starters: ['rep'],
 			agent: 'confirm'
 		},
 		quotes_tally: {
@@ -3582,7 +3588,7 @@ describe('in-app turns', () => {
 									...manifest.policies,
 									reader: {
 										...required(manifest.policies.reader),
-										capabilities: { tools: ['web_search'] }
+										tools: ['web_search']
 									}
 								}
 							};

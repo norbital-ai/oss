@@ -42,12 +42,12 @@ const manifest = {
 	},
 	policies: {
 		rep: {
+			audience: 'member',
 			description: 'Rep',
 			grants: {
 				orders: { queries: { default: {} }, create: {} },
 				notes: { queries: { default: {} }, create: {} }
-			},
-			capabilities: { automations: ['orders_place'] }
+			}
 		}
 	},
 	integrations: {},
@@ -56,7 +56,8 @@ const manifest = {
 			description: 'Place an order with its note',
 			input: { title: { kind: 'text' } },
 			output: { kind: 'text' },
-			policies: ['rep']
+			policies: ['rep'],
+			starters: ['rep']
 		}
 	},
 	apps: {},
@@ -187,6 +188,7 @@ describe('a read request (`fuselage.query({ … })`)', () => {
 		},
 		policies: {
 			rep: {
+				audience: 'member',
 				description: 'Rep',
 				grants: {
 					orders: {

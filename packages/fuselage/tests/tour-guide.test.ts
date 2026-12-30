@@ -69,6 +69,7 @@ const manifest: EngineManifest = {
 			title: 'CRM',
 			description: 'Leads, clients and activities',
 			icon: 'lucide:contact-round',
+			policies: ['sales'],
 			pages: {
 				companies: { title: 'Leads & clients', icon: 'lucide:building-2' }
 			}

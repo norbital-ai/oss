@@ -37,6 +37,7 @@ const manifest = {
 	policies: {
 		// the writer's effect schedules the follow-up from code: no start grant needed
 		ops: {
+			audience: 'member',
 			description: 'Ops',
 			grants: { quotes: { queries: { default: {} }, create: {}, update: {} } }
 		}
@@ -185,16 +186,17 @@ describe('a started automation whose body fails', () => {
 								...manifest,
 								policies: {
 									ops: {
+										audience: 'member',
 										description: 'Ops',
-										grants: { quotes: { queries: { default: {} }, create: {}, update: {} } },
-										capabilities: { automations: ['quotes_boom'] }
+										grants: { quotes: { queries: { default: {} }, create: {}, update: {} } }
 									}
 								},
 								automations: {
 									quotes_boom: {
 										description: 'Throws',
 										input: {},
-										policies: ['ops']
+										policies: ['ops'],
+										starters: ['ops']
 									}
 								}
 							},

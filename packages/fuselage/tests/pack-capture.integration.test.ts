@@ -56,7 +56,7 @@ const manifest = {
 	},
 	exposures: {},
 	integrations: {},
-	policies: { sales: { description: 'Sales', grants: {} } },
+	policies: { sales: { audience: 'member', description: 'Sales', grants: {} } },
 	automations: {},
 	apps: {},
 	custom_fields: {},

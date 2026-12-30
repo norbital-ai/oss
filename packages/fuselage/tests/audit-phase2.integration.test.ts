@@ -15,7 +15,7 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {},
 	integrations: {},
-	policies: { ops: { description: 'Ops', grants: {} } },
+	policies: { ops: { audience: 'member', description: 'Ops', grants: {} } },
 	automations: { browse: { description: 'Reads a supplier page', policies: ['ops'] } },
 	apps: {},
 	custom_fields: {},

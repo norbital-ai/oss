@@ -68,7 +68,11 @@ describe('a transaction of dependent writes', () => {
 							manifest: {
 								...manifest,
 								policies: {
-									p: { description: 'Writes orders', grants: { orders: grant, lines: grant } }
+									p: {
+										audience: 'member',
+										description: 'Writes orders',
+										grants: { orders: grant, lines: grant }
+									}
 								}
 							},
 							now: NOW

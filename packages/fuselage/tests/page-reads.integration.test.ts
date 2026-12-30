@@ -57,16 +57,19 @@ const manifest = Result.getOrThrow(
 		integrations: {},
 		policies: {
 			rep: {
+				audience: 'member',
 				description: 'Rep',
 				grants: {
 					orders: { queries: { default: { history: true } }, create: {}, update: {} }
 				}
 			},
 			reader: {
+				audience: 'member',
 				description: 'Current rows',
 				grants: { orders: { queries: { default: {} } } }
 			},
 			historian: {
+				audience: 'member',
 				description: 'History of alpha orders',
 				grants: {
 					orders: {
@@ -77,10 +80,12 @@ const manifest = Result.getOrThrow(
 				}
 			},
 			sampler: {
+				audience: 'member',
 				description: 'Colours only',
 				grants: { orders: { queries: { swatch: {} } } }
 			},
 			named_historian: {
+				audience: 'member',
 				description: 'History through the summary query',
 				grants: { orders: { queries: { summary: { history: true } } } }
 			}

@@ -124,7 +124,11 @@ const sliceManifest = {
 	...callbacks,
 	policies: {
 		...callbacks.policies,
-		ops: { description: 'Ops', grants: { customers: { queries: { default: {} }, create: {} } } }
+		ops: {
+			audience: 'member',
+			description: 'Ops',
+			grants: { customers: { queries: { default: {} }, create: {} } }
+		}
 	},
 	automations: {
 		stamp: { description: 'Files a customer', on: [{ cron: '*/15 * * * *' }], policies: ['ops'] },

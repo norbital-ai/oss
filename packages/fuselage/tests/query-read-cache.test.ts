@@ -58,6 +58,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		team_reader: {
+			audience: 'member',
 			description: 'Reads orders belonging to caller teams',
 			grants: {
 				orders: {
@@ -70,6 +71,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		owner_reader: {
+			audience: 'member',
 			description: 'Reads only own orders',
 			grants: {
 				orders: {
@@ -82,6 +84,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		no_orders: {
+			audience: 'member',
 			description: 'Holds no read grant on orders',
 			grants: {}
 		}
@@ -437,6 +440,7 @@ describe('read_engine parameterized & cross-user SQL plan cache', () => {
 						},
 						policies: {
 							all_accounts: {
+								audience: 'member',
 								description: 'Reads all invoices and all accounts',
 								grants: {
 									invoices: { queries: { default: {} } },
@@ -445,6 +449,7 @@ describe('read_engine parameterized & cross-user SQL plan cache', () => {
 								}
 							},
 							eu_accounts: {
+								audience: 'member',
 								description: 'Identical invoices grant, restricted accounts grant',
 								grants: {
 									invoices: { queries: { default: {} } },

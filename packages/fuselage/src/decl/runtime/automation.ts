@@ -2,7 +2,17 @@
 import { Schema } from 'effect';
 import type { Actor } from '../access/actor.ts';
 import { attached, type AgentUse, type Body } from '../body.ts';
-import type { BodyReturn, CallerQuery, Clock, Eff, Refuse, StaticMsg, Writer } from '../ctx.ts';
+import type {
+	BodyReturn,
+	CallerQuery,
+	Clock,
+	Eff,
+	Refuse,
+	ScopedCallerQuery,
+	ScopedWriter,
+	StaticMsg,
+	Writer
+} from '../ctx.ts';
 import type { Checked, Exact, Simplify, ValidOutput, OutputKind, ValueOf } from '../fields.ts';
 import type {
 	DateField,
@@ -14,6 +24,13 @@ import type {
 	ZoneField,
 	ZonePath
 } from '../names.ts';
+import type {
+	CallStarterPolicyName,
+	JobStarterPolicyName,
+	PolicyBound,
+	SystemPolicyName,
+	WritersOf
+} from '../policy-types.ts';
 import type {
 	CheckGrain,
 	CheckPeriod,
@@ -257,6 +274,12 @@ type Max =
 	| 62
 	| 63
 	| 64;
+type SystemOrAny = [SystemPolicyName] extends [never] ? PolicyName : SystemPolicyName;
+type CallStarterOrAny = [CallStarterPolicyName] extends [never]
+	? PolicyName
+	: CallStarterPolicyName;
+type JobStarterOrAny = [JobStarterPolicyName] extends [never] ? PolicyName : JobStarterPolicyName;
+
 /** Shared metadata on both `job` and `call` automations. */
 type AutomationSpecBase = {
 	description: StaticMsg;
@@ -265,10 +288,12 @@ type AutomationSpecBase = {
 	/** The typed result returned by a call or recorded on a job. */
 	output?: OutputKind;
 	/**
-	 * The policies every run holds, whoever or whatever starts it: a run executes as the reserved system identity, and
+	 * The system policies every run holds, whoever or whatever starts it: a run executes as the reserved system identity, and
 	 * who triggered it (`ctx.trigger`) never changes its authority.
 	 */
 	policies: NonEmpty<string>;
+	/** Optional non-system policies allowed to start/call this automation manually (via `ctx.run`, Command Center, or Agent). */
+	starters?: NonEmpty<string>;
 	/** Whether the agent may start it: `confirm` (default; the person confirms each start) or `never`. */
 	agent?: AgentUse;
 };
@@ -329,7 +354,8 @@ type AutomationFor<S, Body> = S extends { mode: 'call' }
 			description: StaticMsg;
 			input?: S extends { input: infer I } ? ValidAutomationInputs<I> : AutomationInputFields;
 			output?: S extends { output: infer O } ? ValidOutput<O> : OutputKind;
-			policies: NonEmpty<PolicyName>;
+			policies: NonEmpty<SystemOrAny>;
+			starters?: NonEmpty<CallStarterOrAny>;
 			agent?: AgentUse;
 			run: Body;
 		}
@@ -348,7 +374,8 @@ type AutomationFor<S, Body> = S extends { mode: 'call' }
 			batch?: HasWriteTrigger<S> extends true
 				? Duration
 				: { readonly error: 'batch requires at least one write trigger in on' };
-			policies: NonEmpty<PolicyName>;
+			policies: NonEmpty<SystemOrAny>;
+			starters?: NonEmpty<JobStarterOrAny>;
 			retry?: { attempts: Attempts; backoff?: Duration };
 			concurrency?: { max: Max };
 			agent?: AgentUse;
@@ -359,6 +386,10 @@ type AutomationFor<S, Body> = S extends { mode: 'call' }
 /** What `run` receives: the declared input (a triggered run without one receives `{}`). */
 export type RunInput<S> = Simplify<S extends { input: infer I } ? AutomationInputOf<I> : {}>;
 
+type StarterPolicyOf<S> = S extends { readonly starters: readonly (infer St extends PolicyName)[] }
+	? St
+	: PolicyName;
+
 /**
  * `run`'s ctx: reads (`ctx.query`), writes (`ctx.create`, `ctx.update`, `ctx.delete`, `ctx.transaction`), timers (`ctx.schedule` / `ctx.unschedule`), and facilities as
  * its `policies`. `actor` is the reserved system identity; `trigger` records who or what started the run and, for a
@@ -368,16 +399,12 @@ export type AutomationCtx<S = AutomationSpec> = RunCtx<Extract<Actor, { kind: 's
 	readonly trigger: TriggerOf<S> &
 		(S extends { mode: 'call' } ? {} : { readonly id: Id<'sys_run'> });
 	/**
-	 * The member who asked for the run, with the policies they hold as it starts: the member a policy's `actor.*` reads
-	 * of that start. An envoy on a direct message answers as the member it is linked to, and an administrator holds every
-	 * policy. `null` when no member asked: the system started it, or a visitor, an API key, an envoy in a group or an
-	 * envoy whose sender no member is linked to did (`trigger.actor` tells which).
-	 * @example
-	 * if (!ctx.starter?.policies.includes('finance')) return yield* ctx.refuse('errors.finance_only');
+	 * The member who asked for the run, with the policies they hold as it starts (narrowed to `starters` when declared).
+	 * `null` when no member asked (cron, write/time trigger, visitor, API key, group envoy).
 	 */
 	readonly starter: {
 		readonly id: Id<'sys_user'>;
-		readonly policies: readonly PolicyName[];
+		readonly policies: readonly StarterPolicyOf<S>[];
 	} | null;
 };
 
@@ -436,45 +463,60 @@ type RunCtx<A, Tools extends boolean> = Omit<Clock, 'actor'> &
 		geo: Geo;
 	};
 /**
- * A model `effect`'s ctx (`create.effect`, `update.effect`, `delete.effect`): an automation run's facilities, as the
- * writer whose committed write ran it.
+ * A model `effect`'s ctx (`create.effect`, `update.effect`, `delete.effect`): an automation run's facilities,
+ * statically narrowed to the intersection of grants held by every policy that can invoke verb `V` on model `M`
+ * (`WritersOf<M, V>`). Admin-only models (`WritersOf<M, V> = never`) retain full access.
  */
-export type EffectCtx<M = ModelName> = RunCtx<Actor, false>;
+export type EffectCtx<
+	M = ModelName,
+	V extends 'create' | 'update' | 'delete' = 'create' | 'update' | 'delete'
+> = Omit<
+	RunCtx<Actor, false>,
+	'query' | 'history' | 'create' | 'update' | 'delete' | 'import' | 'erase' | 'transaction'
+> &
+	ScopedCallerQuery<WritersOf<M & ModelName, V> & PolicyBound> &
+	ScopedWriter<WritersOf<M & ModelName, V> & PolicyBound>;
 type JobLiteral<
 	I extends AutomationInputFields,
 	O extends OutputKind | undefined,
-	T extends readonly Trigger[] = readonly Trigger[]
-> = Omit<Extract<AutomationSpec, { mode?: 'job' }>, 'input' | 'output' | 'on'> & {
+	T extends readonly Trigger[] = readonly Trigger[],
+	St extends readonly PolicyName[] = readonly PolicyName[]
+> = Omit<Extract<AutomationSpec, { mode?: 'job' }>, 'input' | 'output' | 'on' | 'starters'> & {
 	input?: I;
 	output?: O;
 	on?: T;
+	starters?: St;
 	run: (
 		input: RunInput<{ input: I }>,
-		ctx: AutomationCtx<{ mode: 'job'; on: T; input: I }>
+		ctx: AutomationCtx<{ mode: 'job'; on: T; input: I; starters: St }>
 	) => BodyReturn<O extends OutputKind ? ValueOf<O> : void>;
 };
-type CallLiteral<I extends AutomationInputFields, O extends OutputKind | undefined> = Omit<
-	Extract<AutomationSpec, { mode: 'call' }>,
-	'input' | 'output'
-> & {
+type CallLiteral<
+	I extends AutomationInputFields,
+	O extends OutputKind | undefined,
+	St extends readonly PolicyName[] = readonly PolicyName[]
+> = Omit<Extract<AutomationSpec, { mode: 'call' }>, 'input' | 'output' | 'starters'> & {
 	input?: I;
 	output?: O;
+	starters?: St;
 	run: (
 		input: RunInput<{ input: I }>,
-		ctx: AutomationCtx<{ mode: 'call'; input: I }>
+		ctx: AutomationCtx<{ mode: 'call'; input: I; starters: St }>
 	) => BodyReturn<O extends OutputKind ? ValueOf<O> : void>;
 };
 type AutomationLiteral<
 	I extends AutomationInputFields,
 	O extends OutputKind | undefined,
-	T extends readonly Trigger[] = readonly Trigger[]
-> = JobLiteral<I, O, T> | CallLiteral<I, O>;
+	T extends readonly Trigger[] = readonly Trigger[],
+	St extends readonly PolicyName[] = readonly PolicyName[]
+> = JobLiteral<I, O, T, St> | CallLiteral<I, O, St>;
 type LiteralFor<
 	S,
 	I extends AutomationInputFields,
 	O extends OutputKind | undefined,
-	T extends readonly Trigger[]
-> = S extends { mode: 'call' } ? CallLiteral<I, O> : JobLiteral<I, O, T>;
+	T extends readonly Trigger[],
+	St extends readonly PolicyName[]
+> = S extends { mode: 'call' } ? CallLiteral<I, O, St> : JobLiteral<I, O, T, St>;
 /** The literal and the body the guest calls. The file supplies its name. */
 export type Automation<S> = {
 	readonly spec: S;
@@ -502,17 +544,23 @@ export function automation<
 	const I extends AutomationInputFields = {},
 	const O extends OutputKind | undefined = undefined,
 	const T extends readonly Trigger[] = readonly [],
-	const S extends AutomationLiteral<I, O, T> = AutomationLiteral<I, O, T>
+	const St extends readonly PolicyName[] = readonly PolicyName[],
+	const S extends AutomationLiteral<I, O, T, St> = AutomationLiteral<I, O, T, St>
 >(
 	spec: (
-		{ mode?: 'job'; input?: I; output?: O; on?: T } | { mode: 'call'; input?: I; output?: O }
+		| { mode?: 'job'; input?: I; output?: O; on?: T; starters?: St }
+		| { mode: 'call'; input?: I; output?: O; starters?: St }
 	) &
 		S &
 		NoInfer<
-			Checked<LiteralFor<S, I, O, T>, S, Exact<S, AutomationFor<S, LiteralFor<S, I, O, T>['run']>>>
+			Checked<
+				LiteralFor<S, I, O, T, St>,
+				S,
+				Exact<S, AutomationFor<S, LiteralFor<S, I, O, T, St>['run']>>
+			>
 		>
 ): Automation<S> {
-	const literal: AutomationLiteral<I, O, T> = spec;
+	const literal: AutomationLiteral<I, O, T, St> = spec;
 	return {
 		spec,
 		body: literal.mode === 'call' ? attached(literal.run, 1) : attached(literal.run, 1)

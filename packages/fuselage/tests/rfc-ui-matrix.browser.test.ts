@@ -79,6 +79,8 @@ const matrixSettings: Settings = {
 	theme: null,
 	policy_catalogue: [
 		{
+			audience: 'member',
+			extends: [],
 			name: 'operator',
 			description: 'Operations policy',
 			used_by: {

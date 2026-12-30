@@ -60,30 +60,30 @@ const manifest = {
 	},
 	policies: {
 		matcher: {
+			audience: 'member',
 			description: 'Matches invoices',
 			grants: {
 				invoices: { queries: { default: {} }, update: {} },
 				purchase_orders: { queries: { default: {} } }
 			},
-			capabilities: { tools: ['web_search'] }
+			tools: ['web_search']
 		},
 		prober: {
+			audience: 'member',
 			description: 'Probes fail-closed host tool gates',
 			grants: {
 				ledgers: { queries: { default: {} }, create: {}, update: {} }
 			},
-			capabilities: {
-				tools: ['needs_confirm', 'writable_tool', 'studio_preview', 'edit_source']
-			}
+			tools: ['needs_confirm', 'writable_tool', 'studio_preview', 'edit_source']
 		},
 		clerk: {
+			audience: 'member',
 			description: 'Enters documents',
 			grants: {
 				invoices: { queries: { default: {} }, create: {}, update: {} },
 				purchase_orders: { queries: { default: {} }, create: {} },
 				ledgers: { queries: { default: {} }, create: {}, update: {} }
-			},
-			capabilities: { automations: ['probe'] }
+			}
 		}
 	},
 	automations: {
@@ -95,7 +95,8 @@ const manifest = {
 		probe: {
 			description: 'Probe a host tool inside ai.infer',
 			input: { tool: { kind: 'text' } },
-			policies: ['prober']
+			policies: ['prober'],
+			starters: ['clerk']
 		}
 	},
 	integrations: {},

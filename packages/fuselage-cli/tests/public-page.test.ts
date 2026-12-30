@@ -35,6 +35,7 @@ const app = {
 	description: 'Site',
 	icon: 'x',
 	audience: 'external',
+	policies: ['customers'],
 	pages: { home: { title: 'Home' } }
 } as const;
 

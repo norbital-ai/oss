@@ -63,6 +63,7 @@ const manifest: EngineManifest = {
 	integrations: {},
 	policies: {
 		reader: {
+			audience: 'member',
 			description: 'Reads loans',
 			grants: { loan: { queries: { default: {}, short: {}, bare: {} } } }
 		}

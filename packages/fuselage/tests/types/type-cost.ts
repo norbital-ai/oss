@@ -15,12 +15,19 @@ type Answer<X> = X extends Eff<infer A, unknown> ? A : never;
 declare const caller: CallerQuery;
 declare const db: WorkspaceQuery;
 /** A template's reader over both native reads: one model's read, either answer. */
-declare const both: <const R extends ReadBase<'orders'>>(read: Read<'orders', R>) => Eff<QueryAnswer<'orders', R>>;
+declare const both: <const R extends ReadBase<'orders'>>(
+	read: Read<'orders', R>
+) => Eff<QueryAnswer<'orders', R>>;
 declare const customer: Id<'customers'>;
 declare const after: Cursor;
 
 // ── a read answers its query's rows; a joined link is the row, not its id ──
-const layered = caller.query.orders({ name: 'default', where: { status: { eq: 'draft' } }, limit: 5, after });
+const layered = caller.query.orders({
+	name: 'default',
+	where: { status: { eq: 'draft' } },
+	limit: 5,
+	after
+});
 type LayeredOrder = Answer<typeof layered>['rows'][number];
 is<Eq<LayeredOrder['number'], string>>(true);
 is<Eq<LayeredOrder['due'], PlainDate | null>>(true);
@@ -37,14 +44,15 @@ const joint = both({ name: 'logistics', where: { status: { eq: 'draft' } } });
 is<Eq<'note' extends keyof Answer<typeof joint>['rows'][number] ? 1 : 0, 0>>(true);
 // an option a condition adds is checked like any other
 declare const maybe: boolean;
-const optional = caller.query.orders({ name: 'default', limit: 10, ...(maybe ? {} : { where: { number: { eq: 'x' } } }) });
+const optional = caller.query.orders({
+	name: 'default',
+	limit: 10,
+	...(maybe ? {} : { where: { number: { eq: 'x' } } })
+});
 void [layered, stored, joint, optional];
 
 // ── a predicate over a generic name (a template helper's `C extends ReadableName`) ──
-declare const readWhere: <C extends ReadableName>(
-	model: C,
-	where: ModelWhere<C> & Where<C>
-) => C;
+declare const readWhere: <C extends ReadableName>(model: C, where: ModelWhere<C> & Where<C>) => C;
 readWhere('orders', { status: { eq: 'draft' }, customer: { is: { tier: { eq: 'gold' } } } });
 // @ts-expect-error W1 a field of another model
 readWhere('orders', { name: { eq: 'x' } });

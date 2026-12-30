@@ -45,6 +45,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		sales: {
+			audience: 'member',
 			description: 'Own documents',
 			grants: {
 				documents: {

@@ -96,6 +96,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		requester: {
+			audience: 'member',
 			description: 'Requests',
 			grants: {
 				sys_user: { queries: { default: {} } },
@@ -114,10 +115,12 @@ const manifest: EngineManifest = {
 			}
 		},
 		bystander: {
+			audience: 'member',
 			description: 'Reads no expense',
 			grants: { approval_request: { queries: { default: {} } } }
 		},
 		reviewer: {
+			audience: 'member',
 			description: 'Reviews',
 			grants: {
 				expenses: { queries: { default: {} } },

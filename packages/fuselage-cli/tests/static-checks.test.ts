@@ -85,6 +85,7 @@ const makeManifest = (overrides: Partial<EngineManifest> = {}): EngineManifest =
 	},
 	policies: {
 		staff: {
+			audience: 'member',
 			description: 'Plain English description for staff policy',
 			grants: {
 				order: {
@@ -180,6 +181,7 @@ describe('Phase 3 static i18n checks', () => {
 			},
 			policies: {
 				staff: {
+					audience: 'member',
 					description: 'Plain text policy description stays allowed',
 					grants: {
 						order: {
@@ -277,6 +279,7 @@ describe('Phase 3 static policy & API contradiction checks', () => {
 			},
 			policies: {
 				broken_policy: {
+					audience: 'member',
 					description: 'Contradictory policy',
 					grants: {
 						order: {
@@ -309,6 +312,7 @@ describe('Phase 3 static policy & API contradiction checks', () => {
 					}
 				},
 				disjoint_only: {
+					audience: 'member',
 					description: 'Disjoint delete/update policy',
 					grants: {
 						order: {
@@ -340,6 +344,7 @@ describe('Phase 3 static policy & API contradiction checks', () => {
 			workspace: { tz: 'UTC', locale: 'en', limits: { staff: { read: '100/min', act: '50/min' } } },
 			policies: {
 				staff: {
+					audience: 'member',
 					description: 'Clean staff policy',
 					grants: {
 						order: {
@@ -372,6 +377,7 @@ describe('Phase 3 static policy & API contradiction checks', () => {
 		const m = makeManifest({
 			policies: {
 				auto_policy: {
+					audience: 'system',
 					description: 'Automation policy',
 					grants: {
 						order: {
@@ -381,6 +387,7 @@ describe('Phase 3 static policy & API contradiction checks', () => {
 					}
 				},
 				sync_policy: {
+					audience: 'system',
 					description: 'Sync policy',
 					grants: {
 						order: {
@@ -390,6 +397,7 @@ describe('Phase 3 static policy & API contradiction checks', () => {
 					}
 				},
 				visitor_policy: {
+					audience: 'visitor',
 					description: 'Public visitor policy',
 					grants: {
 						order: {
@@ -459,6 +467,7 @@ describe('Phase 3 static policy & API contradiction checks', () => {
 			[
 				'src/access_control/policy/+auto_policy.policy.ts',
 				`export default policy({
+					audience: 'system',
 					description: 'Automation policy',
 					grants: {
 						order: {
@@ -475,6 +484,7 @@ describe('Phase 3 static policy & API contradiction checks', () => {
 			[
 				'src/access_control/policy/+sync_policy.policy.ts',
 				`export default policy({
+					audience: 'system',
 					description: 'Sync policy',
 					grants: {
 						order: {

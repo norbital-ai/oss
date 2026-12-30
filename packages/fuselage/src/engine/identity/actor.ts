@@ -411,6 +411,61 @@ export class Authorities {
 			}.bind(this)
 		);
 	}
+	/**
+	 * Preview a single declared policy directly (`admin: false`, `policies: [policy]`).
+	 * Simulates the exact authority, apps, pages, queries, and narrowing branches of that policy.
+	 */
+	policy(
+		db: TenantDb,
+		previewer: Extract<
+			EngineActor,
+			{
+				kind: 'member';
+			}
+		>,
+		policyName: string,
+		allowSystem = false
+	) {
+		return Effect.gen(
+			function* (this: Authorities) {
+				const spec = Object.hasOwn(this.m.policies, policyName)
+					? this.m.policies[policyName]
+					: undefined;
+				if (spec === undefined) return null;
+				if (spec.audience === 'system' && !allowSystem)
+					return yield* Effect.fail(
+						FuselageError.make(
+							'forbidden',
+							'admission',
+							'System policies have no interactive UI and cannot be previewed; use explain to inspect them.'
+						)
+					);
+				const personalMcp = spec.audience === 'member' ? yield* this.personalMcp(db) : false;
+				const actor: EngineActor =
+					spec.audience === 'system'
+						? { kind: 'system', run: 'explain', by: { platform: 'explain' } }
+						: {
+								...previewer,
+								external: spec.audience === 'external' || spec.audience === 'visitor',
+								teams: [],
+								team_path: [],
+								admin: false,
+								party: null
+							};
+				const authority = yield* this.compile(
+					{
+						actor,
+						admin: false,
+						policies: [policyName],
+						teamTree: [],
+						personalMcp
+					},
+					`preview:policy:${policyName}:${previewer.id}:${personalMcp ? '1' : '0'}`
+				);
+				return { ...authority, preview: { by: previewer.id, team: null, policy: policyName } };
+			}.bind(this)
+		);
+	}
 	/** An API key holds its team's policies; the secret never supplies any. */
 	api_key(db: TenantDb, keyId: string) {
 		return Effect.gen(
@@ -568,28 +623,26 @@ export const preview_as = Effect.fn('Fuselage.preview_as')(function* (
 	authorities: Authorities,
 	db: TenantDb,
 	publication: CommitPublication,
-	target:
-		| string
-		| { member: string }
-		| {
-				team: string;
-		  }
+	target: string | { member: string } | { team: string } | { policy: string; allowSystem?: true }
 ) {
 	if (!real.admin || real.actor.kind !== 'member')
 		return yield* Effect.fail(
 			FuselageError.make(
 				'forbidden',
 				'admission',
-				'Only an administrator can preview as a member or team.'
+				'Only an administrator can preview as a member, team, or policy.'
 			)
 		);
 	const impersonate = typeof target !== 'string' && 'member' in target;
+	const isPolicy = typeof target !== 'string' && 'policy' in target;
 	const authority =
 		typeof target === 'string'
 			? yield* authorities.member(db, publication, target, true)
 			: 'member' in target
 				? yield* authorities.member(db, publication, target.member)
-				: yield* authorities.team(db, real.actor, target.team);
+				: 'policy' in target
+					? yield* authorities.policy(db, real.actor, target.policy, target.allowSystem === true)
+					: yield* authorities.team(db, real.actor, target.team);
 	if (authority === null)
 		return yield* Effect.fail(
 			FuselageError.make(
@@ -597,7 +650,9 @@ export const preview_as = Effect.fn('Fuselage.preview_as')(function* (
 				'admission',
 				typeof target === 'string' || impersonate
 					? 'No active member to preview.'
-					: 'No such team to preview.'
+					: isPolicy
+						? 'No such policy to preview.'
+						: 'No such team to preview.'
 			)
 		);
 	return {
@@ -607,6 +662,7 @@ export const preview_as = Effect.fn('Fuselage.preview_as')(function* (
 			preview: {
 				by: real.actor.id,
 				team: typeof target !== 'string' && 'team' in target ? target.team : null,
+				...(isPolicy ? { policy: target.policy } : {}),
 				...(impersonate ? { impersonate: true as const } : {})
 			}
 		},

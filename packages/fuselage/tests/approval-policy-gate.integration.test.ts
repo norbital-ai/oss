@@ -56,6 +56,7 @@ const manifest: EngineManifest = {
 	policies: {
 		// Deliberately NO `sys_team` read grant: proves `{ policy }` resolves internally via `teamPolicies(db)`.
 		requester: {
+			audience: 'member',
 			description: 'Submits claims without sys_team read access',
 			grants: {
 				claims: {
@@ -66,6 +67,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		finance_approver: {
+			audience: 'member',
 			description: 'Approves finance claims',
 			grants: {
 				claims: { queries: { default: {} } },
@@ -73,6 +75,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		legal_approver: {
+			audience: 'member',
 			description: 'Approves legal claims',
 			grants: {
 				claims: { queries: { default: {} } },
@@ -80,12 +83,14 @@ const manifest: EngineManifest = {
 			}
 		},
 		auditor: {
+			audience: 'member',
 			description: 'No team holds this policy by default',
 			grants: {
 				claims: { queries: { default: {} } }
 			}
 		},
 		escalated_requester: {
+			audience: 'member',
 			description: 'Submits claims for finance then legal review',
 			grants: {
 				claims: {
@@ -95,6 +100,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		bystander: {
+			audience: 'member',
 			description: 'Cannot approve',
 			grants: {
 				claims: { queries: { default: {} } },

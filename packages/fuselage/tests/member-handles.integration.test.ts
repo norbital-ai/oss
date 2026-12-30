@@ -2,6 +2,7 @@
 // message (`@<id>`, which the driver opens), `ctx.notify` answers those messages, and an envoy knows them as senders.
 import { expect, it } from '@effect/vitest';
 import { Context, Effect, Layer, Schema } from 'effect';
+import type { EngineManifest } from '../src/engine/manifest.ts';
 import { Outbound, Runs } from '../src/engine/services.ts';
 import { membersByHandle } from '../src/engine/envoys/senders.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
@@ -12,15 +13,15 @@ import { teams_sql } from './support/teams.ts';
 
 const TEAMS = { desk: { policies: ['reporter'] } };
 
-const manifest = {
+const manifest: EngineManifest = {
 	...base,
-	policies: { reporter: { description: 'Gets the daily report', grants: {} } },
+	policies: { reporter: { audience: 'member', description: 'Gets the daily report', grants: {} } },
 	automations: {
 		announce: {
 			description: 'Announces the daily report',
-			policies: ['reporter'] as const,
+			policies: ['reporter'],
 			on: [{ cron: '0 8 * * *' }],
-			output: { kind: 'json' as const }
+			output: { kind: 'json' }
 		}
 	}
 };

@@ -40,21 +40,23 @@ const manifest = Result.getOrThrow(
 		agent: { skills: {} },
 		policies: {
 			ops: {
+				audience: 'member',
 				description: 'Ops',
-				grants: { calls: { queries: { default: {} } } },
-				capabilities: { automations: ['listen', 'summarise'] }
+				grants: { calls: { queries: { default: {} } } }
 			}
 		},
 		automations: {
 			listen: {
 				description: 'Reads a call',
 				policies: ['ops'],
+				starters: ['ops'],
 				input: { file: { kind: 'json' }, options: { kind: 'json' } },
 				output: { kind: 'json' }
 			},
 			summarise: {
 				description: 'Summarises a call',
 				policies: ['ops'],
+				starters: ['ops'],
 				input: { file: { kind: 'json' }, options: { kind: 'json' } },
 				output: { kind: 'json' }
 			}

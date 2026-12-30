@@ -11,7 +11,7 @@ const is = <T extends true>(..._proof: T extends true ? [] : never): void => {};
 // Fixed-zone cron with `rest`
 automation({
 	description: 'Weekly statutory research',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	on: [{ cron: '0 3 * * 6', zone: 'Asia/Singapore', rest: '7d' }],
 	run: function* (_, ctx) {
 		if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'cron') {
@@ -26,7 +26,7 @@ automation({
 // Dynamic-zone cron reading a `format: 'zone'` field on a model
 automation({
 	description: 'Annual notice per user time zone',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	on: [{ cron: '0 9 1 1 *', zone: { model: 'sys_user', field: 'time_zone' } }],
 	run: function* () {}
 });
@@ -34,7 +34,7 @@ automation({
 // Date ladder with 1-hop zone path (`owner.time_zone`), local time, local `where`, narrowed offset union
 automation({
 	description: 'Order due reminders',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	on: [
 		{
 			model: 'orders',
@@ -67,10 +67,23 @@ automation({
 // Date period bounds (`open.from`, `open.to`), recurring `every`, and multi-field discrimination on one model
 automation({
 	description: 'Multi-field orders and site period triggers',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	on: [
-		{ model: 'orders', at: 'placed_at', offset: '30min', grain: '5min', where: { status: { in: ['draft', 'submitted'] } } },
-		{ model: 'orders', at: 'due', offset: ['-14d', '0d'], every: '1mo', time: '08:00', zone: 'owner.time_zone' },
+		{
+			model: 'orders',
+			at: 'placed_at',
+			offset: '30min',
+			grain: '5min',
+			where: { status: { in: ['draft', 'submitted'] } }
+		},
+		{
+			model: 'orders',
+			at: 'due',
+			offset: ['-14d', '0d'],
+			every: '1mo',
+			time: '08:00',
+			zone: 'owner.time_zone'
+		},
 		{ model: 'sites', at: 'open.to', offset: '-60d', time: '09:00', zone: 'Asia/Singapore' }
 	],
 	run: function* (_, ctx) {
@@ -100,7 +113,7 @@ automation({
 // Write triggers: `changed`, `where` + `enters: true`, top-level `batch` coalescing across models
 automation({
 	description: 'Coalesced write triggers with enters and changed',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	on: [
 		{ model: 'orders', verbs: ['create', 'update'], changed: ['due', 'owner'] },
 		{ model: 'orders', changed: ['status'], where: { status: { eq: 'submitted' } }, enters: true },
@@ -123,13 +136,17 @@ automation({
 // `ctx.schedule` with `LocalTime`, branded `Instant`, `grain`, `conflict`, and `Eff<void>` return
 automation({
 	description: 'Schedule look-ahead and cancel',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	on: [{ cron: '0 0 1 1 *' }],
 	run: function* (_, ctx) {
 		const res = yield* ctx.schedule(
 			'nightly',
 			{},
-			{ at: { day: PlainDate.make('2027-03-05'), time: '09:00', zone: 'Asia/Singapore' }, key: 'next', conflict: 'earliest' }
+			{
+				at: { day: PlainDate.make('2027-03-05'), time: '09:00', zone: 'Asia/Singapore' },
+				key: 'next',
+				conflict: 'earliest'
+			}
 		);
 		is<Eq<typeof res, void>>();
 		yield* ctx.schedule('nightly', {}, { at: ctx.now, key: 'now', grain: '1min' });
@@ -143,7 +160,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error `status` is not a date or instant field
 	on: [{ model: 'orders', at: 'status' }],
 	run: function* () {}
@@ -151,7 +168,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error no such field on orders
 	on: [{ model: 'orders', at: 'due_date' }],
 	run: function* () {}
@@ -159,7 +176,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error minutes are not a calendar offset from a date
 	on: [{ model: 'orders', at: 'due', offset: '30min' }],
 	run: function* () {}
@@ -167,7 +184,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error months are not an absolute offset from an instant
 	on: [{ model: 'orders', at: 'placed_at', offset: '1mo' }],
 	run: function* () {}
@@ -175,7 +192,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error an instant is absolute: no local time
 	on: [{ model: 'orders', at: 'placed_at', time: '09:00' }],
 	run: function* () {}
@@ -183,7 +200,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error an instant is absolute: no zone
 	on: [{ model: 'orders', at: 'placed_at', zone: 'Asia/Singapore' }],
 	run: function* () {}
@@ -191,7 +208,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error not a time of day
 	on: [{ model: 'orders', at: 'due', time: '25:00' }],
 	run: function* () {}
@@ -199,7 +216,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error not a valid IANA zone
 	on: [{ model: 'orders', at: 'due', zone: 'Asia/Singapur' }],
 	run: function* () {}
@@ -207,7 +224,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error `note` holds no zone
 	on: [{ model: 'orders', at: 'due', zone: 'note' }],
 	run: function* () {}
@@ -215,7 +232,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error a date period has `from` and `to`, not `start`
 	on: [{ model: 'sites', at: 'open.start' }],
 	run: function* () {}
@@ -223,7 +240,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error `archived` is not an order status
 	on: [{ model: 'orders', at: 'due', where: { status: { eq: 'archived' } } }],
 	run: function* () {}
@@ -231,7 +248,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error `enters` requires `where`
 	on: [{ model: 'orders', changed: ['status'], enters: true }],
 	run: function* () {}
@@ -239,7 +256,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error unknown field in `changed`
 	on: [{ model: 'orders', changed: ['nope'] }],
 	run: function* () {}
@@ -247,7 +264,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error a write trigger has no `offset`
 	on: [{ model: 'orders', changed: ['due'], offset: '1d' }],
 	run: function* () {}
@@ -255,7 +272,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error `batch` is top-level on the automation, never per trigger
 	on: [{ model: 'orders', changed: ['due'], batch: '0s' }],
 	run: function* () {}
@@ -263,7 +280,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	on: [{ model: 'orders', at: 'due' }],
 	// @ts-expect-error `batch` requires at least one write trigger
 	batch: '2s',
@@ -272,7 +289,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error a cron has five fields
 	on: [{ cron: '0 9 * *' }],
 	run: function* () {}
@@ -280,7 +297,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error a cron names no model
 	on: [{ cron: '0 9 * * *', model: 'orders' }],
 	run: function* () {}
@@ -288,7 +305,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error dynamic cron zone field must be `format: 'zone'`
 	on: [{ cron: '0 9 * * *', zone: { model: 'sys_user', field: 'name' } }],
 	run: function* () {}
@@ -296,7 +313,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error a recurrence period must be positive
 	on: [{ model: 'orders', at: 'due', every: '-1mo' }],
 	run: function* () {}
@@ -304,7 +321,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error an instant does not recur by the calendar
 	on: [{ model: 'orders', at: 'placed_at', every: '1mo' }],
 	run: function* () {}
@@ -312,7 +329,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error a grain is seconds, minutes, or hours (never months)
 	on: [{ model: 'orders', at: 'placed_at', offset: '30min', grain: '1mo' }],
 	run: function* () {}
@@ -320,7 +337,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error a grain is never zero
 	on: [{ model: 'orders', at: 'placed_at', grain: '0s' }],
 	run: function* () {}
@@ -328,7 +345,7 @@ automation({
 
 automation({
 	description: 'refused',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	// @ts-expect-error a write trigger has no `grain`
 	on: [{ model: 'orders', changed: ['due'], grain: '5min' }],
 	run: function* () {}
@@ -336,7 +353,7 @@ automation({
 
 automation({
 	description: 'refused: schedule and trigger narrowing',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	on: [
 		{ model: 'orders', at: 'placed_at', offset: '30min' },
 		{ model: 'orders', at: 'due', offset: ['-14d', '0d'] }
@@ -373,7 +390,7 @@ automation({
 
 automation({
 	description: 'Automatic starts have no caller to supply a required input',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	input: { title: { kind: 'text' } },
 	// @ts-expect-error automatic starts must accept an empty input
 	on: [{ cron: '@daily' }],
@@ -382,7 +399,7 @@ automation({
 
 automation({
 	description: 'Automatic starts accept defaults',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	input: { title: { kind: 'text', default: 'Today' } },
 	on: [{ cron: '@daily' }],
 	run: function* (input, ctx) {

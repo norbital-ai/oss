@@ -21,7 +21,7 @@ const manifest = Result.getOrThrow(
 		models: {},
 		relationships: {},
 		exposures: {},
-		policies: { rep: { description: 'Rep', grants: {} } },
+		policies: { rep: { audience: 'member', description: 'Rep', grants: {} } },
 		agent: { internal: 'Staff brief.', skills: {} },
 		integrations: {},
 		automations: {},

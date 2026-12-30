@@ -24,17 +24,22 @@ const manifest = {
 	},
 	policies: {
 		ops: {
+			audience: 'member',
 			description: 'Ops',
-			grants: { logs: { queries: { default: {} }, create: {} } },
-			capabilities: { automations: ['ingest'] }
+			grants: { logs: { queries: { default: {} }, create: {} } }
 		},
-		viewer: { description: 'Viewer', grants: { logs: { queries: { default: {} } } } }
+		viewer: {
+			audience: 'member',
+			description: 'Viewer',
+			grants: { logs: { queries: { default: {} } } }
+		}
 	},
 	automations: {
 		ingest: {
 			description: 'Notes the uploaded file',
 			input: { file: { kind: 'file', accept: ['text/csv'], max: '1MiB' } },
-			policies: ['ops']
+			policies: ['ops'],
+			starters: ['ops']
 		}
 	},
 	integrations: {},

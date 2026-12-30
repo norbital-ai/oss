@@ -73,7 +73,11 @@ const app = { title: 'Sales', description: 'Sales', icon: 'lucide:store' };
 const shell: ShellManifest = {
 	workspace: { tz: 'UTC', locale: 'en' },
 	apps: {
-		sales: { ...app, pages: { orders: { title: 'Orders' }, sales: { title: 'Overview' } } },
+		sales: {
+			...app,
+			policies: ['staff'],
+			pages: { orders: { title: 'Orders' }, sales: { title: 'Overview' } }
+		},
 		floor: {
 			...app,
 			shell: 'kiosk',

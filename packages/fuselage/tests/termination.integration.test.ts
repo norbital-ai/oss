@@ -50,15 +50,15 @@ const manifest = Result.getOrThrow(
 		},
 		policies: {
 			p: {
+				audience: 'member',
 				description: 'P',
-				grants: { docs: { queries: { default: {} }, create: {} } },
-				capabilities: { automations: ['hang', 'pair', 'relay'] }
+				grants: { docs: { queries: { default: {} }, create: {} } }
 			}
 		},
 		automations: {
-			hang: { description: 'Waits on a call nobody answers', policies: ['p'] },
-			pair: { description: 'Two reads at once', policies: ['p'] },
-			relay: { description: 'A fast branch beside a slow one', policies: ['p'] },
+			hang: { description: 'Waits on a call nobody answers', policies: ['p'], starters: ['p'] },
+			pair: { description: 'Two reads at once', policies: ['p'], starters: ['p'] },
+			relay: { description: 'A fast branch beside a slow one', policies: ['p'], starters: ['p'] },
 			nightly: { description: 'One read a night', on: [{ cron: '0 2 * * *' }], policies: ['p'] }
 		},
 		integrations: {},

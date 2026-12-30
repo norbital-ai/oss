@@ -70,14 +70,17 @@ const manifest = {
 	integrations: {},
 	policies: {
 		desk: {
+			audience: 'member',
 			description: 'What the envoys may do',
 			grants: { jobs: { queries: { default: {} }, create: {} } }
 		},
 		contractor: {
+			audience: 'member',
 			description: 'Contractors',
 			grants: { jobs: { queries: { default: {} }, update: {} } }
 		},
 		desk_turns: {
+			audience: 'member',
 			description: 'The public desk turn budget',
 			grants: {}
 		}

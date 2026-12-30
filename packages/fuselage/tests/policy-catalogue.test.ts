@@ -19,6 +19,7 @@ const manifest = Result.getOrThrow(
 			tz: 'UTC',
 			locale: 'en',
 			signup: { via: ['email'], policies: ['member_basic'] },
+			personal_connections: [{ type: 'personal_email', policies: ['contractor'] }],
 			limits: {
 				contractor: {
 					act: '100/min',
@@ -70,7 +71,10 @@ const manifest = Result.getOrThrow(
 				},
 				create: { columns: { tickets: ['title'] } },
 				update: { columns: { tickets: ['title', 'status'] } },
-				delete: {}
+				delete: {},
+				syncs: {
+					csv: { with: 'erp', read: true, starters: ['contractor'] }
+				}
 			},
 			notes: {
 				queries: { default: { notes: { fields: 'all' } } }
@@ -79,6 +83,7 @@ const manifest = Result.getOrThrow(
 		integrations: {},
 		policies: {
 			contractor: {
+				audience: 'member',
 				description: 'Field contractors',
 				grants: {
 					tickets: {
@@ -97,15 +102,10 @@ const manifest = Result.getOrThrow(
 						delete: { where: { status: { eq: 'open' } } }
 					}
 				},
-				capabilities: {
-					apps: ['ops'],
-					automations: ['dispatch_job'],
-					syncs: ['tickets.csv'],
-					tools: ['run_js'],
-					personal_connections: ['personal_email']
-				}
+				tools: ['run_js']
 			},
 			member_basic: {
+				audience: 'member',
 				description: 'Default signed-up staff',
 				grants: {
 					tickets: {
@@ -116,36 +116,42 @@ const manifest = Result.getOrThrow(
 				}
 			},
 			whatsapp_desk: {
+				audience: 'member',
 				description: 'WhatsApp envoy policy',
 				grants: {
 					tickets: { queries: { default: {} } }
 				}
 			},
 			silent_envoy: {
+				audience: 'member',
 				description: 'Envoy policy without envoys.receive limit',
 				grants: {
 					tickets: { queries: { default: {} } }
 				}
 			},
 			shared_ops: {
+				audience: 'member',
 				description: 'Shared by staff team and envoy',
 				grants: {
 					tickets: { queries: { default: {} } }
 				}
 			},
 			portal_visitor: {
+				audience: 'member',
 				description: 'Public portal visitor',
 				grants: {
 					tickets: { queries: { public_status: {} } }
 				}
 			},
 			public_kiosk_pol: {
+				audience: 'member',
 				description: 'Public lobby kiosk',
 				grants: {
 					tickets: { queries: { public_status: {} } }
 				}
 			},
 			member_kiosk_pol: {
+				audience: 'member',
 				description: 'Signed-in warehouse kiosk',
 				grants: {
 					tickets: { queries: { default: {} } }
@@ -156,10 +162,18 @@ const manifest = Result.getOrThrow(
 			dispatch_job: {
 				description: 'Dispatches a job',
 				policies: ['contractor'],
+				starters: ['contractor'],
 				on: [{ cron: '0 * * * *' }]
 			}
 		},
 		apps: {
+			ops: {
+				title: 'Ops',
+				description: 'Operations',
+				icon: 'wrench',
+				policies: ['contractor'],
+				pages: { home: { title: 'Home', icon: 'home' } }
+			},
 			portal: {
 				title: 'Portal',
 				description: 'Public tracker',

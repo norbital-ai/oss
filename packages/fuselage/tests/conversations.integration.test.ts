@@ -139,16 +139,19 @@ const manifest = Result.getOrThrow(
 
 		policies: {
 			staff: {
+				audience: 'member',
 				description: 'Staff',
 				grants: {
 					sent_emails: { queries: { default: {} }, create: {}, update: { moves: 'all' } }
 				}
 			},
 			mail_sync: {
+				audience: 'member',
 				description: 'Records deliveries',
 				grants: { sent_emails: { queries: { default: {} }, update: {} } }
 			},
 			inbox_sync: {
+				audience: 'member',
 				description: 'Files supplier mail',
 				grants: { supplier_mail: { queries: { default: {} }, create: {}, update: {}, delete: {} } }
 			}

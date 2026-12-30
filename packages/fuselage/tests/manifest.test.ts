@@ -82,9 +82,18 @@ describe('decode_manifest', () => {
 			{ ...base, messages: { 'models.orders.fields.number': 123 } },
 			{
 				...base,
-				policies: { p: { description: '', grants: { orders: { update: { moves: ['a->b'] } } } } }
+				policies: {
+					p: {
+						audience: 'member',
+						description: '',
+						grants: { orders: { update: { moves: ['a->b'] } } }
+					}
+				}
 			},
-			{ ...base, policies: { p: { description: '', grants: { orders: { reed: true } } } } },
+			{
+				...base,
+				policies: { p: { audience: 'member', description: '', grants: { orders: { reed: true } } } }
+			},
 			null
 		]) {
 			const e = refusal(bad);
@@ -176,6 +185,7 @@ describe('decode_manifest', () => {
 				...base,
 				policies: {
 					rep: {
+						audience: 'member',
 						description: '',
 						grants: {
 							orders: {
@@ -325,6 +335,7 @@ describe('project_manifest', () => {
 					loaded({
 						policy: {
 							rep: {
+								audience: 'member',
 								description: '',
 								grants: {
 									orders: {
@@ -381,7 +392,13 @@ describe('project_manifest', () => {
 							queries: { default: { fields: 'all' } }
 						}
 					},
-					policy: { mine: { description: '', grants: { orders: { queries: { default: query } } } } }
+					policy: {
+						mine: {
+							audience: 'member',
+							description: '',
+							grants: { orders: { queries: { default: query } } }
+						}
+					}
 				})
 			);
 		expect(() => grant({ scope: { created_by: { eq: { var: 'actor.id' } } } })).toThrow(

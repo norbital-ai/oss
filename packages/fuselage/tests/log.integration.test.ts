@@ -39,13 +39,14 @@ const manifest = Result.getOrThrow(
 				description: 'A member’s own diary',
 				driver: 'http',
 				scope: 'personal',
+				policies: ['filer'],
 				http: { base_url: 'https://diary.example' }
 			}
 		},
 		policies: {
 			filer: {
+				audience: 'member',
 				description: 'Files items',
-				capabilities: { automations: ['tidy', 'count', 'price'], personal_connections: ['diary'] },
 				grants: { items: { queries: { default: {} }, create: { columns: { items: ['title'] } } } }
 			}
 		},
@@ -53,15 +54,23 @@ const manifest = Result.getOrThrow(
 			tidy: {
 				description: 'Tidy up',
 				input: { fail: { kind: 'bool' } },
-				policies: ['filer']
+				policies: ['filer'],
+				starters: ['filer']
 			},
-			count: { mode: 'call', description: 'Counts', input: {}, policies: ['filer'] },
+			count: {
+				mode: 'call',
+				description: 'Counts',
+				input: {},
+				policies: ['filer'],
+				starters: ['filer']
+			},
 			price: {
 				mode: 'call',
 				description: 'Prices',
 				input: {},
 				output: { kind: 'int' },
-				policies: ['filer']
+				policies: ['filer'],
+				starters: ['filer']
 			}
 		},
 		custom_fields: {},

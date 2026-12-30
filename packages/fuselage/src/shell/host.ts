@@ -92,6 +92,7 @@ import { FuselageError, CODES, PHASES } from '../protocol/errors.ts';
 import { addressBucket, charges_for, macKey, type RateKind } from '../engine/access/rate.ts';
 import { admit_visitor } from '../engine/callables/index.ts';
 import { Authorities, preview_as } from '../engine/identity/actor.ts';
+import { manifestAccess } from '../engine/access/manifest-access.ts';
 import { teamGraph } from '../engine/identity/graph.ts';
 import {
 	acceptInvitation,
@@ -390,8 +391,9 @@ type Caller = {
 	preview: ShellBoot['preview'];
 	expiresAt?: number;
 };
-/** Permissions preview: a member id or `team:<id>`; full impersonation: `member:<id>`. */
+/** Permissions preview: a member id, `team:<id>`, or `policy:<name>`; full impersonation: `member:<id>`. */
 const TEAM = 'team:';
+const POLICY = 'policy:';
 const IMPERSONATE = 'member:';
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -457,8 +459,7 @@ const personalConnectionsFor = (
 		return [];
 	if (!authority.admin) return authority.capabilities.personal_connections;
 	const names = new Set<string>();
-	for (const spec of Object.values(manifest.policies))
-		for (const name of spec.capabilities?.personal_connections ?? []) names.add(name);
+	for (const entry of manifest.workspace.personal_connections ?? []) names.add(entry.type);
 	for (const [name, def] of Object.entries(manifest.integrations))
 		if (scope_of(def) === 'personal') names.add(name);
 	if (personalMcp) names.add('personal_mcp');
@@ -762,6 +763,25 @@ const makeShell = Effect.gen(function* () {
 			const s = yield* signedIn(request);
 			const member = s === null ? null : yield* authorities.member(h.db, h.publication, s.user);
 			const me = s === null || member === null ? null : marked(s, member);
+			const previewTarget = jar.get(names.preview);
+			if (s !== null && me !== null && me.admin && previewTarget?.startsWith(POLICY)) {
+				const policy = previewTarget.slice(POLICY.length);
+				const p = yield* preview_as(me, authorities, h.db, h.publication, { policy }).pipe(
+					Effect.catchTag('FuselageError', (error) =>
+						error.code === 'forbidden' || error.code === 'not_found'
+							? Effect.succeed(null)
+							: Effect.fail(error)
+					)
+				);
+				if (p !== null)
+					return {
+						authority: marked(s, p.authority),
+						real: me,
+						token: s.token,
+						preview: { policy, by: p.impersonatedBy },
+						expiresAt: s.expiresAt
+					};
+			}
 			if (s !== null && me !== null && holds_public(me, app))
 				return { authority: me, real: me, token: s.token, preview: null, expiresAt: s.expiresAt };
 			const v = yield* visitorOf(request);
@@ -798,15 +818,22 @@ const makeShell = Effect.gen(function* () {
 		const target = jar.get(names.preview);
 		if (real !== null && target !== undefined && real.admin) {
 			{
-				const team = target.startsWith(TEAM) ? target.slice(TEAM.length) : null;
-				const impersonate = target.startsWith(IMPERSONATE);
+				const policy = target.startsWith(POLICY) ? target.slice(POLICY.length) : null;
+				const team = policy === null && target.startsWith(TEAM) ? target.slice(TEAM.length) : null;
+				const impersonate = policy === null && team === null && target.startsWith(IMPERSONATE);
 				const user = impersonate ? target.slice(IMPERSONATE.length) : target;
 				const p = yield* preview_as(
 					real,
 					authorities,
 					h.db,
 					h.publication,
-					team !== null ? { team } : impersonate ? { member: user } : user
+					policy !== null
+						? { policy }
+						: team !== null
+							? { team }
+							: impersonate
+								? { member: user }
+								: user
 				).pipe(
 					Effect.catchTag('FuselageError', (error) =>
 						error.code === 'forbidden' || error.code === 'not_found'
@@ -827,17 +854,19 @@ const makeShell = Effect.gen(function* () {
 					real,
 					token,
 					preview:
-						team === null
-							? {
-									user,
-									by: p.impersonatedBy,
-									...(impersonate ? { impersonate: true as const } : {})
-								}
-							: {
-									team,
-									name: (yield* teamGraph(h.db)).teams[team]?.name ?? team,
-									by: p.impersonatedBy
-								},
+						policy !== null
+							? { policy, by: p.impersonatedBy }
+							: team === null
+								? {
+										user,
+										by: p.impersonatedBy,
+										...(impersonate ? { impersonate: true as const } : {})
+									}
+								: {
+										team,
+										name: (yield* teamGraph(h.db)).teams[team]?.name ?? team,
+										by: p.impersonatedBy
+									},
 					...expiresAt
 				};
 			}
@@ -1055,9 +1084,15 @@ const makeShell = Effect.gen(function* () {
 			};
 			return ready(b, auth, visitorCookie(v));
 		}
-		// a visitor page (unless the member signed in holds it): an anonymous user is minted when absent, and the page sees
+		// a visitor page (unless the member signed in holds it, or an admin is in policy preview): an anonymous user is minted when absent, and the page sees
 		// only its own app
-		if (app !== null && !(x.authority !== null && holds_public(x.authority, app))) {
+		if (
+			app !== null &&
+			!(
+				x.authority !== null &&
+				(holds_public(x.authority, app) || (x.preview !== null && 'policy' in x.preview))
+			)
+		) {
 			let v = yield* visitorOf(request);
 			let auth = yield* authorities.visitor(app, v.id, v.anonymous);
 			if (!v.anonymous) {
@@ -2590,23 +2625,31 @@ WHERE u.id = $1`,
 				);
 			}
 			case 'POST /preview': {
-				// only the real administrator may start or end a preview, of a member or a team; a preview
+				// only the real administrator may start or end a preview, of a member, a team, or a policy; a preview
 				// environment has no preview-as (impersonation is access management, the live workspace's)
 				if (c.live !== undefined) return refused('forbidden', NOT_IN_PREVIEW, 403);
 				const b = yield* requestBody(request, Body),
 					user = b['user'],
-					team = b['team'];
+					team = b['team'],
+					policy = b['policy'];
 				if (x.real === null || !x.real.admin || x.real.agent !== undefined)
 					return refused(
 						'forbidden',
-						'Only an administrator can preview as a member or team.',
+						'Only an administrator can preview as a member, team, or policy.',
 						403
 					);
-				if (user === null || team === null)
+				if (user === null || team === null || policy === null)
 					return HttpServerResponse.empty({
 						status: 204,
 						headers: { 'set-cookie': cookie(names.preview, '', 0) }
 					});
+				if (typeof policy === 'string') {
+					yield* preview_as(x.real, authorities, h.db, h.publication, { policy });
+					return HttpServerResponse.empty({
+						status: 204,
+						headers: { 'set-cookie': cookie(names.preview, `${POLICY}${policy}`, null) }
+					});
+				}
 				if (typeof team === 'string') {
 					yield* preview_as(x.real, authorities, h.db, h.publication, { team });
 					return HttpServerResponse.empty({
@@ -2616,7 +2659,7 @@ WHERE u.id = $1`,
 				}
 				if (typeof user !== 'string')
 					return yield* Effect.fail(
-						FuselageError.make('invalid', 'decode', 'the body is { user } or { team }')
+						FuselageError.make('invalid', 'decode', 'the body is { user }, { team }, or { policy }')
 					);
 				const impersonate = b['impersonate'] === true;
 				yield* preview_as(
@@ -2634,15 +2677,16 @@ WHERE u.id = $1`,
 				});
 			}
 			case 'GET /explain': {
-				// `access.explain`: the caller's own Authority, or (administrators) a member's or team's as a preview compiles it
+				// `access.explain`: the caller's own Authority, or (administrators) a member's, team's, or policy's compiled access
 				const user = url.searchParams.get('user'),
-					team = url.searchParams.get('team');
+					team = url.searchParams.get('team'),
+					policy = url.searchParams.get('policy');
 				let a: Authority = auth;
-				if (user !== null || team !== null) {
+				if (user !== null || team !== null || policy !== null) {
 					if (x.real === null || !x.real.admin)
 						return refused(
 							'forbidden',
-							'Only an administrator can explain another member or team.',
+							'Only an administrator can explain another member, team, or policy.',
 							403
 						);
 					a = (yield* preview_as(
@@ -2650,10 +2694,18 @@ WHERE u.id = $1`,
 						authorities,
 						h.db,
 						h.publication,
-						team !== null ? { team } : (user ?? '')
+						policy !== null
+							? { policy, allowSystem: true }
+							: team !== null
+								? { team }
+								: (user ?? '')
 					)).authority;
 				}
 				const { key: _key, ...explained } = a;
+				if (policy !== null) {
+					const summary = manifestAccess(m).policies[policy];
+					return json({ value: { ...explained, ...(summary === undefined ? {} : { summary }) } });
+				}
 				return json({ value: explained });
 			}
 		}

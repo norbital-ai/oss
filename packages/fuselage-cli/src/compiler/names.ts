@@ -177,8 +177,60 @@ export function namesIndex(files: readonly Discovered[], manifest: Manifest): st
 		)
 	);
 
+	// Automatic zero-boilerplate component seals: every authored page and representation is verified
+	// against its declared app/page policies (`AppPageContext`) or model readers (`ModelPageContext`/`ModelRecordView`).
+	const sealImports: string[] = [];
+	const sealChecks: string[] = [];
+	const pageFiles = files
+		.filter((f) => f.role === 'page')
+		.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+	let pageIdx = 0;
+	for (const f of pageFiles) {
+		const slash = f.name.lastIndexOf('/');
+		if (slash < 1) continue;
+		const appName = f.name.slice(0, slash);
+		const pageName = f.name.slice(slash + 1);
+		const appDecl = manifest.app[appName];
+		const appPages = Predicate.isObject(appDecl) ? appDecl['pages'] : undefined;
+		if (!Predicate.isObject(appPages) || !Object.hasOwn(appPages, pageName)) continue;
+		const sym = `__page_${pageIdx++}`;
+		sealImports.push(`import type ${sym} from ${key(`../${f.path}`)};`);
+		sealChecks.push(
+			`export const __seal_${sym}: CheckPage<typeof ${sym}, ${key(appName)}, ${key(pageName)}> = true;`
+		);
+	}
+	const exposedModels = new Set(
+		Object.entries(manifest.model)
+			.filter(([, d]) => {
+				const s = spec(d);
+				return (
+					s['queries'] !== undefined ||
+					s['create'] !== undefined ||
+					s['update'] !== undefined ||
+					s['delete'] !== undefined
+				);
+			})
+			.map(([name]) => name)
+	);
+	const repFiles = files
+		.filter((f) => f.role === 'representation' && exposedModels.has(f.name))
+		.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+	let repIdx = 0;
+	for (const f of repFiles) {
+		const sym = `__rep_${repIdx++}`;
+		sealImports.push(`import type ${sym} from ${key(`../${f.path}`)};`);
+		sealChecks.push(
+			`export const __seal_${sym}: CheckRepresentation<typeof ${sym}, ${key(f.name)}> = true;`
+		);
+	}
+
+	const imports =
+		sealChecks.length > 0
+			? `import type { Check, CheckPage, CheckRepresentation, Verify } from '@norbital-ai/fuselage';\n${sealImports.join('\n')}`
+			: `import type { Check, Verify } from '@norbital-ai/fuselage';`;
+
 	return `// The names index, printed from the evaluated declarations. Never edited.
-import type { Check, Verify } from '@norbital-ai/fuselage';
+${imports}
 
 declare module '@norbital-ai/fuselage' {
 	interface Names {
@@ -191,7 +243,7 @@ ${[...lines]
 
 // Every cross-file declaration error of the workspace fails here.
 export const __verify: Check<Verify> = true;
-`;
+${sealChecks.length > 0 ? `\n// Every page and representation component is sealed against its surface contract.\n${sealChecks.join('\n')}\n` : ''}`;
 }
 
 /**

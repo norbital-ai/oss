@@ -57,12 +57,21 @@ const manifest: EngineManifest = {
 		}
 	},
 	policies: {
-		brief: { description: 'Reads no summary', grants: { jobs: { queries: { brief: {} } } } },
+		brief: {
+			audience: 'member',
+			description: 'Reads no summary',
+			grants: { jobs: { queries: { brief: {} } } }
+		},
 		requester: {
+			audience: 'member',
 			description: 'Requests',
 			grants: { jobs: { queries: { default: {} }, update: { verdict: true } } }
 		},
-		reviewer: { description: 'Reviews', grants: { jobs: { queries: { default: {} } } } }
+		reviewer: {
+			audience: 'member',
+			description: 'Reviews',
+			grants: { jobs: { queries: { default: {} } } }
+		}
 	},
 	integrations: {},
 	automations: {},

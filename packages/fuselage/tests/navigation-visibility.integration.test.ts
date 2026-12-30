@@ -36,20 +36,22 @@ const manifest: EngineManifest = {
 			title: 'Pilot',
 			description: '',
 			icon: 'i',
+			policies: ['pages'],
 			pages: { overview: { title: 'Overview' } }
 		},
 		office: {
 			title: 'Office',
 			description: '',
 			icon: 'i',
+			policies: ['pages'],
 			pages: { private: { title: 'Private' }, news: { title: 'News' } }
 		}
 	},
 	policies: {
 		...base.policies,
 		pages: {
+			audience: 'member',
 			description: 'Read assigned switch names',
-			capabilities: { apps: ['pilot', 'office'] },
 			grants: {
 				switches: {
 					queries: { visible: { scopes: { switches: { who: { eq: { var: 'actor.id' } } } } } }

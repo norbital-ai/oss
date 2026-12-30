@@ -25,7 +25,7 @@ const declaring = (on: NonNullable<Job['on']>, batch?: Job['batch']): EngineMani
 	relationships: {},
 	exposures: { tasks: { queries: { default: { tasks: { fields: 'all' } } } } },
 	integrations: {},
-	policies: { ops: { description: '', grants: {} } },
+	policies: { ops: { audience: 'member', description: '', grants: {} } },
 	automations: {
 		remind: {
 			description: 'Remind',

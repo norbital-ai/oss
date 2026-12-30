@@ -11,6 +11,12 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		ModelKey,
 		FieldOf,
 		OrderByOf,
+		PolicyFieldOf,
+		PolicyModelRowOf,
+		PolicyOf,
+		PolicyReadModelOf,
+		PolicyRecordFieldOf,
+		PolicyWhereOf,
 		RecordFieldOf,
 		RowOf,
 		Values,
@@ -23,12 +29,17 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 	export type Lane =
 		| import('@norbital-ai/store/kind').Value
 		| { value: import('@norbital-ai/store/kind').Value; label: string; where?: Json };
-	/** The props of `Board`, typed by the model `of`. */
-	export type BoardProps<C = ModelKey, F = FieldOf<C>, K = RecordFieldOf<C>> = {
+	/** The props of `Board`, typed by the model `of` and policy context `ctx`. */
+	export type BoardProps<
+		C = ModelKey,
+		F = FieldOf<C>,
+		K = RecordFieldOf<C>,
+		Ctx extends UiContext = UiContext
+	> = {
 		/** The page context (`ctx`), passed whole. */
-		ctx: UiContext;
+		ctx: Ctx;
 		/** The model whose records are the cards, read in the viewer's query (`default` when held, else the first named query they hold): a card holds only that query's fields. */
-		of: C;
+		of: PolicyReadModelOf<C, PolicyOf<Ctx>>;
 		/** The lane field: a `state`, an `enum` or a relation. */
 		by: F;
 		/** At most four fields (a heavy one is then read), or a snippet. */
@@ -38,7 +49,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 			| readonly [K, K]
 			| readonly [K, K, K]
 			| readonly [K, K, K, K]
-			| Snippet<[{ row: RowOf<C> }]>;
+			| Snippet<[{ row: PolicyModelRowOf<C, PolicyOf<Ctx>> }]>;
 		/** Required for a relation `by`; otherwise the lanes the aggregate finds, in value order. */
 		lanes?: readonly Lane[];
 		/**
@@ -56,9 +67,9 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		 */
 		columns?: number;
 		/** The author's fixed scope (never clearable); the viewer's filter is ANDed under it. */
-		where?: WhereOf<C>;
+		where?: WhereOf<C> & PolicyWhereOf<C, PolicyOf<Ctx>>;
 		/** Seed rows of the view popover the viewer may edit or clear. */
-		initial_filter?: WhereOf<C>;
+		initial_filter?: WhereOf<C> & PolicyWhereOf<C, PolicyOf<Ctx>>;
 		/** The cards' order within each lane; a viewer's sort replaces it (lane order stays the lanes'). */
 		order_by?: OrderByOf<C>;
 		/** Cards each lane loads per page (default 25); the next page loads as the lane scrolls near its end. */
@@ -72,7 +83,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 	};
 </script>
 
-<script lang="ts" generics="C extends ModelKey">
+<script lang="ts" generics="C extends ModelKey, Ctx extends UiContext = UiContext">
 	import { format_value as show } from '../kinds/kind.js';
 	import { Effect, Predicate, Queue, Stream } from 'effect';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -138,7 +149,12 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		toolbar = {},
 		key,
 		landmark
-	}: BoardProps<C> = $props();
+	}: BoardProps<
+		C,
+		PolicyFieldOf<C, PolicyOf<Ctx>>,
+		PolicyRecordFieldOf<C, PolicyOf<Ctx>>,
+		Ctx
+	> = $props();
 	const fuselage = $derived(fuselage_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
 	provide_model(() => of);

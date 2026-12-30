@@ -70,6 +70,7 @@ const sampleManifest = (
 	},
 	policies: {
 		staff: {
+			audience: 'system',
 			description: 'Staff policy',
 			grants: {
 				order: {

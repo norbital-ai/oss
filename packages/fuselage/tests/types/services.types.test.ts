@@ -237,7 +237,10 @@ is<Eq<DeadlinesShape['announce'], (notLaterThan: string) => Effect.Effect<void>>
 is<Eq<keyof LinksShape, 'open' | 'close' | 'changed' | 'typing' | 'send' | 'request'>>();
 is<Eq<Answer<LinksShape['typing']>, Effect.Effect<void, FacilityFailure | Unavailable>>>();
 is<
-	Eq<keyof OutboundShape, 'deliver' | 'resume' | 'reference' | 'delivered' | 'activate' | 'handlers'>
+	Eq<
+		keyof OutboundShape,
+		'deliver' | 'resume' | 'reference' | 'delivered' | 'activate' | 'handlers'
+	>
 >();
 is<
 	Eq<
@@ -273,7 +276,18 @@ is<
 is<
 	Eq<
 		Exclude<CrossCall['_tag'], FacilityCall['_tag']>,
-		'read' | 'act' | 'schedule' | 'unschedule' | 'notify' | 'send' | 'request' | 'sync_control' | 'logs.list' | 'progress' | 'scan.checkpoint' | 'file.emit'
+		| 'read'
+		| 'act'
+		| 'schedule'
+		| 'unschedule'
+		| 'notify'
+		| 'send'
+		| 'request'
+		| 'sync_control'
+		| 'logs.list'
+		| 'progress'
+		| 'scan.checkpoint'
+		| 'file.emit'
 	>
 >();
 is<

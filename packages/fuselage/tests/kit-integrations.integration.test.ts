@@ -40,10 +40,12 @@ const manifest = {
 	},
 	policies: {
 		clerk: {
+			audience: 'member',
 			description: 'Reads products',
 			grants: { products: { queries: { default: {} }, create: {} } }
 		},
 		erp_sync: {
+			audience: 'member',
 			description: 'Writes synced products',
 			grants: { products: { queries: { default: {} }, create: {}, update: {}, delete: {} } }
 		}

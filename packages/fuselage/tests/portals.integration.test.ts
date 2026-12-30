@@ -78,6 +78,7 @@ const source = {
 	integrations: {},
 	policies: {
 		site_visitor: {
+			audience: 'visitor',
 			description: 'The public site: service names, and an enquiry',
 			grants: {
 				services: { queries: { listing: {} } },
@@ -85,6 +86,7 @@ const source = {
 			}
 		},
 		account_holder: {
+			audience: 'external',
 			description: 'The customer portal: service names, and their own bookings',
 			grants: {
 				services: { queries: { listing: {} } },
@@ -95,6 +97,7 @@ const source = {
 			}
 		},
 		shopper: {
+			audience: 'visitor',
 			description: 'The shop: an anonymous visitor reads and adds its own orders',
 			grants: {
 				orders: {
@@ -104,6 +107,7 @@ const source = {
 			}
 		},
 		stall_visitor: {
+			audience: 'visitor',
 			description: 'The stall: its own orders, at most two anonymous users per IP an hour',
 			grants: {
 				orders: {
@@ -111,15 +115,19 @@ const source = {
 				}
 			}
 		},
-		customer: { description: 'Signed up: nothing outside the portal', grants: {} },
+		customer: {
+			audience: 'external',
+			description: 'Signed up: nothing outside the portal',
+			grants: {}
+		},
 		staff: {
+			audience: 'member',
 			description: 'Staff',
-			capabilities: { apps: ['desk'] },
 			grants: { services: { queries: { default: {} } }, bookings: { queries: { default: {} } } }
 		}
 	},
 	apps: {
-		desk: { ...card, pages: { home: page } },
+		desk: { ...card, policies: ['staff'], pages: { home: page } },
 		site: {
 			...card,
 			shell: 'kiosk',
@@ -258,29 +266,23 @@ describe('portal declarations', () => {
 	const findings = (m: EngineManifest) =>
 		checkRules(m, { automations: [] }, (_r, n) => n).map((f) => `${f.code} ${f.message}`);
 	it.effect(
-		'the build checks a portal names policies that exist and holds no member authority',
+		'the build checks a portal names policies that exist and enforces matching audience',
 		() =>
 			Effect.sync(() => {
 				expect(findings(manifest)).toEqual([]);
 				const broken = Result.getOrThrow(
 					decode_projected_manifest({
 						...source,
-						policies: {
-							...source.policies,
-							account_holder: {
-								...source.policies.account_holder,
-								capabilities: { apps: ['desk'] }
-							}
-						},
 						apps: {
 							...source.apps,
+							desk: { ...card, policies: ['account_holder'], pages: { home: page } },
 							careers: { ...card, audience: { public: ['nobody'] }, pages: { home: page } }
 						}
 					})
 				);
 				expect(findings(broken)).toEqual([
-					"app/public-policy careers: audience.public: there is no policy 'nobody'",
-					"access/kiosk-grant account_holder: kiosk 'account' (audience 'external'): a portal policy holds no capabilities"
+					"app/policy desk: policy 'account_holder' has audience 'external', expected 'member'",
+					"app/public-policy careers: audience.public: there is no policy 'nobody'"
 				]);
 			})
 	);

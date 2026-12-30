@@ -66,9 +66,22 @@ export type RestorePreview = {
 	}[];
 };
 /** What a `+representation.svelte` receives, `{ view: RecordView<'<model>'> }`. */
-export type RecordView<C extends string = string> =
-	| { model: C; mode: 'view' | 'edit'; record: RecordOf<C>; capabilities?: RecordCapabilities }
-	| { model: C; mode: 'create'; values: Partial<InsertOf<C>> };
+export type RecordView<C extends string = string, R extends object = RecordOf<C>> =
+	| {
+			readonly model: C;
+			readonly mode: 'view' | 'edit';
+			readonly record: R;
+			readonly capabilities?: RecordCapabilities;
+			/** Narrows `view.record` to a tighter policy context (returns the same view object at runtime). */
+			readonly for?: (...args: never[]) => unknown;
+	  }
+	| {
+			readonly model: C;
+			readonly mode: 'create';
+			readonly values: Partial<InsertOf<C>>;
+			/** Narrows `view` to a tighter policy context (returns the same view object at runtime). */
+			readonly for?: (...args: never[]) => unknown;
+	  };
 /** A model's `+representation.svelte`, loaded on first use. */
 export type RepresentationLoader = () => Promise<{
 	default: Component<{ view: RecordView; ctx: UiContext }>;

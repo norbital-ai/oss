@@ -1,7 +1,16 @@
 // Type corpus for the data layer. Each `@ts-expect-error` line is a
 // planted mistake; a clean tsc proves every valid line compiles and every mistake is refused at its literal.
 import { automation, custom_field, model } from '../../src/index.ts';
-import type { Decimal, Id, CreateInput, UpdateInput, PlainDate, PlainTime, Row, Where } from '../../src/index.ts';
+import type {
+	Decimal,
+	Id,
+	CreateInput,
+	UpdateInput,
+	PlainDate,
+	PlainTime,
+	Row,
+	Where
+} from '../../src/index.ts';
 import type { DateLiteral, Exact, ValidInput, ValueOf } from '../../src/decl/fields.ts';
 import type { NullableOfExpr } from '../../src/decl/model.ts';
 import type { Columns, ColumnValue, StoredRow } from '../../src/decl/names.ts';
@@ -22,13 +31,38 @@ type ArrayMetadata = {
 is<Eq<NullableOfExpr<{ json_length: { field: 'required' } }, ArrayMetadata>, false>>();
 is<Eq<NullableOfExpr<{ json_length: { field: 'explicit_required' } }, ArrayMetadata>, false>>();
 is<Eq<NullableOfExpr<{ json_length: { field: 'optional' } }, ArrayMetadata>, true>>();
-is<Eq<NullableOfExpr<{ coalesce: readonly [{ json_length: { field: 'optional' } }, 0] }, ArrayMetadata>, false>>();
-is<Eq<NullableOfExpr<{ when: readonly [false, { json_length: { field: 'optional' } }, { json_length: { field: 'required' } }] }, ArrayMetadata>, false>>();
+is<
+	Eq<
+		NullableOfExpr<
+			{ coalesce: readonly [{ json_length: { field: 'optional' } }, 0] },
+			ArrayMetadata
+		>,
+		false
+	>
+>();
+is<
+	Eq<
+		NullableOfExpr<
+			{
+				when: readonly [
+					false,
+					{ json_length: { field: 'optional' } },
+					{ json_length: { field: 'required' } }
+				];
+			},
+			ArrayMetadata
+		>,
+		false
+	>
+>();
 
 // An unknown key becomes a type that names it and those there are, whatever its value's shape.
 type Unknown<Keys> = { readonly 'no such key': 'extra'; readonly 'there are': Keys };
 is<
-	Eq<Exact<{ keep: 1; extra: { nested: true } }, { keep: number }>, { keep: number; extra: Unknown<'keep'> }>
+	Eq<
+		Exact<{ keep: 1; extra: { nested: true } }, { keep: number }>,
+		{ keep: number; extra: Unknown<'keep'> }
+	>
 >();
 is<Eq<Exact<{ extra: readonly [{ a: 1 }] | (() => void) }, {}>, { extra: Unknown<never> }>>();
 is<Eq<Exact<{ extra: unknown }, {}>, { extra: Unknown<never> }>>();
@@ -207,7 +241,12 @@ void e8;
 
 // ── `$sync`: a read's root rows by their write syncs' state ──
 const s1: Where<'orders'> = { $sync: { ledger: { status: { in: ['failed', 'pending'] } } } };
-const s2: Where<'customers'> = { or: [{ $sync: { crm: { status: { is_null: true } } } }, { not: { $sync: { crm: { status: { eq: 'ok' } } } } }] };
+const s2: Where<'customers'> = {
+	or: [
+		{ $sync: { crm: { status: { is_null: true } } } },
+		{ not: { $sync: { crm: { status: { eq: 'ok' } } } } }
+	]
+};
 void s1;
 void s2;
 // @ts-expect-error S1 a file sync delivers nothing
@@ -220,8 +259,10 @@ const s5: Where<'products'> = { $sync: { ledger: { status: { eq: 'failed' } } } 
 const s6: Where<'sites'> = { $sync: { ledger: { status: { eq: 'failed' } } } };
 // @ts-expect-error S5 a root's rows only: not a relation's
 const s7: Where<'orders'> = { customer: { is: { $sync: { crm: { status: { eq: 'failed' } } } } } };
-// @ts-expect-error S5 nor a layer's
-const s8: LayerWhere<'orders', 'orders.customer'> = { $sync: { crm: { status: { eq: 'failed' } } } };
+const s8: LayerWhere<'orders', 'orders.customer'> = {
+	// @ts-expect-error S5 nor a layer's
+	$sync: { crm: { status: { eq: 'failed' } } }
+};
 // @ts-expect-error S5 nor a policy's
 const s9: ModelWhere<'orders'> = { $sync: { ledger: { status: { eq: 'failed' } } } };
 void s3;
@@ -565,17 +606,23 @@ model('orders', {
 });
 model('orders', {
 	...m.orders.spec,
-	create: { ...m.orders.spec.create, effect: function* (_, ctx) {
-		// @ts-expect-error C15 a notification team is a sys_team id
-		yield* ctx.notify({ title: 't', to: [{ team: 42 }] });
-	} }
+	create: {
+		...m.orders.spec.create,
+		effect: function* (_, ctx) {
+			// @ts-expect-error C15 a notification team is a sys_team id
+			yield* ctx.notify({ title: 't', to: [{ team: 42 }] });
+		}
+	}
 });
 model('orders', {
 	...m.orders.spec,
-	create: { ...m.orders.spec.create, effect: function* (_, ctx) {
-		// @ts-expect-error C16 a field name is not a user's branded id
-		yield* ctx.notify({ title: 't', to: [{ user: 'customer' }] });
-	} }
+	create: {
+		...m.orders.spec.create,
+		effect: function* (_, ctx) {
+			// @ts-expect-error C16 a field name is not a user's branded id
+			yield* ctx.notify({ title: 't', to: [{ user: 'customer' }] });
+		}
+	}
 });
 model('orders', {
 	...m.orders.spec,
@@ -617,7 +664,9 @@ model('orders', {
 			if (changes.some(({ before }) => before.status === 'ordered'))
 				return yield* ctx.refuse('errors.refused', { row: 0 });
 			if (changes.length === 0) return;
-			return { with: { customers: { create: changes.map(({ before }) => ({ name: before.id })) } } };
+			return {
+				with: { customers: { create: changes.map(({ before }) => ({ name: before.id })) } }
+			};
 		},
 		effect: function* (changes, ctx) {
 			if (changes.some(({ before }) => before.status === 'ordered'))
@@ -635,7 +684,11 @@ model('orders', {
 automation({
 	...rt.orders_submit.spec,
 	run: function* ({ target: id }, ctx) {
-		const target = (yield* ctx.query.orders({ name: 'logistics', where: { id: { eq: id } }, limit: 1 })).rows[0];
+		const target = (yield* ctx.query.orders({
+			name: 'logistics',
+			where: { id: { eq: id } },
+			limit: 1
+		})).rows[0];
 		if (target === undefined) return;
 		yield* ctx.update.orders([
 			{
@@ -644,7 +697,7 @@ automation({
 			}
 		]);
 		// a named ref layer (orders.customer) replaces its FK with the row or null
-		const open = yield* ctx.query.orders({ name: 'default', where: { status: { ne: 'ordered' } }, });
+		const open = yield* ctx.query.orders({ name: 'default', where: { status: { ne: 'ordered' } } });
 		const first = open.rows[0];
 		if (first !== undefined && first.customer !== null) {
 			const n: string = first.customer.name;
@@ -661,13 +714,15 @@ automation({
 automation({
 	...rt.orders_renote.spec,
 	run: function* ({ ids, note }, ctx) {
-		const selected = (yield* ctx.query.orders({ name: 'default', where: { id: { in: ids } } })).rows;
+		const selected = (yield* ctx.query.orders({ name: 'default', where: { id: { in: ids } } }))
+			.rows;
 		yield* ctx.update.orders(selected.map((target) => ({ target, set: { note } })));
 		const id = ids[0];
 		const order =
 			id === undefined
 				? undefined
-				: (yield* ctx.query.orders({ name: 'logistics', where: { id: { eq: id } }, limit: 1 })).rows[0];
+				: (yield* ctx.query.orders({ name: 'logistics', where: { id: { eq: id } }, limit: 1 }))
+						.rows[0];
 		if (order !== undefined)
 			yield* ctx.create.orders([
 				{
@@ -675,7 +730,10 @@ automation({
 					lines: [{ item: 'x', qty: '1', price: '2' }]
 				}
 			]);
-		const customers = yield* ctx.query.customers({ name: 'default', where: { tier: { eq: 'gold' } } });
+		const customers = yield* ctx.query.customers({
+			name: 'default',
+			where: { tier: { eq: 'gold' } }
+		});
 		return customers.rows.length;
 	}
 });
@@ -690,8 +748,8 @@ automation({
 	...rt.orders_submit.spec,
 	run: function* ({ target }, ctx) {
 		const order =
-			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: target } }, limit: 1 })).rows[0] ??
-			null;
+			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: target } }, limit: 1 }))
+				.rows[0] ?? null;
 		if (order === null) return;
 		yield* ctx.update.orders([
 			{
@@ -787,7 +845,8 @@ model('probe', { description: 'x', record_label: "record.a", fields: { a: { kind
 
 // Display catalogues own model field text; there are no inline descriptor labels.
 model('probe', {
-	description: 'x', fields: {
+	description: 'x',
+	fields: {
 		// @ts-expect-error field labels come from the message catalogue
 		a: { kind: 'text', label: 'A' }
 	}

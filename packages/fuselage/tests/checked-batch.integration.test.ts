@@ -44,14 +44,15 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		writer: {
+			audience: 'member',
 			description: 'Writes both models',
-			capabilities: { automations: ['followup'] },
 			grants: {
 				customers: { queries: { default: {} }, create: {}, update: {} },
 				orders: { queries: { default: {} }, create: {} }
 			}
 		},
 		restricted: {
+			audience: 'member',
 			description: 'Writes customers only',
 			grants: {
 				customers: { queries: { default: {} }, create: {}, update: {} },
@@ -59,10 +60,12 @@ const manifest: EngineManifest = {
 			}
 		},
 		requester: {
+			audience: 'member',
 			description: 'Requests customer creation',
 			grants: { customers: { queries: { default: {} }, create: { verdict: true } } }
 		},
 		reviewer: {
+			audience: 'member',
 			description: 'Reviews requests',
 			grants: { customers: { queries: { default: {} } } }
 		}
@@ -72,7 +75,8 @@ const manifest: EngineManifest = {
 			description: 'Checked batch in a run',
 			input: { operations: { kind: 'json' } },
 			output: { kind: 'json' },
-			policies: ['writer']
+			policies: ['writer'],
+			starters: ['writer']
 		}
 	}
 };

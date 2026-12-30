@@ -132,6 +132,7 @@ it.live(
 						integrations: {},
 						policies: {
 							filer: {
+								audience: 'member',
 								description: 'Files items',
 								grants: { items: { create: { columns: { items: ['title'] } } } }
 							}

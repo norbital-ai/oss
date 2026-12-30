@@ -1,5 +1,6 @@
 // The shell's navigation: which apps an actor sees, the nav tree of apps and groups, the URL of a
 // page or record, and the canonical route a URL names. Pure: the host and the browser share it.
+import { appPageAdmits } from '../engine/access/authority.kernel.ts';
 import type { Authority, EngineActor } from '../engine/contracts.ts';
 import type { EngineManifest } from '../engine/manifest.ts';
 import { FUSELAGE } from '../protocol/wire.ts';
@@ -232,10 +233,11 @@ export type ShellBoot = {
 	policies: readonly string[];
 	name: string | null;
 	admin: boolean;
-	/** The member or team being previewed and the administrator previewing. */
+	/** The member, team, or policy being previewed and the administrator previewing. */
 	preview:
 		| { user: string; by: string; impersonate?: true }
 		| { team: string; name: string; by: string }
+		| { policy: string; by: string }
 		| null;
 	/** The host's banner for this member (`ShellHost.notice`: a billing notice). */
 	notice?: ShellNotice;
@@ -300,13 +302,15 @@ export const can_open_kiosk = (
 	app: NonNullable<ReturnType<typeof kiosk_of>>,
 	authority: Authority,
 	name: string
-) =>
-	audience_of(app) === 'public' ||
-	(authority.actor.kind === 'member' &&
-		(authority.admin ||
-			((app.audience === 'all' ||
-				(app.audience ?? 'members') === (authority.actor.external ? 'external' : 'members')) &&
-				(authority.actor.external || holdsApp(authority, name)))));
+) => {
+	if (audience_of(app) === 'public') return true;
+	if (authority.actor.kind !== 'member') return false;
+	if (authority.admin) return true;
+	if (audience_of(app) === 'external' && authority.actor.external) return true;
+	const direct = new Set(authority.policies);
+	if (app.launchers !== undefined && app.launchers.some((p) => direct.has(p))) return true;
+	return holdsApp(authority, name);
+};
 const holdsApp = (authority: Authority, name: string) =>
 	authority.capabilities.apps.some(
 		(app) => app === '*' || app === name || name.startsWith(`${app}/`)
@@ -455,11 +459,15 @@ export function nav(m: ShellManifest, auth: Authority): NavNode[] {
 		}
 		const a = appOf(m, name);
 		if (a === undefined || !can_open(m, auth, name)) return null;
-		const pages = Object.entries<AppSpec['pages'][string]>(a.pages).map(([p, s]): NavPage => ({
-			name: p,
-			...s,
-			href: href(name, p)
-		}));
+		const directSet = new Set(auth.policies);
+		const pages = Object.entries<AppSpec['pages'][string]>(a.pages)
+			.filter(([p, s]) => s.policies === undefined || appPageAdmits(a, p, directSet, auth.admin))
+			.map(([p, s]): NavPage => ({
+				name: p,
+				...s,
+				href: href(name, p)
+			}));
+		if (pages.length === 0) return null;
 		return {
 			kind: 'app',
 			name,

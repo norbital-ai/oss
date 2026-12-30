@@ -109,8 +109,8 @@ const manifest = Result.getOrThrow(
 		integrations: {},
 		policies: {
 			rep: {
+				audience: 'member',
 				description: 'Rep',
-				capabilities: { automations: ['followup', 'place', 'revise'] },
 				grants: {
 					customers: { queries: { default: {} } },
 					orders: {
@@ -125,6 +125,7 @@ const manifest = Result.getOrThrow(
 			},
 			// the runs' own: a run is the system identity, so the rep's own-orders scope would match nothing there
 			ordering: {
+				audience: 'member',
 				description: 'Place and revise orders',
 				grants: {
 					customers: { queries: { default: {} } },
@@ -137,6 +138,7 @@ const manifest = Result.getOrThrow(
 				}
 			},
 			applicant: {
+				audience: 'member',
 				description: 'Apply',
 				grants: {
 					openings: { queries: { listing: { scopes: { openings: { status: { eq: 'open' } } } } } },
@@ -150,18 +152,21 @@ const manifest = Result.getOrThrow(
 				description: 'Place an order',
 				input: { title: { kind: 'text' }, customer: { kind: 'ref', to: 'customers' } },
 				output: { kind: 'text' },
-				policies: ['ordering']
+				policies: ['ordering'],
+				starters: ['rep']
 			},
 			revise: {
 				description: 'Apply an observed extraction',
 				input: { order: { kind: 'ref', to: 'orders' }, revision: { kind: 'int' } },
 				output: { kind: 'text' },
-				policies: ['ordering']
+				policies: ['ordering'],
+				starters: ['rep']
 			},
 			followup: {
 				description: 'Follow up',
 				input: { order: { kind: 'ref', to: 'orders' } },
-				policies: ['ordering']
+				policies: ['ordering'],
+				starters: ['rep']
 			}
 		},
 

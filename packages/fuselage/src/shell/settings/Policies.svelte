@@ -20,6 +20,7 @@
 		policies,
 		selected = null,
 		has_foundry = false,
+		on_preview_policy,
 		on_navigate
 	}: {
 		ctx: UiContext;
@@ -27,6 +28,7 @@
 		policies: readonly PolicySummary[];
 		selected?: string | null;
 		has_foundry?: boolean;
+		on_preview_policy?: ((policy: string) => void) | undefined;
 		on_navigate: (href: string) => void;
 	} = $props();
 
@@ -98,6 +100,7 @@
 		filteredPolicies.map((policy) => ({
 			id: policy.name,
 			name: policy.name,
+			audience: policy.audience,
 			description: policy.description ? t(policy.description) : '—',
 			used_by: usedBySummary(policy),
 			rate_limits: policy.has_custom_limits
@@ -175,7 +178,10 @@
 </script>
 
 {#snippet nameCell({ row }: { row: PolicyRow; value: unknown })}
-	<code class="font-mono text-xs font-medium text-foreground">{row.name}</code>
+	<Inline gap="xs" align="center">
+		<code class="font-mono text-xs font-medium text-foreground">{row.name}</code>
+		<Badge variant="outline" class="text-micro">{row.audience}</Badge>
+	</Inline>
 {/snippet}
 
 {#snippet rateCell({ row }: { row: PolicyRow; value: unknown })}
@@ -350,27 +356,57 @@
 				<div class="min-w-0 flex-1">
 					<Inline gap="xs" align="center" class="flex-wrap">
 						<code class="font-mono text-sm font-medium text-foreground">{policy.name}</code>
+						<Badge variant="outline" class="text-micro">{policy.audience}</Badge>
 						<Badge variant="outline" class="text-micro">{t('Read-only from source')}</Badge>
 					</Inline>
+					{#if policy.extends.length > 0}
+						<Inline gap="xs" align="center" class="mt-1.5 flex-wrap text-xs text-muted-foreground">
+							<span>{t('Extends')}:</span>
+							{#each policy.extends as parent (parent)}
+								<button
+									type="button"
+									onclick={() =>
+										on_navigate(`/workspace/organization/policies/${encodeURIComponent(parent)}`)}
+									class="inline-flex items-center rounded-badge border border-border bg-card px-2 py-0.5 font-mono text-micro text-foreground hover:border-border-active hover:bg-surface-hover"
+								>
+									{parent}
+								</button>
+							{/each}
+						</Inline>
+					{/if}
 					{#if policy.description !== ''}
 						<p class="mt-1 text-meta">{t(policy.description)}</p>
 					{/if}
 				</div>
-				{#if has_foundry}
-					<Button
-						type="button"
-						variant="outline"
-						class="shrink-0"
-						onclick={() =>
-							on_navigate(
-								`/workspace/foundry/sandbox?file=${encodeURIComponent(`src/access_control/policy/+${policy.name}.policy.ts`)}`
-							)}
-						data-open-policy-foundry
-					>
-						{t('Open in Foundry')}
-						<Icon name="lucide:arrow-up-right" class="size-3.5" />
-					</Button>
-				{/if}
+				<Inline gap="xs" class="shrink-0">
+					{#if on_preview_policy !== undefined && policy.audience !== 'system'}
+						<Button
+							type="button"
+							variant="outline"
+							class="shrink-0"
+							onclick={() => on_preview_policy(policy.name)}
+							data-preview-policy={policy.name}
+						>
+							<Icon name="lucide:eye" class="size-3.5" />
+							{t('Preview as policy')}
+						</Button>
+					{/if}
+					{#if has_foundry}
+						<Button
+							type="button"
+							variant="outline"
+							class="shrink-0"
+							onclick={() =>
+								on_navigate(
+									`/workspace/foundry/sandbox?file=${encodeURIComponent(`src/access_control/policy/+${policy.name}.policy.ts`)}`
+								)}
+							data-open-policy-foundry
+						>
+							{t('Open in Foundry')}
+							<Icon name="lucide:arrow-up-right" class="size-3.5" />
+						</Button>
+					{/if}
+				</Inline>
 			</div>
 
 			<!-- Used by -->

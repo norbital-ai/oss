@@ -70,6 +70,7 @@ const manifest = {
 	integrations: {},
 	policies: {
 		hotline: {
+			audience: 'member',
 			description:
 				"What the payroll hotline answers: the sender's own payslips of the entity whose hotline this is",
 			grants: {
@@ -88,6 +89,7 @@ const manifest = {
 			}
 		},
 		payroll: {
+			audience: 'member',
 			description: 'Payroll staff',
 			grants: { payslips: { queries: { default: {} }, update: {} } }
 		}

@@ -56,8 +56,8 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		debit: {
+			audience: 'member',
 			description: 'Start and execute debits',
-			capabilities: { automations: ['debit_a', 'debit_b', 'reread', 'fanout', 'titled'] },
 			grants: {
 				accounts: { queries: { default: {}, named: {} }, update: {} },
 				ledger: { queries: { default: {} }, create: {} }
@@ -69,31 +69,36 @@ const manifest: EngineManifest = {
 			description: 'First concurrent debit',
 			input,
 			output: { kind: 'json' },
-			policies: ['debit']
+			policies: ['debit'],
+			starters: ['debit']
 		},
 		debit_b: {
 			description: 'Second concurrent debit',
 			input,
 			output: { kind: 'json' },
-			policies: ['debit']
+			policies: ['debit'],
+			starters: ['debit']
 		},
 		reread: {
 			description: 'A changed repeated read poisons later writes',
 			input,
 			output: { kind: 'json' },
-			policies: ['debit']
+			policies: ['debit'],
+			starters: ['debit']
 		},
 		fanout: {
 			description: 'Independent writes after one shared read',
 			input,
 			output: { kind: 'json' },
-			policies: ['debit']
+			policies: ['debit'],
+			starters: ['debit']
 		},
 		titled: {
 			description: 'A write after a read of names alone',
 			input,
 			output: { kind: 'json' },
-			policies: ['debit']
+			policies: ['debit'],
+			starters: ['debit']
 		}
 	}
 };

@@ -54,6 +54,7 @@ const manifest = Result.getOrThrow(
 		// the dispatcher reads jobs' `dispatch` query, which omits `notes`
 		policies: {
 			dispatch: {
+				audience: 'member',
 				description: 'Dispatch',
 				grants: { sites: { queries: { default: {} } }, jobs: { queries: { dispatch: {} } } }
 			}

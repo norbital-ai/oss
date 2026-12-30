@@ -8,7 +8,14 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 <script lang="ts" module>
 	import type { UiContext } from '../client/contract.js';
 	import type { Snippet } from 'svelte';
-	import type { ModelKey, InsertOf, RecordOf, Row } from '../model/types.js';
+	import type {
+		ModelKey,
+		InsertOf,
+		PolicyOf,
+		PolicyRecordModelOf,
+		RecordOf,
+		Row
+	} from '../model/types.js';
 	import type { Outcome } from '../client/contract.js';
 	import type { FormProps } from '../form/form.svelte';
 	import type { RunsForProps } from '../runs/RunsFor.svelte';
@@ -71,12 +78,12 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		/** Action handler: returning an `Effect` shows per-item pending state and toasts outcomes/errors; returning `void` closes the menu immediately. */
 		readonly run: () => Effect.Effect<unknown, Error> | void;
 	};
-	/** The props of `RecordShell`, typed by the model `of`. */
-	type RecordShellProps<C extends ModelKey = ModelKey> = {
+	/** The props of `RecordShell`, typed by the model `of` and policy context `ctx`. */
+	type RecordShellProps<C extends ModelKey = ModelKey, Ctx extends UiContext = UiContext> = {
 		/** The page context (`ctx`), passed whole. */
-		ctx: UiContext;
+		ctx: Ctx;
 		/** The record's model. */
-		of: C;
+		of: PolicyRecordModelOf<C, PolicyOf<Ctx>>;
 		/** The stored row; absent with `mode="create"`. */
 		id?: FormProps<C>['id'];
 		/** `view` (default) reads with an Edit button; `edit` opens in edit mode; `create` drafts a new record. */
@@ -163,7 +170,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				: null;
 </script>
 
-<script lang="ts" generics="C extends ModelKey">
+<script lang="ts" generics="C extends ModelKey, Ctx extends UiContext = UiContext">
 	import { Effect } from 'effect';
 	import { fork, observe_once } from '../effect/index.js';
 	import { contentMotion } from '../form/content-motion.js';
@@ -279,7 +286,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		runs = [],
 		children,
 		on_done
-	}: RecordShellProps<C> = $props();
+	}: RecordShellProps<C, Ctx> = $props();
 	// `of` and `id` are re-read whenever the parent updates (the shell's sheet list builds fresh entries on every URL
 	// change); what loads (the read, the representation, the approvals) keys on their values, so an unchanged record
 	// never drops to its skeleton and back
@@ -768,20 +775,28 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const row = $derived(live);
 	const shown = $derived(shownPast ?? row);
 	const typedShown = $derived(shownPast ?? complete);
-	const view = $derived.by<RecordView<C> | null>(() =>
-		mode === 'create'
-			? { model: of, mode: 'create', values: values ?? {} }
-			: typedShown === null
-				? null
-				: {
-						model: of,
-						mode: shownPast !== null ? 'view' : controller?.mode === 'edit' ? 'edit' : 'view',
-						record: typedShown,
-						...(shownPast !== null || controller?.capabilities == null
-							? {}
-							: { capabilities: controller.capabilities })
-					}
-	);
+	const view = $derived.by<RecordView<C> | null>(() => {
+		if (mode === 'create') {
+			const v: RecordView<C> = {
+				model: of,
+				mode: 'create',
+				values: values ?? {},
+				for: () => v
+			};
+			return v;
+		}
+		if (typedShown === null) return null;
+		const v: RecordView<C> = {
+			model: of,
+			mode: shownPast !== null ? 'view' : controller?.mode === 'edit' ? 'edit' : 'view',
+			record: typedShown,
+			...(shownPast !== null || controller?.capabilities == null
+				? {}
+				: { capabilities: controller.capabilities }),
+			for: () => v
+		};
+		return v;
+	});
 	const goneActor = (p: { ref: string; name: string | null }) =>
 		p.name ?? p.ref.replace(/^[a-z]+:/i, '');
 	// A history scrub shows its selected record throughout nested forms.

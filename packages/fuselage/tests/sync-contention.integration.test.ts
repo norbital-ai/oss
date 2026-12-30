@@ -101,6 +101,7 @@ const manifest = {
 	},
 	policies: {
 		feeds: {
+			audience: 'member',
 			description: 'Sync feeds',
 			grants: {
 				products: { queries: { default: {} }, create: {}, update: {} },

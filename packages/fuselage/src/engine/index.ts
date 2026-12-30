@@ -20,6 +20,20 @@ export {
 } from '@norbital-ai/host-api';
 export type { PushMessage } from './ports.ts';
 export { TenantDb, type TenantDbShape } from './db/tenant-db.ts';
+export { manifestAccess } from './access/manifest-access.ts';
+export type {
+	ManifestAccess,
+	PolicyAccessSummary,
+	PolicyModelAccess,
+	SurfaceAccessMatrix
+} from './access/manifest-access.ts';
+export {
+	appAdmits,
+	appPageAdmits,
+	evalPolicyMatch,
+	resolvePolicyExtends,
+	resolvePreviewSession
+} from './access/authority.kernel.ts';
 export {
 	EngineManifest,
 	decode_manifest,

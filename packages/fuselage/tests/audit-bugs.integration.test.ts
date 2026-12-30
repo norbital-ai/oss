@@ -36,7 +36,7 @@ const empty: EngineManifest = {
 	relationships: {},
 	exposures: {},
 	integrations: {},
-	policies: { ops: { description: 'Ops', grants: {} } },
+	policies: { ops: { audience: 'member', description: 'Ops', grants: {} } },
 	automations: {},
 	apps: {},
 	custom_fields: {},

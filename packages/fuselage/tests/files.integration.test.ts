@@ -77,6 +77,7 @@ it.live(
 					},
 					policies: {
 						writer: {
+							audience: 'member',
 							description: 'Creates attachments through forms',
 							grants: {
 								forms: {
@@ -85,10 +86,15 @@ it.live(
 							}
 						},
 						editor: {
+							audience: 'member',
 							description: 'Updates attachment files through forms',
 							grants: { forms: { update: {} } }
 						},
-						reader: { description: 'Reads forms', grants: { forms: { queries: { default: {} } } } }
+						reader: {
+							audience: 'member',
+							description: 'Reads forms',
+							grants: { forms: { queries: { default: {} } } }
+						}
 					}
 				} satisfies EngineManifest;
 				const context = yield* Layer.build(TestWorkspace.layer({ manifest: nested }));
@@ -421,15 +427,16 @@ it.live(
 					...manifest,
 					policies: {
 						controller: {
+							audience: 'member',
 							description: 'Reads handovers',
-							grants: {},
-							capabilities: { automations: ['handover'] }
+							grants: {}
 						}
 					},
 					automations: {
 						handover: {
 							description: 'Produces handover files',
 							policies: ['controller'],
+							starters: ['controller'],
 							output: {
 								kind: 'object',
 								fields: {
@@ -620,6 +627,7 @@ it.live(
 					},
 					policies: {
 						member: {
+							audience: 'member',
 							description: 'Reads and creates own dossiers',
 							grants: {
 								dossiers: {

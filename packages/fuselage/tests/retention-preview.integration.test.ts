@@ -52,6 +52,7 @@ const manifest = Result.getOrThrow(
 		integrations: {},
 		policies: {
 			rep: {
+				audience: 'member',
 				description: 'Sales representative',
 				grants: { orders: { queries: { default: {} }, create: {} } }
 			}

@@ -1171,6 +1171,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 						...manifest,
 						policies: {
 							viewer: {
+								audience: 'member',
 								description: 'Read-only quotes viewer',
 								grants: {
 									quotes: {

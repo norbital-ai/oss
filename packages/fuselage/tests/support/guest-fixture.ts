@@ -21,7 +21,9 @@ export const fixture_manifest = Result.getOrThrow(
 			},
 			jobs: { queries: { default: { jobs: { fields: 'all' } } }, update: { columns: { jobs: [] } } }
 		},
-		policies: { fixture: { description: 'Guest fixture authority', grants: {} } },
+		policies: {
+			fixture: { audience: 'member', description: 'Guest fixture authority', grants: {} }
+		},
 		automations: {
 			a: { description: 'a', policies: ['fixture'] },
 			b: { description: 'b', policies: ['fixture'] }

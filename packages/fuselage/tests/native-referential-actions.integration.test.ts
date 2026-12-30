@@ -74,6 +74,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		requester: {
+			audience: 'member',
 			description: 'Requests changes',
 			grants: {
 				roots: { queries: { default: { history: true } }, delete: { verdict: true } },
@@ -81,6 +82,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		reviewer: {
+			audience: 'member',
 			description: 'Reviews changes',
 			grants: { roots: { queries: { default: {} } }, watchers: { queries: { default: {} } } }
 		}

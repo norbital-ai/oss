@@ -45,8 +45,12 @@ const manifest: EngineManifest = {
 		}
 	},
 	policies: {
-		seller: { description: 'Seller', grants: { orders: grant } },
-		reviewer: { description: 'Reviewer', grants: { orders: { queries: { default: {} } } } }
+		seller: { audience: 'member', description: 'Seller', grants: { orders: grant } },
+		reviewer: {
+			audience: 'member',
+			description: 'Reviewer',
+			grants: { orders: { queries: { default: {} } } }
+		}
 	},
 	automations: {},
 	integrations: {},

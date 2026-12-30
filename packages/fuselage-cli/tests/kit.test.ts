@@ -27,8 +27,35 @@ const manifest = Result.getOrThrow(
 		},
 		policies: {
 			reader: {
+				audience: 'member',
 				description: 'Reads customers',
 				grants: { customers: { queries: { default: {} } } }
+			},
+			lead: {
+				audience: 'member',
+				extends: ['reader'],
+				description: 'Leads customers',
+				grants: {}
+			},
+			desk: {
+				audience: 'kiosk',
+				description: 'Kiosk terminal',
+				grants: {}
+			},
+			runner: {
+				audience: 'system',
+				description: 'Automation runner',
+				grants: {}
+			},
+			guest: {
+				audience: 'external',
+				description: 'External guest',
+				grants: {}
+			},
+			anon: {
+				audience: 'visitor',
+				description: 'Public visitor',
+				grants: {}
 			}
 		},
 		automations: {},
@@ -97,4 +124,89 @@ it.effect(
 			expect(t.count.reads).toBe(4);
 			expect(t.count.writes).toBe(0);
 		}).pipe(Effect.provide(TestWorkspace.layer({ manifest })))
+);
+
+it.effect('enforces single-policy member/kiosk constraints on sys_team runtime writes', () =>
+	Effect.gen(function* () {
+		const t = yield* TestWorkspace;
+		const admin = yield* t.as(t.admin);
+
+		// Valid: 0 policies, 1 member policy, or 1 kiosk policy
+		const created = yield* admin.wire_act({
+			'sys_team.create': [
+				{ name: 'Empty', policies: [] },
+				{ name: 'Staff', policies: ['reader'] },
+				{ name: 'Terminal', policies: ['desk'] }
+			]
+		});
+		expect(created.kind).toBe('committed');
+		if (created.kind !== 'committed') throw new Error('expected sys_team.create to commit');
+		const staff = created.records.find((r) => r.model === 'sys_team');
+		if (staff === undefined) throw new Error('missing created sys_team record');
+		const target = {
+			id: yield* Schema.decodeUnknownEffect(id_of('sys_team'))(staff.id),
+			revision: staff.revision
+		};
+
+		// Refused on create: more than one policy
+		expect(
+			yield* Effect.flip(
+				admin.wire_act({
+					'sys_team.create': [{ name: 'TooMany', policies: ['reader', 'lead'] }]
+				})
+			)
+		).toMatchObject({
+			_tag: 'ActRefused',
+			code: 'invalid_input',
+			message: expect.stringContaining('at most one policy')
+		});
+
+		// Refused on update: more than one policy
+		expect(
+			yield* Effect.flip(
+				admin.wire_act({
+					'sys_team.update': [{ target, set: { policies: ['reader', 'lead'] } }]
+				})
+			)
+		).toMatchObject({
+			_tag: 'ActRefused',
+			code: 'invalid_input',
+			message: expect.stringContaining('at most one policy')
+		});
+
+		// Refused: unknown policy
+		expect(
+			yield* Effect.flip(
+				admin.wire_act({
+					'sys_team.create': [{ name: 'Unknown', policies: ['ghost'] }]
+				})
+			)
+		).toMatchObject({
+			_tag: 'ActRefused',
+			code: 'invalid_input',
+			message: expect.stringContaining("'ghost'")
+		});
+
+		// Refused: system, external, or visitor policy
+		for (const bad of ['runner', 'guest', 'anon']) {
+			expect(
+				yield* Effect.flip(
+					admin.wire_act({
+						'sys_team.create': [{ name: `Bad_${bad}`, policies: [bad] }]
+					})
+				)
+			).toMatchObject({
+				_tag: 'ActRefused',
+				code: 'invalid_input',
+				message: expect.stringContaining("only 'member' or 'kiosk'")
+			});
+		}
+
+		// Valid update from 0/1 policy to another single member policy
+		expect(
+			yield* admin.wire_act({
+				'sys_team.update': [{ target, set: { policies: ['lead'] } }]
+			})
+		).toMatchObject({ kind: 'committed' });
+	}).pipe(Effect.provide(TestWorkspace.layer({ manifest })))
 );

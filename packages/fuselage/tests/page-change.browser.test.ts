@@ -23,6 +23,7 @@ const app = (title: string, pages: readonly string[]) => ({
 	title,
 	description: `${title} of the workspace`,
 	icon: 'lucide:briefcase' as const,
+	policies: 'admin' as const,
 	pages: Object.fromEntries(pages.map((name) => [name, { title: name }]))
 });
 const apps = { sales: app('Sales', ['orders', 'customers']), stock: app('Stock', ['bins']) };

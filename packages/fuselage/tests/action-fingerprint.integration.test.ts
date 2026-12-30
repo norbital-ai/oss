@@ -36,8 +36,8 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		operator: {
+			audience: 'member',
 			description: 'Synthetic operator',
-			capabilities: { automations: ['place', 'queryplace'] },
 			grants: {
 				quota: { queries: { default: {} } },
 				orders: { queries: { default: {} }, create: {} }
@@ -50,13 +50,15 @@ const manifest: EngineManifest = {
 			description: 'Generated create',
 			input: { title: { kind: 'text' } },
 			output: { kind: 'json' },
-			policies: ['operator']
+			policies: ['operator'],
+			starters: ['operator']
 		},
 		queryplace: {
 			description: 'Read request pricing',
 			input: { title: { kind: 'text' } },
 			output: { kind: 'json' },
-			policies: ['operator']
+			policies: ['operator'],
+			starters: ['operator']
 		}
 	},
 	integrations: {},

@@ -37,6 +37,7 @@ import type {
 	Is,
 	PolicyName
 } from '../names.ts';
+import type { MemberPolicyName, SystemPolicyName } from '../policy-types.ts';
 import type { Duration, FileRef, Id, Instant, Json, NonEmpty, Rate, RecordRef } from '../values.ts';
 import type { SecretName } from './names.ts';
 
@@ -385,6 +386,8 @@ export const IntegrationSpec = Schema.Struct({
 	driver: DriverSpec,
 	/** Whether instances are the workspace's (`'workspace'`, default) or each member's own (`'personal'`), never both. */
 	scope: Schema.optionalKey(IntegrationScope),
+	/** For `scope: 'personal'` integrations: member policies permitted to connect and manage personal accounts. */
+	policies: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
 	/** Safe settings each instance edits at run time (with history), decoded against these fields. */
 	configuration: Schema.optionalKey(Schema.Record(Schema.String, FieldData)),
 	/** The secret each instance pairs with, sealed host-side and never readable (`http` and `sqlserver` only). */
@@ -584,10 +587,16 @@ export type IntegrationLiteral<N> = Omit<IntegrationSpec, 'description' | 'webho
 	test?: TestBody<N>;
 	check?: CheckBody<N>;
 };
+type MemberOrAny = [MemberPolicyName] extends [never] ? PolicyName : MemberPolicyName;
+type SystemOrAny = [SystemPolicyName] extends [never] ? PolicyName : SystemPolicyName;
+
 interface IntegrationFor<N, S, D = DriverIn<S>> {
 	description: StaticMsg;
 	driver: DriverName | typeof DeclaredDriver.Type;
 	scope?: Contract<D> extends { personal: true } ? IntegrationScope : 'workspace';
+	policies?: S extends { scope: 'personal' }
+		? NonEmpty<MemberOrAny>
+		: 'error: policies belongs only on scope: personal integrations';
 	configuration?: ValidInputs<Part<S, 'configuration'>>;
 	credential?: Contract<D> extends { credential: true }
 		? ValidInputs<Part<S, 'credential'>>
@@ -597,7 +606,7 @@ interface IntegrationFor<N, S, D = DriverIn<S>> {
 	webhook?: D extends 'http'
 		? {
 				verify: { scheme: WebhookScheme; secret: keyof Part<S, 'credential'> & string };
-				policies?: NonEmpty<PolicyName>;
+				policies?: NonEmpty<SystemOrAny>;
 				handle?: Part<S, 'webhook'> extends { policies: unknown }
 					? WebhookBody<N>
 					: 'error: a webhook handler holds policies: declare webhook.policies';

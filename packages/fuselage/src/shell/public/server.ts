@@ -1,5 +1,6 @@
 import { DateTime, Effect, Option, Result, Schema } from 'effect';
 import type { PermittedQuery } from '../../page/page-fuselage.ts';
+import { attachPolicyNarrowing } from '../../page/policy-narrowing.ts';
 import { page_reads, readValue, row_text } from '../../page/read-value.ts';
 import { view_client } from '../../page/view-client.ts';
 import { read_wire } from '../../protocol/read-answer.ts';
@@ -68,7 +69,7 @@ const pageRead = <A>(
 };
 
 const publicServerContext = (boot: PublicBoot, now: string, lookup: Lookup) => {
-	const page: Omit<PublicClient, 'ui'> = {
+	const base = {
 		...public_context(boot),
 		...page_reads(boot.read_catalog, (method, args, schema) =>
 			pageRead(lookup, method, args, schema)
@@ -93,12 +94,20 @@ const publicServerContext = (boot: PublicBoot, now: string, lookup: Lookup) => {
 		actor: boot.actor,
 		policies: boot.policies,
 		locale: boot.workspace.locale,
-		t: (key, vars) => message_text(boot.messages, key, vars),
+		t: (key: string, vars?: Readonly<Record<string, string | number>>) =>
+			message_text(boot.messages, key, vars),
 		text: row_text(boot.workspace.locale)
 	};
+	const narrowedPage: Omit<PublicClient, 'ui'> = attachPolicyNarrowing(base, {
+		policies: boot.policies,
+		effectiveAdmin: false,
+		catalog: boot.catalog,
+		readCatalog: boot.read_catalog,
+		automations: boot.automations
+	});
 	const views = view_client(
 		{
-			...page,
+			...narrowedPage,
 			native_act: unavailable,
 			native_query: <A>(read: WireRead, schema: Schema.Decoder<A>) => {
 				if (
@@ -117,7 +126,7 @@ const publicServerContext = (boot: PublicBoot, now: string, lookup: Lookup) => {
 		boot.read_catalog,
 		boot.catalog
 	);
-	const ctx: PublicClient = { ...page, ui: public_ui(boot, page, views) };
+	const ctx: PublicClient = { ...narrowedPage, ui: public_ui(boot, narrowedPage, views) };
 	return ctx;
 };
 

@@ -12,7 +12,7 @@ const withCron = (cron: string): EngineManifest => ({
 	relationships: {},
 	exposures: {},
 	integrations: {},
-	policies: { ops: { description: 'Ops', grants: {} } },
+	policies: { ops: { audience: 'system', description: 'Ops', grants: {} } },
 	automations: { tick: { description: 'Ticks', on: [{ cron }], policies: ['ops'] } },
 	apps: {},
 	custom_fields: {},

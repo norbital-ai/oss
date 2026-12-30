@@ -54,10 +54,12 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		requester: {
+			audience: 'member',
 			description: 'Requests changes',
 			grants: { documents: { queries: { default: {} }, update: { verdict: true } } }
 		},
 		reviewer: {
+			audience: 'member',
 			description: 'Reviews and edits changes',
 			grants: { documents: { queries: { default: {} }, update: {} } }
 		}

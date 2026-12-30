@@ -117,6 +117,7 @@ describe('approval relationship traversal', () => {
 			},
 			{
 				requester: {
+					audience: 'member',
 					description: 'Requests root deletion: its delete check may approve',
 					grants: { root: { queries: { default: {} }, delete: { verdict: true } } }
 				}

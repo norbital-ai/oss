@@ -59,11 +59,17 @@ const manifest: EngineManifest = {
 			policies: ['pinger']
 		},
 		// a slot no test's clock reaches: only `Runs.fire` runs it
-		digest: { description: 'Digests orders', on: [{ cron: '0 0 1 1 *' }], policies: ['pinger'] }
+		digest: {
+			description: 'Digests orders',
+			on: [{ cron: '0 0 1 1 *' }],
+			policies: ['pinger'],
+			starters: ['restricted']
+		}
 	},
 	policies: {
-		pinger: { description: 'Pings', grants: {} },
+		pinger: { audience: 'member', description: 'Pings', grants: {} },
 		author: {
+			audience: 'member',
 			description: 'Requests orders',
 			grants: {
 				orders: {
@@ -72,10 +78,14 @@ const manifest: EngineManifest = {
 				}
 			}
 		},
-		reviewer: { description: 'Reviews orders', grants: { orders: { queries: { default: {} } } } },
+		reviewer: {
+			audience: 'member',
+			description: 'Reviews orders',
+			grants: { orders: { queries: { default: {} } } }
+		},
 		restricted: {
+			audience: 'member',
 			description: 'Only reads visible orders',
-			capabilities: { automations: ['digest'] },
 			grants: {
 				orders: {
 					queries: { default: { scopes: { orders: { title: { eq: 'visible' } } } } },

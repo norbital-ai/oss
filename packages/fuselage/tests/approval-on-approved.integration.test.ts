@@ -65,10 +65,12 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		requester: {
+			audience: 'member',
 			description: 'Requests',
 			grants: { leaves: { queries: { default: {} }, create: { verdict: true } } }
 		},
 		reviewer: {
+			audience: 'member',
 			description: 'Reviews',
 			grants: {
 				leaves: { queries: { default: {} }, update: {} },
@@ -76,6 +78,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		checked: {
+			audience: 'member',
 			description: 'Reviews; its own edits need approval',
 			grants: { leaves: { queries: { default: {} }, update: { verdict: true } } }
 		}

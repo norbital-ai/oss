@@ -28,6 +28,7 @@ import type {
 	IsUnion,
 	PolicyName
 } from '../names.ts';
+import type { ExternalPolicyName, MemberPolicyName, ReadableModels } from '../policy-types.ts';
 import type {
 	brand,
 	CheckGrain,
@@ -208,14 +209,18 @@ export interface Unschedule {
 }
 
 // ── notices: one shape for `ctx.notify` ──
+type NotifiablePolicy = [MemberPolicyName | ExternalPolicyName] extends [never]
+	? PolicyName
+	: MemberPolicyName | ExternalPolicyName;
+
 /**
  * Whom a notice goes to: a team's members, one member, or a policy's holders. A model effect's team or policy notice
  * never reaches the writer whose write ran it: no one is told about their own change. `{ user }` reaches whomever it
  * names, the writer included: name them to tell them on purpose. An automation's notices are its results and reach
  * everyone they name, the person who started it included.
  */
-export type Recipient =
-	{ team: Id<'sys_team'> } | { user: Id<'sys_user'> } | { policy: PolicyName };
+export type Recipient<P extends PolicyName = NotifiablePolicy> =
+	{ team: Id<'sys_team'> } | { user: Id<'sys_user'> } | { policy: P };
 /**
  * A file a notice carries: a stored file, bytes the run holds (`ctx.convert.record`'s answer, kept by the delivery until
  * sent), or a document converted at delivery (after the commit, retried with the delivery) from Markdown or HTML to a
@@ -233,6 +238,18 @@ type ConversationDefinition = {
  * WhatsApp, SMS, chat and plain-text email embed the resolved URL inline.
  */
 export type NoticeLink = (RecordRef | { readonly path: string } | { readonly url: string }) & {
+	readonly label?: NoticeMsg;
+};
+/** Notice link constrained when recipient policies are statically known (`{ policy: P }`). */
+export type NoticeLinkFor<P> = (
+	| ([P] extends [never]
+			? RecordRef
+			: {
+					readonly [M in ReadableModels<P>]: { readonly model: M; readonly id: Id<M> };
+				}[ReadableModels<P>])
+	| { readonly path: string }
+	| { readonly url: string }
+) & {
 	readonly label?: NoticeMsg;
 };
 /**
@@ -258,13 +275,13 @@ export type NoticeLink = (RecordRef | { readonly path: string } | { readonly url
  *   link: { model: 'projects', id: project.id }, via: ['email', hotline.id],
  *   attachments: [{ document: { html }, to: 'pdf', name: 'Brief.pdf' }], once: `review:${project.id}` }
  */
-export type Notice = {
+export type Notice<P extends NotifiablePolicy = NotifiablePolicy> = {
 	/** Notice heading (plain key or `msg(key, values)` in multi-language workspaces; string or `msg(...)` in single-language). */
 	title: NoticeMsg;
 	/** Optional notice body (plain key or `msg(key, values)` in multi-language workspaces), shown in inbox, push, email and `via` channels. */
 	description?: NoticeMsg;
 	/** Target recipients: `{ user }`, `{ team }`, `{ policy }`. A model effect's team or policy notice leaves out the writer (`Recipient`). */
-	to: readonly Recipient[];
+	to: readonly Recipient<P>[];
 	/**
 	 * The channels beyond the inbox and push: `'email'` (the host's transactional mail) and active workspace-owned
 	 * conversation instances (the `id` of a `sys_integration` row read by its `integration`, `owner: null`) that send
@@ -274,27 +291,13 @@ export type Notice = {
 	/** Optional files or render-at-delivery documents attached to the inbox notice and `via` channel sends. */
 	attachments?: readonly NoticeAttachment[];
 	/** Target opened in the workspace or browser (record sheet, workspace path, or external URL). */
-	link?: NoticeLink;
+	link?: NoticeLinkFor<P>;
 	/** Deduplication key (scoped per recipient for inbox/email/push), so retried business work does not repeat notices. */
 	once?: string;
 };
-/**
- * `ctx.notify`: queues notices, delivered after the current write commits; a notice never delays or fails the write.
- * Automations notify under their declared `policies`; model effects notify as the writer, after a committed write.
- * A model effect's team or policy recipient leaves out the writer (`Recipient`).
- *
- * Inbox notices fan out to live views and push subscriptions (`fuselage.push`); `via: ['email']` adds transactional email
- * (`fuselage.mail`, the host's `mail` transport). `messages` returns the `sys_message` ids queued for any `via` conversation
- * instances (queue admission, as `ctx.send`'s).
- * @example
- * update: { effect: function* (changes, ctx) {
- * 	yield* ctx.notify(changes.map(({ after }) => ({
- * 		title: msg('notifications.project_moved.title', { project: after.name }), to: [{ team: after.review_team }],
- * 		link: { model: 'projects', id: after.id }, once: `project-moved:${after.id}` })));
- * } }
- */
-export type Notify = (
-	notice: Notice | readonly Notice[]
+/** Sends one or more post-commit notifications to members, teams, or policy holders (`ctx.notify`). */
+export type Notify = <const P extends NotifiablePolicy = never>(
+	notice: Notice<P> | readonly Notice<P>[]
 ) => Eff<{ readonly messages: readonly Id<'sys_message'>[] }>;
 
 // ── facility errors ──

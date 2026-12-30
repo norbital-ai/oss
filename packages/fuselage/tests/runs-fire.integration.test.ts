@@ -72,8 +72,13 @@ const manifest = {
 		cal: { description: 'Calendars', driver: 'calendar' }
 	},
 	policies: {
-		ops: { description: 'Ops', grants: { quotes: { queries: { default: {} }, create: {} } } },
+		ops: {
+			audience: 'member',
+			description: 'Ops',
+			grants: { quotes: { queries: { default: {} }, create: {} } }
+		},
 		feeds: {
+			audience: 'member',
 			description: 'Writes synced rows',
 			grants: { products: { queries: { default: {} }, create: {}, update: {} } }
 		}

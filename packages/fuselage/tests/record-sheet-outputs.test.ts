@@ -40,11 +40,13 @@ const manifest = Result.getOrThrow(
 		policies: {
 			// own rows, read whole
 			own: {
+				audience: 'member',
 				description: 'Own days',
 				grants: { days: { queries: { default: { scopes: { days: { region: { eq: 'mine' } } } } } } }
 			},
 			// the crew's rows through the narrower board, deleted directly
 			lead: {
+				audience: 'member',
 				description: 'Crew board',
 				grants: {
 					days: {

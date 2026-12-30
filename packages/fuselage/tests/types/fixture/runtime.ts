@@ -81,29 +81,30 @@ export const calendar = integration('calendar', {
 
 export const nightly = automation({
 	description: 'Nightly order digest',
-	policies: ['sales_rep'],
+	policies: ['worker'],
+	starters: ['sales_rep'],
 	on: [{ cron: '0 2 * * *' }],
 	output: { kind: 'int' },
 	run: function* (_, ctx) {
 		const open = yield* ctx.query.orders({
-				name: 'default',
-				where: { status: { eq: 'submitted' } },
-			});
+			name: 'default',
+			where: { status: { eq: 'submitted' } }
+		});
 		return open.rows.length;
 	}
 });
 
 export const follow_up = automation({
 	description: 'Chase an order three days after it is placed',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	input: { ids: { kind: 'ref', to: 'orders', many: true } },
 	retry: { attempts: 3, backoff: '1min' },
 	concurrency: { max: 1 },
 	run: function* ({ ids }, ctx) {
 		const orders = yield* ctx.query.orders({
-				name: 'default',
-				where: { id: { in: ids } },
-			});
+			name: 'default',
+			where: { id: { in: ids } }
+		});
 		for (const o of orders.rows)
 			if (o.owner !== null)
 				yield* ctx.notify({
@@ -117,11 +118,15 @@ export const follow_up = automation({
 
 export const render = automation({
 	description: 'Render an order confirmation',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	input: { order: { kind: 'ref', to: 'orders' } },
 	output: { kind: 'file', accept: ['application/pdf'], max: '5MiB' },
 	run: function* ({ order }, ctx) {
-		const orders = yield* ctx.query.orders({ name: 'default', where: { id: { eq: order } }, limit: 1, });
+		const orders = yield* ctx.query.orders({
+			name: 'default',
+			where: { id: { eq: order } },
+			limit: 1
+		});
 		return yield* ctx.convert.document(
 			{ markdown: `# Order ${orders.rows[0]?.number ?? ''}` },
 			{ to: 'pdf', page: 'A4', name: 'order.pdf', for: 'render' }
@@ -131,7 +136,7 @@ export const render = automation({
 
 export const inbound_hook = automation({
 	description: 'Payment provider callback',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	input: { order: { kind: 'text' } },
 	run: function* ({ order }, ctx) {
 		const answer = yield* Effect.result(
@@ -151,9 +156,14 @@ export const inbound_hook = automation({
 export const orders_submit = automation({
 	description: 'Submit this order',
 	input: { target: { kind: 'ref', to: 'orders' } },
-	policies: ['sales_rep'],
+	policies: ['worker'],
+	starters: ['sales_rep'],
 	run: function* ({ target }, ctx) {
-		const order = (yield* ctx.query.orders({ name: 'default', where: { id: { eq: target } }, limit: 1 })).rows[0];
+		const order = (yield* ctx.query.orders({
+			name: 'default',
+			where: { id: { eq: target } },
+			limit: 1
+		})).rows[0];
 		if (order === undefined) return yield* ctx.refuse('errors.refused');
 		yield* ctx.update.orders([{ target: order, set: { status: 'submitted' } }]);
 	}
@@ -163,14 +173,18 @@ export const orders_renote = automation({
 	description: 'Set a note on many orders',
 	input: { ids: { kind: 'ref', to: 'orders', many: true }, note: { kind: 'text' } },
 	output: { kind: 'int' },
-	policies: ['sales_rep'],
+	policies: ['worker'],
+	starters: ['sales_rep'],
 	run: function* ({ ids, note }, ctx) {
 		const orders = yield* ctx.query.orders({
-				name: 'default',
-				where: { id: { in: ids } },
-			});
+			name: 'default',
+			where: { id: { in: ids } }
+		});
 		yield* ctx.update.orders(orders.rows.map((order) => ({ target: order, set: { note } })));
-		const customers = yield* ctx.query.customers({ name: 'default', where: { tier: { eq: 'gold' } }, });
+		const customers = yield* ctx.query.customers({
+			name: 'default',
+			where: { tier: { eq: 'gold' } }
+		});
 		return customers.rows.length;
 	}
 });
@@ -186,7 +200,7 @@ export const order_lines_pay = automation({
 		split: { kind: 'record', of: { kind: 'decimal', scale: 2 } }
 	},
 	output: { kind: 'text' },
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	run: function* ({ p, split }) {
 		return (p.method === 'card' ? p.last4 : p.iban) + Object.keys(split).join();
 	}
@@ -195,7 +209,7 @@ export const order_lines_pay = automation({
 export const order_lines_chase = automation({
 	description: 'Chase the lines',
 	input: {},
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	run: function* (_, ctx) {
 		yield* ctx.schedule('nightly', {});
 		yield* ctx.notify({ title: 'Chased', to: [{ policy: 'sales_rep' }] });
@@ -206,7 +220,7 @@ export const customers_return_row = automation({
 	description: 'One native row',
 	input: {},
 	output: { kind: 'row', of: 'customers' },
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	run: function* (_, ctx) {
 		const page = yield* ctx.query.customers({ name: 'default', limit: 1 });
 		const customer = page.rows[0];

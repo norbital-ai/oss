@@ -33,6 +33,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		clerk: {
+			audience: 'member',
 			description: 'Changes orders, each change held for a manager',
 			grants: {
 				orders: {
@@ -44,6 +45,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		manager: {
+			audience: 'member',
 			description: 'Decides a clerk’s change, and changes orders',
 			grants: {
 				orders: { queries: { default: {} }, update: {} },
@@ -52,10 +54,12 @@ const manifest: EngineManifest = {
 		},
 		// reads no order of its own: the orders a request holds are its approvers' to read through it
 		auditor: {
+			audience: 'member',
 			description: 'Decides beside the manager',
 			grants: { approval_request: { queries: { default: {} } } }
 		},
 		editor: {
+			audience: 'member',
 			description: 'Changes orders and their lines, decides nothing',
 			grants: {
 				orders: { queries: { default: {} }, update: {}, delete: {} },

@@ -46,6 +46,7 @@ const manifest = Result.getOrThrow(
 		// The policy's cutoff is a concrete date; clock operands are not part of query grammar.
 		policies: {
 			reader: {
+				audience: 'member',
 				description: 'Reads due notes',
 				grants: { notes: { queries: { default: { scopes: { notes: { due: { lte: TODAY } } } } } } }
 			}

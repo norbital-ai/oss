@@ -49,6 +49,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		rostering: {
+			audience: 'member',
 			description: 'Rosters days, each held for a lead',
 			grants: {
 				shifts: { queries: { default: {} }, create: { verdict: true }, update: { verdict: true } },
@@ -56,6 +57,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		lead: {
+			audience: 'member',
 			description: 'Approves rosters',
 			grants: {
 				shifts: { queries: { default: {} } },

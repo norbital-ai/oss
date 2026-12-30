@@ -66,21 +66,26 @@ const manifest = {
 	},
 	policies: {
 		matcher: {
+			audience: 'member',
 			description: 'Matches invoices',
 			grants: {
 				invoices: { queries: { default: {} }, update: {} },
 				purchase_orders: { queries: { matching: {} } }
 			}
 		},
-		noter: { description: 'Notes ledgers', grants: { ledgers: { create: {} } } },
+		noter: {
+			audience: 'member',
+			description: 'Notes ledgers',
+			grants: { ledgers: { create: {} } }
+		},
 		clerk: {
+			audience: 'member',
 			description: 'Enters documents',
 			grants: {
 				invoices: { queries: { default: {} }, create: {}, update: {} },
 				purchase_orders: { queries: { default: {} }, create: {} },
 				ledgers: { queries: { default: {} }, create: {} }
-			},
-			capabilities: { automations: ['relay'] }
+			}
 		}
 	},
 	automations: {
@@ -92,7 +97,8 @@ const manifest = {
 		relay: {
 			description: 'Relay as a ledger writer',
 			input: { id: { kind: 'text' } },
-			policies: ['noter']
+			policies: ['noter'],
+			starters: ['clerk']
 		}
 	},
 	integrations: {},

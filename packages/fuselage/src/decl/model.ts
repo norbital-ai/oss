@@ -660,7 +660,7 @@ interface BodiesFor<K> {
 		 */
 		effect?: (
 			changes: readonly Change<null, Partial<Row<K>>, Row<K>>[],
-			ctx: EffectCtx<K>
+			ctx: EffectCtx<K, 'create'>
 		) => BodyReturn<void>;
 	};
 	update?: {
@@ -679,7 +679,7 @@ interface BodiesFor<K> {
 		/** As `create.effect`, run as `<model>.effect.update`. */
 		effect?: (
 			changes: readonly Change<Row<K>, Partial<Row<K>>, Row<K>>[],
-			ctx: EffectCtx<K>
+			ctx: EffectCtx<K, 'update'>
 		) => BodyReturn<void>;
 	};
 	delete?: {
@@ -699,7 +699,7 @@ interface BodiesFor<K> {
 		/** As `create.effect`, run as `<model>.effect.delete`. */
 		effect?: (
 			changes: readonly Change<Row<K>, Readonly<Record<string, never>>, null>[],
-			ctx: EffectCtx<K>
+			ctx: EffectCtx<K, 'delete'>
 		) => BodyReturn<void>;
 	};
 	indexes?: { [I in IndexName<K>]?: IndexBodies<K, InputOf<IndexInput<K, I>>> };

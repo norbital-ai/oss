@@ -552,6 +552,74 @@ describe('next compiler: names index', () => {
 			expect(parts).toEqual([...parts].sort());
 		}).pipe(Effect.provide(BunServices.layer))
 	);
+
+	it.live(
+		'emits CheckPage and CheckRepresentation seals for declared pages and exposed model representations',
+		() =>
+			Effect.gen(function* () {
+				const root = yield* scratchPath(`compiler-seals-${randomUUID()}`);
+				const write = (path: string, text: string) => {
+					mkdirSync(dirname(join(root, path)), { recursive: true });
+					writeFileSync(join(root, path), text);
+				};
+				try {
+					write('src/+workspace.ts', "export default { tz: 'UTC', locale: 'en' };");
+					write(
+						'src/data/model/orders/+model.ts',
+						`export default { name: 'orders', spec: {
+						description: 'Orders', record_label: 'record.code',
+						fields: { code: { kind: 'text' } },
+						queries: { default: { fields: 'all' } }
+					} };`
+					);
+					write('src/data/model/orders/+representation.svelte', '<p>order</p>');
+					write(
+						'src/data/model/internal_log/+model.ts',
+						`export default { name: 'internal_log', spec: {
+						description: 'Unexposed model', record_label: 'record.msg',
+						fields: { msg: { kind: 'text' } }
+					} };`
+					);
+					write('src/data/model/internal_log/+representation.svelte', '<p>log</p>');
+					write(
+						'src/access_control/policy/+staff.policy.ts',
+						`export default { audience: 'member', description: 'Staff', grants: { orders: { queries: { default: {} } } } };`
+					);
+					write(
+						'src/app/sales/+app.ts',
+						`export default { title: 'Sales', description: 'Sales', icon: 'lucide:box', policies: ['staff'], pages: { board: { title: 'Board' } } };`
+					);
+					write('src/app/sales/+board.page.svelte', '<p>board</p>');
+					write('src/app/sales/+stray.page.svelte', '<p>stray</p>');
+
+					const { files, errors } = yield* discover(root);
+					expect(errors).toEqual([]);
+					const loaded = yield* load(root, files);
+					expect(loaded.errors).toEqual([]);
+					const index = namesIndex(files, loaded.manifest);
+
+					expect(index).toContain(
+						"import type { Check, CheckPage, CheckRepresentation, Verify } from '@norbital-ai/fuselage';"
+					);
+					expect(index).toContain(
+						'import type __page_0 from "../src/app/sales/+board.page.svelte";'
+					);
+					expect(index).toContain(
+						'export const __seal___page_0: CheckPage<typeof __page_0, "sales", "board"> = true;'
+					);
+					expect(index).not.toContain('+stray.page.svelte');
+					expect(index).toContain(
+						'import type __rep_0 from "../src/data/model/orders/+representation.svelte";'
+					);
+					expect(index).toContain(
+						'export const __seal___rep_0: CheckRepresentation<typeof __rep_0, "orders"> = true;'
+					);
+					expect(index).not.toContain('internal_log/+representation.svelte');
+				} finally {
+					rmSync(root, { recursive: true, force: true });
+				}
+			}).pipe(Effect.provide(BunServices.layer))
+	);
 });
 describe('next compiler: seed packs', () => {
 	const m: EngineManifest = {
@@ -599,6 +667,74 @@ describe('next compiler: seed packs', () => {
 					rmSync(root, { recursive: true, force: true });
 				}
 			}).pipe(Effect.provide(BunServices.layer))
+	);
+	it.live('enforces single-policy member/kiosk sys_team constraints in seed packs', () =>
+		Effect.gen(function* () {
+			const withPolicies: EngineManifest = {
+				...m,
+				policies: {
+					staff: { audience: 'member', description: 'Staff', grants: {} },
+					lead: { audience: 'member', extends: ['staff'], description: 'Lead', grants: {} },
+					desk: { audience: 'kiosk', description: 'Kiosk', grants: {} },
+					runner: { audience: 'system', description: 'System', grants: {} },
+					guest: { audience: 'external', description: 'External', grants: {} },
+					anon: { audience: 'visitor', description: 'Visitor', grants: {} }
+				}
+			};
+			const checkTeams = (teams: readonly unknown[]) =>
+				Effect.gen(function* () {
+					const root = yield* scratchPath(`compiler-team-seed-${randomUUID()}`);
+					const out = join(root, '.norbital/seed');
+					try {
+						write(root, { 'seed/public/sys_team.json': JSON.stringify(teams) });
+						const errors: CheckDiagnostic[] = [];
+						yield* buildPacks(root, withPolicies, out, errors);
+						return errors;
+					} finally {
+						rmSync(root, { recursive: true, force: true });
+					}
+				});
+
+			// Valid: 0 policies, 1 member policy, or 1 kiosk policy
+			expect(
+				yield* checkTeams([
+					{ id: 't_empty', name: 'Empty', policies: [] },
+					{ id: 't_staff', name: 'Staff', policies: ['staff'] },
+					{ id: 't_desk', name: 'Desk', policies: ['desk'] }
+				])
+			).toEqual([]);
+
+			// Refused: more than one policy per team
+			const multi = yield* checkTeams([
+				{ id: 't_multi', name: 'Multi', policies: ['staff', 'lead'] }
+			]);
+			expect(multi).toEqual([
+				expect.objectContaining({
+					code: 'seed/decode',
+					message: expect.stringContaining('at most one policy')
+				})
+			]);
+
+			// Refused: unknown policy
+			const unknown = yield* checkTeams([{ id: 't_ghost', name: 'Ghost', policies: ['ghost'] }]);
+			expect(unknown).toEqual([
+				expect.objectContaining({
+					code: 'seed/decode',
+					message: expect.stringContaining('not a policy declared in source')
+				})
+			]);
+
+			// Refused: system, external, or visitor policy on sys_team
+			for (const bad of ['runner', 'guest', 'anon']) {
+				const errs = yield* checkTeams([{ id: `t_${bad}`, name: bad, policies: [bad] }]);
+				expect(errs).toEqual([
+					expect.objectContaining({
+						code: 'seed/decode',
+						message: expect.stringContaining("only 'member' and 'kiosk' policies")
+					})
+				]);
+			}
+		}).pipe(Effect.provide(BunServices.layer))
 	);
 	it.live(
 		'fuselage seed reads the seeder’s bank tree rows into memory beside the public rows; a refused row or a missing tree is reported',

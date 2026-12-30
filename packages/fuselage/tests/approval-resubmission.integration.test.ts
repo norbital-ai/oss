@@ -45,6 +45,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		clerk: {
+			audience: 'member',
 			description: 'Changes orders, each change held for a lead',
 			grants: {
 				orders: {
@@ -55,6 +56,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		importer: {
+			audience: 'member',
 			description: 'Imports orders too, held alike',
 			grants: {
 				orders: {
@@ -66,6 +68,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		approver: {
+			audience: 'member',
 			description: 'Decides, and may correct what waits on them',
 			grants: { orders: { queries: { default: {} }, update: {} } }
 		}

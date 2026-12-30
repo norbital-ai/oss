@@ -4,7 +4,13 @@
 import { policy } from '../../src/index.ts';
 import type { CreateInput, Id, StoredTree, UpdateInput } from '../../src/index.ts';
 import './registry.ts';
-import type { LayerField, QueryName, PathModel, ReadPath, WritePath } from '../../src/decl/names.ts';
+import type {
+	LayerField,
+	QueryName,
+	PathModel,
+	ReadPath,
+	WritePath
+} from '../../src/decl/names.ts';
 
 declare const sales: Id<'sys_team'>;
 
@@ -30,6 +36,7 @@ is<Eq<'lines' extends keyof StoredTree<'orders', 'update'> ? 1 : 0, 1>>();
 
 // ── valid ──
 export const layered = policy({
+	audience: 'member',
 	description: 'Sell to our customers, through the order tree',
 	grants: {
 		orders: {
@@ -47,9 +54,11 @@ export const layered = policy({
 				lines: { fields: ['item', 'qty'] },
 				verdict: function* (rows, ctx) {
 					const bad = rows.findIndex((o) => (o.after.lines ?? []).some((l) => l.item === ''));
-					if (bad >= 0)
-						return yield* ctx.refuse('errors.refused', { row: bad });
-					const customers = yield* ctx.query.customers({ name: 'default', where: { id: { in: rows.map((r) => r.after.customer) } }, });
+					if (bad >= 0) return yield* ctx.refuse('errors.refused', { row: bad });
+					const customers = yield* ctx.query.customers({
+						name: 'default',
+						where: { id: { in: rows.map((r) => r.after.customer) } }
+					});
 					return customers.rows.every((c) => c.tier === 'gold')
 						? ctx.allow()
 						: ctx.approve({ steps: [{ name: 'Sales review', teams: [sales] }] });
@@ -60,77 +69,94 @@ export const layered = policy({
 				verdict: function* (changes, ctx) {
 					const me = ctx.actor.kind === 'member' ? ctx.actor.id : null;
 					const mine = changes.every((c) => c.before.owner === me && c.before.lines.length < 100);
-					return mine
-						? ctx.allow()
-						: yield* ctx.refuse('errors.refused', { field: 'status' });
+					return mine ? ctx.allow() : yield* ctx.refuse('errors.refused', { field: 'status' });
 				}
 			},
 			delete: {
 				verdict: function* (rows, ctx) {
-					return rows.length < 10
-						? ctx.allow()
-						: yield* ctx.refuse('errors.refused', { row: 0 });
+					return rows.length < 10 ? ctx.allow() : yield* ctx.refuse('errors.refused', { row: 0 });
 				}
 			}
 		},
 		notices: { queries: { default: {} } },
-		customers: { update: {} }
+		customers: { read: true, update: {} }
 	}
 });
 
 // ── refused: each line one row of the plan's table ──
 policy({
+	audience: 'member',
 	description: 'x',
 	// @ts-expect-error a query layer the model does not declare (`owner` is a relation, never a layer)
 	grants: { orders: { queries: { default: { owner: {} } } } }
 });
 policy({
+	audience: 'member',
 	description: 'x',
 	// @ts-expect-error a layer filter on a field of another layer (`note` is the root's)
 	grants: { orders: { queries: { default: { customer: { where: { note: { is_null: true } } } } } } }
 });
 policy({
+	audience: 'member',
 	description: 'x',
 	// @ts-expect-error a column the model's create does not declare
-	grants: { orders: { create: { fields: ['status'] } } }
+	grants: { customers: { read: true }, orders: { create: { fields: ['status'] } } }
 });
 // a root names the fields it leaves out instead, so a field the model adds later is admitted
-policy({ description: 'x', grants: { orders: { update: { fields: { exclude: ['placed_at'] } } } } });
 policy({
+	audience: 'member',
+	description: 'x',
+	grants: { orders: { update: { fields: { exclude: ['placed_at'] } } } }
+});
+policy({
+	audience: 'member',
 	description: 'x',
 	// @ts-expect-error an excluded column the model's update does not declare
 	grants: { orders: { update: { fields: { exclude: ['customer'] } } } }
 });
 policy({
+	audience: 'member',
 	description: 'x',
-	// @ts-expect-error `exclude` is the root's: a child layer lists its fields
-	grants: { orders: { create: { fields: ['customer'], lines: { fields: { exclude: ['price'] } } } } }
+	grants: {
+		customers: { read: true },
+		// @ts-expect-error `exclude` is the root's: a child layer lists its fields
+		orders: { create: { fields: ['customer'], lines: { fields: { exclude: ['price'] } } } }
+	}
 });
 policy({
+	audience: 'member',
 	description: 'x',
-	// @ts-expect-error a write path the model's create does not declare
-	grants: { orders: { create: { fields: ['customer'], customer: { fields: ['name'] } } } }
+	grants: {
+		customers: { read: true },
+		// @ts-expect-error a write path the model's create does not declare
+		orders: { create: { fields: ['customer'], customer: { fields: ['name'] } } }
+	}
 });
 policy({
+	audience: 'member',
 	description: 'x',
 	// @ts-expect-error a verb the model does not declare (sites declares no create)
 	grants: { sites: { create: {} } }
 });
 policy({
+	audience: 'member',
 	description: 'x',
 	// @ts-expect-error `read` on a model without `read`
 	grants: { sys_session: { queries: { default: {} } } }
 });
 policy({
+	audience: 'member',
 	description: 'x',
 	grants: { orders: { update: { where: { status: { eq: 'draft' } } } } }
 });
 policy({
+	audience: 'member',
 	description: 'x',
 	// @ts-expect-error a write grant `where` naming an unknown field is rejected
 	grants: { orders: { update: { where: { nope: { eq: 'draft' } } } } }
 });
 policy({
+	audience: 'member',
 	description: 'x',
 	grants: {
 		orders: {
@@ -144,6 +170,7 @@ policy({
 	}
 });
 policy({
+	audience: 'member',
 	description: 'x',
 	grants: {
 		orders: {
@@ -157,8 +184,10 @@ policy({
 	}
 });
 policy({
+	audience: 'member',
 	description: 'x',
 	grants: {
+		customers: { read: true },
 		orders: {
 			create: {
 				verdict: function* (_rows, ctx) {
@@ -170,8 +199,10 @@ policy({
 	}
 });
 policy({
+	audience: 'member',
 	description: 'x',
 	grants: {
+		customers: { read: true },
 		orders: {
 			create: {
 				verdict: function* (_rows, ctx) {
@@ -183,8 +214,10 @@ policy({
 	}
 });
 policy({
+	audience: 'member',
 	description: 'x',
 	grants: {
+		customers: { read: true },
 		orders: {
 			create: {
 				// @ts-expect-error a mistyped `check` argument
@@ -196,8 +229,10 @@ policy({
 	}
 });
 policy({
+	audience: 'member',
 	description: 'x',
 	grants: {
+		customers: { read: true },
 		orders: {
 			create: {
 				verdict: function* (rows, ctx) {

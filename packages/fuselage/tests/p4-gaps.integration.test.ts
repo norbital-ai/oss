@@ -48,12 +48,12 @@ const manifest = Result.getOrThrow(
 		},
 		policies: {
 			rep: {
+				audience: 'member',
 				description: 'Rep',
 				grants: {
 					quotes: { queries: { default: {} }, create: {} },
 					logs: { queries: { default: {} }, create: {} }
-				},
-				capabilities: { automations: ['quotes_mark'] }
+				}
 			}
 		},
 		automations: {
@@ -62,6 +62,7 @@ const manifest = Result.getOrThrow(
 				input: { title: { kind: 'text' } },
 				output: { kind: 'text' },
 				policies: ['rep'],
+				starters: ['rep'],
 				agent: 'confirm'
 			}
 		},

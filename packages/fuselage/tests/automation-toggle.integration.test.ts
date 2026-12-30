@@ -66,24 +66,25 @@ const manifest = Result.getOrThrow(
 		integrations: {},
 		policies: {
 			ops: {
+				audience: 'member',
 				description: 'Operations',
 				grants: {
 					tasks: { queries: { default: {} }, create: {}, update: {} },
 					notes: { queries: { default: {} }, create: {} }
-				},
-				capabilities: { automations: ['cron_job', 'retry_job', 'manual_job', 'rpc_call'] }
+				}
 			},
 			viewer: {
+				audience: 'member',
 				description: 'Limited staff',
-				grants: { tasks: { queries: { default: {} } } },
-				capabilities: { automations: ['manual_job'] }
+				grants: { tasks: { queries: { default: {} } } }
 			}
 		},
 		automations: {
 			cron_job: {
 				description: 'Periodic cron job',
 				on: [{ cron: '*/15 * * * *' }],
-				policies: ['ops']
+				policies: ['ops'],
+				starters: ['ops']
 			},
 			write_listener: {
 				description: 'Reacts to task writes',
@@ -107,7 +108,8 @@ const manifest = Result.getOrThrow(
 			},
 			manual_job: {
 				description: 'Manually runnable job',
-				policies: ['ops']
+				policies: ['ops'],
+				starters: ['ops', 'viewer']
 			},
 			scheduler_job: {
 				description: 'Schedules manual_job via ctx.schedule',
@@ -117,13 +119,15 @@ const manifest = Result.getOrThrow(
 				description: 'Hits a retriable write conflict',
 				input: { taskId: { kind: 'text' } },
 				retry: { attempts: 3, backoff: '1min' },
-				policies: ['ops']
+				policies: ['ops'],
+				starters: ['ops']
 			},
 			rpc_call: {
 				description: 'Synchronous call-mode RPC',
 				mode: 'call',
 				output: { kind: 'text' },
-				policies: ['ops']
+				policies: ['ops'],
+				starters: ['ops']
 			}
 		},
 		apps: {},

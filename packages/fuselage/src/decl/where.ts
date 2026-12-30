@@ -69,8 +69,14 @@ type NumericKind<K> = K extends { kind: 'decimal' | 'money' | 'sum' }
 		: K;
 type Ordered = { kind: NumKind | 'date' | 'instant' | 'time' | 'text' | 'seq' };
 
-// Operands a value position admits, by kind; S = static (check, unique, ref `where`).
-type Dyn<K, S extends boolean> = S extends true ? never : ActorVar<K>;
+// Operands a value position admits, by kind; S = static (check, unique, ref `where`), Sys = system grant (no person actor.*).
+type Dyn<K, S extends boolean, Sys extends boolean = false> = S extends true
+	? never
+	: Sys extends true
+		? K extends { kind: 'ref'; to: 'sys_integration' }
+			? { var: 'actor.instance' }
+			: never
+		: ActorVar<K>;
 type ActorVar<K> =
 	| (K extends { kind: 'text'; format: 'email' } ? { var: 'actor.email' } : never)
 	| (K extends { kind: 'text'; format: 'phone' } ? { var: 'actor.phone' } : never)
@@ -80,36 +86,49 @@ type ActorVar<K> =
 	/** The instance an envoy turn arrived on, or a sync body runs for; null for every other actor. */
 	| (K extends { kind: 'ref'; to: 'sys_integration' } ? { var: 'actor.instance' } : never)
 	| (K extends { kind: 'ref' } ? { var: 'actor.party' } : never);
-type DynList<K, S extends boolean> = S extends true
+type DynList<K, S extends boolean, Sys extends boolean = false> = S extends true
 	? never
-	: K extends { kind: 'ref'; to: 'sys_team' }
-		? { var: 'actor.teams' | 'actor.team_tree' }
-		: never;
-interface ValOf<M, K, S extends boolean> {
+	: Sys extends true
+		? never
+		: K extends { kind: 'ref'; to: 'sys_team' }
+			? { var: 'actor.teams' | 'actor.team_tree' }
+			: never;
+interface ValOf<M, K, S extends boolean, Sys extends boolean = false> {
 	readonly value:
-		Literal<K> | Dyn<K, S> | ([M] extends [never] ? never : { field: SameFamily<M, K> });
+		Literal<K> | Dyn<K, S, Sys> | ([M] extends [never] ? never : { field: SameFamily<M, K> });
 }
-type Val<M, K, S extends boolean> = ValOf<M, K, S>['value'];
-type ScalarOps<M, K, S extends boolean> = {
-	eq?: Val<M, K, S>;
-	ne?: Val<M, K, S>;
-	in?: readonly Literal<K>[] | DynList<K, S>;
+type Val<M, K, S extends boolean, Sys extends boolean = false> = ValOf<M, K, S, Sys>['value'];
+type ScalarOps<M, K, S extends boolean, Sys extends boolean = false> = {
+	eq?: Val<M, K, S, Sys>;
+	ne?: Val<M, K, S, Sys>;
+	in?: readonly Literal<K>[] | DynList<K, S, Sys>;
 	is_null?: boolean;
 } & (K extends Ordered
-	? { lt?: Val<M, K, S>; lte?: Val<M, K, S>; gt?: Val<M, K, S>; gte?: Val<M, K, S> }
+	? {
+			lt?: Val<M, K, S, Sys>;
+			lte?: Val<M, K, S, Sys>;
+			gt?: Val<M, K, S, Sys>;
+			gte?: Val<M, K, S, Sys>;
+		}
 	: {}) &
 	(K extends { kind: 'text' } | { kind: 'seq'; pattern: string } ? { like?: string } : {});
 type PeriodLit<K> = Literal<K extends { of: 'date' } ? { kind: 'date' } : { kind: 'instant' }>;
-type End<K, S extends boolean> =
-	PeriodLit<K> | Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S>;
+type End<K, S extends boolean, Sys extends boolean = false> =
+	PeriodLit<K> | Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S, Sys>;
 /** A period argument of `overlaps`/`contained_by`: its ends as literals or parameters. */
-type PeriodArg<K, S extends boolean> = K extends { of: 'date' }
-	? { from: End<K, S>; to: End<K, S> | null }
-	: { start: End<K, S>; end: End<K, S> | null };
+type PeriodArg<K, S extends boolean, Sys extends boolean = false> = K extends { of: 'date' }
+	? { from: End<K, S, Sys>; to: End<K, S, Sys> | null }
+	: { start: End<K, S, Sys>; end: End<K, S, Sys> | null };
 /** One end of a period, by the operators its day or instant takes: `{ slot: { start: { gte, lt } } }`; an open end is null. */
 type EndOps<K> = ScalarOps<never, { kind: K extends { of: 'date' } ? 'date' : 'instant' }, true>;
 /** The operators of one column, chosen by its kind. */
-export type Ops<M, K, S extends boolean = false, Grant = false> = K extends {
+export type Ops<
+	M,
+	K,
+	S extends boolean = false,
+	Grant = false,
+	Sys extends boolean = false
+> = K extends {
 	kind: 'text' | 'enum' | 'ref';
 	many: true;
 }
@@ -125,11 +144,11 @@ export type Ops<M, K, S extends boolean = false, Grant = false> = K extends {
 					contains?:
 						| (Grant extends true ? (K extends { of: 'date' } ? { var: 'today' } : never) : never)
 						| PeriodLit<K>
-						| Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S>;
-					overlaps?: PeriodArg<K, S>;
-					contained_by?: PeriodArg<K, S>;
-					starts_within?: PeriodArg<K, S>;
-					ends_within?: PeriodArg<K, S>;
+						| Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S, Sys>;
+					overlaps?: PeriodArg<K, S, Sys>;
+					contained_by?: PeriodArg<K, S, Sys>;
+					starts_within?: PeriodArg<K, S, Sys>;
+					ends_within?: PeriodArg<K, S, Sys>;
 					is_null?: boolean;
 				} & (K extends { of: 'date' }
 					? { from?: EndOps<K>; to?: EndOps<K> }
@@ -145,10 +164,15 @@ export type Ops<M, K, S extends boolean = false, Grant = false> = K extends {
 						}
 					: K extends { kind: 'file' | 'vector' | 'custom' }
 						? { is_null?: boolean }
-						: ScalarOps<M, NumericKind<K>, S>
-		: ScalarOps<M, NumericKind<K>, S>;
+						: ScalarOps<M, NumericKind<K>, S, Sys>
+		: ScalarOps<M, NumericKind<K>, S, Sys>;
 
-type IdOps<T extends string, S extends boolean> = ScalarOps<never, { kind: 'ref'; to: T }, S>;
+type IdOps<T extends string, S extends boolean, Sys extends boolean = false> = ScalarOps<
+	never,
+	{ kind: 'ref'; to: T },
+	S,
+	Sys
+>;
 
 // X = exposure: a model name (its root layer), a layer path (`'orders.lines'`: that layer's fields), or 'model' for
 // an unexposed model-level predicate; O = the root's named query. A hop crosses only a layer X declares in O and lands
@@ -159,22 +183,24 @@ type Visible<M, X, P, O> = X extends 'model'
 type Crossable<X, R, O> = X extends 'model' ? R : R & LayerRelation<X, O>;
 /** The exposure a hop through `R` lands in: the layer `X` declares at `'<X>.<R>'`, or none for a model predicate. */
 type Hop<X, R> = X extends 'model' ? 'model' : `${X & string}.${R & string}`;
-type Next<T, X, R, O, S extends boolean> = X extends 'model'
+type Next<T, X, R, O, S extends boolean, Sys extends boolean = false> = X extends 'model'
 	? ModelWhere<T, O>
-	: WhereOver<T, Hop<X, R>, O, S>;
-type RefWhere<M, R, X, O, S extends boolean> =
+	: WhereOver<T, Hop<X, R>, O, S, Sys>;
+type RefWhere<M, R, X, O, S extends boolean, Sys extends boolean = false> =
 	OneTarget<M, R> extends infer T extends string
 		? [T] extends [TargetName]
 			? IsUnion<T> extends true
-				? { [A in T]?: IdOps<A, S> | { is: Next<A, X, R, O, S> } }
+				? { [A in T]?: IdOps<A, S, Sys> | { is: Next<A, X, R, O, S, Sys> } }
 				: never
 			: never
 		: never;
 // (a link the query joins is filtered by its id too: its row carries it)
-type OneRelWhere<M, R, X, O, S extends boolean> = [RefWhere<M, R, X, O, S>] extends [never]
-	? | (R extends Visible<M, X, R, O> | Crossable<X, R, O> ? IdOps<OneTarget<M, R>, S> : never)
-		| (R extends Crossable<X, R, O> ? { is: Next<OneTarget<M, R>, X, R, O, S> } : never)
-	: RefWhere<M, R, X, O, S>;
+type OneRelWhere<M, R, X, O, S extends boolean, Sys extends boolean = false> = [
+	RefWhere<M, R, X, O, S, Sys>
+] extends [never]
+	? | (R extends Visible<M, X, R, O> | Crossable<X, R, O> ? IdOps<OneTarget<M, R>, S, Sys> : never)
+		| (R extends Crossable<X, R, O> ? { is: Next<OneTarget<M, R>, X, R, O, S, Sys> } : never)
+	: RefWhere<M, R, X, O, S, Sys>;
 type CmpOps<V> = { eq?: V; ne?: V; lt?: V; lte?: V; gt?: V; gte?: V };
 type Summable = { kind: 'int' | 'decimal' | 'money' };
 /** Child fields a child aggregate may name: `sum`/`avg` numeric, `min`/`max` also dates and instants. */
@@ -183,10 +209,10 @@ type AggOf<T, X, K, O> = {
 		? { of: P } & CmpOps<Literal<Columns<T>[P]>>
 		: never;
 }[Visible<T, X, keyof Columns<T> & string, O>];
-type ManyWhere<T, X, R, O, S extends boolean> = {
-	some?: Next<T, X, R, O, S>;
-	none?: Next<T, X, R, O, S>;
-	every?: Next<T, X, R, O, S>;
+type ManyWhere<T, X, R, O, S extends boolean, Sys extends boolean = false> = {
+	some?: Next<T, X, R, O, S, Sys>;
+	none?: Next<T, X, R, O, S, Sys>;
+	every?: Next<T, X, R, O, S, Sys>;
 	count?: CmpOps<number>;
 	sum?: AggOf<T, Hop<X, R>, Summable, O>;
 	avg?: AggOf<T, Hop<X, R>, Summable, O>;
@@ -226,21 +252,31 @@ type SyncWhere<M, X, S extends boolean> = X extends M
 			}
 	: {};
 
-type WhereOver<M, X, O = 'default', S extends boolean = false> = {
+type IsSystemGrant<O> = O extends 'system_grant' | 'system_read_grant' ? true : false;
+type IsReadGrant<O> = O extends 'read_grant' | 'system_read_grant' ? true : false;
+
+type WhereOver<
+	M,
+	X,
+	O = 'default',
+	S extends boolean = false,
+	Sys extends boolean = IsSystemGrant<O>
+> = {
 	[P in Visible<M, X, keyof Columns<M> & string, O>]?: Ops<
 		M,
 		Columns<M>[P],
 		S,
-		X extends 'model' ? (O extends 'read_grant' ? true : false) : false
+		X extends 'model' ? IsReadGrant<O> : false,
+		Sys
 	>;
-} & { [R in keyof OneRels<M> & string]?: OneRelWhere<M, R, X, O, S> } & {
+} & { [R in keyof OneRels<M> & string]?: OneRelWhere<M, R, X, O, S, Sys> } & {
 	// no `as` filter: it re-evaluated every relation's predicate on each read; a relation a caller cannot use is `never`
-	[R in Crossable<X, keyof ManyRels<M> & string, O>]?: ManyWhere<RelTarget<M, R>, X, R, O, S>;
+	[R in Crossable<X, keyof ManyRels<M> & string, O>]?: ManyWhere<RelTarget<M, R>, X, R, O, S, Sys>;
 } & {
 	// inline, not an alias applied to itself: a type argument at the top level is resolved eagerly
-	and?: readonly WhereOver<M, X, O, S>[];
-	or?: readonly WhereOver<M, X, O, S>[];
-	not?: WhereOver<M, X, O, S>;
+	and?: readonly WhereOver<M, X, O, S, Sys>[];
+	or?: readonly WhereOver<M, X, O, S, Sys>[];
+	not?: WhereOver<M, X, O, S, Sys>;
 } & SyncWhere<M, X, S> & { $search?: string; $similar?: string | { to: string; top?: number } }; // `search.text`: every word, fuzzily; `search.semantic`: the nearest in meaning and every row nearly as near (at most `top`, default 20)
 
 // Conditional on the name: while a call is inferred, its literal is typed against the generic `Where<C>`, and expanding

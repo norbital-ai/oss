@@ -133,6 +133,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		sync_policy: {
+			audience: 'member',
 			description: 'Sync policy',
 			grants: {
 				projects: { queries: { default: {} }, create: {}, update: {}, delete: {} },

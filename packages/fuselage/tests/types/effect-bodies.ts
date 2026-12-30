@@ -21,9 +21,9 @@ automation({
 	...rt.orders_renote.spec,
 	run: function* (_, ctx) {
 		const open = yield* ctx.query.orders({
-				name: 'default',
-				where: { status: { ne: 'ordered' } },
-			});
+			name: 'default',
+			where: { status: { ne: 'ordered' } }
+		});
 		return open.rows.length;
 	}
 });
@@ -43,7 +43,13 @@ automation({
 			{ concurrency: 'unbounded' }
 		);
 		void customer;
-		const both = yield* Effect.all({ orders: ctx.query.orders({ name: 'default', limit: 1 }), customers: ctx.query.customers({ name: 'default', limit: 1 }) }, { concurrency: 'unbounded' });
+		const both = yield* Effect.all(
+			{
+				orders: ctx.query.orders({ name: 'default', limit: 1 }),
+				customers: ctx.query.customers({ name: 'default', limit: 1 })
+			},
+			{ concurrency: 'unbounded' }
+		);
 		return orders.rows.length + both.orders.rows.length + both.customers.rows.length;
 	}
 });
@@ -89,7 +95,7 @@ model('orders', {
 		transform: function* (rows, ctx) {
 			// @ts-expect-error E3 refuse used as `never`
 			const none: readonly never[] = ctx.refuse('errors.refused');
-			return rows.map(({ set }) => none.length === 0 ? set : set);
+			return rows.map(({ set }) => (none.length === 0 ? set : set));
 		}
 	}
 });
@@ -99,7 +105,8 @@ automation({
 	...rt.orders_submit.spec,
 	run: function* ({ target: targetId }, ctx) {
 		const target =
-			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 })).rows[0] ?? null;
+			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 }))
+				.rows[0] ?? null;
 		if (target === null) return yield* ctx.refuse('errors.refused');
 		const submit = ctx.update.orders([
 			{
@@ -119,7 +126,8 @@ automation({
 	...rt.orders_submit.spec,
 	run: function* ({ target: targetId }, ctx) {
 		const target =
-			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 })).rows[0] ?? null;
+			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 }))
+				.rows[0] ?? null;
 		if (target === null) return yield* ctx.refuse('errors.refused');
 		yield* ctx.update.orders([{ target, set: {} }]).pipe(
 			// @ts-expect-error E4 a tag act never fails with
@@ -132,7 +140,7 @@ automation({
 
 automation({
 	description: 'x',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	run: function* (_, ctx) {
 		const page = ctx.web.read('https://a.test');
 		is<Eq<Effect.Error<typeof page>, FacilityFailure | Unavailable>>();
@@ -207,9 +215,21 @@ const typedProducer = function* (input: { count: number }, context: { suffix: st
 	return { count: yield* Effect.succeed(input.count + 1), suffix: context.suffix };
 };
 const attachedProducer = attached(typedProducer, 1);
-is<Eq<Parameters<typeof attachedProducer>, [input: { count: number }, context: { suffix: string }]>>();
+is<
+	Eq<Parameters<typeof attachedProducer>, [input: { count: number }, context: { suffix: string }]>
+>();
 is<Eq<ReturnType<typeof attachedProducer>, Promise<{ count: number; suffix: string }>>>();
-is<Eq<typeof typedProducer extends GeneratorBody<Parameters<typeof typedProducer>, { count: number; suffix: string }> ? true : false, true>>();
+is<
+	Eq<
+		typeof typedProducer extends GeneratorBody<
+			Parameters<typeof typedProducer>,
+			{ count: number; suffix: string }
+		>
+			? true
+			: false,
+		true
+	>
+>();
 is<Eq<ReturnType<typeof attachedProducer> extends Promise<string> ? true : false, false>>();
 
 const policyProducer = function* (input: { id: Id<'orders'> }) {
@@ -221,10 +241,19 @@ is<Eq<Parameters<typeof attachedPolicy>, [input: { id: Id<'orders'> }]>>();
 is<Eq<ReturnType<typeof attachedPolicy>, Promise<VerdictData>>>();
 
 // Runtime inspection does not manufacture a service-free or tagged-failure generator contract.
-class Destination extends Context.Service<Destination, { readonly url: string }>()('types/Destination') {}
-const unprovidedProducer = function* () { return (yield* Destination).url; };
-const scalarProducer = function* () { yield 1; return 2; };
-const untaggedProducer = function* () { return yield* Effect.fail('no'); };
+class Destination extends Context.Service<Destination, { readonly url: string }>()(
+	'types/Destination'
+) {}
+const unprovidedProducer = function* () {
+	return (yield* Destination).url;
+};
+const scalarProducer = function* () {
+	yield 1;
+	return 2;
+};
+const untaggedProducer = function* () {
+	return yield* Effect.fail('no');
+};
 is<Eq<typeof unprovidedProducer extends GeneratorBody<[], string> ? true : false, false>>();
 is<Eq<typeof scalarProducer extends GeneratorBody<[], number> ? true : false, false>>();
 is<Eq<typeof untaggedProducer extends GeneratorBody<[], never> ? true : false, false>>();
@@ -232,8 +261,11 @@ is<Eq<typeof untaggedProducer extends GeneratorBody<[], never> ? true : false, f
 // ── a defaulted input field reaches the body filled: required there, optional to the starter ──
 automation({
 	description: 'Defaults',
-	policies: ['sales_rep'],
-	input: { unit: { kind: 'enum', values: ['a', 'b'], default: 'a' }, note: { kind: 'text', optional: true } },
+	policies: ['worker'],
+	input: {
+		unit: { kind: 'enum', values: ['a', 'b'], default: 'a' },
+		note: { kind: 'text', optional: true }
+	},
 	run: function* (input) {
 		is<Eq<typeof input.unit, 'a' | 'b'>>();
 		is<Eq<typeof input.note, string | null | undefined>>();

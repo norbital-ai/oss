@@ -49,6 +49,7 @@ const m: EngineManifest = {
 	integrations: {},
 	policies: {
 		eraser: {
+			audience: 'member',
 			description: 'Answers erasure requests',
 			grants: { payslips: { queries: { default: {} }, erase: {} } }
 		}

@@ -750,16 +750,19 @@ it.each([
 				.getByRole('tab', { name: kind === 'team' ? 'Teams' : 'Envoys', exact: true })
 				.click();
 			await page.getByText('Front desk', { exact: true }).first().click();
-			await page.getByRole('combobox', { name: /^Policies/ }).click();
+			await page.getByRole('combobox', { name: kind === 'team' ? /^Policy/ : /^Policies/ }).click();
 			await page.getByRole('option', { name: 'billing' }).click();
-			await userEvent.keyboard('{Escape}');
+			if (kind !== 'team') await userEvent.keyboard('{Escape}');
 			await page.getByRole('button', { name: 'Save', exact: true }).click();
 			await expect
 				.poll(() => acts)
 				.toEqual([
 					{
 						[`${model}.update`]: [
-							{ target: { id, revision: 4 }, set: { policies: ['quoting', 'billing'] } }
+							{
+								target: { id, revision: 4 },
+								set: { policies: kind === 'team' ? ['billing'] : ['quoting', 'billing'] }
+							}
 						]
 					}
 				]);

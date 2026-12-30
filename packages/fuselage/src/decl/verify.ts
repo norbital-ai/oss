@@ -3,14 +3,20 @@
 // generated names index: it ends with `export const __verify: Check<Verify> = true;`, which fails the type check
 // with every message below. A model's own ref fields check their target and inverse in `model()`.
 import type {
+	AppName,
 	Columns,
 	DuplicateInverse,
 	FieldName,
 	ManyRels,
+	ModelName,
 	NamesPart,
 	OneRels,
 	OwnedInverse
 } from './names.ts';
+import type { CyclicPolicies, OrphanPolicies, ReservedPolicyErrors } from './policy-types.ts';
+import type { PageName } from './runtime/names.ts';
+import type { AppPageContext, ModelPageContext, ModelRecordView } from '../page/types.ts';
+import type { Component } from 'svelte';
 
 type Models = NamesPart<'models'>;
 type Listed<X> = X extends readonly (infer E)[] ? Listed<E> : X;
@@ -141,9 +147,57 @@ export type LocaleErrors<Locales = NamesPart<'locales'>, Base = NamesPart<'messa
 		: never;
 }[keyof Locales & string];
 
+type PolicyErrors =
+	| (CyclicPolicies extends infer P extends string
+			? P extends unknown
+				? `policy '${P}': cyclic extends graph`
+				: never
+			: never)
+	| (ReservedPolicyErrors extends infer P extends string
+			? P extends unknown
+				? `policy '${P}': reserved principal name (cannot use 'admin' or '$*')`
+				: never
+			: never)
+	| (OrphanPolicies extends infer P extends string
+			? P extends unknown
+				? `policy '${P}': does not reach any app, kiosk, or public surface`
+				: never
+			: never);
+
 /** Every cross-file declaration error in the workspace, as messages; `never` when there is none. */
 export type Verify =
-	{ [M in keyof Models & string]: ModelErrors<M> }[keyof Models & string] | LocaleErrors;
+	| { [M in keyof Models & string]: ModelErrors<M> }[keyof Models & string]
+	| LocaleErrors
+	| PolicyErrors;
+
+/**
+ * Seals a `+<page>.page.svelte` component against the policies declared on `app`/`page` in `+app.ts`
+ * (emitted automatically inside in-memory `names.fuselage` — zero boilerplate in `+app.ts`).
+ */
+export type CheckPage<Comp, A extends AppName, Pg extends PageName<A>> =
+	Comp extends Component<infer Props, infer _Exports, infer _Bindings>
+		? Props extends { readonly ctx: infer ActualCtx }
+			? AppPageContext<A, Pg> extends ActualCtx
+				? true
+				: `page '${A & string}/${Pg & string}': ctx prop does not accept AppPageContext<'${A & string}', '${Pg & string}'>`
+			: true
+		: true;
+
+/**
+ * Seals a `+representation.svelte` component against `ModelPageContext<M>` and `ModelRecordView<M>`
+ * (emitted automatically inside in-memory `names.fuselage` — zero boilerplate in `+model.ts`).
+ */
+export type CheckRepresentation<Comp, M extends ModelName> =
+	Comp extends Component<infer Props, infer _Exports, infer _Bindings>
+		? Props extends { readonly ctx: infer ActualCtx; readonly view: infer ActualView }
+			? ModelPageContext<M> extends ActualCtx
+				? ModelRecordView<M> extends ActualView
+					? true
+					: `representation '${M & string}': view prop does not accept ModelRecordView<'${M & string}'>`
+				: `representation '${M & string}': ctx prop does not accept ModelPageContext<'${M & string}'>`
+			: true
+		: true;
+
 /**
  * `true` when `E` is `never`; otherwise an object type whose keys are the error messages, so tsc prints them. The generated `Check<Verify>` gate.
  */

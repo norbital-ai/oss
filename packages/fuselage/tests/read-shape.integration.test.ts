@@ -66,6 +66,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		rep: {
+			audience: 'member',
 			description: 'The deals of the accounts a rep owns',
 			grants: {
 				account: {
@@ -100,6 +101,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		viewer: {
+			audience: 'member',
 			description: 'Every deal, the accounts of one region',
 			grants: {
 				deal: { queries: { default: { scopes: { 'deal.account': { region: { eq: 'r1' } } } } } }

@@ -20,7 +20,11 @@ import * as BunServices from '@effect/platform-bun/BunServices';
 import { Effect } from 'effect';
 import { NAMES_INDEX } from '@norbital-ai/host-api';
 import { types } from '../src/cli/check.ts';
+import { discover } from '../src/compiler/discover.ts';
+import { load } from '../src/compiler/load.ts';
+import { namesIndex } from '../src/compiler/names.ts';
 
+const NODE_MODULES = realpathSync(fileURLToPath(new URL('../../../node_modules', import.meta.url)));
 const SVELTE = realpathSync(
 	fileURLToPath(new URL('../../../node_modules/svelte', import.meta.url))
 );
@@ -153,4 +157,166 @@ it.live("checks .ts files and components against the workspace's own svelte, wri
 			expect.stringMatching(/^src\/Missing\.svelte:6:types\/TS\d+$/)
 		]);
 	}).pipe(Effect.provide(BunServices.layer))
+);
+
+it.live(
+	'seals pages with CheckPage and representations with CheckRepresentation through names.fuselage',
+	() =>
+		Effect.gen(function* () {
+			const { root, write } = yield* workspace;
+			symlinkSync(NODE_MODULES, join(root, 'node_modules'));
+			write(
+				'tsconfig.json',
+				JSON.stringify({
+					...CONFIG,
+					include: ['src/**/*.ts', 'src/**/*.svelte', NAMES_INDEX]
+				})
+			);
+			write(
+				'src/+workspace.ts',
+				"import { workspace } from '@norbital-ai/fuselage';\nexport default workspace({ tz: 'UTC', locale: 'en' });\n"
+			);
+			write(
+				'src/data/model/orders/+model.ts',
+				`import { model } from '@norbital-ai/fuselage';
+export default model('orders', {
+	description: 'Orders',
+	record_label: 'record.code',
+	fields: { code: { kind: 'text' } },
+	queries: { default: { fields: 'all' } },
+	create: { fields: ['code'] }
+});
+`
+			);
+			const validRep = `<script lang="ts">
+	import type { ModelPageContext, ModelRecordView } from '@norbital-ai/fuselage/page';
+	let { ctx, view }: { ctx: ModelPageContext<'orders'>; view: ModelRecordView<'orders'> } = $props();
+</script>
+<p>{view.mode === 'create' ? (view.values.code ?? ctx.tz) : view.record.code}</p>
+`;
+			write('src/data/model/orders/+representation.svelte', validRep);
+			write(
+				'src/access_control/policy/+staff.policy.ts',
+				`import { policy } from '@norbital-ai/fuselage';
+export default policy({
+	audience: 'member',
+	description: 'Staff',
+	grants: { orders: { queries: { default: {} } } }
+});
+`
+			);
+			write(
+				'src/access_control/policy/+manager.policy.ts',
+				`import { policy } from '@norbital-ai/fuselage';
+export default policy({
+	audience: 'member',
+	extends: ['staff'],
+	description: 'Manager',
+	grants: { orders: { create: {} } }
+});
+`
+			);
+			write(
+				'src/app/sales/+app.ts',
+				`import { app } from '@norbital-ai/fuselage';
+export default app({
+	title: 'Sales',
+	description: 'Sales',
+	icon: 'lucide:box',
+	policies: ['staff', 'manager'],
+	pages: {
+		home: { title: 'Home' },
+		manage: { title: 'Manage', policies: ['manager'] },
+		admin_panel: { title: 'Admin', policies: 'admin' }
+	}
+});
+`
+			);
+			const validHome = `<script lang="ts">
+	import type { AppPageContext } from '@norbital-ai/fuselage/page';
+	let { ctx }: { ctx: AppPageContext<'sales', 'home'> } = $props();
+	const orders = ctx.query.orders({ name: 'default' });
+</script>
+<p>{orders.current?.rows.length ?? 0}</p>
+`;
+			write('src/app/sales/+home.page.svelte', validHome);
+			write(
+				'src/app/sales/+manage.page.svelte',
+				`<script lang="ts">
+	import type { AppPageContext } from '@norbital-ai/fuselage/page';
+	let { ctx }: { ctx: AppPageContext<'sales', 'manage'> } = $props();
+	const orders = ctx.query.orders({ name: 'default' });
+	const createOrder = () => ctx.create.orders([{ code: 'ORD-1' }]);
+</script>
+<button onclick={createOrder}>{orders.current?.rows.length ?? 0}</button>
+`
+			);
+			write(
+				'src/app/sales/+admin_panel.page.svelte',
+				`<script lang="ts">
+	import type { AdminPageContext } from '@norbital-ai/fuselage/page';
+	let { ctx }: { ctx: AdminPageContext } = $props();
+	const orders = ctx.query.orders({ name: 'default' });
+</script>
+<p>{orders.current?.rows.length ?? 0}</p>
+`
+			);
+
+			const found = yield* discover(root);
+			expect(found.errors).toEqual([]);
+			const loaded = yield* load(root, found.files);
+			expect(loaded.errors).toEqual([]);
+			const index = namesIndex(found.files, loaded.manifest);
+
+			// Clean workspace passes Check<Verify>, CheckPage, and CheckRepresentation seals
+			expect((yield* types(root, index)).errors).toEqual([]);
+
+			// Over-claiming page context (claims only 'manager' when page admits 'staff' | 'manager') fails CheckPage seal
+			write(
+				'src/app/sales/+home.page.svelte',
+				`<script lang="ts">
+	import type { PageContext } from '@norbital-ai/fuselage/page';
+	let { ctx }: { ctx: PageContext<'manager'> } = $props();
+	const orders = ctx.query.orders({ name: 'default' });
+</script>
+<p>{orders.current?.rows.length ?? 0}</p>
+`
+			);
+			const overclaimed = (yield* types(root, index)).errors;
+			expect(
+				overclaimed.some((e) => e.path === NAMES_INDEX && e.message.includes('sales/home'))
+			).toBe(true);
+
+			// Bare `PageContext` holds zero data grants (`ctx.query.orders` is rejected)
+			write(
+				'src/app/sales/+home.page.svelte',
+				`<script lang="ts">
+	import type { PageContext } from '@norbital-ai/fuselage/page';
+	let { ctx }: { ctx: PageContext } = $props();
+	const orders = ctx.query.orders({ name: 'default' });
+</script>
+<p>{orders.current?.rows.length ?? 0}</p>
+`
+			);
+			const bareCtx = (yield* types(root, index)).errors;
+			expect(bareCtx.some((e) => e.path === 'src/app/sales/+home.page.svelte')).toBe(true);
+
+			// Restoring home and narrowing representation ctx below ModelPageContext<'orders'> fails CheckRepresentation seal
+			write('src/app/sales/+home.page.svelte', validHome);
+			write(
+				'src/data/model/orders/+representation.svelte',
+				`<script lang="ts">
+	import type { ModelRecordView, PageContext } from '@norbital-ai/fuselage/page';
+	let { ctx, view }: { ctx: PageContext<'manager'>; view: ModelRecordView<'orders'> } = $props();
+</script>
+<p>{view.mode === 'create' ? (view.values.code ?? ctx.tz) : view.record.code}</p>
+`
+			);
+			const badRep = (yield* types(root, index)).errors;
+			expect(badRep.some((e) => e.path === NAMES_INDEX && e.message.includes('orders'))).toBe(true);
+
+			// Restoring valid representation returns to zero errors
+			write('src/data/model/orders/+representation.svelte', validRep);
+			expect((yield* types(root, index)).errors).toEqual([]);
+		}).pipe(Effect.provide(BunServices.layer))
 );

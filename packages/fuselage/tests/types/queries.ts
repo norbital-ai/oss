@@ -16,7 +16,9 @@ type State = '$sync' | '$approval' | '$label' | '$i18n';
 
 // ── a row: the fields the query declares, each joined relation under its name, `id` and `revision` ──
 type Order = QueryRow<'orders', 'logistics'>;
-is<Eq<Exclude<keyof Order, State>, 'id' | 'revision' | 'number' | 'status' | 'customer' | 'lines'>>();
+is<
+	Eq<Exclude<keyof Order, State>, 'id' | 'revision' | 'number' | 'status' | 'customer' | 'lines'>
+>();
 is<Eq<Order['id'], Id<'orders'>>>();
 is<Eq<Order['revision'], number>>();
 // a link the query does not join is its id; one it joins is the row or null
@@ -47,7 +49,12 @@ is<Eq<Success<typeof trimmed>['rows'][number]['lines'][number]['item'], string>>
 // a read that writes nothing does without the revision; the id always comes
 const unwritten = ctx.query.orders({ name: 'default', omit: ['revision', 'customer.revision'] });
 is<Eq<'revision' extends keyof Success<typeof unwritten>['rows'][number] ? 1 : 0, 0>>();
-is<Eq<Exclude<keyof NonNullable<Success<typeof unwritten>['rows'][number]['customer']>, State>, 'id' | 'name' | 'tier'>>();
+is<
+	Eq<
+		Exclude<keyof NonNullable<Success<typeof unwritten>['rows'][number]['customer']>, State>,
+		'id' | 'name' | 'tier'
+	>
+>();
 // @ts-expect-error a row always has its id
 ctx.query.orders({ name: 'default', omit: ['id'] });
 
@@ -55,17 +62,34 @@ ctx.query.orders({ name: 'default', omit: ['id'] });
 const page = ctx.query.orders({ name: 'logistics', limit: 5 });
 is<Eq<Success<typeof page>['total'], number>>();
 is<Eq<Success<typeof page>['rows'][number]['number'], string>>();
-type Grouped = QueryAnswer<'orders', { readonly name: 'default'; readonly aggregate: { readonly by: 'status' } }>;
+type Grouped = QueryAnswer<
+	'orders',
+	{ readonly name: 'default'; readonly aggregate: { readonly by: 'status' } }
+>;
 is<Eq<Grouped['rows'][number]['count'], number>>();
-type Buckets = QueryAnswer<'orders', { readonly name: 'default'; readonly aggregate: {
-	readonly by: readonly ['customer', 'created_by'];
-	readonly sum: readonly ['total'];
-	readonly min: readonly ['created_at'];
-} }>['rows'][number];
-is<Eq<Buckets['key'], { readonly customer: Id<'customers'>; readonly created_by: Id<'sys_user'> | null }>>();
+type Buckets = QueryAnswer<
+	'orders',
+	{
+		readonly name: 'default';
+		readonly aggregate: {
+			readonly by: readonly ['customer', 'created_by'];
+			readonly sum: readonly ['total'];
+			readonly min: readonly ['created_at'];
+		};
+	}
+>['rows'][number];
+is<
+	Eq<
+		Buckets['key'],
+		{ readonly customer: Id<'customers'>; readonly created_by: Id<'sys_user'> | null }
+	>
+>();
 is<Eq<NonNullable<Buckets['sum']>['total'], Decimal | null>>();
 is<Eq<NonNullable<Buckets['min']>['created_at'], Instant | null>>();
-type Ungrouped = QueryAnswer<'orders', { readonly name: 'default'; readonly aggregate: { readonly sum: readonly ['total'] } }>;
+type Ungrouped = QueryAnswer<
+	'orders',
+	{ readonly name: 'default'; readonly aggregate: { readonly sum: readonly ['total'] } }
+>;
 is<Eq<Ungrouped['count'], number | undefined>>();
 is<Eq<'rows' extends keyof Ungrouped ? 1 : 0, 0>>();
 
@@ -94,8 +118,19 @@ is<Eq<WriteTarget<'orders'> extends WriteTarget<'customers'> ? true : false, fal
 // ── a value written out: an id, a day or an instant is taken as text wherever a call takes one ──
 const written = '019ef5bc-9b31-70a5-b2d8-600000000015';
 export const written_out = [
-	ctx.query.orders({ name: 'default', where: { id: { eq: written }, customer: { in: [written] }, created_at: { gte: '2026-01-31T00:00:00Z' } } }),
-	ctx.query.orders({ name: 'default', where: { id: { eq: written } }, as_of: '2026-01-31T00:00:00Z' }),
+	ctx.query.orders({
+		name: 'default',
+		where: {
+			id: { eq: written },
+			customer: { in: [written] },
+			created_at: { gte: '2026-01-31T00:00:00Z' }
+		}
+	}),
+	ctx.query.orders({
+		name: 'default',
+		where: { id: { eq: written } },
+		as_of: '2026-01-31T00:00:00Z'
+	}),
 	ctx.history('orders', written),
 	ctx.create.orders([{ id: written, customer: written, due: '2026-01-31' }]),
 	ctx.update.orders([{ target: { id: written, revision: 3 }, set: { due: '2026-01-31' } }]),
@@ -119,9 +154,20 @@ ctx.query.orders({ name: 'default', where: { id: { eq: 'PO-1' } } });
 
 // ── valid calls ──
 export const reads = [
-	ctx.query.orders({ name: 'default', where: { status: { eq: 'draft' } }, order_by: 'due', limit: 100 }),
-	ctx.query.orders({ name: 'default', where: { lines: { some: { qty: { gt: 0 } } }, customer: { is: { name: { eq: 'x' } } } } }),
-	ctx.query.orders({ name: 'logistics', where: { status: { eq: 'submitted' }, created_at: { gte: then } } }),
+	ctx.query.orders({
+		name: 'default',
+		where: { status: { eq: 'draft' } },
+		order_by: 'due',
+		limit: 100
+	}),
+	ctx.query.orders({
+		name: 'default',
+		where: { lines: { some: { qty: { gt: 0 } } }, customer: { is: { name: { eq: 'x' } } } }
+	}),
+	ctx.query.orders({
+		name: 'logistics',
+		where: { status: { eq: 'submitted' }, created_at: { gte: then } }
+	}),
 	ctx.query.orders({ name: 'default', order_by: [{ id: 'desc' }, { customer: { name: 'asc' } }] }),
 	ctx.query.orders({ name: 'default', aggregate: { count: true } }),
 	ctx.query.orders({ name: 'logistics', omit: ['lines'] }),
@@ -170,10 +216,16 @@ void trimmed.note;
 
 // ── a workspace read is typed as a caller's: its `where` crosses only the relations its query joins ──
 declare const db: WorkspaceQuery;
-// @ts-expect-error order_lines joins no `order`
-db.query.order_lines({ name: 'default', where: { order: { is: { customer: { is: { name: { eq: 'x' } } } } } } });
-// @ts-expect-error nor for a caller
-ctx.query.order_lines({ name: 'default', where: { order: { is: { customer: { is: { name: { eq: 'x' } } } } } } });
+db.query.order_lines({
+	name: 'default',
+	// @ts-expect-error order_lines joins no `order`
+	where: { order: { is: { customer: { is: { name: { eq: 'x' } } } } } }
+});
+ctx.query.order_lines({
+	name: 'default',
+	// @ts-expect-error nor for a caller
+	where: { order: { is: { customer: { is: { name: { eq: 'x' } } } } } }
+});
 // an automation's reader is a workspace reader too
 const reader: WorkspaceQuery = ctx;
 void reader;

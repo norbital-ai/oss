@@ -344,7 +344,8 @@ export const ShellBootAnswer: Schema.Decoder<ShellBoot> = Schema.Struct({
 				by: Schema.String,
 				impersonate: Schema.optionalKey(Schema.Literal(true))
 			}),
-			Schema.Struct({ team: Schema.String, name: Schema.String, by: Schema.String })
+			Schema.Struct({ team: Schema.String, name: Schema.String, by: Schema.String }),
+			Schema.Struct({ policy: Schema.String, by: Schema.String })
 		])
 	),
 	client: Schema.optionalKey(Schema.String),
@@ -767,12 +768,13 @@ export type ShellApi = {
 	studio_run(op: StudioOp): Call<StudioView>;
 	/** Host-provided workspace metrics, telemetry and activity (`GET /__fuselage/shell/studio/inspect`). */
 	studio_inspect(input: StudioInspectInput): Call<StudioInspection>;
-	/** A member id, `{ team }`, or `null` to end the preview. */
+	/** A member id, `{ team }`, `{ policy }`, or `null` to end the preview. */
 	preview(
-		target: string | { team: string } | { user: string; impersonate: true } | null
+		target:
+			string | { team: string } | { policy: string } | { user: string; impersonate: true } | null
 	): Call<void>;
-	/** `access.explain`: the caller's own Authority, or (administrators) a member's or team's. */
-	explain(target?: { user: string } | { team: string }): Call<Json>;
+	/** `access.explain`: the caller's own Authority, or (administrators) a member's, team's, or policy's. */
+	explain(target?: { user: string } | { team: string } | { policy: string }): Call<Json>;
 	push(body: PushBody): Call<void>;
 	agent: {
 		start(title?: string, model?: string): AgentAct;

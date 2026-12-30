@@ -54,6 +54,12 @@ import type {
 	WriteColumnValue,
 	WritePath
 } from './names.ts';
+import type {
+	PolicyBound,
+	ReadableModels,
+	SharedQueries,
+	SharedVerbModels
+} from './policy-types.ts';
 import type { StartInput } from './runtime/facilities.ts';
 import type { LayerWhere, OrderBy, Where } from './where.ts';
 import type {
@@ -397,23 +403,28 @@ export type QueryAnswer<C extends string, R extends ReadBase<C>> = R extends {
 		: Page<RowOfRead<C, R>> & PageTotal<R>;
 
 /** One model's reads: `ctx.query.orders({ name: 'list', where: { … }, limit: 20 })`. */
-export interface ModelQuery<C extends string> {
+export type ScopedReadBase<C, Q extends string> = Omit<ReadBase<C>, 'name'> & { readonly name: Q };
+
+export interface ModelQuery<C extends string, Q extends QueryName<C> = QueryName<C>> {
 	/**
 	 * Reads one of the model's declared queries, in one statement. The caller's `where` and the granting policy's
 	 * compose, so nothing widens the policy. Without a `limit`, every row, refused past 10,000 (`too_large`) rather than cut.
 	 * Reads started together (`Effect.all([ctx.query.orders(…), ctx.query.customers(…)], { concurrency: 'unbounded' })`)
 	 * travel as one request and answer from one moment. One answer is at most 4 MiB.
 	 */
-	<const R extends ReadBase<C>>(read: Read<C, R>): Eff<QueryAnswer<C, R>, ReadFailed>;
+	<const R extends ScopedReadBase<C, Q>>(read: Read<C, R>): Eff<QueryAnswer<C, R>, ReadFailed>;
 }
 /** One model's reads where a body may also work through every row in batches. */
-export interface ModelBatchQuery<C extends string> extends ModelQuery<C> {
-	<const R extends ReadBase<C>>(read: Read<C, R>): Eff<QueryAnswer<C, R>, ReadFailed>;
+export interface ModelBatchQuery<
+	C extends string,
+	Q extends QueryName<C> = QueryName<C>
+> extends ModelQuery<C, Q> {
+	<const R extends ScopedReadBase<C, Q>>(read: Read<C, R>): Eff<QueryAnswer<C, R>, ReadFailed>;
 	/**
 	 * Every row it matches in batches (`id > lastId`, `limit` rows each, default 250, at most 1,000), folding a value kept
 	 * in `sys_run.progress`. Answers the final value.
 	 */
-	<const R extends ReadBase<C>, Acc extends Json, E extends BodyError = never>(
+	<const R extends ScopedReadBase<C, Q>, Acc extends Json, E extends BodyError = never>(
 		read: Read<C, R>,
 		onBatch: (
 			rows: readonly RowOfRead<C, R>[],
@@ -425,7 +436,7 @@ export interface ModelBatchQuery<C extends string> extends ModelQuery<C> {
 	 * Every row it matches in batches (`id > lastId`, `limit` rows each, default 250, at most 1,000), with durable
 	 * checkpoints, read guards per batch and a batch-salted idempotency key for each write.
 	 */
-	<const R extends ReadBase<C>, E extends BodyError = never>(
+	<const R extends ScopedReadBase<C, Q>, E extends BodyError = never>(
 		read: Read<C, R>,
 		onBatch: (
 			rows: readonly RowOfRead<C, R>[],
@@ -440,6 +451,17 @@ export interface SnapshotQuery {
 /** Reads by model and query name, a batch at a time when a callback is given. */
 export interface BatchedQuery {
 	readonly query: { readonly [C in ReadableName]: ModelBatchQuery<C> };
+}
+/** Caller reads narrowed to models and queries readable by every policy in `P` (`P = never` = unrestricted). */
+export interface ScopedCallerQuery<P extends PolicyBound = never> {
+	readonly query: {
+		readonly [C in ReadableModels<P>]: ModelBatchQuery<C, SharedQueries<P, C>>;
+	};
+	history<C extends string>(
+		model: Is<C, ReadableModels<P>>,
+		id: NoInfer<Given<Id<C>>>,
+		options?: HistoryOptions<C>
+	): Eff<readonly Revision[], ReadFailed>;
 }
 /**
  * Reading records as the caller (automations under their policies, effects as the writer, pages): a declared query of a
@@ -716,12 +738,36 @@ export interface Write<out N, out Also = never, out Failed = never> extends Eff<
 	readonly [written]: N;
 }
 /** The writes `V` of every model that declares it, by model. */
-type WritesBy<V extends string, Also, Failed> = {
-	readonly [C in ModelName as V extends Verbs<C> ? C : never]: (
+type WritesBy<V extends string, Also, Failed, Allowed extends ModelName = ModelName> = {
+	readonly [C in Allowed as V extends Verbs<C> ? C : never]: (
 		input: WriteInput<`${C}.${V}`>,
 		options?: WriteOptions
 	) => Write<`${C}.${V}`, Also, Failed>;
 };
+/** Writes narrowed to verbs and models granted to every policy in `P` (`P = never` = unrestricted). */
+export interface ScopedWriter<P extends PolicyBound = never, out Also = never, out Failed = never> {
+	readonly create: WritesBy<'create', Also, Failed, SharedVerbModels<P, 'create'>>;
+	/** Changes rows as last read: `target` is the row, or its id and revision; `set` only the fields that change. */
+	readonly update: WritesBy<'update', Also, Failed, SharedVerbModels<P, 'update'>>;
+	readonly delete: WritesBy<'delete', Also, Failed, SharedVerbModels<P, 'delete'>>;
+	/** Creates or updates rows by the model's `key` in one write, as `on_conflict` says. */
+	readonly import: WritesBy<'import', Also, Failed, SharedVerbModels<P, 'create'>>;
+	/** Removes rows with their history, or only their personal fields, as the model's `erase` declares. */
+	readonly erase: WritesBy<'erase', Also, Failed, SharedVerbModels<P, 'erase'>>;
+	/**
+	 * Several writes in one commit: all of them or none, under one approval. Put them in the order they depend on each
+	 * other: a later write may name a row an earlier one creates when the create carries an id its writer minted
+	 * (`new_id(model)`). One transaction writes a row once; a row written directly that a delete also cascades to is a
+	 * conflict. `output` holds each write's own, in order.
+	 */
+	transaction<const W extends readonly Write<Callable, Also, Failed>[]>(
+		writes: W,
+		options?: WriteOptions
+	): Eff<
+		Committed<WriteOutputs<W>> | PendingApproval | Also,
+		ActRefused | ActConflict | ActUnknown | Failed
+	>;
+}
 /** What each write of a transaction answers, in the order they were given. */
 type WriteOutputs<W> = {
 	readonly [I in keyof W]: W[I] extends Write<infer N, unknown, unknown> ? WriteOutput<N> : never;

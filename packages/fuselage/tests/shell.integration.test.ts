@@ -61,6 +61,7 @@ const manifest = Result.getOrThrow(
 		integrations: {},
 		policies: {
 			applicant: {
+				audience: 'member',
 				description: 'Apply',
 				grants: {
 					openings: { queries: { public: { scopes: { openings: { status: { eq: 'open' } } } } } },
@@ -68,6 +69,7 @@ const manifest = Result.getOrThrow(
 				}
 			},
 			lobby: {
+				audience: 'member',
 				description: 'Lobby kiosk',
 				grants: {
 					openings: { queries: { public: { scopes: { openings: { status: { eq: 'open' } } } } } },
@@ -77,11 +79,12 @@ const manifest = Result.getOrThrow(
 				}
 			},
 			rep: {
+				audience: 'member',
 				description: 'Rep',
-				capabilities: { apps: ['sales', 'desk'] },
 				grants: { openings: { queries: { default: {} } } }
 			},
 			proposer: {
+				audience: 'member',
 				description: 'Propose an application',
 				grants: {
 					openings: { queries: { default: {} } },
@@ -90,7 +93,13 @@ const manifest = Result.getOrThrow(
 			}
 		},
 		apps: {
-			sales: { title: 'Sales', description: 'd', icon: 'i', pages: { deals: { title: 'Deals' } } },
+			sales: {
+				title: 'Sales',
+				description: 'd',
+				icon: 'i',
+				policies: ['rep'],
+				pages: { deals: { title: 'Deals' } }
+			},
 			careers: {
 				title: 'Careers',
 				description: 'Jobs',
@@ -113,6 +122,7 @@ const manifest = Result.getOrThrow(
 				shell: 'kiosk',
 				audience: 'members',
 				policies: ['lobby'],
+				launchers: ['rep'],
 				pages: { home: { title: 'Home' } }
 			},
 			vault: {

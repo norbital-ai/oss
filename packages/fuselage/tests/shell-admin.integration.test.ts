@@ -46,13 +46,24 @@ const manifest = Result.getOrThrow(
 		},
 		policies: {
 			rep: {
+				audience: 'member',
 				description: 'Rep',
-				capabilities: { apps: ['sales'] },
+				grants: { openings: { queries: { default: {} } } }
+			},
+			bg_worker: {
+				audience: 'system',
+				description: 'Background system policy',
 				grants: { openings: { queries: { default: {} } } }
 			}
 		},
 		apps: {
-			sales: { title: 'Sales', description: 'd', icon: 'i', pages: { deals: { title: 'Deals' } } }
+			sales: {
+				title: 'Sales',
+				description: 'd',
+				icon: 'i',
+				policies: ['rep'],
+				pages: { deals: { title: 'Deals' } }
+			}
 		},
 		automations: {},
 
@@ -218,7 +229,70 @@ layer(workspace)('shell administration', (it) => {
 					(yield* call(admin, 'GET', `/__fuselage/shell/explain?team=${teamId}`)).body?.value
 				).toMatchObject({ policies: ['rep'], admin: false });
 				expect((yield* call(admin, 'GET', '/__fuselage/shell/explain?team=nope')).status).toBe(404);
+				// RFC 0002: admin can explain any policy (including system policies)
+				expect(
+					(yield* call(admin, 'GET', '/__fuselage/shell/explain?policy=rep')).body?.value
+				).toMatchObject({ policies: ['rep'], admin: false, capabilities: { apps: ['sales'] } });
+				expect(
+					(yield* call(admin, 'GET', '/__fuselage/shell/explain?policy=bg_worker')).body?.value
+				).toMatchObject({ policies: ['bg_worker'], admin: false });
+				expect((yield* call(rep, 'GET', '/__fuselage/shell/explain?policy=rep')).status).toBe(403);
+				expect((yield* call(admin, 'GET', '/__fuselage/shell/explain?policy=nope')).status).toBe(
+					404
+				);
 			})
+	);
+
+	it.effect(
+		'admin policy preview runs with admin: false and exits unconditionally; non-admins and system policies are rejected',
+		() =>
+			Effect.gen(function* () {
+				// Non-admin cannot preview a policy
+				expect(
+					(yield* call(rep, 'POST', '/__fuselage/shell/preview', { policy: 'rep' })).status
+				).toBe(403);
+				// System policy cannot be previewed as a UI session
+				expect(
+					(yield* call(admin, 'POST', '/__fuselage/shell/preview', { policy: 'bg_worker' })).status
+				).toBe(403);
+				// Admin previews `rep`: effective admin becomes false, preview badge names `rep`
+				expect(
+					(yield* call(admin, 'POST', '/__fuselage/shell/preview', { policy: 'rep' })).status
+				).toBe(204);
+				const previewed = yield* boot(admin);
+				expect(previewed.preview).toMatchObject({ policy: 'rep' });
+				expect(previewed.actor).toMatchObject({ kind: 'member', admin: false });
+				expect(previewed.policies).toEqual(['rep']);
+				expect(previewed.nav.map((n) => n.name)).toEqual(['sales']);
+				// Admin exits policy preview unconditionally via { policy: null }
+				expect(
+					(yield* call(admin, 'POST', '/__fuselage/shell/preview', { policy: null })).status
+				).toBe(204);
+				const restored = yield* boot(admin);
+				expect(restored.preview).toBeNull();
+				expect(restored.actor).toMatchObject({ kind: 'member', admin: true });
+			})
+	);
+
+	it.effect('sys_team enforces at most one policy of member or kiosk audience', () =>
+		Effect.gen(function* () {
+			const t = yield* TestWorkspace;
+			const bossSession = yield* t.as(yield* t.sign_in('boss@acme.example'));
+			// Two policies on a single team is refused
+			const twoPolicies = yield* Effect.flip(
+				bossSession.wire_act({
+					'sys_team.create': [{ id: 'multi', name: 'Multi', policies: ['rep', 'rep'] }]
+				})
+			);
+			expect(twoPolicies._tag).toBe('ActRefused');
+			// System audience policy on a team is refused
+			const sysPolicy = yield* Effect.flip(
+				bossSession.wire_act({
+					'sys_team.create': [{ id: 'sys_t', name: 'Sys', policies: ['bg_worker'] }]
+				})
+			);
+			expect(sysPolicy._tag).toBe('ActRefused');
+		})
 	);
 
 	it.effect(

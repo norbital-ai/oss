@@ -6,6 +6,7 @@ import { Context, Effect, Layer, Schema } from 'effect';
 import { Render } from '../src/engine/ports.ts';
 import { RenderGrants } from '../src/engine/render.ts';
 import type { Authority } from '../src/engine/contracts.ts';
+import type { EngineManifest } from '../src/engine/manifest.ts';
 import { Outbound } from '../src/engine/services.ts';
 import { uuidv7 } from '@norbital-ai/host-api';
 import { SHELL } from '../src/shell/nav.ts';
@@ -16,29 +17,31 @@ import { with_accounts } from './support/accounts.ts';
 import { manifest as base } from './write-fixture.ts';
 
 const PDF = new TextEncoder().encode('%PDF-1.7 printed');
-const manifest = {
+const manifest: EngineManifest = {
 	...base,
-	workspace: { ...base.workspace, convert: { to: ['pdf' as const] } },
+	workspace: { ...base.workspace, convert: { to: ['pdf'] } },
 	policies: {
 		reporter: {
+			audience: 'member',
 			description: 'Writes and reads reports',
-			grants: { orders: { queries: { default: {} }, create: {} } },
-			capabilities: { automations: ['print', 'blind'] }
+			grants: { orders: { queries: { default: {} }, create: {} } }
 		},
-		nothing: { description: 'Reads nothing', grants: {} }
+		nothing: { audience: 'member', description: 'Reads nothing', grants: {} }
 	},
 	automations: {
 		print: {
 			description: 'Creates a report and sends it printed',
-			policies: ['reporter'] as const,
-			input: { to: { kind: 'text' as const } },
-			output: { kind: 'json' as const }
+			policies: ['reporter'],
+			starters: ['reporter'],
+			input: { to: { kind: 'text' } },
+			output: { kind: 'json' }
 		},
 		blind: {
 			description: 'Prints a report it may not read',
-			policies: ['nothing'] as const,
-			input: { id: { kind: 'text' as const } },
-			output: { kind: 'json' as const }
+			policies: ['nothing'],
+			starters: ['reporter'],
+			input: { id: { kind: 'text' } },
+			output: { kind: 'json' }
 		}
 	}
 };

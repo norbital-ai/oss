@@ -36,7 +36,9 @@ export const customers = model('customers', {
 		fields: ['name', 'email', 'tier'],
 		filled: { fields: ['name'] },
 		transform: function* (rows) {
-			return rows.map(({ set }) => (set.name === undefined ? { ...set, name: set.email ?? 'unknown' } : set));
+			return rows.map(({ set }) =>
+				set.name === undefined ? { ...set, name: set.email ?? 'unknown' } : set
+			);
 		}
 	},
 	update: { fields: ['name', 'email', 'tier', 'tags'] },
@@ -49,7 +51,7 @@ export const customers = model('customers', {
 // two ways with the ERP: `read` pulls changed customers, `write` sends each committed change
 export const customers_crm = sync('customers', 'crm', {
 	with: 'erp',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	read: function* ({ cursor }, ctx) {
 		const page = yield* ctx.request({
 			method: 'GET',
@@ -130,25 +132,29 @@ export const orders = model('orders', {
 		lines: { fields: ['item', 'qty', 'price'] },
 		transform: function* (rows, ctx) {
 			const known = yield* ctx.query.customers({
-					name: 'default',
-					where: { id: { in: rows.map((r) => r.after.customer) } },
-				});
+				name: 'default',
+				where: { id: { in: rows.map((r) => r.after.customer) } }
+			});
 			const at = rows.findIndex((r) => !known.rows.some((c) => c.id === r.after.customer));
 			if (at >= 0) return yield* ctx.refuse('errors.refused', { field: 'customer', row: at });
 			return rows.map(({ set }) => ({ ...set, placed_at: ctx.now }));
 		},
 		effect: function* (changes, ctx) {
 			const buyers = yield* ctx.query.customers({
-				name: 'default',
-				where: { id: { in: changes.map(({ after }) => after.customer) } },
+				name: 'directory',
+				where: { id: { in: changes.map(({ after }) => after.customer) } }
 			});
-			for (const { after } of changes) yield* ctx.notify({
-				title: `New order ${after.number}`,
-				description: buyers.rows.find((c) => c.id === after.customer)?.name ?? '',
-				to: [{ team: finance }], via: [whatsapp_account],
-				attachments: [{ document: { html: `<h1>${after.number}</h1>` }, to: 'pdf', name: 'order.pdf' }],
-				link: { model: 'orders', id: after.id }
-			});
+			for (const { after } of changes)
+				yield* ctx.notify({
+					title: `New order ${after.number}`,
+					description: buyers.rows.find((c) => c.id === after.customer)?.name ?? '',
+					to: [{ team: finance }],
+					via: [whatsapp_account],
+					attachments: [
+						{ document: { html: `<h1>${after.number}</h1>` }, to: 'pdf', name: 'order.pdf' }
+					],
+					link: { model: 'orders', id: after.id }
+				});
 			if (changes[0]?.after.number !== undefined && ctx.actor.kind === 'member')
 				yield* ctx.schedule('nightly', {});
 		}
@@ -165,14 +171,20 @@ export const orders = model('orders', {
 		},
 		effect: function* (changes, ctx) {
 			const moved = changes.filter(({ before, after }) => before.status !== after.status);
-			if (moved.length > 0) yield* ctx.update.orders(moved.map(({ after }) => ({ target: after, set: { note: 'moved' } })));
+			if (moved.length > 0)
+				yield* ctx.update.orders(
+					moved.map(({ after }) => ({ target: after, set: { note: 'moved' } }))
+				);
 		}
 	},
 	delete: {
 		effect: function* (changes, ctx) {
-			yield* ctx.notify(changes.map(({ before }) => ({
-				title: `Order ${before.number} removed`, to: [{ team: finance }]
-			})));
+			yield* ctx.notify(
+				changes.map(({ before }) => ({
+					title: `Order ${before.number} removed`,
+					to: [{ team: finance }]
+				}))
+			);
 		}
 	},
 	indexes: {
@@ -195,7 +207,7 @@ export const orders = model('orders', {
 // one way out: an ordered order is submitted to the ledger
 export const orders_ledger = sync('orders', 'ledger', {
 	with: 'kingdee',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	write: function* (changes, ctx) {
 		const acks = [];
 		for (const { op, row, $id } of changes) {
@@ -224,9 +236,7 @@ export const orders_sheet = sync('orders', 'sheet', {
 			type: 'application/vnd.ms-excel',
 			extensions: ['.xls'],
 			parse: function* (file, ctx) {
-				const text = new TextDecoder('utf-8', { fatal: true }).decode(
-					yield* ctx.files.get(file)
-				);
+				const text = new TextDecoder('utf-8', { fatal: true }).decode(yield* ctx.files.get(file));
 				return text.split('\n').map((line, i) => ({ customer: line, note: null, $at: i + 1 }));
 			}
 		}
@@ -238,9 +248,9 @@ export const orders_sheet = sync('orders', 'sheet', {
 	context: { since: { kind: 'date' } },
 	read: function* ({ records, context }, ctx) {
 		const known = yield* ctx.query.customers({
-				name: 'default',
-				where: { name: { in: records.map((r) => r.customer) } },
-			});
+			name: 'default',
+			where: { name: { in: records.map((r) => r.customer) } }
+		});
 		const id_of = (name: string) => known.rows.find((c) => c.name === name)?.id;
 		return {
 			rows: records.flatMap((r) => {
@@ -259,9 +269,9 @@ export const orders_sheet = sync('orders', 'sheet', {
 	},
 	write: function* ({ context }, ctx) {
 		const open = yield* ctx.query.orders({
-				name: 'default',
-				where: { due: { gte: context.since } },
-			});
+			name: 'default',
+			where: { due: { gte: context.since } }
+		});
 		return open.rows.map((o) => ({ customer: String(o.customer), note: o.note }));
 	}
 });
@@ -304,7 +314,7 @@ export const notices = model('notices', {
 // one way in: the mailbox's messages are its deliveries
 export const notices_mail = sync('notices', 'mail', {
 	with: 'support_mail',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	read: function* ({ deliveries }) {
 		return {
 			rows: deliveries.flatMap((d): readonly SyncRow<'notices'>[] =>
@@ -404,7 +414,7 @@ export const products = model('products', {
 // one way in from the ledger database, every 15 minutes by default
 export const products_ledger = sync('products', 'ledger', {
 	with: 'kingdee',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	read: function* (_, ctx) {
 		const { rows } = yield* ctx.request({
 			op: 'read',
@@ -426,7 +436,9 @@ export const products_ledger = sync('products', 'ledger', {
 export const entries = model('entries', {
 	description: "Calendar entries mirrored from members' calendars",
 	record_label: 'record.subject',
-	constraints: { one_event: { unique: ['account', 'calendar_id', 'external_id'], import_key: true } },
+	constraints: {
+		one_event: { unique: ['account', 'calendar_id', 'external_id'], import_key: true }
+	},
 	fields: {
 		account: { kind: 'ref', to: 'sys_integration', where: { integration: { eq: 'calendar' } } },
 		calendar_id: { kind: 'text' },
@@ -442,7 +454,7 @@ export const entries = model('entries', {
 // the calendar driver pushes events; one cursor per chosen calendar
 export const entries_calendar = sync('entries', 'calendar', {
 	with: 'calendar',
-	policies: ['sales_rep'],
+	policies: ['worker'],
 	partitions: 'calendars',
 	read: function* ({ items, partition }) {
 		return {

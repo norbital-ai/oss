@@ -35,6 +35,7 @@ import type {
 	Row,
 	WritableField
 } from '../names.ts';
+import type { MemberPolicyName, SystemPolicyName } from '../policy-types.ts';
 import type { Duration, FileRef, Id, Json, MimePattern, NonEmpty } from '../values.ts';
 import type { Files } from './facilities.ts';
 import type { DeclaredConvertTarget } from './names.ts';
@@ -65,7 +66,7 @@ export type FileSyncInput<M, S> = (
  * Native controls (a page's or a run's `sync_control`, the view toolbar, the agent's `sync` tool) accept a transfer for a file sync,
  * or an optional connection/partition for a remote "Sync now". They are not automations: `run` and `schedule` cannot
  * start them. File imports need the caller's create/update grants, templates and exports its read grants; "Sync now"
- * needs a readable model and `capabilities: { syncs: ['<model>.<sync>'] }`, or administrator authority. Periodic reads
+ * needs a readable model and `starters: ['<policy>']` on the sync, or administrator authority. Periodic reads
  * and webhook wakes stay engine-owned.
  */
 export type SyncControlInput<M, S> =
@@ -75,7 +76,7 @@ export type SyncControlInput<M, S> =
 
 /**
  * `ctx.sync_control` (automations and model effects): a remote sync's "Sync now", for one connection or all of them. The
- * run it queues is `<model>.sync.<name>`, one link of this run's chain; needs `capabilities: { syncs: ['<model>.<sync>'] }`.
+ * run it queues is `<model>.sync.<name>`, one link of this run's chain; needs `starters: ['<policy>']` on the sync.
  * @example
  * yield* ctx.sync_control('sales_orders', 'kingdee', { instance: kingdee.id });
  */
@@ -424,14 +425,18 @@ export type SyncWriteAck<M = string> =
  * 	}
  * });
  */
+type SystemOrAny = [SystemPolicyName] extends [never] ? PolicyName : SystemPolicyName;
+type MemberOrAny = [MemberPolicyName] extends [never] ? PolicyName : MemberPolicyName;
+
 export type RemoteSync<M, S extends string = string, X = SyncData<M, S>, D = DefOf<X>> = {
 	with: IntegrationName;
 	/**
-	 * The policies every page the sync writes holds (its reads, a refused change's rollback): it is admitted, planned and
-	 * its effects run as the reserved system identity with exactly these, never as admin. `fuselage check` refuses none, an
-	 * unknown one, or one scoped by `actor.*` other than `actor.instance` (the instance it reads or writes).
+	 * The system policies every page the sync writes holds (its reads, a refused change's rollback): it is admitted, planned and
+	 * its effects run as the reserved system identity with exactly these, never as admin.
 	 */
-	policies: NonEmpty<PolicyName>;
+	policies: NonEmpty<SystemOrAny>;
+	/** Optional member policies allowed to manually trigger "Sync now" / `ctx.sync_control` on this remote read sync. */
+	starters?: NonEmpty<MemberOrAny>;
 	partitions?: string;
 	/**
 	 * Persist the last fully observed read in `sys_integration.status.observed['<model>.sync.<sync>']`: when it last ran,
@@ -467,7 +472,8 @@ interface SyncFor<X> {
 	/** During initialization, seed only unmapped rows with 'unbound'. Live local edits still enqueue normally. Default 'all' also catches up mapped rows. */
 	initialize?: 'all' | 'unbound';
 	batch?: number;
-	policies?: NonEmpty<PolicyName>;
+	policies?: NonEmpty<SystemOrAny>;
+	starters?: NonEmpty<MemberOrAny>;
 	read?: unknown;
 	write?: unknown;
 }
@@ -485,6 +491,7 @@ export type SyncLiteral = {
 	initialize?: 'all' | 'unbound';
 	batch?: number;
 	policies?: readonly string[];
+	starters?: readonly string[];
 	read?: GeneratorBody;
 	write?: GeneratorBody;
 };

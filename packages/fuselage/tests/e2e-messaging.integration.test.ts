@@ -95,11 +95,17 @@ const manifest = {
 	},
 	policies: {
 		desk: {
+			audience: 'member',
 			description: 'What the envoys may do',
 			grants: { jobs: { queries: { default: {} } } }
 		},
-		contractor: { description: 'Contractors', grants: { jobs: { queries: { default: {} } } } },
+		contractor: {
+			audience: 'member',
+			description: 'Contractors',
+			grants: { jobs: { queries: { default: {} } } }
+		},
 		staff: {
+			audience: 'member',
 			description: 'Staff',
 			grants: {
 				sent_emails: { queries: { default: {} }, create: {} },
@@ -107,10 +113,15 @@ const manifest = {
 			}
 		},
 		sales: {
+			audience: 'member',
 			description: 'Sales',
 			grants: { orders: { queries: { default: {} }, create: { verdict: true } } }
 		},
-		finance: { description: 'Finance', grants: { orders: { queries: { default: {} } } } }
+		finance: {
+			audience: 'member',
+			description: 'Finance',
+			grants: { orders: { queries: { default: {} } } }
+		}
 	},
 	automations: {},
 

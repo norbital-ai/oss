@@ -41,6 +41,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		self: {
+			audience: 'member',
 			description: 'Manages their own integration instances',
 			grants: {
 				sys_integration: { queries: { default: {} }, update: { verdict: true } }

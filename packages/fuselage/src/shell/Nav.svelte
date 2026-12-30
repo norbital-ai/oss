@@ -58,7 +58,9 @@
 		sync = 'idle',
 		previewing = false,
 		load_teams,
+		load_policies,
 		on_preview_team,
+		on_preview_policy,
 		on_end_preview,
 		on_search,
 		on_toggle,
@@ -97,7 +99,9 @@
 		/** A preview runs: the menu offers its end. `load_teams` is an administrator's: the teams a preview may take. */
 		previewing?: boolean;
 		load_teams?: () => Promise<readonly { id: string; name: string }[]>;
+		load_policies?: () => Promise<readonly { name: string; audience: string }[]>;
 		on_preview_team?: (team: string) => void;
+		on_preview_policy?: (policy: string) => void;
 		on_end_preview?: () => void;
 		on_search?: () => void;
 		on_toggle?: () => void;
@@ -211,6 +215,7 @@
 		return parsed.toString();
 	});
 	let teams = $state<Promise<readonly { id: string; name: string }[]> | null>(null);
+	let previewPolicies = $state<Promise<readonly { name: string; audience: string }[]> | null>(null);
 	watch(
 		() => tourMenu,
 		(intent) => {
@@ -684,6 +689,8 @@
 		}
 		on_open_change={(o) => {
 			if (o && load_teams !== undefined && teams === null) teams = load_teams();
+			if (o && load_policies !== undefined && previewPolicies === null)
+				previewPolicies = load_policies();
 		}}
 	>
 		<Popover.Trigger>
@@ -882,10 +889,37 @@
 					<Icon name="lucide:message-square-text" class="size-3.5" /><span>{t('Feedback')}</span>
 				</Button>
 			{/if}
-			{#if teams !== null || previewing}
+			{#if previewPolicies !== null || teams !== null || previewing}
 				<div class="-mx-1 my-1 h-px bg-border"></div>
-				<p class="px-2 pt-2 pb-1 text-overline">{t('Preview as a team')}</p>
+				{#if previewPolicies !== null}
+					<p class="px-2 pt-2 pb-1 text-overline">{t('Preview as a policy')}</p>
+					{#await previewPolicies}
+						<p class="px-2 pb-1"><Spinner class="size-3.5" /></p>
+					{:then list}
+						<div class="px-1 pb-1">
+							<Combobox
+								variant="ghost"
+								class="w-full"
+								value={null}
+								placeholder={t('Choose a policy')}
+								aria-label={t('Preview as a policy')}
+								options={list.map((x) => ({
+									value: x.name,
+									label: `${x.name} (${x.audience})`
+								}))}
+								on_change={(policy) => {
+									if (policy !== null) on_preview_policy?.(policy);
+								}}
+							/>
+						</div>
+					{:catch error}
+						<p class="px-2 pb-1 text-xs text-destructive" role="alert">
+							{error instanceof Error ? error.message : t('Could not load policies.')}
+						</p>
+					{/await}
+				{/if}
 				{#if teams !== null}
+					<p class="px-2 pt-2 pb-1 text-overline">{t('Preview as a team')}</p>
 					{#await teams}
 						<p class="px-2 pb-1"><Spinner class="size-3.5" /></p>
 					{:then list}

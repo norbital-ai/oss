@@ -43,9 +43,9 @@ const m: EngineManifest = {
 	exposures: {},
 	integrations: {},
 	policies: {
-		sales: { description: '', grants: {} },
-		field: { description: '', grants: {} },
-		finance: { description: '', grants: {} }
+		sales: { audience: 'member', description: '', grants: {} },
+		field: { audience: 'member', description: '', grants: {} },
+		finance: { audience: 'member', description: '', grants: {} }
 	},
 	automations: {},
 	apps: {},

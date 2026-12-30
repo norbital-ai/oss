@@ -329,6 +329,7 @@ const bound: EngineManifest = {
 	policies: {
 		...source.policies,
 		attempted: {
+			audience: 'member',
 			description: 'Tests direct grant protection',
 			grants: {
 				assignments: { create: {}, queries: { default: {} }, delete: {} }

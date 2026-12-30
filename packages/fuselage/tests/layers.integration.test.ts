@@ -94,6 +94,7 @@ const manifest: EngineManifest = {
 	integrations: {},
 	policies: {
 		rep: {
+			audience: 'member',
 			description: 'Northern sales, through the order tree',
 			grants: {
 				orders: {
@@ -114,8 +115,13 @@ const manifest: EngineManifest = {
 				}
 			}
 		},
-		reviewer: { description: 'Finance', grants: { orders: { queries: { default: {} } } } },
+		reviewer: {
+			audience: 'member',
+			description: 'Finance',
+			grants: { orders: { queries: { default: {} } } }
+		},
 		partner: {
+			audience: 'member',
 			description: 'Northern orders, briefly',
 			grants: {
 				orders: { queries: { brief: { scopes: { orders: { region: { eq: 'north' } } } } } }

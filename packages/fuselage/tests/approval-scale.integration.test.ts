@@ -72,10 +72,15 @@ const manifest = {
 	},
 	policies: {
 		leader: {
+			audience: 'member',
 			description: 'Uploads rosters',
 			grants: { shifts: grant, sites: { queries: { default: {} } } }
 		},
-		manager: { description: 'Approves rosters', grants: { shifts: { queries: { default: {} } } } }
+		manager: {
+			audience: 'member',
+			description: 'Approves rosters',
+			grants: { shifts: { queries: { default: {} } } }
+		}
 	},
 	automations: {
 		heard: {

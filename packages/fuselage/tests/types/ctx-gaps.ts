@@ -18,10 +18,10 @@ automation({
 	...rt.orders_submit.spec,
 	run: function* (_, ctx) {
 		const near = yield* ctx.query.orders({
-				name: 'default',
-				search: { by_colour: { lab: [1, 2, 3] } },
-				limit: 3,
-			});
+			name: 'default',
+			search: { by_colour: { lab: [1, 2, 3] } },
+			limit: 3
+		});
 		const first = near.rows[0];
 		if (first === undefined) return;
 		const d: number = first.$distance;
@@ -40,7 +40,8 @@ automation({
 	...rt.orders_submit.spec,
 	run: function* ({ target: targetId }, ctx) {
 		const target =
-			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 })).rows[0] ?? null;
+			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 }))
+				.rows[0] ?? null;
 		if (target === null) return yield* ctx.refuse('errors.refused');
 		yield* ctx.update.orders([{ target, set: { note: 'observed' } }]);
 	}
@@ -50,11 +51,20 @@ automation({
 automation({
 	...rt.orders_renote.spec,
 	run: function* (_, ctx) {
-		const { notices, notice_notes } = yield* Effect.all({ notices: ctx.query.notices({ name: 'default' }), notice_notes: ctx.query.notice_notes({ name: 'default' }) }, { concurrency: 'unbounded' });
-		const notice = notices.rows[0], note = notice_notes.rows[0];
-		if (notice !== undefined) yield* ctx.import.notice_notes({
-			rows: [{ notice: notice.id, note: 'x' }], on_conflict: 'update'
-		});
+		const { notices, notice_notes } = yield* Effect.all(
+			{
+				notices: ctx.query.notices({ name: 'default' }),
+				notice_notes: ctx.query.notice_notes({ name: 'default' })
+			},
+			{ concurrency: 'unbounded' }
+		);
+		const notice = notices.rows[0],
+			note = notice_notes.rows[0];
+		if (notice !== undefined)
+			yield* ctx.import.notice_notes({
+				rows: [{ notice: notice.id, note: 'x' }],
+				on_conflict: 'update'
+			});
 		if (note !== undefined) yield* ctx.update.notice_notes([{ target: note, set: { note: 'y' } }]);
 		return 1;
 	}

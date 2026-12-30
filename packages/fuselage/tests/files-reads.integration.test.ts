@@ -32,15 +32,16 @@ const manifest = {
 	agent: { skills: {} },
 	policies: {
 		ops: {
+			audience: 'member',
 			description: 'Ops',
-			grants: { docs: { queries: { default: {} } } },
-			capabilities: { automations: ['read'] }
+			grants: { docs: { queries: { default: {} } } }
 		}
 	},
 	automations: {
 		read: {
 			description: 'Reads a stored file',
 			policies: ['ops'],
+			starters: ['ops'],
 			input: { ref: { kind: 'json' }, how: { kind: 'text' } },
 			output: { kind: 'json' }
 		}

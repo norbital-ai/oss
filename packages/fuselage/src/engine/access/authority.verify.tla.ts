@@ -5,16 +5,22 @@
 // sync-owned local column exclusion, and direct-only view query selection.
 import {
 	admitStateMove,
+	appAdmits,
+	appPageAdmits,
 	canGrantModelWrites,
 	computeNarrowerQueries,
+	evalPolicyMatch,
 	intersectWriteColumns,
 	lendNarrowerReadArms,
 	mergePolicyLimits,
 	mergeStateMoveGrants,
+	resolvePolicyExtends,
+	resolvePreviewSession,
 	resolveSyncOwnedLocalColumns,
 	selectOwnQueries,
 	type ColumnAllowlist,
-	type StateMoveGrants
+	type StateMoveGrants,
+	type SurfaceAppSpec
 } from './authority.kernel.ts';
 
 type MoveGrantChoice = 'none' | 'edge_ab' | 'edge_bc' | 'all';
@@ -36,6 +42,8 @@ let illegalMoveAdmitted = false;
 let protectedWriteAdmitted = false;
 let lendingOverwroteDirect = false;
 let limitMergeBroken = false;
+let extendsOrMatchBroken = false;
+let previewBroken = false;
 
 const moveInputOf = (
 	choice: MoveGrantChoice
@@ -186,4 +194,78 @@ export function stateMoveMergingCommutativeAndFailClosed() {
 
 export function queryLendingAndLimitPrecedenceSound() {
 	return !lendingOverwroteDirect && !limitMergeBroken && p2Move.length > 0;
+}
+
+export function probeExtendsMatchAndPreview(realAdmin: boolean, previewLogistics: boolean) {
+	// 1. Cycle-safe, audience-preserving transitive extends
+	const noExtends: readonly string[] = [];
+	const graph: Readonly<
+		Record<string, { readonly audience: string; readonly extends?: readonly string[] }>
+	> = {
+		sales: { audience: 'member', extends: noExtends },
+		manager: { audience: 'member', extends: ['sales', 'sys_leak'] },
+		sys_leak: { audience: 'system', extends: noExtends },
+		cyc_a: { audience: 'member', extends: ['cyc_b'] },
+		cyc_b: { audience: 'member', extends: ['cyc_a'] }
+	};
+	const effMgr = resolvePolicyExtends(['manager'], graph);
+	if (!effMgr.includes('manager') || !effMgr.includes('sales') || effMgr.includes('sys_leak')) {
+		extendsOrMatchBroken = true;
+	}
+	const effCyc = resolvePolicyExtends(['cyc_a'], graph);
+	if (effCyc.length !== 2 || !effCyc.includes('cyc_a') || !effCyc.includes('cyc_b')) {
+		extendsOrMatchBroken = true;
+	}
+
+	// 2. Order-independent explicit-admin ctx.match + fail-closed revocation
+	const bucketsA = { logistics: ['logistics'], commercial: ['admin', 'manager', 'sales'] } as const;
+	const bucketsB = { commercial: ['admin', 'manager', 'sales'], logistics: ['logistics'] } as const;
+	if (
+		evalPolicyMatch([], true, bucketsA) !== 'commercial' ||
+		evalPolicyMatch([], true, bucketsB) !== 'commercial' ||
+		evalPolicyMatch(['logistics'], false, bucketsA) !== 'logistics' ||
+		evalPolicyMatch(['revoked_role'], false, bucketsA) !== 'revoked'
+	) {
+		extendsOrMatchBroken = true;
+	}
+
+	// 3. Surface page admission & admin bypass
+	const salesApp: SurfaceAppSpec = {
+		policies: ['manager', 'sales', 'logistics'],
+		pages: {
+			orders: {},
+			payments: { policies: ['manager', 'sales'] },
+			audit: { policies: 'admin' }
+		}
+	};
+	if (
+		!appAdmits(salesApp, new Set(['logistics']), false) ||
+		appAdmits(salesApp, new Set(['nobody']), false) ||
+		!appPageAdmits(salesApp, 'audit', new Set(), true) ||
+		appPageAdmits(salesApp, 'audit', new Set(['manager']), false) ||
+		appPageAdmits(salesApp, 'payments', new Set(['logistics']), false) ||
+		!appPageAdmits(salesApp, 'orders', new Set(['logistics']), false)
+	) {
+		extendsOrMatchBroken = true;
+	}
+
+	// 4. Admin Policy Preview: non-admin rejected, preview drops effectiveAdmin, exit always restores admin
+	const enter = resolvePreviewSession(realAdmin, previewLogistics ? 'logistics' : null);
+	if (!realAdmin && (enter.allowed || enter.effectiveAdmin)) previewBroken = true;
+	if (
+		realAdmin &&
+		previewLogistics &&
+		(!enter.allowed || enter.effectiveAdmin || enter.policy !== 'logistics')
+	)
+		previewBroken = true;
+	if (
+		realAdmin &&
+		!previewLogistics &&
+		(!enter.allowed || !enter.effectiveAdmin || enter.policy !== null)
+	)
+		previewBroken = true;
+}
+
+export function extendsMatchAndPreviewSound() {
+	return !extendsOrMatchBroken && !previewBroken;
 }

@@ -46,6 +46,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		sales: {
+			audience: 'member',
 			description: 'Sales',
 			grants: {
 				orders: {
@@ -55,6 +56,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		sales_approval: {
+			audience: 'member',
 			description: 'Sales approval',
 			grants: {
 				orders: {
@@ -64,7 +66,11 @@ const manifest: EngineManifest = {
 				}
 			}
 		},
-		finance: { description: 'Finance', grants: { orders: { queries: { default: {} } } } }
+		finance: {
+			audience: 'member',
+			description: 'Finance',
+			grants: { orders: { queries: { default: {} } } }
+		}
 	},
 	integrations: {},
 	automations: {},

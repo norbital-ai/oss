@@ -43,7 +43,10 @@ expectTypeOf<Same<Part<'automations'>, AutomationSpec>>().toEqualTypeOf<true>();
 expectTypeOf<Part<'apps'>>().toEqualTypeOf<AppSpec>();
 expectTypeOf<Part<'groups'>>().toEqualTypeOf<GroupSpec>();
 expectTypeOf<
-	Same<Part<'custom_fields'>, Omit<ReturnType<typeof custom_field>['spec'], 'validate'> & { check?: true }>
+	Same<
+		Part<'custom_fields'>,
+		Omit<ReturnType<typeof custom_field>['spec'], 'validate'> & { check?: true }
+	>
 >().toEqualTypeOf<true>();
 
 // ── parts decoded member by member: the decl shape ──

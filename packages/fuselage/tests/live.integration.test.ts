@@ -1235,13 +1235,13 @@ const autoManifest: EngineManifest = {
 		...manifest.policies,
 		rep: {
 			...rep,
-			capabilities: { automations: ['extract'] },
 			grants: {
 				...rep.grants,
 				orders: { ...repOrders, create: {}, update: { verdict: true }, delete: {} }
 			}
 		},
 		worker: {
+			audience: 'member',
 			description: 'Automation worker',
 			grants: {
 				orders: { queries: { default: {} }, update: { verdict: true } }
@@ -1252,7 +1252,8 @@ const autoManifest: EngineManifest = {
 		extract: {
 			description: 'Background update to an order',
 			input: { target: { kind: 'rows', of: 'orders' } },
-			policies: ['worker']
+			policies: ['worker'],
+			starters: ['rep']
 		}
 	}
 };

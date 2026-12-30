@@ -646,6 +646,7 @@ describe('versioned record history', () => {
 					...after,
 					policies: {
 						reader: {
+							audience: 'member',
 							description: '',
 							grants: { articles: { queries: { summary: { history: true } } } }
 						}

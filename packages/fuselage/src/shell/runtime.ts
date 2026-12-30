@@ -7,6 +7,7 @@ import type { Json } from '../decl/values.ts';
 import type { InputKind, ValueOf } from '../decl/fields.ts';
 import type { ModelName, CustomFieldName, CustomShape, Row as RowOf } from '../decl/names.ts';
 import { create_fuselage, page_live_mode, type FuselageConfig } from '../page/fuselage.ts';
+import { attachPolicyNarrowing } from '../page/policy-narrowing.ts';
 import { file_ref } from '../page/file-ref.ts';
 import { toast, type AgentSelection, type UiContext } from '@norbital-ai/ui';
 import { run } from '@norbital-ai/ui/effect';
@@ -493,15 +494,18 @@ export function shell_api(
 			if (input.text) query.set('text', input.text);
 			return call(StudioInspection, 'GET', `${SHELL}/studio/inspect?${query}`);
 		},
-		/** A permissions preview (member id or `{ team }`), explicit impersonation, or `null` to return. */
-		preview: (target: string | { team: string } | { user: string; impersonate: true } | null) =>
+		/** A permissions preview (member id, `{ team }`, or `{ policy }`), explicit impersonation, or `null` to return. */
+		preview: (
+			target:
+				string | { team: string } | { policy: string } | { user: string; impersonate: true } | null
+		) =>
 			done(
 				'POST',
 				`${SHELL}/preview`,
 				typeof target === 'object' && target !== null ? target : { user: target }
 			),
-		/** `access.explain`: the caller's own Authority, or (administrators) a member's or team's. */
-		explain: (target?: { user: string } | { team: string }) =>
+		/** `access.explain`: the caller's own Authority, or (administrators) a member's, team's, or policy's. */
+		explain: (target?: { user: string } | { team: string } | { policy: string }) =>
 			call(
 				Schema.Json,
 				'GET',
@@ -761,6 +765,8 @@ export function shell_fuselage(
 		/** A kiosk page's client names its kiosk on every request (header) and stream (query). */
 		kiosk?: () => string | null;
 		billing_paused?: () => void;
+		/** Called when `ctx.match` detects mid-session policy revocation so the shell can reboot and recover cleanly. */
+		on_policy_revoked?: () => void;
 		/** What the client's first registration waits for (`FuselageConfig.first_batch`). */
 		first_batch?: Effect.Effect<void>;
 	} = {}
@@ -828,7 +834,7 @@ export function shell_fuselage(
 			base: based(`${FUSELAGE}/integrations/`),
 			...(f === undefined ? {} : { fetch: f })
 		});
-		return Object.assign(client, {
+		const assembled = Object.assign(client, {
 			/**
 			 * The device this page runs on (`DeviceApi`): the shell's installed one, else the browser's. Pages only; declare an
 			 * app's `requires` to hold its pages until the member grants a permission.
@@ -871,6 +877,14 @@ export function shell_fuselage(
 				},
 				models: () => options.models?.() ?? []
 			}
+		});
+		return attachPolicyNarrowing(assembled, {
+			policies: boot.policies,
+			effectiveAdmin: boot.admin && kiosk === null,
+			catalog: boot.catalog,
+			readCatalog: boot.read_catalog,
+			automations: boot.automations,
+			...(options.on_policy_revoked === undefined ? {} : { onRevoked: options.on_policy_revoked })
 		});
 	});
 }

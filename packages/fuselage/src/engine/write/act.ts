@@ -317,9 +317,34 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 			Object.entries((yield* teamGraph(e.db)).teams).map(([id, t]) => [id, t.parent])
 		);
 		for (const { change: c } of teams) {
-			const parent =
-				c.op === 'delete' ? undefined : (c.op === 'update' ? c.set : c.values)['parent'];
+			if (c.op === 'delete') continue;
+			const row = c.op === 'update' ? c.set : c.values;
+			const parent = row['parent'];
 			if (typeof parent === 'string' || parent === null) parents.set(named(c), parent);
+			if (Object.hasOwn(row, 'policies')) {
+				const policies = row['policies'];
+				if (!Array.isArray(policies) || policies.length > 1)
+					return refused(
+						'invalid_input',
+						'A team may hold at most one policy; compose policies with extends in source.',
+						[...c.path, 'policies']
+					);
+				for (const policy of policies) {
+					const spec = typeof policy === 'string' ? m.policies[policy] : undefined;
+					if (spec === undefined)
+						return refused(
+							'invalid_input',
+							`Policy '${String(policy)}' is not declared in source.`,
+							[...c.path, 'policies']
+						);
+					if (spec.audience !== 'member' && spec.audience !== 'kiosk')
+						return refused(
+							'invalid_input',
+							`Policy '${policy}' has audience '${spec.audience}'; teams may hold only 'member' or 'kiosk' policies.`,
+							[...c.path, 'policies']
+						);
+				}
+			}
 		}
 		const looped = teams.find(
 			({ change: c }) => c.op !== 'delete' && cyclic((id) => parents.get(id), named(c))

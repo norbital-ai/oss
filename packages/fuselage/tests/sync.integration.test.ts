@@ -62,10 +62,12 @@ const manifest: EngineManifest = {
 
 	policies: {
 		crm_sync: {
+			audience: 'member',
 			description: 'Writes synced contacts',
 			grants: { contacts: { queries: { default: {} }, create: {}, update: {}, delete: {} } }
 		},
 		annotator: {
+			audience: 'member',
 			description: 'Annotates a queried contact',
 			grants: { contacts: { queries: { default: {} }, update: {} } }
 		}
@@ -573,6 +575,7 @@ describe('durable model sync', () => {
 					policies: {
 						...manifest.policies,
 						asker: {
+							audience: 'member',
 							description: 'Asks for an owner',
 							grants: { contacts: { queries: { default: {} }, update: { verdict: true } } }
 						}
@@ -646,16 +649,17 @@ describe('durable model sync', () => {
 			Effect.scoped(
 				Effect.gen(function* () {
 					const approver = randomUUID();
-					const asked = {
+					const asked: EngineManifest = {
 						...manifest,
 						policies: {
 							...manifest.policies,
 							asker: {
+								audience: 'member',
 								description: 'Asks for edits',
 								grants: {
 									contacts: {
 										queries: { default: {} },
-										update: { fields: ['name', 'note'], verdict: true as const }
+										update: { columns: { contacts: ['name', 'note'] }, verdict: true }
 									},
 									sys_user: { queries: { default: {} } }
 								}

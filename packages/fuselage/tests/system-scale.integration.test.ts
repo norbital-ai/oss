@@ -77,7 +77,11 @@ const manifest: EngineManifest = {
 		}
 	},
 	policies: {
-		clerk: { description: 'Reads contacts', grants: { contacts: { queries: { default: {} } } } }
+		clerk: {
+			audience: 'member',
+			description: 'Reads contacts',
+			grants: { contacts: { queries: { default: {} } } }
+		}
 	},
 	automations: {
 		tally: { description: 'Tallies', input: { n: { kind: 'int' } }, policies: ['clerk'] }

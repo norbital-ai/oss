@@ -136,6 +136,7 @@ const manifest = {
 	},
 	policies: {
 		ops: {
+			audience: 'member',
 			description: 'Ops',
 			grants: {
 				entity: { queries: { default: {} }, create: {}, update: {}, delete: {} },
@@ -144,10 +145,10 @@ const manifest = {
 				tasks: { queries: { default: {} }, create: {}, update: {}, delete: {} },
 				vehicles: { queries: { default: {} }, create: {}, update: {}, delete: {} },
 				events_log: { queries: { default: {} }, create: {} }
-			},
-			capabilities: { automations: ['schedule_local', 'call_schedule', 'spin_self', 'fan_self'] }
+			}
 		},
 		requester: {
+			audience: 'member',
 			description: 'Needs approval to create tasks',
 			grants: {
 				tasks: {
@@ -157,6 +158,7 @@ const manifest = {
 			}
 		},
 		approver: {
+			audience: 'member',
 			description: 'Approves tasks',
 			grants: {
 				tasks: { queries: { default: {} } },
@@ -260,7 +262,8 @@ const manifest = {
 				label: { kind: 'text', optional: true },
 				fail: { kind: 'bool', optional: true }
 			},
-			policies: ['ops']
+			policies: ['ops'],
+			starters: ['ops']
 		},
 		call_schedule: {
 			mode: 'call',
@@ -270,17 +273,20 @@ const manifest = {
 				refuse: { kind: 'bool', optional: true }
 			},
 			output: { kind: 'text' },
-			policies: ['ops']
+			policies: ['ops'],
+			starters: ['ops']
 		},
 		spin_self: {
 			description: 'Self-scheduling spin guard check',
 			input: { remaining: { kind: 'int' } },
-			policies: ['ops']
+			policies: ['ops'],
+			starters: ['ops']
 		},
 		fan_self: {
 			description: 'Fans out to itself under distinct keys',
 			input: { part: { kind: 'int' } },
-			policies: ['ops']
+			policies: ['ops'],
+			starters: ['ops']
 		}
 	},
 	integrations: {},

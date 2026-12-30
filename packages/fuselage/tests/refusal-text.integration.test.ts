@@ -32,12 +32,12 @@ const manifest = {
 	},
 	policies: {
 		ops: {
+			audience: 'member',
 			description: 'Ops',
-			grants: { quotes: { queries: { default: {} }, create: { verdict: true } } },
-			capabilities: { automations: ['restock'] }
+			grants: { quotes: { queries: { default: {} }, create: { verdict: true } } }
 		}
 	},
-	automations: { restock: { description: 'Restocks', policies: ['ops'] } },
+	automations: { restock: { description: 'Restocks', policies: ['ops'], starters: ['ops'] } },
 	apps: {},
 	custom_fields: {},
 	integrations: {},

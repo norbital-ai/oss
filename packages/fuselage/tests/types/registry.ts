@@ -4,8 +4,25 @@ import type { Check, Verify } from '../../src/decl/verify.ts';
 declare module '../../src/index.ts' {
 	interface Names {
 		apps: {
-			sales: {};
-			portal: {};
+			sales: {
+				title: 'Sales';
+				description: 'Orders';
+				icon: 'lucide:store';
+				policies: readonly ['sales_rep', 'auditor'];
+				pages: {
+					overview: { title: 'Overview' };
+					orders: { title: 'Orders'; section: 'Work' };
+				};
+			};
+			portal: {
+				title: 'Portal';
+				description: 'Public portal';
+				icon: 'lucide:life-buoy';
+				audience: { public: readonly ['portal_visitor'] };
+				pages: {
+					tickets: { title: 'Tickets'; portal: true };
+				};
+			};
 		};
 		automations: {
 			finish: {
@@ -13,7 +30,7 @@ declare module '../../src/index.ts' {
 					description: 'Fixture';
 					input: {};
 					output: { kind: 'text' };
-					policies: readonly ['reader'];
+					policies: readonly ['worker'];
 				};
 			};
 			fail: {
@@ -21,7 +38,7 @@ declare module '../../src/index.ts' {
 					description: 'Fixture';
 					input: {};
 					output: { kind: 'text' };
-					policies: readonly ['reader'];
+					policies: readonly ['worker'];
 				};
 			};
 			wait: {
@@ -29,14 +46,15 @@ declare module '../../src/index.ts' {
 					description: 'Fixture';
 					input: { until: { kind: 'instant' } };
 					output: { kind: 'text' };
-					policies: readonly ['reader'];
+					policies: readonly ['worker'];
 				};
 			};
 			orders_submit: {
 				spec: {
 					description: 'Submit this order';
 					input: { target: { kind: 'ref'; to: 'orders' } };
-					policies: readonly ['sales_rep'];
+					policies: readonly ['worker'];
+					starters: readonly ['sales_rep'];
 				};
 			};
 			orders_renote: {
@@ -47,7 +65,8 @@ declare module '../../src/index.ts' {
 						note: { kind: 'text' };
 					};
 					output: { kind: 'int' };
-					policies: readonly ['sales_rep'];
+					policies: readonly ['worker'];
+					starters: readonly ['sales_rep'];
 				};
 			};
 			order_lines_pay: {
@@ -62,14 +81,14 @@ declare module '../../src/index.ts' {
 						split: { kind: 'record'; of: { kind: 'decimal'; scale: 2 } };
 					};
 					output: { kind: 'text' };
-					policies: readonly ['sales_rep'];
+					policies: readonly ['worker'];
 				};
 			};
 			order_lines_chase: {
 				spec: {
 					description: 'Chase the lines';
 					input: {};
-					policies: readonly ['sales_rep'];
+					policies: readonly ['worker'];
 				};
 			};
 			customers_return_row: {
@@ -77,14 +96,15 @@ declare module '../../src/index.ts' {
 					description: 'One native row';
 					input: {};
 					output: { kind: 'row'; of: 'customers' };
-					policies: readonly ['sales_rep'];
+					policies: readonly ['worker'];
 				};
 			};
-			sweep: { spec: { description: 'x'; policies: readonly ['sales_rep'] } };
+			sweep: { spec: { description: 'x'; policies: readonly ['worker'] } };
 			nightly: {
 				spec: {
 					description: 'Nightly order digest';
-					policies: readonly ['sales_rep'];
+					policies: readonly ['worker'];
+					starters: readonly ['sales_rep'];
 					on: readonly [
 						{
 							cron: '0 2 * * *';
@@ -98,7 +118,7 @@ declare module '../../src/index.ts' {
 			follow_up: {
 				spec: {
 					description: 'Chase an order three days after it is placed';
-					policies: readonly ['sales_rep'];
+					policies: readonly ['worker'];
 					input: {
 						ids: { kind: 'ref'; to: 'orders'; readonly many: true };
 					};
@@ -114,7 +134,7 @@ declare module '../../src/index.ts' {
 			render: {
 				spec: {
 					description: 'Render an order confirmation';
-					policies: readonly ['sales_rep'];
+					policies: readonly ['worker'];
 					input: {
 						order: {
 							kind: 'ref';
@@ -131,7 +151,7 @@ declare module '../../src/index.ts' {
 			inbound_hook: {
 				spec: {
 					description: 'Payment provider callback';
-					policies: readonly ['sales_rep'];
+					policies: readonly ['worker'];
 					input: {
 						order: {
 							kind: 'text';
@@ -142,7 +162,7 @@ declare module '../../src/index.ts' {
 			body: {
 				spec: {
 					description: 'x';
-					policies: readonly ['sales_rep'];
+					policies: readonly ['worker'];
 					input: {
 						n: {
 							kind: 'int';
@@ -156,7 +176,7 @@ declare module '../../src/index.ts' {
 			trig: {
 				spec: {
 					description: 'x';
-					policies: readonly ['sales_rep'];
+					policies: readonly ['worker'];
 				};
 			};
 		};
@@ -643,8 +663,7 @@ declare module '../../src/index.ts' {
 							submitted: {
 								to: readonly ['ordered', 'draft'];
 							};
-							ordered: {
-							};
+							ordered: {};
 						};
 					};
 					note: {
@@ -897,6 +916,7 @@ declare module '../../src/index.ts' {
 		};
 		policies: {
 			sales_rep: {
+				audience: 'member';
 				description: 'Sell to our customers';
 				grants: {
 					orders: {
@@ -937,19 +957,35 @@ declare module '../../src/index.ts' {
 						queries: { directory: { where: { team: { in: { var: 'actor.team_tree' } } } } };
 					};
 				};
-				capabilities: {
-					apps: readonly ['sales'];
-					tools: readonly ['browser'];
-					automations: readonly ['nightly', 'orders_submit', 'orders_renote'];
-					syncs: readonly ['products.ledger'];
-				};
+				tools: readonly ['browser'];
 			};
 			// reads the narrow logistics query of every order
 			auditor: {
+				audience: 'member';
 				description: 'Audit orders';
 				grants: {
 					orders: { queries: { logistics: {} } };
 				};
+			};
+			portal_visitor: {
+				audience: 'visitor';
+				description: 'Public portal visitor';
+				grants: {
+					customers: { queries: { directory: { where: { tier: { eq: 'gold' } } } } };
+				};
+			};
+			worker: {
+				audience: 'system';
+				description: 'Background automation worker';
+				grants: {
+					orders: { queries: { default: {} }; create: {}; update: {}; delete: {} };
+					customers: { queries: { default: {} }; create: {}; update: {} };
+					notices: { queries: { default: {} } };
+					sites: { queries: { default: {} } };
+					sys_user: { queries: { default: {} } };
+					sys_invitation: { queries: { default: {} } };
+				};
+				tools: readonly ['browser'];
 			};
 		};
 		relationships: {

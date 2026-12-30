@@ -79,6 +79,7 @@ describe('layer maps at compile time (fuselage check)', () => {
 				exposures: { orders },
 				policies: {
 					rep: {
+						audience: 'member',
 						description: 'Rep',
 						grants: {
 							orders: {
@@ -208,6 +209,7 @@ describe('layer maps at compile time (fuselage check)', () => {
 				},
 				policies: {
 					rep: {
+						audience: 'member',
 						description: 'Rep',
 						grants: {
 							orders: {
@@ -244,6 +246,7 @@ describe('layer maps at compile time (fuselage check)', () => {
 				},
 				policies: {
 					clerk: {
+						audience: 'member',
 						description: 'Answers erasure requests',
 						grants: {
 							orders: { queries: { default: {} }, erase: {} },
@@ -287,6 +290,7 @@ describe('layer maps at compile time (fuselage check)', () => {
 					},
 					policies: {
 						blind: {
+							audience: 'system',
 							description: 'Blind',
 							grants: {
 								tickets: {
@@ -297,6 +301,7 @@ describe('layer maps at compile time (fuselage check)', () => {
 							}
 						},
 						sound: {
+							audience: 'system',
 							description: 'Sound',
 							grants: {
 								tickets: {
@@ -347,6 +352,7 @@ describe('layer maps at compile time (fuselage check)', () => {
 					exposures: { tickets, notes: { queries: { default: { notes: { fields: 'all' } } } } },
 					policies: {
 						narrow: {
+							audience: 'member',
 							description: 'Narrow',
 							grants: {
 								tickets: {
@@ -356,6 +362,7 @@ describe('layer maps at compile time (fuselage check)', () => {
 							}
 						},
 						wide: {
+							audience: 'member',
 							description: 'Wide',
 							grants: {
 								tickets: { queries: { default: {} }, update: { columns: { tickets: ['note'] } } }

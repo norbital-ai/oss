@@ -3,7 +3,12 @@
 import type { BigDecimal, Effect } from 'effect';
 import type { BoardProps, FormProps, RecordOf, TableProps } from '@norbital-ai/ui';
 import type { QueryAnswer, QueryRow } from '../../src/decl/ctx.ts';
-import type { AuthoredModelName, AutomationName, QueryName, ReadableName } from '../../src/decl/names.ts';
+import type {
+	AuthoredModelName,
+	AutomationName,
+	QueryName,
+	ReadableName
+} from '../../src/decl/names.ts';
 import type {
 	AutomationCtx,
 	CreateInput,
@@ -19,7 +24,17 @@ import type { PageContext } from '../../src/page/index.ts';
 import type { TestEngine } from '../../src/tooling/test-engine.ts';
 import './registry.ts';
 
-type Leaf = string | number | bigint | boolean | symbol | null | undefined | Date | Uint8Array | BigDecimal.BigDecimal;
+type Leaf =
+	| string
+	| number
+	| bigint
+	| boolean
+	| symbol
+	| null
+	| undefined
+	| Date
+	| Uint8Array
+	| BigDecimal.BigDecimal;
 /** Where `T` holds `any` or `unknown`: a path per place, `never` for none. JSON is a type of its own, and passes. */
 type LooseAt<T, At extends string = '', Deep extends readonly 0[] = []> = unknown extends T
 	? `${At} is loose`
@@ -34,11 +49,14 @@ type LooseAt<T, At extends string = '', Deep extends readonly 0[] = []> = unknow
 						? `${At}() is loose`
 						: never
 					: T extends object
-						? { [K in keyof T & string]: LooseAt<T[K], `${At}.${K}`, [...Deep, 0]> }[keyof T & string]
+						? { [K in keyof T & string]: LooseAt<T[K], `${At}.${K}`, [...Deep, 0]> }[keyof T &
+								string]
 						: never;
 /** What is wrong with a surface: a loose path, or nothing to look at. */
 type Found<Surface> = [Surface] extends [never] ? 'names nothing' : LooseAt<Surface>;
-const typed = <Surface>(..._found: [Found<Surface>] extends [never] ? [] : [Found<Surface>]): void => {};
+const typed = <Surface>(
+	..._found: [Found<Surface>] extends [never] ? [] : [Found<Surface>]
+): void => {};
 
 // the check itself finds what it is for
 // @ts-expect-error a loose field is named by its path
@@ -62,7 +80,19 @@ typed<{ [A in AutomationName]: { input: StartInput<A>; output: StartOutput<A> } 
 typed<{ [M in AuthoredModelName]: WriteCtx<M> }>();
 typed<{ automation: AutomationCtx; page: PageContext }>();
 typed<{ [M in ReadableName]: QueryRow<M, QueryName<M>> }>();
-typed<QueryAnswer<'customers', { readonly name: 'default'; readonly aggregate: { readonly by: 'tier'; readonly count: true; readonly max: readonly ['created_at'] } }>>();
+typed<
+	QueryAnswer<
+		'customers',
+		{
+			readonly name: 'default';
+			readonly aggregate: {
+				readonly by: 'tier';
+				readonly count: true;
+				readonly max: readonly ['created_at'];
+			};
+		}
+	>
+>();
 
 // ── what a view hands the page back ──
 type Given<Callback> = Callback extends (...args: infer P) => unknown ? P : never;

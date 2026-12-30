@@ -3,6 +3,7 @@ import { with_accounts } from './support/accounts.ts';
 import { with_envoys } from './support/envoys.ts';
 import { expect, it, vi } from '@effect/vitest';
 import { Context, Effect, Exit, Layer, Schema, Scope, Stream } from 'effect';
+import type { EngineManifest } from '../src/engine/manifest.ts';
 import { Activation, Conversations, Links, Outbound, Runs } from '../src/engine/services.ts';
 import { Ai, Files } from '../src/engine/ports.ts';
 import { type AiRequest, FacilityFailure, Port } from '@norbital-ai/host-api';
@@ -41,14 +42,14 @@ const dailyReport = Effect.fnUntraced(function* () {
 		yield* program(`export default { automation: { daily_report: { body: function* (_input, ctx) {
 		yield* ctx.send('desk', { to: '6591234567@s.whatsapp.net', text: 'Daily report: net assets increased by 5%.' });
 	} } } };`);
-	const manifest = {
+	const manifest: EngineManifest = {
 		...base,
-		workspace: { ...base.workspace, agent: { triage: false as const } },
-		policies: { reporter: { description: 'Sends reports', grants: {} } },
+		workspace: { ...base.workspace, agent: { triage: false } },
+		policies: { reporter: { audience: 'member', description: 'Sends reports', grants: {} } },
 		automations: {
 			daily_report: {
 				description: 'Send the daily report',
-				policies: ['reporter'] as const,
+				policies: ['reporter'],
 				on: [{ cron: '0 8 * * *' }]
 			}
 		}

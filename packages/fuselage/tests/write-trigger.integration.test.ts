@@ -40,8 +40,13 @@ const manifest = Result.getOrThrow(
 		},
 		integrations: {},
 		policies: {
-			staff: { description: 'Reads profiles', grants: { profiles: { queries: { default: {} } } } },
+			staff: {
+				audience: 'member',
+				description: 'Reads profiles',
+				grants: { profiles: { queries: { default: {} } } }
+			},
 			provisioner: {
+				audience: 'member',
 				description: 'Creates profiles',
 				grants: { profiles: { queries: { default: {} }, create: {} } }
 			}

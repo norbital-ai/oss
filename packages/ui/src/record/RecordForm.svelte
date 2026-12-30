@@ -9,12 +9,12 @@ gives the form its model, mode, row and values; every other `Form` prop passes t
 	<Section first name="general"><Field {ctx} name="customer" /></Section>
 </RecordForm>
 -->
-<script lang="ts" generics="M extends ModelKey">
+<script lang="ts" generics="M extends ModelKey, Ctx extends UiContext = UiContext">
 	import type { Snippet } from 'svelte';
-	import type { Outcome } from '../client/contract.js';
+	import type { Outcome, UiContext } from '../client/contract.js';
 	import Form, { type FormProps } from '../form/form.svelte';
 	import type { FormState } from '../form/form-state.svelte.js';
-	import type { ModelKey } from '../model/types.js';
+	import type { IdOf, ModelKey, RecordOf } from '../model/types.js';
 	import type { RunsForProps } from '../runs/RunsFor.svelte';
 	import RecordShell, {
 		type RecordAction,
@@ -37,9 +37,9 @@ gives the form its model, mode, row and values; every other `Form` prop passes t
 		form_actions,
 		on_done,
 		...form
-	}: Omit<FormProps<M>, 'of' | 'mode' | 'id' | 'record' | 'values' | 'actions'> & {
+	}: Omit<FormProps<M, Ctx>, 'of' | 'mode' | 'id' | 'record' | 'values' | 'actions'> & {
 		/** What the representation received. */
-		view: RecordView<M>;
+		view: RecordView<M, Partial<RecordOf<M>> & { readonly id: IdOf<M> }>;
 		/** The fields under the heading, each shown by its kind. */
 		subtitle?: readonly string[];
 		/** Placed in the record header. */

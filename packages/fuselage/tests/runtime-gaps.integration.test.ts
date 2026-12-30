@@ -66,30 +66,38 @@ const manifest = Result.getOrThrow(
 		agent: { skills: {} },
 		policies: {
 			ops: {
+				audience: 'member',
 				description: 'Ops',
 				grants: {
 					notes: { queries: { default: {} }, create: {} },
 					docs: { queries: { default: {} } }
-				},
-				capabilities: { automations: ['report', 'long', 'bundle', 'read_doc'] }
+				}
 			}
 		},
 		automations: {
-			report: { description: 'Reports progress', policies: ['ops'], output: { kind: 'text' } },
+			report: {
+				description: 'Reports progress',
+				policies: ['ops'],
+				starters: ['ops'],
+				output: { kind: 'text' }
+			},
 			long: {
 				description: 'Runs until stopped',
 				policies: ['ops'],
+				starters: ['ops'],
 				input: { title: { kind: 'text' } },
 				output: { kind: 'text' }
 			},
 			bundle: {
 				description: 'Stores a file and reads it back',
 				policies: ['ops'],
+				starters: ['ops'],
 				output: { kind: 'json' }
 			},
 			read_doc: {
 				description: 'Reads a stored file',
 				policies: ['ops'],
+				starters: ['ops'],
 				input: { ref: { kind: 'json' } },
 				output: { kind: 'json' }
 			}

@@ -6,7 +6,7 @@ import { posix } from 'node:path';
 import { Schema } from 'effect';
 import type { AST } from 'svelte/compiler';
 import { Visitor, type ESTree } from 'vite';
-import type { EngineManifest } from '@norbital-ai/fuselage/engine';
+import { resolvePolicyExtends, type EngineManifest } from '@norbital-ai/fuselage/engine';
 import { driver_of, framework_keys, narrowerThan, SYSTEM } from '@norbital-ai/fuselage/tooling';
 import { isVerifySpecPath } from '@norbital-ai/host-api';
 import type { Discovered } from '../discover.ts';
@@ -3291,13 +3291,13 @@ const policySetAllowsCall = (
 	call: StaticCtxCall
 ): boolean => {
 	if (call.kind === 'run') {
-		return policies.some((p) =>
-			(m.policies[p]?.capabilities?.automations ?? []).includes(call.automation)
-		);
+		const starters: readonly string[] = m.automations[call.automation]?.starters ?? [];
+		return policies.some((p) => starters.includes(p));
 	}
+	const effective = resolvePolicyExtends(policies, m.policies);
 	if (call.kind === 'query') {
 		const lentBy = narrowerThan(m, call.model);
-		return policies.some((p) => {
+		return effective.some((p) => {
 			const queries = m.policies[p]?.grants[call.model]?.queries;
 			if (queries === undefined) return false;
 			if (Object.hasOwn(queries, call.queryName)) return true;
@@ -3305,13 +3305,13 @@ const policySetAllowsCall = (
 		});
 	}
 	if (call.kind === 'import') {
-		return policies.some((p) => {
+		return effective.some((p) => {
 			const g = m.policies[p]?.grants[call.model];
 			return g?.create !== undefined || g?.update !== undefined;
 		});
 	}
 	const verb = call.kind;
-	return policies.some((p) => m.policies[p]?.grants[call.model]?.[verb] !== undefined);
+	return effective.some((p) => m.policies[p]?.grants[call.model]?.[verb] !== undefined);
 };
 
 /**

@@ -3,7 +3,19 @@
 import { Schema } from 'effect';
 import type { Checked, Exact } from '../fields.ts';
 import type { LocalizedMessage, MessageKey, MsgArgs, StaticMsg } from '../ctx.ts';
-import type { AppName, ModelName, PolicyName, WorkspaceIntegrationName } from '../names.ts';
+import type {
+	AppName,
+	ModelName,
+	PersonalIntegrationName,
+	PolicyName,
+	WorkspaceIntegrationName
+} from '../names.ts';
+import type {
+	ExternalPolicyName,
+	KioskPolicyName,
+	MemberPolicyName,
+	VisitorPolicyName
+} from '../policy-types.ts';
 import type { CurrencyCode, IanaZone, NonEmpty, Rate } from '../values.ts';
 import type { ChildName, GroupName, PageName } from './names.ts';
 import type { ConvertTarget } from './facilities.ts';
@@ -96,6 +108,11 @@ type WorkspaceBase = {
 		readonly title: string;
 		readonly description: string;
 	}[];
+	/** Built-in personal integrations (`personal_whatsapp`, `personal_email`) opted into for named member policies. */
+	personal_connections?: readonly {
+		readonly type: string;
+		readonly policies: NonEmpty<string>;
+	}[];
 	/** Rate limits per policy, applied to every caller holding it. */
 	limits?: { readonly [policy: string]: { readonly [key: string]: unknown } };
 };
@@ -126,9 +143,14 @@ type Signup = {
 	 */
 	challenge?: true;
 };
+type ExternalOrAny = [ExternalPolicyName] extends [never] ? PolicyName : ExternalPolicyName;
+type MemberOrAny = [MemberPolicyName] extends [never] ? PolicyName : MemberPolicyName;
+type VisitorOrAny = [VisitorPolicyName] extends [never] ? PolicyName : VisitorPolicyName;
+type KioskOrAny = [KioskPolicyName] extends [never] ? PolicyName : KioskPolicyName;
+
 type SignupFor = {
 	via: NonEmpty<'email' | 'phone'>;
-	policies: NonEmpty<PolicyName>;
+	policies: NonEmpty<ExternalOrAny>;
 	party?: { model: ModelName; match: PartyMatch };
 	challenge?: true;
 };
@@ -160,6 +182,10 @@ type WorkspaceFor = {
 		readonly type: WorkspaceIntegrationName;
 		readonly title: StaticMsg;
 		readonly description: StaticMsg;
+	}[];
+	personal_connections?: readonly {
+		readonly type: PersonalIntegrationName;
+		readonly policies: NonEmpty<MemberOrAny>;
 	}[];
 	/**
 	 * Rate limits per policy: what a caller holding that policy may send. Undeclared keys take the defaults (`LimitKey`).
@@ -245,6 +271,7 @@ export const PageLandmarks = Schema.Record(
 		toolbar: Schema.optionalKey(Schema.String)
 	})
 );
+const PagePolicies = Schema.Union([Schema.Literal('admin'), Schema.NonEmptyArray(Schema.String)]);
 const appContent = {
 	title: Schema.String,
 	description: Schema.String,
@@ -265,61 +292,92 @@ const appContent = {
 			icon: Schema.optionalKey(Schema.String),
 			section: Schema.optionalKey(Schema.String),
 			landmarks: Schema.optionalKey(PageLandmarks),
-			portal: Schema.optionalKey(Schema.Literal(true))
+			portal: Schema.optionalKey(Schema.Literal(true)),
+			policies: Schema.optionalKey(PagePolicies)
 		})
 	)
 };
 const SignedInAudience = Schema.Literals(['members', 'external', 'all']);
 const AppPolicies = Schema.NonEmptyArray(Schema.String);
+const MemberAppPolicies = Schema.Union([Schema.Literal('admin'), AppPolicies]);
 const PublicAudience = Schema.Struct({
 	public: AppPolicies,
+	external: Schema.optionalKey(AppPolicies),
 	challenge: Schema.optionalKey(Schema.Literal(true))
 });
 export const AppData = Schema.Union([
 	Schema.Struct({
 		...appContent,
 		shell: Schema.optionalKey(Schema.Never),
+		policies: MemberAppPolicies,
+		launchers: Schema.optionalKey(Schema.Never),
+		audience: Schema.optionalKey(SignedInAudience)
+	}),
+	Schema.Struct({
+		...appContent,
+		shell: Schema.optionalKey(Schema.Never),
 		policies: Schema.optionalKey(Schema.Never),
-		audience: Schema.optionalKey(Schema.Union([SignedInAudience, PublicAudience]))
+		launchers: Schema.optionalKey(Schema.Never),
+		audience: PublicAudience
 	}),
 	Schema.Struct({
 		...appContent,
 		shell: Schema.Literal('kiosk'),
 		policies: AppPolicies,
+		launchers: Schema.optionalKey(Schema.Array(Schema.String)),
 		audience: Schema.optionalKey(SignedInAudience)
 	}),
 	Schema.Struct({
 		...appContent,
 		shell: Schema.Literal('kiosk'),
 		policies: Schema.optionalKey(Schema.Never),
+		launchers: Schema.optionalKey(Schema.Never),
 		audience: PublicAudience
 	})
 ]);
 
 type SignedInAudience = typeof SignedInAudience.Type;
 /** `challenge: true`: each request that needs one passes the host's bot check (its `challenge` facility). */
-type PublicAudience<P extends string> = { public: NonEmpty<P>; challenge?: true };
-type AppAccess<P extends string> =
+type PublicAudience<V extends string, E extends string = never> = {
+	public: NonEmpty<V>;
+	external?: [E] extends [never] ? never : NonEmpty<E>;
+	challenge?: true;
+};
+type AppAccess<M extends string, E extends string, V extends string, K extends string> =
 	| {
 			shell?: never;
-			/**
-			 * Who opens the app: `members` (default) through the workspace SPA; `external`, `all` or `{ public }` are
-			 * server-rendered per page and hydrated, and a signed-out request for a sign-in page answers `303` to
-			 * `/sign-in?next=<path>`. `{ public: policies }` serves anyone, minting an anonymous visitor (`sys_user` kind
-			 * `anonymous`, a 30-day sliding session) whose `actor.id` owns what it creates; signing in links it to the
-			 * account. Its pages may `run` the `mode: 'call'` automations those policies name, and no other.
-			 */
-			audience?: SignedInAudience | PublicAudience<P>;
-			policies?: never;
+			audience?: 'members';
+			policies: 'admin' | NonEmpty<M>;
+			launchers?: never;
 	  }
 	| {
-			/** Serves the pages at `/kiosk/<app>/<page>` under fixed policies. */
+			shell?: never;
+			audience: 'external';
+			policies: NonEmpty<E>;
+			launchers?: never;
+	  }
+	| {
+			shell?: never;
+			audience: 'all';
+			policies: 'admin' | NonEmpty<M | E>;
+			launchers?: never;
+	  }
+	| {
+			shell?: never;
+			audience: PublicAudience<V, E>;
+			policies?: never;
+			launchers?: never;
+	  }
+	| {
+			/** Serves the pages at `/kiosk/<app>/<page>` under fixed conjunctive policies (drops admin). */
 			shell: 'kiosk';
 			audience?: SignedInAudience;
-			/** A signed-in kiosk caller's entire authority on its pages. Capabilities are refused for `external`. */
-			policies: NonEmpty<P>;
+			/** A signed-in kiosk caller's entire authority on its pages. */
+			policies: NonEmpty<K>;
+			/** Optional member roles allowed to launch `/kiosk/<app>` from the launcher (kiosk device teams and admins always can). */
+			launchers?: readonly M[];
 	  }
-	| { shell: 'kiosk'; audience: PublicAudience<P>; policies?: never };
+	| { shell: 'kiosk'; audience: PublicAudience<V>; policies?: never; launchers?: never };
 
 /**
  * Device permissions (`location`, `location:background`, `notifications`, `camera`) an app's `requires` holds its pages
@@ -328,43 +386,49 @@ type AppAccess<P extends string> =
 export type DeviceRequirement = NonNullable<AppSpec['requires']>[number];
 /** An app's pages and audience. The kiosk shell runs under its assigned policies. */
 export type AppSpec = typeof AppData.Type;
-type AppContent = Omit<AppSpec, keyof AppAccess<string>>;
+type AppContent = Omit<AppSpec, 'shell' | 'audience' | 'policies' | 'launchers'>;
 type Page = AppSpec['pages'][string];
-type PageFor = Omit<Page, 'title' | 'section'> & {
+type PageFor<P extends string = PolicyName> = Omit<Page, 'title' | 'section' | 'policies'> & {
 	title: StaticMsg;
 	section?: StaticMsg;
+	policies?: 'admin' | NonEmpty<P>;
 };
-type AppFor = Omit<AppContent, 'pages' | 'title' | 'description'> & {
+type AppFor<S> = Omit<AppContent, 'pages' | 'title' | 'description'> & {
 	title: StaticMsg;
 	description: StaticMsg;
-} & AppAccess<PolicyName> & {
+} & AppAccess<MemberOrAny, ExternalOrAny, VisitorOrAny, KioskOrAny> & {
 		/** Key order is nav order; every page file needs an entry (build `app/page-unlisted`). */
-		pages: { [P in PageName<AppName>]?: PageFor };
+		pages: {
+			[P in PageName<AppName>]?: PageFor<
+				S extends { readonly policies: readonly (infer A extends string)[] }
+					? A
+					: S extends {
+								readonly audience: {
+									readonly public: readonly (infer V extends string)[];
+									readonly external: readonly (infer E extends string)[];
+								};
+						  }
+						? V | E
+						: MemberOrAny | ExternalOrAny | VisitorOrAny
+			>;
+		};
 	};
 
 /**
- * `src/app/<a>/+app.ts`: an app's title, description, icon and banner, its `audience`, and its pages in nav order (each
- * `+<page>.page.svelte` in the folder needs an entry). An optional `+session.svelte` beside it mounts once for every
- * signed-in caller the app is granted to, receives `ctx` like a page, stays mounted across navigation and is disposed with
- * the signed-in client: run its device work (a position watch) with `{@attach attach(...)}` so disposal interrupts it.
- * It grants no server policy. A page's browser graph may not reach server declaration roles, `.env` files,
- * server-named files or `server/` directories (type-only imports are fine): share browser values through `src/lib/`.
- *
- * Kiosks: staff open them through `capabilities.apps`, administrators directly, external members those that admit
- * them. Public visitors: minting is limited per IP (`register`); past it a page opens with a per-request identity that
- * owns nothing. When a visitor signs in, a newcomer's account is the anonymous user; an existing account absorbs its
- * `sys_user` refs (except state-locked fields) and the anonymous user is deactivated. The daily prune deletes
- * anonymous users with no live session that no record references.
+ * `src/app/<a>/+app.ts`: declares an app's title, description, icon, admission (`policies` / `audience` / `launchers`),
+ * and its pages in nav order. Each page (`+<page>.page.svelte`) renders records, tables, forms and views under an
+ * automatically sealed `AppPageContext`.
  * @example
  * export default app({
- * 	title: 'app.crm.title',
- * 	description: 'app.crm.description',
- * 	icon: 'lucide:handshake',
- * 	pages: { desk: { title: 'app.crm.title', icon: 'lucide:handshake' } }
+ * 	title: 'Sales',
+ * 	description: 'Orders and customers',
+ * 	icon: 'lucide:store',
+ * 	policies: ['sales_rep'],
+ * 	pages: { orders: { title: 'Orders' } }
  * });
  */
 export function app<const S extends AppSpec>(
-	spec: S & Checked<AppSpec, S, AppFor & Exact<S, AppFor>>
+	spec: S & Checked<AppSpec, S, AppFor<S> & Exact<S, AppFor<S>>>
 ): S {
 	return spec;
 }

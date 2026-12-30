@@ -49,14 +49,17 @@ const manifest = Result.getOrThrow(
 		integrations: {},
 		policies: {
 			writer: {
+				audience: 'member',
 				description: 'Writes notes, two a minute',
 				grants: { notes: { queries: { default: {} }, create: {} } }
 			},
 			chatter: {
+				audience: 'member',
 				description: 'Two agent posts a minute',
 				grants: { notes: { queries: { default: {} } } }
 			},
 			reader: {
+				audience: 'visitor',
 				description: 'Public reads, two a minute per IP',
 				grants: { notes: { queries: { default: {} } } }
 			}
@@ -395,16 +398,16 @@ const runs = Result.getOrThrow(
 		integrations: {},
 		policies: {
 			worker: {
+				audience: 'member',
 				description: 'Writes notes and logs, starts the manual automation',
 				grants: {
 					notes: { queries: { default: {} }, create: {} },
 					logs: { queries: { default: {} }, create: {} }
-				},
-				capabilities: { automations: ['manual'] }
+				}
 			}
 		},
 		automations: {
-			manual: { description: 'Logs three lines', policies: ['worker'] },
+			manual: { description: 'Logs three lines', policies: ['worker'], starters: ['worker'] },
 			tick: {
 				description: 'Logs three lines',
 				on: [{ cron: '* * * * *' }],
@@ -500,13 +503,15 @@ const counted = Result.getOrThrow(
 		integrations: {},
 		policies: {
 			worker: {
+				audience: 'member',
 				description: 'Talks to the assistant and starts the manual automation',
-				grants: { notes: { queries: { default: {} } } },
-				capabilities: { automations: ['manual'] }
+				grants: { notes: { queries: { default: {} } } }
 			},
-			desk: { description: 'The public desk', grants: {} }
+			desk: { audience: 'member', description: 'The public desk', grants: {} }
 		},
-		automations: { manual: { description: 'Does nothing', policies: ['worker'] } },
+		automations: {
+			manual: { description: 'Does nothing', policies: ['worker'], starters: ['worker'] }
+		},
 		apps: {},
 		custom_fields: {},
 		agent: { internal: 'You help.', external: 'You help.', skills: {} }

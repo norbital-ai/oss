@@ -18,10 +18,10 @@ const manifest: EngineManifest = {
 	custom_fields: {},
 	agent: { skills: {} },
 	policies: {
-		operator: { description: 'Run reports', grants: {}, capabilities: { automations: ['report'] } }
+		operator: { audience: 'member', description: 'Run reports', grants: {} }
 	},
 	automations: {
-		report: { description: 'Generate a report', policies: ['operator'] },
+		report: { description: 'Generate a report', policies: ['operator'], starters: ['operator'] },
 		private_pipeline: { description: 'Private process', policies: ['operator'] }
 	}
 };

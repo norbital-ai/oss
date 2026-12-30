@@ -35,6 +35,7 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		clerk: {
+			audience: 'member',
 			description: 'Notes orders and labels their lines',
 			grants: {
 				orders: {

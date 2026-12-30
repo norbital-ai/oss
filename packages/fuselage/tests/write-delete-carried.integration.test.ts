@@ -48,10 +48,12 @@ const manifest: EngineManifest = {
 	},
 	policies: {
 		requester: {
+			audience: 'member',
 			description: 'Requests',
 			grants: { entries: { queries: { default: {} }, create: {}, delete: { verdict: true } } }
 		},
 		reviewer: {
+			audience: 'member',
 			description: 'Reviews',
 			grants: {
 				approval_request: { queries: { default: {} } },
