@@ -1,9 +1,9 @@
 <!--
 @component
 The right-hand interactive accent tab a list row or card carries while an open approval request (`$approval`) or an
-auto-saved local draft (`$draft` / `draft`) applies to the record. Appears as a crisp 4px edge rail at rest and reveals
-a top-layer portaled pill on hover, keyboard focus, or tap without clipping behind sticky columns or bleeding into the
-row menu hit area. Its container is `relative` or `sticky`.
+auto-saved local draft (`$draft` / `draft`) applies to the record. Appears as a crisp 4px overlay rail at rest and
+reveals a top-layer portaled interactive tab on hover (with sticky linger delay), keyboard focus, or tap without adding
+any extra table column or clipping behind sticky edges.
 -->
 <script lang="ts">
 	import type { UiContext } from '../client/contract.js';
@@ -20,10 +20,15 @@ row menu hit area. Its container is `relative` or `sticky`.
 		type RowAccentState
 	} from '../form/local-drafts.kernel.js';
 
+	/** How long the revealed overlay tab lingers after pointer leave so users can smoothly inspect or click actions. */
+	const HOVER_STICK_MS = 650;
+
 	let {
 		ctx,
 		row,
-		draft = null
+		draft = null,
+		on_open,
+		on_discard
 	}: {
 		/** The page context the state label and tooltip words come from. */
 		ctx: UiContext;
@@ -31,19 +36,50 @@ row menu hit area. Its container is `relative` or `sticky`.
 		row: unknown;
 		/** Optional auto-saved local draft metadata for an existing record row. */
 		draft?: LocalDraftMeta | null;
+		/** Optional handler fired when tapping the revealed draft tab body. */
+		on_open?: (() => void) | undefined;
+		/** Optional handler fired when discarding a local create or edit draft from the revealed tab. */
+		on_discard?: (() => void) | undefined;
 	} = $props();
 
 	const fuselage = $derived(fuselage_of(ctx));
 	const approval = $derived(approvalOf(row));
 	const effectiveDraft = $derived(draft ?? draftMetaOf(row));
 	const accent = $derived<RowAccentState | null>(resolveRowAccentState(approval, effectiveDraft));
+	const canDiscard = $derived(
+		on_discard !== undefined &&
+			(accent === 'draft_create' || accent === 'draft_edit' || accent === 'changes_requested_draft')
+	);
 
 	let pinned = $state(false);
 	let hovered = $state(false);
 	let focused = $state(false);
 	let rootEl = $state.raw<HTMLButtonElement | null>(null);
+	let pillEl = $state.raw<HTMLDivElement | null>(null);
 	let anchor = $state.raw<{ readonly top: number; readonly right: number } | null>(null);
+	let leaveTimer: ReturnType<typeof setTimeout> | null = null;
 	const revealed = $derived(pinned || hovered || focused);
+
+	function cancelLeave(): void {
+		if (leaveTimer !== null) {
+			clearTimeout(leaveTimer);
+			leaveTimer = null;
+		}
+	}
+
+	function enterHover(): void {
+		cancelLeave();
+		hovered = true;
+		measureAnchor();
+	}
+
+	function scheduleLeave(): void {
+		cancelLeave();
+		leaveTimer = setTimeout(() => {
+			hovered = false;
+			leaveTimer = null;
+		}, HOVER_STICK_MS);
+	}
 
 	function measureAnchor(): void {
 		if (rootEl === null || typeof window === 'undefined') {
@@ -164,6 +200,8 @@ row menu hit area. Its container is `relative` or `sticky`.
 		}
 	});
 
+	$effect(() => () => cancelLeave());
+
 	$effect(() => {
 		if (!revealed || typeof window === 'undefined') {
 			anchor = null;
@@ -171,6 +209,7 @@ row menu hit area. Its container is `relative` or `sticky`.
 		}
 		measureAnchor();
 		const dismissOnScroll = () => {
+			cancelLeave();
 			hovered = false;
 			pinned = false;
 		};
@@ -185,9 +224,10 @@ row menu hit area. Its container is `relative` or `sticky`.
 	$effect(() => {
 		if (!pinned || typeof window === 'undefined') return;
 		const onDown = (event: PointerEvent) => {
-			if (rootEl !== null && event.target instanceof Node && !rootEl.contains(event.target)) {
-				pinned = false;
-			}
+			const target = event.target;
+			if (!(target instanceof Node)) return;
+			if (rootEl?.contains(target) || pillEl?.contains(target)) return;
+			pinned = false;
 		};
 		window.addEventListener('pointerdown', onDown, true);
 		return () => window.removeEventListener('pointerdown', onDown, true);
@@ -199,7 +239,7 @@ row menu hit area. Its container is `relative` or `sticky`.
 		bind:this={rootEl}
 		type="button"
 		class={[
-			'group/accent pointer-events-auto absolute inset-y-0 right-0 flex w-2 cursor-pointer items-center justify-end outline-none',
+			'group/accent pointer-events-auto absolute inset-y-0 right-0 flex w-2.5 cursor-pointer items-center justify-end outline-none',
 			revealed ? 'z-[20]' : 'z-[5]'
 		]}
 		aria-label={detailText}
@@ -207,28 +247,30 @@ row menu hit area. Its container is `relative` or `sticky`.
 		title={detailText}
 		data-approval={approval?.status}
 		data-record-accent={accent}
-		onmouseenter={() => {
-			hovered = true;
-			measureAnchor();
-		}}
-		onmouseleave={() => (hovered = false)}
+		onmouseenter={enterHover}
+		onmouseleave={scheduleLeave}
 		onfocus={() => {
+			cancelLeave();
 			focused = true;
 			measureAnchor();
 		}}
-		onblur={() => {
+		onblur={(e) => {
+			const next = e.relatedTarget;
+			if (next instanceof Node && pillEl?.contains(next)) return;
 			focused = false;
-			pinned = false;
 		}}
 		onclick={(e) => {
 			e.stopPropagation();
+			cancelLeave();
 			pinned = !pinned;
 			if (pinned) measureAnchor();
 		}}
 		onkeydown={(e) => {
-			if (e.key === 'Escape' && pinned) {
+			if (e.key === 'Escape' && (pinned || hovered)) {
 				e.stopPropagation();
+				cancelLeave();
 				pinned = false;
+				hovered = false;
 			}
 		}}
 	>
@@ -243,19 +285,59 @@ row menu hit area. Its container is `relative` or `sticky`.
 	</button>
 	{#if revealed && anchor !== null}
 		<div {@attach portal()} class="contents">
-			<span
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<div
+				bind:this={pillEl}
 				class={[
-					'pointer-events-none fixed z-50 flex h-7 -translate-y-1/2 items-center gap-1 rounded-l-md px-2 text-[11px] leading-none font-medium whitespace-nowrap shadow-md',
+					'pointer-events-auto fixed z-50 flex h-7 -translate-y-1/2 items-center gap-1 rounded-l-md px-2 text-[11px] leading-none font-medium whitespace-nowrap shadow-md',
 					tabClass
 				]}
 				style:top="{anchor.top}px"
 				style:right="{anchor.right}px"
 				data-accent-tab
 				data-record-accent-pill={accent}
+				title={detailText}
+				onmouseenter={enterHover}
+				onmouseleave={scheduleLeave}
 			>
-				<Icon icon={iconName} class="size-3 shrink-0" />
-				<span>{shortLabel}</span>
-			</span>
+				{#if on_open !== undefined}
+					<button
+						type="button"
+						class="inline-flex cursor-pointer items-center gap-1 bg-transparent text-inherit outline-none focus-visible:underline"
+						onclick={(e) => {
+							e.stopPropagation();
+							cancelLeave();
+							pinned = false;
+							hovered = false;
+							on_open();
+						}}
+					>
+						<Icon icon={iconName} class="size-3 shrink-0" />
+						<span>{shortLabel}</span>
+					</button>
+				{:else}
+					<Icon icon={iconName} class="size-3 shrink-0" />
+					<span>{shortLabel}</span>
+				{/if}
+				{#if canDiscard}
+					<button
+						type="button"
+						class="ml-0.5 -mr-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-sm opacity-80 transition-opacity hover:bg-black/15 hover:opacity-100 focus-visible:ring-1 focus-visible:ring-current focus-visible:outline-none dark:hover:bg-white/15"
+						aria-label={msg(fuselage, 'draft.discard')}
+						title={msg(fuselage, 'draft.discard')}
+						data-accent-discard
+						onclick={(e) => {
+							e.stopPropagation();
+							cancelLeave();
+							pinned = false;
+							hovered = false;
+							on_discard?.();
+						}}
+					>
+						<Icon icon="lucide:trash-2" class="size-3 shrink-0" />
+					</button>
+				{/if}
+			</div>
 		</div>
 	{/if}
 {/if}

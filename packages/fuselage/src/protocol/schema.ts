@@ -395,7 +395,11 @@ export const LiveAdd = Schema.Struct({
 	view: Schema.String,
 	read: WireRead,
 	/** A retained authoritative image; the server still authorizes and executes this read. */
-	known: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)))
+	known: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
+	/** Lane version at which `known` was authoritative, for generation-scoped delta catch-up. */
+	since_v: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+	/** Generation epoch token received on `hello` that pairs with `since_v`. */
+	epoch: Schema.optionalKey(Schema.String)
 });
 export type LiveAdd = typeof LiveAdd.Type;
 export const LiveBody = Schema.Struct({
@@ -467,7 +471,12 @@ export type PatchOp = typeof PatchOp.Type;
 /** A delta's ops, applied in order, all or none. */
 export const PatchOps = Schema.Array(PatchOp).check(Schema.isMaxLength(DELTA.ops));
 export const Frame = Schema.Union([
-	Schema.Struct({ t: Schema.Literal('hello'), conn: Schema.String, v: Schema.Number }),
+	Schema.Struct({
+		t: Schema.Literal('hello'),
+		conn: Schema.String,
+		v: Schema.Number,
+		epoch: Schema.optionalKey(Schema.String)
+	}),
 	/** The whole value: a view's first answer, and every fallback that re-read it. */
 	Schema.Struct({
 		t: Schema.Literal('answer'),

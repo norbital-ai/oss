@@ -293,6 +293,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	import { approvalOf, approvalText, changeText, type RowChange } from '../approval/row.js';
 	import { use_held_changes } from '../approval/changed.svelte.js';
 	import {
+		diffEditDraftCell,
 		draftAsTableRow,
 		matchesDraftPartition,
 		resolveRowAccentState,
@@ -302,7 +303,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	import {
 		deleteLocalDraft,
 		localCreateDrafts,
-		localEditDraftsMap
+		localEditDraftsFullMap
 	} from '../form/local-drafts.svelte.js';
 	import Changed from '../kinds/changed.svelte';
 	import type { Former } from '../kinds/show.svelte';
@@ -1091,17 +1092,22 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 			return [{ draft, row }];
 		});
 	});
-	const editDrafts = $derived(
+	const editDraftsFull = $derived(
 		kind === 'model' && model !== ''
-			? localEditDraftsMap(client?.actor, model)
-			: new Map<string, LocalDraftMeta>()
+			? localEditDraftsFullMap(client?.actor, model)
+			: new Map<string, LocalDraft>()
 	);
-	const hasActions = $derived(
-		actions.length > 0 ||
-			(kind === 'local' && !!on_change && !!remove) ||
-			matchingDrafts.length > 0 ||
-			editDrafts.size > 0
+	const editDrafts = $derived(
+		new Map<string, LocalDraftMeta>(
+			[...editDraftsFull.entries()].map(([id, d]) => [
+				id,
+				{ kind: 'update', id: d.id, saved_at: d.saved_at }
+			])
+		)
 	);
+	const hasActions = $derived(actions.length > 0 || (kind === 'local' && !!on_change && !!remove));
+	const editDraftFullOf = (row: ReadRow): LocalDraft | null =>
+		recordRow(row) ? (editDraftsFull.get(String(row.id)) ?? null) : null;
 	const editDraftOf = (row: ReadRow): LocalDraftMeta | null =>
 		recordRow(row) ? (editDrafts.get(String(row.id)) ?? null) : null;
 	function openDraft(draft: LocalDraft) {
@@ -1117,13 +1123,30 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		deleteLocalDraft(client?.actor, model, 'create', draft.id);
 		toast.success(msg(text, 'draft.discarded'));
 	}
+	function discardEditDraft(recordId: string) {
+		if (kind !== 'model' || model === '') return;
+		deleteLocalDraft(client?.actor, model, 'update', recordId);
+		toast.success(msg(text, 'draft.discarded'));
+	}
 	// a relation its query joins as no layer (a `sys_user` owner) labels its targets in one read after the page; the page
 	// shows once they are named, so no cell holds an id first and no column is measured by one
+	const editDraftMergedRows = $derived.by((): readonly (readonly [string, Values])[] => {
+		if (kind !== 'model' || unnamed.kind !== 'ready' || editDraftsFull.size === 0) return [];
+		const out: (readonly [string, Values])[] = [];
+		for (const row of unnamed.value) {
+			if (!recordRow(row)) continue;
+			const draft = editDraftsFull.get(String(row.id));
+			if (draft === undefined) continue;
+			out.push([String(row.id), { ...row, ...draft.values }]);
+		}
+		return out;
+	});
 	const labelRequest = $derived(
 		kind === 'model' && unnamed.kind === 'ready'
 			? label_wave(kinds.catalog, model, queryRefs, [
 					...unnamed.value,
-					...matchingDrafts.map((entry) => entry.row)
+					...matchingDrafts.map((entry) => entry.row),
+					...editDraftMergedRows.map(([, merged]) => merged)
 				])
 			: null
 	);
@@ -1174,6 +1197,22 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 							unref(kinds.catalog, model, queryRefs, [row]),
 							labels?.current
 						)[0] ?? row)
+			])
+		)
+	);
+	const editDraftPresented = $derived(
+		new Map<string, Values>(
+			editDraftMergedRows.map(([id, merged]) => [
+				id,
+				queryRefs.length === 0
+					? merged
+					: (labelled(
+							kinds.catalog,
+							model,
+							queryRefs,
+							unref(kinds.catalog, model, queryRefs, [merged]),
+							labels?.current
+						)[0] ?? merged)
 			])
 		)
 	);
@@ -1335,20 +1374,9 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 				)
 		);
 	}
-	/** A row's actions as its menu shows them: the author's, local edit draft discard, then a local editable grid's Remove. */
+	/** A row's actions as its menu shows them: the author's, then a local editable grid's Remove. */
 	const rowMenu = (row: ReadRow) => [
 		...actions.map((a) => ({ label: a.label, run: () => rowAct(a, row) })),
-		...(kind === 'model' && recordRow(row) && editDrafts.has(String(row.id))
-			? [
-					{
-						label: msg(text, 'draft.discard'),
-						run: () => {
-							deleteLocalDraft(client?.actor, model, 'update', String(row.id));
-							toast.success(msg(text, 'draft.discarded'));
-						}
-					}
-				]
-			: []),
 		...(kind === 'local' && on_change && remove
 			? [
 					{
@@ -4247,39 +4275,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 														.join(';') || undefined}
 												>
 													<div class={['truncate', !cols.locked && w === undefined && 'max-w-80']}>
-														{#if ci === 0}
-															<span
-																class="inline-flex w-full min-w-0 items-center gap-1.5 align-middle"
-															>
-																<Badge
-																	variant="outline"
-																	class="border-tone-info-border bg-tone-info-bg text-tone-info-text shrink-0"
-																	data-draft-badge
-																>
-																	{msg(text, 'draft.badge')}
-																</Badge>
-																<span class="min-w-0 flex-1 truncate">
-																	{#if val !== undefined && val !== null && val !== ''}
-																		<Value
-																			{ctx}
-																			value={val}
-																			kind={draftKind}
-																			row={draftRow}
-																			ref={draftRef}
-																			name={col.field}
-																			dense
-																			link={false}
-																		/>
-																	{:else}
-																		<span class="text-muted-foreground italic">
-																			{msg(text, 'record.new', {
-																				what: lowerLead(singular(text, model))
-																			})}
-																		</span>
-																	{/if}
-																</span>
-															</span>
-														{:else if val !== undefined && val !== null && val !== ''}
+														{#if val !== undefined && val !== null && val !== ''}
 															<Value
 																{ctx}
 																value={val}
@@ -4290,8 +4286,6 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																dense
 																link={false}
 															/>
-														{:else}
-															<span class="text-muted-foreground/60">—</span>
 														{/if}
 													</div>
 												</td>
@@ -4307,7 +4301,12 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 													style={overlayEdge}
 												>
 													{#if !hasActions}
-														<ApprovalAccent {ctx} row={draftRow} />
+														<ApprovalAccent
+															{ctx}
+															row={draftRow}
+															on_open={() => openDraft(draft)}
+															on_discard={() => discardCreateDraft(draft)}
+														/>
 													{/if}
 												</td>
 											{/if}
@@ -4316,17 +4315,12 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 													class={['z-[3] has-[[aria-expanded=true]]:z-[20]', ACTS_EDGE]}
 													data-row-actions
 												>
-													<RowMenu
+													<ApprovalAccent
 														{ctx}
-														actions={[
-															{ label: msg(text, 'draft.open'), run: () => openDraft(draft) },
-															{
-																label: msg(text, 'draft.discard'),
-																run: () => discardCreateDraft(draft)
-															}
-														]}
+														row={draftRow}
+														on_open={() => openDraft(draft)}
+														on_discard={() => discardCreateDraft(draft)}
 													/>
-													<ApprovalAccent {ctx} row={draftRow} />
 												</td>
 											{/if}
 										</tr>
@@ -4397,6 +4391,10 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 										<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 										{@const held = approvalOf(row)}
 										{@const editDraft = editDraftOf(row)}
+										{@const editDraftFull = editDraftFullOf(row)}
+										{@const editDraftRow = recordRow(row)
+											? (editDraftPresented.get(String(row.id)) ?? null)
+											: null}
 										{@const change = changeOf(row)}
 										{@const isSelected = recordRow(row) && selected.has(row.id)}
 										{@const hasOpenDetail = isDetailOpen(row, i)}
@@ -4510,6 +4508,21 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 												{@const isPopoverOpen = popoverEdit?.row === i && popoverEdit?.col === ci}
 												{@const isDirty = isCellDirty(row, col.field)}
 												{@const cellErr = cellErrorOf(row, col.field)}
+												{@const draftDiff =
+													!isSlot &&
+													!isCellEditing &&
+													!isPopoverOpen &&
+													!isDirty &&
+													cellErr === null &&
+													editDraftFull !== null
+														? diffEditDraftCell(editDraftFull, col.field, valueAt(row, col.field))
+														: ({ kind: 'unchanged' } as const)}
+												{@const draftDiffTone =
+													draftDiff.kind === 'added' || draftDiff.kind === 'changed'
+														? ('added' as const)
+														: draftDiff.kind === 'removed'
+															? ('removed' as const)
+															: null}
 												{@const cellEditReason = hasAnyEditableColumn
 													? inlineEditReason(row, col.field)
 													: null}
@@ -4618,6 +4631,9 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 													data-column-dragging={isSlot || undefined}
 													data-file-drop-active={isFileDropActive || undefined}
 													data-cell-dirty={isDirty || undefined}
+													data-draft-diff={draftDiff.kind !== 'unchanged'
+														? draftDiff.kind
+														: undefined}
 													data-cell-error={cellErr ?? undefined}
 													data-cell-readonly={isCellReadonly ||
 														(matrix && !col.cell && !col.edit) ||
@@ -4646,7 +4662,13 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																? (cellEditReason ?? undefined)
 																: isCellConditional
 																	? msg(text, 'table.conditionalCell')
-																	: undefined}
+																	: draftDiff.kind === 'removed'
+																		? `${show(valueAt(presentRow(row), col.field), client?.locale) || '—'} → —`
+																		: draftDiff.kind === 'added'
+																			? `— → ${show(editDraftRow ? valueAt(editDraftRow, col.field) : draftDiff.next, client?.locale) || '—'}`
+																			: draftDiff.kind === 'changed'
+																				? `${show(valueAt(presentRow(row), col.field), client?.locale) || '—'} → ${show(editDraftRow ? valueAt(editDraftRow, col.field) : draftDiff.next, client?.locale) || '—'}`
+																				: undefined}
 													{@attach gridFocus.cell(gridCoord)}
 													ondragover={(e) => {
 														if (!fileDropEnabled || !recordRow(row) || rowReorder.dragging !== null)
@@ -4859,6 +4881,16 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 															!isCellInRange &&
 															cellErr === null &&
 															'bg-[color-mix(in_oklab,var(--color-warning)_10%,var(--color-card))]!',
+														draftDiffTone === 'added' &&
+															!isSelected &&
+															!isSlot &&
+															!isCellInRange &&
+															'bg-[color-mix(in_oklab,var(--color-success)_10%,var(--color-card))]! text-tone-success-text! ring-1 ring-inset ring-tone-success-border [&_[data-readonly]]:text-inherit!',
+														draftDiffTone === 'removed' &&
+															!isSelected &&
+															!isSlot &&
+															!isCellInRange &&
+															'bg-[color-mix(in_oklab,var(--color-destructive)_10%,var(--color-card))]! text-tone-danger-text! ring-1 ring-inset ring-tone-danger-border line-through [&_[data-readonly]]:text-inherit!',
 														isCellInRange &&
 															!isSlot &&
 															!isCellReadonly &&
@@ -5239,7 +5271,20 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																				<Glyph name="grip" class="size-3" />
 																			</button>
 																		{/if}
-																		{@render leading(row, col, change)}
+																		{#if draftDiffTone === 'added' && editDraftRow !== null}
+																			<Value
+																				{ctx}
+																				value={valueAt(editDraftRow, col.field)}
+																				kind={kindOf(col.field)}
+																				row={editDraftRow}
+																				ref={refOf(editDraftRow, col.field)}
+																				name={col.field}
+																				dense
+																				link={false}
+																			/>
+																		{:else}
+																			{@render leading(row, col, change)}
+																		{/if}
 																	</div>
 																</div>
 															{:else}
@@ -5275,7 +5320,20 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																			<Glyph name="grip" class="size-3" />
 																		</button>
 																	{/if}
-																	{@render leading(row, col, ci === 0 ? change : undefined)}
+																	{#if draftDiffTone === 'added' && editDraftRow !== null}
+																		<Value
+																			{ctx}
+																			value={valueAt(editDraftRow, col.field)}
+																			kind={kindOf(col.field)}
+																			row={editDraftRow}
+																			ref={refOf(editDraftRow, col.field)}
+																			name={col.field}
+																			dense
+																			link={false}
+																		/>
+																	{:else}
+																		{@render leading(row, col, ci === 0 ? change : undefined)}
+																	{/if}
 																</div>
 															{/if}
 														{/if}
@@ -5345,7 +5403,14 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 													style={overlayEdge}
 												>
 													{#if !hasActions}
-														<ApprovalAccent {ctx} {row} draft={editDraft} />
+														<ApprovalAccent
+															{ctx}
+															{row}
+															draft={editDraft}
+															on_discard={editDraft !== null && recordRow(row)
+																? () => discardEditDraft(String(row.id))
+																: undefined}
+														/>
 													{/if}
 													{#if selectable && recordRow(row)}
 														<div
@@ -5396,7 +5461,14 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 													data-row-actions
 												>
 													<RowMenu {ctx} actions={rowMenu(row)} />
-													<ApprovalAccent {ctx} {row} draft={editDraft} />
+													<ApprovalAccent
+														{ctx}
+														{row}
+														draft={editDraft}
+														on_discard={editDraft !== null && recordRow(row)
+															? () => discardEditDraft(String(row.id))
+															: undefined}
+													/>
 												</td>
 											{/if}
 										</tr>
@@ -5441,7 +5513,12 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 									data-local-draft={draft.id}
 									{@attach win.measure(winKey(displayIndex))}
 								>
-									<ApprovalAccent {ctx} row={draftRow} />
+									<ApprovalAccent
+										{ctx}
+										row={draftRow}
+										on_open={() => openDraft(draft)}
+										on_discard={() => discardCreateDraft(draft)}
+									/>
 									<RowCard
 										opens={true}
 										fields={populatedFields.map((c) => ({
@@ -5467,31 +5544,18 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 										on_open={() => openDraft(draft)}
 									>
 										{#snippet title()}
-											<span class="inline-flex items-center gap-1.5">
-												<Badge
-													variant="outline"
-													class="border-tone-info-border bg-tone-info-bg text-tone-info-text shrink-0"
-													data-draft-badge
-												>
-													{msg(text, 'draft.badge')}
-												</Badge>
-												{#if lead !== undefined && valueAt(draftRow, lead.field) != null && valueAt(draftRow, lead.field) !== ''}
-													<Value
-														{ctx}
-														value={valueAt(draftRow, lead.field) ?? null}
-														kind={kindOf(lead.field)}
-														row={draftRow}
-														ref={refOf(draftRow, lead.field)}
-														name={lead.field}
-														dense
-														link={false}
-													/>
-												{:else}
-													<span class="text-muted-foreground italic">
-														{msg(text, 'record.new', { what: lowerLead(singular(text, model)) })}
-													</span>
-												{/if}
-											</span>
+											{#if lead !== undefined && valueAt(draftRow, lead.field) != null && valueAt(draftRow, lead.field) !== ''}
+												<Value
+													{ctx}
+													value={valueAt(draftRow, lead.field) ?? null}
+													kind={kindOf(lead.field)}
+													row={draftRow}
+													ref={refOf(draftRow, lead.field)}
+													name={lead.field}
+													dense
+													link={false}
+												/>
+											{/if}
 										{/snippet}
 										{#snippet value(field)}
 											<Value
@@ -5506,15 +5570,6 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 											/>
 										{/snippet}
 									</RowCard>
-									<div class="shrink-0">
-										<RowMenu
-											{ctx}
-											actions={[
-												{ label: msg(text, 'draft.open'), run: () => openDraft(draft) },
-												{ label: msg(text, 'draft.discard'), run: () => discardCreateDraft(draft) }
-											]}
-										/>
-									</div>
 								</li>
 							{:else if item.kind === 'group'}
 								{@const collapsed = collapsedGroups.has(item.key)}
@@ -5590,7 +5645,14 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 									{@attach row_trailing ? swipe.row(key) : undefined}
 									{@attach win.measure(winKey(displayIndex))}
 								>
-									<ApprovalAccent {ctx} {row} draft={editDraft} />
+									<ApprovalAccent
+										{ctx}
+										{row}
+										draft={editDraft}
+										on_discard={editDraft !== null && recordRow(row)
+											? () => discardEditDraft(String(row.id))
+											: undefined}
+									/>
 									{#if selectable && recordRow(row)}
 										<!-- the whole start of the card is the box's, so a thumb need not aim; the footer's box stands under it -->
 										<label

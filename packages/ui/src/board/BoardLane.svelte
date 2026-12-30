@@ -48,10 +48,8 @@
 	import { approvalOf, approvalText } from '../approval/row.js';
 	import { draftAsTableRow } from '../form/local-drafts.kernel.js';
 	import { deleteLocalDraft, localEditDraftOf } from '../form/local-drafts.svelte.js';
-	import Badge from '../primitives/badge/badge.svelte';
-	import RowMenu from '../table/RowMenu.svelte';
 	import { toast } from '../toast/toast.svelte.js';
-	import { label, lowerLead, msg, singular } from '../text/messages.js';
+	import { label, msg } from '../text/messages.js';
 	import { watch as watchSource } from '../behaviors/index.js';
 	import Translated from '../cell/Translated.svelte';
 	import Value from '../cell/Value.svelte';
@@ -446,43 +444,26 @@
 			}
 		}}
 	>
-		<ApprovalAccent {ctx} row={draftRow} />
-		<div class="absolute top-2 right-2 z-[6]">
-			<RowMenu
-				{ctx}
-				actions={[
-					{ label: msg(fuselage, 'draft.open'), run: () => openDraft(draft) },
-					{ label: msg(fuselage, 'draft.discard'), run: () => discardDraft(draft) }
-				]}
-			/>
-		</div>
-		<span class="inline-flex min-w-0 items-center gap-1.5">
-			<Badge
-				variant="outline"
-				class="border-tone-info-border bg-tone-info-bg text-tone-info-text shrink-0"
-				data-draft-badge
-			>
-				{msg(fuselage, 'draft.badge')}
-			</Badge>
-			{#if fields[0] !== undefined && draftRow[fields[0]] != null && draftRow[fields[0]] !== ''}
-				<span class="line-clamp-2 min-w-0 text-[13px] leading-snug font-medium">
-					<Value
-						{ctx}
-						value={draftRow[fields[0]] ?? null}
-						kind={kinds.catalog?.[of]?.fields[fields[0]]}
-						row={draftRow}
-						ref={refOf(draftRow, fields[0])}
-						name={fields[0]}
-						dense
-						link={false}
-					/>
-				</span>
-			{:else}
-				<span class="text-muted-foreground truncate text-[13px] italic">
-					{msg(fuselage, 'record.new', { what: lowerLead(singular(fuselage, of)) })}
-				</span>
-			{/if}
-		</span>
+		<ApprovalAccent
+			{ctx}
+			row={draftRow}
+			on_open={() => openDraft(draft)}
+			on_discard={() => discardDraft(draft)}
+		/>
+		{#if fields[0] !== undefined && draftRow[fields[0]] != null && draftRow[fields[0]] !== ''}
+			<span class="line-clamp-2 min-w-0 text-[13px] leading-snug font-medium">
+				<Value
+					{ctx}
+					value={draftRow[fields[0]] ?? null}
+					kind={kinds.catalog?.[of]?.fields[fields[0]]}
+					row={draftRow}
+					ref={refOf(draftRow, fields[0])}
+					name={fields[0]}
+					dense
+					link={false}
+				/>
+			</span>
+		{/if}
 		{#each fields.slice(1) as f (f)}
 			{#if draftRow[f] != null && draftRow[f] !== ''}
 				<span class="text-muted-foreground truncate text-xs">
@@ -506,6 +487,7 @@
 	{@const displayed = in_language(presented?.get(row.id) ?? row, fuselage.locale)}
 	{@const isSelected = selected?.has(row.id) ?? false}
 	{@const showCheck = selectable && (!showMoves || Boolean(selected?.size))}
+	{@const cardEditDraft = localEditDraftOf(fuselage.actor, of, row.id)}
 	<!-- not a <button>: a card snippet's own buttons and links must receive their clicks; the card opens on the rest -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div
@@ -570,7 +552,17 @@
 			}
 		}}
 	>
-		<ApprovalAccent {ctx} {row} draft={localEditDraftOf(fuselage.actor, of, row.id)} />
+		<ApprovalAccent
+			{ctx}
+			{row}
+			draft={cardEditDraft}
+			on_discard={cardEditDraft !== null
+				? () => {
+						deleteLocalDraft(fuselage.actor, of, 'update', row.id);
+						toast.success(msg(fuselage, 'draft.discarded'));
+					}
+				: undefined}
+		/>
 		{#if showMoves && moves !== undefined}
 			<Popover.Root>
 				<Popover.Trigger

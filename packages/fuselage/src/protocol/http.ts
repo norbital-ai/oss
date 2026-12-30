@@ -1087,6 +1087,8 @@ export const FuselageRoutes = {
 						yield* live.register(body.conn, view.view, {
 							read: yield* lower(authority, view.read),
 							...(view.known === undefined ? {} : { known: view.known }),
+							...(view.since_v === undefined ? {} : { since_v: view.since_v }),
+							...(view.epoch === undefined ? {} : { epoch: view.epoch }),
 							...(view.read.permissions === undefined
 								? {}
 								: { permissions: yield* row_judge(view.read.permissions) })

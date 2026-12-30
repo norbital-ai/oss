@@ -7,8 +7,14 @@ import type { Json } from '../decl/values.ts';
 const BYTES = 4 * 1024 * 1024;
 const ENTRIES = 64;
 
+export type RetainedAnswer = {
+	readonly value: Json;
+	readonly v?: number | undefined;
+	readonly epoch?: string | undefined;
+};
+
 export const retained_answers = Effect.gen(function* () {
-	const answers = new Map<string, { value: Json; bytes: number }>();
+	const answers = new Map<string, RetainedAnswer & { readonly bytes: number }>();
 	const expiry = yield* FiberMap.make<string, void, never>();
 	let bytes = 0;
 	const evict = (key: string) => {
@@ -24,21 +30,38 @@ export const retained_answers = Effect.gen(function* () {
 			return FiberMap.remove(expiry, key);
 		});
 	return {
-		/** The answer saved under `key`, which leaves the store. */
+		/** The answer (with optional generation cursor metadata) saved under `key`, which leaves the store. */
 		take: (key: string) =>
 			Effect.suspend(() => {
-				const value = answers.get(key)?.value;
-				return drop(key).pipe(Effect.as(value));
+				const entry = answers.get(key);
+				const out: RetainedAnswer | undefined =
+					entry === undefined
+						? undefined
+						: {
+								value: entry.value,
+								...(entry.v === undefined ? {} : { v: entry.v }),
+								...(entry.epoch === undefined ? {} : { epoch: entry.epoch })
+							};
+				return drop(key).pipe(Effect.as(out));
 			}),
 		drop,
 		/** Replaces what `key` holds with `value`, if it fits; the oldest answers go until the rest fit too. */
-		save: (key: string, value: Json | undefined) =>
+		save: (
+			key: string,
+			value: Json | undefined,
+			meta?: { readonly v?: number; readonly epoch?: string }
+		) =>
 			Effect.gen(function* () {
 				yield* drop(key);
 				if (value === undefined) return;
 				const size = new TextEncoder().encode(JSON.stringify(value)).byteLength;
 				if (size > BYTES) return;
-				answers.set(key, { value, bytes: size });
+				answers.set(key, {
+					value,
+					bytes: size,
+					...(meta?.v === undefined ? {} : { v: meta.v }),
+					...(meta?.epoch === undefined ? {} : { epoch: meta.epoch })
+				});
 				bytes += size;
 				for (const oldest of answers.keys()) {
 					if (bytes <= BYTES && answers.size <= ENTRIES) break;

@@ -51,8 +51,8 @@ const RESULT_MAX_ROWS = LIMITS.act.rows;
 const PAGES = 1000;
 /** Pages a sync reads on its connection's timer before the rest goes on in a run of its own: a long import never holds up the others. */
 const PASS_PAGES = 20;
-/** Syncs of one connection its timer reads at once. */
-const PASS_READS = 6;
+/** Syncs of one connection its timer reads at once (capped well below the tenant DB pool so interactive reads never starve). */
+const PASS_READS = 2;
 const HealthSchema = Schema.Struct({
 	...ReadHealth.fields,
 	/** On `sys_sync` alone: the slots this read has failed in a row, and when the next one may read again. */
@@ -1022,6 +1022,8 @@ export function makeRead(e: SyncEngine) {
 			if (committed === null) return yield* continued();
 			state = committed.state;
 			wrote += committed.chunks;
+			// Cooperatively yield between multi-page sync chunks when interactive queries are active.
+			if (db.interactiveActive() > 0) yield* Effect.yieldNow;
 			// a full inbox reads on: the next page takes the deliveries this one could not
 			done = !page.more && consumed.length < PAGE_ROWS;
 		}
@@ -1380,33 +1382,37 @@ export function makeRead(e: SyncEngine) {
 	};
 	/** One sync's own run: a webhook, "Sync now", a long read's continuation, or what a parent's new rows own. */
 	const run = Effect.fn('Syncs.run')(function* (s: RemoteSync, input: Json, start: Start) {
-		// live environments only: a host binds links there and nowhere else, so a preview or a fork reads nothing, records
-		// no health and wakes no automation on its instances
-		if (!e.links.available) return { pages: 0, unlinked: true };
-		const args = Predicate.isObject(input) ? input : {};
-		const only = typeof args['instance'] === 'string' ? args['instance'] : undefined,
-			partition = typeof args['partition'] === 'string' ? args['partition'] : undefined;
-		const instances = (yield* observe(s.definition)).instances.filter(
-			(i) => eligible(i, s.definition) && (only === undefined || i.id === only)
+		return yield* db.background(
+			Effect.gen(function* () {
+				// live environments only: a host binds links there and nowhere else, so a preview or a fork reads nothing, records
+				// no health and wakes no automation on its instances
+				if (!e.links.available) return { pages: 0, unlinked: true };
+				const args = Predicate.isObject(input) ? input : {};
+				const only = typeof args['instance'] === 'string' ? args['instance'] : undefined,
+					partition = typeof args['partition'] === 'string' ? args['partition'] : undefined;
+				const instances = (yield* observe(s.definition)).instances.filter(
+					(i) => eligible(i, s.definition) && (only === undefined || i.id === only)
+				);
+				if (instances.length === 0) return { pages: 0, unconnected: true };
+				const failures: EngineError[] = [];
+				let pages = 0;
+				for (const inst of instances) {
+					const got = yield* turn(s, inst.id).withPermit(
+						readSync(s, inst, start, { partition, slot: false, pages: PAGES, follow: true })
+					);
+					pages += got.pages;
+					if (got.failure !== undefined) failures.push(got.failure);
+					yield* settle(
+						s.definition,
+						inst.id,
+						got.observed === undefined ? {} : { [s.name]: got.observed },
+						got.unread === undefined ? undefined : new Map([[s.name, got.unread]])
+					).pipe(Effect.catch((error) => Effect.sync(() => failures.push(error))));
+				}
+				if (failures[0] !== undefined) return yield* Effect.fail(failures[0]);
+				return { pages };
+			})
 		);
-		if (instances.length === 0) return { pages: 0, unconnected: true };
-		const failures: EngineError[] = [];
-		let pages = 0;
-		for (const inst of instances) {
-			const got = yield* turn(s, inst.id).withPermit(
-				readSync(s, inst, start, { partition, slot: false, pages: PAGES, follow: true })
-			);
-			pages += got.pages;
-			if (got.failure !== undefined) failures.push(got.failure);
-			yield* settle(
-				s.definition,
-				inst.id,
-				got.observed === undefined ? {} : { [s.name]: got.observed },
-				got.unread === undefined ? undefined : new Map([[s.name, got.unread]])
-			).pipe(Effect.catch((error) => Effect.sync(() => failures.push(error))));
-		}
-		if (failures[0] !== undefined) return yield* Effect.fail(failures[0]);
-		return { pages };
 	});
 	/**
 	 * The connection's `check`: each sync's stamp, under the configuration it was asked for. One that declares none, or
@@ -1465,80 +1471,114 @@ export function makeRead(e: SyncEngine) {
 	};
 	/** A connection's timer: one question to the source, then a read of each sync that may have news. */
 	const pass = Effect.fn('Syncs.pass')(function* (definition: string, start: Start) {
-		if (!e.links.available) return { pages: 0, unlinked: true };
-		const again = unfinished.get(start.id);
-		unfinished.delete(start.id);
-		const instances = (yield* observe(definition)).instances.filter((i) => eligible(i, definition));
-		if (instances.length === 0) return { pages: 0, unconnected: true };
-		// only a slot rests: its own retries read what failed
-		const slot = start.attempts === 1;
-		const failures: EngineError[] = [],
-			failed = new Set<string>();
-		let pages = 0;
-		for (const inst of instances) {
-			const asked = yield* Clock.currentTimeMillis,
-				found = again === undefined ? yield* check(inst, start) : new Map<string, string>();
-			const observed: { [sync: string]: string } = {},
-				unread = new Map<string, Health>(),
-				/** Whose new rows own rows of another sync: that one reads, whatever its stamp says. */
-				parents = new Set<RemoteSync>();
-			for (const wave of waves(definition))
-				yield* Effect.forEach(
-					wave,
-					(s) =>
-						Effect.gen(function* () {
-							const key = readKey(s, inst.id, ''),
-								stamp = found.get(s.target),
-								followed = [...parents].some((parent) => owning(parent).includes(s));
-							if (again !== undefined && !again.has(key) && !followed) return;
-							if (!followed && again === undefined && stands(s, inst, stamp, asked)) {
-								for (const partition of partitionsOf(s, inst))
-									lastRead.set(readKey(s, inst.id, partition), { instance: inst.id, at: asked });
-								const at = observation(s, inst);
-								if (at !== undefined) observed[s.name] = at;
-								return;
-							}
-							const got = yield* turn(s, inst.id).withPermitsIfAvailable(1)(
-								readSync(s, inst, start, { slot, pages: PASS_PAGES, follow: false, stamp })
-							);
-							if (Option.isNone(got)) {
-								// a run of its own is reading it now, and may have passed the rows that own the new ones
-								if (followed)
-									yield* enqueue_read(
-										s.name,
-										{ instance: inst.id, partition: '' },
-										{ cause: 'provider' }
+		return yield* db.background(
+			Effect.gen(function* () {
+				if (!e.links.available) return { pages: 0, unlinked: true };
+				const again = unfinished.get(start.id);
+				unfinished.delete(start.id);
+				const instances = (yield* observe(definition)).instances.filter((i) =>
+					eligible(i, definition)
+				);
+				if (instances.length === 0) return { pages: 0, unconnected: true };
+				// only a slot rests: its own retries read what failed
+				const slot = start.attempts === 1;
+				const failures: EngineError[] = [],
+					failed = new Set<string>();
+				let pages = 0;
+				const hasCheck = m.integrations[definition]?.check === true;
+				for (const inst of instances) {
+					const asked = yield* Clock.currentTimeMillis,
+						found = again === undefined ? yield* check(inst, start) : new Map<string, string>();
+					const observed: { [sync: string]: string } = {},
+						unread = new Map<string, Health>(),
+						/** Whose new rows own rows of another sync: that one reads, whatever its stamp says. */
+						parents = new Set<RemoteSync>();
+					let feedsRead = 0,
+						feedsWrote = 0;
+					for (const wave of waves(definition))
+						yield* Effect.forEach(
+							wave,
+							(s) =>
+								Effect.gen(function* () {
+									const key = readKey(s, inst.id, ''),
+										stamp = found.get(s.target),
+										followed = [...parents].some((parent) => owning(parent).includes(s));
+									if (again !== undefined && !again.has(key) && !followed) return;
+									if (!followed && again === undefined && stands(s, inst, stamp, asked)) {
+										for (const partition of partitionsOf(s, inst))
+											lastRead.set(readKey(s, inst.id, partition), {
+												instance: inst.id,
+												at: asked
+											});
+										const at = observation(s, inst);
+										if (at !== undefined) observed[s.name] = at;
+										return;
+									}
+									const got = yield* turn(s, inst.id).withPermitsIfAvailable(1)(
+										readSync(s, inst, start, { slot, pages: PASS_PAGES, follow: false, stamp })
 									);
-								return;
+									if (Option.isNone(got)) {
+										// a run of its own is reading it now, and may have passed the rows that own the new ones
+										if (followed)
+											yield* enqueue_read(
+												s.name,
+												{ instance: inst.id, partition: '' },
+												{ cause: 'provider' }
+											);
+										return;
+									}
+									const { value } = got;
+									feedsRead++;
+									pages += value.pages;
+									if (value.wrote) {
+										feedsWrote++;
+										parents.add(s);
+									}
+									if (value.observed !== undefined) observed[s.name] = value.observed;
+									if (value.unread !== undefined) unread.set(s.name, value.unread);
+									if (value.failure !== undefined) {
+										failures.push(value.failure);
+										failed.add(key);
+									}
+								}),
+							{ concurrency: PASS_READS, discard: true }
+						).pipe(Effect.catch((error) => Effect.sync(() => failures.push(error))));
+					// Surface noisy check() regressions immediately when many feeds read with zero writes in one pass.
+					if (
+						hasCheck &&
+						again === undefined &&
+						feedsRead >= 5 &&
+						feedsWrote === 0 &&
+						failures.length === 0
+					) {
+						yield* e.log({
+							event: 'connection.check_noisy_pass',
+							severity: 'warn',
+							attributes: {
+								feeds_read: feedsRead,
+								pages,
+								ms: (yield* Clock.currentTimeMillis) - asked
 							}
-							const { value } = got;
-							pages += value.pages;
-							if (value.wrote) parents.add(s);
-							if (value.observed !== undefined) observed[s.name] = value.observed;
-							if (value.unread !== undefined) unread.set(s.name, value.unread);
-							if (value.failure !== undefined) {
-								failures.push(value.failure);
-								failed.add(key);
-							}
-						}),
-					{ concurrency: PASS_READS, discard: true }
-				).pipe(Effect.catch((error) => Effect.sync(() => failures.push(error))));
-			yield* settle(definition, inst.id, observed, unread).pipe(
-				Effect.catch((error) => Effect.sync(() => failures.push(error)))
-			);
-		}
-		if (failures[0] !== undefined) {
-			if ((start.attempts ?? 1) < READ_RETRY.attempts) unfinished.set(start.id, failed);
-			return yield* Effect.fail(failures[0]);
-		}
-		// a quiet read leaves no row to learn this from, and the next slot must not wake a database to find out
-		if (slot) {
-			const until = dayAfter(yield* Clock.currentTimeMillis),
-				integrations = db.integrationWrites();
-			for (const s of reads_of(definition))
-				if (pushes(s)) known.set(s.name, { until, integrations });
-		}
-		return { pages };
+						});
+					}
+					yield* settle(definition, inst.id, observed, unread).pipe(
+						Effect.catch((error) => Effect.sync(() => failures.push(error)))
+					);
+				}
+				if (failures[0] !== undefined) {
+					if ((start.attempts ?? 1) < READ_RETRY.attempts) unfinished.set(start.id, failed);
+					return yield* Effect.fail(failures[0]);
+				}
+				// a quiet read leaves no row to learn this from, and the next slot must not wake a database to find out
+				if (slot) {
+					const until = dayAfter(yield* Clock.currentTimeMillis),
+						integrations = db.integrationWrites();
+					for (const s of reads_of(definition))
+						if (pushes(s)) known.set(s.name, { until, integrations });
+				}
+				return { pages };
+			})
+		);
 	});
 	/**
 	 * One page of `rows` (as `read` answers them: `$id`, `$version`, `$deleted` and fields) committed for `instance`

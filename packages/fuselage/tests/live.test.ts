@@ -2671,7 +2671,9 @@ describe('$fuselage client without a server', () => {
 			});
 			yield* first.next;
 			yield* first.stop;
+			// View lingers live across tab hops within the 5-minute window
 			yield* TestClock.adjust('30 seconds');
+			yield* TestClock.adjust('270 seconds');
 			expect((yield* c.registration).drop).toEqual(['v2']);
 			yield* TestClock.adjust('5 minutes');
 			yield* observe(c.fuselage.observe(all_orders, OrdersAnswer));

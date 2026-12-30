@@ -443,6 +443,8 @@ export type RowJudge = {
 export type LiveView = {
 	readonly read: ReadIR;
 	readonly known?: string;
+	readonly since_v?: number;
+	readonly epoch?: string;
 	/** The rows' permissions, judged once their frame is sent: no read ever waits on them. */
 	readonly permissions?: RowJudge;
 };

@@ -673,12 +673,12 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 			effect.pipe(
 				(work) => {
 					const [head] = rows;
-					return head === undefined
-						? work
-						: madeBy({
-								...originOfRun(head, authored(m, head.automation)),
-								invocation: `${head.id}:${head.attempts}`
-							})(work);
+					if (head === undefined) return work;
+					const traced = madeBy({
+						...originOfRun(head, authored(m, head.automation)),
+						invocation: `${head.id}:${head.attempts}`
+					})(work);
+					return ANSWERING.has(head.automation) ? traced : db.background(traced);
 				},
 				Effect.onInterrupt(() =>
 					interrupted(rows, 'The run was interrupted while its generation was draining.', ledger)

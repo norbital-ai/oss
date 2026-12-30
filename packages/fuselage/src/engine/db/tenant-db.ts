@@ -1,11 +1,27 @@
 // The tenant database (per activation): complete, bounded SQL work, failing with the
 // driver's `DbError` (the SQLSTATE the write compiler maps to a refusal) and, for a typed read, `FuselageError`
 // naming the table of a row that does not decode. Batches release their connection before answering.
-import { Clock, Context, Effect, Semaphore, type Option, type Schema } from 'effect';
+import { Clock, Context, Deferred, Effect, Semaphore, type Option, type Schema } from 'effect';
 import { DbError, type Lock, type RawDb, type Rows, type Sql } from '@norbital-ai/host-api';
 import type { FuselageError } from '../../protocol/errors.ts';
 import { decodeOne, decodeRows, decodeValue } from './rows.ts';
 import { AuditMutation, auditedBatch } from '../audit-context.ts';
+import {
+	cancelBackgroundWaiter,
+	createDbLaneState,
+	drainBackgroundWaiters,
+	enterInteractiveLane,
+	leaveBackgroundLane,
+	leaveInteractiveLane,
+	requestBackgroundLane,
+	type DbLane,
+	type DbLaneState
+} from './lanes.kernel.ts';
+
+/** Priority lane of the current fiber's leaf SQL calls (`interactive` never waits on `background`). */
+export const DbLaneContext = Context.Reference<DbLane>('fuselage/DbLane', {
+	defaultValue: () => 'interactive'
+});
 
 export type SqlReadCaptureService = {
 	readonly read: (
@@ -52,6 +68,10 @@ export type TenantDbShape = RawDb & {
 	readonly writes: () => number;
 	/** Work that only checks for work: unless it writes, it does not count as the database being in use. */
 	readonly quietly: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+	/** Runs leaf SQL statements in the throttled background lane so interactive traffic never starves. */
+	readonly background: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+	/** Number of interactive leaf SQL statements currently in flight on this database. */
+	readonly interactiveActive: () => number;
 	/** One read's rows, each decoded by `schema`. */
 	readonly rows: <A>(
 		schema: Schema.Decoder<A>,
@@ -110,6 +130,66 @@ export class TenantDb extends Context.Service<TenantDb, TenantDbShape>()('fusela
 			teams = 0,
 			configs = 0;
 		const turn = Semaphore.makeUnsafe(1);
+		let laneState: DbLaneState = createDbLaneState();
+		const bgQueue: Deferred.Deferred<void>[] = [];
+		const wakeWaiters = () => {
+			const drained = drainBackgroundWaiters(laneState);
+			laneState = drained.state;
+			for (let i = 0; i < drained.granted; i++) {
+				const waiter = bgQueue.shift();
+				if (waiter !== undefined) Deferred.doneUnsafe(waiter, Effect.void);
+			}
+		};
+		const withLane = <A, E>(work: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+			Effect.gen(function* () {
+				if (yield* SqlOwed) return yield* work;
+				const lane = yield* DbLaneContext;
+				if (lane === 'interactive') {
+					return yield* Effect.acquireUseRelease(
+						Effect.sync(() => {
+							laneState = enterInteractiveLane(laneState);
+						}),
+						() => work,
+						() =>
+							Effect.sync(() => {
+								laneState = leaveInteractiveLane(laneState);
+								wakeWaiters();
+							})
+					);
+				}
+				return yield* Effect.uninterruptibleMask((restore) =>
+					Effect.gen(function* () {
+						const attempt = requestBackgroundLane(laneState);
+						laneState = attempt.state;
+						if (!attempt.granted) {
+							const waiter = Deferred.makeUnsafe<void>();
+							bgQueue.push(waiter);
+							yield* restore(Deferred.await(waiter)).pipe(
+								Effect.onInterrupt(() =>
+									Effect.sync(() => {
+										const index = bgQueue.indexOf(waiter);
+										if (index !== -1) {
+											bgQueue.splice(index, 1);
+											laneState = cancelBackgroundWaiter(laneState);
+										} else {
+											laneState = leaveBackgroundLane(laneState);
+										}
+										wakeWaiters();
+									})
+								)
+							);
+						}
+						return yield* restore(work).pipe(
+							Effect.ensuring(
+								Effect.sync(() => {
+									laneState = leaveBackgroundLane(laneState);
+									wakeWaiters();
+								})
+							)
+						);
+					})
+				);
+			});
 		const pay = Effect.gen(function* () {
 			if (owed === undefined || (yield* SqlOwed)) return;
 			yield* turn.withPermit(
@@ -151,15 +231,15 @@ export class TenantDb extends Context.Service<TenantDb, TenantDbShape>()('fusela
 			});
 		const raw: RawDb = {
 			read: (statements) =>
-				Effect.andThen(settled, adapter.read(statements)).pipe(
+				Effect.andThen(settled, withLane(adapter.read(statements))).pipe(
 					Effect.flatMap((rows) => complete(rows, statements.length, 'read'))
 				),
 			write: (statement, lock) =>
-				Effect.andThen(settled, adapter.write(statement, lock)).pipe(
+				Effect.andThen(settled, withLane(adapter.write(statement, lock))).pipe(
 					Effect.ensuring(wrote([statement.text]))
 				),
 			transaction: (batch) =>
-				Effect.andThen(settled, adapter.transaction(batch)).pipe(
+				Effect.andThen(settled, withLane(adapter.transaction(batch))).pipe(
 					Effect.flatMap((rows) => complete(rows, batch.statements.length, 'transaction')),
 					Effect.ensuring(wrote(batch.statements.map((statement) => statement.text)))
 				)
@@ -224,6 +304,8 @@ export class TenantDb extends Context.Service<TenantDb, TenantDbShape>()('fusela
 						})
 					);
 				}),
+			background: (work) => Effect.provideService(work, DbLaneContext, 'background'),
+			interactiveActive: () => laneState.activeInteractive,
 			read,
 			write,
 			transaction,

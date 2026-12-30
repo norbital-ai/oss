@@ -88,6 +88,7 @@ import {
 import { browserTransport } from '../protocol/client.ts';
 import { FileRefSchema, stored_file_url } from './file-ref.ts';
 import { retained_answers } from './retained-answers.ts';
+import { LINGER_DURATION, selectLingerEvictions } from './linger.kernel.ts';
 import { discard_stream, take_stream } from './preboot.ts';
 
 /**
@@ -162,13 +163,28 @@ type ViewConsumer = {
 	readonly validate: (value: Json) => ReadFailed | undefined;
 };
 type ViewPhase =
-	| { readonly _tag: 'unregistered'; readonly cached: Json | undefined }
-	| { readonly _tag: 'pending'; readonly cached: Json | undefined }
+	| {
+			readonly _tag: 'unregistered';
+			readonly cached: Json | undefined;
+			readonly cachedV?: number | undefined;
+			readonly cachedEpoch?: string | undefined;
+	  }
+	| {
+			readonly _tag: 'pending';
+			readonly cached: Json | undefined;
+			readonly cachedV?: number | undefined;
+			readonly cachedEpoch?: string | undefined;
+	  }
 	| { readonly _tag: 'synced'; readonly v: number; readonly server: Json };
 type ConnectionState =
 	| { readonly _tag: 'idle' }
 	| { readonly _tag: 'connecting' }
-	| { readonly _tag: 'live'; readonly conn: string; readonly led: boolean }
+	| {
+			readonly _tag: 'live';
+			readonly conn: string;
+			readonly led: boolean;
+			readonly epoch?: string | undefined;
+	  }
 	| { readonly _tag: 'closed'; readonly release: string };
 type View = {
 	id: string;
@@ -474,6 +490,8 @@ export const create_fuselage = (config: FuselageConfig) =>
 		const transport = browserTransport(config);
 		const uuid = config.uuid ?? uuidv7;
 		const views = new Map<string, View>();
+		/** Dormant views currently lingering live-subscribed (oldest first), bounded by `selectLingerEvictions`. */
+		const dormant = new Map<string, number>();
 		const retained = yield* retained_answers;
 		const paints = new Set<Paint>();
 		const waiters = new Map<Deferred.Deferred<void>, number>();
@@ -699,8 +717,16 @@ export const create_fuselage = (config: FuselageConfig) =>
 				if (link?.leads === true && !led) return;
 				const registeredGeneration = generation;
 				// registered here, a view no longer waits in the next batch: a refusal it meets meanwhile is not asked again
+				const liveEpoch = current.epoch;
 				for (const view of add) {
-					view.phase = { _tag: 'pending', cached: viewServer(view) };
+					const cachedV = view.phase._tag === 'synced' ? view.phase.v : view.phase.cachedV;
+					const cachedEpoch = view.phase._tag === 'synced' ? liveEpoch : view.phase.cachedEpoch;
+					view.phase = {
+						_tag: 'pending',
+						cached: viewServer(view),
+						...(cachedV === undefined ? {} : { cachedV }),
+						...(cachedEpoch === undefined ? {} : { cachedEpoch })
+					};
 					pendingAdd.delete(view);
 				}
 				// a following tab's views are the leading tab's to register
@@ -714,10 +740,19 @@ export const create_fuselage = (config: FuselageConfig) =>
 					drop,
 					add: add.map((view) => {
 						const image = viewServer(view);
+						const sinceV = view.phase._tag === 'pending' ? view.phase.cachedV : undefined;
+						const viewEpoch = view.phase._tag === 'pending' ? view.phase.cachedEpoch : undefined;
+						const canCatchUp =
+							image !== undefined &&
+							sinceV !== undefined &&
+							viewEpoch !== undefined &&
+							liveEpoch !== undefined &&
+							viewEpoch === liveEpoch;
 						return {
 							view: view.id,
 							read: view.read,
-							...(image === undefined ? {} : { known: imprint(image).hash })
+							...(image === undefined ? {} : { known: imprint(image).hash }),
+							...(canCatchUp ? { since_v: sinceV, epoch: viewEpoch } : {})
 						};
 					})
 				};
@@ -749,8 +784,16 @@ export const create_fuselage = (config: FuselageConfig) =>
 					if (connState._tag !== 'closed') {
 						connState = views.size === 0 ? { _tag: 'idle' } : { _tag: 'connecting' };
 					}
-					for (const view of views.values())
-						view.phase = { _tag: 'unregistered', cached: viewServer(view) };
+					for (const view of views.values()) {
+						const prevV = view.phase._tag === 'synced' ? view.phase.v : view.phase.cachedV;
+						const prevEpoch = view.phase._tag === 'synced' ? liveEpoch : view.phase.cachedEpoch;
+						view.phase = {
+							_tag: 'unregistered',
+							cached: viewServer(view),
+							...(prevV === undefined ? {} : { cachedV: prevV }),
+							...(prevEpoch === undefined ? {} : { cachedEpoch: prevEpoch })
+						};
+					}
 					yield* Queue.offer(reconnects, undefined);
 					return;
 				}
@@ -769,11 +812,17 @@ export const create_fuselage = (config: FuselageConfig) =>
 					error: undefined,
 					sequence: 0
 				});
+				const saved = yield* retained.take(key);
 				const view: View = {
 					id,
 					key,
 					read,
-					phase: { _tag: 'unregistered', cached: yield* retained.take(key) },
+					phase: {
+						_tag: 'unregistered',
+						cached: saved?.value,
+						...(saved?.v === undefined ? {} : { cachedV: saved.v }),
+						...(saved?.epoch === undefined ? {} : { cachedEpoch: saved.epoch })
+					},
 					consumers: new Set(),
 					holders: new Set(),
 					size: 0,
@@ -814,11 +863,25 @@ export const create_fuselage = (config: FuselageConfig) =>
 			pendingDrop.add(id);
 			return scheduleSync();
 		};
-		const release = (view: View) =>
+		const release = (view: View, fromGrace = false) =>
 			Effect.gen(function* () {
+				dormant.delete(view.id);
 				views.delete(view.id);
+				if (!fromGrace) yield* FiberMap.remove(grace, view.id);
 				yield* FiberMap.remove(retries, view.id);
-				yield* retained.save(view.key, connState._tag === 'closed' ? undefined : viewServer(view));
+				const liveEpoch = connState._tag === 'live' ? connState.epoch : undefined;
+				const savedV = view.phase._tag === 'synced' ? view.phase.v : view.phase.cachedV;
+				const savedEpoch = view.phase._tag === 'synced' ? liveEpoch : view.phase.cachedEpoch;
+				yield* retained.save(
+					view.key,
+					connState._tag === 'closed' ? undefined : viewServer(view),
+					connState._tag === 'closed'
+						? undefined
+						: {
+								...(savedV === undefined ? {} : { v: savedV }),
+								...(savedEpoch === undefined ? {} : { epoch: savedEpoch })
+							}
+				);
 				if (view.phase._tag !== 'unregistered') yield* enqueueDrop(view.id);
 				if (views.size === 0 && connState._tag !== 'closed') yield* syncStatus();
 			});
@@ -827,16 +890,41 @@ export const create_fuselage = (config: FuselageConfig) =>
 				views.get(view.id) !== view || view.consumers.size > 0
 					? Effect.void
 					: view.holders.size > 0
-						? Effect.sync(() => fits(view))
-						: release(view)
+						? Effect.sync(() => {
+								dormant.delete(view.id);
+								fits(view);
+							})
+						: release(view, true)
 			);
-		/** A view with no consumer here goes 30 s later, unless one, or (on the leading tab) another tab, holds it again. */
+		/**
+		 * A view with no consumer stays live-subscribed for `LINGER_DURATION` (5 min) under a strict LRU byte/count cap,
+		 * eliminating redundant re-queries on tab hops while bounding dormant memory.
+		 */
 		const linger = (view: View) =>
-			FiberMap.run(
-				grace,
-				view.id,
-				Effect.sleep('30 seconds').pipe(Effect.andThen(settle(view)))
-			).pipe(Effect.asVoid);
+			Effect.gen(function* () {
+				dormant.delete(view.id);
+				dormant.set(view.id, view.size);
+				const evicted = selectLingerEvictions(
+					[...dormant.entries()].map(([id, bytes]) => ({ id, bytes }))
+				);
+				for (const id of evicted) {
+					dormant.delete(id);
+					if (id === view.id) continue;
+					const victim = views.get(id);
+					if (victim !== undefined && victim.consumers.size === 0 && victim.holders.size === 0) {
+						yield* release(victim);
+					}
+				}
+				if (evicted.includes(view.id) && view.consumers.size === 0 && view.holders.size === 0) {
+					yield* release(view);
+					return;
+				}
+				yield* FiberMap.run(
+					grace,
+					view.id,
+					Effect.sleep(LINGER_DURATION).pipe(Effect.andThen(settle(view)))
+				);
+			});
 		/** A tab lets views go: one it detached (after its own grace) goes now; one a gone tab held waits out the grace. */
 		const unhold = (tab: string, ids: readonly string[], wait: boolean) =>
 			Effect.forEach(
@@ -851,7 +939,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 						? Effect.void
 						: wait
 							? linger(view)
-							: release(view);
+							: release(view, true);
 				},
 				{ discard: true }
 			);
@@ -927,22 +1015,35 @@ export const create_fuselage = (config: FuselageConfig) =>
 			Effect.gen(function* () {
 				const view = 'view' in frame ? views.get(frame.view) : undefined;
 				switch (frame.t) {
-					case 'hello':
+					case 'hello': {
 						// this client has its connection: the document's stream, unless it was the one taken, goes
 						discard_stream();
 						generation++;
 						noticeVersion = frame.v;
 						noticeIds.clear();
+						const prevEpoch = connState._tag === 'live' ? connState.epoch : undefined;
 						// the leading tab's own stream, not one it heard while it followed
 						connState = {
 							_tag: 'live',
 							conn: frame.conn,
-							led: link === undefined || link.own === data
+							led: link === undefined || link.own === data,
+							...(frame.epoch === undefined ? {} : { epoch: frame.epoch })
 						};
 						applied = frame.v;
 						yield* SubscriptionRef.set(status, 'live');
-						for (const item of views.values())
-							item.phase = { _tag: 'unregistered', cached: viewServer(item) };
+						const epochChanged =
+							frame.epoch !== undefined && prevEpoch !== undefined && frame.epoch !== prevEpoch;
+						if (epochChanged) yield* retained.clear;
+						for (const item of views.values()) {
+							const itemV = item.phase._tag === 'synced' ? item.phase.v : item.phase.cachedV;
+							const itemEpoch = item.phase._tag === 'synced' ? prevEpoch : item.phase.cachedEpoch;
+							item.phase = {
+								_tag: 'unregistered',
+								cached: epochChanged ? undefined : viewServer(item),
+								...(!epochChanged && itemV !== undefined ? { cachedV: itemV } : {}),
+								...(!epochChanged && itemEpoch !== undefined ? { cachedEpoch: itemEpoch } : {})
+							};
+						}
 						// every view registers again, never waiting on a batch the previous connection still holds; the first
 						// waits for the opening page's views (`first_batch`), and takes every view asked for meanwhile
 						yield* opened.pipe(
@@ -954,6 +1055,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 							Effect.forkScoped({ startImmediately: true })
 						);
 						return;
+					}
 					case 'answer':
 						receiveNotices(frame, view);
 						if (view !== undefined) {
@@ -1035,6 +1137,8 @@ export const create_fuselage = (config: FuselageConfig) =>
 						return yield* advance(frame.v);
 					case 'close':
 						connState = { _tag: 'closed', release: frame.release };
+						dormant.clear();
+						yield* FiberMap.clear(grace);
 						yield* retained.clear;
 						for (const current of views.values())
 							current.phase = { _tag: 'unregistered', cached: undefined };
@@ -1295,6 +1399,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 					const current =
 						[...views.values()].find((item) => item.key === key) ??
 						(yield* make(shared ? key : `v${++n}`, key, query.read));
+					dormant.delete(current.id);
 					yield* FiberMap.remove(grace, current.id);
 					const consumer: ViewConsumer = {
 						fiberId: yield* Effect.fiberId,

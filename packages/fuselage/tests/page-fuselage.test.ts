@@ -887,7 +887,7 @@ it.effect(
 			).pipe(Effect.scoped, Effect.forkScoped);
 			yield* Queue.take(registrations);
 			yield* Fiber.interrupt(first);
-			yield* TestClock.adjust('31 seconds');
+			yield* TestClock.adjust('5 minutes');
 			expect((yield* Queue.take(registrations)).drop).toEqual([one.view]);
 			const second = yield* observe();
 			const two = (yield* Queue.take(registrations)).add?.[0];
@@ -898,7 +898,7 @@ it.effect(
 			push({ t: 'same', view: two.view, v: 1, known: two.known });
 			expect(yield* Queue.take(values)).toEqual(value);
 			yield* Fiber.interrupt(second);
-			yield* TestClock.adjust('31 seconds');
+			yield* TestClock.adjust('5 minutes');
 			yield* Queue.take(registrations);
 			const third = yield* observe();
 			const three = (yield* Queue.take(registrations)).add?.[0];
@@ -909,7 +909,7 @@ it.effect(
 			expect(yield* Queue.take(values)).toEqual(changed);
 			// a refusal takes the painted image away, and nothing of it is retained
 			yield* Fiber.interrupt(third);
-			yield* TestClock.adjust('31 seconds');
+			yield* TestClock.adjust('5 minutes');
 			yield* Queue.take(registrations);
 			const refused = yield* Stream.runForEach(fuselage.observe(all_jobs, Ids), (next) =>
 				Queue.offer(values, next)
@@ -919,7 +919,7 @@ it.effect(
 			expect(yield* Queue.take(values)).toEqual(changed);
 			push({ t: 'error', view: four.view, code: 'forbidden', message: 'No access' });
 			expect(yield* Fiber.join(refused)).toMatchObject({ code: 'forbidden' });
-			yield* TestClock.adjust('31 seconds');
+			yield* TestClock.adjust('5 minutes');
 			yield* observe();
 			const five = (yield* Queue.take(registrations)).add?.[0];
 			expect(five?.known).toBeUndefined();

@@ -9,6 +9,7 @@ import {
 	DRAFT_KEY_PREFIX,
 	DRAFT_ROW_PREFIX,
 	actorKeyOf,
+	diffEditDraftCell,
 	draftAsTableRow,
 	draftIdFromRowId,
 	draftMetaOf,
@@ -164,5 +165,21 @@ export function localDraftsInvariants() {
 			}
 		}
 	}
+
+	// Exhaustive verification of in-place edit-draft cell diffing (added / changed / removed / unchanged + ref id match).
+	const sampleDraft = { values: { a: 'new', b: 'updated', c: null, ref: 'p1', num: '10' } };
+	if (diffEditDraftCell(null, 'a', 'old').kind !== 'unchanged') return false;
+	if (diffEditDraftCell(sampleDraft, 'missing', 'x').kind !== 'unchanged') return false;
+	if (diffEditDraftCell(sampleDraft, 'a', null).kind !== 'added') return false;
+	if (diffEditDraftCell(sampleDraft, 'b', 'old').kind !== 'changed') return false;
+	if (diffEditDraftCell(sampleDraft, 'b', 'updated').kind !== 'unchanged') return false;
+	if (diffEditDraftCell(sampleDraft, 'c', 'was').kind !== 'removed') return false;
+	if (diffEditDraftCell(sampleDraft, 'c', '').kind !== 'unchanged') return false;
+	if (diffEditDraftCell(sampleDraft, 'ref', { id: 'p1', name: 'Acme' }).kind !== 'unchanged')
+		return false;
+	if (diffEditDraftCell(sampleDraft, 'ref', { id: 'p2', name: 'Other' }).kind !== 'changed')
+		return false;
+	if (diffEditDraftCell(sampleDraft, 'num', 10).kind !== 'unchanged') return false;
+
 	return true;
 }

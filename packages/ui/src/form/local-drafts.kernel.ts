@@ -248,6 +248,77 @@ export function draftMetaOf(row: unknown): LocalDraftMeta | null {
 }
 
 /**
+ * Single-cell diff between a live record value and an auto-saved local edit draft.
+ * Drives in-place table cell highlighting (green for added/changed, red for removed) without wrapping.
+ */
+export type CellDraftDiff =
+	| { readonly kind: 'unchanged' }
+	| { readonly kind: 'added'; readonly next: Value }
+	| { readonly kind: 'changed'; readonly prev: Value; readonly next: Value }
+	| { readonly kind: 'removed'; readonly prev: Value };
+
+const isEmptyCellValue = (value: unknown): boolean =>
+	value === undefined || value === null || value === '';
+
+const normalizedCellScalar = (value: unknown): unknown => {
+	if (isEmptyCellValue(value)) return null;
+	if (isRecord(value) && typeof value['id'] === 'string' && value['id'].trim() !== '') {
+		return value['id'];
+	}
+	return value;
+};
+
+const sameCellValue = (liveValue: unknown, draftValue: unknown): boolean => {
+	const a = normalizedCellScalar(liveValue);
+	const b = normalizedCellScalar(draftValue);
+	if (a === b) return true;
+	if (a === null || b === null) return false;
+	if (
+		(typeof a === 'number' && typeof b === 'string') ||
+		(typeof a === 'string' && typeof b === 'number')
+	) {
+		const numA = Number(a);
+		const numB = Number(b);
+		if (
+			!Number.isNaN(numA) &&
+			!Number.isNaN(numB) &&
+			String(a).trim() !== '' &&
+			String(b).trim() !== ''
+		) {
+			return numA === numB;
+		}
+	}
+	return sameValue(a, b);
+};
+
+/** Computes the in-place diff for one table column given an existing record's active edit draft. */
+export function diffEditDraftCell(
+	draft: Pick<LocalDraft, 'values'> | null | undefined,
+	field: string,
+	liveValue: Value | undefined
+): CellDraftDiff {
+	if (draft === null || draft === undefined || !Object.hasOwn(draft.values, field)) {
+		return { kind: 'unchanged' };
+	}
+	const next = draft.values[field];
+	if (sameCellValue(liveValue, next)) {
+		return { kind: 'unchanged' };
+	}
+	const liveEmpty = isEmptyCellValue(liveValue);
+	const nextEmpty = isEmptyCellValue(next);
+	if (liveEmpty && !nextEmpty && next !== undefined) {
+		return { kind: 'added', next };
+	}
+	if (!liveEmpty && liveValue !== undefined && nextEmpty) {
+		return { kind: 'removed', prev: liveValue };
+	}
+	if (!nextEmpty && liveValue !== undefined && next !== undefined) {
+		return { kind: 'changed', prev: liveValue, next };
+	}
+	return { kind: 'unchanged' };
+}
+
+/**
  * Resolves the single authoritative RHS accent state for a record row/card.
  * Pending approval (especially pending deletion) always supersedes local edit drafts;
  * ChangesRequested combined with a local edit draft produces `'changes_requested_draft'`.

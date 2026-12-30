@@ -221,6 +221,90 @@ it.live(
 			];
 			assert.equal(rows[0]?.getAttribute('data-local-draft'), 'sales-draft-1');
 			assert.equal(target.querySelector('[data-local-draft="po-draft-1"]'), null);
+			// No extra trailing ellipsis column added by drafts, and empty first column stays empty (no hardcoded "Draft / New order")
+			assert.equal(target.querySelector('[data-row-actions]'), null);
+			assert.equal(rows[0]?.querySelector('[data-draft-badge]'), null);
+			const draftNumberCell = rows[0]?.querySelector('td[data-column-cell="number"]');
+			assert.equal(draftNumberCell?.textContent?.trim(), '');
+			const draftMemoCell = rows[0]?.querySelector('td[data-column-cell="memo"]');
+			assert.equal(draftMemoCell?.textContent?.trim(), 'Sales draft');
+		})
+);
+
+it.live(
+	'Table renders in-place green/red edit-draft cell diffs without adding extra columns or text wrapping',
+	() =>
+		Effect.gen(function* () {
+			saveLocalDraft({
+				id: 'ord-1',
+				record_id: 'ord-1',
+				kind: 'update',
+				actor: 'anonymous',
+				model: 'orders',
+				prefill: {},
+				values: { memo: 'Updated memo', number: null },
+				children: {},
+				saved_at: '2026-12-30T10:05:00.000Z'
+			});
+
+			const { fuselage } = yield* browser(() =>
+				viewFixture({
+					catalog: ordersCatalog,
+					read: () => ({
+						rows: [
+							{
+								id: 'ord-1',
+								revision: 1,
+								number: 'SO-001',
+								direction: 'sales',
+								state: 'open',
+								active: true,
+								line_count: 1,
+								open_line_count: 1,
+								memo: 'Original memo'
+							}
+						],
+						next: null,
+						total: 1
+					})
+				})
+			);
+			const target = document.body.appendChild(document.createElement('div'));
+			const app = mount(Harness, {
+				target,
+				props: {
+					fuselage,
+					catalog: ordersCatalog,
+					part: 'table',
+					view: Table,
+					props: {
+						of: 'orders',
+						columns: ['number', 'memo']
+					}
+				}
+			});
+			mounted.push(async () => {
+				await unmount(app);
+				target.remove();
+			});
+			yield* browser(async () => {
+				await vi.waitFor(async () => {
+					await settle();
+					assert.ok(target.querySelector('tbody tr'));
+				});
+			});
+
+			// Zero extra trailing column added for edit drafts
+			assert.equal(target.querySelector('[data-row-actions]'), null);
+			// Changed cell overlays the new draft value in-place in green
+			const memoCell = element<HTMLTableCellElement>(target, 'td[data-column-cell="memo"]');
+			assert.equal(memoCell.getAttribute('data-draft-diff'), 'changed');
+			assert.equal(memoCell.textContent?.trim(), 'Updated memo');
+			// Cleared cell shows the removed value in-place in red with strike-through
+			const numberCell = element<HTMLTableCellElement>(target, 'td[data-column-cell="number"]');
+			assert.equal(numberCell.getAttribute('data-draft-diff'), 'removed');
+			assert.equal(numberCell.textContent?.trim(), 'SO-001');
+			assert.ok(numberCell.className.includes('line-through'));
 		})
 );
 
@@ -290,9 +374,10 @@ it.live(
 );
 
 it.live(
-	'ApprovalAccent portals revealed pill to top layer without leftward bleed into row menu',
+	'ApprovalAccent portals revealed interactive sticky overlay tab with inline discard action',
 	() =>
 		Effect.gen(function* () {
+			let discarded = 0;
 			const { fuselage } = yield* browser(() => viewFixture({ catalog: ordersCatalog }));
 			const target = document.body.appendChild(document.createElement('div'));
 			const app = mount(Harness, {
@@ -306,6 +391,9 @@ it.live(
 						row: {
 							id: '__norbital_draft__:d1',
 							$draft: { kind: 'create', id: 'd1', saved_at: '2026-12-30T10:00:00.000Z' }
+						},
+						on_discard: () => {
+							discarded += 1;
 						}
 					}
 				}
@@ -329,7 +417,18 @@ it.live(
 				'revealed pill is portaled outside row stacking context'
 			);
 			assert.ok(pill.className.includes('fixed'));
-			assert.ok(pill.className.includes('pointer-events-none'));
+			assert.ok(pill.className.includes('pointer-events-auto'));
+
+			// Leaving the rail keeps the tab stuck briefly so the user can move onto it
+			rail.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+			yield* browser(() => settle());
+			assert.ok(document.querySelector('[data-accent-tab]'));
+
+			// Inline discard action works directly from the overlay tab
+			const discardBtn = element<HTMLButtonElement>(pill, '[data-accent-discard]');
+			discardBtn.click();
+			yield* browser(() => settle());
+			assert.equal(discarded, 1);
 		})
 );
 

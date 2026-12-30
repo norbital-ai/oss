@@ -59,6 +59,14 @@ import {
 } from '../query/view.ts';
 import * as patch from './patch.ts';
 import { decidePatchStrategy, decideViewPut, selectWireDelivery } from './patch.kernel.ts';
+import {
+	appendCommitLog,
+	createCommitLog,
+	invalidateCommitLog,
+	planDeltaCatchUp,
+	type CommitLogCapture,
+	type CommitLogState
+} from './commit-log.kernel.ts';
 import { changedColumns, viewReads, type Columns, type Reads as LeafReads } from './fields.ts';
 import { probe, type Ask } from './probe.ts';
 import { syncAt, type Judged } from './deliveries.ts';
@@ -90,7 +98,7 @@ type Judging = RowJudge & {
 	readonly judged: Map<string, Json>;
 	readonly wake: Queue.Queue<void>;
 };
-type View = Omit<LiveView, 'known' | 'permissions'> & {
+type View = Omit<LiveView, 'known' | 'since_v' | 'epoch' | 'permissions'> & {
 	id: string;
 	known?: string | undefined;
 	plan: ViewPlan;
@@ -564,6 +572,8 @@ export const liveHub = (
 			const snapshotCache = new Map<string, SnapshotEntry>();
 			let snapshotCacheBytes = 0;
 			let lastToday: string | undefined;
+			const hubEpoch = crypto.randomUUID();
+			let commitLog: CommitLogState = createCommitLog(hubEpoch, '', 0);
 
 			const cacheDelete = (key: string) => {
 				const entry = snapshotCache.get(key);
@@ -576,9 +586,12 @@ export const liveHub = (
 				snapshotCacheBytes = 0;
 			};
 			const syncToday = (today: string) => {
-				if (lastToday !== undefined && lastToday !== today) {
+				if (lastToday === undefined) {
+					commitLog = { ...commitLog, today };
+				} else if (lastToday !== today) {
 					cacheClear();
 					inflight.clear();
+					commitLog = invalidateCommitLog(commitLog, { today });
 				}
 				lastToday = today;
 			};
@@ -1451,10 +1464,56 @@ export const liveHub = (
 					if (held === 'all') writtenAll = v;
 					else for (const model of held) writtenAt.set(model, v);
 				}
+				let identityChanged = false;
 				for (const model of mutated) {
 					if (identityModels.has(model)) {
 						identityEpoch++;
+						identityChanged = true;
 						break;
+					}
+				}
+				if (identityChanged) {
+					commitLog = invalidateCommitLog(commitLog, { identityEpoch });
+				} else {
+					const logCaptures: CommitLogCapture[] = [];
+					let allInvalidated = false;
+					for (const row of stored) {
+						const changed = changedColumns(row);
+						if (
+							row.model === 'sys_user' &&
+							(!same(row.old?.['name'], row.new?.['name']) ||
+								!same(row.old?.['email'], row.new?.['email']))
+						) {
+							// Any view may render user display names or emails; fail-closed by invalidating commit log.
+							allInvalidated = true;
+							break;
+						}
+						if (row.model === 'fus_approvals') {
+							const held = heldModels(row);
+							if (held === 'all') {
+								allInvalidated = true;
+								break;
+							}
+							for (const heldModel of held) {
+								logCaptures.push({
+									model: heldModel,
+									old: null,
+									new: null,
+									changed: new Set()
+								});
+							}
+						}
+						logCaptures.push({
+							model: row.model,
+							old: row.old,
+							new: row.new,
+							changed
+						});
+					}
+					if (allInvalidated) {
+						commitLog = invalidateCommitLog(commitLog);
+					} else {
+						commitLog = appendCommitLog(commitLog, v, logCaptures);
 					}
 				}
 				const rows = Map.groupBy(stored, (row) => row.model);
@@ -1508,7 +1567,7 @@ export const liveHub = (
 								if (oldest !== undefined) yield* disconnect(oldest, true);
 							}
 							conns.set(id, conn);
-							yield* conn.send({ t: 'hello', conn: id, v: routed });
+							yield* conn.send({ t: 'hello', conn: id, v: routed, epoch: hubEpoch });
 							yield* Effect.addFinalizer(() => disconnect(id));
 							return Stream.fromQueue(frames).pipe(
 								Stream.map(({ frame, bytes, taken }) => {
@@ -1599,6 +1658,32 @@ export const liveHub = (
 							state.arrivalsAfter = v;
 							return;
 						}
+						if (
+							view.permissions === undefined &&
+							view.known !== undefined &&
+							view.since_v !== undefined &&
+							view.epoch !== undefined
+						) {
+							const catchUp = planDeltaCatchUp(commitLog, {
+								epoch: view.epoch,
+								sinceV: view.since_v,
+								today: b.today,
+								identityEpoch,
+								models: plan.models,
+								columns: state.columns
+							});
+							if (catchUp.kind === 'unchanged') {
+								state.known = undefined;
+								yield* conn.send({
+									t: 'same',
+									view: state.id,
+									v: Math.max(routed, at),
+									known: view.known
+								});
+								state.arrivalsAfter = v;
+								return;
+							}
+						}
 					}
 					const prefix = cacheable ? `${at}\u0000${b.today}\u0000` : `${at}\u0000${b.now}\u0000`;
 					yield* answer(conn, [state], undefined, inflight, b, prefix, cacheable ? at : undefined);
@@ -1640,6 +1725,7 @@ export const liveHub = (
 				authorize: Effect.fn('Live.authorize')(function* (connId: string, authority: Authority) {
 					const conn = conns.get(connId);
 					if (conn === undefined) return;
+					commitLog = invalidateCommitLog(commitLog);
 					conn.authority = authority;
 					const views: View[] = [];
 					const b = yield* bindings;
@@ -1669,6 +1755,7 @@ export const liveHub = (
 				close: Effect.fn('Live.close')(function* (release: string) {
 					cacheClear();
 					inflight.clear();
+					commitLog = invalidateCommitLog(commitLog, { epoch: `closed:${release}` });
 					for (const conn of [...conns.values()]) {
 						yield* conn.send({ t: 'close', release });
 						yield* disconnect(conn.id);

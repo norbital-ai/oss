@@ -141,16 +141,28 @@ export function localCreateDrafts(actor: unknown, model: string): readonly Local
 	return listCreateDrafts(readAllDrafts(), actorKeyOf(actor), model);
 }
 
+/** Reactive map of full persisted edit drafts keyed by `record_id` for `(actor, model)`. */
+export function localEditDraftsFullMap(
+	actor: unknown,
+	model: string
+): ReadonlyMap<string, LocalDraft> {
+	if (model === '') return new Map();
+	const edits = listEditDrafts(readAllDrafts(), actorKeyOf(actor), model);
+	const map = new Map<string, LocalDraft>();
+	for (const d of edits) {
+		const recId = d.record_id ?? d.id;
+		map.set(recId, d);
+	}
+	return map;
+}
+
 /** Reactive map of persisted edit draft metadata keyed by `record_id` for `(actor, model)`. */
 export function localEditDraftsMap(
 	actor: unknown,
 	model: string
 ): ReadonlyMap<string, LocalDraftMeta> {
-	if (model === '') return new Map();
-	const edits = listEditDrafts(readAllDrafts(), actorKeyOf(actor), model);
 	const map = new Map<string, LocalDraftMeta>();
-	for (const d of edits) {
-		const recId = d.record_id ?? d.id;
+	for (const [recId, d] of localEditDraftsFullMap(actor, model)) {
 		map.set(recId, { kind: 'update', id: d.id, saved_at: d.saved_at });
 	}
 	return map;
