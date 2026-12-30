@@ -22,8 +22,7 @@ const LocalDraftSchema = Schema.Struct({
 	values: Schema.Record(Schema.String, Schema.Json),
 	children: Schema.Record(Schema.String, Schema.Array(ChildOperationSchema)),
 	overrides: Schema.optionalKey(Schema.Array(Schema.String)),
-	saved_at: Schema.String,
-	explicit: Schema.Boolean
+	saved_at: Schema.String
 });
 
 const decodeLocalDraft = Schema.decodeUnknownOption(LocalDraftSchema);
@@ -125,7 +124,7 @@ export function deleteLocalDraft(
 	}
 }
 
-/** Reads a specific draft (explicit or implicit) for restoring a form. */
+/** Reads a specific draft for restoring a form. */
 export function readLocalDraft(
 	actor: unknown,
 	model: string,
@@ -136,13 +135,13 @@ export function readLocalDraft(
 	return findLocalDraft(readAllDrafts(), actorKey, model, kind, id);
 }
 
-/** Reactive list of explicitly saved create drafts for `(actor, model)`, newest first. */
+/** Reactive list of persisted create drafts for `(actor, model)`, newest first. */
 export function localCreateDrafts(actor: unknown, model: string): readonly LocalDraft[] {
 	if (model === '') return [];
 	return listCreateDrafts(readAllDrafts(), actorKeyOf(actor), model);
 }
 
-/** Reactive map of explicitly saved edit draft metadata keyed by `record_id` for `(actor, model)`. */
+/** Reactive map of persisted edit draft metadata keyed by `record_id` for `(actor, model)`. */
 export function localEditDraftsMap(
 	actor: unknown,
 	model: string
@@ -157,7 +156,7 @@ export function localEditDraftsMap(
 	return map;
 }
 
-/** Reactive lookup of an explicitly saved edit draft for one record. */
+/** Reactive lookup of a persisted edit draft for one record. */
 export function localEditDraftOf(
 	actor: unknown,
 	model: string,

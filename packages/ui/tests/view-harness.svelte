@@ -11,6 +11,7 @@
 	import type Picker from '../src/kinds/picker.svelte';
 	import type Form from '../src/form/form.svelte';
 	import type ApprovalPanel from '../src/approval/ApprovalPanel.svelte';
+	import type ApprovalAccent from '../src/approval/ApprovalAccent.svelte';
 	import type ChildGrid from '../src/relations/ChildGrid.svelte';
 	import type BulkRelation from '../src/model/BulkRelation.svelte';
 	import type Map from '../src/map/Map.svelte';
@@ -34,6 +35,11 @@
 				part: 'approval';
 				view: typeof ApprovalPanel;
 				props: Omit<ComponentProps<typeof ApprovalPanel>, 'ctx'>;
+		  }
+		| {
+				part: 'accent';
+				view: typeof ApprovalAccent;
+				props: Omit<ComponentProps<typeof ApprovalAccent>, 'ctx'>;
 		  }
 		| {
 				part: 'child';
@@ -153,6 +159,8 @@
 {:else if fixture.part === 'form'}
 	<fixture.view {ctx} {...fixture.props} />
 {:else if fixture.part === 'approval'}
+	<fixture.view {ctx} {...fixture.props} />
+{:else if fixture.part === 'accent'}
 	<fixture.view {ctx} {...fixture.props} />
 {:else if fixture.part === 'bulk-relation'}
 	<fixture.view {ctx} {...fixture.props} />

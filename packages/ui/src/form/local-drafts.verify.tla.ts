@@ -1,8 +1,9 @@
 // Direct-import formal verification of `local-drafts.kernel.ts`.
 // Proves:
-// 1. Multiple create drafts for the same (actor, model) coexist by distinct id; update drafts stay unique per record.
-// 2. Actor and model isolation: listCreateDrafts / listEditDrafts expose only explicit drafts owned by (actor, model), newest first.
-// 3. Table draft row projection round-trips synthetic ids and $draft metadata, and respects table scope filters (`matchesDraftWhere`).
+// 1. Multiple auto-saved create drafts for the same (actor, model) coexist by distinct id; update drafts stay unique per record.
+// 2. Actor and model isolation: listCreateDrafts / listEditDrafts expose all persisted drafts owned by (actor, model), newest first.
+// 3. Draft partition matching (`matchesDraftPartition`) enforces ONLY hard structural `eq` predicates on `prefill` keys,
+//    and never hides incomplete drafts behind operational/computed scopes (`active`, `or`, `in`, `not`, `line_count`).
 // 4. Row accent resolution is exhaustive and prioritizes pending_delete > pending_approval > changes_requested(_draft) > local drafts.
 import {
 	DRAFT_KEY_PREFIX,
@@ -17,7 +18,7 @@ import {
 	isDraftRowId,
 	listCreateDrafts,
 	listEditDrafts,
-	matchesDraftWhere,
+	matchesDraftPartition,
 	removeLocalDraft,
 	resolveRowAccentState,
 	upsertLocalDraft,
@@ -34,7 +35,7 @@ let writes = 0;
 
 const stamp = (t: number): string => `2026-01-0${t}T00:00:00Z`;
 
-export function saveCreate(actor: ActorId, id: CreateId, explicit: boolean) {
+export function saveCreate(actor: ActorId, id: CreateId) {
 	if (writes >= 2) return;
 	writes += 1;
 	const draft: LocalDraft = {
@@ -45,8 +46,7 @@ export function saveCreate(actor: ActorId, id: CreateId, explicit: boolean) {
 		prefill: { direction: 'sales' },
 		values: { memo: `v${writes}` },
 		children: {},
-		saved_at: stamp(writes),
-		explicit
+		saved_at: stamp(writes)
 	};
 	store = upsertLocalDraft(store, draft);
 }
@@ -56,7 +56,7 @@ export function deleteCreate(actor: ActorId, id: CreateId) {
 	store = removeLocalDraft(store, actor, 'orders', 'create', id);
 }
 
-export function saveEdit(actor: ActorId, model: ModelId, explicit: boolean) {
+export function saveEdit(actor: ActorId, model: ModelId) {
 	if (writes >= 2) return;
 	writes += 1;
 	const draft: LocalDraft = {
@@ -68,8 +68,7 @@ export function saveEdit(actor: ActorId, model: ModelId, explicit: boolean) {
 		prefill: {},
 		values: { memo: `e${writes}` },
 		children: {},
-		saved_at: stamp(writes),
-		explicit
+		saved_at: stamp(writes)
 	};
 	store = upsertLocalDraft(store, draft);
 }
@@ -126,18 +125,10 @@ export function localDraftsInvariants() {
 		for (const model of models) {
 			const creates = listCreateDrafts(store, actor, model);
 			const edits = listEditDrafts(store, actor, model);
-			if (
-				creates.some(
-					(d) => !d.explicit || d.actor !== actor || d.model !== model || d.kind !== 'create'
-				)
-			) {
+			if (creates.some((d) => d.actor !== actor || d.model !== model || d.kind !== 'create')) {
 				return false;
 			}
-			if (
-				edits.some(
-					(d) => !d.explicit || d.actor !== actor || d.model !== model || d.kind !== 'update'
-				)
-			) {
+			if (edits.some((d) => d.actor !== actor || d.model !== model || d.kind !== 'update')) {
 				return false;
 			}
 			if (new Set(creates.map((d) => d.id)).size !== creates.length) return false;
@@ -154,11 +145,22 @@ export function localDraftsInvariants() {
 				if (rowId !== draftRowId(d.id) || draftIdFromRowId(rowId) !== d.id) return false;
 				const meta = draftMetaOf(row);
 				if (meta === null || meta.kind !== 'create' || meta.id !== d.id) return false;
-				if (!matchesDraftWhere(row, { direction: { eq: 'sales' }, state: { in: ['draft'] } })) {
+				// Operational/computed scopes (active, or, in, not) NEVER hide an unfinished draft;
+				// structural prefill partitions (direction) isolate Sales vs Purchasing cleanly.
+				if (
+					!matchesDraftPartition(d, {
+						and: [
+							{ direction: { eq: 'sales' } },
+							{ active: { eq: true } },
+							{ or: [{ line_count: { eq: 0 } }, { open_line_count: { gt: 0 } }] },
+							{ id: { in: ['some-server-id'] } },
+							{ not: { archived: { eq: true } } }
+						]
+					})
+				) {
 					return false;
 				}
-				if (matchesDraftWhere(row, { direction: { eq: 'purchasing' } })) return false;
-				if (matchesDraftWhere(row, { not: { direction: { eq: 'sales' } } })) return false;
+				if (matchesDraftPartition(d, { direction: { eq: 'purchasing' } })) return false;
 			}
 		}
 	}

@@ -13,7 +13,6 @@
 	import { wideKind, type Fields } from '../kinds/kind.js';
 	import { draftKey, locked, type FormSpec, type Row } from './draft.js';
 	import { actorKeyOf } from './local-drafts.kernel.js';
-	import { toast } from '../toast/toast.svelte.js';
 	import Field from './field.svelte';
 	import Problems from './problems.svelte';
 	import Grid from '../layout/grid.svelte';
@@ -395,19 +394,6 @@
 						disabled={form.pending || controls.disabled}
 						onclick={() => form.reset()}>{t('clear')}</Button
 					>{/if}
-				{#if saves && form.can_save_draft && spec.target.of === 'model'}
-					<Button
-						type="button"
-						variant="outline"
-						disabled={form.pending ||
-							controls.disabled ||
-							(update && !form.dirty && !form.has_saved_draft)}
-						data-form-save-draft
-						onclick={() => {
-							if (form.save_draft() !== null) toast.success(msg(fuselage, 'draft.saved'));
-						}}>{t('saveAsDraft')}</Button
-					>
-				{/if}
 				{#if saves}
 					{@const idleSubmit = form.resubmitting
 						? msg(fuselage, 'record.resubmit')

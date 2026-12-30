@@ -44,6 +44,33 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		pending?: boolean;
 		run(): void;
 	};
+	/** One single-record action surfaced in the record header's single-bolt (`zap`) actions menu beside History. */
+	export type RecordAction = {
+		/** Stable key; defaults to `label`. */
+		readonly key?: string;
+		/** Iconify id (e.g. `'lucide:file-down'`). */
+		readonly icon: string;
+		/** Action label shown in the menu. */
+		readonly label: string;
+		/** Optional short description shown under the label (replaced by disabled reason when disabled). */
+		readonly description?: string;
+		/** Menu section (`'actions'` default, `'documents'`, `'danger'`). */
+		readonly group?: 'actions' | 'documents' | 'danger';
+		/** Destructive visual styling; defaults to `'danger'` group unless overridden. */
+		readonly destructive?: boolean;
+		/** `true` disables the action; a string disables it and displays that reason inline under the label. */
+		readonly disabled?: boolean | string;
+		/** Optional confirmation modal asked before running. */
+		readonly confirm?: {
+			readonly title: string;
+			readonly body?: string;
+			readonly confirm_label?: string;
+			readonly cancel_label?: string;
+			readonly destructive?: boolean;
+		};
+		/** Action handler: returning an `Effect` shows per-item pending state and toasts outcomes/errors; returning `void` closes the menu immediately. */
+		readonly run: () => Effect.Effect<unknown, Error> | void;
+	};
 	/** The props of `RecordShell`, typed by the model `of`. */
 	type RecordShellProps<C extends ModelKey = ModelKey> = {
 		/** The page context (`ctx`), passed whole. */
@@ -102,8 +129,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		 * draft is then never sent.
 		 */
 		create?: RecordCreate | false;
-		/** Beside Edit / Save in the footer (promote, transfer, terminate); away while a request holds the record. */
-		footer_actions?: Snippet;
+		/** Single-record actions hoisted into the header single-bolt (`zap`) menu directly left of History; hidden while a request holds the record. */
+		record_actions?: readonly RecordAction[];
 		/**
 		 * A short line at the start of the footer, opposite Edit / Save (a status, what saving does). While a draft has
 		 * unsaved changes the footer says so instead.
@@ -150,6 +177,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import Badge from '../primitives/badge/badge.svelte';
 	import SteadyLabel from '../primitives/steady-label/steady-label.svelte';
 	import Tooltip from '../primitives/tooltip/tooltip.svelte';
+	import * as Popover from '../primitives/popover/index.js';
+	import Spinner from '../primitives/spinner/spinner.svelte';
 	import { Button } from '../primitives/button/index.js';
 	import { confirm_action } from '../primitives/dialog/confirm.js';
 	import { TAB_LEVEL, Tabs, type TabItem } from '../primitives/tabs/index.js';
@@ -244,7 +273,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		trailing,
 		footer,
 		create,
-		footer_actions,
+		record_actions,
 		tabs = [],
 		history: historyOptions,
 		runs = [],
@@ -282,6 +311,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		readonly name: string;
 		readonly auto_save: number | null;
 		readonly create: RecordCreate | false | undefined;
+		readonly record_actions: readonly RecordAction[] | undefined;
 	};
 	type FormSubmit = {
 		readonly label: string | undefined;
@@ -828,6 +858,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		},
 		get create() {
 			return create;
+		},
+		get record_actions() {
+			return record_actions;
 		}
 	};
 	changes(
@@ -836,7 +869,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	);
 	setContext(CHROME, undefined);
 	changes(
-		() => (toChrome === undefined || !owner ? null : { publish: toChrome, tools }),
+		() =>
+			toChrome === undefined || !(owner || showRecordActions) ? null : { publish: toChrome, tools },
 		(next) => {
 			if (next === null) return;
 			next.publish({ tools: next.tools });
@@ -952,7 +986,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 								model: of,
 								kind: 'create' as const,
 								id: createDraftId,
-								prefill
+								prefill,
+								on_id: (nextId: string) => remember_create(of, prefill, nextId)
 							}
 						: mode !== 'create' && id !== undefined
 							? {
@@ -1223,12 +1258,6 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		sameRecord && parent?.auto_save !== undefined ? parent.auto_save : ownAutoSave
 	);
 
-	function saveAsDraft(target: FormState) {
-		if (target.save_draft() === null) return;
-		toast.success(msg(fuselage, 'draft.saved'));
-		if (closeSheet !== undefined && (!nested || sameRecord)) closeSheet();
-	}
-
 	function discardSavedDraft(target: FormState) {
 		target.discard_draft();
 		toast.success(msg(fuselage, 'draft.discarded'));
@@ -1238,6 +1267,240 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			target.view();
 		}
 	}
+
+	// ── Single-record header actions (`zap`) + built-in native Delete ──
+	let recordActionsOpen = $state(false);
+	let recordActionPending = $state<Readonly<Record<string, true>>>({});
+	const effectiveRecordActions = $derived<readonly RecordAction[]>(
+		decoration?.record_actions ?? record_actions ?? []
+	);
+	const canDeleteRecord = $derived.by(() => {
+		if (
+			mode === 'create' ||
+			id === undefined ||
+			live === null ||
+			shownPast !== null ||
+			viewing !== null ||
+			openState !== null ||
+			lock !== undefined ||
+			modelLocked ||
+			under_approval ||
+			exposure?.delete !== true
+		) {
+			return false;
+		}
+		const grant = exposure.grants?.delete;
+		if (grant !== undefined && grant !== 'allow' && grant !== 'conditional') return false;
+		const caps = controller?.capabilities_state;
+		if (
+			caps?.status === 'ready' &&
+			!caps.capabilities.delete.allowed &&
+			!caps.capabilities.delete.proposal
+		) {
+			return false;
+		}
+		return true;
+	});
+	const recordActionBusy = $derived(Object.keys(recordActionPending).length > 0);
+	const deleteThisRecord = () => {
+		if (!canDeleteRecord || id === undefined || live === null) return;
+		const recordId = id;
+		const rev = typeof live['revision'] === 'number' ? live['revision'] : undefined;
+		const verdict = fuselage.delete_verdict;
+		const heldVerdict =
+			verdict === undefined
+				? Effect.succeed(false)
+				: verdict(of, [recordId]).pipe(
+						Effect.map((v) => v === 'approve'),
+						Effect.tapCause(Effect.logWarning)
+					);
+		recordActionPending = { ...recordActionPending, __native_delete__: true };
+		fork(
+			heldVerdict.pipe(
+				Effect.flatMap((approval) =>
+					confirm_action({
+						title: msg(fuselage, 'record.deleteConfirm'),
+						body: msg(fuselage, approval ? 'view.deleteApproval' : 'view.deleteBody'),
+						confirm_label: msg(fuselage, 'view.deleteButton'),
+						cancel_label: msg(fuselage, 'record.cancel'),
+						destructive: true
+					})
+				),
+				Effect.flatMap((confirmed) => {
+					if (!confirmed) return Effect.void;
+					return actOutcome(
+						fuselage.act({
+							[`${of}.delete`]: [
+								{ target: { id: recordId, ...(rev === undefined ? {} : { revision: rev }) } }
+							]
+						})
+					).pipe(
+						Effect.tap((outcome) =>
+							Effect.sync(() => {
+								notify(fuselage, outcome, msg(fuselage, 'record.deleted'));
+								if (outcome.kind === 'committed' || outcome.kind === 'pending_approval') {
+									recordActionsOpen = false;
+									if (
+										outcome.kind === 'committed' &&
+										closeSheet !== undefined &&
+										(!nested || sameRecord)
+									) {
+										closeSheet();
+									}
+								}
+							})
+						)
+					);
+				}),
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						toast.error(fuselage.t(error instanceof Error ? error.message : String(error)));
+					})
+				),
+				Effect.ensuring(
+					Effect.sync(() => {
+						const { __native_delete__: _done, ...rest } = recordActionPending;
+						recordActionPending = rest;
+					})
+				),
+				Effect.asVoid
+			)
+		);
+	};
+	const isOutcomeLike = (value: unknown): value is Outcome =>
+		typeof value === 'object' &&
+		value !== null &&
+		'kind' in value &&
+		['committed', 'pending_approval', 'refused', 'conflict', 'unknown', 'running'].includes(
+			String(value.kind)
+		);
+	function runRecordAction(action: RecordAction, actionKey: string): void {
+		if (recordActionPending[actionKey]) return;
+		if (
+			action.disabled === true ||
+			(typeof action.disabled === 'string' && action.disabled !== '')
+		) {
+			return;
+		}
+		const execute = () => {
+			let result: Effect.Effect<unknown, Error> | void;
+			try {
+				result = action.run();
+			} catch (cause) {
+				toast.error(fuselage.t(cause instanceof Error ? cause.message : String(cause)));
+				return;
+			}
+			if (!Effect.isEffect(result)) {
+				recordActionsOpen = false;
+				return;
+			}
+			recordActionPending = { ...recordActionPending, [actionKey]: true };
+			fork(
+				result.pipe(
+					Effect.tap((value) =>
+						Effect.sync(() => {
+							if (isOutcomeLike(value)) {
+								notify(fuselage, value);
+								if (value.kind === 'committed' || value.kind === 'pending_approval') {
+									recordActionsOpen = false;
+								}
+							} else {
+								recordActionsOpen = false;
+							}
+						})
+					),
+					Effect.catch((error) =>
+						Effect.sync(() => {
+							toast.error(fuselage.t(error instanceof Error ? error.message : String(error)));
+						})
+					),
+					Effect.ensuring(
+						Effect.sync(() => {
+							const { [actionKey]: _done, ...rest } = recordActionPending;
+							recordActionPending = rest;
+						})
+					),
+					Effect.asVoid
+				)
+			);
+		};
+		if (action.confirm !== undefined) {
+			const c = action.confirm;
+			fork(
+				confirm_action({
+					title: c.title,
+					...(c.body === undefined ? {} : { body: c.body }),
+					confirm_label: c.confirm_label ?? action.label,
+					cancel_label: c.cancel_label ?? msg(fuselage, 'record.cancel'),
+					...(c.destructive === undefined ? {} : { destructive: c.destructive })
+				}).pipe(
+					Effect.tap((confirmed) =>
+						Effect.sync(() => {
+							if (confirmed) execute();
+						})
+					)
+				)
+			);
+			return;
+		}
+		execute();
+	}
+	const recordActionGroups = $derived.by(() => {
+		if (openState !== null || shownPast !== null || viewing !== null) return [];
+		type MenuEntry = { readonly key: string; readonly action: RecordAction };
+		const buckets: Record<'actions' | 'documents' | 'danger', MenuEntry[]> = {
+			actions: [],
+			documents: [],
+			danger: []
+		};
+		for (let i = 0; i < effectiveRecordActions.length; i++) {
+			const action = effectiveRecordActions[i];
+			if (action === undefined) continue;
+			const group = action.group ?? (action.destructive ? 'danger' : 'actions');
+			buckets[group].push({ key: action.key ?? `${group}:${i}:${action.label}`, action });
+		}
+		if (canDeleteRecord && !effectiveRecordActions.some((a) => a.key === 'delete')) {
+			buckets.danger.push({
+				key: '__native_delete__',
+				action: {
+					key: '__native_delete__',
+					icon: 'lucide:trash-2',
+					label: msg(fuselage, 'record.delete'),
+					group: 'danger',
+					destructive: true,
+					run: deleteThisRecord
+				}
+			});
+		}
+		const ordered: {
+			readonly group: 'actions' | 'documents' | 'danger';
+			readonly title: string;
+			readonly items: readonly MenuEntry[];
+		}[] = [];
+		if (buckets.actions.length > 0) {
+			ordered.push({
+				group: 'actions',
+				title: msg(fuselage, 'record.actionsGroup'),
+				items: buckets.actions
+			});
+		}
+		if (buckets.documents.length > 0) {
+			ordered.push({
+				group: 'documents',
+				title: msg(fuselage, 'record.documentsGroup'),
+				items: buckets.documents
+			});
+		}
+		if (buckets.danger.length > 0) {
+			ordered.push({
+				group: 'danger',
+				title: msg(fuselage, 'record.dangerGroup'),
+				items: buckets.danger
+			});
+		}
+		return ordered;
+	});
+	const showRecordActions = $derived(recordActionGroups.length > 0);
 
 	function done(o: Outcome) {
 		const auto = latchedAutoSave || (autoSaveDelay !== null && mode !== 'create');
@@ -1632,7 +1895,6 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				)}{/if}
 		</span>
 	{/if}
-	{#if openState === null}{@render footer_actions?.()}{/if}
 	{#if draft !== null && matches && !autoEdit && (inEdit || mode === 'create')}<Problems
 			{ctx}
 			form={draft}
@@ -1696,17 +1958,6 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				</span>
 			{/snippet}
 		</Tooltip>
-	{:else if footer_actions !== undefined && openState === null && mode !== 'create' && exposure?.update !== undefined && (live === null || draft === null || draft.capabilities_state.status === 'loading')}
-		<!-- whether it may be edited is still being read: Edit's place is kept, so the page's own actions beside it do not move -->
-		<Button
-			variant="outline"
-			class="invisible min-w-[4.25rem] justify-center"
-			disabled
-			aria-hidden="true"
-			tabindex={-1}
-		>
-			{msg(fuselage, 'record.edit')}
-		</Button>
 	{:else if inEdit && draft !== null}
 		{@const idleSave = draft.resubmitting
 			? msg(fuselage, 'record.resubmit')
@@ -1743,20 +1994,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					);
 				}}
 			>
-				<Icon icon="lucide:undo-2" class="size-3.5" />{draft.has_saved_draft
-					? formText('discardLocalDraft')
-					: msg(fuselage, 'record.cancel')}
+				<Icon icon="lucide:undo-2" class="size-3.5" />{msg(fuselage, 'record.cancel')}
 			</Button>
-			{#if draft.can_save_draft}
-				<Button
-					variant="outline"
-					disabled={draft.pending || (!draft.dirty && !draft.has_saved_draft)}
-					onclick={() => saveAsDraft(draft)}
-					data-record-save-draft
-				>
-					<Icon icon="lucide:file-pen-line" class="size-3.5" />{formText('saveAsDraft')}
-				</Button>
-			{/if}
 			<Button
 				disabled={!draft.can_save || !draft.dirty || formDisabled}
 				onclick={() => fork(draft.submit())}
@@ -1793,34 +2032,29 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			role="group"
 			aria-label={formText('create')}
 		>
-			{#if draft.has_saved_draft}
-				<Button
-					variant="ghost"
-					disabled={draft.pending || formDisabled}
-					onclick={() => discardSavedDraft(draft)}
-					data-record-discard-draft
-				>
-					{formText('discardLocalDraft')}
-				</Button>
-			{:else}
-				<Button
-					variant="outline"
-					disabled={draft.pending || formDisabled}
-					onclick={() => draft.reset()}
-				>
-					{formText('clear')}
-				</Button>
-			{/if}
-			{#if draft.can_save_draft}
-				<Button
-					variant="outline"
-					disabled={draft.pending || formDisabled}
-					onclick={() => saveAsDraft(draft)}
-					data-record-save-draft
-				>
-					<Icon icon="lucide:file-pen-line" class="size-3.5" />{formText('saveAsDraft')}
-				</Button>
-			{/if}
+			<Button
+				variant="outline"
+				disabled={draft.pending || formDisabled || (!draft.dirty && !draft.has_saved_draft)}
+				onclick={() => {
+					fork(
+						confirm_action({
+							title: msg(fuselage, 'draft.discardConfirm'),
+							confirm_label: formText('discard'),
+							cancel_label: formText('cancel'),
+							destructive: true
+						}).pipe(
+							Effect.tap((confirmed) =>
+								Effect.sync(() => {
+									if (confirmed) discardSavedDraft(draft);
+								})
+							)
+						)
+					);
+				}}
+				data-record-discard-draft
+			>
+				{draft.restored ? formText('discardLocalDraft') : formText('clear')}
+			</Button>
 			<Button
 				disabled={!draft.can_save || formDisabled}
 				onclick={() => fork(draft.submit())}
@@ -1931,24 +2165,117 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 {/snippet}
 
 {#snippet tools()}
-	<!-- history scrubber beside full screen and close; pending approval shows its indicator on the trigger -->
-	{#if (live !== null && latest >= 1) || goneRequest !== null}
+	{@const hasHistory = (live !== null && latest >= 1) || goneRequest !== null}
+	<!-- single-record actions (single bolt) directly left of history scrubber, beside full screen and close -->
+	{#if showRecordActions || hasHistory}
 		<div class="flex items-center gap-0.5" data-record-tools>
-			<RecordTimeline
-				bind:shown={historyView}
-				held={requested}
-				row={live ?? {}}
-				{ctx}
-				{of}
-				{latest}
-				{viewing}
-				{history}
-				config={historyConfig}
-				approvals={requests.current ?? []}
-				{pending_approval}
-				onload={() => (wanted = true)}
-				onpick={pick}
-			/>
+			{#if showRecordActions}
+				<Popover.Root bind:open={recordActionsOpen}>
+					<Popover.Trigger>
+						{#snippet child({ props })}
+							<Button
+								{...props}
+								size="icon"
+								variant="ghost"
+								class="text-foreground/75 hover:text-foreground"
+								hint={msg(fuselage, 'record.actions')}
+								aria-label={msg(fuselage, 'record.actions')}
+								aria-busy={recordActionBusy}
+								data-record-actions
+							>
+								{#if recordActionBusy}
+									<Spinner class="size-3.5" label={msg(fuselage, 'view.running')} />
+								{:else}
+									<Glyph name="zap" class="size-4" />
+								{/if}
+							</Button>
+						{/snippet}
+					</Popover.Trigger>
+					<Popover.Content
+						align="end"
+						class="flex max-h-[min(70dvh,32rem)] w-[min(22rem,calc(100vw-1rem))] flex-col overflow-y-auto p-1.5"
+						data-record-actions-menu
+					>
+						{#each recordActionGroups as grp, gi (grp.group)}
+							{#if recordActionGroups.length > 1 || grp.group === 'danger'}
+								<p
+									class={[
+										'text-overline text-muted-foreground px-2 pb-1',
+										gi === 0 ? 'pt-1' : 'border-border mt-1 border-t pt-2'
+									]}
+									data-record-action-group={grp.group}
+								>
+									{grp.title}
+								</p>
+							{/if}
+							{#each grp.items as entry (entry.key)}
+								{@const item = entry.action}
+								{@const reason =
+									typeof item.disabled === 'string' && item.disabled.trim() !== ''
+										? item.disabled
+										: undefined}
+								{@const isDisabled =
+									item.disabled === true ||
+									reason !== undefined ||
+									Boolean(recordActionPending[entry.key])}
+								{@const busy = Boolean(recordActionPending[entry.key])}
+								{@const subtext = reason ?? item.description}
+								<button
+									type="button"
+									disabled={isDisabled}
+									aria-busy={busy}
+									data-record-action={entry.key}
+									class={[
+										'flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-55',
+										item.destructive
+											? 'text-destructive hover:bg-destructive/10'
+											: 'text-foreground hover:bg-accent'
+									]}
+									onclick={() => runRecordAction(item, entry.key)}
+								>
+									<span class="mt-0.5 grid size-4 shrink-0 place-items-center">
+										{#if busy}
+											<Spinner class="size-3.5" label={msg(fuselage, 'view.running')} />
+										{:else}
+											<Icon icon={item.icon} class="size-3.5 shrink-0" />
+										{/if}
+									</span>
+									<span class="flex min-w-0 flex-1 flex-col gap-0.5">
+										<span class="truncate font-medium">{item.label}</span>
+										{#if subtext}
+											<span
+												class={[
+													'text-[11px] leading-snug whitespace-normal',
+													reason !== undefined ? 'text-muted-foreground' : 'text-muted-foreground'
+												]}
+											>
+												{subtext}
+											</span>
+										{/if}
+									</span>
+								</button>
+							{/each}
+						{/each}
+					</Popover.Content>
+				</Popover.Root>
+			{/if}
+			{#if hasHistory}
+				<RecordTimeline
+					bind:shown={historyView}
+					held={requested}
+					row={live ?? {}}
+					{ctx}
+					{of}
+					{latest}
+					{viewing}
+					{history}
+					config={historyConfig}
+					approvals={requests.current ?? []}
+					{pending_approval}
+					onload={() => (wanted = true)}
+					onpick={pick}
+				/>
+			{/if}
 		</div>
 	{/if}
 {/snippet}
@@ -2250,7 +2577,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 						</span>{/if}
 					<div class="flex flex-nowrap items-center gap-x-2">
 						<div class="min-w-0 flex-1 overflow-hidden">{@render pageHead?.()}</div>
-						{#if owner}{@render tools()}{/if}
+						{#if owner || showRecordActions}{@render tools()}{/if}
 					</div>
 				</header>{/if}
 		{:else if toSheet === undefined}<header class="shrink-0">{@render frameHead()}</header>{/if}
@@ -2280,7 +2607,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			{:else}{@render content()}{/if}
 		</fieldset>
 		{#if !proposing}<footer
-				class="sheet-bleed flex min-h-11 shrink-0 flex-wrap items-center justify-end gap-2 border-t pt-1 md:min-h-12 md:pt-3"
+				class="sheet-bleed flex min-h-11 shrink-0 flex-nowrap items-center justify-end gap-2 border-t pt-1 md:min-h-12 md:pt-3"
 				data-record-foot
 			>
 				<fieldset disabled={viewing !== null || shownPast !== null} class="contents">

@@ -1264,53 +1264,44 @@ it.live('loading, readonly, missing and failed records retain one native footer'
 );
 
 it.live(
-	"Edit's place is kept beside a page's own action until whether it may be edited is read",
+	'header record_actions stays hidden while an approval is pending and returns once decided',
 	() =>
 		browser(async () => {
-			const asked = Promise.withResolvers<RecordCapabilities>();
-			const fixture = await fake(LIVE);
-			fixture.setCapabilities(() => asked.promise);
-			const target = await showFooter(fixture, { representation: 'decorated' });
-			await represented(target);
-			const kept = () =>
-				nativeFooter(target).querySelector('[data-native-action] ~ button[aria-hidden=true]');
-			assert.ok(kept(), 'the place is kept');
-			asked.resolve(nativeCapabilities);
-			await vi.waitFor(() =>
-				assert.ok(kept() === null && edit(target) !== undefined, 'Edit takes it')
-			);
+			const buttons = async (request: Parameters<typeof approvalView>[0]) => {
+				const target = await showFooter(await fake(LIVE, [request]), {
+					representation: 'decorated'
+				});
+				await represented(target);
+				return {
+					footer: [...nativeFooter(target).querySelectorAll('button')].map(
+						(b) => textOf(b).trim() || b.getAttribute('aria-label')
+					),
+					hasHeaderActions: target.querySelector('[data-record-actions]') !== null
+				};
+			};
+			const moves = [
+				{ decision: 'approve', reason: 'optional' },
+				{ decision: 'reject', reason: 'required' }
+			] as const;
+			const pending = await buttons({ id: 'mine', moves });
+			assert.deepEqual(pending.footer, ['Approve', 'Reject']);
+			assert.equal(pending.hasHeaderActions, false);
+			// one who decides nothing is told the record is held
+			const theirs = await buttons({ id: 'theirs' });
+			assert.equal(theirs.footer.length, 1);
+			assert.equal(theirs.hasHeaderActions, false);
+			// asked for changes, whoever raised it edits and saves; header record_actions waits for the decision still
+			const back = await buttons({ id: 'back', status: 'ChangesRequested', mine: true });
+			assert.deepEqual(back.footer, ['Edit']);
+			assert.equal(back.hasHeaderActions, false);
+			const done = await buttons({ id: 'done', status: 'Approved', moves: [] });
+			assert.deepEqual(done.footer, ['Edit']);
+			assert.equal(done.hasHeaderActions, true);
 		})
 );
 
-it.live('while a request waits to be decided the footer holds its decision alone', () =>
-	browser(async () => {
-		const buttons = async (request: Parameters<typeof approvalView>[0]) => {
-			const target = await showFooter(await fake(LIVE, [request]), { representation: 'decorated' });
-			await represented(target);
-			return [...nativeFooter(target).querySelectorAll('button')].map(
-				(b) => textOf(b).trim() || b.getAttribute('aria-label')
-			);
-		};
-		const moves = [
-			{ decision: 'approve', reason: 'optional' },
-			{ decision: 'reject', reason: 'required' }
-		] as const;
-		assert.deepEqual(await buttons({ id: 'mine', moves }), ['Approve', 'Reject']);
-		// one who decides nothing is told the record is held
-		assert.equal((await buttons({ id: 'theirs' })).length, 1);
-		// asked for changes, whoever raised it edits and saves; the page's own actions wait for the decision still
-		assert.deepEqual(await buttons({ id: 'back', status: 'ChangesRequested', mine: true }), [
-			'Edit'
-		]);
-		assert.deepEqual(await buttons({ id: 'done', status: 'Approved', moves: [] }), [
-			'Native action',
-			'Edit'
-		]);
-	})
-);
-
 it.live(
-	'raw and decorated registered representations share one native frame and footer across tabs',
+	'raw and decorated registered representations share one native frame, header actions, and footer across tabs',
 	() =>
 		browser(async () => {
 			for (const representation of ['raw', 'decorated'] as const) {
@@ -1329,7 +1320,12 @@ it.live(
 						'Authored job'
 					);
 					assert.match(textOf(foot), /Authored footer/);
-					element<HTMLButtonElement>(foot, '[data-native-action]').click();
+					const trigger = element<HTMLButtonElement>(target, '[data-record-actions]');
+					assert.ok(trigger.querySelector('[data-icon="zap"]'));
+					trigger.click();
+					await settle();
+					element<HTMLButtonElement>(document, '[data-record-action="native-action"]').click();
+					await settle();
 					assert.equal(actions, 1);
 					const tabs = [...target.querySelectorAll<HTMLButtonElement>('[role=tab]')];
 					required(tabs.find((tab) => textOf(tab).trim() === 'Extra detail')).click();
@@ -1356,23 +1352,29 @@ const past = async (target: HTMLElement) => {
 	assert.equal(edit(target), undefined);
 	assert.equal(target.querySelector('[data-record-toggle]'), null);
 };
-it.live('registered historical content and footer actions are readonly', () =>
-	browser(async () => {
-		let actions = 0;
-		const target = await showFooter(await fake(LIVE), { on_native_action: () => actions++ });
-		await represented(target);
-		const action = () => element<HTMLButtonElement>(nativeFooter(target), '[data-native-action]');
-		action().click();
-		assert.equal(actions, 1);
-		await past(target);
-		assert.equal(disabled(action()), true);
-		element<HTMLButtonElement>(target, '[data-record-back]').click();
-		await settle();
-		await represented(target);
-		assert.equal(disabled(action()), false);
-		action().click();
-		assert.equal(actions, 2);
-	})
+it.live(
+	'registered historical content hides header record_actions until returning to current',
+	() =>
+		browser(async () => {
+			let actions = 0;
+			const target = await showFooter(await fake(LIVE), { on_native_action: () => actions++ });
+			await represented(target);
+			const runAction = async () => {
+				element<HTMLButtonElement>(target, '[data-record-actions]').click();
+				await settle();
+				element<HTMLButtonElement>(document, '[data-record-action="native-action"]').click();
+				await settle();
+			};
+			await runAction();
+			assert.equal(actions, 1);
+			await past(target);
+			assert.equal(target.querySelector('[data-record-actions]'), null);
+			element<HTMLButtonElement>(target, '[data-record-back]').click();
+			await settle();
+			await represented(target);
+			await runAction();
+			assert.equal(actions, 2);
+		})
 );
 it.live('an approval decision stays enabled while a past version is shown', () =>
 	browser(async () => {
@@ -1469,7 +1471,9 @@ it.live(
 				target.dispatchEvent(
 					new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })
 				);
-			assert.deepEqual(buttons(), ['Native action', 'Book']);
+			assert.deepEqual(buttons(), ['Book']);
+			// Native action moved out of footer into header single-bolt (`zap`) menu
+			assert.ok(target.querySelector('[data-record-actions]'));
 			element<HTMLButtonElement>(nativeFooter(target), '[data-record-save]').click();
 			assert.deepEqual(booked, ['book']);
 			save();

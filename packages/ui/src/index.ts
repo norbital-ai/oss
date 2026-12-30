@@ -41,7 +41,7 @@ export {
 /** A workspace metric's measured trend, with shared units and optional capacity lines. */
 export { default as UsageChart, format_metric_value } from './chart/UsageChart.svelte';
 export { default as CustomView } from './model/CustomView.svelte';
-export type { RecordTab, RecordHistoryConfig } from './record/RecordShell.svelte';
+export type { RecordAction, RecordTab, RecordHistoryConfig } from './record/RecordShell.svelte';
 export type { ApprovalView } from './client/contract.js';
 export type { AutomationInputOf, AutomationKey, InsertOf, RecordOf, RowOf } from './model/types.js';
 export type { SourceColumns, SourceRow, ViewSource } from './model/types.js';

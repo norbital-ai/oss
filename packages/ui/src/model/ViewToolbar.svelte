@@ -1795,7 +1795,7 @@
 									data-view-actions
 								>
 									{#if pending}<Spinner label={msg(words, 'view.running')} />{:else}<Glyph
-											name={narrowViewport.current ? 'more' : 'zap'}
+											name={narrowViewport.current ? 'more' : 'zaps'}
 											class="size-3.5 pointer-coarse:size-[18px]"
 										/>{/if}
 								</Button>

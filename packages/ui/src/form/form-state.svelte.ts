@@ -162,8 +162,10 @@ export class FormState {
 	#storageKey: string | undefined;
 	#localDraft: LocalDraftTarget | undefined;
 	#draftPrefill: Row;
-	#explicitDraft = $state(false);
+	#hasSavedDraft = $state(false);
 	#savedAt = $state<string | null>(null);
+	/** `true` once the user has performed a real edit or restored an existing draft (prevents initial derive sync from dirtying an untouched form). */
+	#userEdited = false;
 	/** Fields the row's state lock leaves read-only (advice; the host enforces). */
 	locked: (field: string) => boolean;
 	/** Other writes the view's edits leave (`{ 'model.verb': rows }`), sent in this form's act: one Save commits the view. */
@@ -174,11 +176,21 @@ export class FormState {
 			Object.entries(this.extra()).filter(([, rows]) => !Array.isArray(rows) || rows.length > 0)
 		)
 	);
-	readonly dirty = $derived(
-		Object.keys(changed(this.base, this.values)).length > 0 ||
-			Object.values(this.children).some((operations) => operations.length > 0) ||
-			Object.keys(this.extra_acts).length > 0
+	readonly #dirtyChildren = $derived(
+		[...new Set([...Object.keys(this.children), ...Object.keys(this.#opened_children)])].some(
+			(relation) =>
+				!equal_json(this.children[relation] ?? [], this.#opened_children[relation] ?? [])
+		)
 	);
+	get dirty(): boolean {
+		return (
+			Object.keys(changed(this.base, this.values)).length > 0 ||
+			(this.purpose.kind === 'proposal'
+				? Object.values(this.children).some((operations) => operations.length > 0)
+				: this.#dirtyChildren) ||
+			Object.keys(this.extra_acts).length > 0
+		);
+	}
 	/** Whether the person changed what a proposal opened with. */
 	readonly edited = $derived(
 		Object.keys(changed({ ...this.base, ...this.#opened }, this.values)).length > 0 ||
@@ -336,75 +348,13 @@ export class FormState {
 	get draft_id(): string | undefined {
 		return this.#localDraft?.id;
 	}
-	/** Whether this form is backed by an explicitly saved local draft (visible in tables/row accents). */
+	/** Whether this form currently holds an auto-saved local draft visible in tables, boards, and row accents. */
 	get has_saved_draft(): boolean {
-		return this.#explicitDraft;
+		return this.#hasSavedDraft;
 	}
-	/** ISO timestamp of the last explicit local draft save, or `null`. */
+	/** ISO timestamp of the last local draft save, or `null`. */
 	get saved_draft_at(): string | null {
 		return this.#savedAt;
-	}
-	/** Whether this form can save an explicit local draft right now. */
-	get can_save_draft(): boolean {
-		return (
-			this.purpose.kind === 'save' &&
-			this.#localDraft !== undefined &&
-			this.spec.readonly !== true &&
-			this.mode !== 'view'
-		);
-	}
-
-	/** Explicitly saves this draft to local browser storage so it surfaces in tables and row accents. */
-	save_draft(): LocalDraft | null {
-		if (!this.can_save_draft || this.#localDraft === undefined) return null;
-		const now = new Date().toISOString();
-		const diff = changed(this.base, this.values);
-		const values =
-			this.#localDraft.kind === 'create'
-				? {
-						...Object.fromEntries(Object.entries(this.values).filter(([, v]) => v !== null)),
-						...diff
-					}
-				: diff;
-		const children = Object.fromEntries(
-			Object.entries(this.children).filter(([, operations]) => operations.length > 0)
-		);
-		const overrides = [...this.#overridden].sort();
-		const previousId = this.#localDraft.id;
-		const targetId =
-			this.#localDraft.kind === 'create' && previousId === 'default' ? randomId() : previousId;
-		const draft: LocalDraft = {
-			id: targetId,
-			kind: this.#localDraft.kind,
-			actor: this.#localDraft.actor,
-			model: this.#localDraft.model,
-			...(this.#localDraft.kind === 'update' ? { record_id: targetId } : {}),
-			prefill: this.#draftPrefill,
-			values,
-			children,
-			...(overrides.length > 0 ? { overrides } : {}),
-			saved_at: now,
-			explicit: true
-		};
-		if (!saveLocalDraft(draft)) return null;
-		if (targetId !== previousId) {
-			deleteLocalDraft(
-				this.#localDraft.actor,
-				this.#localDraft.model,
-				this.#localDraft.kind,
-				previousId
-			);
-			this.#localDraft = { ...this.#localDraft, id: targetId };
-			this.#storageKey = draftStorageKey(
-				this.#localDraft.actor,
-				this.#localDraft.model,
-				this.#localDraft.kind,
-				targetId
-			);
-		}
-		this.#explicitDraft = true;
-		this.#savedAt = now;
-		return draft;
 	}
 
 	/** Removes any saved local draft for this form and resets its fields. */
@@ -440,8 +390,9 @@ export class FormState {
 			if (saved.overrides !== undefined) {
 				this.#overridden = new Set(saved.overrides);
 			}
-			this.#explicitDraft = saved.explicit;
+			this.#hasSavedDraft = true;
 			this.#savedAt = saved.saved_at;
+			this.#userEdited = true;
 			this.restored = true;
 			return;
 		}
@@ -472,6 +423,7 @@ export class FormState {
 				this.#overridden = new Set(
 					overrides.filter((name): name is string => typeof name === 'string')
 				);
+			this.#userEdited = true;
 			this.restored = true;
 		} catch (cause) {
 			// a draft from an older build or another origin: log and drop the corrupt entry
@@ -494,9 +446,8 @@ export class FormState {
 		const overrides = [...this.#overridden].sort();
 		if (this.#localDraft !== undefined) {
 			if (
-				!this.#explicitDraft &&
 				Object.keys(diff).length === 0 &&
-				Object.keys(children).length === 0 &&
+				!this.#dirtyChildren &&
 				overrides.length === 0 &&
 				Object.keys(this.#child_seeds).length === 0
 			) {
@@ -506,29 +457,57 @@ export class FormState {
 					this.#localDraft.kind,
 					this.#localDraft.id
 				);
+				this.#hasSavedDraft = false;
+				this.#savedAt = null;
 				return;
 			}
+			const previousId = this.#localDraft.id;
+			const targetId =
+				this.#localDraft.kind === 'create' &&
+				previousId === 'default' &&
+				this.#localDraft.on_id !== undefined
+					? randomId()
+					: previousId;
+			if (targetId !== previousId) {
+				deleteLocalDraft(
+					this.#localDraft.actor,
+					this.#localDraft.model,
+					this.#localDraft.kind,
+					previousId
+				);
+				this.#localDraft = { ...this.#localDraft, id: targetId };
+				this.#storageKey = draftStorageKey(
+					this.#localDraft.actor,
+					this.#localDraft.model,
+					this.#localDraft.kind,
+					targetId
+				);
+				this.#localDraft.on_id?.(targetId);
+			}
 			const values =
-				this.#explicitDraft && this.#localDraft.kind === 'create'
+				this.#localDraft.kind === 'create'
 					? {
 							...Object.fromEntries(Object.entries(this.values).filter(([, v]) => v !== null)),
 							...diff
 						}
 					: diff;
 			const now = new Date().toISOString();
-			saveLocalDraft({
-				id: this.#localDraft.id,
+			const ok = saveLocalDraft({
+				id: targetId,
 				kind: this.#localDraft.kind,
 				actor: this.#localDraft.actor,
 				model: this.#localDraft.model,
-				...(this.#localDraft.kind === 'update' ? { record_id: this.#localDraft.id } : {}),
+				...(this.#localDraft.kind === 'update' ? { record_id: targetId } : {}),
 				prefill: this.#draftPrefill,
 				values,
 				children,
 				...(overrides.length > 0 ? { overrides } : {}),
-				saved_at: this.#explicitDraft ? (this.#savedAt ?? now) : now,
-				explicit: this.#explicitDraft
+				saved_at: now
 			});
+			if (ok) {
+				this.#hasSavedDraft = true;
+				this.#savedAt = now;
+			}
 			return;
 		}
 		const storage = this.#storage();
@@ -611,7 +590,11 @@ export class FormState {
 			}
 	}
 	edit(): void {
-		if (!this.spec.readonly && this.mode === 'view') transitionLayout(() => (this.mode = 'edit'));
+		if (!this.spec.readonly && this.mode === 'view') {
+			this.#settledDerives.clear();
+			this.#userEdited = this.#hasSavedDraft;
+			transitionLayout(() => (this.mode = 'edit'));
+		}
 	}
 	view(): void {
 		if (this.purpose.kind === 'proposal') return;
@@ -744,6 +727,7 @@ export class FormState {
 		)
 			return;
 		const changedValue = !equal_json(this.values[name] ?? null, value ?? null);
+		if (changedValue) this.#userEdited = true;
 		if (changedValue && this.#derivationEnabled(name) && !this.#overridden.has(name)) {
 			this.#settledDerives.add(name);
 			this.#overridden = new Set([...this.#overridden, name]);
@@ -764,7 +748,7 @@ export class FormState {
 		this.#persist();
 	}
 	/** Internal/derived write: updates the field value without marking it manually overridden or touched. */
-	set_derived(name: string, value: Value): void {
+	set_derived(name: string, value: Value, initial = false): void {
 		if (
 			this.spec.readonly ||
 			this.spec.fields.find((f) => f.name === name)?.readonly ||
@@ -772,6 +756,15 @@ export class FormState {
 		)
 			return;
 		if (equal_json(this.values[name] ?? null, value ?? null)) return;
+		if (initial && !this.#userEdited) {
+			// Initial derive sync on an untouched edit form must never mutate stored values (including null) or dirty the form.
+			if (this.mode === 'edit') return;
+			// On an untouched create form, seat initial derived defaults into both base and values without persisting a blank draft.
+			if (!this.#touched.has(name)) this.#opened = { ...this.#opened, [name]: value };
+			this.base[name] = value;
+			this.values[name] = value;
+			return;
+		}
 		if (this.#refused) this.#clearRefusal();
 		if (!this.#touched.has(name)) this.#opened = { ...this.#opened, [name]: value };
 		this.values[name] = value;
@@ -820,7 +813,7 @@ export class FormState {
 		if (initialMode === 'manual') return true;
 		if (initialMode === 'match') {
 			const current = this.values[name] ?? null;
-			return current !== null && !equal_json(current, computed);
+			return !equal_json(current, computed);
 		}
 		return false;
 	}
@@ -858,14 +851,17 @@ export class FormState {
 					continue;
 				const next = spec.fn(this);
 				if (next === undefined) continue;
-				if (!this.#settledDerives.has(name)) {
+				const wasSettled = this.#settledDerives.has(name);
+				if (!wasSettled) {
 					this.#settledDerives.add(name);
 					if (this.#startsDetached(name, spec, next)) {
 						this.#overridden = new Set([...this.#overridden, name]);
 						continue;
 					}
 				}
-				untrack(() => this.set_derived(name, next));
+				untrack(() =>
+					this.set_derived(name, next, !wasSettled || (this.mode === 'create' && !this.#userEdited))
+				);
 			}
 		} finally {
 			this.#deriveDepth--;
@@ -875,12 +871,14 @@ export class FormState {
 	detach_derive(name: string): void {
 		this.#settledDerives.add(name);
 		if (this.#overridden.has(name)) return;
+		this.#userEdited = true;
 		this.#overridden = new Set([...this.#overridden, name]);
 		this.#persist();
 	}
 	/** Clears a manual override on `name` and immediately snaps back to live tracking. */
 	reattach_derive(name: string): void {
 		this.#settledDerives.add(name);
+		this.#userEdited = true;
 		if (this.#overridden.has(name)) {
 			const nextSet = new Set(this.#overridden);
 			nextSet.delete(name);
@@ -952,7 +950,10 @@ export class FormState {
 			operations.some((operation) => input[operation.action] === undefined)
 		)
 			throw new Error('This child operation is not declared by the parent input.');
-		if (this.children[relation] !== operations) this.#clearRefusal();
+		const previous = this.children[relation] ?? [];
+		if (equal_json(previous, operations)) return;
+		this.#clearRefusal();
+		if (operations.length > 0) this.#userEdited = true;
 		this.children = { ...this.children, [relation]: operations };
 		this.#persist();
 	}
@@ -960,10 +961,18 @@ export class FormState {
 	opened_children(relation: string): readonly ChildOperation[] {
 		return this.#opened_children[relation] ?? [];
 	}
-	/** Queues a proposal's children as their own editor writes them, which is no edit of the person's. */
+	/** Queues initial or proposed children as their own editor writes them, which is no edit of the person's. */
 	open_children(relation: string, operations: readonly ChildOperation[]): void {
-		this.#opened_children = { ...this.#opened_children, [relation]: operations };
-		this.queue_children(relation, operations);
+		const input = this.spec.children?.[relation];
+		if (
+			input === undefined ||
+			operations.some((operation) => input[operation.action] === undefined)
+		)
+			throw new Error('This child operation is not declared by the parent input.');
+		if (this.purpose.kind === 'proposal' || !this.#hasSavedDraft) {
+			this.#opened_children = { ...this.#opened_children, [relation]: operations };
+		}
+		this.children = { ...this.children, [relation]: operations };
 	}
 	validate(): boolean {
 		this.submitted = true;
@@ -1163,6 +1172,7 @@ export class FormState {
 		this.submitted = false;
 		this.#touched = new Set();
 		this.#settledDerives.clear();
+		this.#userEdited = false;
 		this.notice = null;
 		this.run = null;
 		this.#startAttempt = undefined;
@@ -1174,7 +1184,7 @@ export class FormState {
 	}
 
 	#clearStorage(): void {
-		this.#explicitDraft = false;
+		this.#hasSavedDraft = false;
 		this.#savedAt = null;
 		if (this.#localDraft !== undefined) {
 			deleteLocalDraft(

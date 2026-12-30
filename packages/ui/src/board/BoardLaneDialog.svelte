@@ -16,6 +16,7 @@
 	import ToolbarSearch from '../model/toolbar/ToolbarSearch.svelte';
 	import { msg } from '../text/messages.js';
 	import type { BoardProps } from './Board.svelte';
+	import type { LocalDraft } from '../form/local-drafts.kernel.js';
 	import BoardLane from './BoardLane.svelte';
 
 	let {
@@ -34,7 +35,8 @@
 		selected,
 		on_select,
 		on_change,
-		on_open
+		on_open,
+		drafts = []
 	}: Pick<BoardProps<C>, 'ctx' | 'of' | 'card'> & {
 		label: string;
 		/** The lane dot's tone class, or null. */
@@ -53,6 +55,8 @@
 		on_select: (id: RowOf<C>['id'], on: boolean) => void;
 		on_change: () => void;
 		on_open: (id: string) => void;
+		/** Local create drafts flushed to the top of this lane. */
+		drafts?: readonly LocalDraft[];
 	} = $props();
 	const fuselage = $derived(fuselage_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
@@ -137,6 +141,7 @@
 				{on_select}
 				{on_change}
 				{on_open}
+				{drafts}
 				grid
 			/>
 		</div>

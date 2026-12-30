@@ -294,7 +294,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	import { use_held_changes } from '../approval/changed.svelte.js';
 	import {
 		draftAsTableRow,
-		matchesDraftWhere,
+		matchesDraftPartition,
 		resolveRowAccentState,
 		type LocalDraft,
 		type LocalDraftMeta
@@ -1070,7 +1070,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 				? { kind: 'ready', value: pageState.value.rows }
 				: pageState
 	);
-	// ── local browser drafts: explicitly saved creates surface as rows on page 1; edits accent existing rows ──
+	// ── local browser drafts: auto-saved creates flush unfiltered to page 1 top; edits accent existing rows ──
 	const draftDefaults = $derived.by((): Record<string, KindValue> => {
 		const out: Record<string, KindValue> = {};
 		for (const [f, k] of Object.entries(exposed?.fields ?? {})) {
@@ -1079,18 +1079,15 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		return out;
 	});
 	const rawCreateDrafts = $derived(
-		kind === 'model' && model !== '' && back.length === 0 && st.after === null && probe === null
+		kind === 'model' && model !== '' && back.length === 0 && st.after === null
 			? localCreateDrafts(client?.actor, model)
 			: []
 	);
 	const matchingDrafts = $derived.by(() => {
 		const fixedScope = and(where, hidden_where);
 		return rawCreateDrafts.flatMap((draft) => {
+			if (!matchesDraftPartition(draft, fixedScope)) return [];
 			const row = draftAsTableRow(draft, draftDefaults);
-			if (!matchesDraftWhere(row, fixedScope)) return [];
-			if (vs.rows.length > 0 && !matches(row, { t: 'group', join: 'and', of: vs.rows }, vs.clock))
-				return [];
-			if (st.q.trim() !== '' && searchRows([row], st.q, fields).length === 0) return [];
 			return [{ draft, row }];
 		});
 	});
@@ -4315,7 +4312,10 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 												</td>
 											{/if}
 											{#if hasActions}
-												<td class={['z-[1]', ACTS_EDGE]} data-row-actions>
+												<td
+													class={['z-[3] has-[[aria-expanded=true]]:z-[20]', ACTS_EDGE]}
+													data-row-actions
+												>
 													<RowMenu
 														{ctx}
 														actions={[
@@ -5391,7 +5391,10 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 												</td>
 											{/if}
 											{#if hasActions}
-												<td class={['z-[1]', ACTS_EDGE]} data-row-actions>
+												<td
+													class={['z-[3] has-[[aria-expanded=true]]:z-[20]', ACTS_EDGE]}
+													data-row-actions
+												>
 													<RowMenu {ctx} actions={rowMenu(row)} />
 													<ApprovalAccent {ctx} {row} draft={editDraft} />
 												</td>

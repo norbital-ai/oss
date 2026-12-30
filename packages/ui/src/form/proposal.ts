@@ -26,6 +26,8 @@ export type LocalDraftTarget = {
 	readonly kind: 'create' | 'update';
 	readonly id: string;
 	readonly prefill: Row;
+	/** Called when an unsaved create form allocates its persistent draft id on first real edit. */
+	readonly on_id?: (id: string) => void;
 };
 
 /** What a form is for: a draft of the person's own, which it saves, or a proposal, which its host sends once approved. */
@@ -34,7 +36,7 @@ export type FormPurpose =
 			readonly kind: 'save';
 			/** Where the unsaved draft waits in this browser; none keeps no draft. */
 			readonly draft?: string | undefined;
-			/** Structured local draft slot enabling multi-create drafts and explicit Save as draft. */
+			/** Structured local draft slot enabling auto-saved multi-create and per-record edit drafts. */
 			readonly local?: LocalDraftTarget | undefined;
 	  }
 	| ({ readonly kind: 'proposal' } & Proposal);

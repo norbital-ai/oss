@@ -16,7 +16,11 @@ gives the form its model, mode, row and values; every other `Form` prop passes t
 	import type { FormState } from '../form/form-state.svelte.js';
 	import type { ModelKey } from '../model/types.js';
 	import type { RunsForProps } from '../runs/RunsFor.svelte';
-	import RecordShell, { type RecordHistoryConfig, type RecordTab } from './RecordShell.svelte';
+	import RecordShell, {
+		type RecordAction,
+		type RecordHistoryConfig,
+		type RecordTab
+	} from './RecordShell.svelte';
 	import type { RecordView } from './types.js';
 
 	let {
@@ -24,6 +28,7 @@ gives the form its model, mode, row and values; every other `Form` prop passes t
 		view,
 		subtitle,
 		actions,
+		record_actions,
 		trailing,
 		tabs,
 		runs,
@@ -39,6 +44,8 @@ gives the form its model, mode, row and values; every other `Form` prop passes t
 		subtitle?: readonly string[];
 		/** Placed in the record header. */
 		actions?: Snippet;
+		/** Single-record actions hoisted into the header single-bolt (`zap`) menu beside History. */
+		record_actions?: readonly RecordAction[];
 		/** Beside the label in the chrome. */
 		trailing?: Snippet;
 		/** Authored tabs after the record's own. */
@@ -67,6 +74,7 @@ gives the form its model, mode, row and values; every other `Form` prop passes t
 	{...record === null ? { values } : { id: record.id }}
 	{...subtitle === undefined ? {} : { subtitle }}
 	{...actions === undefined ? {} : { actions }}
+	{...record_actions === undefined ? {} : { record_actions }}
 	{...trailing === undefined ? {} : { trailing }}
 	{...tabs === undefined ? {} : { tabs }}
 	{...runs === undefined ? {} : { runs }}

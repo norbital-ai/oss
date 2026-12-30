@@ -1,13 +1,14 @@
 <!--
 @component
-The right-hand interactive accent tab a list row or card carries while an open approval request (`$approval`) or a
-saved local draft (`$draft` / `draft`) applies to the record. Appears as a crisp 4px edge rail at rest and glides open
-on hover, keyboard focus, or tap to reveal the record's current state without causing layout shift. Its container is
-`relative` or `sticky`.
+The right-hand interactive accent tab a list row or card carries while an open approval request (`$approval`) or an
+auto-saved local draft (`$draft` / `draft`) applies to the record. Appears as a crisp 4px edge rail at rest and reveals
+a top-layer portaled pill on hover, keyboard focus, or tap without clipping behind sticky columns or bleeding into the
+row menu hit area. Its container is `relative` or `sticky`.
 -->
 <script lang="ts">
 	import type { UiContext } from '../client/contract.js';
 	import { fuselage_of } from '../client/context.js';
+	import { portal } from '../behaviors/index.js';
 	import { format } from '../kinds/kind.js';
 	import Icon from '../primitives/icon/iconify.svelte';
 	import { msg } from '../text/messages.js';
@@ -28,7 +29,7 @@ on hover, keyboard focus, or tap to reveal the record's current state without ca
 		ctx: UiContext;
 		/** The row or card as read, including host `$approval` or synthetic `$draft`. */
 		row: unknown;
-		/** Optional explicitly saved local draft metadata for an existing record row. */
+		/** Optional auto-saved local draft metadata for an existing record row. */
 		draft?: LocalDraftMeta | null;
 	} = $props();
 
@@ -41,7 +42,20 @@ on hover, keyboard focus, or tap to reveal the record's current state without ca
 	let hovered = $state(false);
 	let focused = $state(false);
 	let rootEl = $state.raw<HTMLButtonElement | null>(null);
+	let anchor = $state.raw<{ readonly top: number; readonly right: number } | null>(null);
 	const revealed = $derived(pinned || hovered || focused);
+
+	function measureAnchor(): void {
+		if (rootEl === null || typeof window === 'undefined') {
+			anchor = null;
+			return;
+		}
+		const rect = rootEl.getBoundingClientRect();
+		anchor = {
+			top: rect.top + rect.height / 2,
+			right: Math.max(0, window.innerWidth - rect.right)
+		};
+	}
 
 	const shortLabel = $derived.by(() => {
 		if (accent === null) return '';
@@ -151,6 +165,24 @@ on hover, keyboard focus, or tap to reveal the record's current state without ca
 	});
 
 	$effect(() => {
+		if (!revealed || typeof window === 'undefined') {
+			anchor = null;
+			return;
+		}
+		measureAnchor();
+		const dismissOnScroll = () => {
+			hovered = false;
+			pinned = false;
+		};
+		window.addEventListener('scroll', dismissOnScroll, true);
+		window.addEventListener('resize', measureAnchor);
+		return () => {
+			window.removeEventListener('scroll', dismissOnScroll, true);
+			window.removeEventListener('resize', measureAnchor);
+		};
+	});
+
+	$effect(() => {
 		if (!pinned || typeof window === 'undefined') return;
 		const onDown = (event: PointerEvent) => {
 			if (rootEl !== null && event.target instanceof Node && !rootEl.contains(event.target)) {
@@ -167,17 +199,23 @@ on hover, keyboard focus, or tap to reveal the record's current state without ca
 		bind:this={rootEl}
 		type="button"
 		class={[
-			'group/accent pointer-events-auto absolute inset-y-0 right-0 flex w-2.5 cursor-pointer items-center justify-end outline-none before:absolute before:inset-y-0 before:-left-2.5 before:right-0 before:content-[""]',
-			revealed ? 'z-[8]' : 'z-[5]'
+			'group/accent pointer-events-auto absolute inset-y-0 right-0 flex w-2 cursor-pointer items-center justify-end outline-none',
+			revealed ? 'z-[20]' : 'z-[5]'
 		]}
 		aria-label={detailText}
 		aria-expanded={revealed}
 		title={detailText}
 		data-approval={approval?.status}
 		data-record-accent={accent}
-		onmouseenter={() => (hovered = true)}
+		onmouseenter={() => {
+			hovered = true;
+			measureAnchor();
+		}}
 		onmouseleave={() => (hovered = false)}
-		onfocus={() => (focused = true)}
+		onfocus={() => {
+			focused = true;
+			measureAnchor();
+		}}
 		onblur={() => {
 			focused = false;
 			pinned = false;
@@ -185,6 +223,7 @@ on hover, keyboard focus, or tap to reveal the record's current state without ca
 		onclick={(e) => {
 			e.stopPropagation();
 			pinned = !pinned;
+			if (pinned) measureAnchor();
 		}}
 		onkeydown={(e) => {
 			if (e.key === 'Escape' && pinned) {
@@ -201,16 +240,22 @@ on hover, keyboard focus, or tap to reveal the record's current state without ca
 			]}
 			aria-hidden="true"
 		></span>
-		<span
-			class={[
-				'pointer-events-none flex h-full max-h-7 items-center gap-1 rounded-l-md px-2 text-[11px] leading-none font-medium whitespace-nowrap shadow-sm transition-[transform,opacity] duration-150 ease-out motion-reduce:transition-none',
-				tabClass,
-				revealed ? 'translate-x-0 opacity-100' : 'translate-x-2 opacity-0'
-			]}
-			data-accent-tab
-		>
-			<Icon icon={iconName} class="size-3 shrink-0" />
-			<span>{shortLabel}</span>
-		</span>
 	</button>
+	{#if revealed && anchor !== null}
+		<div {@attach portal()} class="contents">
+			<span
+				class={[
+					'pointer-events-none fixed z-50 flex h-7 -translate-y-1/2 items-center gap-1 rounded-l-md px-2 text-[11px] leading-none font-medium whitespace-nowrap shadow-md',
+					tabClass
+				]}
+				style:top="{anchor.top}px"
+				style:right="{anchor.right}px"
+				data-accent-tab
+				data-record-accent-pill={accent}
+			>
+				<Icon icon={iconName} class="size-3 shrink-0" />
+				<span>{shortLabel}</span>
+			</span>
+		</div>
+	{/if}
 {/if}

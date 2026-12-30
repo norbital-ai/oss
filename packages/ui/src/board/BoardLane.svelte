@@ -2,6 +2,7 @@
 	import type { Json, ReadError, UiContext } from '../client/contract.js';
 	import type { ModelKey, RowOf, Values } from '../model/types.js';
 	import type { BoardProps } from './Board.svelte';
+	import type { LocalDraft } from '../form/local-drafts.kernel.js';
 
 	/** Props of one kanban lane: its query scope, card shape, selection callbacks and optional expanded grid layout. */
 	export type BoardLaneProps<C extends ModelKey> = Pick<BoardProps<C>, 'ctx' | 'of' | 'card'> & {
@@ -31,6 +32,8 @@
 		on_open?: (id: string) => void;
 		/** The other lanes a card may move to, where a finger cannot drag it. */
 		moves?: readonly { label: string; move: (id: string) => void }[];
+		/** Local create drafts flushed to the top of this lane. */
+		drafts?: readonly LocalDraft[];
 	};
 </script>
 
@@ -43,7 +46,12 @@
 	import { untrack } from 'svelte';
 	import ApprovalAccent from '../approval/ApprovalAccent.svelte';
 	import { approvalOf, approvalText } from '../approval/row.js';
-	import { localEditDraftOf } from '../form/local-drafts.svelte.js';
+	import { draftAsTableRow } from '../form/local-drafts.kernel.js';
+	import { deleteLocalDraft, localEditDraftOf } from '../form/local-drafts.svelte.js';
+	import Badge from '../primitives/badge/badge.svelte';
+	import RowMenu from '../table/RowMenu.svelte';
+	import { toast } from '../toast/toast.svelte.js';
+	import { label, lowerLead, msg, singular } from '../text/messages.js';
 	import { watch as watchSource } from '../behaviors/index.js';
 	import Translated from '../cell/Translated.svelte';
 	import Value from '../cell/Value.svelte';
@@ -62,7 +70,6 @@
 	import { mapped, queryState, type ReadState } from '../read/state.js';
 	import { open_record } from '../record/navigation.js';
 	import { label_wave, labelled, listRequest, refOf, unref } from '../relations/select.js';
-	import { label, msg } from '../text/messages.js';
 	import BoardEmptyLane from './BoardEmptyLane.svelte';
 
 	type CardRow = RowOf<C> & Values;
@@ -82,7 +89,8 @@
 		on_change,
 		grid = false,
 		on_open,
-		moves
+		moves,
+		drafts = []
 	}: BoardLaneProps<C> = $props();
 
 	const fuselage = $derived(fuselage_of(ctx));
@@ -93,6 +101,16 @@
 		(touch.current || noHover.current) && moves !== undefined && moves.length > 0
 	);
 	const open = (id: string) => (on_open ? on_open(id) : open_record(of, id));
+	const openDraft = (draft: LocalDraft) =>
+		open_record(of, 'new', {
+			draft: draft.id,
+			...(Object.keys(draft.prefill).length > 0 ? { values: draft.prefill } : {})
+		});
+	const discardDraft = (draft: LocalDraft) => {
+		deleteLocalDraft(fuselage.actor, of, 'create', draft.id);
+		toast.success(msg(fuselage, 'draft.discarded'));
+	};
+	const draftEntries = $derived(drafts.map((draft) => ({ draft, row: draftAsTableRow(draft) })));
 	const approvalTip = (row: unknown) => {
 		const held = approvalOf(row);
 		return held === null ? undefined : approvalText(fuselage, held);
@@ -404,6 +422,86 @@
 	};
 </script>
 
+{#snippet draftCard(draft: LocalDraft, draftRow: Values)}
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+	<div
+		role="listitem"
+		tabindex="0"
+		class={[
+			'group text-card-foreground relative flex w-full cursor-pointer flex-col gap-1 rounded-control max-md:rounded-overlay border border-tone-info-border/60 bg-[color-mix(in_oklab,var(--color-info)_6%,var(--color-surface-raised))] p-[12px] pr-10 text-left text-sm transition-colors hover:bg-[color-mix(in_oklab,var(--color-info)_11%,var(--color-surface-raised))] focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none',
+			grid ? 'min-h-24' : 'mb-2'
+		]}
+		data-local-draft={draft.id}
+		onclick={(e) => {
+			const own =
+				e.target instanceof Element
+					? e.target.closest('a, button, input, select, textarea, label, [role=dialog]')
+					: null;
+			if (own === null || !e.currentTarget.contains(own)) openDraft(draft);
+		}}
+		onkeydown={(e) => {
+			if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+				e.preventDefault();
+				openDraft(draft);
+			}
+		}}
+	>
+		<ApprovalAccent {ctx} row={draftRow} />
+		<div class="absolute top-2 right-2 z-[6]">
+			<RowMenu
+				{ctx}
+				actions={[
+					{ label: msg(fuselage, 'draft.open'), run: () => openDraft(draft) },
+					{ label: msg(fuselage, 'draft.discard'), run: () => discardDraft(draft) }
+				]}
+			/>
+		</div>
+		<span class="inline-flex min-w-0 items-center gap-1.5">
+			<Badge
+				variant="outline"
+				class="border-tone-info-border bg-tone-info-bg text-tone-info-text shrink-0"
+				data-draft-badge
+			>
+				{msg(fuselage, 'draft.badge')}
+			</Badge>
+			{#if fields[0] !== undefined && draftRow[fields[0]] != null && draftRow[fields[0]] !== ''}
+				<span class="line-clamp-2 min-w-0 text-[13px] leading-snug font-medium">
+					<Value
+						{ctx}
+						value={draftRow[fields[0]] ?? null}
+						kind={kinds.catalog?.[of]?.fields[fields[0]]}
+						row={draftRow}
+						ref={refOf(draftRow, fields[0])}
+						name={fields[0]}
+						dense
+						link={false}
+					/>
+				</span>
+			{:else}
+				<span class="text-muted-foreground truncate text-[13px] italic">
+					{msg(fuselage, 'record.new', { what: lowerLead(singular(fuselage, of)) })}
+				</span>
+			{/if}
+		</span>
+		{#each fields.slice(1) as f (f)}
+			{#if draftRow[f] != null && draftRow[f] !== ''}
+				<span class="text-muted-foreground truncate text-xs">
+					<Value
+						{ctx}
+						value={draftRow[f] ?? null}
+						kind={kinds.catalog?.[of]?.fields[f]}
+						row={draftRow}
+						ref={refOf(draftRow, f)}
+						name={f}
+						dense
+						link={false}
+					/>
+				</span>
+			{/if}
+		{/each}
+	</div>
+{/snippet}
+
 {#snippet cardItem(row: CardRow, attachMeasure: boolean)}
 	{@const displayed = in_language(presented?.get(row.id) ?? row, fuselage.locale)}
 	{@const isSelected = selected?.has(row.id) ?? false}
@@ -568,10 +666,20 @@
 		</div>
 	{/snippet}
 	{#snippet children()}
-		{#if cards.length === 0}
+		{#if cards.length === 0 && draftEntries.length === 0}
 			<BoardEmptyLane {ctx} {grid} />
 		{:else if virtualGridOn}
 			<div class="col-span-full -mb-3 flex flex-col">
+				{#if draftEntries.length > 0}
+					<div
+						class="mb-3 grid gap-3"
+						style:grid-template-columns="repeat({gridCols}, minmax(0, 1fr))"
+					>
+						{#each draftEntries as entry (entry.draft.id)}
+							{@render draftCard(entry.draft, entry.row)}
+						{/each}
+					</div>
+				{/if}
 				<div aria-hidden="true" style:height="{gridWin.before}px" {@attach gridWin.anchor}></div>
 				{#each gridWin.slice(gridRows) as rowGroup (rowGroup[0]?.id ?? '')}
 					<div
@@ -590,12 +698,18 @@
 			</div>
 		{:else if grid}
 			<div class="contents">
+				{#each draftEntries as entry (entry.draft.id)}
+					{@render draftCard(entry.draft, entry.row)}
+				{/each}
 				{#each cards as row (row.id)}
 					{@render cardItem(row, false)}
 				{/each}
 			</div>
 		{:else}
-			<div class={['flex flex-col', cards.length > 0 && '-mb-2']}>
+			<div class={['flex flex-col', (cards.length > 0 || draftEntries.length > 0) && '-mb-2']}>
+				{#each draftEntries as entry (entry.draft.id)}
+					{@render draftCard(entry.draft, entry.row)}
+				{/each}
 				{#if laneWin.on}<div
 						aria-hidden="true"
 						style:height="{laneWin.before}px"

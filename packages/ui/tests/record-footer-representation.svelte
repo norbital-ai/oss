@@ -6,7 +6,7 @@
 	import type { FooterFixtureOptions } from './record-footer-harness.svelte';
 	import Form from '../src/form/form.svelte';
 	import Button from '../src/primitives/button/button.svelte';
-	import RecordShell from '../src/record/RecordShell.svelte';
+	import RecordShell, { type RecordAction } from '../src/record/RecordShell.svelte';
 
 	let { view, ctx }: { view: RecordView; ctx: UiContext } = $props();
 	const fixture = getContext<FooterFixtureOptions>('test.record.footer');
@@ -15,6 +15,20 @@
 	onDestroy(() => {
 		void view.mode;
 	});
+	const nativeRecordActions = $derived<readonly RecordAction[]>(
+		fixture.auto_save !== undefined
+			? []
+			: [
+					{
+						key: 'native-action',
+						icon: 'lucide:sparkles',
+						label: 'Native action',
+						run: () => {
+							fixture.on_native_action?.();
+						}
+					}
+				]
+	);
 </script>
 
 {#snippet formActions(form: FormState)}
@@ -23,12 +37,6 @@
 			>Submit inside form</Button
 		>
 	{/if}
-{/snippet}
-
-{#snippet nativeActions()}
-	<Button variant="outline" onclick={fixture.on_native_action} data-native-action
-		>Native action</Button
-	>
 {/snippet}
 
 {#snippet detail()}
@@ -87,7 +95,7 @@
 		header={fixture.custom_header ? customHeader : true}
 		create={fixture.create}
 		footer={fixture.auto_save !== undefined ? undefined : 'Authored footer'}
-		footer_actions={fixture.auto_save !== undefined ? undefined : nativeActions}
+		record_actions={nativeRecordActions}
 		tabs={[{ name: 'extra', title: 'Extra detail', body: extraTab }]}
 	>
 		{#snippet children()}{@render detail()}{/snippet}

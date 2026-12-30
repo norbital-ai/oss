@@ -302,5 +302,31 @@ it.live(
 			matchedApp.setLatestDate('2027-01-03');
 			yield* Effect.promise(settle);
 			assert.equal(required(matchedForm).get('estimated_delivery_date'), '2027-01-03');
+
+			// Edit mode with trackOnEdit=true & stored null value: starts detached without overwriting null or dirtying form
+			const nullTarget = document.body.appendChild(document.createElement('div'));
+			let nullForm: Form | undefined;
+			const nullApp = mount(Harness, {
+				target: nullTarget,
+				props: {
+					fuselage,
+					catalog,
+					mode: 'edit',
+					id: 'o4',
+					record: { id: 'o4', revision: 1, title: 'SO-4', estimated_delivery_date: null },
+					trackOnEdit: true,
+					onForm: (f: Form) => (nullForm = f)
+				}
+			});
+			mounted.push(async () => {
+				await unmount(nullApp);
+				nullTarget.remove();
+			});
+			yield* Effect.promise(settle);
+
+			assert.equal(required(nullForm).get('estimated_delivery_date'), null);
+			assert.equal(required(nullForm).dirty, false);
+			assert.equal(required(nullForm).has_saved_draft, false);
+			assert.equal(required(nullForm).derive_state('estimated_delivery_date').status, 'overridden');
 		})
 );

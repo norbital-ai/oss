@@ -119,6 +119,8 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 	import * as Dialog from '../primitives/dialog/index.js';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import { open_record } from '../record/navigation.js';
+	import { matchesDraftPartition, type LocalDraft } from '../form/local-drafts.kernel.js';
+	import { localCreateDrafts } from '../form/local-drafts.svelte.js';
 
 	let {
 		ctx,
@@ -465,6 +467,31 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 	} | null>(null);
 	const boardExposure = $derived(catalog[of]);
 	const laneFieldKind = $derived(boardExposure?.fields[by]);
+	const draftsByLane = $derived.by((): ReadonlyMap<string, readonly LocalDraft[]> => {
+		if (found.kind !== 'ready' || found.value.length === 0) return new Map();
+		const all = localCreateDrafts(fuselage.actor, of).filter((draft) =>
+			matchesDraftPartition(draft, where)
+		);
+		if (all.length === 0) return new Map();
+		const initialVal = laneFieldKind?.kind === 'state' ? laneFieldKind.initial : undefined;
+		const validKeys = new Set(found.value.map((lane) => JSON.stringify(lane.value)));
+		const fallbackKey =
+			initialVal !== undefined && validKeys.has(JSON.stringify(initialVal))
+				? JSON.stringify(initialVal)
+				: JSON.stringify(found.value[0]?.value);
+		const map = new Map<string, LocalDraft[]>();
+		for (const draft of all) {
+			const raw = draft.values[by] ?? draft.prefill[by] ?? initialVal;
+			const candidate = raw !== undefined ? JSON.stringify(raw) : undefined;
+			const targetKey =
+				candidate !== undefined && validKeys.has(candidate) ? candidate : fallbackKey;
+			if (targetKey === undefined) continue;
+			const bucket = map.get(targetKey);
+			if (bucket === undefined) map.set(targetKey, [draft]);
+			else bucket.push(draft);
+		}
+		return map;
+	});
 	const boardReadonly = $derived(
 		boardExposure?.grants !== undefined &&
 			boardExposure.grants.update === 'unsupported' &&
@@ -1035,6 +1062,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 											search={search || undefined}
 											{page_size}
 											where={laneWhere(lane)}
+											drafts={draftsByLane.get(laneKey) ?? []}
 											on_change={() => invalidateCounts()}
 											{on_open}
 											moves={list
@@ -1190,6 +1218,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 					dot={dotOf(expandedLane.value)}
 					count={expandedLane.count}
 					where={laneWhere(expandedLane)}
+					drafts={draftsByLane.get(JSON.stringify(expandedLane.value)) ?? []}
 					order_by={order}
 					{search}
 					{page_size}

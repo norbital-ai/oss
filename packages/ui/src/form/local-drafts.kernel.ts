@@ -1,4 +1,4 @@
-// Pure zero-dep kernel for multi-draft local storage, synthetic table draft rows, and row accent state resolution.
+// Pure zero-dep kernel for auto-saved multi-draft local storage, synthetic table/board draft rows, and row accent state resolution.
 import type { Value } from '@norbital-ai/store/kind';
 import type { RowApproval } from '../client/contract.js';
 import type { ChildOperation } from './child-operations.js';
@@ -18,11 +18,9 @@ export type LocalDraft = {
 	readonly children: Readonly<Record<string, readonly ChildOperation[]>>;
 	readonly overrides?: readonly string[];
 	readonly saved_at: string;
-	/** `true` when explicitly saved via "Save as draft", making it appear in tables and row accents. */
-	readonly explicit: boolean;
 };
 
-/** Metadata attached to a table row (`$draft`) or passed to `ApprovalAccent` when a local draft applies. */
+/** Metadata attached to a table/board draft row (`$draft`) or passed to `ApprovalAccent` when a local draft applies. */
 export type LocalDraftMeta = {
 	readonly kind: 'create' | 'update';
 	readonly id: string;
@@ -62,7 +60,7 @@ export function draftStorageKey(
 	return `${DRAFT_KEY_PREFIX}${encodeURIComponent(actor)}:${encodeURIComponent(model)}:${kind}:${encodeURIComponent(id)}`;
 }
 
-/** Synthetic table row id for a local create draft; guaranteed distinct from server UUIDs. */
+/** Synthetic table/board row id for a local create draft; guaranteed distinct from server UUIDs. */
 export function draftRowId(draftId: string): string {
 	return `${DRAFT_ROW_PREFIX}${draftId}`;
 }
@@ -131,7 +129,7 @@ export function removeLocalDraft(
 	);
 }
 
-/** Finds a single draft by `(actor, model, kind, id)`, whether explicit or implicit. */
+/** Finds a single draft by `(actor, model, kind, id)`. */
 export function findLocalDraft(
 	store: readonly LocalDraft[],
 	actor: string,
@@ -158,29 +156,29 @@ const compareDraftOrder = (a: LocalDraft, b: LocalDraft): number => {
 	return 0;
 };
 
-/** Explicitly saved `'create'` drafts for `(actor, model)`, newest first. */
+/** Persisted `'create'` drafts for `(actor, model)`, newest first. */
 export function listCreateDrafts(
 	store: readonly LocalDraft[],
 	actor: string,
 	model: string
 ): readonly LocalDraft[] {
 	return store
-		.filter((d) => d.actor === actor && d.model === model && d.kind === 'create' && d.explicit)
+		.filter((d) => d.actor === actor && d.model === model && d.kind === 'create')
 		.sort(compareDraftOrder);
 }
 
-/** Explicitly saved `'update'` drafts for `(actor, model)`, newest first. */
+/** Persisted `'update'` drafts for `(actor, model)`, newest first. */
 export function listEditDrafts(
 	store: readonly LocalDraft[],
 	actor: string,
 	model: string
 ): readonly LocalDraft[] {
 	return store
-		.filter((d) => d.actor === actor && d.model === model && d.kind === 'update' && d.explicit)
+		.filter((d) => d.actor === actor && d.model === model && d.kind === 'update')
 		.sort(compareDraftOrder);
 }
 
-/** Projects a local create draft into a table row carrying synthetic `id`, optional default fields, and `$draft` metadata. */
+/** Projects a local create draft into a table/board row carrying synthetic `id`, optional default fields, and `$draft` metadata. */
 export function draftAsTableRow(
 	draft: LocalDraft,
 	defaults?: Readonly<Record<string, Value>>
@@ -207,50 +205,26 @@ const sameValue = (a: unknown, b: unknown): boolean => {
 	return false;
 };
 
-const pathValue = (row: Readonly<Record<string, unknown>>, path: string): unknown => {
-	if (path in row) return row[path];
-	let cur: unknown = row;
-	for (const part of path.split('.')) {
-		if (!isRecord(cur)) return undefined;
-		cur = cur[part];
-	}
-	return cur;
-};
-
 /**
- * Evaluates a table scope `Where` clause against a synthetic draft row so a Sales Order draft
- * appears only in the Sales Orders table (`direction = 'sales'`) and never leaks into Purchase Orders.
+ * Checks only hard structural `eq` partition predicates in `where` whose fields exist in `draft.prefill`
+ * (e.g. `direction = 'sales'` vs `'purchasing'`, or parent FK `order = <id>` on child tabs).
+ * User filters, search, date ranges, `or`/`not`/`in`, and operational/computed scopes (`active`, `line_count`,
+ * `open_line_count`, `at_risk`, etc.) are intentionally ignored so unfinished drafts always stay visible at the top.
  */
-export function matchesDraftWhere(row: Readonly<Record<string, unknown>>, where: unknown): boolean {
+export function matchesDraftPartition(draft: Pick<LocalDraft, 'prefill'>, where: unknown): boolean {
 	if (!isRecord(where)) return true;
 	for (const [key, cond] of Object.entries(where)) {
 		if (cond === undefined) continue;
 		if (key === 'and') {
-			if (Array.isArray(cond) && !cond.every((sub) => matchesDraftWhere(row, sub))) return false;
+			if (Array.isArray(cond) && !cond.every((sub) => matchesDraftPartition(draft, sub))) {
+				return false;
+			}
 			continue;
 		}
-		if (key === 'or') {
-			if (Array.isArray(cond) && !cond.some((sub) => matchesDraftWhere(row, sub))) return false;
-			continue;
-		}
-		if (key === 'not') {
-			if (isRecord(cond) && matchesDraftWhere(row, cond)) return false;
-			continue;
-		}
-		if (!isRecord(cond)) continue;
-		const actual = pathValue(row, key);
-		if ('eq' in cond && !sameValue(actual, cond['eq'])) return false;
-		if ('ne' in cond && sameValue(actual, cond['ne'])) return false;
-		if ('in' in cond && Array.isArray(cond['in'])) {
-			if (!cond['in'].some((candidate) => sameValue(actual, candidate))) return false;
-		}
-		if ('not_in' in cond && Array.isArray(cond['not_in'])) {
-			if (cond['not_in'].some((candidate) => sameValue(actual, candidate))) return false;
-		}
-		if ('is_null' in cond && typeof cond['is_null'] === 'boolean') {
-			const isNull = actual === null || actual === undefined;
-			if (cond['is_null'] !== isNull) return false;
-		}
+		if (key === 'or' || key === 'not') continue;
+		if (!isRecord(cond) || !('eq' in cond)) continue;
+		if (!Object.hasOwn(draft.prefill, key)) continue;
+		if (!sameValue(draft.prefill[key], cond['eq'])) return false;
 	}
 	return true;
 }
