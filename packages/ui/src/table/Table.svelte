@@ -3026,7 +3026,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 			gap: 0,
 			origin_offset: () => cols.pinned_width,
 			inset_start: () => cols.pinned_width,
-			active: () => cols.locked && cols.dragging === null,
+			active: () => cols.locked && cols.dragging === null && !matrix,
 			threshold: 8,
 			overscan: 2,
 			scroll_port: () => scrollPortEl
