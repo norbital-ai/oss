@@ -40,7 +40,7 @@
 				: [{ name, child }]
 		);
 
-	type IdIn<R> = R extends { readonly id: infer I extends string } ? I : string;
+	export type IdIn<R> = R extends { readonly id: infer I extends string } ? I : string;
 	/**
 	 * An author's actions-menu item: an icon, a name, a line of description and the handler itself. The menu owns
 	 * the rest: an Effect the handler returns is the item's pending state, its failure or a refused outcome its error (in
@@ -1556,7 +1556,7 @@
 								{@attach toolbar.item('about')}
 								class={[
 									'hover:bg-accent hover:text-foreground grid size-8 shrink-0 place-items-center rounded-sm',
-									cfg.error ? 'text-destructive' : 'text-muted-foreground'
+									cfg.error ? 'text-destructive' : 'text-foreground/70'
 								]}
 								aria-label={msg(words, 'view.about', {
 									what: title || (model === undefined ? '' : label(words, model))
@@ -1785,6 +1785,7 @@
 									{...toolbarItemAttrs('actions')}
 									size="icon"
 									variant="ghost"
+									class="text-foreground/75 hover:text-foreground"
 									hint={msg(words, 'view.actions')}
 									aria-label={msg(words, 'view.actions')}
 									aria-busy={pending}

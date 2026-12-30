@@ -475,3 +475,54 @@ it.live(
 			]);
 		})
 );
+
+it.live(
+	'selection bar surfaces requires_selection toolbar actions directly beside bulk edit/delete',
+	() =>
+		Effect.gen(function* () {
+			const calls: string[][] = [];
+			const target = yield* browser(() =>
+				show((body) => committed(body), {
+					new: false,
+					actions: [
+						{
+							icon: 'lucide:file-down',
+							name: 'Generate contracts',
+							requires_selection: true,
+							run: (ids) => void calls.push([...ids])
+						},
+						{
+							icon: 'lucide:ban',
+							name: 'Blocked action',
+							requires_selection: true,
+							disabled: () => 'Not ready',
+							run: () => {}
+						},
+						{
+							icon: 'lucide:download',
+							name: 'Unselected utility',
+							run: () => {}
+						}
+					]
+				})
+			);
+			assert.equal(target.querySelector('[data-bulk-action]'), null);
+			yield* browser(async () => {
+				element<HTMLInputElement>(target, '[data-table-select-all]').click();
+				await settle();
+			});
+			const generateBtn = element<HTMLButtonElement>(
+				target,
+				'[data-bulk-action="Generate contracts"]'
+			);
+			assert.equal(generateBtn.disabled, false);
+			const blockedBtn = element<HTMLButtonElement>(target, '[data-bulk-action="Blocked action"]');
+			assert.equal(blockedBtn.disabled, true);
+			assert.equal(target.querySelector('[data-bulk-action="Unselected utility"]'), null);
+			yield* browser(async () => {
+				generateBtn.click();
+				await settle();
+			});
+			assert.deepEqual(calls, [['job-a', 'job-b']]);
+		})
+);

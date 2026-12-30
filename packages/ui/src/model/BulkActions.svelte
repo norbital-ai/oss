@@ -10,7 +10,13 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 	import type { Value } from '../kinds/kind.js';
 	import { initial, problems } from '../kinds/kind.js';
 	import type { Row, Values } from './types.js';
-	import { editableFields, editableRelations, type Toolbar } from './ViewToolbar.svelte';
+	import {
+		editableFields,
+		editableRelations,
+		type IdIn,
+		type Toolbar,
+		type ToolbarItem
+	} from './ViewToolbar.svelte';
 	import BulkRelation, { childFields, NO_LINKS, type Links } from './BulkRelation.svelte';
 	import { attach, fork } from '../effect/index.js';
 	import { by_id, first_of, page_of, request_json } from '../read/request.js';
@@ -22,6 +28,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 	import Checkbox from '../primitives/checkbox/checkbox.svelte';
 	import { confirm_action } from '../primitives/dialog/confirm.js';
 	import Glyph from '../primitives/icon/Glyph.svelte';
+	import Icon from '../primitives/icon/icon-wrapper.svelte';
 	import * as Popover from '../primitives/popover/index.js';
 	import Spinner from '../primitives/spinner/spinner.svelte';
 	import Tooltip from '../primitives/tooltip/tooltip.svelte';
@@ -41,7 +48,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 		model: string;
 		catalog: { readonly [c: string]: ModelExposure };
 		config?: Toolbar<R> | undefined;
-		selected: readonly string[];
+		selected: readonly IdIn<R>[];
 		on_settled?: () => void;
 	} = $props();
 
@@ -70,6 +77,11 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 	const deleteGrant = $derived(resolveGrant('delete'));
 	const activeBar = $derived(
 		model !== '' && selected.length > 0 && cfg !== null && cfg.actions !== false
+	);
+	const selectionItems = $derived<readonly ToolbarItem<R>[]>(
+		activeBar && Array.isArray(cfg?.actions)
+			? cfg.actions.filter((item) => item.requires_selection === true)
+			: []
 	);
 	const showEdit = $derived(activeBar);
 	const showDelete = $derived(activeBar && cfg?.delete !== false);
@@ -111,6 +123,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 	>({
 		state: 'idle'
 	});
+	let actionPending = $state<Readonly<Record<string, true>>>({});
 
 	const editParent = $derived(selected.length === 1 ? selected[0] : undefined);
 	const editSet = $derived(
@@ -160,6 +173,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 			editLinks = {};
 			updateState = { state: 'idle' };
 			deleteState = { state: 'idle' };
+			actionPending = {};
 		}
 	);
 
@@ -176,6 +190,52 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 	}
 
 	const ok = (o: Outcome) => o.kind === 'committed' || o.kind === 'pending_approval';
+	const isOutcome = (value: unknown): value is Outcome =>
+		typeof value === 'object' &&
+		value !== null &&
+		'kind' in value &&
+		['committed', 'pending_approval', 'refused', 'conflict', 'unknown', 'running'].includes(
+			String(value.kind)
+		);
+	function runSelectionItem(item: ToolbarItem<R>): void {
+		if (fibers === null || actionPending[item.name]) return;
+		const ids = [...selected];
+		if (item.disabled?.(ids) != null) return;
+		const owned = fibers;
+		let result: Effect.Effect<unknown, Error> | void;
+		try {
+			result = item.run(ids);
+		} catch (cause) {
+			const message = cause instanceof Error ? errorMessage(cause) : String(cause);
+			toast.error(message);
+			return;
+		}
+		if (!Effect.isEffect(result)) return;
+		actionPending = { ...actionPending, [item.name]: true };
+		const work = result.pipe(
+			Effect.tap((value) =>
+				Effect.sync(() => {
+					if (isOutcome(value)) {
+						notify(words, value);
+						if (ok(value)) on_settled?.();
+					}
+				})
+			),
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					toast.error(errorMessage(error));
+				})
+			),
+			Effect.ensuring(
+				Effect.sync(() => {
+					const { [item.name]: _done, ...rest } = actionPending;
+					actionPending = rest;
+				})
+			),
+			Effect.asVoid
+		);
+		fork(FiberSet.run(owned, work));
+	}
 	const stamp = $derived(x?.audit === false ? [] : ['revision']);
 	const targetOf = (row: { readonly id: string; readonly [field: string]: Value }) => {
 		const revision = row['revision'];
@@ -378,8 +438,29 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 </script>
 
 <span hidden {@attach lifetime}></span>
-{#if showEdit || showDelete}
+{#if showEdit || showDelete || selectionItems.length > 0}
 	<span class="inline-flex shrink-0 items-center gap-1.5" data-bulk-actions>
+		{#each selectionItems as item (item.name)}
+			{@const blocked = item.disabled?.([...selected]) ?? null}
+			{@const busy = Boolean(actionPending[item.name])}
+			<Button
+				variant="outline"
+				class="h-7 gap-1 px-2 text-xs"
+				aria-label={item.name}
+				aria-busy={busy}
+				disabled={blocked !== null || busy}
+				hint={item.description}
+				disabled_message={blocked ?? undefined}
+				data-bulk-action={item.name}
+				onclick={() => runSelectionItem(item)}
+			>
+				{#if busy}<Spinner class="size-3" label={msg(words, 'view.running')} />{:else}<Icon
+						name={item.icon}
+						class="size-3.5 shrink-0"
+					/>{/if}
+				<span class="hidden @[20rem]/acts:inline">{item.name}</span>
+			</Button>
+		{/each}
 		{#if showEdit}
 			{#if canUpdate}
 				<Popover.Root

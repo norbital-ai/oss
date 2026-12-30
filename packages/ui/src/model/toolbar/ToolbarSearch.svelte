@@ -40,7 +40,7 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 	import Button from '../../primitives/button/button.svelte';
 	import Glyph from '../../primitives/icon/Glyph.svelte';
 	import * as Popover from '../../primitives/popover/index.js';
-	import { cn, ui_text } from '../../primitives/utils.js';
+	import { cn } from '../../primitives/utils.js';
 
 	let {
 		open = $bindable(false),
@@ -56,7 +56,6 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 	let box = $state<HTMLInputElement>();
 	// Return to the toolbar on keyboard dismissal, but leave an outside tap in control of focus.
 	let dismissedOutside = false;
-	const t = ui_text();
 	const searching = $derived(active ?? value !== '');
 </script>
 
@@ -67,18 +66,16 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 				{...props}
 				{...trigger_attrs}
 				{@attach trigger_attach}
-				size="default"
-				variant="outline"
+				size="icon"
+				variant="ghost"
 				class={cn(
-					'h-8 shrink-0 gap-1.5 bg-card px-2 text-xs font-medium text-foreground/85 shadow-2xs hover:text-foreground sm:px-2.5',
-					searching && 'border-brand/50 bg-accent text-foreground'
+					'text-foreground/75 hover:text-foreground',
+					searching && 'bg-accent text-foreground'
 				)}
 				hint={label}
 				aria-label={label}
 				data-search-toggle
-				><Glyph name="search" class="size-3.5 shrink-0 pointer-coarse:size-[18px]" /><span
-					class="hidden sm:inline">{t('searchRun')}</span
-				></Button
+				><Glyph name="search" class="size-3.5 pointer-coarse:size-[18px]" /></Button
 			>
 		{/snippet}
 	</Popover.Trigger>

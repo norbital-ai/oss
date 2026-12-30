@@ -36,6 +36,7 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 </script>
 
 <script lang="ts">
+	import Button from '../../primitives/button/button.svelte';
 	import * as Popover from '../../primitives/popover/index.js';
 	import { cn, ui_text } from '../../primitives/utils.js';
 
@@ -57,17 +58,18 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 <Popover.Root bind:open on_open_change={(value) => on_open_change?.(value)}>
 	<Popover.Trigger>
 		{#snippet child({ props })}
-			<button
+			<Button
 				{...props}
 				{...trigger_attrs}
 				{@attach trigger_attach}
-				type="button"
+				size={count > 0 ? 'default' : 'icon'}
+				variant="ghost"
 				class={cn(
-					'border-border bg-card text-foreground/85 hover:bg-accent hover:text-foreground focus-visible:ring-ring relative inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-sm border px-2 text-xs font-medium shadow-2xs transition-colors focus-visible:ring-2 focus-visible:outline-none sm:px-2.5',
-					count > 0 && 'border-brand/50 bg-accent text-foreground'
+					'shrink-0 gap-1 text-foreground/75 hover:text-foreground',
+					count > 0 && 'bg-accent px-2 text-foreground'
 				)}
+				hint={resolvedLabel}
 				aria-label={resolvedLabel}
-				title={resolvedLabel}
 				data-view-popover
 				data-view-trigger
 			>
@@ -83,12 +85,11 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 				>
 					<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" />
 				</svg>
-				<span class="hidden sm:inline">{t('filterShort')}</span>
 				{#if count > 0}<span
-						class="bg-primary text-primary-foreground rounded-full px-1.5 text-xs leading-4.5"
+						class="bg-primary text-primary-foreground rounded-full px-1.5 text-xs leading-5"
 						data-view-count>{count}</span
 					>{/if}
-			</button>
+			</Button>
 		{/snippet}
 	</Popover.Trigger>
 	<Popover.Content

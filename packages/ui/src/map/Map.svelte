@@ -19,7 +19,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	import type { UiContext } from '../client/contract.js';
 	import type { Snippet } from 'svelte';
 	import type { ModelKey, FieldOf, RecordFieldOf, RowOf, WhereOf } from '../model/types.js';
-	import type { Toolbar } from '../model/ViewToolbar.svelte';
+	import type { IdIn, Toolbar } from '../model/ViewToolbar.svelte';
 	/** Extra marks drawn over the rows: a labelled point, and optionally a glowing route to it from `from`. */
 	export type MapOverlay = {
 		lat: number;
@@ -222,8 +222,11 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 			)
 		)
 	);
+	type SelectedId = RowOf<C>['id'] & IdIn<RowOf<C>>;
+	const recordId = (id: RowOf<C>['id']): id is SelectedId =>
+		typeof id === 'string' && id.trim() !== '';
 	type Place = {
-		id: string;
+		id: SelectedId;
 		lat: number;
 		lng: number;
 		text: string;
@@ -233,6 +236,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	const points: Place[] = $derived(
 		page.kind === 'ready'
 			? page.value.rows.flatMap((source) => {
+					if (!recordId(source.id)) return [];
 					const row = unref(host.catalog, of, shown, [source])[0] ?? source;
 					const p = row[at];
 					const text = label ? (refOf(row, label)?.text ?? show(row[label] ?? null)) : '';
@@ -277,7 +281,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	let planning = $state(false);
 	let lassoMode = $state(false);
 	let shiftDown = $state(false);
-	const picked = new SvelteSet<string>();
+	const picked = new SvelteSet<SelectedId>();
 	let lassoPreview = $state<ReadonlySet<string>>(new Set());
 	let lassoAdditive = false;
 	const lassoActive = $derived(interactive && allowLasso && (lassoMode || shiftDown));
@@ -334,7 +338,11 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		on_commit: (keys) => {
 			lassoPreview = new Set();
 			if (!lassoAdditive) picked.clear();
-			for (const id of keys) picked.add(id);
+			const byId = new Map<string, SelectedId>(points.map((p) => [p.id, p.id]));
+			for (const id of keys) {
+				const matched = byId.get(id);
+				if (matched !== undefined) picked.add(matched);
+			}
 		}
 	});
 
@@ -484,7 +492,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		() => page,
 		() => {
 			if (page.kind === 'ready') {
-				const valid = new Set(points.map((p) => p.id));
+				const valid = new Set<string>(points.map((p) => p.id));
 				stopIds = stopIds.filter((id) => valid.has(id));
 				for (const id of [...picked]) {
 					if (!valid.has(id)) picked.delete(id);

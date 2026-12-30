@@ -292,8 +292,8 @@ quiet recessed header, sibling column width alignment and single-leader horizont
 					data-nested-table
 					data-nested-locked={locked || undefined}
 					class={[
-						'min-w-full border-separate border-spacing-0 text-xs [overflow-wrap:normal]',
-						locked ? 'table-fixed' : 'w-max'
+						'border-separate border-spacing-0 text-xs [overflow-wrap:normal]',
+						locked ? 'min-w-full table-fixed' : 'w-max'
 					]}
 					style={locked ? `width:${totalWidth}px` : undefined}
 				>
@@ -311,7 +311,7 @@ quiet recessed header, sibling column width alignment and single-leader horizont
 								<th
 									data-nested-col={col.key}
 									class={[
-										'border-border/50 text-muted-foreground/80 h-6 border-b bg-[color-mix(in_oklab,var(--color-background)_48%,var(--color-card))] px-3 py-0 text-micro font-medium whitespace-nowrap transition-colors select-none [[data-parent-selected]_&]:border-b-[color-mix(in_oklab,var(--color-brand)_18%,var(--color-border))] [[data-parent-selected]_&]:bg-[color-mix(in_oklab,var(--color-brand)_9%,var(--color-card))]',
+										'border-border/50 text-muted-foreground/80 h-6 border-b bg-[color-mix(in_oklab,var(--color-background)_48%,var(--color-card))] px-3 py-0 align-middle text-micro font-medium whitespace-nowrap transition-colors select-none [[data-parent-selected]_&]:border-b-[color-mix(in_oklab,var(--color-brand)_18%,var(--color-border))] [[data-parent-selected]_&]:bg-[color-mix(in_oklab,var(--color-brand)_9%,var(--color-card))]',
 										col.align === 'end' ? 'text-right' : 'text-left'
 									]}
 								>
