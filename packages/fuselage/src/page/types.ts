@@ -37,7 +37,7 @@ import type {
 	ValidatePanelsCover
 } from './policy-narrowing.ts';
 import type { ShellFuselage } from '../shell/runtime.ts';
-import type { PublicClient } from '../shell/public/client.ts';
+import type { PublicContext } from '../shell/public/context.ts';
 import type { Value as KindValue } from '@norbital-ai/store/kind';
 import type { RecordCapabilities, UiContext } from '@norbital-ai/ui';
 
@@ -183,7 +183,8 @@ export type ModelRecordView<M extends ModelName> = RecordView<
 export type PublicPageContext<P extends PolicyBound = DefaultPagePolicy> = [P] extends [PolicyBound]
 	? PageFuselage<P> &
 			UiContext &
-			Pick<PublicClient, 'locale' | 'tz' | 'device' | 'href' | 'org' | 'location'> & {
+			Pick<ShellFuselage, 'locale'> &
+			Pick<PublicContext, 'tz' | 'device' | 'href' | 'org' | 'location'> & {
 				readonly __policy: () => P;
 			} & PolicyNarrowing<P, 'public'>
 	: never;

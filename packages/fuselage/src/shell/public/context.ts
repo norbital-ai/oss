@@ -1,10 +1,10 @@
 import type { FileUrlOptions } from '@norbital-ai/store/kind';
+import type { Fuselage } from '../../page/fuselage.ts';
 import { resolve_device } from '../../page/device.ts';
 import { stored_file_url } from '../../page/file-ref.ts';
 import type { PublicBoot } from '../../protocol/public-page.ts';
 import { href } from '../nav.ts';
 import type { UiContext, ViewFuselage } from '@norbital-ai/ui';
-import type { PublicClient } from './client.ts';
 
 /** Metadata and URLs shared by the public server render and its hydrated page. */
 export const public_context = (boot: PublicBoot) => ({
@@ -26,10 +26,13 @@ export const public_context = (boot: PublicBoot) => ({
 		)
 });
 
+/** Metadata and URLs type shared by public pages without pulling in Svelte components. */
+export type PublicContext = ReturnType<typeof public_context>;
+
 /** The `ui` a public page's views take: its view client and the boot's exposure, locale, zone and currency. */
 export const public_ui = (
 	boot: PublicBoot,
-	client: Pick<PublicClient, 'upload' | 'file_url'>,
+	client: Pick<Fuselage, 'upload'> & Pick<PublicContext, 'file_url'>,
 	views: ViewFuselage
 ): UiContext['ui'] => ({
 	fuselage: views,
