@@ -36,7 +36,9 @@ describe('page retained answers', () => {
 					});
 					expect(pending()).toBe(64);
 					const taken = yield* Effect.forEach(keys(256), (key) => retained.take(key));
-					expect(taken).toEqual(keys(256).map((_, i) => (i < 192 ? undefined : small(i))));
+					expect(taken).toEqual(
+						keys(256).map((_, i) => (i < 192 ? undefined : { value: small(i) }))
+					);
 					expect(pending()).toBe(0);
 				})
 			)
@@ -50,7 +52,9 @@ describe('page retained answers', () => {
 				});
 				expect(pending()).toBe(31);
 				const taken = yield* Effect.forEach(keys(100), (key) => retained.take(key));
-				expect(taken).toEqual(keys(100).map((_, i) => (i < 69 ? undefined : large(i))));
+				expect(taken).toEqual(
+					keys(100).map((_, i) => (i < 69 ? undefined : { value: large(i) }))
+				);
 				expect(pending()).toBe(0);
 			})
 		)
@@ -93,7 +97,22 @@ describe('page retained answers', () => {
 				yield* retained.save('k', small(2));
 				yield* TestClock.adjust(1);
 				expect(pending()).toBe(1);
-				expect(yield* retained.take('k')).toEqual(small(2));
+				expect(yield* retained.take('k')).toEqual({ value: small(2) });
+				expect(pending()).toBe(0);
+			})
+		)
+	);
+	it.effect('preserves generation cursor metadata (v, epoch) alongside the saved value', () =>
+		counted((pending) =>
+			Effect.gen(function* () {
+				const retained = yield* retained_answers;
+				yield* retained.save('k', small(7), { v: 42, epoch: 'epoch-1' });
+				expect(pending()).toBe(1);
+				expect(yield* retained.take('k')).toEqual({
+					value: small(7),
+					v: 42,
+					epoch: 'epoch-1'
+				});
 				expect(pending()).toBe(0);
 			})
 		)
