@@ -212,6 +212,7 @@ export const UI_TEXT = {
 	shortcutsDescription: 'Press ? anywhere to toggle this list.',
 	shortcutsEmpty: 'No keyboard shortcuts on this view.',
 	pageScope: 'Page scope',
+	filterShort: 'Filter',
 	filterAndSort: 'Filter and sort',
 	envLocal: 'local',
 	envStaging: 'staging',

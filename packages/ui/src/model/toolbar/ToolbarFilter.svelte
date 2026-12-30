@@ -63,8 +63,8 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 				{@attach trigger_attach}
 				type="button"
 				class={cn(
-					'hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring relative inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-sm px-2 focus-visible:ring-2 focus-visible:outline-none',
-					count > 0 && 'bg-accent'
+					'border-border bg-card text-foreground/85 hover:bg-accent hover:text-foreground focus-visible:ring-ring relative inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-sm border px-2 text-xs font-medium shadow-2xs transition-colors focus-visible:ring-2 focus-visible:outline-none sm:px-2.5',
+					count > 0 && 'border-brand/50 bg-accent text-foreground'
 				)}
 				aria-label={resolvedLabel}
 				title={resolvedLabel}
@@ -73,7 +73,7 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 			>
 				<svg
 					viewBox="0 0 24 24"
-					class="size-3.5 pointer-coarse:size-[18px]"
+					class="size-3.5 shrink-0 pointer-coarse:size-[18px]"
 					fill="none"
 					stroke="currentColor"
 					stroke-width="2"
@@ -83,8 +83,9 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 				>
 					<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" />
 				</svg>
+				<span class="hidden sm:inline">{t('filterShort')}</span>
 				{#if count > 0}<span
-						class="bg-primary text-primary-foreground rounded-full px-1.5 text-xs leading-5"
+						class="bg-primary text-primary-foreground rounded-full px-1.5 text-xs leading-4.5"
 						data-view-count>{count}</span
 					>{/if}
 			</button>

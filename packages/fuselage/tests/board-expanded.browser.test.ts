@@ -67,7 +67,7 @@ it('expanding a lane leaves hints closed and keeps its search keyboard-accessibl
 		expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
 		await userEvent.keyboard('{Tab}');
 		await expect.poll(() => document.activeElement?.hasAttribute('data-search-toggle')).toBe(true);
-		await expect.element(page.getByText('Search', { exact: true })).toBeVisible();
+		await expect.element(page.getByRole('tooltip', { name: 'Search', exact: true })).toBeVisible();
 		await userEvent.keyboard('{Enter}');
 		const search = page.getByRole('searchbox', { name: 'Search', exact: true });
 		await expect.element(search).toBeVisible();

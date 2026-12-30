@@ -212,6 +212,7 @@ export const UI_ZH: { readonly [k in UiTextKey]: string } = {
 	shortcutsDescription: '在任意位置按 ? 键即可打开或关闭此列表。',
 	shortcutsEmpty: '当前视图暂无快捷键。',
 	pageScope: '页面筛选',
+	filterShort: '筛选',
 	filterAndSort: '筛选与排序',
 	envLocal: '本地',
 	envStaging: '预发布',
