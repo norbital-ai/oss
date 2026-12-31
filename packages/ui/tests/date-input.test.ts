@@ -105,9 +105,7 @@ it('clicking an outside-month date on the calendar selects it unless disabled', 
 	flushSync();
 	target.querySelector<HTMLElement>('[data-segment="trigger"]')?.click();
 	flushSync();
-	const jan1 = document.querySelector<HTMLElement>(
-		'[data-value="2027-01-01"][data-outside-month]'
-	);
+	const jan1 = document.querySelector<HTMLElement>('[data-value="2027-01-01"][data-outside-month]');
 	expect(jan1).not.toBeNull();
 	expect(jan1?.className).not.toContain('data-[outside-month]:pointer-events-none');
 	jan1?.click();

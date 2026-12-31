@@ -4094,206 +4094,210 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 												style={`width:${slot.width}px`}
 											></th>
 										{:else}
-										{@const c = slot.col}
-										{@const ci = slot.ci}
-										{@const f = colOf(c).field}
-										{@const isPinned = ci < pinCount}
-										{@const isSlot = activeSlotField === f}
-										{@const colW = cols.locked ? cols.resolved_width(f) : cols.width_of(f)}
-										{@const sortDir = sortDirOf(f)}
-										{@const canSortCol = sortableSet.has(f)}
-										{@const hAttrs = cols.header_attrs(f)}
-										{@const isNumeric = numeric(f)}
-										{@const hasInfo = Boolean(colOf(c).description)}
-										<!-- drag a header horizontally to reorder the whole column live; click a sortable header to sort -->
-										{@const isColReadonly =
-											hasAnyEditableColumn && !allRowsLocked && !isColumnInlineEditable(c)}
-										<th
-											{...hAttrs}
-											onclick={(e) => {
-												if (
-													cols.just_dragged() ||
-													!canSortCol ||
-													(e.target instanceof Element &&
-														e.target.closest('button, input, [data-column-resize]'))
-												)
-													return;
-												toggleSort(f);
-											}}
-											aria-sort={sortDir === 'asc'
-												? 'ascending'
-												: sortDir === 'desc'
-													? 'descending'
-													: undefined}
-											class={[
-												'group bg-surface-table-header select-none',
-												isColReadonly &&
-													'bg-[color-mix(in_oklab,var(--color-background)_65%,var(--color-surface-table-header))]! border-l border-border/50 text-muted-foreground/80',
-												isPinned ? 'sticky z-10' : 'relative',
-												!touch.current && 'cursor-grab active:cursor-grabbing',
-												canSortCol && 'hover:text-foreground',
-												sortDir !== null && 'text-foreground!',
-												isPinned && ci === pinCount - 1 && !isSlot && PIN_EDGE,
-												isSlot &&
-													'bg-[color-mix(in_oklab,var(--color-brand)_6%,var(--color-card))]! after:pointer-events-none after:absolute after:inset-0 after:border-t-[1.5px] after:border-x-[1.5px] after:border-dashed after:border-t-[color-mix(in_oklab,var(--color-brand)_68%,var(--color-border))] after:border-x-[color-mix(in_oklab,var(--color-brand)_60%,var(--color-border))] [&>*]:invisible',
-												isNumeric && 'text-right'
-											]}
-											style={[sized(colW), isPinned ? `left:${cols.left_of(ci)}px` : '']
-												.filter(Boolean)
-												.join(';') || undefined}
-											data-column={f}
-											data-column-slot={isSlot || undefined}
-											data-sort-dir={sortDir ?? undefined}
-											{@attach cols.header(f)}
-										>
-											<span
+											{@const c = slot.col}
+											{@const ci = slot.ci}
+											{@const f = colOf(c).field}
+											{@const isPinned = ci < pinCount}
+											{@const isSlot = activeSlotField === f}
+											{@const colW = cols.locked ? cols.resolved_width(f) : cols.width_of(f)}
+											{@const sortDir = sortDirOf(f)}
+											{@const canSortCol = sortableSet.has(f)}
+											{@const hAttrs = cols.header_attrs(f)}
+											{@const isNumeric = numeric(f)}
+											{@const hasInfo = Boolean(colOf(c).description)}
+											<!-- drag a header horizontally to reorder the whole column live; click a sortable header to sort -->
+											{@const isColReadonly =
+												hasAnyEditableColumn && !allRowsLocked && !isColumnInlineEditable(c)}
+											<th
+												{...hAttrs}
+												onclick={(e) => {
+													if (
+														cols.just_dragged() ||
+														!canSortCol ||
+														(e.target instanceof Element &&
+															e.target.closest('button, input, [data-column-resize]'))
+													)
+														return;
+													toggleSort(f);
+												}}
+												aria-sort={sortDir === 'asc'
+													? 'ascending'
+													: sortDir === 'desc'
+														? 'descending'
+														: undefined}
 												class={[
-													'flex min-w-0 items-center gap-1',
-													isNumeric && 'justify-end',
-													hasInfo && (isNumeric ? 'pl-6' : 'pr-6')
+													'group bg-surface-table-header select-none',
+													isColReadonly &&
+														'bg-[color-mix(in_oklab,var(--color-background)_65%,var(--color-surface-table-header))]! border-l border-border/50 text-muted-foreground/80',
+													isPinned ? 'sticky z-10' : 'relative',
+													!touch.current && 'cursor-grab active:cursor-grabbing',
+													canSortCol && 'hover:text-foreground',
+													sortDir !== null && 'text-foreground!',
+													isPinned && ci === pinCount - 1 && !isSlot && PIN_EDGE,
+													isSlot &&
+														'bg-[color-mix(in_oklab,var(--color-brand)_6%,var(--color-card))]! after:pointer-events-none after:absolute after:inset-0 after:border-t-[1.5px] after:border-x-[1.5px] after:border-dashed after:border-t-[color-mix(in_oklab,var(--color-brand)_68%,var(--color-border))] after:border-x-[color-mix(in_oklab,var(--color-brand)_60%,var(--color-border))] [&>*]:invisible',
+													isNumeric && 'text-right'
 												]}
+												style={[sized(colW), isPinned ? `left:${cols.left_of(ci)}px` : '']
+													.filter(Boolean)
+													.join(';') || undefined}
+												data-column={f}
+												data-column-slot={isSlot || undefined}
+												data-sort-dir={sortDir ?? undefined}
+												{@attach cols.header(f)}
 											>
-												{#if ci === 0 && collapsible_detail && row_detail !== undefined}
-													{#if anyDetailEligible}
-														<button
-															type="button"
-															data-row-detail-toggle="all"
-															aria-expanded={anyDetailExpanded}
-															aria-label={msg(
-																text,
-																anyDetailExpanded ? 'table.collapseAllRows' : 'table.expandAllRows'
-															)}
-															title={msg(
-																text,
-																anyDetailExpanded ? 'table.collapseAllRows' : 'table.expandAllRows'
-															)}
-															class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring -ml-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors after:absolute after:inset-y-0 after:left-0 after:w-9 after:content-[''] focus-visible:ring-2"
-															onclick={(e) => {
-																e.stopPropagation();
-																toggleAllDetails();
-															}}
-														>
-															<Glyph
-																name="right"
-																class={[
-																	'size-3.5 transition-transform duration-150 motion-reduce:transition-none',
-																	anyDetailExpanded && 'rotate-90'
-																]
-																	.filter(Boolean)
-																	.join(' ')}
-															/>
-														</button>
-													{:else}
-														<span class="-ml-1 inline-block size-5 shrink-0" aria-hidden="true"
-														></span>
-													{/if}
-												{/if}
-												{#if isNumeric}
-													{#if isPinned}<Glyph
-															name="pin"
-															class="text-brand size-3 shrink-0 opacity-75"
-														/>{/if}
-													{@render columnInfo(c)}
-													{#if sortDir !== null}<Glyph
-															name={sortDir === 'asc' ? 'up' : 'down'}
-															class="text-brand size-3 shrink-0"
-														/>{/if}
-													{#if canFilterColumn(f)}
-														<ColumnFilter
-															{ctx}
-															view={vs}
-															{catalog}
-															model={source}
-															field={f}
-															label={colLabel(c)}
-															align="end"
-															sortable={canSortCol}
-															sort_dir={sortDir}
-															on_sort={(dir) => setColumnSort(f, dir)}
-														/>
-													{/if}
-												{/if}
 												<span
-													data-column-label
 													class={[
-														'truncate whitespace-nowrap',
-														!cols.locked && colW === undefined && 'max-w-80'
+														'flex min-w-0 items-center gap-1',
+														isNumeric && 'justify-end',
+														hasInfo && (isNumeric ? 'pl-6' : 'pr-6')
 													]}
 												>
-													{colLabel(c)}
-												</span>
-												{#if hasAnyEditableColumn && !allRowsLocked && !isColumnInlineEditable(c)}
-													<span
-														data-column-readonly
-														title={columnReadonlyReason(f) ?? msg(text, 'table.readonly')}
-														class="text-muted-foreground/50 inline-flex shrink-0 items-center"
-													>
-														<Glyph name="lock" class="size-2.5" />
-													</span>
-												{:else if hasAnyEditableColumn && !allRowsLocked && exposed?.grants?.update !== 'conditional' && isColumnConditional(f)}
-													<span
-														data-column-conditional
-														title={msg(text, 'table.conditionalHeader')}
-														class="border-brand/70 inline-block size-2 shrink-0 rounded-full border border-dashed"
-													></span>
-												{/if}
-												{#if !isNumeric}
-													{#if canFilterColumn(f)}
-														<ColumnFilter
-															{ctx}
-															view={vs}
-															{catalog}
-															model={source}
-															field={f}
-															label={colLabel(c)}
-															align="start"
-															sortable={canSortCol}
-															sort_dir={sortDir}
-															on_sort={(dir) => setColumnSort(f, dir)}
-														/>
+													{#if ci === 0 && collapsible_detail && row_detail !== undefined}
+														{#if anyDetailEligible}
+															<button
+																type="button"
+																data-row-detail-toggle="all"
+																aria-expanded={anyDetailExpanded}
+																aria-label={msg(
+																	text,
+																	anyDetailExpanded
+																		? 'table.collapseAllRows'
+																		: 'table.expandAllRows'
+																)}
+																title={msg(
+																	text,
+																	anyDetailExpanded
+																		? 'table.collapseAllRows'
+																		: 'table.expandAllRows'
+																)}
+																class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring -ml-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors after:absolute after:inset-y-0 after:left-0 after:w-9 after:content-[''] focus-visible:ring-2"
+																onclick={(e) => {
+																	e.stopPropagation();
+																	toggleAllDetails();
+																}}
+															>
+																<Glyph
+																	name="right"
+																	class={[
+																		'size-3.5 transition-transform duration-150 motion-reduce:transition-none',
+																		anyDetailExpanded && 'rotate-90'
+																	]
+																		.filter(Boolean)
+																		.join(' ')}
+																/>
+															</button>
+														{:else}
+															<span class="-ml-1 inline-block size-5 shrink-0" aria-hidden="true"
+															></span>
+														{/if}
 													{/if}
-													{#if sortDir !== null}<Glyph
-															name={sortDir === 'asc' ? 'up' : 'down'}
-															class="text-brand size-3 shrink-0"
-														/>{/if}
-													{@render columnInfo(c)}
-													{#if isPinned}<Glyph
-															name="pin"
-															class="text-brand size-3 shrink-0 opacity-75"
-														/>{/if}
-												{/if}
-											</span>
-											<ColumnMenu
-												{ctx}
-												field={f}
-												label={colLabel(c)}
-												side={isNumeric ? 'start' : 'end'}
-												pinned={isPinned}
-												first={isPinned ? ci === 0 : ci === pinCount}
-												last={isPinned ? ci === pinCount - 1 : ci === ordered.length - 1}
-												only={ordered.length === 1}
-												resized={cols.is_resized(f)}
-												hidden={hiddenCols.map((h) => ({
-													field: colOf(h).field,
-													label: colLabel(h)
-												}))}
-												on_pin={() => cols.toggle_pin(f)}
-												on_hide={() => cols.toggle_hidden(f)}
-												on_move={(by) => cols.move_by(f, by)}
-												on_reset_width={() => cols.reset_width(f)}
-												on_show={(field) => cols.toggle_hidden(field)}
-											/>
-											<!-- the resize handle: drag the column's right edge, double-click to reset, or nudge with arrow keys -->
-											<ColumnResizeHandle
-												width={cols.measured_width(f)}
-												label={msg(text, 'table.resize')}
-												last={ci === ordered.length - 1}
-												on_change={(next) => cols.set_width(f, next)}
-												on_commit={(final) => cols.set_width(f, final, true)}
-												on_dragging={(active) => cols.set_resizing(f, active)}
-												on_reset={() => cols.reset_width(f)}
-											/>
-										</th>
+													{#if isNumeric}
+														{#if isPinned}<Glyph
+																name="pin"
+																class="text-brand size-3 shrink-0 opacity-75"
+															/>{/if}
+														{@render columnInfo(c)}
+														{#if sortDir !== null}<Glyph
+																name={sortDir === 'asc' ? 'up' : 'down'}
+																class="text-brand size-3 shrink-0"
+															/>{/if}
+														{#if canFilterColumn(f)}
+															<ColumnFilter
+																{ctx}
+																view={vs}
+																{catalog}
+																model={source}
+																field={f}
+																label={colLabel(c)}
+																align="end"
+																sortable={canSortCol}
+																sort_dir={sortDir}
+																on_sort={(dir) => setColumnSort(f, dir)}
+															/>
+														{/if}
+													{/if}
+													<span
+														data-column-label
+														class={[
+															'truncate whitespace-nowrap',
+															!cols.locked && colW === undefined && 'max-w-80'
+														]}
+													>
+														{colLabel(c)}
+													</span>
+													{#if hasAnyEditableColumn && !allRowsLocked && !isColumnInlineEditable(c)}
+														<span
+															data-column-readonly
+															title={columnReadonlyReason(f) ?? msg(text, 'table.readonly')}
+															class="text-muted-foreground/50 inline-flex shrink-0 items-center"
+														>
+															<Glyph name="lock" class="size-2.5" />
+														</span>
+													{:else if hasAnyEditableColumn && !allRowsLocked && exposed?.grants?.update !== 'conditional' && isColumnConditional(f)}
+														<span
+															data-column-conditional
+															title={msg(text, 'table.conditionalHeader')}
+															class="border-brand/70 inline-block size-2 shrink-0 rounded-full border border-dashed"
+														></span>
+													{/if}
+													{#if !isNumeric}
+														{#if canFilterColumn(f)}
+															<ColumnFilter
+																{ctx}
+																view={vs}
+																{catalog}
+																model={source}
+																field={f}
+																label={colLabel(c)}
+																align="start"
+																sortable={canSortCol}
+																sort_dir={sortDir}
+																on_sort={(dir) => setColumnSort(f, dir)}
+															/>
+														{/if}
+														{#if sortDir !== null}<Glyph
+																name={sortDir === 'asc' ? 'up' : 'down'}
+																class="text-brand size-3 shrink-0"
+															/>{/if}
+														{@render columnInfo(c)}
+														{#if isPinned}<Glyph
+																name="pin"
+																class="text-brand size-3 shrink-0 opacity-75"
+															/>{/if}
+													{/if}
+												</span>
+												<ColumnMenu
+													{ctx}
+													field={f}
+													label={colLabel(c)}
+													side={isNumeric ? 'start' : 'end'}
+													pinned={isPinned}
+													first={isPinned ? ci === 0 : ci === pinCount}
+													last={isPinned ? ci === pinCount - 1 : ci === ordered.length - 1}
+													only={ordered.length === 1}
+													resized={cols.is_resized(f)}
+													hidden={hiddenCols.map((h) => ({
+														field: colOf(h).field,
+														label: colLabel(h)
+													}))}
+													on_pin={() => cols.toggle_pin(f)}
+													on_hide={() => cols.toggle_hidden(f)}
+													on_move={(by) => cols.move_by(f, by)}
+													on_reset_width={() => cols.reset_width(f)}
+													on_show={(field) => cols.toggle_hidden(field)}
+												/>
+												<!-- the resize handle: drag the column's right edge, double-click to reset, or nudge with arrow keys -->
+												<ColumnResizeHandle
+													width={cols.measured_width(f)}
+													label={msg(text, 'table.resize')}
+													last={ci === ordered.length - 1}
+													on_change={(next) => cols.set_width(f, next)}
+													on_commit={(final) => cols.set_width(f, final, true)}
+													on_dragging={(active) => cols.set_resizing(f, active)}
+													on_reset={() => cols.reset_width(f)}
+												/>
+											</th>
 										{/if}
 									{/each}
 									{#if cols.locked}<th
@@ -4385,42 +4389,44 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 														style={`width:${slot.width}px`}
 													></td>
 												{:else}
-												{@const c = slot.col}
-												{@const ci = slot.ci}
-												{@const col = colOf(c)}
-												{@const w = cols.locked
-													? cols.resolved_width(col.field)
-													: cols.width_of(col.field)}
-												{@const isPinned = ci < pinCount}
-												{@const val = valueAt(draftRow, col.field)}
-												{@const draftKind = kindOf(col.field)}
-												{@const draftRef = refOf(draftRow, col.field)}
-												<td
-													data-column-cell={col.field}
-													class={[
-														isPinned ? 'sticky z-[1]' : 'relative',
-														numeric(col.field) && 'text-right font-mono tabular-nums',
-														ci === 0 && 'text-[13px] font-medium'
-													]}
-													style={[sized(w), isPinned ? `left:${cols.left_of(ci)}px` : '']
-														.filter(Boolean)
-														.join(';') || undefined}
-												>
-													<div class={['truncate', !cols.locked && w === undefined && 'max-w-80']}>
-														{#if val !== undefined && val !== null && val !== ''}
-															<Value
-																{ctx}
-																value={val}
-																kind={draftKind}
-																row={draftRow}
-																ref={draftRef}
-																name={col.field}
-																dense
-																link={false}
-															/>
-														{/if}
-													</div>
-												</td>
+													{@const c = slot.col}
+													{@const ci = slot.ci}
+													{@const col = colOf(c)}
+													{@const w = cols.locked
+														? cols.resolved_width(col.field)
+														: cols.width_of(col.field)}
+													{@const isPinned = ci < pinCount}
+													{@const val = valueAt(draftRow, col.field)}
+													{@const draftKind = kindOf(col.field)}
+													{@const draftRef = refOf(draftRow, col.field)}
+													<td
+														data-column-cell={col.field}
+														class={[
+															isPinned ? 'sticky z-[1]' : 'relative',
+															numeric(col.field) && 'text-right font-mono tabular-nums',
+															ci === 0 && 'text-[13px] font-medium'
+														]}
+														style={[sized(w), isPinned ? `left:${cols.left_of(ci)}px` : '']
+															.filter(Boolean)
+															.join(';') || undefined}
+													>
+														<div
+															class={['truncate', !cols.locked && w === undefined && 'max-w-80']}
+														>
+															{#if val !== undefined && val !== null && val !== ''}
+																<Value
+																	{ctx}
+																	value={val}
+																	kind={draftKind}
+																	row={draftRow}
+																	ref={draftRef}
+																	name={col.field}
+																	dense
+																	link={false}
+																/>
+															{/if}
+														</div>
+													</td>
 												{/if}
 											{/each}
 											{#if cols.locked}<td
@@ -4635,757 +4641,822 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 														style={`width:${slot.width}px`}
 													></td>
 												{:else}
-												{@const c = slot.col}
-												{@const ci = slot.ci}
-												{@const col = colOf(c)}
-												{@const w = cols.locked
-													? cols.resolved_width(col.field)
-													: cols.width_of(col.field)}
-												{@const isPinned = ci < pinCount}
-												{@const isSlot = activeSlotField === col.field}
-												{@const gridCoord = { row: i, col: ci }}
-												{@const isCellFocused = activeCell?.row === i && activeCell?.col === ci}
-												{@const rangeBounds = cellRange.bounds}
-												{@const isCellInRange = cellRange.contains(gridCoord)}
-												{@const isCellEditing = inlineEdit.is_editing(`${i}:${ci}`)}
-												{@const isPopoverOpen = popoverEdit?.row === i && popoverEdit?.col === ci}
-												{@const isDirty = isCellDirty(row, col.field)}
-												{@const cellErr = cellErrorOf(row, col.field)}
-												{@const draftDiff =
-													!isSlot &&
-													!isCellEditing &&
-													!isPopoverOpen &&
-													!isDirty &&
-													cellErr === null &&
-													editDraftFull !== null
-														? diffEditDraftCell(editDraftFull, col.field, valueAt(row, col.field))
-														: ({ kind: 'unchanged' } as const)}
-												{@const draftDiffTone =
-													draftDiff.kind === 'added' || draftDiff.kind === 'changed'
-														? ('added' as const)
-														: draftDiff.kind === 'removed'
-															? ('removed' as const)
-															: null}
-												{@const cellEditReason = hasAnyEditableColumn
-													? inlineEditReason(row, col.field)
-													: null}
-												{@const isColReadonly =
-													hasAnyEditableColumn && !allRowsLocked && !isColumnInlineEditable(c)}
-												{@const isCellReadonly = hasAnyEditableColumn && cellEditReason !== null}
-												{@const isRowLockedOnly =
-													isCellReadonly && !isColReadonly && !allRowsLocked}
-												{@const isCellConditional =
-													hasAnyEditableColumn && !isCellReadonly && isColumnConditional(col.field)}
-												{@const isRangeMulti = isCellInRange && fillPlan !== null}
-												{@const isRangeAnchor =
-													isRangeMulti &&
-													fillPlan !== null &&
-													i === fillPlan.anchorCoord.row &&
-													ci === fillPlan.anchorCoord.col}
-												{@const rangeCompat =
-													isRangeMulti && !isRangeAnchor && fillPlan !== null
-														? fillPlan.anchorEditable
-															? canFillTarget(
-																	fillPlan.anchorRow,
-																	fillPlan.anchorField,
-																	row,
-																	col.field
-																)
-															: { ok: false as const, reason: msg(text, 'table.anchorReadonly') }
-														: { ok: true as const }}
-												{@const isRangeLocked = isRangeMulti && isCellReadonly}
-												{@const isRangeMismatch =
-													isRangeMulti && !isRangeAnchor && !isCellReadonly && !rangeCompat.ok}
-												{@const isRangeSkipped = isRangeLocked || isRangeMismatch}
-												{@const isFillCorner =
-													!isSlot &&
-													kind === 'model' &&
-													hasAnyEditableColumn &&
-													(rangeBounds !== null
-														? i === rangeBounds.bottom &&
-															ci === rangeBounds.right &&
-															(fillPlan !== null
-																? fillPlan.anchorEditable
-																: isInlineEditable(row, col.field))
-														: isCellFocused && isInlineEditable(row, col.field))}
-												{@const cellShadows = isSlot
-													? ''
-													: [
-															ci === 0 && isSelected ? 'inset 2.5px 0 0 0 var(--color-brand)' : '',
-															isPinned && ci === pinCount - 1
-																? 'inset -1px 0 0 0 var(--color-border)'
-																: '',
-															isCellInRange &&
-															multiple &&
-															rangeBounds !== null &&
-															i === rangeBounds.top
-																? 'inset 0 2px 0 0 var(--color-brand)'
-																: '',
-															isCellInRange &&
-															multiple &&
-															rangeBounds !== null &&
-															i === rangeBounds.bottom
-																? 'inset 0 -2px 0 0 var(--color-brand)'
-																: '',
-															isCellInRange &&
-															multiple &&
-															rangeBounds !== null &&
-															ci === rangeBounds.left
-																? 'inset 2px 0 0 0 var(--color-brand)'
-																: '',
-															isCellInRange &&
-															multiple &&
-															rangeBounds !== null &&
-															ci === rangeBounds.right
-																? 'inset -2px 0 0 0 var(--color-brand)'
-																: ''
-														]
-															.filter(Boolean)
-															.join(', ')}
-												{@const fileDropEnabled = isFileDropWritable(row, col.field)}
-												{@const isFileDropActive =
-													fileDropEnabled &&
-													dropTarget !== null &&
-													recordRow(row) &&
-													dropTarget.rowId === row.id &&
-													dropTarget.field === col.field}
-												<td
-													tabindex={isCellFocused ||
-													((matrix || inlineEditEnabled) &&
-														activeCell === null &&
-														i === 0 &&
-														ci === 0)
-														? 0
-														: -1}
-													onfocusin={(e) => {
-														if (
-															(!matrix && !inlineEditEnabled) ||
-															!(e.target instanceof Element) ||
-															e.target.closest('td[data-column-cell]') !== e.currentTarget
-														)
-															return;
-														if (e.target instanceof HTMLInputElement && matrix)
-															editor.enter(e.target);
-														if (!isCellFocused && dragMode.kind === 'none')
-															cellRange.start(gridCoord);
-													}}
-													data-column-cell={col.field}
-													data-column-slot={isSlot || undefined}
-													data-column-dragging={isSlot || undefined}
-													data-file-drop-active={isFileDropActive || undefined}
-													data-cell-dirty={isDirty || undefined}
-													data-draft-diff={draftDiff.kind !== 'unchanged'
-														? draftDiff.kind
-														: undefined}
-													data-cell-error={cellErr ?? undefined}
-													data-cell-readonly={isCellReadonly ||
-														(matrix && !col.cell && !col.edit) ||
-														undefined}
-													data-cell-conditional={isCellConditional || undefined}
-													data-cell-state={isRangeMulti
-														? isRangeLocked
-															? 'locked'
-															: isRangeMismatch
-																? 'mismatch'
-																: 'compatible'
-														: undefined}
-													data-cell-anchor={isRangeAnchor || undefined}
-													data-cell-compatible={(isRangeMulti && !isRangeSkipped) || undefined}
-													data-cell-mismatch={isRangeMismatch || undefined}
-													data-cell-skipped={isRangeSkipped || undefined}
-													data-cell-focused={isCellFocused || undefined}
-													data-cell-selected={isCellInRange || undefined}
-													data-cell-range={(isCellInRange && multiple) || undefined}
-													data-cell-editing={isCellEditing || isPopoverOpen || undefined}
-													title={cellErr !== null
-														? msg(text, 'table.invalidTitle', { reason: cellErr })
-														: isRangeMismatch && !rangeCompat.ok
-															? rangeCompat.reason
-															: isCellReadonly
-																? (cellEditReason ?? undefined)
-																: isCellConditional
-																	? msg(text, 'table.conditionalCell')
-																	: draftDiff.kind === 'removed'
-																		? `${fullText(row, col.field) || '—'} → —`
-																		: draftDiff.kind === 'added'
-																			? `— → ${(editDraftRow ? fullText(row, col.field, editDraftRow) : show(draftDiff.next, client?.locale)) || '—'}`
-																			: draftDiff.kind === 'changed'
-																				? `${fullText(row, col.field) || '—'} → ${(editDraftRow ? fullText(row, col.field, editDraftRow) : show(draftDiff.next, client?.locale)) || '—'}`
-																				: undefined}
-													{@attach gridFocus.cell(gridCoord)}
-													ondragover={(e) => {
-														if (!fileDropEnabled || !recordRow(row) || rowReorder.dragging !== null)
-															return;
-														e.preventDefault();
-														if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-														if (dropTarget?.rowId !== row.id || dropTarget?.field !== col.field) {
-															dropTarget = { rowId: row.id, field: col.field };
-														}
-													}}
-													ondragleave={(e) => {
-														if (!fileDropEnabled || !recordRow(row)) return;
-														if (
-															e.currentTarget instanceof Node &&
-															e.relatedTarget instanceof Node &&
-															e.currentTarget.contains(e.relatedTarget)
-														)
-															return;
-														if (dropTarget?.rowId === row.id && dropTarget?.field === col.field) {
-															dropTarget = null;
-														}
-													}}
-													ondrop={(e) => handleFileDrop(e, row, col.field)}
-													onmousedown={(e) => {
-														if (
-															e.button !== 0 ||
-															isCellEditing ||
-															isPopoverOpen ||
-															isEditableTarget(e.target)
-														)
-															return;
-														if (
-															e.target instanceof Element &&
-															e.target.closest(
-																'button, a, label, [role=spinbutton], [data-cell-popover], [data-row-reorder], [data-row-detail-toggle]'
-															)
-														)
-															return;
-														if (!selecting && !e.metaKey && !e.ctrlKey) e.preventDefault();
-													}}
-													onclickcapture={(e) => {
-														if (
-															e.shiftKey &&
-															cellClickSelects &&
-															!selecting &&
-															!isCellEditing &&
-															!isPopoverOpen
-														) {
-															e.preventDefault();
-															e.stopPropagation();
-														}
-													}}
-													onpointerdown={(e) => {
-														if (
-															e.button !== 0 ||
-															isCellEditing ||
-															isPopoverOpen ||
-															selecting ||
-															e.metaKey ||
-															e.ctrlKey
-														)
-															return;
-														if (
-															!(e.target instanceof Element) ||
-															e.target.closest('td[data-column-cell]') !== e.currentTarget ||
-															e.target.closest(
-																'[data-cell-popover], [data-row-reorder], [data-row-open], [data-row-detail-toggle]'
-															)
-														)
-															return;
-														const widget =
-															isEditableTarget(e.target) ||
-															e.target.closest('button, a, label, [role=spinbutton]') !== null;
-														if (widget && !cellClickSelects) return;
-														if (canReorderRows) e.stopPropagation();
-														suppressNextCellClick = false;
-														if (e.shiftKey && (cellClickSelects || activeCell !== null)) {
-															e.preventDefault();
-															suppressNextCellClick = true;
-															cellRange.extend(gridCoord);
-															e.currentTarget.focus({ preventScroll: true });
-														} else if (cellClickSelects) {
-															cellRange.start(gridCoord);
-															// Native controls keep their click, caret and keyboard handling.
-															if (widget) {
-																if (e.pointerType === 'mouse')
-																	dragMode = { kind: 'pending_range', anchor: gridCoord };
-																return;
-															}
-															e.preventDefault();
-															dragMode = { kind: 'range', moved: false };
-															e.currentTarget.focus({ preventScroll: true });
-														} else if (!e.shiftKey) {
-															dragMode = { kind: 'pending_range', anchor: gridCoord };
-														}
-													}}
-													onpointerenter={(e) => {
-														if (dragMode.kind === 'pending_range') {
+													{@const c = slot.col}
+													{@const ci = slot.ci}
+													{@const col = colOf(c)}
+													{@const w = cols.locked
+														? cols.resolved_width(col.field)
+														: cols.width_of(col.field)}
+													{@const isPinned = ci < pinCount}
+													{@const isSlot = activeSlotField === col.field}
+													{@const gridCoord = { row: i, col: ci }}
+													{@const isCellFocused = activeCell?.row === i && activeCell?.col === ci}
+													{@const rangeBounds = cellRange.bounds}
+													{@const isCellInRange = cellRange.contains(gridCoord)}
+													{@const isCellEditing = inlineEdit.is_editing(`${i}:${ci}`)}
+													{@const isPopoverOpen = popoverEdit?.row === i && popoverEdit?.col === ci}
+													{@const isDirty = isCellDirty(row, col.field)}
+													{@const cellErr = cellErrorOf(row, col.field)}
+													{@const draftDiff =
+														!isSlot &&
+														!isCellEditing &&
+														!isPopoverOpen &&
+														!isDirty &&
+														cellErr === null &&
+														editDraftFull !== null
+															? diffEditDraftCell(editDraftFull, col.field, valueAt(row, col.field))
+															: ({ kind: 'unchanged' } as const)}
+													{@const draftDiffTone =
+														draftDiff.kind === 'added' || draftDiff.kind === 'changed'
+															? ('added' as const)
+															: draftDiff.kind === 'removed'
+																? ('removed' as const)
+																: null}
+													{@const cellEditReason = hasAnyEditableColumn
+														? inlineEditReason(row, col.field)
+														: null}
+													{@const isColReadonly =
+														hasAnyEditableColumn && !allRowsLocked && !isColumnInlineEditable(c)}
+													{@const isCellReadonly = hasAnyEditableColumn && cellEditReason !== null}
+													{@const isRowLockedOnly =
+														isCellReadonly && !isColReadonly && !allRowsLocked}
+													{@const isCellConditional =
+														hasAnyEditableColumn &&
+														!isCellReadonly &&
+														isColumnConditional(col.field)}
+													{@const isRangeMulti = isCellInRange && fillPlan !== null}
+													{@const isRangeAnchor =
+														isRangeMulti &&
+														fillPlan !== null &&
+														i === fillPlan.anchorCoord.row &&
+														ci === fillPlan.anchorCoord.col}
+													{@const rangeCompat =
+														isRangeMulti && !isRangeAnchor && fillPlan !== null
+															? fillPlan.anchorEditable
+																? canFillTarget(
+																		fillPlan.anchorRow,
+																		fillPlan.anchorField,
+																		row,
+																		col.field
+																	)
+																: { ok: false as const, reason: msg(text, 'table.anchorReadonly') }
+															: { ok: true as const }}
+													{@const isRangeLocked = isRangeMulti && isCellReadonly}
+													{@const isRangeMismatch =
+														isRangeMulti && !isRangeAnchor && !isCellReadonly && !rangeCompat.ok}
+													{@const isRangeSkipped = isRangeLocked || isRangeMismatch}
+													{@const isFillCorner =
+														!isSlot &&
+														kind === 'model' &&
+														hasAnyEditableColumn &&
+														(rangeBounds !== null
+															? i === rangeBounds.bottom &&
+																ci === rangeBounds.right &&
+																(fillPlan !== null
+																	? fillPlan.anchorEditable
+																	: isInlineEditable(row, col.field))
+															: isCellFocused && isInlineEditable(row, col.field))}
+													{@const cellShadows = isSlot
+														? ''
+														: [
+																ci === 0 && isSelected
+																	? 'inset 2.5px 0 0 0 var(--color-brand)'
+																	: '',
+																isPinned && ci === pinCount - 1
+																	? 'inset -1px 0 0 0 var(--color-border)'
+																	: '',
+																isCellInRange &&
+																multiple &&
+																rangeBounds !== null &&
+																i === rangeBounds.top
+																	? 'inset 0 2px 0 0 var(--color-brand)'
+																	: '',
+																isCellInRange &&
+																multiple &&
+																rangeBounds !== null &&
+																i === rangeBounds.bottom
+																	? 'inset 0 -2px 0 0 var(--color-brand)'
+																	: '',
+																isCellInRange &&
+																multiple &&
+																rangeBounds !== null &&
+																ci === rangeBounds.left
+																	? 'inset 2px 0 0 0 var(--color-brand)'
+																	: '',
+																isCellInRange &&
+																multiple &&
+																rangeBounds !== null &&
+																ci === rangeBounds.right
+																	? 'inset -2px 0 0 0 var(--color-brand)'
+																	: ''
+															]
+																.filter(Boolean)
+																.join(', ')}
+													{@const fileDropEnabled = isFileDropWritable(row, col.field)}
+													{@const isFileDropActive =
+														fileDropEnabled &&
+														dropTarget !== null &&
+														recordRow(row) &&
+														dropTarget.rowId === row.id &&
+														dropTarget.field === col.field}
+													<td
+														tabindex={isCellFocused ||
+														((matrix || inlineEditEnabled) &&
+															activeCell === null &&
+															i === 0 &&
+															ci === 0)
+															? 0
+															: -1}
+														onfocusin={(e) => {
 															if (
-																gridCoord.row !== dragMode.anchor.row ||
-																gridCoord.col !== dragMode.anchor.col
+																(!matrix && !inlineEditEnabled) ||
+																!(e.target instanceof Element) ||
+																e.target.closest('td[data-column-cell]') !== e.currentTarget
+															)
+																return;
+															if (e.target instanceof HTMLInputElement && matrix)
+																editor.enter(e.target);
+															if (!isCellFocused && dragMode.kind === 'none')
+																cellRange.start(gridCoord);
+														}}
+														data-column-cell={col.field}
+														data-column-slot={isSlot || undefined}
+														data-column-dragging={isSlot || undefined}
+														data-file-drop-active={isFileDropActive || undefined}
+														data-cell-dirty={isDirty || undefined}
+														data-draft-diff={draftDiff.kind !== 'unchanged'
+															? draftDiff.kind
+															: undefined}
+														data-cell-error={cellErr ?? undefined}
+														data-cell-readonly={isCellReadonly ||
+															(matrix && !col.cell && !col.edit) ||
+															undefined}
+														data-cell-conditional={isCellConditional || undefined}
+														data-cell-state={isRangeMulti
+															? isRangeLocked
+																? 'locked'
+																: isRangeMismatch
+																	? 'mismatch'
+																	: 'compatible'
+															: undefined}
+														data-cell-anchor={isRangeAnchor || undefined}
+														data-cell-compatible={(isRangeMulti && !isRangeSkipped) || undefined}
+														data-cell-mismatch={isRangeMismatch || undefined}
+														data-cell-skipped={isRangeSkipped || undefined}
+														data-cell-focused={isCellFocused || undefined}
+														data-cell-selected={isCellInRange || undefined}
+														data-cell-range={(isCellInRange && multiple) || undefined}
+														data-cell-editing={isCellEditing || isPopoverOpen || undefined}
+														title={cellErr !== null
+															? msg(text, 'table.invalidTitle', { reason: cellErr })
+															: isRangeMismatch && !rangeCompat.ok
+																? rangeCompat.reason
+																: isCellReadonly
+																	? (cellEditReason ?? undefined)
+																	: isCellConditional
+																		? msg(text, 'table.conditionalCell')
+																		: draftDiff.kind === 'removed'
+																			? `${fullText(row, col.field) || '—'} → —`
+																			: draftDiff.kind === 'added'
+																				? `— → ${(editDraftRow ? fullText(row, col.field, editDraftRow) : show(draftDiff.next, client?.locale)) || '—'}`
+																				: draftDiff.kind === 'changed'
+																					? `${fullText(row, col.field) || '—'} → ${(editDraftRow ? fullText(row, col.field, editDraftRow) : show(draftDiff.next, client?.locale)) || '—'}`
+																					: undefined}
+														{@attach gridFocus.cell(gridCoord)}
+														ondragover={(e) => {
+															if (
+																!fileDropEnabled ||
+																!recordRow(row) ||
+																rowReorder.dragging !== null
+															)
+																return;
+															e.preventDefault();
+															if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+															if (dropTarget?.rowId !== row.id || dropTarget?.field !== col.field) {
+																dropTarget = { rowId: row.id, field: col.field };
+															}
+														}}
+														ondragleave={(e) => {
+															if (!fileDropEnabled || !recordRow(row)) return;
+															if (
+																e.currentTarget instanceof Node &&
+																e.relatedTarget instanceof Node &&
+																e.currentTarget.contains(e.relatedTarget)
+															)
+																return;
+															if (dropTarget?.rowId === row.id && dropTarget?.field === col.field) {
+																dropTarget = null;
+															}
+														}}
+														ondrop={(e) => handleFileDrop(e, row, col.field)}
+														onmousedown={(e) => {
+															if (
+																e.button !== 0 ||
+																isCellEditing ||
+																isPopoverOpen ||
+																isEditableTarget(e.target)
+															)
+																return;
+															if (
+																e.target instanceof Element &&
+																e.target.closest(
+																	'button, a, label, [role=spinbutton], [data-cell-popover], [data-row-reorder], [data-row-detail-toggle]'
+																)
+															)
+																return;
+															if (!selecting && !e.metaKey && !e.ctrlKey) e.preventDefault();
+														}}
+														onclickcapture={(e) => {
+															if (
+																e.shiftKey &&
+																cellClickSelects &&
+																!selecting &&
+																!isCellEditing &&
+																!isPopoverOpen
 															) {
-																const anchor = dragMode.anchor;
-																dragMode = { kind: 'range', moved: true };
-																cellRange.start(anchor);
+																e.preventDefault();
+																e.stopPropagation();
+															}
+														}}
+														onpointerdown={(e) => {
+															if (
+																e.button !== 0 ||
+																isCellEditing ||
+																isPopoverOpen ||
+																selecting ||
+																e.metaKey ||
+																e.ctrlKey
+															)
+																return;
+															if (
+																!(e.target instanceof Element) ||
+																e.target.closest('td[data-column-cell]') !== e.currentTarget ||
+																e.target.closest(
+																	'[data-cell-popover], [data-row-reorder], [data-row-open], [data-row-detail-toggle]'
+																)
+															)
+																return;
+															const widget =
+																isEditableTarget(e.target) ||
+																e.target.closest('button, a, label, [role=spinbutton]') !== null;
+															if (widget && !cellClickSelects) return;
+															if (canReorderRows) e.stopPropagation();
+															suppressNextCellClick = false;
+															if (e.shiftKey && (cellClickSelects || activeCell !== null)) {
+																e.preventDefault();
+																suppressNextCellClick = true;
 																cellRange.extend(gridCoord);
 																e.currentTarget.focus({ preventScroll: true });
-															}
-														} else if (dragMode.kind === 'range' || dragMode.kind === 'fill') {
-															cellRange.extend(gridCoord);
-															if (dragMode.kind === 'range') {
-																dragMode = { kind: 'range', moved: true };
+															} else if (cellClickSelects) {
+																cellRange.start(gridCoord);
+																// Native controls keep their click, caret and keyboard handling.
+																if (widget) {
+																	if (e.pointerType === 'mouse')
+																		dragMode = { kind: 'pending_range', anchor: gridCoord };
+																	return;
+																}
+																e.preventDefault();
+																dragMode = { kind: 'range', moved: false };
 																e.currentTarget.focus({ preventScroll: true });
+															} else if (!e.shiftKey) {
+																dragMode = { kind: 'pending_range', anchor: gridCoord };
 															}
-														}
-													}}
-													onclick={(e) => {
-														if (isCellEditing || isPopoverOpen || isEditableTarget(e.target)) {
-															e.stopPropagation();
-															return;
-														}
-														if (
-															e.target instanceof Element &&
-															e.target.closest('button, a, [data-cell-popover]')
-														)
-															return;
-														if (suppressNextCellClick) {
-															e.stopPropagation();
-															suppressNextCellClick = false;
-															return;
-														}
-														if (
-															matrix &&
-															!e.shiftKey &&
-															!e.metaKey &&
-															!e.ctrlKey &&
-															e.target instanceof Element &&
-															!e.target.closest('label, [role=spinbutton], [data-segment]') &&
-															editor.activate(e.currentTarget)
-														) {
-															e.stopPropagation();
-															return;
-														}
-														if (cellClickSelects) {
-															if (!selecting && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
-																e.stopPropagation();
-																if (!isCellFocused || multiple) {
-																	cellRange.start(gridCoord);
+														}}
+														onpointerenter={(e) => {
+															if (dragMode.kind === 'pending_range') {
+																if (
+																	gridCoord.row !== dragMode.anchor.row ||
+																	gridCoord.col !== dragMode.anchor.col
+																) {
+																	const anchor = dragMode.anchor;
+																	dragMode = { kind: 'range', moved: true };
+																	cellRange.start(anchor);
+																	cellRange.extend(gridCoord);
+																	e.currentTarget.focus({ preventScroll: true });
+																}
+															} else if (dragMode.kind === 'range' || dragMode.kind === 'fill') {
+																cellRange.extend(gridCoord);
+																if (dragMode.kind === 'range') {
+																	dragMode = { kind: 'range', moved: true };
 																	e.currentTarget.focus({ preventScroll: true });
 																}
 															}
-														} else if (!selecting && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
-															if (activeCell !== null) clearCellSelection();
-														}
-													}}
-													ondblclick={(e) => {
-														if (
-															!inlineEditEnabled ||
-															isCellEditing ||
-															isPopoverOpen ||
-															isEditableTarget(e.target)
-														)
-															return;
-														if (
-															e.target instanceof Element &&
-															e.target.closest('button, a, [data-cell-popover]')
-														)
-															return;
-														if (kind === 'model' && !col.cell) {
-															e.stopPropagation();
-															cellRange.start(gridCoord);
-															startInlineEdit(i, ci);
-														}
-													}}
-													class={[
-														'outline-none',
-														isPinned ? 'sticky z-[1]' : 'relative',
-														isColReadonly && 'border-l border-border/35',
-														isFileDropActive &&
-															'outline-2 -outline-offset-2 outline-dashed outline-brand bg-[color-mix(in_oklab,var(--color-brand)_10%,var(--color-card))]! z-[3]',
-														!selecting &&
-															(isCellReadonly
-																? 'cursor-default'
-																: hasAnyEditableColumn &&
-																	'cursor-cell hover:bg-[color-mix(in_oklab,var(--color-brand)_6%,var(--color-card))]!'),
-														!isSelected &&
-															!isRangeMulti &&
-															!isSlot &&
-															cellErr === null &&
-															isColReadonly &&
-															'bg-[color-mix(in_oklab,var(--color-background)_58%,var(--color-card))]! text-muted-foreground/65',
-														!isSelected &&
-															!isRangeMulti &&
-															!isSlot &&
-															cellErr === null &&
-															isRowLockedOnly &&
-															'text-muted-foreground/65',
-														isRangeLocked &&
-															!isSlot &&
-															cellErr === null &&
-															'bg-[color-mix(in_oklab,var(--color-background)_62%,var(--color-card))]! text-muted-foreground/65',
-														isSlot &&
-															'bg-[color-mix(in_oklab,var(--color-brand)_6%,var(--color-card))]! after:pointer-events-none after:absolute after:inset-0 after:border-x-[1.5px] after:border-dashed after:border-x-[color-mix(in_oklab,var(--color-brand)_60%,var(--color-border))] group-last/row:after:border-b-[1.5px] group-last/row:after:border-b-[color-mix(in_oklab,var(--color-brand)_60%,var(--color-border))] [&>*]:invisible',
-														cellErr !== null &&
-															!isSlot &&
-															'bg-[color-mix(in_oklab,var(--color-destructive)_11%,var(--color-card))]! ring-destructive z-[2] ring-1 ring-inset',
-														isDirty &&
+														}}
+														onclick={(e) => {
+															if (isCellEditing || isPopoverOpen || isEditableTarget(e.target)) {
+																e.stopPropagation();
+																return;
+															}
+															if (
+																e.target instanceof Element &&
+																e.target.closest('button, a, [data-cell-popover]')
+															)
+																return;
+															if (suppressNextCellClick) {
+																e.stopPropagation();
+																suppressNextCellClick = false;
+																return;
+															}
+															if (
+																matrix &&
+																!e.shiftKey &&
+																!e.metaKey &&
+																!e.ctrlKey &&
+																e.target instanceof Element &&
+																!e.target.closest('label, [role=spinbutton], [data-segment]') &&
+																editor.activate(e.currentTarget)
+															) {
+																e.stopPropagation();
+																return;
+															}
+															if (cellClickSelects) {
+																if (!selecting && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+																	e.stopPropagation();
+																	if (!isCellFocused || multiple) {
+																		cellRange.start(gridCoord);
+																		e.currentTarget.focus({ preventScroll: true });
+																	}
+																}
+															} else if (!selecting && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+																if (activeCell !== null) clearCellSelection();
+															}
+														}}
+														ondblclick={(e) => {
+															if (
+																!inlineEditEnabled ||
+																isCellEditing ||
+																isPopoverOpen ||
+																isEditableTarget(e.target)
+															)
+																return;
+															if (
+																e.target instanceof Element &&
+																e.target.closest('button, a, [data-cell-popover]')
+															)
+																return;
+															if (kind === 'model' && !col.cell) {
+																e.stopPropagation();
+																cellRange.start(gridCoord);
+																startInlineEdit(i, ci);
+															}
+														}}
+														class={[
+															'outline-none',
+															isPinned ? 'sticky z-[1]' : 'relative',
+															isColReadonly && 'border-l border-border/35',
+															isFileDropActive &&
+																'outline-2 -outline-offset-2 outline-dashed outline-brand bg-[color-mix(in_oklab,var(--color-brand)_10%,var(--color-card))]! z-[3]',
+															!selecting &&
+																(isCellReadonly
+																	? 'cursor-default'
+																	: hasAnyEditableColumn &&
+																		'cursor-cell hover:bg-[color-mix(in_oklab,var(--color-brand)_6%,var(--color-card))]!'),
 															!isSelected &&
-															!isSlot &&
-															!isCellInRange &&
-															cellErr === null &&
-															'bg-[color-mix(in_oklab,var(--color-warning)_10%,var(--color-card))]!',
-														draftDiffTone === 'added' &&
+																!isRangeMulti &&
+																!isSlot &&
+																cellErr === null &&
+																isColReadonly &&
+																'bg-[color-mix(in_oklab,var(--color-background)_58%,var(--color-card))]! text-muted-foreground/65',
 															!isSelected &&
-															!isSlot &&
-															!isCellInRange &&
-															'bg-[color-mix(in_oklab,var(--color-success)_10%,var(--color-card))]! text-tone-success-text! ring-1 ring-inset ring-tone-success-border [&_[data-readonly]]:text-inherit!',
-														draftDiffTone === 'removed' &&
-															!isSelected &&
-															!isSlot &&
-															!isCellInRange &&
-															'bg-[color-mix(in_oklab,var(--color-destructive)_10%,var(--color-card))]! text-tone-danger-text! ring-1 ring-inset ring-tone-danger-border line-through [&_[data-readonly]]:text-inherit!',
-														isCellInRange &&
-															!isSlot &&
-															!isCellReadonly &&
-															!isRangeMismatch &&
-															cellErr === null &&
-															(isRangeAnchor
-																? 'bg-[color-mix(in_oklab,var(--color-brand)_22%,var(--color-card))]!'
-																: 'bg-[color-mix(in_oklab,var(--color-brand)_14%,var(--color-card))]!'),
-														isRangeMismatch &&
-															!isSlot &&
-															cellErr === null &&
-															'bg-[color-mix(in_oklab,var(--color-muted)_30%,var(--color-card))]! outline-1 -outline-offset-2 outline-dotted outline-brand/70',
-														isCellFocused &&
-															!matrix &&
-															!isSlot &&
-															!multiple &&
-															(cellErr !== null
-																? 'ring-destructive z-[2] ring-2 ring-inset'
-																: isCellReadonly
-																	? 'ring-muted-foreground/45 z-[2] ring-2 ring-inset'
-																	: isCellConditional
-																		? 'z-[2] outline-2 -outline-offset-2 outline-dashed outline-brand'
-																		: 'ring-brand z-[2] ring-2 ring-inset'),
-														isCellFocused && !isSlot && isRangeMulti && 'z-[2]',
-														numeric(col.field) && 'text-right font-mono tabular-nums',
-														ci === 0 && 'text-[13px] font-medium',
-														embedded && 'align-middle',
-														row_trailing &&
-															ci === ordered.length - 1 &&
-															'pr-9! pointer-coarse:pr-10!'
-													]}
-													style={[
-														sized(w),
-														isPinned ? `left:${cols.left_of(ci)}px` : '',
-														cellShadows ? `box-shadow:${cellShadows}` : ''
-													]
-														.filter(Boolean)
-														.join(';') || undefined}
-												>
-													{#if isCellEditing}
-														{@const liveCheck = parseInlineValue(row, col.field, inlineEdit.draft)}
-														<input
-															{@attach inlineEdit.input}
-															type="text"
-															value={inlineEdit.draft}
-															aria-label={colLabel(c)}
-															aria-invalid={!liveCheck.ok ? 'true' : undefined}
-															title={!liveCheck.ok ? liveCheck.reason : undefined}
-															oninput={(e) => (inlineEdit.draft = e.currentTarget.value)}
-															onkeydown={(e) =>
-																editKey(
-																	e,
-																	gridCoord,
-																	shownRows.length,
-																	ordered.length,
-																	inlineEdit,
-																	gridFocus
-																)}
-															onblur={() => inlineEdit.commit('focus-out')}
-															data-inline-editor={col.field}
-															class={[
-																'text-foreground h-8 w-full min-w-0 bg-transparent text-xs outline-none',
-																!liveCheck.ok && 'text-destructive',
-																numeric(col.field) && 'text-right font-mono tabular-nums'
-															]}
-														/>
-													{:else if kind === 'local' && on_change && col.edit && !col.cell}
-														{@const value = valueAt(row, col.field)}
-														<input
-															data-matrix-input
-															class="h-8 w-full min-w-0 bg-transparent outline-none"
-															aria-label={colLabel(c)}
-															type={typeof value === 'number' ? 'number' : 'text'}
-															value={String(value ?? '')}
-															onchange={(e) => edit(row, col.field, e.currentTarget.value)}
-														/>
-													{:else}
-														{#if isPopoverOpen && popoverEdit !== null}
-															{@const activeEdit = popoverEdit}
-															{@const relSpec = relationOf(activeEdit.field)}
-															{@const editorKind =
-																kindOf(activeEdit.field) ??
-																(relSpec !== undefined
-																	? {
-																			kind: 'ref' as const,
-																			to:
-																				relSpec.targets.length === 1
-																					? (relSpec.targets[0] ?? '')
-																					: [...relSpec.targets]
-																		}
-																	: undefined)}
-															<Popover.Root
-																open={true}
-																on_open_change={(o) => {
-																	if (!o) editSession = { kind: 'idle' };
-																}}
-															>
-																<Popover.Trigger>
-																	{#snippet child({ props })}
-																		<div {...props} class="truncate">
-																			{@render cell(row, col)}
-																		</div>
-																	{/snippet}
-																</Popover.Trigger>
-																<Popover.Content
-																	bind:ref={popoverPanelEl}
-																	align="start"
-																	side="bottom"
-																	class="z-50 w-64 p-2 text-xs"
-																	data-cell-popover={col.field}
-																	data-inline-editor={col.field}
-																	on_open_auto_focus={(event) => {
-																		const input =
-																			popoverPanelEl?.querySelector<HTMLInputElement>(
-																				'[data-cell-combobox-search]'
-																			) ?? null;
-																		if (input !== null) {
-																			event.preventDefault();
-																			input.focus({ preventScroll: true });
-																			const len = input.value.length;
-																			input.setSelectionRange(len, len);
-																		}
+																!isRangeMulti &&
+																!isSlot &&
+																cellErr === null &&
+																isRowLockedOnly &&
+																'text-muted-foreground/65',
+															isRangeLocked &&
+																!isSlot &&
+																cellErr === null &&
+																'bg-[color-mix(in_oklab,var(--color-background)_62%,var(--color-card))]! text-muted-foreground/65',
+															isSlot &&
+																'bg-[color-mix(in_oklab,var(--color-brand)_6%,var(--color-card))]! after:pointer-events-none after:absolute after:inset-0 after:border-x-[1.5px] after:border-dashed after:border-x-[color-mix(in_oklab,var(--color-brand)_60%,var(--color-border))] group-last/row:after:border-b-[1.5px] group-last/row:after:border-b-[color-mix(in_oklab,var(--color-brand)_60%,var(--color-border))] [&>*]:invisible',
+															cellErr !== null &&
+																!isSlot &&
+																'bg-[color-mix(in_oklab,var(--color-destructive)_11%,var(--color-card))]! ring-destructive z-[2] ring-1 ring-inset',
+															isDirty &&
+																!isSelected &&
+																!isSlot &&
+																!isCellInRange &&
+																cellErr === null &&
+																'bg-[color-mix(in_oklab,var(--color-warning)_10%,var(--color-card))]!',
+															draftDiffTone === 'added' &&
+																!isSelected &&
+																!isSlot &&
+																!isCellInRange &&
+																'bg-[color-mix(in_oklab,var(--color-success)_10%,var(--color-card))]! text-tone-success-text! ring-1 ring-inset ring-tone-success-border [&_[data-readonly]]:text-inherit!',
+															draftDiffTone === 'removed' &&
+																!isSelected &&
+																!isSlot &&
+																!isCellInRange &&
+																'bg-[color-mix(in_oklab,var(--color-destructive)_10%,var(--color-card))]! text-tone-danger-text! ring-1 ring-inset ring-tone-danger-border line-through [&_[data-readonly]]:text-inherit!',
+															isCellInRange &&
+																!isSlot &&
+																!isCellReadonly &&
+																!isRangeMismatch &&
+																cellErr === null &&
+																(isRangeAnchor
+																	? 'bg-[color-mix(in_oklab,var(--color-brand)_22%,var(--color-card))]!'
+																	: 'bg-[color-mix(in_oklab,var(--color-brand)_14%,var(--color-card))]!'),
+															isRangeMismatch &&
+																!isSlot &&
+																cellErr === null &&
+																'bg-[color-mix(in_oklab,var(--color-muted)_30%,var(--color-card))]! outline-1 -outline-offset-2 outline-dotted outline-brand/70',
+															isCellFocused &&
+																!matrix &&
+																!isSlot &&
+																!multiple &&
+																(cellErr !== null
+																	? 'ring-destructive z-[2] ring-2 ring-inset'
+																	: isCellReadonly
+																		? 'ring-muted-foreground/45 z-[2] ring-2 ring-inset'
+																		: isCellConditional
+																			? 'z-[2] outline-2 -outline-offset-2 outline-dashed outline-brand'
+																			: 'ring-brand z-[2] ring-2 ring-inset'),
+															isCellFocused && !isSlot && isRangeMulti && 'z-[2]',
+															numeric(col.field) && 'text-right font-mono tabular-nums',
+															ci === 0 && 'text-[13px] font-medium',
+															embedded && 'align-middle',
+															row_trailing &&
+																ci === ordered.length - 1 &&
+																'pr-9! pointer-coarse:pr-10!'
+														]}
+														style={[
+															sized(w),
+															isPinned ? `left:${cols.left_of(ci)}px` : '',
+															cellShadows ? `box-shadow:${cellShadows}` : ''
+														]
+															.filter(Boolean)
+															.join(';') || undefined}
+													>
+														{#if isCellEditing}
+															{@const liveCheck = parseInlineValue(
+																row,
+																col.field,
+																inlineEdit.draft
+															)}
+															<input
+																{@attach inlineEdit.input}
+																type="text"
+																value={inlineEdit.draft}
+																aria-label={colLabel(c)}
+																aria-invalid={!liveCheck.ok ? 'true' : undefined}
+																title={!liveCheck.ok ? liveCheck.reason : undefined}
+																oninput={(e) => (inlineEdit.draft = e.currentTarget.value)}
+																onkeydown={(e) =>
+																	editKey(
+																		e,
+																		gridCoord,
+																		shownRows.length,
+																		ordered.length,
+																		inlineEdit,
+																		gridFocus
+																	)}
+																onblur={() => inlineEdit.commit('focus-out')}
+																data-inline-editor={col.field}
+																class={[
+																	'text-foreground h-8 w-full min-w-0 bg-transparent text-xs outline-none',
+																	!liveCheck.ok && 'text-destructive',
+																	numeric(col.field) && 'text-right font-mono tabular-nums'
+																]}
+															/>
+														{:else if kind === 'local' && on_change && col.edit && !col.cell}
+															{@const value = valueAt(row, col.field)}
+															<input
+																data-matrix-input
+																class="h-8 w-full min-w-0 bg-transparent outline-none"
+																aria-label={colLabel(c)}
+																type={typeof value === 'number' ? 'number' : 'text'}
+																value={String(value ?? '')}
+																onchange={(e) => edit(row, col.field, e.currentTarget.value)}
+															/>
+														{:else}
+															{#if isPopoverOpen && popoverEdit !== null}
+																{@const activeEdit = popoverEdit}
+																{@const relSpec = relationOf(activeEdit.field)}
+																{@const editorKind =
+																	kindOf(activeEdit.field) ??
+																	(relSpec !== undefined
+																		? {
+																				kind: 'ref' as const,
+																				to:
+																					relSpec.targets.length === 1
+																						? (relSpec.targets[0] ?? '')
+																						: [...relSpec.targets]
+																			}
+																		: undefined)}
+																<Popover.Root
+																	open={true}
+																	on_open_change={(o) => {
+																		if (!o) editSession = { kind: 'idle' };
 																	}}
 																>
-																	{#if activeEdit.widget === 'state' || activeEdit.widget === 'enum' || activeEdit.widget === 'relation'}
-																		{@const opts = popoverChoices(activeEdit)}
-																		<div class="flex flex-col gap-1.5">
-																			<div
-																				class="border-input bg-background flex items-center gap-1.5 rounded-sm border px-2 py-1"
-																			>
-																				<Glyph
-																					name="search"
-																					class="text-muted-foreground size-3 shrink-0"
-																				/>
-																				<input
-																					{@attach focusInput}
-																					type="text"
-																					value={activeEdit.query}
-																					placeholder={msg(text, 'table.searchField', {
-																						field: colLabel(c)
-																					})}
-																					data-cell-combobox-search
-																					oninput={(e) => {
-																						if (editSession.kind === 'popover') {
-																							editSession.query = e.currentTarget.value;
-																							editSession.highlight = 0;
-																						}
-																					}}
-																					onkeydown={(e) => {
-																						if (e.key === 'Escape') {
-																							e.preventDefault();
-																							const back = {
-																								row: activeEdit.row,
-																								col: activeEdit.col
-																							};
-																							editSession = { kind: 'idle' };
-																							queueMicrotask(() => gridFocus.focus(back));
-																						} else if (e.key === 'ArrowDown') {
-																							e.preventDefault();
-																							if (
-																								editSession.kind === 'popover' &&
-																								opts.length > 0
-																							) {
-																								editSession.highlight =
-																									(editSession.highlight + 1) % opts.length;
-																							}
-																						} else if (e.key === 'ArrowUp') {
-																							e.preventDefault();
-																							if (
-																								editSession.kind === 'popover' &&
-																								opts.length > 0
-																							) {
-																								editSession.highlight =
-																									(editSession.highlight - 1 + opts.length) %
-																									opts.length;
-																							}
-																						} else if (e.key === 'Enter') {
-																							e.preventDefault();
-																							const picked = opts[activeEdit.highlight] ?? opts[0];
-																							if (picked !== undefined)
-																								commitPopoverEdit(picked.value, picked.label);
-																						}
-																					}}
-																					class="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-xs outline-none"
-																				/>
+																	<Popover.Trigger>
+																		{#snippet child({ props })}
+																			<div {...props} class="truncate">
+																				{@render cell(row, col)}
 																			</div>
-																			<div
-																				class="flex max-h-48 flex-col gap-0.5 overflow-y-auto"
-																				role="listbox"
-																			>
-																				{#if activeEdit.widget === 'relation' && relationHits.loading && opts.length === 0}
-																					<p class="text-muted-foreground px-2 py-1.5 text-xs">
-																						{msg(text, 'table.searching')}
-																					</p>
-																				{:else}
-																					{#each opts as opt, oi (opt.value)}
-																						{@const isCurrent =
-																							String(activeEdit.value ?? '') === opt.value}
+																		{/snippet}
+																	</Popover.Trigger>
+																	<Popover.Content
+																		bind:ref={popoverPanelEl}
+																		align="start"
+																		side="bottom"
+																		class="z-50 w-64 p-2 text-xs"
+																		data-cell-popover={col.field}
+																		data-inline-editor={col.field}
+																		on_open_auto_focus={(event) => {
+																			const input =
+																				popoverPanelEl?.querySelector<HTMLInputElement>(
+																					'[data-cell-combobox-search]'
+																				) ?? null;
+																			if (input !== null) {
+																				event.preventDefault();
+																				input.focus({ preventScroll: true });
+																				const len = input.value.length;
+																				input.setSelectionRange(len, len);
+																			}
+																		}}
+																	>
+																		{#if activeEdit.widget === 'state' || activeEdit.widget === 'enum' || activeEdit.widget === 'relation'}
+																			{@const opts = popoverChoices(activeEdit)}
+																			<div class="flex flex-col gap-1.5">
+																				<div
+																					class="border-input bg-background flex items-center gap-1.5 rounded-sm border px-2 py-1"
+																				>
+																					<Glyph
+																						name="search"
+																						class="text-muted-foreground size-3 shrink-0"
+																					/>
+																					<input
+																						{@attach focusInput}
+																						type="text"
+																						value={activeEdit.query}
+																						placeholder={msg(text, 'table.searchField', {
+																							field: colLabel(c)
+																						})}
+																						data-cell-combobox-search
+																						oninput={(e) => {
+																							if (editSession.kind === 'popover') {
+																								editSession.query = e.currentTarget.value;
+																								editSession.highlight = 0;
+																							}
+																						}}
+																						onkeydown={(e) => {
+																							if (e.key === 'Escape') {
+																								e.preventDefault();
+																								const back = {
+																									row: activeEdit.row,
+																									col: activeEdit.col
+																								};
+																								editSession = { kind: 'idle' };
+																								queueMicrotask(() => gridFocus.focus(back));
+																							} else if (e.key === 'ArrowDown') {
+																								e.preventDefault();
+																								if (
+																									editSession.kind === 'popover' &&
+																									opts.length > 0
+																								) {
+																									editSession.highlight =
+																										(editSession.highlight + 1) % opts.length;
+																								}
+																							} else if (e.key === 'ArrowUp') {
+																								e.preventDefault();
+																								if (
+																									editSession.kind === 'popover' &&
+																									opts.length > 0
+																								) {
+																									editSession.highlight =
+																										(editSession.highlight - 1 + opts.length) %
+																										opts.length;
+																								}
+																							} else if (e.key === 'Enter') {
+																								e.preventDefault();
+																								const picked =
+																									opts[activeEdit.highlight] ?? opts[0];
+																								if (picked !== undefined)
+																									commitPopoverEdit(picked.value, picked.label);
+																							}
+																						}}
+																						class="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-xs outline-none"
+																					/>
+																				</div>
+																				<div
+																					class="flex max-h-48 flex-col gap-0.5 overflow-y-auto"
+																					role="listbox"
+																				>
+																					{#if activeEdit.widget === 'relation' && relationHits.loading && opts.length === 0}
+																						<p class="text-muted-foreground px-2 py-1.5 text-xs">
+																							{msg(text, 'table.searching')}
+																						</p>
+																					{:else}
+																						{#each opts as opt, oi (opt.value)}
+																							{@const isCurrent =
+																								String(activeEdit.value ?? '') === opt.value}
+																							<button
+																								type="button"
+																								role="option"
+																								aria-selected={isCurrent}
+																								data-cell-option={opt.value}
+																								class={[
+																									'flex items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors',
+																									oi === activeEdit.highlight
+																										? 'bg-accent text-foreground'
+																										: 'hover:bg-accent/70'
+																								]}
+																								onclick={() =>
+																									commitPopoverEdit(opt.value, opt.label)}
+																							>
+																								<span class="truncate font-medium">{opt.label}</span
+																								>
+																								{#if isCurrent}
+																									<Glyph
+																										name="check"
+																										class="text-brand size-3 shrink-0"
+																									/>
+																								{/if}
+																							</button>
+																						{:else}
+																							<p class="text-muted-foreground px-2 py-1.5 text-xs">
+																								{msg(text, 'table.noMatchingOptions')}
+																							</p>
+																						{/each}
+																					{/if}
+																					{#if (activeEdit.widget === 'enum' && kindOf(activeEdit.field)?.optional === true) || (activeEdit.widget === 'relation' && (relationOf(activeEdit.field)?.optional === true || kindOf(activeEdit.field)?.optional === true))}
 																						<button
 																							type="button"
-																							role="option"
-																							aria-selected={isCurrent}
-																							data-cell-option={opt.value}
-																							class={[
-																								'flex items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors',
-																								oi === activeEdit.highlight
-																									? 'bg-accent text-foreground'
-																									: 'hover:bg-accent/70'
-																							]}
-																							onclick={() =>
-																								commitPopoverEdit(opt.value, opt.label)}
+																							class="text-muted-foreground hover:bg-accent mt-0.5 border-t px-2 pt-1.5 pb-1 text-left text-xs"
+																							onclick={() => commitPopoverEdit(null)}
 																						>
-																							<span class="truncate font-medium">{opt.label}</span>
-																							{#if isCurrent}
-																								<Glyph
-																									name="check"
-																									class="text-brand size-3 shrink-0"
-																								/>
-																							{/if}
+																							{msg(text, 'view.clearValue')}
 																						</button>
-																					{:else}
-																						<p class="text-muted-foreground px-2 py-1.5 text-xs">
-																							{msg(text, 'table.noMatchingOptions')}
-																						</p>
-																					{/each}
-																				{/if}
-																				{#if (activeEdit.widget === 'enum' && kindOf(activeEdit.field)?.optional === true) || (activeEdit.widget === 'relation' && (relationOf(activeEdit.field)?.optional === true || kindOf(activeEdit.field)?.optional === true))}
-																					<button
-																						type="button"
-																						class="text-muted-foreground hover:bg-accent mt-0.5 border-t px-2 pt-1.5 pb-1 text-left text-xs"
-																						onclick={() => commitPopoverEdit(null)}
-																					>
-																						{msg(text, 'view.clearValue')}
-																					</button>
-																				{/if}
-																			</div>
-																			{#if activeEdit.widget === 'state'}
-																				<p class="text-muted-foreground border-t pt-1 text-tiny">
-																					{msg(text, 'table.legalTransitionsHint')}
-																				</p>
-																			{/if}
-																		</div>
-																	{:else if editorKind !== undefined}
-																		<div class="flex flex-col gap-2">
-																			<div
-																				class="text-muted-foreground flex items-center justify-between text-micro font-medium"
-																			>
-																				<span>
-																					{colLabel(c)}{activeEdit.targets.length > 1
-																						? ` · ${msg(text, 'table.popoverCells', { n: activeEdit.targets.length })}`
-																						: ''}
-																				</span>
-																				{#if isColumnConditional(activeEdit.field)}
-																					<span
-																						class="border-brand/60 text-brand-text rounded border border-dashed px-1 text-tiny"
-																					>
-																						{msg(text, 'table.approvalBadge')}
-																					</span>
-																				{/if}
-																			</div>
-																			<Editor
-																				{ctx}
-																				kind={editorKind}
-																				name={activeEdit.field}
-																				value={activeEdit.value}
-																				row={presentRow(row)}
-																				relation={relSpec}
-																				on_change={(nextVal) => {
-																					if (editSession.kind !== 'popover') return;
-																					editSession.value = nextVal;
-																					if (
-																						relSpec !== undefined &&
-																						relSpec.targets.length === 1
-																					) {
-																						commitPopoverEdit(nextVal);
-																					}
-																				}}
-																			/>
-																			{#if relSpec === undefined || relSpec.targets.length > 1}
-																				<div
-																					class="flex items-center justify-end gap-1.5 border-t pt-2"
-																				>
-																					<Button
-																						variant="ghost"
-																						class="h-6 px-2 text-xs"
-																						onclick={() => (editSession = { kind: 'idle' })}
-																					>
-																						{msg(text, 'record.cancel')}
-																					</Button>
-																					<Button
-																						variant="default"
-																						class="h-6 px-2.5 text-xs"
-																						data-cell-popover-apply
-																						onclick={() => commitPopoverEdit(activeEdit.value)}
-																					>
-																						{msg(text, 'table.apply')}
-																					</Button>
+																					{/if}
 																				</div>
-																			{/if}
-																		</div>
-																	{/if}
-																</Popover.Content>
-															</Popover.Root>
-														{:else if editWidgetOf(col.field) === 'bool' && !isCellReadonly && hasAnyEditableColumn}
-															<div class="flex items-center">
-																<Checkbox
-																	checked={valueAt(presentRow(row), col.field) === true}
-																	on_checked_change={(checked) =>
-																		stageTypedEdits([{ row: i, col: ci, value: checked === true }])}
-																	aria-label={colLabel(c)}
-																/>
-															</div>
-														{:else}
-															<!-- one line: every row keeps its height, a long value truncates, its full text appears only when truncated -->
-															{#if ci === 0 && collapsible_detail && row_detail !== undefined && !isSlot}
-																<div class="flex min-w-0 items-center gap-1">
-																	{#if rowHasDetail(row)}
-																		{@const dKey = detailKeyOf(row, i)}
-																		{@const dOpen = isDetailOpen(row, i)}
-																		<button
-																			type="button"
-																			data-row-detail-toggle={dKey}
-																			aria-expanded={dOpen}
-																			aria-label={msg(
-																				text,
-																				dOpen ? 'table.collapseRow' : 'table.expandRow'
-																			)}
-																			class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring -ml-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors after:absolute after:inset-y-0 after:left-0 after:w-9 after:content-[''] focus-visible:ring-2"
-																			onclick={(e) => {
-																				e.stopPropagation();
-																				toggleDetail(dKey);
+																				{#if activeEdit.widget === 'state'}
+																					<p class="text-muted-foreground border-t pt-1 text-tiny">
+																						{msg(text, 'table.legalTransitionsHint')}
+																					</p>
+																				{/if}
+																			</div>
+																		{:else if editorKind !== undefined}
+																			<div class="flex flex-col gap-2">
+																				<div
+																					class="text-muted-foreground flex items-center justify-between text-micro font-medium"
+																				>
+																					<span>
+																						{colLabel(c)}{activeEdit.targets.length > 1
+																							? ` · ${msg(text, 'table.popoverCells', { n: activeEdit.targets.length })}`
+																							: ''}
+																					</span>
+																					{#if isColumnConditional(activeEdit.field)}
+																						<span
+																							class="border-brand/60 text-brand-text rounded border border-dashed px-1 text-tiny"
+																						>
+																							{msg(text, 'table.approvalBadge')}
+																						</span>
+																					{/if}
+																				</div>
+																				<Editor
+																					{ctx}
+																					kind={editorKind}
+																					name={activeEdit.field}
+																					value={activeEdit.value}
+																					row={presentRow(row)}
+																					relation={relSpec}
+																					on_change={(nextVal) => {
+																						if (editSession.kind !== 'popover') return;
+																						editSession.value = nextVal;
+																						if (
+																							relSpec !== undefined &&
+																							relSpec.targets.length === 1
+																						) {
+																							commitPopoverEdit(nextVal);
+																						}
+																					}}
+																				/>
+																				{#if relSpec === undefined || relSpec.targets.length > 1}
+																					<div
+																						class="flex items-center justify-end gap-1.5 border-t pt-2"
+																					>
+																						<Button
+																							variant="ghost"
+																							class="h-6 px-2 text-xs"
+																							onclick={() => (editSession = { kind: 'idle' })}
+																						>
+																							{msg(text, 'record.cancel')}
+																						</Button>
+																						<Button
+																							variant="default"
+																							class="h-6 px-2.5 text-xs"
+																							data-cell-popover-apply
+																							onclick={() => commitPopoverEdit(activeEdit.value)}
+																						>
+																							{msg(text, 'table.apply')}
+																						</Button>
+																					</div>
+																				{/if}
+																			</div>
+																		{/if}
+																	</Popover.Content>
+																</Popover.Root>
+															{:else if editWidgetOf(col.field) === 'bool' && !isCellReadonly && hasAnyEditableColumn}
+																<div class="flex items-center">
+																	<Checkbox
+																		checked={valueAt(presentRow(row), col.field) === true}
+																		on_checked_change={(checked) =>
+																			stageTypedEdits([
+																				{ row: i, col: ci, value: checked === true }
+																			])}
+																		aria-label={colLabel(c)}
+																	/>
+																</div>
+															{:else}
+																<!-- one line: every row keeps its height, a long value truncates, its full text appears only when truncated -->
+																{#if ci === 0 && collapsible_detail && row_detail !== undefined && !isSlot}
+																	<div class="flex min-w-0 items-center gap-1">
+																		{#if rowHasDetail(row)}
+																			{@const dKey = detailKeyOf(row, i)}
+																			{@const dOpen = isDetailOpen(row, i)}
+																			<button
+																				type="button"
+																				data-row-detail-toggle={dKey}
+																				aria-expanded={dOpen}
+																				aria-label={msg(
+																					text,
+																					dOpen ? 'table.collapseRow' : 'table.expandRow'
+																				)}
+																				class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring -ml-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors after:absolute after:inset-y-0 after:left-0 after:w-9 after:content-[''] focus-visible:ring-2"
+																				onclick={(e) => {
+																					e.stopPropagation();
+																					toggleDetail(dKey);
+																				}}
+																			>
+																				<Glyph
+																					name="right"
+																					class={[
+																						'size-3.5 transition-transform duration-150 motion-reduce:transition-none',
+																						dOpen && 'rotate-90'
+																					]
+																						.filter(Boolean)
+																						.join(' ')}
+																				/>
+																			</button>
+																		{:else}
+																			<span
+																				class="-ml-1 inline-block size-5 shrink-0"
+																				aria-hidden="true"
+																			></span>
+																		{/if}
+																		<div
+																			class={[
+																				'min-w-0 flex-1 truncate [&_[data-enum-list]]:flex-nowrap [&_*:not(textarea)]:whitespace-nowrap [&_[data-readonly]>span:first-child]:truncate [&_[data-copy-value]>span:first-child]:truncate',
+																				!cols.locked && w === undefined && 'max-w-80'
+																			]}
+																			onmouseenter={(e) => {
+																				if (!col.cell)
+																					syncOverflowTitle(
+																						e.currentTarget,
+																						fullText(row, col.field, shownRow(row))
+																					);
 																			}}
 																		>
-																			<Glyph
-																				name="right"
-																				class={[
-																					'size-3.5 transition-transform duration-150 motion-reduce:transition-none',
-																					dOpen && 'rotate-90'
-																				]
-																					.filter(Boolean)
-																					.join(' ')}
-																			/>
-																		</button>
-																	{:else}
-																		<span
-																			class="-ml-1 inline-block size-5 shrink-0"
-																			aria-hidden="true"
-																		></span>
-																	{/if}
+																			{#if canReorderRows && recordRow(row) && !isRowReorderDisabled(row.id)}
+																				<button
+																					type="button"
+																					data-row-reorder={row.id}
+																					aria-label={msg(text, 'table.reorderRow')}
+																					title={msg(text, 'table.reorderHint')}
+																					class="text-muted-foreground/60 hover:text-foreground -ml-1.5 mr-1 inline-flex size-4 shrink-0 cursor-grab items-center justify-center rounded-sm align-middle opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
+																					onclick={(e) => e.stopPropagation()}
+																					onkeydown={(e) => {
+																						if (reorderAttrs !== null) {
+																							reorderAttrs.onkeydown(e);
+																							if (e.defaultPrevented) e.stopPropagation();
+																						}
+																					}}
+																				>
+																					<Glyph name="grip" class="size-3" />
+																				</button>
+																			{/if}
+																			{#if draftDiffTone === 'added' && editDraftRow !== null}
+																				<Value
+																					{ctx}
+																					value={valueAt(editDraftRow, col.field)}
+																					kind={kindOf(col.field)}
+																					row={editDraftRow}
+																					ref={refOf(editDraftRow, col.field)}
+																					name={col.field}
+																					dense
+																					link={false}
+																				/>
+																			{:else}
+																				{@render leading(row, col, change)}
+																			{/if}
+																		</div>
+																	</div>
+																{:else}
 																	<div
 																		class={[
-																			'min-w-0 flex-1 truncate [&_[data-enum-list]]:flex-nowrap [&_*:not(textarea)]:whitespace-nowrap [&_[data-readonly]>span:first-child]:truncate [&_[data-copy-value]>span:first-child]:truncate',
+																			// whatever draws the cell (a read-only field wraps by default) keeps that line
+																			'truncate [&_[data-enum-list]]:flex-nowrap [&_*:not(textarea)]:whitespace-nowrap [&_[data-readonly]>span:first-child]:truncate [&_[data-copy-value]>span:first-child]:truncate',
 																			!cols.locked && w === undefined && 'max-w-80'
 																		]}
 																		onmouseenter={(e) => {
@@ -5396,7 +5467,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																				);
 																		}}
 																	>
-																		{#if canReorderRows && recordRow(row) && !isRowReorderDisabled(row.id)}
+																		{#if ci === 0 && canReorderRows && recordRow(row) && !isRowReorderDisabled(row.id) && !isSlot}
 																			<button
 																				type="button"
 																				data-row-reorder={row.id}
@@ -5426,114 +5497,65 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																				link={false}
 																			/>
 																		{:else}
-																			{@render leading(row, col, change)}
+																			{@render leading(row, col, ci === 0 ? change : undefined)}
 																		{/if}
 																	</div>
-																</div>
-															{:else}
-																<div
-																	class={[
-																		// whatever draws the cell (a read-only field wraps by default) keeps that line
-																		'truncate [&_[data-enum-list]]:flex-nowrap [&_*:not(textarea)]:whitespace-nowrap [&_[data-readonly]>span:first-child]:truncate [&_[data-copy-value]>span:first-child]:truncate',
-																		!cols.locked && w === undefined && 'max-w-80'
-																	]}
-																	onmouseenter={(e) => {
-																		if (!col.cell)
-																			syncOverflowTitle(
-																				e.currentTarget,
-																				fullText(row, col.field, shownRow(row))
-																			);
-																	}}
+																{/if}
+															{/if}
+															{#if ci === 0 && isRowLocked && !isSlot}
+																<span
+																	data-row-locked
+																	title={msg(text, 'record.locked')}
+																	class="text-muted-foreground/60 pointer-events-none absolute top-1/2 right-2 z-[2] -translate-y-1/2 transition-opacity group-hover/row:opacity-0"
 																>
-																	{#if ci === 0 && canReorderRows && recordRow(row) && !isRowReorderDisabled(row.id) && !isSlot}
-																		<button
-																			type="button"
-																			data-row-reorder={row.id}
-																			aria-label={msg(text, 'table.reorderRow')}
-																			title={msg(text, 'table.reorderHint')}
-																			class="text-muted-foreground/60 hover:text-foreground -ml-1.5 mr-1 inline-flex size-4 shrink-0 cursor-grab items-center justify-center rounded-sm align-middle opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
-																			onclick={(e) => e.stopPropagation()}
-																			onkeydown={(e) => {
-																				if (reorderAttrs !== null) {
-																					reorderAttrs.onkeydown(e);
-																					if (e.defaultPrevented) e.stopPropagation();
-																				}
-																			}}
-																		>
-																			<Glyph name="grip" class="size-3" />
-																		</button>
-																	{/if}
-																	{#if draftDiffTone === 'added' && editDraftRow !== null}
-																		<Value
-																			{ctx}
-																			value={valueAt(editDraftRow, col.field)}
-																			kind={kindOf(col.field)}
-																			row={editDraftRow}
-																			ref={refOf(editDraftRow, col.field)}
-																			name={col.field}
-																			dense
-																			link={false}
-																		/>
-																	{:else}
-																		{@render leading(row, col, ci === 0 ? change : undefined)}
-																	{/if}
+																	<Glyph name="lock" class="size-3 shrink-0" />
+																</span>
+															{/if}
+															{#if ci === 0 && opens && inlineEditEnabled && !isSlot}
+																<div
+																	class="pointer-events-none absolute top-1/2 right-1 z-[3] flex -translate-y-1/2 items-center bg-gradient-to-l from-[var(--row-bg)] via-[var(--row-bg)] to-transparent py-1 pl-6 opacity-0 transition-opacity group-hover/row:pointer-events-auto group-hover/row:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
+																>
+																	<button
+																		type="button"
+																		data-row-open
+																		aria-label={`${msg(text, 'table.open')} ${fullText(row, col.field, shownRow(row))}`}
+																		class="border-border bg-card text-muted-foreground hover:text-foreground hover:border-foreground/30 inline-flex h-5 cursor-pointer items-center gap-1 rounded border px-1.5 text-micro font-medium"
+																		onclick={(e) => {
+																			e.stopPropagation();
+																			open(row);
+																		}}
+																	>
+																		<Glyph name="panel" class="size-2.5" />
+																		<span>{msg(text, 'table.open')}</span>
+																	</button>
 																</div>
 															{/if}
+															{#if cellErr !== null && !isSlot}
+																<span
+																	data-error-mark
+																	title={msg(text, 'table.invalidTitle', { reason: cellErr })}
+																	class="border-t-destructive pointer-events-none absolute top-0 right-0 z-[2] size-0 border-t-[6px] border-l-[6px] border-l-transparent"
+																></span>
+															{:else if isDirty && !isSlot}
+																<span
+																	data-dirty-mark
+																	title={msg(text, 'table.modifiedTitle', {
+																		was: show(committedValue(row, col.field), client?.locale) || '—'
+																	})}
+																	class="border-t-warning pointer-events-none absolute top-0 right-0 z-[2] size-0 border-t-[6px] border-l-[6px] border-l-transparent"
+																></span>
+															{/if}
+															{#if isFillCorner}
+																<!-- svelte-ignore a11y_no_static_element_interactions -->
+																<span
+																	data-fill-handle
+																	title={msg(text, 'table.dragFillHint')}
+																	class="bg-brand border-card absolute right-[-3px] bottom-[-3px] z-[4] size-2 cursor-crosshair rounded-[1px] border"
+																	onpointerdown={(e) => startFillDrag(e, gridCoord)}
+																></span>
+															{/if}
 														{/if}
-														{#if ci === 0 && isRowLocked && !isSlot}
-															<span
-																data-row-locked
-																title={msg(text, 'record.locked')}
-																class="text-muted-foreground/60 pointer-events-none absolute top-1/2 right-2 z-[2] -translate-y-1/2 transition-opacity group-hover/row:opacity-0"
-															>
-																<Glyph name="lock" class="size-3 shrink-0" />
-															</span>
-														{/if}
-														{#if ci === 0 && opens && inlineEditEnabled && !isSlot}
-															<div
-																class="pointer-events-none absolute top-1/2 right-1 z-[3] flex -translate-y-1/2 items-center bg-gradient-to-l from-[var(--row-bg)] via-[var(--row-bg)] to-transparent py-1 pl-6 opacity-0 transition-opacity group-hover/row:pointer-events-auto group-hover/row:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
-															>
-																<button
-																	type="button"
-																	data-row-open
-																	aria-label={`${msg(text, 'table.open')} ${fullText(row, col.field, shownRow(row))}`}
-																	class="border-border bg-card text-muted-foreground hover:text-foreground hover:border-foreground/30 inline-flex h-5 cursor-pointer items-center gap-1 rounded border px-1.5 text-micro font-medium"
-																	onclick={(e) => {
-																		e.stopPropagation();
-																		open(row);
-																	}}
-																>
-																	<Glyph name="panel" class="size-2.5" />
-																	<span>{msg(text, 'table.open')}</span>
-																</button>
-															</div>
-														{/if}
-														{#if cellErr !== null && !isSlot}
-															<span
-																data-error-mark
-																title={msg(text, 'table.invalidTitle', { reason: cellErr })}
-																class="border-t-destructive pointer-events-none absolute top-0 right-0 z-[2] size-0 border-t-[6px] border-l-[6px] border-l-transparent"
-															></span>
-														{:else if isDirty && !isSlot}
-															<span
-																data-dirty-mark
-																title={msg(text, 'table.modifiedTitle', {
-																	was: show(committedValue(row, col.field), client?.locale) || '—'
-																})}
-																class="border-t-warning pointer-events-none absolute top-0 right-0 z-[2] size-0 border-t-[6px] border-l-[6px] border-l-transparent"
-															></span>
-														{/if}
-														{#if isFillCorner}
-															<!-- svelte-ignore a11y_no_static_element_interactions -->
-															<span
-																data-fill-handle
-																title={msg(text, 'table.dragFillHint')}
-																class="bg-brand border-card absolute right-[-3px] bottom-[-3px] z-[4] size-2 cursor-crosshair rounded-[1px] border"
-																onpointerdown={(e) => startFillDrag(e, gridCoord)}
-															></span>
-														{/if}
-													{/if}
-												</td>
+													</td>
 												{/if}
 											{/each}
 											{#if cols.locked}<td
