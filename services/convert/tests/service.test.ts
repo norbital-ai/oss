@@ -1,12 +1,14 @@
 import { parser } from './parsers.ts';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { afterAll, onTestFinished, test } from '@effect/vitest';
+import { afterAll, onTestFinished, test, vi } from '@effect/vitest';
 import { Effect, Schema } from 'effect';
 import { ConversionFailed, pandoc, processFailure, type Converter } from '../src/convert.ts';
 import { openQueue } from '../src/queue.ts';
@@ -215,6 +217,65 @@ parser(
 		assert.match(execFileSync('pdftotext', [pdf, '-']).toString(), /¥1,234\.00 Φ25×80/);
 	},
 	60_000
+);
+
+// The image runs the compiled program, never this source, and compiling keeps no function source: what that breaks
+// shows only in the program itself.
+parser(
+	'the compiled server prints layout HTML',
+	async () => {
+		const free = createServer();
+		await new Promise<void>((r) => free.listen(0, r));
+		const bound = free.address();
+		if (bound === null || typeof bound === 'string') throw new Error('No free TCP port.');
+		await new Promise((r) => free.close(r));
+		const url = `http://localhost:${bound.port}`;
+		const server = spawn(
+			process.execPath,
+			[
+				// the run's own preload, so the port the program listens on belongs to the run
+				...process.execArgv.filter((arg) => arg.startsWith('--preload')),
+				'--aot-program-file',
+				fileURLToPath(new URL('../build/server.aot', import.meta.url))
+			],
+			{
+				env: {
+					...process.env,
+					PORT: String(bound.port),
+					CONVERT_DATA: mkdtempSync(join(dir, 'compiled-')),
+					CONVERT_API_KEYS: 'k1'
+				},
+				stdio: 'inherit'
+			}
+		);
+		onTestFinished(() => void server.kill());
+		const call = (path: string, init: RequestInit = {}) =>
+			fetch(url + path, {
+				...init,
+				headers: { authorization: 'Bearer k1', 'content-type': 'application/json' }
+			});
+		await vi.waitFor(async () => assert.equal((await fetch(`${url}/healthz`)).ok, true), {
+			timeout: 30_000,
+			interval: 200
+		});
+		const { id } = job(
+			await (
+				await call('/v1/jobs', {
+					method: 'POST',
+					body: JSON.stringify({ from: 'layout-html', to: 'pdf', source: '<p>Compiled</p>' })
+				})
+			).json()
+		);
+		const last = (await (await call(`/v1/jobs/${id}/events`)).text())
+			.split('\n\n')
+			.filter((e) => e.startsWith('event: job'))
+			.map((e) => Schema.decodeUnknownSync(Schema.fromJsonString(Job))(e.split('data: ')[1]))
+			.at(-1);
+		assert.deepEqual([last?.state, last?.error], ['succeeded', null]);
+		const pdf = new Uint8Array(await (await call(`/v1/jobs/${id}/result`)).arrayBuffer());
+		assert.equal(new TextDecoder().decode(pdf.subarray(0, 5)), '%PDF-');
+	},
+	90_000
 );
 
 test('returns preview bytes without inserting a job or spooling the document', async () => {
