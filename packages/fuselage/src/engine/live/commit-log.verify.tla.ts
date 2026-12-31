@@ -1,7 +1,8 @@
 // Direct-import formal verification of production `commit-log.kernel.ts`.
-// Proves bounded ring-buffer memory, fail-closed full_snapshot across epoch/reset/role/day boundaries,
-// fail-closed full_snapshot on buffer overflow, zero false-unchanged verdicts when watched columns mutate, and that a
-// logged commit, which keeps no row, says of any column what its captures say.
+// Proves bounded ring-buffer memory, fail-closed full_snapshot across epoch/reset/role/day boundaries and across a
+// commit the log does not take (an identity write, a commit whose answer was lost), fail-closed full_snapshot on buffer
+// overflow, zero false-unchanged verdicts when watched columns mutate, and that a logged commit, which keeps no row,
+// says of any column what its captures say.
 import {
 	appendCommitLog,
 	changeTouchesColumns,
@@ -52,6 +53,8 @@ const CAPTURE_CREATED = {
 } as const;
 
 let state: CommitLogState = createCommitLog('e1', '2026-12-30', 0);
+/** The hub's own position: every commit takes one, whether or not the log takes the commit. */
+let hubV = 0;
 let clientEpoch = 'e1';
 let clientV = 0;
 let clientIdentity = 0;
@@ -62,8 +65,8 @@ let safetyViolated = false;
 let logMisread = false;
 
 export function commitChange(target: 'watched_col' | 'unwatched_col' | 'other_model') {
-	if (state.currentV >= 3) return;
-	const nextV = state.currentV + 1;
+	if (hubV >= 3) return;
+	const nextV = ++hubV;
 	const capture =
 		target === 'other_model'
 			? CAPTURE_OTHER
@@ -74,16 +77,23 @@ export function commitChange(target: 'watched_col' | 'unwatched_col' | 'other_mo
 	if (target === 'watched_col') clientDirty = true;
 }
 
+/** A commit the log does not take: what it changed is not kept, so nothing told before it may count as unchanged. */
+export function commitUnlogged() {
+	if (hubV >= 3) return;
+	state = invalidateCommitLog(state, ++hubV);
+	clientDirty = true;
+}
+
 export function boundaryEvent(kind: 'reset_epoch' | 'role_change' | 'day_rollover') {
 	if (kind === 'reset_epoch') {
 		if (state.epoch === 'e2') return;
-		state = invalidateCommitLog(state, { epoch: 'e2' });
+		state = invalidateCommitLog(state, hubV, { epoch: 'e2' });
 	} else if (kind === 'role_change') {
 		if (state.identityEpoch >= 1) return;
-		state = invalidateCommitLog(state, { identityEpoch: state.identityEpoch + 1 });
+		state = invalidateCommitLog(state, hubV, { identityEpoch: state.identityEpoch + 1 });
 	} else {
 		if (state.today === '2026-12-31') return;
-		state = invalidateCommitLog(state, { today: '2026-12-31' });
+		state = invalidateCommitLog(state, hubV, { today: '2026-12-31' });
 	}
 	clientDirty = true;
 }
@@ -136,7 +146,7 @@ export function clientReconnectAndCheck() {
 	}
 	// Client refreshes to latest snapshot on full_snapshot, or advances version on unchanged.
 	clientEpoch = state.epoch;
-	clientV = state.currentV;
+	clientV = hubV;
 	clientIdentity = state.identityEpoch;
 	clientToday = state.today;
 	clientDirty = false;

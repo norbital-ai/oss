@@ -30,7 +30,7 @@ import {
 	type SchemaSpec,
 	type SquashReceipt
 } from '@norbital-ai/store';
-import type { EngineManifest } from '@norbital-ai/fuselage/engine';
+import type { EngineManifest, TenantDbShape } from '@norbital-ai/fuselage/engine';
 import type { SchemaSlice } from '@norbital-ai/fuselage/tooling';
 import type { Finding } from './check/rules.ts';
 
@@ -162,6 +162,9 @@ import {
 	TenantDb
 } from '@norbital-ai/fuselage/engine';
 import { proveCompiledQueries } from './proofs.ts';
+import { proveReads } from './reads.ts';
+import { proveMigrationRows } from './migration-rows.ts';
+import { proveWrites } from './writes.ts';
 
 /** `<kind> <name> <definition>` lines by name (a trigger's is `table.trigger`): what a comparison reads off an introspection. */
 const kindLines = (
@@ -191,7 +194,6 @@ const changedNames = (
 /**
  * The declared statements re-creating each function whose declared body a Fuselage release changed, which the schema
  * snapshot cannot see. An edited migration file differs from the held history instead, and stays refused.
- * ponytail: a removed function still fails the proof until handled here.
  */
 const runtimeFunctions = (
 	held: readonly string[],
@@ -207,6 +209,20 @@ const runtimeFunctions = (
 			)
 		)
 	);
+};
+/**
+ * Drop each function a Fuselage release no longer declares (a label's is named by its body) that the held history and
+ * this replay both carry. Runs last, once no column or trigger names it.
+ */
+const retiredFunctions = (
+	held: readonly string[],
+	replayed: readonly string[],
+	declared: readonly string[]
+): readonly string[] => {
+	const [before, wanted] = [kindLines('function', held), kindLines('function', declared)];
+	return [...kindLines('function', replayed).keys()]
+		.filter((name) => before.has(name) && !wanted.has(name))
+		.map((name) => `drop function if exists ${q(name)}`);
 };
 /**
  * Drop and re-create each native trigger a Fuselage release changed or added on an existing table, and drop each one it
@@ -274,12 +290,17 @@ const derivedColumns = (
 		)
 	);
 	const indexes = new Set(changedNames('index', held, replayed, declared));
+	// a kept column's definition does not say how it is filled: a new function in its backfill does
+	const functions = changedNames('function', held, replayed, declared);
+	const refilled = (o: SchemaObject) =>
+		functions.some((name) => o.create.some((sql) => sql.includes(`${q(name)}(`)));
 	const drifted = (o: SchemaObject, column = o.deps[0] ?? '') =>
 		columns.has(`${o.table}.${column}`);
 	const rebuilt = objects.filter(
 		(o) =>
 			tables.has(o.table) &&
 			(((o.rank === 'column' || o.rank === 'backfill') && drifted(o)) ||
+				(o.rank === 'backfill' && refilled(o)) ||
 				(o.id.startsWith('index:') &&
 					(o.deps.some((c) => drifted(o, c)) ||
 						indexes.has(o.id.slice(`index:${o.table}.`.length)))))
@@ -353,12 +374,31 @@ const SchemaName = Schema.Struct({ name: Schema.String });
 const OTHER_SCHEMAS = `select nspname as name from pg_namespace
 	where nspname not like 'pg\\_%' and nspname not in ('information_schema', current_schema())`;
 
+/** Fails with what the migration certificate refuses of `file`, before the replay runs it. */
+const certified = Effect.fn('Fuselage.certifiedMigration')(function* (
+	db: TenantDbShape,
+	file: MigrationFile
+) {
+	const refused = yield* proveMigrationRows(db, file);
+	if (refused.length > 0)
+		return yield* FuselageError.make(
+			'schema',
+			'admission',
+			refused
+				.map((e) => `${e.code} ${e.message}${e.help === undefined ? '' : ` ${e.help}`}`)
+				.join('\n')
+		);
+});
+
 /**
  * Replays `chain`, the files an empty database runs, from the longest prefix this process replayed before. Answers what
- * each prefix leaves, the empty one first, and the database after the last file.
+ * each prefix leaves, the empty one first, and the database after the last file. A file named in `fresh` (new, or edited
+ * since the lock last held it) is first certified over tables that hold rows (`proveMigrationRows`); one the certificate
+ * refuses is not run, so no later replay takes its prefix as proved.
  */
 const replayed = Effect.fn('Fuselage.replayMigrations')(function* (
-	chain: readonly MigrationFile[]
+	chain: readonly MigrationFile[],
+	fresh: ReadonlySet<string> = new Set()
 ) {
 	yield* Effect.forEach(chain, check_file).pipe(Effect.mapError(from_store));
 	const keys = prefixKeys(chain);
@@ -392,6 +432,7 @@ const replayed = Effect.fn('Fuselage.replayMigrations')(function* (
 	if (!all) {
 		const { pg, db } = yield* replay;
 		for (const file of rest) {
+			if (fresh.has(file.name)) yield* certified(db, file);
 			yield* db.write({ text: executable(file), params: [] });
 			record(migration_lines(yield* db.rows(IntrospectRow, inspect), true, true));
 		}
@@ -596,6 +637,17 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 	const retired = newest?.replaces ?? [];
 	const chain = () => [...squashes, ...files];
 	/**
+	 * The files the lock on disk does not hold as they now read: generated by this build, or edited since. Each is
+	 * certified before any replay runs it. A baseline is none of them: it stands for files every database has run, and
+	 * nothing is before it.
+	 */
+	const fresh = () =>
+		new Set(
+			files
+				.filter((file) => oldLock?.files[file.name] !== checksum_of(file))
+				.map((file) => file.name)
+		);
+	/**
 	 * What the verified history holds: what its last proved file leaves, unless an edit moved it from its proof. A rebased
 	 * history's own files have no proof yet.
 	 */
@@ -642,8 +694,9 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 				heldLock?.physical === undefined
 					? []
 					: (heldLines(
-							(yield* Effect.scoped(replayed(chain())).pipe(Effect.provide(Pristine.layer)))
-								.prefixes
+							(yield* Effect.scoped(replayed(chain(), fresh())).pipe(
+								Effect.provide(Pristine.layer)
+							)).prefixes
 						) ?? []);
 			// The schema plan creates new functions before their columns; only runtime upgrades need a prologue.
 			prologue.push(
@@ -701,7 +754,7 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 		'exposures' in m && 'policies' in m;
 	const key = sha256_hex(
 		canonical({
-			proofVersion: 10,
+			proofVersion: 11,
 			snapshot,
 			files,
 			squashes,
@@ -709,8 +762,17 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 			declared,
 			native,
 			lock: heldLock,
+			// what the certificates read beside the schema: who reads what, how rows link, the zone a day is read in, and
+			// the triggers an act's statement is compiled with
 			...(isFullManifest(manifest)
-				? { exposures: manifest.exposures, policies: manifest.policies }
+				? {
+						exposures: manifest.exposures,
+						policies: manifest.policies,
+						models: manifest.models,
+						relationships: manifest.relationships,
+						automations: manifest.automations,
+						workspace: manifest.workspace
+					}
 				: {})
 		})
 	);
@@ -729,7 +791,7 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 		return;
 	const proof = yield* Effect.scoped(
 		Effect.gen(function* () {
-			const { prefixes, database } = yield* replayed(chain());
+			const { prefixes, database } = yield* replayed(chain(), fresh());
 			const receipts = heldLock?.squashes ?? [];
 			const lines = linesByName(chain(), prefixes, receipts);
 			if (newest !== undefined && physical_hash(lines.get(newest.file) ?? []) !== newest.proof)
@@ -764,7 +826,8 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 						next,
 						yield* schema_objects(next).pipe(Effect.mapError(from_store))
 					),
-					...runtimeTriggers(held, actual, expected, statements)
+					...runtimeTriggers(held, actual, expected, statements),
+					...retiredFunctions(held, actual, expected)
 				);
 			// a check passing here would cache this proof, and the next build would skip generating what the runtime needs
 			if (mode.kind === 'verify' && bodies.length > 0)
@@ -789,6 +852,7 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 				generatedFiles.push([path.join(directory, name), file.sql]);
 				files.push(file);
 				const db = yield* database;
+				yield* certified(db, file);
 				yield* db.write({ text: file.sql, params: [] });
 				actual = migration_lines(
 					yield* db.rows(IntrospectRow, { text: INTROSPECT, params: [] }),
@@ -814,7 +878,13 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 				...(receipts.length === 0 ? {} : { squashes: receipts })
 			}).pipe(Effect.mapError(from_store));
 			if (isFullManifest(manifest)) {
-				const proofErrors = yield* proveCompiledQueries(yield* database, manifest);
+				const db = yield* database;
+				// what compiles and plans is then run: a statement PostgreSQL refuses has no answer to certify
+				const refused = yield* proveCompiledQueries(db, manifest);
+				const proofErrors =
+					refused.length > 0
+						? refused
+						: [...(yield* proveReads(db, manifest)), ...(yield* proveWrites(db, manifest))];
 				if (proofErrors.length > 0)
 					return yield* FuselageError.make(
 						'schema',

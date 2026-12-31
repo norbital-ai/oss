@@ -35,6 +35,7 @@ import { DescribeTimeout, FAULT, TransportFailed } from '../decl/errors/browser.
 import { ActUnknown } from '../decl/errors/act.ts';
 import { Refusal, message_text } from '../decl/errors/refusal.ts';
 import type { ActOutcome, EngineActor } from '../engine/contracts.ts';
+import { patched } from '../engine/live/patch.kernel.ts';
 import {
 	RestorePreviewSchema,
 	answered_rows,
@@ -49,7 +50,6 @@ import {
 	refusal_of_status,
 	type Frame,
 	type LiveBody,
-	type PatchOp,
 	type WireRead
 } from '../protocol/wire.ts';
 import {
@@ -352,81 +352,6 @@ const isRow = (v: Json | undefined): v is Row => Predicate.isObject(v);
 const list = (value: Json): readonly Json[] => (jsonArray(value) ? value : [value]);
 const RELATION_OPS = ['create', 'update', 'delete', 'upsert', 'link', 'unlink'];
 const PAINTED = new Set(['create', 'update', 'delete']);
-
-const isRecord = (v: Json | undefined): v is Row => isRow(v) && !jsonArray(v);
-type Container = 'page' | 'get';
-function changed(target: Json, o: PatchOp, kind: Container): Json | undefined {
-	if (kind === 'get') {
-		if (o.op === 'remove') return isRecord(target) && target['id'] === o.id ? null : undefined;
-		if (o.op === 'patch') {
-			if (!isRecord(target) || target['id'] !== o.id) return undefined;
-			const next: Record<string, Json> = { ...target, ...o.set };
-			for (const k of o.unset ?? []) delete next[k];
-			return next;
-		}
-		const row = o.op === 'upsert' && o.index === 0 ? o.row : undefined;
-		return isRecord(row) && (target === null || (isRecord(target) && target['id'] === row['id']))
-			? row
-			: undefined;
-	}
-	const rows = isRecord(target) ? target['rows'] : undefined;
-	if (!isRecord(target) || !jsonArray(rows)) return undefined;
-	switch (o.op) {
-		case 'patch': {
-			const i = rows.findIndex((other) => isRecord(other) && other['id'] === o.id);
-			const current = i < 0 ? undefined : rows[i];
-			if (!isRecord(current)) return undefined;
-			const updated: Record<string, Json> = { ...current, ...o.set };
-			for (const k of o.unset ?? []) delete updated[k];
-			return { ...target, rows: rows.with(i, updated) };
-		}
-		case 'upsert': {
-			const row = o.row,
-				id = isRecord(row) ? row['id'] : undefined;
-			if (typeof id !== 'string') return undefined;
-			const next = rows.filter((other) => !isRecord(other) || other['id'] !== id);
-			if (o.index > next.length) return undefined;
-			next.splice(o.index, 0, row);
-			return { ...target, rows: next };
-		}
-		case 'remove': {
-			const i = rows.findIndex((other) => isRecord(other) && other['id'] === o.id);
-			return i < 0 ? undefined : { ...target, rows: rows.toSpliced(i, 1) };
-		}
-		case 'meta':
-			return o.key === 'rows' ? undefined : { ...target, [o.key]: o.value };
-		case 'unset': {
-			if (o.key === 'rows' || !Object.hasOwn(target, o.key)) return undefined;
-			const { [o.key]: _removed, ...rest } = target;
-			return rest;
-		}
-	}
-}
-function within(
-	value: Json,
-	path: readonly string[],
-	depth: number,
-	o: PatchOp,
-	kind: Container
-): Json | undefined {
-	const key = path[depth];
-	if (key === undefined) return changed(value, o, kind);
-	const child = isRecord(value) && Object.hasOwn(value, key) ? value[key] : undefined;
-	const next = child === undefined ? undefined : within(child, path, depth + 1, o, kind);
-	return next === undefined || !isRecord(value) ? undefined : { ...value, [key]: next };
-}
-export function patched(
-	value: Json | undefined,
-	ops: readonly PatchOp[],
-	kind: Container
-): Json | undefined {
-	let next = value;
-	for (const o of ops) {
-		if (next === undefined) return undefined;
-		next = within(next, o.path, 0, o, kind);
-	}
-	return next;
-}
 
 const rootsOf = (read: WireRead): readonly string[] => {
 	const named = named_model(read);

@@ -139,24 +139,27 @@ export function appendCommitLog(
 }
 
 /**
- * Invalidates all buffered delta history across a reset, release cutover, day rollover, or identity change.
- * Advances `baseV` past `currentV` so no pre-invalidation `sinceV` can ever match as unchanged.
+ * Invalidates all buffered delta history across a reset, release cutover, day rollover, identity change, or a commit
+ * the log does not take, at the hub's position `at`. Advances `baseV` past it so no `sinceV` told at or before the
+ * invalidation can ever match as unchanged.
  */
 export function invalidateCommitLog(
 	state: CommitLogState,
+	at: number,
 	next: {
 		readonly epoch?: string;
 		readonly today?: string;
 		readonly identityEpoch?: number;
 	} = {}
 ): CommitLogState {
-	const nextBase = state.currentV + 1;
+	// the log lags the hub by every commit it did not take: the reset stands at the hub's position
+	const currentV = Math.max(state.currentV, at);
 	return {
 		epoch: next.epoch ?? state.epoch,
 		today: next.today ?? state.today,
 		identityEpoch: next.identityEpoch ?? state.identityEpoch,
-		currentV: state.currentV,
-		baseV: nextBase,
+		currentV,
+		baseV: currentV + 1,
 		entries: []
 	};
 }

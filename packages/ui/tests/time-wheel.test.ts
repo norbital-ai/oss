@@ -2,7 +2,7 @@
 // start running into the next day.
 import './dom.ts';
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, it as test } from '@effect/vitest';
+import { afterEach, beforeEach, it as test, vi } from '@effect/vitest';
 import {
 	CalendarDate,
 	parseZonedDateTime,
@@ -128,11 +128,16 @@ test('a wheel steps by key: up is later, page by a quarter or six hours, clamped
 });
 
 const mounted: (() => Promise<void>)[] = [];
-beforeEach(() => setLocalTimeZone('Asia/Kuala_Lumpur'));
+// a picker names the year of a day outside the year it opens in: the day it opens on is fixed here
+beforeEach(() => {
+	setLocalTimeZone('Asia/Kuala_Lumpur');
+	vi.setSystemTime(new Date('2026-12-15T04:00:00.000Z'));
+});
 afterEach(async () => {
 	for (const dispose of mounted.splice(0)) await dispose();
 	document.body.replaceChildren();
 	resetLocalTimeZone();
+	vi.useRealTimers();
 });
 async function show<Props extends Record<string, unknown>>(
 	component: Component<Props>,

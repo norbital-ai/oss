@@ -85,7 +85,11 @@ export type Item = {
 	refs: { field: string; to: string; id: string }[];
 	/** Set on a relation action: the parent row and the relation it came through. */
 	parent?: { model: string; id: string; rel: string; fk: string };
-	/** `link`/`unlink`/nested `update`/`delete` name an existing child that must belong to (or be free for) the parent. */
+	/**
+	 * `unlink` and a nested `update` or `delete` name an existing child that must belong to the parent (`'parent'`); a
+	 * `link` names one that must be free for it (`'free'`: read by the writer, and no parent's yet, this one's already,
+	 * or a row the writer may itself update).
+	 */
 	belongs?: 'parent' | 'free';
 };
 type Problem = { path: InputPath; message: string };

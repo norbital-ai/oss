@@ -451,6 +451,11 @@ export type LiveView = {
 export type LiveShape = {
 	/** Routes one commit's RETURNING set through the commit lane; synchronous (`Queue.offerUnsafe`); answers the lane `v`. */
 	readonly publish: (captured: readonly Captured[]) => number;
+	/**
+	 * A commit may have landed whose RETURNING set never arrived: nothing names what it changed, so the answer cache is
+	 * dropped and every connection ends, to open again and read its views anew.
+	 */
+	readonly lost: Effect.Effect<void>;
 	/** Monotonic counter incremented whenever `sys_user`, `sys_team`, or a declared membership model changes. */
 	readonly identityEpoch: () => number;
 	/** Applies remote-node captured changes to local snapshot cache and subscribers without firing local delta broadcast hooks. */

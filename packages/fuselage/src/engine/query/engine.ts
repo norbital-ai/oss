@@ -72,7 +72,7 @@ import {
 } from '@norbital-ai/store';
 import { sha256_hex } from '@norbital-ai/store/hash';
 import { catalog_of } from '../access/pred.ts';
-import { grantedArms, historyArms, queriesOf, recordQueries } from '../access/authority.ts';
+import { grantedArms, queriesOf, recordQueries } from '../access/authority.ts';
 import { actor_ref } from '../access/actor.ts';
 import {
 	composable,
@@ -445,68 +445,38 @@ function selectShape(s: SelectIR, ctx: ShapeExtract): unknown {
 		)
 	};
 }
-/** The `actor.*` and `today` values a predicate names. */
-export const collectPredVars = (p: Pred | undefined, out: Set<string>): void => {
-	if (p === undefined) return;
-	if (p.t === 'and' || p.t === 'or') {
-		for (const part of p.of) collectPredVars(part, out);
-	} else if (p.t === 'not') {
-		collectPredVars(p.of, out);
-	} else if (p.t === 'one' || p.t === 'many' || p.t === 'arm' || p.t === 'each') {
-		collectPredVars(p.pred, out);
-	} else if (p.t === 'cmp') {
-		if (p.arg._tag === 'Var') out.add(p.arg.text);
-	} else if (p.t === 'in') {
-		if (!argument_list(p.args) && p.args._tag === 'Var') out.add(p.args.text);
-	} else if (p.t === 'period') {
-		if (p.op === 'contains') {
-			if (p.arg._tag === 'Var') out.add(p.arg.text);
-		} else {
-			if (p.lo._tag === 'Var') out.add(p.lo.text);
-			if (p.hi._tag === 'Var') out.add(p.hi.text);
-		}
-	}
-};
-/** Read arms as a scope key holds them: a digest equal wherever their predicates are, and the values those name. */
-export type ScopeArms = { readonly digest: string; readonly vars: ReadonlySet<string> };
-const scopes = new WeakMap<Authority['models'], Map<string, ScopeArms>>();
+const scopes = new WeakMap<Authority['models'], Map<string, string>>();
 /**
- * A caller's read arms of a model, for a scope key: those of one query, those of it that reach history, or every
- * query's. Told once for each grant: an authority's grants are compiled once and never altered.
+ * A caller's read arms of a model as a plan's key holds them: a digest of one query's, or of every query's, equal
+ * wherever their predicates are. Told once for each grant: an authority's grants are compiled once and never altered.
  */
-export function scopeArms(
+function scopeArms(
 	authority: Authority,
-	of: 'query' | 'history' | 'every',
+	of: 'query' | 'every',
 	model: string,
 	query: string = DEFAULT_QUERY
-): ScopeArms {
+): string {
 	let held = scopes.get(authority.models);
 	if (held === undefined) scopes.set(authority.models, (held = new Map()));
-	const name = of === 'every' ? `every:${model}` : `${of}:${model}:${query}`;
+	const name = of === 'every' ? `every:${model}` : `query:${model}:${query}`;
 	const known = held.get(name);
 	if (known !== undefined) return known;
-	const read = authority.models[model]?.read,
-		vars = new Set<string>();
-	const where = (arms: readonly Arm[]) =>
-		arms.map((arm) => {
-			collectPredVars(arm.where, vars);
-			return arm.where;
-		});
+	const read = authority.models[model]?.read;
 	const paths = (granted: { readonly [path: string]: readonly Arm[] } | undefined) =>
 		granted === undefined
 			? null
-			: Object.fromEntries(Object.entries(granted).map(([path, arms]) => [path, where(arms)]));
+			: Object.fromEntries(
+					Object.entries(granted).map(([path, arms]) => [path, arms.map((arm) => arm.where)])
+				);
 	const all =
-		of === 'history'
-			? where(historyArms(authority, model, query))
-			: of === 'query'
-				? paths(read?.[query])
-				: read === undefined
-					? null
-					: Object.fromEntries(Object.entries(read).map(([own, granted]) => [own, paths(granted)]));
-	const told: ScopeArms = { digest: all === null ? 'none' : sha256_hex(canonical(all)), vars };
-	held.set(name, told);
-	return told;
+		of === 'query'
+			? paths(read?.[query])
+			: read === undefined
+				? null
+				: Object.fromEntries(Object.entries(read).map(([own, granted]) => [own, paths(granted)]));
+	const digest = all === null ? 'none' : sha256_hex(canonical(all));
+	held.set(name, digest);
+	return digest;
 }
 function scopeSignature(
 	cat: Catalog,
@@ -523,11 +493,11 @@ function scopeSignature(
 	for (const m of targets) {
 		for (const target of cat.models.get(m)?.label_link?.targets ?? []) labelTargets.add(target);
 	}
-	let signature = `scoped:root:${model}:${query}=${scopeArms(auth, 'query', model, query).digest}`;
+	let signature = `scoped:root:${model}:${query}=${scopeArms(auth, 'query', model, query)}`;
 	for (const m of [...targets].sort()) {
-		if (labelTargets.has(m)) signature += `,all:${m}=${scopeArms(auth, 'every', m).digest}`;
+		if (labelTargets.has(m)) signature += `,all:${m}=${scopeArms(auth, 'every', m)}`;
 		else if (m !== model || query !== DEFAULT_QUERY)
-			signature += `,def:${m}=${scopeArms(auth, 'query', m).digest}`;
+			signature += `,def:${m}=${scopeArms(auth, 'query', m)}`;
 	}
 	return signature;
 }

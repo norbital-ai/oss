@@ -8,35 +8,46 @@
 	},
 	"edit/25/c1": {
 		"statements": 7,
-		"frames": 2,
+		"trips": 3,
+		"frames": 1,
 		"live_bytes": 862,
 		"cpu": 1.279,
 		"p95": 1.308
 	},
 	"edit/25/c2": {
 		"statements": 7,
-		"frames": 4,
+		"trips": 3,
+		"frames": 2,
 		"live_bytes": 1660,
 		"cpu": 1.07,
 		"p95": 1.079
 	},
 	"edit/25/c5": {
 		"statements": 7,
-		"frames": 10,
+		"trips": 3,
+		"frames": 5,
 		"live_bytes": 4065,
 		"cpu": 1.009,
 		"p95": 1.169
 	},
+	"edit/25/admin": {
+		"statements": 3,
+		"trips": 3,
+		"frames": 1,
+		"live_bytes": 218,
+		"cpu": 1.279,
+		"p95": 1.308
+	},
 	"batch/25": {
 		"statements": 7,
-		"frames": 2,
+		"frames": 1,
 		"live_bytes": 18833,
 		"cpu": 2.67,
 		"p95": 2.676
 	},
 	"config/25": {
 		"statements": 5,
-		"frames": 2,
+		"frames": 1,
 		"live_bytes": 2555,
 		"cpu": 0.911,
 		"p95": 1.017
@@ -65,35 +76,46 @@
 	},
 	"edit/250/c1": {
 		"statements": 7,
-		"frames": 2,
+		"trips": 3,
+		"frames": 1,
 		"live_bytes": 864,
 		"cpu": 0.907,
 		"p95": 1.126
 	},
 	"edit/250/c2": {
 		"statements": 7,
-		"frames": 4,
+		"trips": 3,
+		"frames": 2,
 		"live_bytes": 1663,
 		"cpu": 0.98,
 		"p95": 1.15
 	},
 	"edit/250/c5": {
 		"statements": 7,
-		"frames": 10,
+		"trips": 3,
+		"frames": 5,
 		"live_bytes": 4070,
 		"cpu": 0.851,
 		"p95": 1.034
 	},
+	"edit/250/admin": {
+		"statements": 3,
+		"trips": 3,
+		"frames": 1,
+		"live_bytes": 218,
+		"cpu": 0.907,
+		"p95": 1.126
+	},
 	"batch/250": {
 		"statements": 7,
-		"frames": 2,
+		"frames": 1,
 		"live_bytes": 18833,
 		"cpu": 2.621,
 		"p95": 3.098
 	},
 	"config/250": {
 		"statements": 5,
-		"frames": 2,
+		"frames": 1,
 		"live_bytes": 2555,
 		"cpu": 0.779,
 		"p95": 1.211
@@ -122,35 +144,46 @@
 	},
 	"edit/2500/c1": {
 		"statements": 7,
-		"frames": 2,
+		"trips": 3,
+		"frames": 1,
 		"live_bytes": 865,
 		"cpu": 1.155,
 		"p95": 1.384
 	},
 	"edit/2500/c2": {
 		"statements": 7,
-		"frames": 4,
+		"trips": 3,
+		"frames": 2,
 		"live_bytes": 1665,
 		"cpu": 1.135,
 		"p95": 1.309
 	},
 	"edit/2500/c5": {
 		"statements": 7,
-		"frames": 10,
+		"trips": 3,
+		"frames": 5,
 		"live_bytes": 4075,
 		"cpu": 1.179,
 		"p95": 1.34
 	},
+	"edit/2500/admin": {
+		"statements": 3,
+		"trips": 3,
+		"frames": 1,
+		"live_bytes": 218,
+		"cpu": 1.155,
+		"p95": 1.384
+	},
 	"batch/2500": {
 		"statements": 7,
-		"frames": 2,
+		"frames": 1,
 		"live_bytes": 18859,
 		"cpu": 3.702,
 		"p95": 3.739
 	},
 	"config/2500": {
 		"statements": 5,
-		"frames": 2,
+		"frames": 1,
 		"live_bytes": 2555,
 		"cpu": 0.87,
 		"p95": 1.124
@@ -169,5 +202,74 @@
 		"statements": 5,
 		"frames": 0,
 		"live_bytes": 64
+	},
+	"edit/25/c50": {
+		"statements": 4,
+		"frames": 50,
+		"live_bytes": 8250,
+		"cpu": 1.113,
+		"p95": 1.393,
+		"heap_per_listener": 16384
+	},
+	"edit/25/c500": {
+		"statements": 4,
+		"frames": 500,
+		"live_bytes": 83000,
+		"cpu": 1.567,
+		"p95": 1.87,
+		"heap_per_listener": 16384
+	},
+	"scopes/25/c50": {
+		"statements": 4,
+		"frames": 50,
+		"live_bytes": 8300,
+		"cpu": 1.532,
+		"p95": 1.6
+	},
+	"edit/250/c50": {
+		"statements": 4,
+		"frames": 50,
+		"live_bytes": 8250,
+		"cpu": 1.13,
+		"p95": 1.28,
+		"heap_per_listener": 16384
+	},
+	"edit/250/c500": {
+		"statements": 4,
+		"frames": 500,
+		"live_bytes": 82500,
+		"cpu": 1.515,
+		"p95": 1.88,
+		"heap_per_listener": 16384
+	},
+	"scopes/250/c50": {
+		"statements": 4,
+		"frames": 50,
+		"live_bytes": 8250,
+		"cpu": 1.388,
+		"p95": 2.072
+	},
+	"edit/2500/c50": {
+		"statements": 4,
+		"frames": 50,
+		"live_bytes": 8250,
+		"cpu": 1.01,
+		"p95": 1.292,
+		"heap_per_listener": 16384
+	},
+	"edit/2500/c500": {
+		"statements": 4,
+		"frames": 500,
+		"live_bytes": 82500,
+		"cpu": 1.792,
+		"p95": 2.107,
+		"heap_per_listener": 16384
+	},
+	"scopes/2500/c50": {
+		"statements": 4,
+		"frames": 50,
+		"live_bytes": 8250,
+		"cpu": 2.427,
+		"p95": 3.022
 	}
 }

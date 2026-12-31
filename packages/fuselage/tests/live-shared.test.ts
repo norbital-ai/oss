@@ -8,11 +8,12 @@ import type { Json } from '../src/decl/values.ts';
 import { compile_authority, withHeld } from '../src/engine/access/authority.ts';
 import { catalog_of } from '../src/engine/access/pred.ts';
 import type { Authority, Captured, EngineActor } from '../src/engine/contracts.ts';
-import { liveHub, scopeKey, type LiveHubOptions } from '../src/engine/live/hub.ts';
+import { liveHub, type LiveHubOptions } from '../src/engine/live/hub.ts';
+import { viewReads } from '../src/engine/live/fields.ts';
+import { patched } from '../src/engine/live/patch.kernel.ts';
 import { NoDb } from './support/no-db.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import type { Frame } from '../src/protocol/wire.ts';
-import { patched } from '../src/page/fuselage.ts';
 import { sha256_hex } from '@norbital-ai/store/hash';
 
 const manifest: EngineManifest = {
@@ -83,6 +84,16 @@ const manifest: EngineManifest = {
 };
 
 const cat = catalog_of(manifest);
+/** Who shares a read's answer with `authority` (`viewReads`): equal for two readers exactly where they share it. */
+const shareOf = (catalog: typeof cat, authority: Authority, read: ReadIR) =>
+	Effect.map(
+		viewReads(catalog, read, authority, {
+			now: '2026-09-25T10:00:00.000Z',
+			today: '2026-09-25',
+			tz: 'UTC'
+		}),
+		({ share }) => share
+	);
 
 const member = (id: string, teams: readonly string[] = []): EngineActor => ({
 	kind: 'member',
@@ -307,16 +318,11 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 						next: null
 					});
 
-					// Verify scopeKey isolation directly for actor-private reads & withHeld
-					const targets = new Set(['orders']);
-					expect(scopeKey(cat, u1, ordersRead, targets)).not.toBe(
-						scopeKey(cat, u2, ordersRead, targets)
-					);
-					const inboxU1: ReadIR = { kind: 'inbox', model: 'sys_notification', member: 'u1' };
-					const inboxU2: ReadIR = { kind: 'inbox', model: 'sys_notification', member: 'u2' };
-					expect(scopeKey(cat, u1, inboxU1, new Set(['sys_notification']))).not.toBe(
-						scopeKey(cat, u2, inboxU2, new Set(['sys_notification']))
-					);
+					// Who shares, told directly: actor-scoped and actor-private reads are each reader's own; so is one a held
+					// record widens
+					expect(yield* shareOf(cat, u1, ordersRead)).not.toBe(yield* shareOf(cat, u2, ordersRead));
+					const inbox: ReadIR = { kind: 'inbox', model: 'sys_notification', member: 'u1' };
+					expect(yield* shareOf(cat, u1, inbox)).not.toBe(yield* shareOf(cat, u2, inbox));
 					const team1 = yield* compile_authority(
 						manifest,
 						{ actor: member('u1', ['team-a']), policies: ['team_reader'], admin: false },
@@ -330,11 +336,15 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 					const team1Held = yield* withHeld(manifest, team1, [
 						{ collection: 'orders', id: '00000000-0000-4000-8000-000000000099' }
 					]);
-					expect(scopeKey(cat, team1, ordersRead, targets)).toBe(
-						scopeKey(cat, team2, ordersRead, targets)
+					expect(yield* shareOf(cat, team1, ordersRead)).toBe(
+						yield* shareOf(cat, team2, ordersRead)
 					);
-					expect(scopeKey(cat, team1Held, ordersRead, targets)).not.toBe(
-						scopeKey(cat, team2, ordersRead, targets)
+					expect(yield* shareOf(cat, team1Held, ordersRead)).not.toBe(
+						yield* shareOf(cat, team2, ordersRead)
+					);
+					// a print reads no translations: its statement is another, and so is who shares its answer
+					expect(yield* shareOf(cat, { ...team1, render: true }, ordersRead)).not.toBe(
+						yield* shareOf(cat, team1, ordersRead)
 					);
 				})
 			)
@@ -484,7 +494,7 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 	);
 
 	it.effect(
-		'isolates linked search/aggregate target grants, omitted history queries, and bypasses cache for policy age predicates',
+		'shares a read that compiles alike for two readers whatever else they are granted, keeps a history each reader’s own, and bypasses cache for policy age predicates',
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
@@ -641,36 +651,48 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 						})
 					);
 
-					// (a) Linked search & aggregate by account.region NEVER share snapshots across different account grants
+					// (a) A linked search and an aggregate by account.region of invoices ask each reader for the arms of the invoice
+					// and of the account layer under it, never for those of the accounts model's own query: the two readers
+					// differ only there, so each read is one statement for both, and one answer
 					const searchIr = yield* read(secCat, 'invoices', { search: 'Acme', limit: 10 });
 					const aggIr = yield* aggregate(secCat, 'invoices', {
 						by: ['account.region'],
 						count: true,
 						all: true
 					});
+					expect(yield* shareOf(secCat, allAcc, searchIr)).toBe(
+						yield* shareOf(secCat, euAcc, searchIr)
+					);
+					expect(yield* shareOf(secCat, allAcc, aggIr)).toBe(yield* shareOf(secCat, euAcc, aggIr));
 					const cAll = yield* openConn(hub, allAcc);
 					const cEu = yield* openConn(hub, euAcc);
 					yield* hub.register(cAll.id, 'search', { read: searchIr });
 					yield* hub.register(cEu.id, 'search', { read: searchIr });
-					expect(dbReads).toBe(2);
+					expect(dbReads).toBe(1);
 
 					yield* hub.register(cAll.id, 'agg', { read: aggIr });
 					yield* hub.register(cEu.id, 'agg', { read: aggIr });
-					expect(dbReads).toBe(4);
+					expect(dbReads).toBe(2);
+					// the accounts themselves are read by each as its own grant scopes them
+					const accountsIr = yield* read(secCat, 'accounts', { limit: 10 });
+					expect(yield* shareOf(secCat, allAcc, accountsIr)).not.toBe(
+						yield* shareOf(secCat, euAcc, accountsIr)
+					);
 
-					// (b) History read with omitted `query` resolves viewQuery -> default vs slim NEVER share cache!
+					// (b) A history read is no statement the compiler proves: each reader's own (here the omitted `query` even
+					// resolves to another, default vs slim)
 					const histIr: ReadIR = {
 						kind: 'history',
 						model: 'invoices',
 						id: '00000000-0000-4000-8000-000000000001'
 					};
-					expect(scopeKey(secCat, allAcc, histIr, new Set(['invoices']), secManifest)).not.toBe(
-						scopeKey(secCat, slimHist, histIr, new Set(['invoices']), secManifest)
+					expect(yield* shareOf(secCat, allAcc, histIr)).not.toBe(
+						yield* shareOf(secCat, slimHist, histIr)
 					);
 					const cSlim = yield* openConn(hub, slimHist);
 					yield* hub.register(cAll.id, 'hist', { read: histIr });
 					yield* hub.register(cSlim.id, 'hist', { read: histIr });
-					expect(dbReads).toBe(6);
+					expect(dbReads).toBe(4);
 					yield* Effect.yieldNow;
 					const slimHistFrame = cSlim.frames.find((f) => f.t === 'answer' && f.view === 'hist');
 					expect(slimHistFrame?.t === 'answer' && slimHistFrame.value).toEqual([
@@ -683,7 +705,7 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 					const cRec2 = yield* openConn(hub, recent2);
 					yield* hub.register(cRec1.id, 'recent', { read: listIr });
 					yield* hub.register(cRec2.id, 'recent', { read: listIr });
-					expect(dbReads).toBe(8);
+					expect(dbReads).toBe(6);
 				})
 			)
 	);

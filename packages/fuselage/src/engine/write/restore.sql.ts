@@ -3,6 +3,7 @@
 import type { Sql } from '@norbital-ai/host-api';
 import { q } from '@norbital-ai/store';
 import type { RowData } from '../contracts.ts';
+import { with_ctes } from '../query/approved.ts';
 
 /**
  * The stored values of `past` that still cast to their column (a jsonb column takes any value), and those that differ
@@ -31,9 +32,5 @@ export const overPastSql = (
 ): Sql => {
 	const params = [...s.params, JSON.stringify(kept), id];
 	const cte = `${q(source)} AS (SELECT (jsonb_populate_record(t, $${params.length - 1}::jsonb)).* FROM ${q(table)} t WHERE t.id = $${params.length}::${key})`;
-	const text = s.text.trimStart();
-	return {
-		text: `WITH ${cte}${text.startsWith('WITH ') ? `, ${text.slice(5)}` : ` ${text}`}`,
-		params
-	};
+	return with_ctes({ text: s.text, params }, [cte]);
 };

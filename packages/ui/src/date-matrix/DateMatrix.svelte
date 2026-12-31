@@ -438,7 +438,9 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		} = pastePlan(
 			text_to_cells(raw),
 			origin,
-			b !== null ? { rows: b.bottom - b.top + 1, cols: b.right - b.left + 1 } : { rows: 1, cols: 1 },
+			b !== null
+				? { rows: b.bottom - b.top + 1, cols: b.right - b.left + 1 }
+				: { rows: 1, cols: 1 },
 			{ rows: rows.length, cols: columns.length }
 		);
 		const res = stageBatch(entries, 'matrixPasted');

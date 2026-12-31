@@ -1,12 +1,18 @@
 // What each statement of a live view reads, by model and physical column, as the store's compiler proves it
 // (`Compiled.dependencies`): a commit that changes none of a statement's columns leaves its answer as it was, and one that
-// changes none of those deciding which rows it holds and in what order (`filter`) moves no row in or out (`patch.resolve`).
+// changes none of those deciding which rows it holds and in what order (`filter`, its `rows`) moves no row in or out
+// (`patch.resolve`). And who may share the view's answer: the one compile that proves the columns keeps what it asked
+// of its reader (`shareKey`).
 import { Effect } from 'effect';
 import {
 	compile,
+	shareKey,
+	telling,
+	toldRows,
+	toldValue,
 	type Catalog,
 	type Compiled,
-	type ReadIR as StoreReadIR
+	type CompileOptions
 } from '@norbital-ai/store';
 import { readOptions } from '../query/reader.ts';
 import type { Authority, Bindings, Captured } from '../contracts.ts';
@@ -21,9 +27,12 @@ export type Reads = {
 	readonly filter: ReadonlyMap<string, Columns>;
 };
 
-const columnsOf = (cat: Catalog, deps: Compiled['dependencies']): ReadonlyMap<string, Columns> =>
+const columnsOf = (
+	cat: Catalog,
+	models: Compiled['dependencies']['models']
+): ReadonlyMap<string, Columns> =>
 	new Map(
-		[...deps.models].map(([model, names]): [string, Columns] => {
+		[...models].map(([model, names]): [string, Columns] => {
 			if (names.size === 0) return [model, 'all'];
 			const fields = cat.models.get(model)?.fields;
 			const out = new Set<string>();
@@ -37,17 +46,19 @@ const columnsOf = (cat: Catalog, deps: Compiled['dependencies']): ReadonlyMap<st
 		})
 	);
 
-/** Each statement leaf of `read` (a request's roots, recursively), as the live plan keys it (`ViewPlan.key`). */
-const leaves = (read: ReadIR): readonly StoreReadIR[] =>
+/** Each leaf of `read`: a request's roots and the records it folds, recursively. */
+const leaves = (read: ReadIR): readonly ReadIR[] =>
 	read.kind === 'request'
-		? read.roots.flatMap((root) => ('read' in root ? leaves(root.read) : []))
-		: read.kind === 'read' || read.kind === 'get' || read.kind === 'aggregate'
-			? [read]
-			: [];
+		? read.roots.flatMap((root) => ('read' in root ? leaves(root.read) : root.as_of))
+		: [read];
 
 /**
- * What each statement leaf of a view reads, keyed as its plan is. A leaf the compiler cannot prove (a similarity or
- * `/semantic` read, which needs a probe first) is absent: every commit on a model it reads reaches it.
+ * What each statement leaf of a view reads, keyed as its plan is (`ViewPlan.key`), and who shares the view's answer
+ * (`share`). A leaf the compiler cannot prove (a similarity or `/semantic` read, which needs a probe first; a read that
+ * is no statement of its own, as a record's history or an inbox) is absent: every commit on its models reaches it.
+ *
+ * Readers share the answer where every leaf, compiling, asked each the same and was told the same: one statement and
+ * one list of parameters, so one answer. With a leaf the compiler cannot prove, the answer is its reader's alone.
  */
 export const viewReads = Effect.fn('Live.viewReads')(function* (
 	cat: Catalog,
@@ -55,33 +66,48 @@ export const viewReads = Effect.fn('Live.viewReads')(function* (
 	authority: Authority,
 	bindings: Bindings
 ) {
-	const options = readOptions({ as: 'caller', authority, i18n: true }, bindings);
+	const { scope, resolve, ...rest } = readOptions(
+		{ as: 'caller', authority, i18n: true },
+		bindings
+	);
+	const told = telling(rest.i18n === true);
+	const options: CompileOptions = {
+		...rest,
+		...(scope === undefined
+			? {}
+			: { scope: { rows: (path, query) => toldRows(told, path, query, scope.rows(path, query)) } }),
+		...(resolve === undefined
+			? {}
+			: {
+					resolve: (o) =>
+						Effect.map(resolve(o), (value) =>
+							o._tag === 'Var' ? toldValue(told, o, value) : value
+						)
+				})
+	};
 	const out = new Map<string, Reads>();
+	let proved = true;
 	for (const leaf of leaves(read)) {
-		if (leaf.kind === 'read' && leaf.search !== undefined && /^\/semantic(\s|$)/.test(leaf.search))
+		if (
+			(leaf.kind !== 'read' && leaf.kind !== 'get' && leaf.kind !== 'aggregate') ||
+			(leaf.kind === 'read' && leaf.search !== undefined && /^\/semantic(\s|$)/.test(leaf.search))
+		) {
+			proved = false;
 			continue;
+		}
 		const key = JSON.stringify(leaf);
 		if (out.has(key)) continue;
-		// the rows alone: the key, and what selects and orders them (a label a row always carries rides along)
-		const rows: StoreReadIR | undefined =
-			leaf.kind === 'read'
-				? { ...leaf, select: { fields: [], relations: {} }, total: undefined }
-				: leaf.kind === 'get'
-					? { ...leaf, select: { fields: [], relations: {} } }
-					: undefined;
-		const proved = yield* Effect.all([
-			compile(cat, leaf, options),
-			rows === undefined ? Effect.succeed(undefined) : compile(cat, rows, options)
-		]).pipe(
-			Effect.map(([all, filter]) => {
-				const reads = new Map(columnsOf(cat, all.dependencies));
+		const reads = yield* compile(cat, leaf, options).pipe(
+			Effect.map(({ dependencies }) => {
+				const reads = new Map(columnsOf(cat, dependencies.models));
 				// the request holding a row (`$approval`) names its requester by name or email, outside the statement
 				const users = reads.get('sys_user');
 				if (users !== undefined && users !== 'all')
 					reads.set('sys_user', new Set([...users, 'name', 'email']));
+				// the rows alone: the key, and what selects and orders them (a label a row always carries rides along)
 				return {
 					all: reads,
-					filter: filter === undefined ? reads : columnsOf(cat, filter.dependencies)
+					filter: leaf.kind === 'aggregate' ? reads : columnsOf(cat, dependencies.rows)
 				};
 			}),
 			Effect.catch((error) =>
@@ -91,9 +117,13 @@ export const viewReads = Effect.fn('Live.viewReads')(function* (
 				).pipe(Effect.as(undefined))
 			)
 		);
-		if (proved !== undefined) out.set(key, proved);
+		if (reads === undefined) proved = false;
+		else out.set(key, reads);
 	}
-	return out;
+	return {
+		reads: out,
+		share: proved ? `told\u0000${shareKey(told)}` : `reader\u0000${authority.key}\u0000${told.i18n}`
+	};
 });
 
 const diffed = new WeakMap<Captured, ReadonlySet<string>>();

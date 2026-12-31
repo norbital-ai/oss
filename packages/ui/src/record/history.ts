@@ -113,11 +113,7 @@ export function resolveApprovalCheckpoint(
 	const recordEntry = request.records.find((r) => r.model === model && r.id === recordId);
 	const op: 'create' | 'update' | 'delete' =
 		recordEntry?.op ??
-		(request.action === 'create'
-			? 'create'
-			: request.action === 'delete'
-				? 'delete'
-				: 'update');
+		(request.action === 'create' ? 'create' : request.action === 'delete' ? 'delete' : 'update');
 
 	const requestRevs = ordered.filter(
 		(c) => c.approval?.request === request.id && c.restored_from === null

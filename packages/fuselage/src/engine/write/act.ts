@@ -1,16 +1,14 @@
-// The act planner, in rule order: decode → the records named and the columns admitted per write path → observed-revision
-// checks → the policies' checks on the submitted trees → the staged rows (every act of a batch stages before any plans
-// on) → batched per-verb callbacks → defaults and model rules → the approval route → the planned commit, which
-// `Callables.acts` commits in one statement.
+// The act planner, in rule order: decode → the records named and every resolved change admitted (`admit`) →
+// observed-revision checks → the policies' checks on the submitted trees → the staged rows (every act of a batch stages
+// before any plans on) → batched per-verb callbacks → defaults and model rules → the approval route → the planned
+// commit, which `Callables.acts` commits in one statement.
 // sql-inline: the act statement is built from what a workspace declares; nothing describes it against a schema yet
 import { Effect, Predicate, Schema } from 'effect';
 import { type Catalog } from '@norbital-ai/store';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
-import { message_text } from '../../decl/errors/refusal.ts';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { SYSTEM } from '../../system/index.ts';
-import { admitMove } from '../access/authority.ts';
 import { catalog_of } from '../access/pred.ts';
 import { LIMITS, utf8Bytes, type InputPath, type Outcome, type RowData } from '../contracts.ts';
 import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
@@ -30,16 +28,14 @@ import { Flattener, layerSel, modelKey, type Item, type Sel } from './flatten.ts
 import { importPlan, importRefs, type ImportPlan } from './import.ts';
 import { prepareChanges } from './prepare.ts';
 import { routeChanges } from './route.ts';
-import { readableBy, readHeldBases, readRows, resolveUpserts, writableBy } from './rows.ts';
+import { readableBy, readHeldBases, readRows, resolveUpserts } from './rows.ts';
 import {
-	actionOf,
 	carried,
 	jsonArray,
 	k,
 	missing_record,
 	named,
 	refused,
-	stateField,
 	syncOwnership,
 	type ActRows,
 	type Admitted,
@@ -70,7 +66,6 @@ export {
 	type ApprovalHook,
 	type CarriedWrite,
 	type HeldRecord,
-	type Need,
 	type Probe,
 	type Staging,
 	type Taker,
@@ -453,63 +448,16 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 			visibility.set(key, true);
 			for (const verb of ['update', 'delete'] as const) writable.set(k(verb, key), true);
 		}
-	const readable = (c: string, row: RowData) => readableBy(auth, c, row, visibility);
 	if (byId && r.on_conflict === 'keep')
 		for (const id of upserted) {
 			if (id === null) continue;
 			const row = onFile.get(k(r.model, id));
 			if (row === undefined) continue;
-			if (!readable(r.model, row)) return missing_record();
+			if (!readableBy(auth, r.model, row, visibility)) return missing_record();
 			if (!auth.admin && (auth.models[r.model]?.update.length ?? 0) === 0)
 				return refused('forbidden', 'You may not make this change.');
 		}
-	for (const it of f.items) {
-		const c = it.change;
-		const row = pre.get(k(c.model, named(c)));
-		const nested = it.parent !== undefined;
-		const verb =
-			c.op === 'delete' ? 'delete' : actionOf(c, pre) === 'update' ? 'update' : undefined;
-		if (verb !== undefined) {
-			if (row === undefined || (!nested && !readable(c.model, row))) return missing_record(c.path);
-			if (
-				!nested &&
-				(auth.models[c.model]?.[verb].length ?? 0) > 0 &&
-				!writableBy(auth, verb, c.model, row, writable)
-			) {
-				// outside what a policy that grants this write reads: the same words as outside its `where`
-				const key = auth.models[c.model]?.[verb].find(({ refuse }) => refuse !== undefined)?.refuse;
-				return key === undefined
-					? refused('forbidden', 'You may not change this record.', c.path)
-					: { ...refused('refused', message_text(m.messages, key), c.path), key };
-			}
-			if (
-				it.belongs === 'parent' &&
-				(it.parent === undefined || row[it.parent.fk] !== it.parent.id)
-			)
-				return refused('not_found', 'The record does not belong here.', c.path);
-		}
-		for (const ref of it.refs) {
-			const target = pre.get(k(ref.to, ref.id));
-			if (target === undefined || !readable(ref.to, target))
-				return refused(
-					'not_found',
-					`No readable ${ref.to} has this id: whoever writes this link must be able to read it.`,
-					[...c.path, ref.field]
-				);
-		}
-		const state = stateField(m, c.model);
-		const next = c.op === 'update' ? c.set[state ?? ''] : undefined;
-		if (
-			!auth.admin &&
-			!nested &&
-			state !== undefined &&
-			typeof next === 'string' &&
-			row !== undefined &&
-			!admitMove(auth, c.model, state, String(row[state]), next)
-		)
-			return refused('forbidden', `You may not move ${state} to '${next}'.`, [...c.path, state]);
-	}
-	const admitted = auth.admin ? undefined : admit(cat, auth, r.model, f.items, pre);
+	const admitted = admit(m, cat, auth, r.model, f.items, pre, { visibility, writable });
 	if (admitted !== undefined && 'kind' in admitted) return admitted;
 	// (an agent may name a file that is not there, so an administrator's own writes alone go unjudged)
 	if (

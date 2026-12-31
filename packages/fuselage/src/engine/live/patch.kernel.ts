@@ -1,11 +1,12 @@
 // Pure zero-dependency LiveHub kernel: column diffs, what a commit does to a row, a page and its counters, when a patch
-// is impossible and a view is read again, readVersion CAS, budgets and op coalescing (`fields.ts`, `patch.ts`, `hub.ts`,
-// and `patch.verify.tla.ts`).
+// is impossible and a view is read again, readVersion CAS, budgets, op coalescing, and the image a page makes of a
+// delta's ops (`fields.ts`, `patch.ts`, `hub.ts`, `page/fuselage.ts`, and `patch.verify.tla.ts`).
 import type { Json } from '../../decl/values.ts';
 import type { PatchOp } from '../../protocol/wire.ts';
 
 const isJsonObject = (value: Json | undefined): value is { readonly [key: string]: Json } =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
+const isJsonList = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
 
 /** Whether two JSON values are equal, whatever the order of their keys. */
 export const jsonEqual = (a: Json | undefined, b: Json | undefined): boolean => {
@@ -429,16 +430,25 @@ export type ViewPutDecision =
 	| { readonly kind: 'drop_error'; readonly code: 'subscription_too_large' | 'cell_budget' }
 	| { readonly kind: 'accept'; readonly nextVersion: number; readonly nextRetainedBytes: number };
 
+/** An answer as one of its views counts it: its length, and how many other views hold it too. */
+export type HeldAnswer = { readonly bytes: number; readonly others: number };
 /**
- * Enforces monotonic `readVersion` CAS and per-subscription / cell memory budgets when committing a view answer.
+ * What the cell counts of an answer for one view of it: the cell counts each distinct answer once, so one another view
+ * holds too is already counted, and stays counted when this view lets go of it.
+ */
+export const ownBytes = ({ bytes, others }: HeldAnswer): number => (others === 0 ? bytes : 0);
+
+/**
+ * Enforces monotonic `readVersion` CAS and per-subscription / cell memory budgets when a view takes an answer (`next`)
+ * in place of the one it holds (`current`). The cell's bytes follow distinct answers, not the views holding them.
  * Stale completions (`!sameView || currentVersion !== expectedVersion`) are silently dropped without mutating memory.
  */
 export function decideViewPut(input: {
 	readonly sameView: boolean;
 	readonly currentVersion: number;
 	readonly expectedVersion: number;
-	readonly nextBytes: number;
-	readonly currentViewBytes: number;
+	readonly next: HeldAnswer;
+	readonly current: HeldAnswer | undefined;
 	readonly totalRetainedBytes: number;
 	readonly maxSubscriptionBytes: number;
 	readonly maxCellBytes: number;
@@ -446,10 +456,13 @@ export function decideViewPut(input: {
 	if (!input.sameView || input.currentVersion !== input.expectedVersion) {
 		return { kind: 'stale' };
 	}
-	if (input.nextBytes > input.maxSubscriptionBytes) {
+	if (input.next.bytes > input.maxSubscriptionBytes) {
 		return { kind: 'drop_error', code: 'subscription_too_large' };
 	}
-	const nextRetainedBytes = input.totalRetainedBytes - input.currentViewBytes + input.nextBytes;
+	const nextRetainedBytes =
+		input.totalRetainedBytes -
+		(input.current === undefined ? 0 : ownBytes(input.current)) +
+		ownBytes(input.next);
 	if (nextRetainedBytes > input.maxCellBytes) {
 		return { kind: 'drop_error', code: 'cell_budget' };
 	}
@@ -460,18 +473,22 @@ export function decideViewPut(input: {
 	};
 }
 
-/** Selects wire frame encoding for an accepted live view update (`skip`, `same`, `delta`, `image_delta`, or `answer`). */
+/**
+ * Selects wire frame encoding for an accepted live view update (`skip`, `same`, `delta`, `image_delta`, or `answer`).
+ * A delta is sent where its frame is no longer than the answer's own: no frame is longer than the answer.
+ */
 export function selectWireDelivery(input: {
 	readonly isDelta: boolean;
 	readonly hasPreviousValue: boolean;
 	readonly unchanged: boolean;
 	readonly reusableKnownHash: boolean;
 	readonly hasArrivals: boolean;
+	/** The length of the frame carrying the batch's own ops. */
 	readonly deltaFrameBytes?: number | undefined;
-	readonly answerBoundBytes?: number | undefined;
-	readonly imageOpsCarried?: boolean | undefined;
-	readonly imageOpsBytes?: number | undefined;
-	readonly fullTextBytes?: number | undefined;
+	/** The length of the frame carrying the ops from the image the view holds to a re-read one; `undefined`: none do. */
+	readonly imageFrameBytes?: number | undefined;
+	/** The length of the frame carrying the whole answer. */
+	readonly answerFrameBytes: number;
 }): 'skip' | 'same' | 'delta' | 'image_delta' | 'answer' {
 	if (input.unchanged) return 'skip';
 	if (!input.isDelta && !input.hasPreviousValue && !input.hasArrivals && input.reusableKnownHash) {
@@ -480,18 +497,15 @@ export function selectWireDelivery(input: {
 	if (
 		input.isDelta &&
 		input.deltaFrameBytes !== undefined &&
-		input.answerBoundBytes !== undefined &&
-		input.deltaFrameBytes <= input.answerBoundBytes
+		input.deltaFrameBytes <= input.answerFrameBytes
 	) {
 		return 'delta';
 	}
 	if (
 		!input.isDelta &&
 		input.hasPreviousValue &&
-		input.imageOpsCarried === true &&
-		input.imageOpsBytes !== undefined &&
-		input.fullTextBytes !== undefined &&
-		input.imageOpsBytes <= input.fullTextBytes
+		input.imageFrameBytes !== undefined &&
+		input.imageFrameBytes <= input.answerFrameBytes
 	) {
 		return 'image_delta';
 	}
@@ -584,4 +598,84 @@ export function coalesceOps(
 		if (op.op === 'upsert') at.placed.push(out.length - 1);
 	}
 	return out.filter((op) => op !== undefined);
+}
+
+/** What an op's path leads to: a page (its `rows` and the keys beside them), or a `get` view's one row. */
+export type Container = 'page' | 'get';
+function changed(target: Json, o: PatchOp, kind: Container): Json | undefined {
+	if (kind === 'get') {
+		if (o.op === 'remove') return isJsonObject(target) && target['id'] === o.id ? null : undefined;
+		if (o.op === 'patch') {
+			if (!isJsonObject(target) || target['id'] !== o.id) return undefined;
+			const next: Record<string, Json> = { ...target, ...o.set };
+			for (const k of o.unset ?? []) delete next[k];
+			return next;
+		}
+		const row = o.op === 'upsert' && o.index === 0 ? o.row : undefined;
+		return isJsonObject(row) &&
+			(target === null || (isJsonObject(target) && target['id'] === row['id']))
+			? row
+			: undefined;
+	}
+	const rows = isJsonObject(target) ? target['rows'] : undefined;
+	if (!isJsonObject(target) || !isJsonList(rows)) return undefined;
+	switch (o.op) {
+		case 'patch': {
+			const i = rows.findIndex((other) => isJsonObject(other) && other['id'] === o.id);
+			const current = i < 0 ? undefined : rows[i];
+			if (!isJsonObject(current)) return undefined;
+			const updated: Record<string, Json> = { ...current, ...o.set };
+			for (const k of o.unset ?? []) delete updated[k];
+			return { ...target, rows: rows.with(i, updated) };
+		}
+		case 'upsert': {
+			const row = o.row,
+				id = isJsonObject(row) ? row['id'] : undefined;
+			if (typeof id !== 'string') return undefined;
+			const next = rows.filter((other) => !isJsonObject(other) || other['id'] !== id);
+			if (o.index > next.length) return undefined;
+			next.splice(o.index, 0, row);
+			return { ...target, rows: next };
+		}
+		case 'remove': {
+			const i = rows.findIndex((other) => isJsonObject(other) && other['id'] === o.id);
+			return i < 0 ? undefined : { ...target, rows: rows.toSpliced(i, 1) };
+		}
+		case 'meta':
+			return o.key === 'rows' ? undefined : { ...target, [o.key]: o.value };
+		case 'unset': {
+			if (o.key === 'rows' || !Object.hasOwn(target, o.key)) return undefined;
+			const { [o.key]: _removed, ...rest } = target;
+			return rest;
+		}
+	}
+}
+function within(
+	value: Json,
+	path: readonly string[],
+	depth: number,
+	o: PatchOp,
+	kind: Container
+): Json | undefined {
+	const key = path[depth];
+	if (key === undefined) return changed(value, o, kind);
+	const child = isJsonObject(value) && Object.hasOwn(value, key) ? value[key] : undefined;
+	const next = child === undefined ? undefined : within(child, path, depth + 1, o, kind);
+	return next === undefined || !isJsonObject(value) ? undefined : { ...value, [key]: next };
+}
+/**
+ * The image a page makes of a view's value and a delta's ops, each applied where its path leads; `undefined`: an op
+ * does not fit the image (a row or a key it does not hold, a place past its last row), and the view registers again.
+ */
+export function patched(
+	value: Json | undefined,
+	ops: readonly PatchOp[],
+	kind: Container
+): Json | undefined {
+	let next = value;
+	for (const o of ops) {
+		if (next === undefined) return undefined;
+		next = within(next, o.path, 0, o, kind);
+	}
+	return next;
 }

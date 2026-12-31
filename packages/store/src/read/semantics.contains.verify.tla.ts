@@ -1,6 +1,7 @@
 // Direct-import formal verification of production `semantics.kernel.ts` `contains` (jsonb `@>`).
 // Proves containment is an order below the top level (every value holds itself; what holds a holder holds what it
-// holds), grows with the holder, and that only a top-level list holds a bare scalar. Bounds: twelve values, three deep.
+// holds), grows with the holder, and that only a top-level list holds a bare scalar, a null among them (PostgreSQL:
+// `'[1, null]'::jsonb @> 'null'::jsonb`). Bounds: thirteen values, three deep.
 import { contains } from './semantics.kernel.ts';
 import type { Json } from '../values-pure.ts';
 
@@ -11,6 +12,7 @@ type Doc =
 	| 'none'
 	| 'list_one'
 	| 'list_one_x'
+	| 'list_one_null'
 	| 'list_of_list'
 	| 'list_of_object'
 	| 'empty'
@@ -33,6 +35,7 @@ const DOCS: { readonly [D in Doc]: Json } = {
 	none: [],
 	list_one: [1],
 	list_one_x: [1, 'x'],
+	list_one_null: [1, null],
 	list_of_list: [[1]],
 	list_of_object: [{ k: 1 }],
 	empty: {},
@@ -64,6 +67,6 @@ export function aBareScalarIsHeldOnlyAtTheTop() {
 	const a = DOCS[left],
 		b = DOCS[right];
 	if (contains(null, b, true) || contains(undefined, b)) return false;
-	if (!isList(a) || (typeof b !== 'number' && typeof b !== 'string')) return true;
+	if (!isList(a) || (b !== null && typeof b !== 'number' && typeof b !== 'string')) return true;
 	return contains(a, b, true) === a.includes(b) && !contains(a, b);
 }

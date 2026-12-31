@@ -105,14 +105,24 @@ export {
 	type Sql
 } from './read/sql.ts';
 export {
+	answer,
+	compareKeysetTuple,
+	compareOrderedKey,
 	contains,
 	judge,
 	matchLike,
 	standing,
+	type Asked,
 	type JudgeEnv,
+	type KeyTupleComparison,
 	type Standing,
-	type Stored
+	type Stored,
+	type StoredRow,
+	type World
 } from './read/semantics.kernel.ts';
+export { world_of } from './read/world.ts';
+export type { Way } from './read/plan.kernel.ts';
+export { shareKey, telling, toldRows, toldValue, type Told } from './read/share.kernel.ts';
 export { database_value, cells, comparable } from './read/values.ts';
 export { type Binder, type OwnPredOptions, own_pred_sql } from './write/predicate.ts';
 export { FieldSpec } from './lang/kind.ts';

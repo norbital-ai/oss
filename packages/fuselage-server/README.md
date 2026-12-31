@@ -55,7 +55,7 @@ session's CPU budget. They have no memory cap and are no security boundary, so s
 
 Schema changes ship as committed files in `migrations/`: editable SQL, `snapshot.json`, `migrations.lock.json` and
 `physical.json`. `fuselage build` writes and replays them; accept a destructive step with `-- accept: <step-id>` inside its
-block. At start the server applies the pending files in order and records each checksum. Changed history, an unverified
+block, and put a statement that removes rows in its own `-- step data:<table> (data)` block with `-- accept: data:<table>`. At start the server applies the pending files in order and records each checksum. Changed history, an unverified
 snapshot or a destructive step with no acceptance line refuses to start, and no flag overrides it. An applied file is never
 edited: a later change needs a new migration.
 

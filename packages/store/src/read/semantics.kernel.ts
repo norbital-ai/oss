@@ -1,9 +1,12 @@
 // The meaning of a condition on one stored row, decided in memory: what the SQL the read compiler prints for the same
 // predicate (`sql.ts` `pred`) answers. PostgreSQL keeps a row when its WHERE is true, so SQL's unknown counts as false: a
 // null never matches, `ne` and negated membership are "distinct from", and `not` negates the collapsed value
-// (`NOT COALESCE(…, false)`). What only the database can tell is `undefined`. (`semantics.verify.tla.ts`.)
+// (`NOT COALESCE(…, false)`). What only the database can tell is `undefined`. Given the rows memory holds (`World`),
+// the same test crosses relationships under the reader's scope at each level, and `answer` is a whole read: its rows in
+// their order, past a cursor, to a limit. (`semantics.verify.tla.ts`, `semantics.read.verify.tla.ts`.)
 import type { Arg, Cmp, Pred, Var } from '../ir.ts';
 import type { Json } from '../values-pure.ts';
+import { resolveScopeArms } from './predicate.kernel.ts';
 
 /** A stored row: its physical columns. */
 export type StoredRow = { readonly [column: string]: Json };
@@ -36,6 +39,24 @@ export type Stored = {
 	readonly instant: (value: Json | undefined) => bigint | undefined;
 	readonly equal: (left: Json, right: Json) => boolean;
 };
+/**
+ * The rows memory holds and how a reader's levels lie over them, as the compiler resolves them (`sql.ts` `level`,
+ * `Scope.rows`). A level is named by its path: a root `'orders'`, a layer `'orders.lines'`.
+ */
+export type World = {
+	readonly rows: (model: string) => readonly StoredRow[];
+	/** The level a hop from the level `at` through `rel` into `target` reads, and whether `other` there is a row `row` links to. */
+	readonly hop: (
+		at: string,
+		rel: string,
+		target: string
+	) => {
+		readonly at: string;
+		readonly linked: (row: StoredRow, other: StoredRow) => boolean;
+	};
+	/** The reader's row filter at a level, its arms OR-ed: `undefined` keeps every row, `[]` none. */
+	readonly scope: (at: string) => readonly Pred[] | undefined;
+};
 /** One invocation's row test: the catalog, the stored values, the caller's variables and the instant it runs at. */
 export type JudgeEnv = {
 	readonly models: JudgedModels;
@@ -45,6 +66,22 @@ export type JudgeEnv = {
 	readonly now: string;
 	/** The failure a predicate or a stored value that cannot be read throws. */
 	readonly invalid: (message: string) => Error;
+	/** The related rows memory holds; without them a relationship is the database's to decide. */
+	readonly world?: World;
+};
+/**
+ * A read of one level: its filter, its sort keys (the key's columns follow them), and its page. A layer's read names
+ * the level it reads at (`at`, the root's own when absent) and the rows it reads among (those its parent links to).
+ */
+export type Asked = {
+	readonly model: string;
+	readonly at?: string;
+	readonly among?: readonly StoredRow[];
+	readonly where?: Pred;
+	readonly order: readonly { readonly field: string; readonly dir: 'asc' | 'desc' }[];
+	readonly limit?: number;
+	/** The sort keys' values, then the key's, of the row the page starts after. */
+	readonly after?: readonly Json[];
 };
 /**
  * How far memory decides a predicate. `database`: a part of it only a read decides, so `judge` may answer undefined.
@@ -100,7 +137,8 @@ export function matchLike(pattern: string, input: string): boolean {
 export function contains(a: Json | undefined, b: Json, top = false): boolean {
 	if (a === null || a === undefined) return !top && a === null && b === null;
 	if (isList(a)) {
-		if (!isList(b)) return top && typeof b !== 'object' && a.some((value) => value === b);
+		if (!isList(b))
+			return top && (b === null || typeof b !== 'object') && a.some((value) => value === b);
 		return b.every((x) => a.some((y) => contains(y, x)));
 	}
 	if (typeof a === 'object')
@@ -202,27 +240,53 @@ function range(env: JudgeEnv, f: JudgedField, v: Json): Range | null {
 }
 const below = (x: bigint | string, hi: bigint | string | null) => hi === null || x < hi;
 
+/** Three-valued `and` (`all` true) or `or` of verdicts read one at a time: the first that settles it ends the reading. */
+function every3<A>(
+	of: readonly A[],
+	all: boolean,
+	verdict: (one: A) => boolean | undefined
+): boolean | undefined {
+	// the value that settles it whatever the other parts are: a false part of `and`, a true part of `or`
+	let out: boolean | undefined = all;
+	for (const one of of) {
+		const v = verdict(one);
+		if (v === !all) return !all;
+		if (v === undefined) out = undefined;
+	}
+	return out;
+}
+const not3 = (verdict: boolean | undefined) => (verdict === undefined ? undefined : !verdict);
+/** Whether the reader reads `row` at the level `at`: any of its arms there, each compiled raw (no scope inside it). */
+function scoped(env: JudgeEnv, world: World, at: string, c: string, row: StoredRow) {
+	const scope = resolveScopeArms('scoped', world.scope(at));
+	return scope.kind === 'unscoped'
+		? true
+		: scope.kind === 'deny'
+			? false
+			: test(env, at, c, scope.pred, row, true);
+}
+
 /** Whether `row` of `model` satisfies `p`; undefined where only the database can tell and the answer turns on it. */
 export function judge(env: JudgeEnv, c: string, p: Pred, row: StoredRow): boolean | undefined {
+	return test(env, c, c, p, row, false);
+}
+/** `judge` of a row read at the level `at`; `raw` inside a reader's own arm, whose hops no scope narrows. */
+function test(
+	env: JudgeEnv,
+	at: string,
+	c: string,
+	p: Pred,
+	row: StoredRow,
+	raw: boolean
+): boolean | undefined {
 	switch (p.t) {
 		case 'const':
 			return p.value;
 		case 'and':
-		case 'or': {
-			// the value that settles it whatever the other parts are: a false part of `and`, a true part of `or`
-			const settles = p.t === 'or';
-			let verdict: boolean | undefined = !settles;
-			for (const part of p.of) {
-				const one = judge(env, c, part, row);
-				if (one === settles) return settles;
-				if (one === undefined) verdict = undefined;
-			}
-			return verdict;
-		}
-		case 'not': {
-			const of = judge(env, c, p.of, row);
-			return of === undefined ? undefined : !of;
-		}
+		case 'or':
+			return every3(p.of, p.t === 'and', (part) => test(env, at, c, part, row, raw));
+		case 'not':
+			return not3(test(env, at, c, p.of, row, raw));
 		case 'null':
 			return (read(env, c, row, p.field) === null) === p.is;
 		case 'cmp': {
@@ -348,21 +412,145 @@ export function judge(env: JudgeEnv, c: string, p: Pred, row: StoredRow): boolea
 		}
 		case 'json':
 			return contains(read(env, c, row, p.field), p.contains, true);
+		// A hop holds of the related rows the reader reads: those the relationship links, under its scope at their level.
+		// `EXISTS (… WHERE link AND scope AND pred)`; `none` its negation; `every` no row failing (`NOT COALESCE(pred, false)`).
+		case 'one':
+		case 'many':
+		case 'count': {
+			const world = env.world;
+			if (world === undefined) return undefined;
+			const hop = world.hop(at, p.rel, p.target);
+			const reached = world.rows(p.target).filter((other) => hop.linked(row, other));
+			const read = (other: StoredRow) => raw || scoped(env, world, hop.at, p.target, other);
+			if (p.t === 'count') {
+				let n = 0;
+				for (const other of reached) {
+					const kept = read(other);
+					if (kept === undefined) return undefined;
+					if (kept) n++;
+				}
+				const order = n < p.n ? -1 : n > p.n ? 1 : 0;
+				return p.op === 'eq'
+					? order === 0
+					: p.op === 'ne'
+						? order !== 0
+						: p.op === 'lt'
+							? order < 0
+							: p.op === 'lte'
+								? order <= 0
+								: p.op === 'gt'
+									? order > 0
+									: order >= 0;
+			}
+			const holds = (other: StoredRow) => test(env, hop.at, p.target, p.pred, other, raw);
+			if (p.t === 'many' && p.q === 'every')
+				return every3(reached, true, (other) =>
+					every3([() => not3(read(other)), () => holds(other)], false, (part) => part())
+				);
+			const some = every3(reached, false, (other) =>
+				every3([read, holds], true, (part) => part(other))
+			);
+			return p.t === 'many' && p.q === 'none' ? not3(some) : some;
+		}
 		// Inline paths use PostgreSQL's JSON casts; the search document, the embedding and the outbox live in the
-		// database; a relation is scoped at each hop by the reader's root query (access/authority.ts), so memory keeps no
-		// second scoping rule and reads no related rows.
+		// database, and an aggregate's arithmetic is the database's.
 		case 'path':
 		case 'each':
 		case 'arm':
 		case 'search':
 		case 'similar':
 		case 'sync':
-		case 'one':
-		case 'many':
-		case 'count':
 		case 'agg':
 			return undefined;
 	}
+}
+
+/** Two rows at one sort key: whether each holds null there, and how their values order when neither does. */
+export type KeyTupleComparison = {
+	readonly aNull: boolean;
+	readonly bNull: boolean;
+	readonly cmp: -1 | 0 | 1;
+};
+/**
+ * One sort key of two rows under PostgreSQL's default null order: ascending puts nulls last, descending first, and
+ * descending is otherwise the exact reverse.
+ */
+export function compareOrderedKey(
+	dir: 'asc' | 'desc',
+	aIsNull: boolean,
+	bIsNull: boolean,
+	valueCmp: -1 | 0 | 1
+): -1 | 0 | 1 {
+	if (aIsNull && bIsNull) return 0;
+	if (aIsNull) return dir === 'asc' ? 1 : -1;
+	if (bIsNull) return dir === 'asc' ? -1 : 1;
+	if (valueCmp === 0) return 0;
+	if (dir === 'asc') return valueCmp;
+	return valueCmp === 1 ? -1 : 1;
+}
+/** Two rows by their sort keys in turn (the keys, then the key's columns): the first that tells them apart decides. */
+export function compareKeysetTuple(
+	dirs: readonly ('asc' | 'desc')[],
+	comps: readonly KeyTupleComparison[]
+): -1 | 0 | 1 {
+	const len = Math.min(dirs.length, comps.length);
+	for (let i = 0; i < len; i++) {
+		const dir = dirs[i];
+		const comp = comps[i];
+		if (dir === undefined || comp === undefined) continue;
+		const delta = compareOrderedKey(dir, comp.aNull, comp.bNull, comp.cmp);
+		if (delta !== 0) return delta;
+	}
+	return 0;
+}
+/**
+ * The rows of a read in their order: those the reader reads at the root level that satisfy its filter, by its sort keys
+ * and then its key (a total order), after its cursor, to its limit. Undefined where only the database can tell.
+ */
+export function answer(env: JudgeEnv, asked: Asked): readonly StoredRow[] | undefined {
+	const world = env.world,
+		c = asked.model,
+		at = asked.at ?? c,
+		where = asked.where;
+	if (world === undefined) return undefined;
+	const kept: StoredRow[] = [];
+	for (const row of asked.among ?? world.rows(c)) {
+		const keep = every3(
+			[
+				() => scoped(env, world, at, c, row),
+				() => where === undefined || test(env, at, c, where, row, false)
+			],
+			true,
+			(part) => part()
+		);
+		if (keep === undefined) return undefined;
+		if (keep) kept.push(row);
+	}
+	const keys = [
+		...asked.order,
+		...(env.models.get(c)?.key ?? []).map((field) => ({ field, dir: 'asc' as const }))
+	].map(({ field, dir }) => ({ field, dir, info: info(env, c, field) }));
+	const dirs = keys.map((key) => key.dir);
+	/** `row`'s sort values against `values`, key by key. */
+	const compare = (row: StoredRow, values: readonly Json[]): -1 | 0 | 1 =>
+		compareKeysetTuple(
+			dirs,
+			keys.map((key, i) => {
+				const a = read(env, c, row, key.field),
+					b = values[i] ?? null;
+				const order = a === null || b === null ? 0 : env.stored.order(key.info, a, b);
+				if (order === undefined) throw env.invalid(`cannot order a ${key.info.pg} value in memory`);
+				return { aNull: a === null, bNull: b === null, cmp: order < 0 ? -1 : order > 0 ? 1 : 0 };
+			})
+		);
+	const valuesOf = (row: StoredRow) => keys.map((key) => read(env, c, row, key.field));
+	const sorted = kept
+		.map((row) => ({ row, values: valuesOf(row) }))
+		.sort((a, b) => compare(a.row, b.values))
+		.map(({ row }) => row);
+	const after = asked.after;
+	const from = after === undefined ? sorted : sorted.filter((row) => compare(row, after) > 0);
+	return asked.limit === undefined ? from : from.slice(0, asked.limit);
 }
 
 /** How far memory decides `p` on `model`: the least of its parts. */

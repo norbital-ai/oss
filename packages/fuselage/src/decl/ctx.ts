@@ -648,8 +648,10 @@ export type WriteInput<N> = N extends `${infer C}.${infer V}`
 						: never
 	: never;
 /**
- * An import's rows and how it meets the stored rows its key matches. Callbacks run in chunks of 1,000 rows, each with
- * its own CPU budget, all inside the import's one transaction: any refusal rolls back the whole file.
+ * An import's rows and how it meets the stored rows its key matches. A row that updates a stored one needs what an
+ * update of it needs: the update grant, its fields and, where it moves a state, the grant's `moves`. Callbacks run in
+ * chunks of 1,000 rows, each with its own CPU budget, all inside the import's one transaction: any refusal rolls back the
+ * whole file.
  */
 export type ImportInput<C> = {
 	readonly rows: readonly Given<CreateInput<C>>[];

@@ -68,9 +68,7 @@
 		<p role="status" class="text-meta">
 			{#if !enabled}{t('Sounds are off.')}
 			{:else if status === 'unavailable'}{t('This browser does not support sound playback.')}
-			{:else if status === 'needs-gesture'}{t(
-					'Click Test sound to enable audio in this browser.'
-				)}
+			{:else if status === 'needs-gesture'}{t('Click Test sound to enable audio in this browser.')}
 			{:else if status === 'blocked'}{t(
 					'Audio is blocked or paused. Allow sound in your browser’s site settings, then click Test sound.'
 				)}

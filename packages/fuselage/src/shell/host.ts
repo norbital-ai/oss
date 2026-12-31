@@ -124,12 +124,7 @@ import {
 	canonical_path,
 	under
 } from '../protocol/wire.ts';
-import {
-	agentConfigSql,
-	bootNamesSql,
-	instanceOwnerSql,
-	memberNameSql
-} from './host.sql.ts';
+import { agentConfigSql, bootNamesSql, instanceOwnerSql, memberNameSql } from './host.sql.ts';
 import { inbox } from './inbox/data.ts';
 import { syncNoticeReader } from '../engine/notifications/rows.ts';
 import { instance_messages } from './integration/messages.ts';
@@ -1129,20 +1124,23 @@ const makeShell = Effect.gen(function* () {
 		const bundlePort = c.studio?.bundle?.bind(c.studio);
 		// none waits on another: the member's name, the workspace's, active envoys and agent settings are one trip; the inbox is the
 		// shell's live view (`INBOX_READ`), never the boot's
-		const [[users, envoys, agentRows, channelRows], notice, studio_bundle, host_surfaces] = yield* Effect.all(
-			[
-				db.read([
-					bootNamesSql(auth.actor.id),
-					activeEnvoysSql(),
-					agentConfigSql(),
-					channelsRead(auth.actor.id)
-				]),
-				noticePort === undefined ? Effect.succeed(null) : hostCall(() => noticePort(auth)),
-				s.studio && bundlePort !== undefined ? hostCall(() => bundlePort()) : Effect.succeed(null),
-				hostSurfaces(auth)
-			],
-			{ concurrency: 'unbounded' }
-		);
+		const [[users, envoys, agentRows, channelRows], notice, studio_bundle, host_surfaces] =
+			yield* Effect.all(
+				[
+					db.read([
+						bootNamesSql(auth.actor.id),
+						activeEnvoysSql(),
+						agentConfigSql(),
+						channelsRead(auth.actor.id)
+					]),
+					noticePort === undefined ? Effect.succeed(null) : hostCall(() => noticePort(auth)),
+					s.studio && bundlePort !== undefined
+						? hostCall(() => bundlePort())
+						: Effect.succeed(null),
+					hostSurfaces(auth)
+				],
+				{ concurrency: 'unbounded' }
+			);
 		const agentCfg =
 			agentRows === undefined
 				? null

@@ -104,8 +104,7 @@ export const channelsOf = (
 				name: connection.name,
 				integration: connection.integration,
 				on: on.has(connection.id),
-				address:
-					conv === undefined ? null : addressOn(conv, { ...row, linked: connection.linked }),
+				address: conv === undefined ? null : addressOn(conv, { ...row, linked: connection.linked }),
 				// a phone number or an email address is a sign-in identity, never linked by code
 				linkable: conv !== undefined && conv.handle !== 'phone' && conv.handle !== 'email',
 				offered: conv !== undefined && connection.notifies
@@ -232,4 +231,3 @@ export const consumeLinkCode = Effect.fn('Fuselage.consumeLinkCode')(function* (
 	yield* db.write(linkSql(used.member, integration, handle, now));
 	return { locale: used.locale };
 });
-

@@ -1,5 +1,4 @@
 import { Effect, Schema } from 'effect';
-import { FuselageError } from '../../protocol/errors.ts';
 import { WriteOutcome } from '../../protocol/schema.ts';
 import type { Outcome } from '../contracts.ts';
 import { Captured } from '../db/captured.ts';
@@ -41,25 +40,17 @@ export const LOST_OUTCOME: Extract<Outcome, { kind: 'refused' }> = {
 	message: 'The outcome was lost.'
 };
 
-/** One committed answer, its idempotent fallback and its actual post-commit publication. */
+/**
+ * One commit's answer as its act's result at lane position `v`; an outcome the statement left to a read is the key's
+ * stored one.
+ */
 export const settleCommit = Effect.fn('Fuselage.settleCommit')(function* (
-	answer: CommitAnswer | undefined,
-	stored: () => Effect.Effect<Outcome | null, EngineError>,
-	publish: (answer: CommitAnswer) => Effect.Effect<number>,
-	missing?: Pick<FuselageError, 'code' | 'message'>
+	answer: CommitAnswer,
+	v: number,
+	stored: () => Effect.Effect<Outcome | null, EngineError>
 ): Effect.fn.Return<ActResult, EngineError> {
-	if (answer === undefined)
-		return yield* FuselageError.make(
-			missing?.code ?? 'bad_answer',
-			'commit',
-			missing?.message ?? 'The commit returned no answer.'
-		);
 	const outcome: Outcome = answer.outcome ?? (yield* stored()) ?? LOST_OUTCOME;
-	const result: ActResult = {
-		outcome,
-		captured: answer.captured,
-		v: yield* publish(answer)
-	};
+	const result: ActResult = { outcome, captured: answer.captured, v };
 	return answer.read_guards_applied === true &&
 		(outcome.kind === 'committed' || outcome.kind === 'pending_approval')
 		? { ...result, readGuardsConsumed: true }

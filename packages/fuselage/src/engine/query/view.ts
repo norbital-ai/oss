@@ -4,12 +4,15 @@ import { Effect, Option, Predicate, Schema } from 'effect';
 import { equal_json } from '@norbital-ai/store/kind';
 import {
 	catalog_for,
+	compareKeysetTuple,
+	compareOrderedKey,
 	decode_cursor_payload,
 	exposure_of,
 	default_fields,
 	I18N_COLUMN,
 	standing,
 	type Catalog,
+	type KeyTupleComparison,
 	type Pred,
 	type SelectIR,
 	type SyncStatus
@@ -28,12 +31,6 @@ import type { EngineManifest } from '../manifest.ts';
 import { evaluate, judging } from './eval.ts';
 import { readPredicates } from '../access/authority.ts';
 import { readTargets, sortTargets } from './engine.ts';
-import {
-	compareKeysetTuple,
-	compareOrderedKey,
-	isStrictlyAfterCursor,
-	type KeyTupleComparison
-} from './cursor.kernel.ts';
 import { jsonbOrder } from '../db/wire.ts';
 import { instantOrder, storedField, storedOrder } from '../db/stored.ts';
 import { syncs_of } from '../sync/index.ts';
@@ -782,7 +779,7 @@ export class ViewCompiler {
 									comps.push({ aNull, bNull, cmp });
 									if (compareOrderedKey(key.dir, aNull, bNull, cmp) !== 0) break;
 								}
-								return isStrictlyAfterCursor(orderDirs.slice(0, comps.length), comps);
+								return compareKeysetTuple(orderDirs.slice(0, comps.length), comps) > 0;
 							};
 						const select: SelectIR = { fields, relations: read.select.relations };
 						return {

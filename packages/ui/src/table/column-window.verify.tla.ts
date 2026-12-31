@@ -78,8 +78,8 @@ export function columnWindowInvariantsHold() {
 	}
 
 	// Spacer indicators match omitted unpinned slices strictly.
-	if (layout.hasLeftSpacer !== (layout.unpinnedStart > pinCount)) return false;
-	if (layout.hasRightSpacer !== (layout.unpinnedEnd < totalCols)) return false;
+	if (layout.hasLeftSpacer !== layout.unpinnedStart > pinCount) return false;
+	if (layout.hasRightSpacer !== layout.unpinnedEnd < totalCols) return false;
 	if (!layout.hasLeftSpacer && layout.leftSpacerPx !== 0) return false;
 	if (!layout.hasRightSpacer && layout.rightSpacerPx !== 0) return false;
 

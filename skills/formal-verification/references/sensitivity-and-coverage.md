@@ -13,7 +13,7 @@ A passing `+verify.tla.ts` spec proves nothing until you confirm it can fail:
 
 Every non-trivial workspace covers all three layers:
 
-- **Layer 1 (`fuselage check`):** Zero TypeScript errors, clean migration replay on scratch database, zero `proof/sql` `EXPLAIN` failures, zero `discover/service-without-verify` / `discover/verify-without-service` / `check/server-imports-lib` / `check/shared-logic-outside-service` / `check/service-impure-import` / `check/service-nondeterministic` errors.
+- **Layer 1 (`fuselage check`):** Zero TypeScript errors, clean migration replay on scratch database, zero `proof/sql` `EXPLAIN` failures, zero certificate failures (`proof/sql-answer`, `proof/sql-plan`, `proof/sql-write`, `proof/migration-rows`), zero `discover/service-without-verify` / `discover/verify-without-service` / `check/server-imports-lib` / `check/shared-logic-outside-service` / `check/service-impure-import` / `check/service-nondeterministic` errors.
 - **Layer 2 (`fuselage verify` manifest):** Zero `verify/state-unreachable`, zero `verify/trigger-cycle`, and every `verify/policy-state-trap` note explicitly audited.
 - **Layer 3 (`src/service/**/+verify.tla.ts`):** Every `+service.ts` has sibling verify spec(s) that directly import `./+service.ts` and invoke every exported value function (`verify/unverified-service-export`).
 

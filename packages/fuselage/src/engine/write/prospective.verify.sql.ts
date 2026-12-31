@@ -43,6 +43,17 @@ export const cases = (m: EngineManifest) => {
 			statement: overlaidSql(cat, namedReadSql('page', READ), [ORDERS])
 		},
 		{
+			name: 'a read with its own recursive piece over one overlaid model',
+			statement: overlaidSql(
+				cat,
+				{
+					text: 'WITH RECURSIVE own AS (SELECT t.title FROM "prepared_orders" t WHERE t.id = $1::uuid UNION SELECT title FROM own) SELECT title FROM own',
+					params: [ORDER]
+				},
+				[ORDERS]
+			)
+		},
+		{
 			name: 'a read over no overlaid model',
 			statement: overlaidSql(
 				cat,

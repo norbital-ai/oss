@@ -830,7 +830,8 @@ export type ModelLiteral = ModelMetadata & {
 	 * The generated `create`: a write tree like a query's (`fields`, then one nested tree per child relation) beside
 	 * `filled` (the fields its `transform` fills when omitted, in the same tree), `transform` and `effect`; a relation
 	 * cannot be named after one of those. A layer below the root is a many-relation (the child rows) and never lists the
-	 * key to its parent; a non-owned child may also be an existing `{ id, revision }`, which links it.
+	 * key to its parent; a non-owned child may also be an existing `{ id, revision }`, which links it: a row its writer
+	 * reads, that has no parent yet (or that the writer may itself update, when it moves from another).
 	 * @example
 	 * create: { fields: ['customer', 'notes'], lines: { fields: ['product', 'qty'] } }
 	 */

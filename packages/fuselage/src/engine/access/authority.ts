@@ -2,7 +2,7 @@ import { membershipModels, membershipWriter } from '../identity/teams.ts';
 // Policies → Authority: held grants union into arms per named query and path, write arms carry the
 // columns they admit per write path and whether a `check` judges them, and an administrator (or a platform run) bypasses
 // authored policy. A grant names queries and filters their rows; it never changes a query's fields. Plus what a write
-// and a read consult of it: `moves` and the read scope; the write judge itself is `write/act.ts`'s.
+// and a read consult of it: `moves` and the read scope; the write judge itself is `write/admit.ts`'s.
 import { Effect, Record as EffectRecord, Result } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import type {

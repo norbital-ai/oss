@@ -1,0 +1,2 @@
+packages/fuselage-server/src/audit/**/snapshot.json
+packages/fuselage-server/src/audit/**/physical.json

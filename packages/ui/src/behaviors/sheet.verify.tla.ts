@@ -160,12 +160,18 @@ const SHAPES: Readonly<Record<string, readonly (readonly string[])[]>> = {
 	],
 	tab: [['a\tb', 'c']],
 	line: [['a\nb', 'c\r\nd'], ['e']],
-	quote: [['say "hi"', '"'], ['""', 'x']],
+	quote: [
+		['say "hi"', '"'],
+		['""', 'x']
+	],
 	gaps: [
 		['', 'a', ''],
 		['', '', 'b']
 	],
-	mixed: [['1,5', '"a"\t\n'], ['', 'z']]
+	mixed: [
+		['1,5', '"a"\t\n'],
+		['', 'z']
+	]
 };
 const sameCells = (a: readonly (readonly string[])[], b: readonly (readonly string[])[]): boolean =>
 	a.length === b.length &&
@@ -222,7 +228,8 @@ const checkPaste = (
 		seen.add(`${entry.row}:${entry.col}`);
 	}
 	if (seen.size !== plan.entries.length || seen.size !== plan.rows * plan.cols) violation = true;
-	const tiles = (height === 1 && width === 1) || (rows >= height && cols >= width && rows * cols > 1);
+	const tiles =
+		(height === 1 && width === 1) || (rows >= height && cols >= width && rows * cols > 1);
 	const wantRows = Math.min(tiles ? rows : height, GRID.rows - row);
 	const wantCols = Math.min(tiles ? cols : width, GRID.cols - col);
 	if (plan.rows !== wantRows || plan.cols !== wantCols) violation = true;
@@ -233,7 +240,8 @@ export function probePaste() {
 	for (const cells of BLOCKS)
 		for (const rows of SPANS)
 			for (const cols of SPANS)
-				for (const row of INDEXES) for (const col of INDEXES) checkPaste(cells, rows, cols, row, col);
+				for (const row of INDEXES)
+					for (const col of INDEXES) checkPaste(cells, rows, cols, row, col);
 }
 
 export function probePasteText() {

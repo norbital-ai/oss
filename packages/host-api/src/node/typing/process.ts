@@ -76,7 +76,7 @@ const program = (tool: string, names: readonly string[], file: string) => {
 	return undefined;
 };
 const machine = `${process.platform}-${process.arch}`;
-const compilerProgram = () =>
+export const compilerProgram = () =>
 	program(
 		'tsrs',
 		process.platform === 'linux'

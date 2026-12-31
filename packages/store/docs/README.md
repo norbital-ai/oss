@@ -36,6 +36,11 @@ The host replays all files on a scratch database, builds the declared schema on 
 checksum, with the packed prefix definitions stored in `physical.json`. Commit the SQL files, `snapshot.json`,
 `migrations.lock.json` and `physical.json` together. Editing a file requires replay verification again.
 
+Fuselage's build also runs each new or edited file over tables that hold made-up rows, and refuses one that removes
+rows or changes a column no step names. A statement that removes rows on purpose says so: it goes in its own
+`-- step data:<table> (data)` block with `-- accept: data:<table>` on the next line. A rename step may not change
+values.
+
 At application time `pending` validates the lock and the database's applied prefix. The host runs each pending file
 and `record_applied(file)` in one transaction. Once applied, a file's text is immutable; subsequent changes belong in
 the next file. Store supplies the format and SQL; the host owns scratch databases, file I/O and execution.

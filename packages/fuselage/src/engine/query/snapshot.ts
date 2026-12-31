@@ -37,11 +37,3 @@ export function readSnapshot(value: string): ReadSnapshot {
 		bytes: value.length
 	};
 }
-
-/** Captures are committed transactions; visibility means this read already includes their effects. */
-export function visibleIn(transaction: string, snapshot: ReadSnapshot): boolean {
-	const xid = BigInt(transaction);
-	return (
-		xid < snapshot.minimum || (xid < snapshot.maximum && !snapshot.active.includes(`,${xid},`))
-	);
-}

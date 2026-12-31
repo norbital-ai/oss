@@ -29,6 +29,7 @@ import type {
 	PlannedCommit,
 	ReadsShape
 } from '../services.ts';
+import { judgedAs, type Judged } from './admission.kernel.ts';
 import type { CommitApproval, CommitResubmit, CommitSync, Write } from './commit.ts';
 import type { Item } from './flatten.ts';
 import type { ImportPlan } from './import.ts';
@@ -105,7 +106,6 @@ export type Taker = (
 		readonly [key: string]: Json;
 	}
 ) => Effect.Effect<void>;
-export type Judged = 'create' | 'update' | 'delete';
 export type CheckArm = {
 	readonly policy: string;
 	readonly where?: Pred;
@@ -114,7 +114,6 @@ export type CheckArm = {
 };
 /** Per verb, the arms that admit the act's whole batch there; each one's `check`, when declared, judges it. */
 export type Admitted = { readonly [verb in Judged]?: readonly CheckArm[] };
-export type Need = { readonly path: string; readonly field?: string; readonly row?: number };
 export type Judgement =
 	| { readonly kind: 'allow' }
 	| { readonly kind: 'approve'; readonly flow: ApprovalRoute }
@@ -259,9 +258,9 @@ export const named = (c: Change): string =>
 	c.op === 'upsert' && c.on.length === 1 && c.on[0] === 'id' && typeof c.values['id'] === 'string'
 		? c.values['id']
 		: c.id;
-/** The verb a change is judged by: an upsert of a stored row updates it, any other upsert creates. */
+/** The verb a change is judged by (`judgedAs`), by the stored row `pre` holds of it. */
 export const actionOf = (c: Change, pre: ReadonlyMap<string, RowData>): Judged =>
-	c.op === 'upsert' ? (pre.has(k(c.model, named(c))) ? 'update' : 'create') : c.op;
+	judgedAs(c.op, pre.has(k(c.model, named(c))));
 export const stateField = (m: EngineManifest, model: string): string | undefined =>
 	Object.entries(m.models[model]?.fields ?? {}).find(([, x]) => x.kind === 'state')?.[0];
 export const hasCallback = (

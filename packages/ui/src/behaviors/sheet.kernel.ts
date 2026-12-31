@@ -65,9 +65,7 @@ export const pastePlan = (
 	if (height === 0 || width === 0) return { entries: [], rows: 0, cols: 0 };
 	const tiles =
 		(height === 1 && width === 1) ||
-		(selected.rows >= height &&
-			selected.cols >= width &&
-			(selected.rows > 1 || selected.cols > 1));
+		(selected.rows >= height && selected.cols >= width && (selected.rows > 1 || selected.cols > 1));
 	const rows = Math.max(0, Math.min(tiles ? selected.rows : height, grid.rows - origin.row));
 	const cols = Math.max(0, Math.min(tiles ? selected.cols : width, grid.cols - origin.col));
 	const entries: SheetEntry[] = [];
@@ -88,7 +86,11 @@ export type Copied = { readonly text: string; readonly osWritten: boolean };
 
 /** The text a paste takes: this sheet's own copy when the system clipboard never got it, else the clipboard's. */
 export const pasteText = (copied: Copied | null, clipboard: string): string =>
-	copied !== null && !copied.osWritten ? copied.text : clipboard !== '' ? clipboard : (copied?.text ?? '');
+	copied !== null && !copied.osWritten
+		? copied.text
+		: clipboard !== ''
+			? clipboard
+			: (copied?.text ?? '');
 
 /** How many steps of staged edits can be undone. */
 export const UNDO_STEPS = 30;

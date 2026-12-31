@@ -94,7 +94,9 @@ test('open_record encodes approval mode in ?record= and isolates carried context
 	history.replaceState({}, '', '/personal/approvals/completed');
 	const key = Symbol('scope');
 	open_record('orders', 'o1', { approval: 'req-42', contexts: new Map([[key, 'approvals']]) });
-	expect(new URL(location.href).searchParams.getAll('record')).toEqual(['orders/o1@approval:req-42']);
+	expect(new URL(location.href).searchParams.getAll('record')).toEqual([
+		'orders/o1@approval:req-42'
+	]);
 	expect(carried_contexts('orders', 'o1')).toBeUndefined();
 	expect(carried_contexts('orders', 'o1', 'req-42')?.get(key)).toBe('approvals');
 	expect(carried_contexts('orders', 'o1', 'req-42')).toBeUndefined();

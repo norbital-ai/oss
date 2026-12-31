@@ -19,14 +19,13 @@ import {
 } from 'effect';
 import { actor_ref } from '../access/actor.ts';
 import { membershipModels } from '../identity/teams.ts';
-import { grantedArms, operand_value, readPredicates, viewQuery } from '../access/authority.ts';
-import type { EngineManifest } from '../manifest.ts';
+import { readPredicates } from '../access/authority.ts';
 import { bindingsAt } from '../query/reader.ts';
-import { collectPredVars, readTargets, scopeArms, type ScopeArms } from '../query/engine.ts';
+import { readTargets } from '../query/engine.ts';
 import { Live, Manifest, Reads, type LiveView, type RowJudge } from '../services.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import type { Json } from '../../decl/values.ts';
-import { DEFAULT_QUERY, type Catalog, type Pred, type SelectIR } from '@norbital-ai/store';
+import type { Pred, SelectIR } from '@norbital-ai/store';
 import { canonical, sha256_hex } from '@norbital-ai/store/hash';
 import { wire_error, type Frame, type LiveErrorCode, type PatchOp } from '../../protocol/wire.ts';
 import { DELTA, PatchOps } from '../../protocol/schema.ts';
@@ -50,9 +49,13 @@ import {
 	decidePatchStrategy,
 	decideViewPut,
 	jsonEqual,
+	ownBytes,
 	rereadsWhole,
-	selectWireDelivery
+	selectWireDelivery,
+	type HeldAnswer
 } from './patch.kernel.ts';
+import { heardAt, planFlush, takenLate, unheard, type Taken } from './flush.kernel.ts';
+import { noRoutes, reaching, routeClosed, routeOpened } from './route.kernel.ts';
 import {
 	appendCommitLog,
 	createCommitLog,
@@ -147,7 +150,7 @@ type Depends = {
 	readonly targets: ReadonlySet<string>;
 	readonly models: ReadonlySet<string>;
 };
-/** A read to make, by the key everyone asking for it in the same scope shares its answer under. */
+/** A read to make, by the key everyone who may share its answer asks for it under. */
 type Want = {
 	readonly read: ReadIR;
 	readonly key: string;
@@ -156,10 +159,12 @@ type Want = {
 	readonly cacheable: boolean;
 };
 /**
- * One read in one scope, kept once for every view of it: a commit is told against it once, however many connections
- * watch. Two readers share it exactly where every answer to them is the same (`scopeKey`).
+ * One read as its readers share it, kept once for every view of it: a commit is told against it once, however many
+ * connections watch. Readers share it where the read, compiling, asked each the same and was told the same
+ * (`viewReads`).
  */
 type Subject = Want & {
+	/** Who shares it: what its read was told by its reader; the reader alone, where a part of it is no proved statement. */
 	readonly scope: string;
 	/** One of its readers. */
 	readonly authority: Authority;
@@ -175,6 +180,10 @@ type Subject = Want & {
 	/** Whether its filter tests `$sync`. */
 	readonly syncs: boolean;
 	readonly views: Map<View, Conn>;
+	/** Its distinct answers, each with the views holding it: a flush tells each once, and the cell counts each once. */
+	readonly answers: Map<Held, Set<View>>;
+	/** Its views that hold no answer here: one whose first read is on its way, one told that its client's image stands. */
+	readonly unanswered: Set<View>;
 };
 type View = {
 	readonly id: string;
@@ -182,8 +191,6 @@ type View = {
 	known: string | undefined;
 	held: Held | undefined;
 	readVersion: number;
-	/** What it counts against the budgets. */
-	bytes: number;
 	arrivalsAfter: number | undefined;
 	readonly permissions: Judging | undefined;
 	conservative?: true;
@@ -231,6 +238,8 @@ type Patch = {
 	readonly rows: readonly patch.Resolved[];
 	/** By change: where its row is read again; `null`: its images tell it; `undefined`: it cannot be. */
 	readonly refetches: readonly (Refetch | null | undefined)[];
+	/** The reads its rows wait for. */
+	readonly fetch: readonly Want[];
 	outcome: Outcome | undefined;
 };
 /** What a batch asks of an answer: nothing, a read of the whole, or the patch the commits themselves tell. */
@@ -251,6 +260,8 @@ const DELTA_FRAME = bytesOf('"t":"delta",,"ops":'),
 	ARRIVALS = bytesOf(',"arrivals":');
 /** The longest one of its statements waits for the reads in flight. */
 const JUDGE_WAIT = '100 millis';
+/** How many records' latest commits the lane keeps, and how many positions apart two commits may be published (`takenLate`). */
+const TAKEN = { room: 10_000, span: 64 };
 /** A few turns of the event loop: the frame a pass follows is written to its connection before the pass starts. */
 const written = Effect.repeat(Effect.yieldNow, { times: 5 });
 
@@ -314,21 +325,6 @@ const layerScoped = (authority: Authority, path: string, query: string): boolean
 		arms !== undefined && arms.length > 0 && !arms.some((arm) => arm.t === 'const' && arm.value)
 	);
 };
-const isActorPrivate = (item: ReadIR): boolean => {
-	if (item.kind === 'request')
-		return item.roots.some((r) =>
-			'read' in r ? isActorPrivate(r.read) : r.as_of.some(isActorPrivate)
-		);
-	if (
-		item.kind === 'inbox' ||
-		item.kind === 'approvals' ||
-		item.kind === 'conversations' ||
-		item.kind === 'transcript' ||
-		item.kind === 'runs'
-	)
-		return true;
-	return item.model === 'sys_user' && item.query === 'personal';
-};
 const predHasAge = (p: Pred | undefined): boolean => {
 	if (p === undefined) return false;
 	if (p.t === 'age') return true;
@@ -373,122 +369,6 @@ const hasClockPred = (
 	if ('select' in item && selectHasAge(item.select)) return true;
 	return false;
 };
-const collectSelectVars = (s: SelectIR | undefined, out: Set<string>): void => {
-	if (s === undefined) return;
-	for (const r of Object.values(s.relations)) {
-		collectPredVars(r.where, out);
-		collectSelectVars(r.select, out);
-		for (const ts of Object.values(r.targetSelects ?? {})) collectSelectVars(ts, out);
-	}
-};
-const collectItemVars = (item: ReadIR, out: Set<string>): void => {
-	if (item.kind === 'request') {
-		for (const r of item.roots) if ('read' in r) collectItemVars(r.read, out);
-		return;
-	}
-	if ('where' in item) collectPredVars(item.where, out);
-	if ('select' in item) collectSelectVars(item.select, out);
-};
-const resolveVarValues = (
-	authority: Authority,
-	vars: ReadonlySet<string>
-):
-	| { readonly ok: true; readonly values: { readonly [k: string]: Json } }
-	| { readonly ok: false } => {
-	const values: { [k: string]: Json } = {};
-	for (const text of [...vars].sort()) {
-		// Dated scopes bypass the snapshot cache and share only within one read instant.
-		if (text === 'today') continue;
-		const res = operand_value({ _tag: 'Var', text }, authority);
-		if (Result.isFailure(res)) return { ok: false };
-		values[text] = res.success;
-	}
-	return { ok: true, values };
-};
-const historyQueryOf = (
-	catalog: Catalog,
-	authority: Authority,
-	model: string,
-	manifest?: EngineManifest
-): string => {
-	if (manifest !== undefined) return viewQuery(manifest, authority, model) ?? DEFAULT_QUERY;
-	if (authority.admin) return DEFAULT_QUERY;
-	const queries = [
-		...(catalog.exposures.has(model) ? [DEFAULT_QUERY] : []),
-		...(catalog.queries.get(model)?.keys() ?? [])
-	];
-	return queries.find((o) => grantedArms(authority, model, o) !== undefined) ?? DEFAULT_QUERY;
-};
-/**
- * Canonical read-scope key for sharing view snapshots and coalescing DB reads safely across subscribers:
- * - Actor-private reads (`inbox`, `conversations`, `transcript`, `runs`, `sys_user` `personal`) never share across users.
- * - Admins share `'admin'` unless the read IR itself references `actor.*` vars.
- * - Scoped callers share iff their effective `readPredicates` across `targets` (including any `withHeld` arms)
- *   AND the resolved values of ONLY the `actor.*` vars actually referenced by those predicates or `item` match.
- */
-export function scopeKey(
-	catalog: Catalog,
-	authority: Authority,
-	item: ReadIR,
-	targets: ReadonlySet<string>,
-	manifest?: EngineManifest
-): string {
-	if (isActorPrivate(item)) return `private\u0000${authority.key}`;
-	const vars = new Set<string>();
-	collectItemVars(item, vars);
-	if (authority.admin) {
-		if (vars.size === 0) return 'admin';
-		const resolved = resolveVarValues(authority, vars);
-		return resolved.ok
-			? `admin\u0000${canonical(resolved.values)}`
-			: `private\u0000${authority.key}`;
-	}
-	const labelTargets = new Set<string>();
-	const roots: ReadIR[] = [];
-	const gatherRoots = (ir: ReadIR): void => {
-		if (ir.kind === 'request') {
-			for (const r of ir.roots) {
-				if ('read' in r) gatherRoots(r.read);
-				else for (const h of r.as_of) roots.push(h);
-			}
-		} else {
-			roots.push(ir);
-		}
-	};
-	gatherRoots(item);
-	for (const r of roots) {
-		if ('model' in r) {
-			for (const target of catalog.models.get(r.model)?.label_link?.targets ?? [])
-				labelTargets.add(target);
-		}
-	}
-	for (const m of targets) {
-		for (const target of catalog.models.get(m)?.label_link?.targets ?? []) labelTargets.add(target);
-	}
-	const parts: string[] = [];
-	const hold = (part: string, arms: ScopeArms) => {
-		parts.push(`${part}=${arms.digest}`);
-		for (const name of arms.vars) vars.add(name);
-	};
-	for (const r of roots) {
-		if (!('model' in r)) continue;
-		if (r.kind === 'history') {
-			const name = r.query ?? historyQueryOf(catalog, authority, r.model, manifest);
-			hold(`hist:${r.model}:${name}`, scopeArms(authority, 'history', r.model, name));
-		} else {
-			const name = 'query' in r && r.query !== undefined ? r.query : DEFAULT_QUERY;
-			hold(`root:${r.model}:${name}`, scopeArms(authority, 'query', r.model, name));
-		}
-	}
-	for (const m of [...targets].sort()) {
-		if (labelTargets.has(m)) hold(`all:${m}`, scopeArms(authority, 'every', m));
-		else hold(`def:${m}`, scopeArms(authority, 'query', m));
-	}
-	const resolved = resolveVarValues(authority, vars);
-	if (!resolved.ok) return `private\u0000${authority.key}`;
-	return `scoped\u0000${parts.join(',')}\u0000${canonical(resolved.values)}`;
-}
-
 export const liveHub = (
 	options?: LiveHubOptions
 ): Layer.Layer<Live, never, Manifest | Reads | TenantDb> =>
@@ -515,12 +395,9 @@ export const liveHub = (
 			// the connections of each actor, and those whose grants stand for one workspace day, by it
 			const byActor = new Map<string, Set<Conn>>();
 			const byDay = new Map<string, Set<Conn>>();
-			// every read open in a scope, by its key; by each model it reads; those whose statements name a model's columns by
-			// them too, the rest as `wide`
+			// every open read, by its key, and by what a commit must change to reach it (`route.kernel.ts`)
 			const subjects = new Map<string, Subject>();
-			const byModel = new Map<string, Set<Subject>>();
-			const byColumn = new Map<string, Map<string, Set<Subject>>>();
-			const wide = new Map<string, Set<Subject>>();
+			const routes = noRoutes<Subject>();
 			// the views whose rows are edited through a parent, by it
 			const byParent = new Map<string, Set<View>>();
 			const parentOf = (view: View) => {
@@ -557,59 +434,55 @@ export const liveHub = (
 			};
 			const index = (subject: Subject) => {
 				subjects.set(subject.key, subject);
-				for (const model of subject.plan.models) {
-					add(byModel, model, subject);
-					const columns = subject.columns.get(model);
-					if (columns === undefined || columns === 'all') add(wide, model, subject);
-					else {
-						const at = byColumn.get(model) ?? new Map<string, Set<Subject>>();
-						byColumn.set(model, at);
-						for (const column of columns) add(at, column, subject);
-					}
-				}
+				routeOpened(routes, subject, subject.plan.models, subject.columns);
 			};
 			const unindex = (subject: Subject) => {
 				subjects.delete(subject.key);
-				for (const model of subject.plan.models) {
-					remove(byModel, model, subject);
-					const columns = subject.columns.get(model);
-					if (columns === undefined || columns === 'all') remove(wide, model, subject);
-					else {
-						const at = byColumn.get(model);
-						for (const column of columns) remove(at, column, subject);
-						if (at?.size === 0) byColumn.delete(model);
-					}
-				}
+				routeClosed(routes, subject, subject.plan.models, subject.columns);
 				// what was judged of `$sync` serves the views that test it: a later one reads after all of it
 				if (subject.syncs && ![...subjects.values()].some(({ syncs }) => syncs)) judgedAt.clear();
+			};
+			/** An answer as the cell counts it for one view of its read: each distinct answer once (`ownBytes`). */
+			const countedFor = (view: View, answer: Held): HeldAnswer => ({
+				bytes: answer.bytes + view.subject.keyBytes,
+				others: (view.subject.answers.get(answer)?.size ?? 0) - (view.held === answer ? 1 : 0)
+			});
+			/** Takes a view from among those holding its answer, or holding none. */
+			const unhold = (view: View) => {
+				const { subject, held } = view;
+				if (held === undefined) subject.unanswered.delete(view);
+				else remove(subject.answers, held, view);
 			};
 			const hold = (conn: Conn, view: View) => {
 				const { subject } = view;
 				if (subject.views.size === 0) index(subject);
 				subject.views.set(view, conn);
+				subject.unanswered.add(view);
 				conn.views.set(view.id, view);
 				const parent = parentOf(view);
 				if (parent !== undefined) add(byParent, parent, view);
 			};
 			const release = (view: View) => {
-				const { subject } = view;
+				const { subject, held } = view;
+				if (held !== undefined) retained -= ownBytes(countedFor(view, held));
+				unhold(view);
 				subject.views.delete(view);
 				if (subject.views.size === 0) unindex(subject);
 				const parent = parentOf(view);
 				if (parent !== undefined) remove(byParent, parent, view);
 			};
-			/** A read's subject in a reader's scope: the open one, else one `hold` opens. */
+			/** A read's subject for a reader: the open one its read shares, else one `hold` opens. */
 			const subjectOf = Effect.fnUntraced(function* (
 				read: ReadIR,
 				authority: Authority,
 				b: Bindings
 			): Effect.fn.Return<Subject, FuselageError> {
-				const plan = yield* compiler.compile(read, authority);
-				const scope = scopeKey(catalog, authority, read, plan.models, manifest),
+				const { reads, share } = yield* viewReads(catalog, read, authority, b);
+				const scope = sha256_hex(share),
 					key = `${scope}\u0000${canonical(read)}`;
 				const open = subjects.get(key);
 				if (open !== undefined) return open;
-				const reads = yield* viewReads(catalog, read, authority, b);
+				const plan = yield* compiler.compile(read, authority);
 				const leaves = patch.leaves(plan);
 				return {
 					read,
@@ -626,33 +499,21 @@ export const liveHub = (
 					syncs: leaves.some(
 						(leaf) => (leaf.kind === 'read' || leaf.kind === 'count') && leaf.syncs.length > 0
 					),
-					views: new Map()
+					views: new Map(),
+					answers: new Map(),
+					unanswered: new Set()
 				};
 			});
-			/**
-			 * The subjects a capture may change: every one of its model for a create, a delete, or images lacking a column some
-			 * of them reads; for an update, those reading a column it changes and those whose columns are not known.
-			 */
-			const reaching = (c: Captured): Iterable<Subject> => {
-				const all = byModel.get(c.model);
-				const columns = byColumn.get(c.model);
-				if (all === undefined) return [];
-				if (c.old === null || c.new === null || columns === undefined) return all;
-				for (const column of columns.keys())
-					if (!Object.hasOwn(c.old, column) || !Object.hasOwn(c.new, column)) return all;
-				const out = new Set(wide.get(c.model));
-				for (const column of changedColumns(c))
-					for (const subject of columns.get(column) ?? []) out.add(subject);
-				return out;
-			};
 			let v = 0,
 				routed = 0,
 				retained = 0,
 				conservative = 0,
 				n = 0,
 				reads = 0;
-			let pending: { captured: Captured; version: number }[] = [],
+			// the commits the lane has taken and not flushed; `late`: after a later commit of the same record (`takenLate`)
+			let pending: { captured: Captured; version: number; late: boolean }[] = [],
 				queued = false;
+			const latest: Taken = { records: new Map(), dropped: undefined };
 			const inflight: SharedMap = new Map();
 			// the records a flush judged a `$sync` of, each with its statement's snapshot (`deliveries.ts`)
 			const judgedAt: Judged = new Map();
@@ -682,7 +543,7 @@ export const liveHub = (
 				} else if (lastToday !== today) {
 					cacheClear();
 					inflight.clear();
-					commitLog = invalidateCommitLog(commitLog, { today });
+					commitLog = invalidateCommitLog(commitLog, v, { today });
 				}
 				lastToday = today;
 			};
@@ -724,7 +585,6 @@ export const liveHub = (
 				const view = conn.views.get(id);
 				if (view === undefined) return;
 				release(view);
-				retained -= view.bytes;
 				conn.views.delete(id);
 				if (view.permissions !== undefined) Queue.shutdownUnsafe(view.permissions.wake);
 			};
@@ -748,14 +608,15 @@ export const liveHub = (
 			 * commits patched into it: the copy keeps its own.
 			 */
 			const kept = (subject: Subject, answer: Held, fresh: boolean): Held => {
-				let told: Held | undefined;
-				for (const { held } of subject.views.keys()) {
-					if (held === answer) return answer;
-					if (held === undefined || held === told) continue;
-					told = held;
+				if (subject.answers.has(answer)) return answer;
+				for (const held of subject.answers.keys()) {
 					if (held.valueBytes !== answer.valueBytes || !jsonEqual(held.value, answer.value))
 						continue;
-					if (fresh) held.seen = answer.seen;
+					if (fresh) {
+						// the cell counts what the copy's statements saw with it
+						retained += answer.seen.bytes - held.seen.bytes;
+						held.seen = answer.seen;
+					}
 					return held;
 				}
 				return answer;
@@ -794,13 +655,14 @@ export const liveHub = (
 					arrived === undefined &&
 					known !== undefined &&
 					known === held.hash;
-				const bytes = held.bytes + subject.keyBytes;
+				const next = countedFor(view, held),
+					{ bytes } = next;
 				const decision = decideViewPut({
 					sameView: true,
 					currentVersion: view.readVersion,
 					expectedVersion: expected,
-					nextBytes: bytes,
-					currentViewBytes: view.bytes,
+					next,
+					current: previous === undefined ? undefined : countedFor(view, previous),
 					totalRetainedBytes: retained,
 					maxSubscriptionBytes: LIVE.subscriptionBytes,
 					maxCellBytes: LIVE.cellBytes
@@ -819,8 +681,11 @@ export const liveHub = (
 					});
 				}
 				retained = decision.nextRetainedBytes;
-				view.bytes = bytes;
-				view.held = held;
+				if (previous !== held) {
+					unhold(view);
+					view.held = held;
+					add(subject.answers, held, view);
+				}
 				view.readVersion = decision.nextVersion;
 				view.known = undefined;
 				// the rows go first: their permissions are judged once their frame is on its way
@@ -837,32 +702,34 @@ export const liveHub = (
 				const at = { view: view.id, v: routed };
 				const own =
 					jsonBytes(at) + (arrived === undefined ? 0 : ARRIVALS + jsonBytes(arrived.arrivals));
-				const delta = ({ list, bytes }: Ops) =>
-					conn.send({ t: 'delta', ...at, ops: list, ...arrived }, own + DELTA_FRAME + bytes, taken);
+				const frameOf = (carried: Ops) => own + DELTA_FRAME + carried.bytes,
+					answerBytes = own + ANSWER_FRAME + held.valueBytes;
+				// its frame carries the lane's position: the connection has heard it, and no frame need repeat it
+				const send = (frame: Frame, length: number) => {
+					const queued = conn.send(frame, length, taken);
+					if (queued) conn.told = heardAt(conn.told, at.v);
+					return queued;
+				};
+				const delta = (carried: Ops) =>
+					send({ t: 'delta', ...at, ops: carried.list, ...arrived }, frameOf(carried));
 				const delivery = selectWireDelivery({
 					isDelta: ops !== undefined,
 					hasPreviousValue: previous !== undefined,
 					unchanged,
 					reusableKnownHash: same,
 					hasArrivals: arrived !== undefined,
-					deltaFrameBytes: ops === undefined ? undefined : own + DELTA_FRAME + ops.bytes,
-					answerBoundBytes: held.valueBytes + bytesOf(view.id) + 40,
-					imageOpsCarried: image !== undefined,
-					imageOpsBytes: image?.bytes,
-					fullTextBytes: held.valueBytes
+					deltaFrameBytes: ops === undefined ? undefined : frameOf(ops),
+					imageFrameBytes: image === undefined ? undefined : frameOf(image),
+					answerFrameBytes: answerBytes
 				});
 				if (delivery === 'skip') return true;
 				if (delivery === 'same' && known !== undefined) {
 					const frame: Frame = { t: 'same', ...at, known };
-					return conn.send(frame, jsonBytes(frame), taken);
+					return send(frame, jsonBytes(frame));
 				}
 				if (delivery === 'delta' && ops !== undefined) return delta(ops);
 				if (delivery === 'image_delta' && image !== undefined) return delta(image);
-				return conn.send(
-					{ t: 'answer', ...at, value: held.value, ...arrived },
-					own + ANSWER_FRAME + held.valueBytes,
-					taken
-				);
+				return send({ t: 'answer', ...at, value: held.value, ...arrived }, answerBytes);
 			};
 			/** Moves a view to what its read answered, or drops it with the error it gave. */
 			const answered = (
@@ -886,8 +753,9 @@ export const liveHub = (
 				});
 			};
 
+			/** Reads `batch` as `authority`, one of the readers who share each of its answers. */
 			const readAll = Effect.fn('Live.readAll')(function* (
-				conn: Conn,
+				authority: Authority,
 				batch: readonly Want[],
 				b: Bindings,
 				shared?: SharedMap,
@@ -919,7 +787,7 @@ export const liveHub = (
 					const values = yield* reader
 						.run(
 							wants.map((want) => want.read),
-							{ as: 'caller', authority: conn.authority, i18n: true },
+							{ as: 'caller', authority, i18n: true },
 							b
 						)
 						.pipe(Effect.provideService(ReadSnapshots, snapshots), read_first);
@@ -1036,7 +904,7 @@ export const liveHub = (
 					}
 				}
 				if (retried.length > 0) {
-					const again = yield* readAll(conn, retried, b);
+					const again = yield* readAll(authority, retried, b);
 					for (const [i, target] of retryAt.entries()) {
 						const entry = again[i];
 						if (entry !== undefined) out[target] = entry;
@@ -1058,7 +926,7 @@ export const liveHub = (
 				if (views.length === 0) return;
 				const tickets = views.map((view) => ++view.readVersion);
 				const values = yield* readAll(
-					conn,
+					conn.authority,
 					views.map((view) => view.subject),
 					b,
 					shared,
@@ -1120,10 +988,10 @@ export const liveHub = (
 				if (asked.judged === standing && standing.size === rows.size) asked.judged = rows;
 			});
 
-			/** Tells a connection the lane's position, unless it has heard it. */
+			/** Tells a connection the lane's position, unless a frame of its own has carried it. */
 			const hear = (conn: Conn, position: Frame, bytes: number): boolean => {
-				if (conn.told === routed) return true;
-				conn.told = routed;
+				if (!unheard(conn.told, routed)) return true;
+				conn.told = heardAt(conn.told, routed);
 				return conn.send(position, bytes);
 			};
 			const flush = Effect.fn('Live.flush')(function* () {
@@ -1165,21 +1033,16 @@ export const liveHub = (
 				for (const actor of changed) for (const conn of byActor.get(actor) ?? []) revoked.add(conn);
 				for (const conn of revoked) yield* disconnect(conn.id);
 
-				// each open read the batch reaches with its captures, and every connection watching one
+				// each open read the batch reaches, with its captures; a read a late capture reaches is told by a read alone
 				const captures = batch.map(({ captured }) => captured);
 				const reached = new Map<Subject, Captured[]>();
-				for (const c of captures)
-					for (const subject of reaching(c)) {
+				const outrun = new Set<Subject>();
+				for (const { captured: c, late } of batch)
+					for (const subject of reaching(routes, c.model, c.old, c.new, () => changedColumns(c))) {
 						const own = reached.get(subject);
 						if (own === undefined) reached.set(subject, [c]);
 						else own.push(c);
-					}
-				const interested = new Map<Conn, View[]>();
-				for (const { views } of reached.keys())
-					for (const [view, conn] of views) {
-						const own = interested.get(conn);
-						if (own === undefined) interested.set(conn, [view]);
-						else own.push(view);
+						if (late) outrun.add(subject);
 					}
 				for (const { model, id } of captures)
 					for (const { permissions } of byParent.get(`${model}\u0000${id}`) ?? [])
@@ -1193,6 +1056,9 @@ export const liveHub = (
 						: batch.flatMap(({ captured, version }) =>
 								version > after ? patch.arrivals(subject.plan, captured) : []
 							);
+				/** Whether the batch brings a read's views arrivals: news to each, though its answer stands. */
+				const arriving = ({ arrives, plan }: Subject): boolean =>
+					arrives && captures.some((c) => patch.arrivals(plan, c).length > 0);
 				// by read, each capture whose record an earlier one changed: a batch rarely holds a record twice
 				const again = (own: readonly Captured[]): patch.Known['earlier'] =>
 					changedSince(own, patch.recordKey, (c) =>
@@ -1307,32 +1173,35 @@ export const liveHub = (
 							}
 						}));
 					}
+					const refetches = rows.map((change): Refetch | null | undefined => {
+						if (!('fetch' in change)) return null;
+						const page = change.plan.kind === 'read' ? pages.get(change.plan) : undefined;
+						if (page !== undefined) return page(change.id);
+						const one = change.plan.fetch?.(change.id);
+						return one === undefined
+							? undefined
+							: { want: want(one.read), row: (answer) => one.row(answer.value) };
+					});
 					return {
 						_tag: 'Patch',
 						held,
 						rows,
-						refetches: rows.map((change): Refetch | null | undefined => {
-							if (!('fetch' in change)) return null;
-							const page = change.plan.kind === 'read' ? pages.get(change.plan) : undefined;
-							if (page !== undefined) return page(change.id);
-							const one = change.plan.fetch?.(change.id);
-							return one === undefined
-								? undefined
-								: { want: want(one.read), row: (answer) => one.row(answer.value) };
-						}),
+						refetches,
+						fetch: refetches.flatMap((at) => (at == null ? [] : [at.want])),
 						outcome: undefined
 					};
 				};
-				// told once for each answer, however many views hold it
-				const asked = new Map<Held, Told>();
-				const tell = ({ subject, held }: View): Told => {
-					if (held === undefined) return REREAD;
-					let known = asked.get(held);
-					if (known === undefined) {
-						const result = Result.try(() => resolve(subject, held));
-						asked.set(held, (known = Result.isFailure(result) ? REREAD : result.success));
-					}
-					return known;
+				/**
+				 * What the batch asks of an answer of a read it reaches: `planFlush` asks once an answer, however many views
+				 * hold it. An answer the batch leaves as it was is still a patch of nothing where its views have arrivals to hear.
+				 */
+				const tell = (subject: Subject, held: Held): Told => {
+					if (outrun.has(subject)) return REREAD;
+					const result = Result.try(() => resolve(subject, held));
+					const told = Result.isFailure(result) ? REREAD : result.success;
+					return told._tag === 'Nothing' && arriving(subject)
+						? { _tag: 'Patch', held, rows: [], refetches: [], fetch: [], outcome: { _tag: 'Same' } }
+						: told;
 				};
 				const outcomeOf = (
 					{ held, rows, refetches }: Patch,
@@ -1361,108 +1230,167 @@ export const liveHub = (
 								ops: carried(patch.coalesceOps(ops, patch.holds(held.value)))
 							};
 				};
-				/** Moves a view by the patch its answer takes; `undefined`: it takes none, and is read again whole. */
-				const move = (
-					conn: Conn,
-					view: View,
-					by: Patch,
-					answers: ReadonlyMap<string, Answer | undefined>
-				): boolean | undefined => {
-					if (view.held !== by.held) return undefined;
+				const plan = planFlush(reached.keys(), {
+					answers: (subject: Subject) => subject.answers,
+					unanswered: (subject: Subject) => subject.unanswered,
+					tell,
+					key: (want: Want) => want.key
+				});
+				const push = (into: Map<Subject, View[]>, view: View) => {
+					const own = into.get(view.subject);
+					if (own === undefined) into.set(view.subject, [view]);
+					else own.push(view);
+				};
+				// the views that take their read's whole answer; and the connections with a read to wait for, which take this
+				// flush's frames together once it is in
+				const rereading = new Map<Subject, View[]>();
+				const waiting = new Set<Conn>();
+				const awaits = (view: View) => {
+					const conn = view.subject.views.get(view);
+					if (conn !== undefined) waiting.add(conn);
+				};
+				for (const { views } of plan.rereads)
+					for (const view of views) {
+						hit++;
+						push(rereading, view);
+						awaits(view);
+					}
+				for (const { views, told } of plan.patches) {
+					hit += views.size;
+					if (told.fetch.length === 0) continue;
+					for (const view of views) {
+						fallback.add(view);
+						awaits(view);
+					}
+				}
+				/** What a patch makes of its answer, told once for every view holding it. */
+				const settle = (by: Patch, answers: ReadonlyMap<string, Answer | undefined>): Outcome => {
 					if (by.outcome === undefined) {
 						const result = Result.try(() => outcomeOf(by, answers));
 						by.outcome = Result.isFailure(result) ? REREAD : result.success;
 					}
-					const outcome = by.outcome;
-					if (outcome._tag === 'Reread') return undefined;
-					const incoming = arrivals(view);
-					if (outcome._tag === 'Same' && !incoming?.length) return true;
-					patched++;
-					return put(
-						conn,
-						view,
-						outcome._tag === 'Same' ? { _tag: 'Moved', held: by.held, ops: NO_OPS } : outcome,
-						view.readVersion,
-						incoming
-					);
+					return by.outcome;
 				};
-				// a connection whose views the commits themselves patch is served here; one with a read to wait for, beside the rest
-				const waiting: {
-					readonly conn: Conn;
-					readonly full: View[];
-					readonly deltas: readonly { readonly view: View; readonly by: Patch }[];
-				}[] = [];
-				const none = new Map<string, Answer>();
-				for (const [conn, views] of interested) {
-					const full: View[] = [],
-						deltas: { readonly view: View; readonly by: Patch }[] = [];
-					let fetching = false;
+				/** Whether a patch leaves its answer as it was and brings its views nothing: they are not visited. */
+				const idle = (subject: Subject, outcome: Outcome) =>
+					outcome._tag === 'Same' && !arriving(subject);
+				/** Moves views by the patch their answer takes; one it does not hold for takes its read's whole answer (`into`). */
+				const move = Effect.fnUntraced(function* (
+					subject: Subject,
+					views: Iterable<View>,
+					by: Patch,
+					outcome: Outcome,
+					into: Map<Subject, View[]>
+				) {
 					for (const view of views) {
-						if (conn.views.get(view.id) !== view) continue;
-						const by = tell(view);
-						if (by._tag === 'Nothing') continue;
-						hit++;
-						if (by._tag === 'Reread') full.push(view);
-						else {
-							deltas.push({ view, by });
-							if (by.refetches.some((at) => at !== null)) {
-								fetching = true;
-								fallback.add(view);
-							}
+						const conn = subject.views.get(view);
+						if (conn === undefined) continue;
+						if (outcome._tag === 'Reread' || view.held !== by.held) {
+							push(into, view);
+							continue;
 						}
+						const incoming = arrivals(view);
+						if (outcome._tag === 'Same' && !incoming?.length) continue;
+						patched++;
+						yield* sent(
+							conn,
+							put(
+								conn,
+								view,
+								outcome._tag === 'Same' ? { _tag: 'Moved', held: by.held, ops: NO_OPS } : outcome,
+								view.readVersion,
+								incoming
+							)
+						);
 					}
-					if (fetching || full.length > 0) {
-						waiting.push({ conn, full, deltas });
+				});
+				// the patches the commits' own images tell are sent at once; those of a connection waiting for a read, and those
+				// that read rows again, once the reads are in
+				const none = new Map<string, Answer>();
+				const later: {
+					readonly subject: Subject;
+					readonly views: readonly View[];
+					readonly by: Patch;
+				}[] = [];
+				for (const { read: subject, views, told: by } of plan.patches) {
+					if (by.fetch.length > 0) {
+						later.push({ subject, views: [...views], by });
 						continue;
 					}
-					for (const { view, by } of deltas) {
-						const moved = move(conn, view, by, none);
-						if (moved === undefined) full.push(view);
-						else yield* sent(conn, moved);
+					const outcome = settle(by, none);
+					if (idle(subject, outcome)) continue;
+					if (outcome._tag === 'Reread') {
+						for (const view of views) {
+							push(rereading, view);
+							awaits(view);
+						}
+						continue;
 					}
-					if (full.length > 0) waiting.push({ conn, full, deltas: [] });
+					const now: View[] = [],
+						held: View[] = [];
+					for (const view of views) {
+						const conn = subject.views.get(view);
+						(conn !== undefined && waiting.has(conn) ? held : now).push(view);
+					}
+					yield* move(subject, now, by, outcome, rereading);
+					if (held.length > 0) later.push({ subject, views: held, by });
 				}
-				yield* Effect.forEach(
-					waiting,
-					({ conn, full, deltas }) =>
-						Effect.gen(function* () {
-							const wants = new Map<string, Want>();
-							for (const { by } of deltas)
-								for (const at of by.refetches) if (at != null) wants.set(at.want.key, at.want);
-							const tickets = full.map((view) => ++view.readVersion);
-							const values = yield* readAll(
+				/** Runs reads the flush lacks, each once under a reader of its read: one batch a reader. */
+				const readEach = Effect.fnUntraced(function* (wants: Iterable<readonly [Authority, Want]>) {
+					const byReader = new Map<Authority, Want[]>();
+					for (const [authority, want] of wants) {
+						const own = byReader.get(authority);
+						if (own === undefined) byReader.set(authority, [want]);
+						else own.push(want);
+					}
+					const answers = new Map<string, Answer | undefined>();
+					yield* Effect.forEach(
+						byReader,
+						([authority, own]) =>
+							Effect.map(readAll(authority, own, b, shared, undefined, flushV), (values) => {
+								for (const [i, want] of own.entries()) answers.set(want.key, values[i]);
+							}),
+						{ concurrency: 'unbounded', discard: true }
+					);
+					return answers;
+				});
+				/** Reads each of `asked` again, once for all its views, with the rows `fetches` names; each view is sent the answer. */
+				const answerWhole = Effect.fnUntraced(function* (
+					asked: ReadonlyMap<Subject, readonly View[]>,
+					fetches: Iterable<readonly [Authority, Want]>
+				) {
+					const tickets = new Map<View, number>();
+					for (const views of asked.values())
+						for (const view of views) tickets.set(view, ++view.readVersion);
+					const answers = yield* readEach([
+						...[...asked.keys()].map((subject) => [subject.authority, subject] as const),
+						...fetches
+					]);
+					for (const [subject, views] of asked)
+						for (const view of views) {
+							const conn = subject.views.get(view);
+							if (conn === undefined) continue;
+							fallback.add(view);
+							yield* sent(
 								conn,
-								[...full.map((view) => view.subject), ...wants.values()],
-								b,
-								shared,
-								undefined,
-								flushV
+								answered(conn, view, answers.get(subject.key), tickets.get(view), arrivals(view))
 							);
-							for (const [i, view] of full.entries()) {
-								fallback.add(view);
-								yield* sent(conn, answered(conn, view, values[i], tickets[i], arrivals(view)));
-							}
-							const answers = new Map(
-								[...wants.keys()].map((key, i) => [key, values[full.length + i]])
-							);
-							const whole: View[] = [];
-							for (const { view, by } of deltas) {
-								if (conn.views.get(view.id) !== view) continue;
-								const moved = move(conn, view, by, answers);
-								if (moved === undefined) whole.push(view);
-								else yield* sent(conn, moved);
-							}
-							for (const view of whole) fallback.add(view);
-							yield* answer(conn, whole, b, shared, { arrivals, cacheAtVersion: flushV });
-						}),
-					{ concurrency: 'unbounded', discard: true }
-				);
-				// Only the connections these models' views are on hear of the version, so an idle one sleeps; whoever wrote hears
-				// of it by `reached`.
-				const position: Frame = { t: 'v', v: routed },
-					positionBytes = jsonBytes(position);
-				for (const conn of interested.keys())
-					yield* sent(conn, hear(conn, position, positionBytes));
+						}
+					return answers;
+				});
+				if (rereading.size > 0 || later.length > 0) {
+					const answers = yield* answerWhole(
+						rereading,
+						[...plan.fetches.values()].map(({ want, read }) => [read.authority, want] as const)
+					);
+					const failed = new Map<Subject, View[]>();
+					for (const { subject, views, by } of later) {
+						const outcome = settle(by, answers);
+						if (!idle(subject, outcome)) yield* move(subject, views, by, outcome, failed);
+					}
+					// a patch that did not hold once its rows were read: its read's whole answer, read at most once in the flush
+					if (failed.size > 0) yield* answerWhole(failed, []);
+				}
 				for (const view of fallback) view.conservative = true;
 				conservative += fallback.size;
 				yield* Effect.logDebug(
@@ -1539,7 +1467,7 @@ export const liveHub = (
 					}
 				}
 				if (identityChanged) {
-					commitLog = invalidateCommitLog(commitLog, { identityEpoch });
+					commitLog = invalidateCommitLog(commitLog, v, { identityEpoch });
 				} else {
 					const logCaptures: CommitLogCapture[] = [];
 					let allInvalidated = false;
@@ -1577,7 +1505,7 @@ export const liveHub = (
 						});
 					}
 					if (allInvalidated) {
-						commitLog = invalidateCommitLog(commitLog);
+						commitLog = invalidateCommitLog(commitLog, v);
 					} else {
 						commitLog = appendCommitLog(commitLog, v, logCaptures);
 					}
@@ -1589,7 +1517,12 @@ export const liveHub = (
 						if (stale(snapshotCache.get(key))) cacheDelete(key);
 					for (const [key, entry] of inflight) if (stale(entry)) inflight.delete(key);
 				}
-				pending.push(...stored.map((row) => ({ captured: row, version: v })));
+				for (const row of stored)
+					pending.push({
+						captured: row,
+						version: v,
+						late: takenLate(latest, patch.recordKey(row), row.op, row.revision, v, TAKEN)
+					});
 				queue();
 				return v;
 			};
@@ -1692,7 +1625,6 @@ export const liveHub = (
 						known: view.known,
 						held: undefined,
 						readVersion: 0,
-						bytes: 0,
 						arrivalsAfter: undefined,
 						permissions
 					};
@@ -1730,15 +1662,15 @@ export const liveHub = (
 							});
 							if (catchUp.kind === 'unchanged') {
 								state.known = undefined;
-								yield* sent(
-									conn,
-									say(conn, {
-										t: 'same',
-										view: state.id,
-										v: Math.max(routed, at),
-										known: view.known
-									})
-								);
+								const position = Math.max(routed, at);
+								const queued = say(conn, {
+									t: 'same',
+									view: state.id,
+									v: position,
+									known: view.known
+								});
+								if (queued) conn.told = heardAt(conn.told, position);
+								yield* sent(conn, queued);
 								state.arrivalsAfter = v;
 								return;
 							}
@@ -1762,6 +1694,20 @@ export const liveHub = (
 					onDelta?.(captured);
 					return nextV;
 				},
+				/**
+				 * A commit may have landed whose answer never arrived (`write/publication.kernel.ts`). Only that answer named the
+				 * rows it changed, so nothing held of any model stands: the answer cache and the catch-up log go, and every
+				 * connection ends for its client to open again, its views read anew by an identity resolved anew.
+				 */
+				lost: Effect.suspend(() => {
+					writtenAll = ++v;
+					identityEpoch++;
+					cacheClear();
+					inflight.clear();
+					commitLog = invalidateCommitLog(commitLog, v, { identityEpoch });
+					queue();
+					return Effect.forEach([...conns.keys()], (id) => disconnect(id, true), { discard: true });
+				}),
 				identityEpoch: () => identityEpoch,
 				ingestDelta: (captured) =>
 					Effect.sync(() => {
@@ -1787,7 +1733,7 @@ export const liveHub = (
 				authorize: Effect.fn('Live.authorize')(function* (connId: string, authority: Authority) {
 					const conn = conns.get(connId);
 					if (conn === undefined) return;
-					commitLog = invalidateCommitLog(commitLog);
+					commitLog = invalidateCommitLog(commitLog, v);
 					delist(conn);
 					conn.authority = authority;
 					enlist(conn);
@@ -1815,7 +1761,7 @@ export const liveHub = (
 				close: Effect.fn('Live.close')(function* (release: string) {
 					cacheClear();
 					inflight.clear();
-					commitLog = invalidateCommitLog(commitLog, { epoch: `closed:${release}` });
+					commitLog = invalidateCommitLog(commitLog, v, { epoch: `closed:${release}` });
 					for (const conn of [...conns.values()]) {
 						yield* sent(conn, say(conn, { t: 'close', release }));
 						yield* disconnect(conn.id);

@@ -316,7 +316,9 @@
 		readonly channels: readonly NoticeChannel[];
 	} | null>(null);
 	let savingChannel = $state<string | null>(null);
-	const sheetMember = $derived(open?.kind === 'member' ? members.find((x) => x.id === open?.id) : undefined);
+	const sheetMember = $derived(
+		open?.kind === 'member' ? members.find((x) => x.id === open?.id) : undefined
+	);
 	// read when a staff member's sheet opens, and again once their addresses are saved (their revision moves)
 	watch(
 		() =>
@@ -333,7 +335,8 @@
 				api.notification_channels(member).pipe(
 					Effect.tap(({ channels }) =>
 						Effect.sync(() => {
-							if (open?.kind === 'member' && open.id === member) memberChannels = { member, channels };
+							if (open?.kind === 'member' && open.id === member)
+								memberChannels = { member, channels };
 						})
 					)
 				),

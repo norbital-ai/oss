@@ -25,13 +25,17 @@ export {
 export { with_syncs } from '../decl/runtime/sync.ts';
 export { literal } from './literal.ts';
 export { parse_rate } from '../engine/access/rate.ts';
-export { narrowerThan } from '../engine/access/authority.ts';
+export { compile_authority, narrowerThan } from '../engine/access/authority.ts';
 export { catalog_of, toPred } from '../engine/access/pred.ts';
+export { storedRowSql } from '../engine/db/stored.ts';
+export { judging } from '../engine/query/eval.ts';
+export { readOptions } from '../engine/query/reader.ts';
 export { named as named_read } from '../protocol/reads.ts';
 export { PRELUDE } from '../engine/guest/prelude.ts';
 export { type LoadedManifest } from '../engine/manifest.ts';
 export { parse_cron } from '../engine/runs/cron.ts';
-export { boot_triggers } from '../engine/runs/queue.ts';
+export { boot_triggers, writerOf } from '../engine/runs/queue.ts';
+export { CommitAnswer, compileCommit, type Commit } from '../engine/write/commit.ts';
 export {
 	compileTimers,
 	parseGrainSeconds,
@@ -41,6 +45,7 @@ export {
 	resolveZoneSpec
 } from '../engine/runs/timers.ts';
 export { is_zone } from '../decl/zones.ts';
+export { engineObjects } from '../engine/schema/engine.ts';
 export { history_schema_objects } from '../engine/schema/history.ts';
 export { migration_lines, read_migration_sources } from '../engine/schema/migrations.ts';
 export { fingerprint, schema_slice, type SchemaSlice } from '../engine/schema/plan.ts';

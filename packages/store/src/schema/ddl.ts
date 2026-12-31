@@ -1810,8 +1810,9 @@ const record_labelObjects = Effect.fnUntraced(function* (
 		else if (t.cols.has(field)) dependencies.push(...(t.fieldCols.get(field) ?? [field]));
 		else return yield* fail(`${t.model}.record_label: unknown field '${field}'`);
 	}
+	// a reference the label also names itself (`record.title != null`) is its key, one of the row's own values
 	const roots = [...new Set(program.paths.map((path) => path.split('.')[0] ?? path))].filter(
-		(f) => !follows.has(f)
+		(f) => !follows.has(f) || program.paths.includes(f)
 	);
 	const deps = [...new Set(dependencies)].sort();
 	const args = deps.map((field, index) => `$${index + 1} AS ${q(field)}`);
@@ -1847,16 +1848,21 @@ const record_labelObjects = Effect.fnUntraced(function* (
 	const read = (path: string) => {
 		const [field = path, ...tail] = path.split('.');
 		const hop = hops.find((h) => h.field === field);
-		return hop === undefined
+		return hop === undefined || tail.length === 0
 			? `(label_row.j #> ARRAY[${path.split('.').map(lit).join(', ')}])`
 			: `(label_row.${hop.as} #> ARRAY[${tail.map(lit).join(', ')}])`;
 	};
 	const expression = program.sql(read, true);
-	// a label across a record that is missing is no label, as a read has it
+	// a label across a record that is missing is no label, as a read has it; an optional reference may be empty: null
+	const present = hops.map(({ hop, as }) =>
+		t.cols.get(hop.fk)?.optional === true
+			? `($${deps.indexOf(hop.fk) + 1} IS NULL OR label_row.${as} IS NOT NULL)`
+			: `label_row.${as} IS NOT NULL`
+	);
 	const guarded =
-		hops.length === 0
+		present.length === 0
 			? expression
-			: `(CASE WHEN ${hops.map(({ as }) => `label_row.${as} IS NOT NULL`).join(' AND ')} THEN ${expression} END)`;
+			: `(CASE WHEN ${present.join(' AND ')} THEN ${expression} END)`;
 	const body = label_text_sql(guarded, `(${input}) label_row`, true);
 	const name = `fus_record_label_${t.model.slice(0, 22)}_${hash8(canonical([body, types]))}`;
 	let delimiter = '$record_label$';

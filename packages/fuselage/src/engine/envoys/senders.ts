@@ -33,7 +33,11 @@ export const linkedTo = (instance: string, handles: string): string =>
 const canonicalsOf = (kind: HandleKind | null, handles: readonly string[]): readonly string[] =>
 	kind === null
 		? []
-		: [...new Set(handles.map((handle) => canonicalHandle(kind, handle)).filter((key) => key !== ''))];
+		: [
+				...new Set(
+					handles.map((handle) => canonicalHandle(kind, handle)).filter((key) => key !== '')
+				)
+			];
 
 /**
  * The active member each of `handles` names on connection `instance`, keyed by the handle as given: the one who linked

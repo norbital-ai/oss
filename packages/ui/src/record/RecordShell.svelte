@@ -342,7 +342,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		readonly error: unknown;
 		refetch(): Effect.Effect<void>;
 	};
-	const carriedCreateValues = create_values<Record<string, FieldValue | undefined>>();
+	const carriedCreateValues = create_values<InsertOf<C>>();
 	const carriedDraftId = create_draft_id();
 	const carriedOnCreated = on_created_callback();
 	const parent = getContext<
@@ -541,11 +541,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				: null
 	);
 	const latest = $derived(typeof live?.['revision'] === 'number' ? live['revision'] : 0);
-	function pick(
-		r: number | null,
-		_at?: string | null,
-		changes: readonly FieldChange[] = []
-	) {
+	function pick(r: number | null, _at?: string | null, changes: readonly FieldChange[] = []) {
 		if (!canScrub) return;
 		const request = ++asked;
 		if (r === null || (latest > 0 && r >= latest) || id === undefined) {
@@ -659,9 +655,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const submittedId = $derived(
 		submitted?.model === of && submitted.record === id ? submitted.request_id : null
 	);
-	const effectiveApproval = $derived(
-		approval ?? (sameRecord ? parent?.approval : undefined)
-	);
+	const effectiveApproval = $derived(approval ?? (sameRecord ? parent?.approval : undefined));
 	// the row's `$approval` is live: a decision that moves or closes its request refetches the panel and the badge
 	const held = $derived(approvalOf(live));
 	// a same-record representation's shell reads its owner's requests: one source for the header badge and the panel
@@ -725,7 +719,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const requestedApproval = $derived(
 		effectiveApproval !== undefined
 			? ((requests.current ?? []).find((request) => request.id === effectiveApproval) ?? null)
-			: mode !== 'create' && (loaded.kind === 'ready' || loaded.kind === 'noAccess') && live === null
+			: mode !== 'create' &&
+				  (loaded.kind === 'ready' || loaded.kind === 'noAccess') &&
+				  live === null
 				? ((requests.current ?? []).find(
 						(request) => request.model === of && request.record === id
 					) ?? null)
@@ -913,12 +909,38 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const row = $derived(live);
 	const shown = $derived(shownPast ?? row);
 	const typedShown = $derived(shownPast ?? complete);
+	const creating = $derived(mode === 'create' && !proposing);
+	// what a create was opened with: its draft's prefill, what this history entry kept (a reload has no contexts to carry
+	// it), then its opener's; read once a model, since the form's draft is written where this reads
+	const opened = $derived.by(() => {
+		const model = readOf;
+		if (!creating) return { draft: undefined, values: {} };
+		return untrack(() => {
+			const kept = carriedDraftId ?? remembered_create_draft(model);
+			const saved =
+				kept === undefined
+					? null
+					: readLocalDraft(actorKeyOf(fuselage.actor), model, 'create', kept);
+			return {
+				draft: kept ?? 'default',
+				values: Object.assign(
+					{},
+					saved?.prefill,
+					carriedDraftId === undefined ? remembered_create(model) : {},
+					carriedCreateValues
+				)
+			};
+		});
+	});
+	// the values the form starts from and the view tells: this shell's own over what it was opened with (`Object.assign`:
+	// a spread loses the model's value types)
+	const given = $derived<Partial<InsertOf<C>>>(Object.assign({}, opened.values, values));
 	const view = $derived.by<RecordView<C> | null>(() => {
 		if (mode === 'create') {
 			const v: RecordView<C> = {
 				model: of,
 				mode: 'create',
-				values: values ?? {},
+				values: given,
 				for: () => v
 			};
 			return v;
@@ -1105,31 +1127,15 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				!proposing &&
 				mode !== 'create' &&
 				resolveAutoSave(decoration?.auto_save ?? auto_save) !== null;
-			// a create's prefill and draft id are kept in the history entry: a reload has no contexts to carry them
 			const actorKey = actorKeyOf(fuselage.actor);
-			const createDraftId =
-				mode === 'create' && !proposing
-					? (carriedDraftId ?? remembered_create_draft(of) ?? 'default')
-					: undefined;
-			const savedCreateDraft =
-				createDraftId !== undefined &&
-				(carriedDraftId !== undefined || remembered_create_draft(of) !== undefined)
-					? readLocalDraft(actorKey, of, 'create', createDraftId)
-					: null;
-			const given: Readonly<Record<string, FieldValue | undefined>> = {
-				...(savedCreateDraft?.prefill ?? {}),
-				...(mode === 'create' && !proposing && carriedDraftId === undefined
-					? remembered_create(of)
-					: {}),
-				...(mode === 'create' && !proposing ? carriedCreateValues : {}),
-				...values
-			};
+			const createDraftId = opened.draft;
 			const prefill = Object.fromEntries(
-				Object.entries(given).flatMap(([field, value]): [string, FieldValue][] =>
-					value === undefined ? [] : [[field, value]]
+				Object.entries<FieldValue | undefined>(given).flatMap(
+					([field, value]): [string, FieldValue][] => (value === undefined ? [] : [[field, value]])
 				)
 			);
-			if (mode === 'create' && !proposing) remember_create(of, prefill, createDraftId);
+			// a create's prefill and draft id are kept in the history entry: a reload has no contexts to carry them
+			if (creating) remember_create(of, prefill, createDraftId);
 			const localDraftTarget =
 				proposal !== undefined
 					? undefined
@@ -1744,7 +1750,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 								: shownAs(exposure?.label ?? []) ||
 									row?.id ||
 									// a removed record its request never named reads as its model, never as its id
-									(closedApproval === null ? id : (closedApproval.label ?? singular(fuselage, of))) ||
+									(closedApproval === null
+										? id
+										: (closedApproval.label ?? singular(fuselage, of))) ||
 									''
 				: '')
 	);

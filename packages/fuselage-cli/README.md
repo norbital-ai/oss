@@ -14,7 +14,7 @@ bunx fuselage build
 
 | Command                                           | What it does                                                                                 |
 | ------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `fuselage check`                                  | every author error, SQL/policy `EXPLAIN` proof, and type error; run it before a commit       |
+| `fuselage check`                                  | every author error, SQL proof and row certificate, and type error; run it before a commit    |
 | `fuselage verify [dir] [--spec=<name>]`           | auto-synthesized manifest laws + bounded `src/service/**/+verify.tla.ts` formal verification |
 | `fuselage build`                                  | the release under `.norbital/`, and the next migration when the schema changed               |
 | `fuselage dev`                                    | serves with the workspace's host file, or builds on save for a local platform                |
@@ -42,7 +42,19 @@ Source-mode compiler development bypasses this cache.
 ## Formal verification and diagnostics
 
 `fuselage check` proves every declared query and policy `where` predicate against PostgreSQL `EXPLAIN` on the scratch
-migration replay database. `fuselage verify` checks universal manifest laws (state reachability, policy liveness,
+migration replay database. On that database it then certifies the workspace over a few made-up rows a table, in
+transactions that are rolled back:
+
+| Refusal                | What failed                                                                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `proof/sql-answer`     | a declared query, as one of its policies reads it, returns other rows than the read means                    |
+| `proof/sql-plan`       | at 100,000 rows a table, PostgreSQL would read whole a table the query reaches only by key                   |
+| `proof/sql-write`      | an update's statement writes more than the update says, or keeps no history row                              |
+| `proof/migration-rows` | a new or edited migration file removes rows, or changes a column, that none of its steps names (see `store`) |
+
+The certificates run when the schema, queries, policies or triggers changed, and are skipped otherwise.
+
+`fuselage verify` checks universal manifest laws (state reachability, policy liveness,
 unguarded write-trigger cycle detection) and exhaustively model-checks every colocated `src/service/**/+verify.tla.ts` (and `+*.verify.tla.ts`) specification.
 
 For platform Vitest suites, preload `@norbital-ai/fuselage-cli/test/offline` with `bun --preload`.

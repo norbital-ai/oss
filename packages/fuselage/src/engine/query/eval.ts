@@ -12,7 +12,8 @@ import {
 	type JudgeEnv,
 	type Operand,
 	type Pred,
-	type Stored
+	type Stored,
+	type World
 } from '@norbital-ai/store';
 import { operand_value } from '../access/authority.ts';
 import { instantOrder, storedField, storedOrder, storedRange } from '../db/stored.ts';
@@ -73,17 +74,22 @@ const STORED: Stored = {
 	instant: instantOrder,
 	equal: equal_json
 };
-/** One invocation's row test over `cat` at `bindings`: operands resolve against `authority`, the caller. */
+/**
+ * One invocation's row test over `cat` at `bindings`: operands resolve against `authority`, the caller. With the rows
+ * memory holds (`world`, a build's certificate), it crosses relationships; without, those are the database's to decide.
+ */
 export const judging = (
 	cat: Catalog,
 	bindings: Bindings,
-	authority?: Authority | null
+	authority?: Authority | null,
+	world?: World
 ): JudgeEnv => ({
 	models: cat.models,
 	stored: STORED,
 	operand: (variable) => operand(variable, authority, bindings),
 	now: bindings.now,
-	invalid
+	invalid,
+	...(world === undefined ? {} : { world })
 });
 /** Whether `row` of `model` satisfies `p`, where memory decides it (`standing` tells before a row is at hand). */
 export function evaluate(env: JudgeEnv, model: string, p: Pred, row: RowData): boolean {

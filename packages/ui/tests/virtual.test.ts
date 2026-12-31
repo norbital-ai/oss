@@ -482,109 +482,111 @@ it.live('Board keeps existing lane cards mounted while growing its single live p
 	})
 );
 
-it.live('Table automatically virtualizes columns horizontally with exact spacers and colSpan parity', () =>
-	Effect.gen(function* () {
-		const colNames = Array.from({ length: 18 }, (_, i) => `c${i}`);
-		const fields = Object.fromEntries(colNames.map((name) => [name, { kind: 'text' as const }]));
-		const catalog = {
-			wide: {
-				record_label: 'record.c0',
-				label: ['c0'],
-				fields
-			}
-		} satisfies NonNullable<KindsHost['catalog']>;
-		const wideRows = Array.from({ length: 6 }, (_, r) => ({
-			id: `r-${r}`,
-			revision: 1,
-			...Object.fromEntries(colNames.map((name) => [name, `${name}-${r}`]))
-		}));
-		const fixture = yield* browser(() =>
-			viewFixture({
-				catalog,
-				read: () => ({ rows: wideRows, next: null, total: wideRows.length })
-			})
-		);
-		const target = document.body.appendChild(document.createElement('div'));
-		target.style.width = '480px';
-		target.style.height = '320px';
-		const app = mount(ViewHarness, {
-			target,
-			props: {
-				fuselage: fixture.fuselage,
-				catalog,
-				part: 'table',
-				view: Table,
-				props: {
-					of: 'wide',
-					columns: colNames.map((field) => ({ field, width: 160 })),
-					toolbar: false
+it.live(
+	'Table automatically virtualizes columns horizontally with exact spacers and colSpan parity',
+	() =>
+		Effect.gen(function* () {
+			const colNames = Array.from({ length: 18 }, (_, i) => `c${i}`);
+			const fields = Object.fromEntries(colNames.map((name) => [name, { kind: 'text' as const }]));
+			const catalog = {
+				wide: {
+					record_label: 'record.c0',
+					label: ['c0'],
+					fields
 				}
-			}
-		});
-		const settle = async () => {
-			for (let i = 0; i < 3; i++) {
-				flushSync();
-				await tick();
-				await new Promise((r) => setTimeout(r, 0));
-			}
-			flushSync();
-		};
-		try {
-			yield* browser(async () => {
-				await vi.waitFor(async () => {
-					await settle();
-					assert.ok(target.querySelector('table'));
-				});
+			} satisfies NonNullable<KindsHost['catalog']>;
+			const wideRows = Array.from({ length: 6 }, (_, r) => ({
+				id: `r-${r}`,
+				revision: 1,
+				...Object.fromEntries(colNames.map((name) => [name, `${name}-${r}`]))
+			}));
+			const fixture = yield* browser(() =>
+				viewFixture({
+					catalog,
+					read: () => ({ rows: wideRows, next: null, total: wideRows.length })
+				})
+			);
+			const target = document.body.appendChild(document.createElement('div'));
+			target.style.width = '480px';
+			target.style.height = '320px';
+			const app = mount(ViewHarness, {
+				target,
+				props: {
+					fuselage: fixture.fuselage,
+					catalog,
+					part: 'table',
+					view: Table,
+					props: {
+						of: 'wide',
+						columns: colNames.map((field) => ({ field, width: 160 })),
+						toolbar: false
+					}
+				}
 			});
-			const port = required(target.querySelector<HTMLElement>('[data-table-wide]'));
-			const table = required(target.querySelector<HTMLTableElement>('table'));
-			let tableLeft = 0;
-			vi.spyOn(port, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 480, 300));
-			vi.spyOn(table, 'getBoundingClientRect').mockImplementation(
-				() => new DOMRect(tableLeft, 0, 18 * 160, 240)
-			);
-			// Drive initial horizontal sync via scroll event at x=0
-			port.scrollLeft = 0;
-			port.dispatchEvent(new Event('scroll'));
-			yield* browser(settle);
+			const settle = async () => {
+				for (let i = 0; i < 3; i++) {
+					flushSync();
+					await tick();
+					await new Promise((r) => setTimeout(r, 0));
+				}
+				flushSync();
+			};
+			try {
+				yield* browser(async () => {
+					await vi.waitFor(async () => {
+						await settle();
+						assert.ok(target.querySelector('table'));
+					});
+				});
+				const port = required(target.querySelector<HTMLElement>('[data-table-wide]'));
+				const table = required(target.querySelector<HTMLTableElement>('table'));
+				let tableLeft = 0;
+				vi.spyOn(port, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 480, 300));
+				vi.spyOn(table, 'getBoundingClientRect').mockImplementation(
+					() => new DOMRect(tableLeft, 0, 18 * 160, 240)
+				);
+				// Drive initial horizontal sync via scroll event at x=0
+				port.scrollLeft = 0;
+				port.dispatchEvent(new Event('scroll'));
+				yield* browser(settle);
 
-			// Only visible leading columns + overscan mount; far-right column c17 is virtualized out with a right spacer.
-			assert.ok(target.querySelector('th[data-column="c0"]'));
-			assert.equal(target.querySelector('th[data-column="c17"]'), null);
-			assert.ok(target.querySelector('th[data-col-spacer="right"]'));
-			assert.equal(target.querySelector('th[data-col-spacer="left"]'), null);
-			const headColsAt0 = table.querySelectorAll('thead th').length;
-			const colgroupColsAt0 = table.querySelectorAll('colgroup col').length;
-			const firstRowCellsAt0 = table.querySelectorAll('tbody tr:first-of-type td').length;
-			assert.equal(headColsAt0, colgroupColsAt0);
-			assert.equal(firstRowCellsAt0, headColsAt0);
+				// Only visible leading columns + overscan mount; far-right column c17 is virtualized out with a right spacer.
+				assert.ok(target.querySelector('th[data-column="c0"]'));
+				assert.equal(target.querySelector('th[data-column="c17"]'), null);
+				assert.ok(target.querySelector('th[data-col-spacer="right"]'));
+				assert.equal(target.querySelector('th[data-col-spacer="left"]'), null);
+				const headColsAt0 = table.querySelectorAll('thead th').length;
+				const colgroupColsAt0 = table.querySelectorAll('colgroup col').length;
+				const firstRowCellsAt0 = table.querySelectorAll('tbody tr:first-of-type td').length;
+				assert.equal(headColsAt0, colgroupColsAt0);
+				assert.equal(firstRowCellsAt0, headColsAt0);
 
-			// Scroll right to x=2240 (column c14): c14..c17 mount, c0 unmounts into left spacer.
-			port.scrollLeft = 2240;
-			tableLeft = -2240;
-			port.dispatchEvent(new Event('scroll'));
-			yield* browser(settle);
+				// Scroll right to x=2240 (column c14): c14..c17 mount, c0 unmounts into left spacer.
+				port.scrollLeft = 2240;
+				tableLeft = -2240;
+				port.dispatchEvent(new Event('scroll'));
+				yield* browser(settle);
 
-			assert.ok(target.querySelector('th[data-column="c14"]'));
-			assert.ok(target.querySelector('th[data-column="c17"]'));
-			assert.equal(target.querySelector('th[data-column="c0"]'), null);
-			assert.ok(target.querySelector('th[data-col-spacer="left"]'));
-			assert.equal(target.querySelector('th[data-col-spacer="right"]'), null);
-			assert.equal(
-				table.querySelectorAll('thead th').length,
-				table.querySelectorAll('colgroup col').length
-			);
-			assert.equal(
-				table.querySelectorAll('tbody tr:first-of-type td').length,
-				table.querySelectorAll('thead th').length
-			);
-		} finally {
-			yield* browser(() => unmount(app));
-			target.remove();
-			localStorage.clear();
-			vi.restoreAllMocks();
-		}
-	})
+				assert.ok(target.querySelector('th[data-column="c14"]'));
+				assert.ok(target.querySelector('th[data-column="c17"]'));
+				assert.equal(target.querySelector('th[data-column="c0"]'), null);
+				assert.ok(target.querySelector('th[data-col-spacer="left"]'));
+				assert.equal(target.querySelector('th[data-col-spacer="right"]'), null);
+				assert.equal(
+					table.querySelectorAll('thead th').length,
+					table.querySelectorAll('colgroup col').length
+				);
+				assert.equal(
+					table.querySelectorAll('tbody tr:first-of-type td').length,
+					table.querySelectorAll('thead th').length
+				);
+			} finally {
+				yield* browser(() => unmount(app));
+				target.remove();
+				localStorage.clear();
+				vi.restoreAllMocks();
+			}
+		})
 );
 
 it.live(
@@ -600,7 +602,9 @@ it.live(
 						id: `ord-${i}`,
 						number: `SO-${100 + i}`,
 						party: 'Northwind Materials',
-						lines: [{ id: `l-${i}`, product: `Resin ${i}`, qty: '10', unit: 'MT', price: 'USD 100' }]
+						lines: [
+							{ id: `l-${i}`, product: `Resin ${i}`, qty: '10', unit: 'MT', price: 'USD 100' }
+						]
 					}))
 				}
 			});

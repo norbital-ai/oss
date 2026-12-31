@@ -83,7 +83,9 @@ export function label_expression(expression: string): LabelProgram | { readonly 
 		const program = env.parse(expression);
 		const ast = program.ast;
 		const paths = new Set<string>();
-		const walk = (node: ASTNode, bound: readonly string[] = []) => {
+		/** Each value read through a field (`record.title.name`): that field, and where the read stands in the source. */
+		const through: { readonly field: string; readonly start: number; readonly end: number }[] = [];
+		const walk = (node: ASTNode, bound: readonly string[] = [], tested = false) => {
 			const path = pathOf(node);
 			if (path !== undefined) {
 				if (!bound.includes(path[0] ?? '')) {
@@ -91,6 +93,12 @@ export function label_expression(expression: string): LabelProgram | { readonly 
 					if (own.length === 0)
 						throw new Error('A label names record fields, not the whole record.');
 					paths.add(own.join('.'));
+					if (own.length > 1 && !tested)
+						through.push({
+							field: path.slice(0, path.length - own.length + 1).join('.'),
+							start: node.start,
+							end: node.end
+						});
 				}
 				return;
 			}
@@ -101,7 +109,8 @@ export function label_expression(expression: string): LabelProgram | { readonly 
 				for (const child of body) walk(child, [...bound, variable.args]);
 				return;
 			}
-			for (const child of children(node)) walk(child, bound);
+			for (const child of children(node))
+				walk(child, bound, node.op === 'call' && node.args[0] === 'has');
 		};
 		walk(ast);
 		env.registerVariable('record', 'map<string, dyn>');
@@ -268,9 +277,19 @@ export function label_expression(expression: string): LabelProgram | { readonly 
 			return emit(ast);
 		};
 		sql(() => "'null'::jsonb");
+		// CEL refuses a member of null where SQL reads null: here too, an empty reference reads as null
+		const evaluated = env.parse(
+			through
+				.toSorted((a, b) => b.start - a.start)
+				.reduce(
+					(text, { field, start, end }) =>
+						`${text.slice(0, start)}(${field} == null ? null : ${text.slice(start, end)})${text.slice(end)}`,
+					expression
+				)
+		);
 		return {
 			paths: [...paths],
-			evaluate: (row: { readonly [field: string]: Value }) => program({ ...row, record: row }),
+			evaluate: (row: { readonly [field: string]: Value }) => evaluated({ ...row, record: row }),
 			sql
 		};
 	});

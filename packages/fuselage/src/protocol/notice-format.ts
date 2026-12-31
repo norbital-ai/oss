@@ -220,7 +220,10 @@ export function cleanNoticeMarkdown(text: string): string {
 		kept.push(line);
 		i++;
 	}
-	return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+	return kept
+		.join('\n')
+		.replace(/\n{3,}/g, '\n\n')
+		.trim();
 }
 
 /** Converts structured notification text into clean plain text (tables become readable lines, no raw pipes). */

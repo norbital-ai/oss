@@ -274,8 +274,7 @@ export function shell_api(
 					? error
 					: new ShellError({
 							code: 'protocol',
-							message:
-								'The server returned an unexpected response. Reload the page and try again.',
+							message: 'The server returned an unexpected response. Reload the page and try again.',
 							status: 200
 						})
 			)

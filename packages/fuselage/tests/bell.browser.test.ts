@@ -302,7 +302,9 @@ it('renders Markdown headings, tables, badges, and links in the notification cen
 			// Collapsed preview renders Markdown directly (no raw pipes or orphan empty headings).
 			const preview = document.querySelector<HTMLElement>('[data-notice-preview]');
 			if (preview === null) throw new Error('Missing collapsed Markdown preview');
-			await expect.poll(() => preview.querySelector('h3')?.textContent?.trim()).toBe('Can no longer be fulfilled');
+			await expect
+				.poll(() => preview.querySelector('h3')?.textContent?.trim())
+				.toBe('Can no longer be fulfilled');
 			await expect.poll(() => preview.querySelector('table') !== null).toBe(true);
 			expect(preview.textContent ?? '').not.toContain('Can be fulfilled again');
 			expect(preview.textContent ?? '').not.toContain('| --- |');
@@ -312,7 +314,10 @@ it('renders Markdown headings, tables, badges, and links in the notification cen
 			const detail = document.querySelector<HTMLElement>('[data-notice-detail]');
 			if (detail === null) throw new Error('Missing expanded Markdown detail');
 			await expect.poll(() => detail.querySelector('table') !== null).toBe(true);
-			expect([...detail.querySelectorAll('code')].map((el) => el.textContent)).toEqual(['SO', 'Sales']);
+			expect([...detail.querySelectorAll('code')].map((el) => el.textContent)).toEqual([
+				'SO',
+				'Sales'
+			]);
 			await page.getByRole('link', { name: 'Open order' }).click();
 			expect(seen.to).toEqual(['/app/sales/orders?record=orders%2F1']);
 		}

@@ -3,14 +3,24 @@ import { actor_id, actor_ref, visitorsWork } from '../access/actor.ts';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
 // Generated-verb batches and queued run starts are reachable only by policy. A batch plans guarded generated verbs and
 // commits their writes in one statement under its idempotency key. A start queues runs without executing them.
-import { Array as EffectArray, Effect, Layer, Option, Predicate, Result, Schema } from 'effect';
+import {
+	Array as EffectArray,
+	Cause,
+	Effect,
+	Exit,
+	Layer,
+	Option,
+	Predicate,
+	Result,
+	Schema
+} from 'effect';
 
 import { audited, auditContext } from '../audit-operation.ts';
 import { Audit } from '../audit.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import { storedRow } from '../db/stored.ts';
-import type { Lock } from '@norbital-ai/host-api';
+import { DbError, type Lock } from '@norbital-ai/host-api';
 import { deliverEmailChange } from '../identity/members.ts';
 import type { IdentityHost } from '../identity/session.ts';
 import {
@@ -81,6 +91,7 @@ import {
 	type Commit,
 	type RateCharge
 } from '../write/commit.ts';
+import { heard } from '../write/publication.kernel.ts';
 import { settleCommit } from '../write/result.ts';
 import { canonical, DEFAULT_QUERY, sha256_hex } from '@norbital-ai/store';
 import { decided, KEY_REUSE } from '../write/sql.ts';
@@ -171,10 +182,14 @@ export const startCharge = (automation: string, authority: Authority): Charge =>
 	...parse_rate(START_LIMIT)
 });
 
-/** What a batch commits through: the write engine over the request's tenant, the live sequence and the commit's publication. */
+/**
+ * What a batch commits through: the write engine over the request's tenant, the live sequence, the commit's publication,
+ * and what the hub does of a commit whose answer never arrived (`Live.lost`).
+ */
 export type BatchEngine = WriteEngine & {
 	readonly v: Effect.Effect<number>;
 	readonly publish: (answer: CommitAnswer) => Effect.Effect<number>;
+	readonly lost: Effect.Effect<void>;
 	readonly identity?: IdentityHost | undefined;
 };
 /**
@@ -462,9 +477,68 @@ export const commitActs = (
 							yield* constraintIndex(m)
 						)
 					);
-				const result = yield* Effect.result(executeCommit(e.db, m, cat, commit, lock));
-				if (Result.isFailure(result)) {
-					const decision = decided(result.failure, yield* constraintIndex(m));
+				// The hub hears of a statement that was sent as its call ends, whatever becomes of this request
+				// (`publication.kernel.ts`): an answer's rows are published; an ending that tells neither answer nor refusal
+				// may have landed, so it is logged, every view is read again, and the call fails as it did.
+				let sent = false;
+				const db: TenantDbShape = {
+					...e.db,
+					transaction: (batch) =>
+						Effect.suspend(() => {
+							sent = true;
+							return e.db.transaction(batch);
+						})
+				};
+				const call = yield* Effect.uninterruptibleMask((restore) =>
+					Effect.gen(function* () {
+						const exit = yield* Effect.exit(restore(executeCommit(db, m, cat, commit, lock)));
+						const failure = Exit.isFailure(exit)
+							? Option.getOrUndefined(Cause.findErrorOption(exit.cause))
+							: undefined;
+						// the database's own refusal decides an outcome; any other failure of the call throws here
+						const constraints = failure === undefined ? undefined : yield* constraintIndex(m);
+						const decision =
+							failure === undefined || constraints === undefined
+								? undefined
+								: Result.try(() => decided(failure, constraints));
+						const refusal =
+							decision !== undefined && Result.isSuccess(decision) ? decision.success : undefined;
+						if (sent || refusal !== undefined) {
+							const ended = heard({
+								answer: Exit.isSuccess(exit) ? exit.value[0] : undefined,
+								// the database's own word that the statement failed. A lost connection (class 08), the wall
+								// (`57014`, which the adapter also says of a statement it gave up on) and an outcome the
+								// adapter marks unknown are no such word
+								rolledBack:
+									failure instanceof DbError &&
+									failure.outcome_unknown !== true &&
+									!failure.sqlstate.startsWith('08') &&
+									failure.sqlstate !== '57014',
+								refusal
+							});
+							if (ended.hears === 'rows')
+								return { answer: ended.answer, v: yield* e.publish(ended.answer) };
+							if (ended.hears === 'reread') {
+								yield* Effect.logWarning(
+									`The commit of ${r.wrote ?? callable} ended without its answer; it may have landed: every live view is read again.`,
+									Exit.isFailure(exit) ? exit.cause : undefined
+								);
+								yield* e.lost;
+							} else if (ended.refusal !== undefined) return { decision: ended.refusal };
+						}
+						if (Exit.isSuccess(exit))
+							return yield* FuselageError.make(
+								'internal',
+								'commit',
+								'the commit returned no answer'
+							);
+						return yield* decision !== undefined && Result.isFailure(decision)
+							? Effect.die(decision.failure)
+							: Effect.failCause(exit.cause);
+					})
+				);
+				if ('decision' in call) {
+					const { decision } = call;
 					const settle = decision.record
 						? record(decision.outcome)
 						: Effect.succeed(none(decision.outcome));
@@ -476,10 +550,10 @@ export const commitActs = (
 					if (decision.replay || lost) return yield* replay(settle);
 					return yield* settle;
 				}
-				const answer = result.success[0];
+				const { answer, v } = call;
 				if (log !== undefined) {
 					const by = r.authority.actor;
-					for (const line of connectionChanges(answer?.captured ?? []))
+					for (const line of connectionChanges(answer.captured))
 						yield* log.emit('info', 'connection.changed', line);
 					// a sync page is its connection's line (`connection.read`), and a change to a connection the one above
 					if (
@@ -493,7 +567,7 @@ export const commitActs = (
 				}
 				const emailChanges = rec.commits.flatMap((x) => x.emailChanges ?? []);
 				if (
-					answer?.outcome?.kind === 'committed' &&
+					answer.outcome?.kind === 'committed' &&
 					emailChanges.length > 0 &&
 					e.identity !== undefined
 				) {
@@ -504,10 +578,7 @@ export const commitActs = (
 						{ concurrency: 'unbounded' }
 					);
 				}
-				return yield* settleCommit(answer, stored, e.publish, {
-					code: 'internal',
-					message: 'the commit returned no answer'
-				});
+				return yield* settleCommit(answer, v, stored);
 			})
 		);
 	});
@@ -928,6 +999,7 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 								db: tracked,
 								v: config.live.v,
 								publish,
+								lost: config.live.lost,
 								...(config.identity === undefined ? {} : { identity: config.identity })
 							},
 							request,

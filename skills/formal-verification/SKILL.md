@@ -12,7 +12,7 @@ metadata:
 
 Workspace correctness rests on three proof layers (never Vitest or `tests/`):
 
-1. **Compiler & `EXPLAIN` (`fuselage check`):** Proves types, migration replay, SQL plans, and purity of every `src/service/**/+service.ts`.
+1. **Compiler & `EXPLAIN` (`fuselage check`):** Proves types, migration replay, SQL plans, purity of every `src/service/**/+service.ts`, and on made-up rows that queries, updates and new migrations do what they say.
 2. **Manifest Proofs (`fuselage verify`):** Proves state reachability, policy transition liveness, and write-trigger acyclicity.
 3. **Colocated Model Checking (`src/service/**/+verify.tla.ts`):** Exhaustively explores states and interleavings of pure services via `tla-ts` (TLC), returning the shortest diff trace on failure.
 

@@ -163,8 +163,7 @@ model('orders', {
 		transform: function* (inputs, ctx) {
 			return (
 				// @ts-expect-error T5 a transform has no I/O facility
-				yield* ctx.ai.sys_2.infer({ mode: 'single', prompt: 'x' }),
-				inputs.map(({ set }) => set)
+				yield* ctx.ai.sys_2.infer({ mode: 'single', prompt: 'x' }), inputs.map(({ set }) => set)
 			);
 		}
 	}

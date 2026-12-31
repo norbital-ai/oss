@@ -13,8 +13,9 @@ import {
 	type ViewPlan,
 	type ViewRow
 } from '../query/view.ts';
-import { visibleIn, type ReadSnapshot } from '../query/snapshot.ts';
+import type { ReadSnapshot } from '../query/snapshot.ts';
 import { touches, type Reads } from './fields.ts';
+import { visibleIn } from './flush.kernel.ts';
 import {
 	countAfter,
 	countMoved,

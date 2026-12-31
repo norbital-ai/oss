@@ -1,6 +1,14 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
-import { catalog_of, compile, read, RECORD_LABEL_COLUMN, SEARCH_COLUMN } from '../src/index.ts';
+import {
+	catalog_of,
+	compile,
+	read,
+	RECORD_LABEL_COLUMN,
+	SEARCH_COLUMN,
+	type Compiled,
+	type Pred
+} from '../src/index.ts';
 
 const cat = catalog_of({
 	tables: {
@@ -137,4 +145,76 @@ describe('compiler read dependencies', () => {
 			expect(result.sql.text).toMatch(/FROM "prepared_memberships" a\d+/);
 		})
 	);
+	it.effect('tells what decides a statement’s rows from what rides on them', () =>
+		Effect.gen(function* () {
+			const query = yield* read(cat, 'accounts', {
+				all: true,
+				select: { code: true, amount: true, entries: { all: true, select: { memo: true } } },
+				where: { movements: { gt: 0 } },
+				order_by: { upper_code: 'asc' }
+			});
+			const { dependencies } = yield* compile(cat, query);
+			// the layer and the selected fields are read; the key, the filter and the sort decide the rows
+			expect([...dependencies.models.keys()].sort()).toEqual(['accounts', 'entries']);
+			expect(columns(dependencies.rows)).toEqual({ accounts: ['id', 'movements', 'upper_code'] });
+		})
+	);
+	it.effect(
+		'reads a relationship’s set again for the rows it decides, wherever the statement first resolved it',
+		() =>
+			Effect.gen(function* () {
+				// a plan is labelled by its title, a title is held by a team or a person, and the reader reads the titles a team holds
+				const labelled = catalog_of(
+					{
+						tables: {
+							teams: { fields: { name: { kind: 'text' } } },
+							people: { fields: { name: { kind: 'text' } } },
+							titles: {
+								fields: { name: { kind: 'text' }, holder: { kind: 'ref', to: ['teams', 'people'] } }
+							},
+							plans: {
+								fields: { title: { kind: 'ref', to: 'titles' }, year: { kind: 'int' } },
+								record_label: 'record.title.name'
+							}
+						}
+					},
+					{
+						plans: {
+							queries: { default: { plans: { fields: 'all' }, 'plans.title': { fields: 'all' } } }
+						},
+						titles: { queries: { default: { titles: { fields: 'all' } } } },
+						teams: { queries: { default: { teams: { fields: 'all' } } } }
+					}
+				);
+				const held: Pred = {
+					t: 'one',
+					rel: 'holder',
+					target: 'teams',
+					pred: { t: 'const', value: true }
+				};
+				const scope = {
+					rows: (path: string) => (path === 'plans.title' ? [held] : [{ t: 'const', value: true }])
+				} satisfies { rows: (path: string) => readonly Pred[] };
+				const query = yield* read(labelled, 'plans', {
+					limit: 10,
+					select: { year: true, title: {} }
+				});
+				// the title layer's scope resolves the set first; the label's own lookup of the title reads the same set
+				const whole = yield* compile(labelled, query, { scope });
+				const bare = yield* compile(
+					labelled,
+					{ ...query, select: { fields: [], relations: {} } },
+					{ scope }
+				);
+				expect(columns(whole.dependencies.rows)).toEqual(columns(bare.dependencies.models));
+				expect(columns(whole.dependencies.rows)['titles']).toContain('holder__teams');
+			})
+	);
 });
+
+const columns = (models: Compiled['dependencies']['models']) =>
+	Object.fromEntries(
+		[...models]
+			.sort(([a], [b]) => (a < b ? -1 : 1))
+			.map(([model, fields]) => [model, [...fields].sort()])
+	);

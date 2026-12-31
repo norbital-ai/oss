@@ -989,9 +989,8 @@ it.live(
 );
 
 it('resolveApprovalCheckpoint picks resubmitted revisions, ignores rollbacks and later edits, and resolves pre-delete checkpoints', async () => {
-	const { checkpoints, resolveApprovalCheckpoint, resolveCheckpointDiff } = await import(
-		'../src/record/history.ts'
-	);
+	const { checkpoints, resolveApprovalCheckpoint, resolveCheckpointDiff } =
+		await import('../src/record/history.ts');
 	const history = checkpoints([
 		{
 			revision: 1,

@@ -53,6 +53,27 @@ import {
 	resolveScopeArms,
 	type ResolvedScope
 } from './predicate.kernel.ts';
+import {
+	BOUNDS,
+	CAP,
+	COUNTED,
+	FORCED,
+	PAGE_RUNS,
+	SET_RUNS,
+	SET_WAYS,
+	choosePage,
+	chooseTest,
+	cond_sql,
+	fewRows,
+	formula_sql,
+	gatedHop,
+	pinned,
+	valueOf,
+	within_sql,
+	type Crossing,
+	type PagePlan,
+	type Way
+} from './plan.kernel.ts';
 
 /** One statement with positional parameters (`$1…`): its text is its shape, whatever its parameters are. */
 export type Sql = { readonly text: string; readonly params: readonly Json[] };
@@ -116,43 +137,24 @@ const jsonText = (jsonb: string) => `coalesce((${jsonb})::text, 'null')`;
 const listText = (text: string, by: string) =>
 	`'[' || string_agg(${text}, ', ' ORDER BY ${by}) || ']'`;
 const NARROW = '$narrow';
-/** Past this many rows a hop's set is never held: testing each row through the relationship costs less. */
-const NARROW_MAX = 1000;
 /**
- * How a page crossing a hop its filter takes whole reads it, chosen when the statement runs from how many rows the hop
- * reaches (its set, `hop`). R of the P related rows point to about M = R × N / P of the N rows. Read from the related
- * side, through the relationship's index, a page costs about M; walked in its own order, about take × N / M rows, each
- * tested. The related side wins while M ≤ √(take × N), that is R ≤ P × √(take / N) (`d`). A walked row is tested by key
- * against the set while holding it costs less than testing each walked row through the relationship, R ≤ √(take × P)
- * (`m`). P and N are the tables' planner statistics (no row read); without them a page walks its order and holds a set
- * of at most `NARROW_MAX`. The set is counted no further than the larger bound. The planner cannot choose: it does not
- * know at planning time (a prepared statement's generic plan least of all) how many rows a reader's scope keeps, and a
- * page by its order walks every row past a narrow scope it misjudged.
+ * A page's two bounds (`BOUNDS`): a walked page's over the tables' planner statistics (no row is read for them), a
+ * sorted page's the cap.
  */
-const bounds = (take: string, table: string, related: string) => {
+const bounds = (
+	order: Exclude<PagePlan['order'], 'groups'>,
+	take: string,
+	table: string,
+	related: string
+) => {
 	const size = (name: string) =>
 		`(SELECT reltuples::float8 FROM pg_class WHERE oid = to_regclass(${lit(q(name))}))`;
-	return `SELECT CASE WHEN s.n > 0 AND s.p > 0 THEN least(ceil(s.p * sqrt(${take}::float8 / s.n)), ${NARROW_MAX})::int8 ELSE 0 END AS d, CASE WHEN s.p > 0 THEN least(ceil(sqrt(${take}::float8 * s.p)), ${NARROW_MAX})::int8 ELSE ${NARROW_MAX} END AS m FROM (SELECT ${size(table)} AS n, ${size(related)} AS p) s`;
+	const names = { take: `${take}::float8`, rows: 's.n', related: 's.p' };
+	const { d, m } = BOUNDS[order];
+	return order === 'sort'
+		? `SELECT ${formula_sql(d, names)}::int8 AS d, ${formula_sql(m, names)}::int8 AS m`
+		: `SELECT ${formula_sql(d, names)} AS d, ${formula_sql(m, names)} AS m FROM (SELECT ${size(table)} AS n, ${size(related)} AS p) s`;
 };
-/** A filter that names its rows by id (`id` `eq` or `in`, as a conjunct): the key finds them, whatever else it crosses. */
-const pinned = (p: Pred | undefined): boolean =>
-	p !== undefined &&
-	((p.t === 'cmp' && p.field === 'id' && p.op === 'eq') ||
-		(p.t === 'in' && p.field === 'id' && !p.negated) ||
-		(p.t === 'and' && p.of.some(pinned)));
-/** A hop rows are found through (`Build.gate`): an `is`, or a `some` through the child's own column. */
-type Crossing =
-	Extract<Pred, { t: 'one' }> | (Extract<Pred, { t: 'many' }> & { readonly q: 'some' });
-const crossing = (p: Pred): p is Crossing => p.t === 'one' || (p.t === 'many' && p.q === 'some');
-/** The first hop a filter takes as a whole (a conjunct of it, not under `or` or `not`). */
-const gatedHop = (p: Pred | undefined): Crossing | undefined =>
-	p === undefined
-		? undefined
-		: crossing(p)
-			? p
-			: p.t === 'and'
-				? p.of.map(gatedHop).find((x) => x !== undefined)
-				: undefined;
 /**
  * The byte budget, kept by the database: rows leave in their order while the row text before them fits `bytes`; the
  * first row that does not becomes `{"$over": true}` and nothing follows it. A read never brings more than its budget
@@ -254,6 +256,12 @@ export type CompileOptions = {
 	readonly allBytes?: number | undefined;
 	/** Optional template collector for caching compiled SQL shapes across parameters and actors. */
 	readonly template?: CompileTemplate | undefined;
+	/**
+	 * Print the statement as though every set's count had said this way reads (`FORCED`), where the statement holds that
+	 * way (`Compiled.ways`): a build's certificate runs each way in turn, on rows few enough that every way is right. A set
+	 * beside the page's gate is tested by key under `drive` and `member`, through the relationship under `walk`.
+	 */
+	readonly way?: Way | undefined;
 };
 
 /** One statement being built: its parameters and alias counter. */
@@ -269,7 +277,7 @@ export class Build {
 	 * relationship's index (`drive`), testing each by key against the hop's set (`member`), or through the relationship
 	 * (`walk`, a join the plan chooses).
 	 */
-	gate: { readonly p: Pred; readonly as: 'drive' | 'member' | 'walk' } | undefined = undefined;
+	gate: { readonly p: Pred; readonly as: Way } | undefined = undefined;
 	/**
 	 * The rows the statement tests are few (named by id): a hop it crosses is tested on each through the relationship,
 	 * never resolved as a set; the hops inside that test are.
@@ -277,6 +285,8 @@ export class Build {
 	few = false;
 	/** Each hop's set (`hop`), by its predicate and the level it leaves. */
 	readonly hops = new Map<Pred, Map<string, Hop>>();
+	/** Whether a set beside the page's own gate is held: each row is tested against it, or past its bound through the relationship. */
+	tested = false;
 	/** The statement's named sets (`WITH`), each before any that reads it. */
 	private readonly named: string[] = [];
 	/**
@@ -309,15 +319,35 @@ export class Build {
 		this.options = options;
 	}
 	private readonly reads = new Map<string, Set<string>>();
+	private readonly deciding = new Map<string, Set<string>>();
+	/**
+	 * Inside a level's selected fields and layers: what is read there rides on the statement's rows and decides none of
+	 * them (`Compiled.dependencies.rows`).
+	 */
+	selecting = 0;
 	/** Conservative native dependencies, including fields used only to filter, sort or label. */
 	touch(model: string, field?: string): void {
-		let fields = this.reads.get(model);
-		if (fields === undefined) this.reads.set(model, (fields = new Set()));
-		if (field !== undefined) fields.add(field);
+		const into = (reads: Map<string, Set<string>>) => {
+			let fields = reads.get(model);
+			if (fields === undefined) reads.set(model, (fields = new Set()));
+			if (field !== undefined) fields.add(field);
+		};
+		into(this.reads);
+		if (this.selecting === 0) into(this.deciding);
+		for (const log of this.resolving) log.push([model, field]);
 	}
+	/** What each set being resolved (`hop`) has touched so far, innermost last. */
+	readonly resolving: (readonly [model: string, field: string | undefined])[][] = [];
+	/** The models read by condition (`Compiled.dependencies.scanned`). */
+	readonly scanned = new Set<string>();
 	dependencies(): Compiled['dependencies'] {
 		// A caller-supplied SQL extension cannot be proven by this compiler.
-		return { models: this.reads, complete: this.root === undefined };
+		return {
+			models: this.reads,
+			rows: this.deciding,
+			scanned: this.scanned,
+			complete: this.root === undefined
+		};
 	}
 	/** Reads rows a write has yet to commit. */
 	get staged(): boolean {
@@ -325,6 +355,10 @@ export class Build {
 	}
 	get i18n(): boolean {
 		return this.options.i18n === true;
+	}
+	/** The way a certificate has every count answer (`CompileOptions.way`). */
+	get forced(): Way | undefined {
+		return this.options.way;
 	}
 	from(model: string): string {
 		this.touch(model);
@@ -444,22 +478,34 @@ const scope = Effect.fnUntraced(function* (
 const conj = (...parts: (string | null)[]) =>
 	parts.filter((x): x is string => x !== null).join(' AND ') || 'true';
 
-const value = (b: Build, f: FieldInfo, v: Json, spec?: ParamSpec): Fx<string> => {
-	const p = comparable(v);
-	if (p !== null && f.pg === 'uuid' && (typeof p !== 'string' || !UUID_PATTERN.test(p)))
-		return invalid(`'${f.name}' takes an id`);
+/** How a value binds as a field's parameter: what a fresh statement and a cached plan's rebinding (`rebind_params`) share. */
+type Bound = { readonly name: string; readonly pg: string; readonly email: boolean };
+/** A value as a field's parameter: an id checked, a document as its text, an email folded. */
+const fieldParam = (raw: Json, t: Bound): Fx<Json> => {
+	const p = comparable(raw);
+	if (p !== null && t.pg === 'uuid' && (typeof p !== 'string' || !UUID_PATTERN.test(p)))
+		return invalid(`'${t.name}' takes an id`);
 	return Effect.succeed(
-		b.bind(
-			f.pg === 'jsonb' && p !== null
-				? JSON.stringify(p)
-				: f.email === true && typeof p === 'string'
-					? p.toLowerCase()
-					: p,
-			f.pg,
-			spec
-		)
+		t.pg === 'jsonb' && p !== null
+			? JSON.stringify(p)
+			: t.email && typeof p === 'string'
+				? p.toLowerCase()
+				: p
 	);
 };
+/** A value as a field's list parameter (`= ANY`): one value is a list of it, null none. */
+const listParam = (raw: Json, t: Bound): Fx<readonly Json[]> => {
+	const list = (EffectArray.isArray<typeof raw>(raw) ? raw : raw === null ? [] : [raw]).map((x) =>
+		comparable(x)
+	);
+	if (t.pg === 'uuid' && list.some((x) => typeof x !== 'string' || !UUID_PATTERN.test(x)))
+		return invalid(`'${t.name}' takes ids`);
+	return Effect.succeed(t.email ? list.map((v) => String(v).toLowerCase()) : list);
+};
+const value = (b: Build, f: FieldInfo, v: Json, spec?: ParamSpec): Fx<string> =>
+	Effect.map(fieldParam(v, { name: f.name, pg: f.pg, email: f.email === true }), (bound) =>
+		b.bind(bound, f.pg, spec)
+	);
 const rhs = Effect.fnUntraced(function* (
 	b: Build,
 	c: ExposureInfo,
@@ -500,9 +546,57 @@ const joins = (b: Build, c: ExposureInfo, rel: string, target: string, lv: Level
 	b.cat.layers.get(`${c.path}.${rel}`)?.name === target ||
 	exposed_relation(c, rel);
 /**
- * The level a hop from `c` through `rel` into `target` reads: the layer `c`'s root query declares at that path (its
- * exposure, the root's arms for that path; the target model's own policies never apply). A scoped reader selects,
- * filters and sorts only across declared layers; an unscoped reader may reach a model no model exposes.
+ * The level a hop from `c` through `rel` into `target` reaches: the layer `c`'s root query declares at that path (its
+ * exposure, the root's arms for that path; the target model's own policies never apply), else the target's own root,
+ * else, for a model no model exposes, the model whole. What the statement and the meaning of a read (`world_of`) both
+ * resolve a hop by.
+ */
+export const reached = (
+	cat: Catalog,
+	c: ExposureInfo,
+	rel: string,
+	target: string
+): ExposureInfo | undefined => {
+	const layer = cat.layers.get(`${c.path}.${rel}`);
+	if (layer !== undefined && layer.name === target) return layer;
+	const root = cat.exposures.get(target);
+	if (root !== undefined) return root;
+	const model = cat.models.get(target);
+	return model === undefined
+		? undefined
+		: { name: target, path: target, model, fields: 'all', relations: 'all' };
+};
+/**
+ * How a relationship of `c` links a row to the rows it reaches in `target`: by the row's own column (one an arm of a
+ * polymorphic one), by the child's column, or by a pair a join table holds.
+ */
+export type Relationship =
+	| { readonly kind: 'one'; readonly fk: string }
+	| { readonly kind: 'many'; readonly column: string }
+	| {
+			readonly kind: 'through';
+			readonly table: string;
+			readonly from: string;
+			readonly to: string;
+	  };
+export const relationship_of = (
+	c: ExposureInfo,
+	rel: string,
+	target: string
+): Relationship | undefined => {
+	const one = c.model.one.get(rel);
+	if (one !== undefined)
+		return { kind: 'one', fk: one.targets.length > 1 ? `${rel}__${target}` : rel };
+	const many = c.model.many.get(rel);
+	return many === undefined
+		? undefined
+		: many.through === undefined
+			? { kind: 'many', column: many.column }
+			: { kind: 'through', ...many.through };
+};
+/**
+ * The level a reader's hop reads (`reached`). A scoped reader selects, filters and sorts only across declared layers;
+ * an unscoped reader may reach a model no model exposes.
  */
 const level = (
 	b: Build,
@@ -511,18 +605,15 @@ const level = (
 	target: string,
 	lv: Level
 ): Fx<ExposureInfo> => {
-	const layer = b.cat.layers.get(`${c.path}.${rel}`);
-	if (layer !== undefined && layer.name === target) return Effect.succeed(layer);
+	const t = reached(b.cat, c, rel, target);
+	if (t !== undefined && t.path === `${c.path}.${rel}`) return Effect.succeed(t);
 	if (!joins(b, c, rel, target, lv))
 		return invalid(
 			`'${c.path}' joins no '${rel}': a read filters and sorts on its own fields and those of the relations its query joins`
 		);
-	const root = b.cat.exposures.get(target);
-	if (root !== undefined) return Effect.succeed(root);
-	const model = b.cat.models.get(target);
-	return lv === 'scoped' || model === undefined
-		? exposure_of(b.cat, target)
-		: Effect.succeed({ name: target, path: target, model, fields: 'all', relations: 'all' });
+	return t !== undefined && (lv !== 'scoped' || b.cat.exposures.has(target))
+		? Effect.succeed(t)
+		: exposure_of(b.cat, target);
 };
 const relation = Effect.fnUntraced(function* (
 	b: Build,
@@ -532,26 +623,24 @@ const relation = Effect.fnUntraced(function* (
 	lv: Level
 ) {
 	const t = yield* level(b, c, rel, target, lv);
-	const one = c.model.one.get(rel);
-	const many = c.model.many.get(rel);
-	if (one !== undefined) {
+	const how = relationship_of(c, rel, target);
+	if (how === undefined) return yield* invalid(`'${c.name}' has no relation '${rel}'`);
+	if (how.kind === 'one') {
 		b.touch(c.model.name, rel);
-		const fk = one.targets.length > 1 ? `${rel}__${target}` : rel;
+		const { fk } = how;
 		const link: Link['link'] = (a, x) => Effect.succeed(`${keyAt(b, t, x)} = ${a}.${q(fk)}`);
 		return { t, link, fk };
 	}
-	if (many === undefined) return yield* invalid(`'${c.name}' has no relation '${rel}'`);
-	const through = many.through;
-	if (through !== undefined) {
-		b.touch(through.table, through.from);
-		b.touch(through.table, through.to);
+	if (how.kind === 'through') {
+		b.touch(how.table, how.from);
+		b.touch(how.table, how.to);
 		const link: Link['link'] = (a, x) =>
 			Effect.succeed(
-				`EXISTS (SELECT 1 FROM ${b.from(through.table)} j WHERE j.${q(through.from)} = ${keyAt(b, c, a)} AND j.${q(through.to)} = ${keyAt(b, t, x)})`
+				`EXISTS (SELECT 1 FROM ${b.from(how.table)} j WHERE j.${q(how.from)} = ${keyAt(b, c, a)} AND j.${q(how.to)} = ${keyAt(b, t, x)})`
 			);
 		return { t, link, fk: undefined };
 	}
-	const fk = many.column;
+	const fk = how.column;
 	b.touch(t.model.name, fk);
 	const link: Link['link'] = (a, x) => Effect.succeed(`${x}.${q(fk)} = ${keyAt(b, c, a)}`);
 	return { t, link, fk: undefined };
@@ -564,12 +653,14 @@ type Hop = {
 	readonly set: string;
 	/** Whether the set is whole and few enough to test rows against by key. */
 	readonly narrow: string;
+	/** What resolving it touched: a statement resolves a set once, and every level that reads it reads those. */
+	readonly touched: readonly (readonly [model: string, field: string | undefined])[];
 };
 /**
  * The rows a hop reaches (an `is`, or a quantifier through the child's own column: the children matching, or for `every`
  * those that do not) as a set of the values the side it leaves holds: resolved once a statement from the narrow end of
  * its chain, each hop inside it resolved the same way and the set found through the first one its filter takes whole
- * (`Build.gate`), kept to `NARROW_MAX` and one more. While the set is within its bound, a row is tested by key against it
+ * (`Build.gate`), kept to its bound and one more (`COUNTED`). While the set is within its bound, a row is tested by key against it
  * (hashed, never a lookup a row), and a set or page the hop drives finds its rows through the relationship's index; past
  * it, each row is tested through the relationship, which costs less than holding the set. The statement decides when it
  * runs: a generic plan cannot know how many rows a reader reaches. `root` gives a page's own bound and decision
@@ -585,7 +676,11 @@ const hop = Effect.fnUntraced(function* (
 	if ((p.t !== 'one' && p.t !== 'many') || b.elements.length > 0) return undefined;
 	const at = `${c.path}\u0000${lv}`;
 	const known = b.hops.get(p)?.get(at);
-	if (known !== undefined) return known;
+	if (known !== undefined) {
+		// read again (a layer's scope first, then the row's own label): what resolving it read, this reader reads too
+		for (const [model, field] of known.touched) b.touch(model, field);
+		return known;
+	}
 	const many = p.t === 'many' ? c.model.many.get(p.rel) : undefined;
 	const [key, ...more] = c.model.key;
 	if (
@@ -593,9 +688,14 @@ const hop = Effect.fnUntraced(function* (
 		(many === undefined || many.through !== undefined || key === undefined || more.length > 0)
 	)
 		return undefined;
+	const touched: Hop['touched'][number][] = [];
+	b.resolving.push(touched);
 	const r = yield* relation(b, c, p.rel, p.target, lv);
 	const column = p.t === 'one' ? r.fk : key;
-	if (column === undefined) return undefined;
+	if (column === undefined) {
+		b.resolving.pop();
+		return undefined;
+	}
 	b.touch(c.model.name, column);
 	const value = (x: string) => (many === undefined ? keyAt(b, r.t, x) : `${x}.${q(many.column)}`);
 	if (many !== undefined) b.touch(r.t.model.name, many.column);
@@ -615,21 +715,31 @@ const hop = Effect.fnUntraced(function* (
 				yield* pred(b, r.t, x, filter, lv),
 				`${value(x)} IS NOT NULL`
 			);
+			b.scanned.add(r.t.model.name);
 			return `SELECT ${value(x)} AS k FROM ${b.from(r.t.model.name)} ${x} WHERE ${where}`;
 		});
 	const body =
 		via === undefined || inner === undefined
 			? yield* side(null, undefined)
-			: `${yield* side(via.narrow, { p: inner, as: 'drive' })} UNION ALL ${yield* side(`NOT ${via.narrow}`, { p: inner, as: 'walk' })}`;
+			: (yield* Effect.forEach(SET_WAYS, (as) =>
+					side(cond_sql(SET_RUNS[as], { v: via.narrow, m: via.narrow }), { p: inner, as })
+				)).join(' UNION ALL ');
 	[b.gate, b.few] = [gate, few];
+	b.resolving.pop();
 	const set = b.cte(
-		`SELECT k FROM (${body}) s LIMIT ${root?.limit ?? NARROW_MAX + 1}`,
+		`SELECT k FROM (${body}) s LIMIT ${root?.limit ?? valueOf(COUNTED, CAP)}`,
 		`$h${b.alias()}`
 	);
+	if (root === undefined) b.tested = true;
 	const made: Hop = {
 		column,
 		set,
-		narrow: root?.narrow ?? `(SELECT count(*) <= ${NARROW_MAX} FROM ${set})`
+		narrow:
+			root?.narrow ??
+			(b.forced === undefined
+				? `(SELECT ${within_sql('m', { n: 'count(*)', d: String(CAP.d), m: String(CAP.m) })} FROM ${set})`
+				: String(FORCED[b.forced].m)),
+		touched
 	};
 	b.hops.set(p, new Map([...(b.hops.get(p) ?? []), [at, made]]));
 	return made;
@@ -776,10 +886,10 @@ const recordLabel = Effect.fnUntraced(function* (
 				? `(SELECT jsonb_build_array(${values.join(', ')}) FROM ${b.from(t.model.name)} ${x} WHERE ${conj(`${key} = ${a}.${q(field)}`, own)}) AS r${k}`
 				: `((SELECT jsonb_object_agg(${key}::text, jsonb_build_array(${values.join(', ')})) FROM ${b.from(t.model.name)} ${x} WHERE ${conj(`${key} = ANY(ARRAY(SELECT ${q(field)} FROM ${rows}))`, own)}) -> ${a}.${q(field)}::text) AS r${k}`
 		);
-		present.push(`${inputs}.r${k} IS NOT NULL`);
+		present.push(`(${a}.${q(field)} IS NULL OR ${inputs}.r${k} IS NOT NULL)`);
 	}
 	const expression = program.sql((path) => position.get(path) ?? "'null'::jsonb", true);
-	// a label across a record the reader does not see is no label
+	// a label across a record the reader does not see is no label; an empty reference reads as null
 	const guarded =
 		present.length === 0
 			? expression
@@ -1015,11 +1125,7 @@ export const pred: (
 				return p.negated ? `(NOT COALESCE(${hit}, false))` : hit;
 			}
 			const raw = argument_list(args) ? args : yield* b.operand(args);
-			const list = (EffectArray.isArray<typeof raw>(raw) ? raw : raw === null ? [] : [raw]).map(
-				(x) => comparable(x)
-			);
-			if (f.pg === 'uuid' && list.some((x) => typeof x !== 'string' || !UUID_PATTERN.test(x)))
-				return yield* invalid(`'${f.name}' takes ids`);
+			const list = yield* listParam(raw, { name: f.name, pg: f.pg, email: f.email === true });
 			const column = yield* col(b, c, a, p.field, lv);
 			const x = f.email === true ? `lower(${column})` : column;
 			const inSpec: ParamSpec | undefined = argument_list(args)
@@ -1042,7 +1148,7 @@ export const pred: (
 							arrayExpr: true
 						}
 					: undefined;
-			const hit = `(${x} = ANY(${b.bind(f.email === true ? list.map((v) => String(v).toLowerCase()) : list, `${f.pg}[]`, inSpec)}))`;
+			const hit = `(${x} = ANY(${b.bind(list, `${f.pg}[]`, inSpec)}))`;
 			return p.negated ? `(NOT COALESCE(${hit}, false))` : hit;
 		}
 		case 'has': {
@@ -1208,14 +1314,17 @@ export const pred: (
 		case 'agg': {
 			// a hop the statement tests on many rows is tested against its set, resolved once (`hop`)
 			const set = b.few ? undefined : yield* hop(b, c, p, lv);
+			const test = chooseTest({
+				held: set !== undefined,
+				gate: b.gate?.p === p ? b.gate.as : undefined
+			});
 			const column = set === undefined ? '' : `${a}.${q(set.column)}`;
-			const as = b.gate?.p === p ? b.gate.as : undefined;
-			if (set !== undefined && as === 'drive')
+			if (set !== undefined && test === 'drive')
 				return `(${column} = ANY(ARRAY(SELECT k FROM ${set.set})))`;
 			// tested by key against the set, hashed once (never joined: a plan would read the rows the set points at)
 			const member =
 				set === undefined ? '' : `COALESCE(${column} IN (SELECT k FROM ${set.set}), false)`;
-			if (set !== undefined && as === 'member') return member;
+			if (set !== undefined && test === 'member') return member;
 			const r = yield* relation(b, c, p.rel, p.target, lv);
 			const t = b.alias();
 			// …and inside the test of one row, each hop by its set
@@ -1242,7 +1351,7 @@ export const pred: (
 					: `(NOT EXISTS (SELECT 1 ${from} AND ${cond}))`;
 			// past its bound a row is tested through the relationship, one lookup each: fenced, so no plan hashes the
 			// whole related table instead
-			return set === undefined || as === 'walk'
+			return set === undefined || test === 'walk'
 				? exists
 				: `(CASE WHEN ${set.narrow} THEN ${not}${member} ELSE ${not}EXISTS (SELECT 1 ${from} AND ${cond} OFFSET 0) END)`;
 		}
@@ -1353,13 +1462,19 @@ const links = (b: Build, c: ExposureInfo, s: SelectIR): readonly string[] | unde
 			: [];
 	if (rels.length === 0 && hops.length === 0) return undefined;
 	const out = new Set([...c.model.key, ...hops]);
+	for (const column of out) b.touch(c.model.name, column);
+	// a layer's own link rides on the rows
+	b.selecting++;
 	for (const [rel, r] of rels) {
 		const one = c.model.one.get(rel);
 		if (one !== undefined)
-			for (const target of r.targets ?? [r.target])
-				out.add(one.targets.length > 1 ? `${rel}__${target}` : rel);
+			for (const target of r.targets ?? [r.target]) {
+				const fk = one.targets.length > 1 ? `${rel}__${target}` : rel;
+				out.add(fk);
+				b.touch(c.model.name, fk);
+			}
 	}
-	for (const column of out) b.touch(c.model.name, column);
+	b.selecting--;
 	return [...out];
 };
 /** A level's rows as a named set of their links (`links`), read by every layer below it; `undefined` without layers. */
@@ -1412,6 +1527,7 @@ export const items: (
 		return yield* invalid(
 			`'${c.path}' has no readable fields ${unread.map((f) => `'${f}'`).join(', ')}; it exposes: ${readable.join(', ')}`
 		);
+	b.selecting++;
 	const out: Member[] = [
 		...key.map((k): Member => [k, valueText(c.model.fields.get(k)?.pg ?? 'text', `${a}.${q(k)}`)]),
 		...(yield* Effect.forEach(
@@ -1423,6 +1539,7 @@ export const items: (
 	if (relations.length > 0 && rows === undefined)
 		return yield* invalid(`'${c.path}' reads its layers without its rows`);
 	for (const [rel, r] of relations) out.push([rel, yield* arm(b, c, a, rel, r, lv, rows ?? '')]);
+	b.selecting--;
 	// a label across records reads what the commit has yet to generate on the other one, and a callback reads no label
 	if (c.model.record_label?.stored === false && !b.staged) {
 		const label = yield* recordLabel(b, c, a, lv, undefined, undefined, rows);
@@ -1434,7 +1551,9 @@ export const items: (
 	}
 	const spoken = b.i18n ? c.model.translated.filter((f) => fields.includes(f)) : [];
 	if (spoken.length > 0) {
+		b.selecting++;
 		b.touch(c.model.name, I18N_COLUMN);
+		b.selecting--;
 		const kept = spoken.map((f) => `${lit(f)}, ${a}.${q(I18N_COLUMN)} -> ${lit(f)}`);
 		out.push(['$i18n', `jsonb_strip_nulls(jsonb_build_object(${kept.join(', ')}))::text`]);
 	}
@@ -1791,9 +1910,22 @@ export type Compiled = {
 	limit: number | 'all' | null;
 	hash: string;
 	keys: number;
+	/**
+	 * The ways the statement can be printed as (`CompileOptions.way`): those a page found through a hop holds, one of
+	 * which reads when it runs; and where it holds any other hop's set, `member` (each row tested against the set) and
+	 * `walk` (each through the relationship). None for any other statement.
+	 */
+	ways: readonly Way[];
 	/** Compiler-produced proof; opaque root SQL makes it incomplete and unusable for prospective safety. */
 	dependencies: {
 		readonly models: ReadonlyMap<string, ReadonlySet<string>>;
+		/** Of `models`, what decides which rows the statement holds and in what order: its keys, filters, scope, sort and label. */
+		readonly rows: ReadonlyMap<string, ReadonlySet<string>>;
+		/**
+		 * Of `models`, those read by condition: the statement's own unless its rows are named by key, and the related side
+		 * of each hop a set holds. Every other is reached by its key or through a relationship, whose index reads it.
+		 */
+		readonly scanned: ReadonlySet<string>;
 		readonly complete: boolean;
 	};
 };
@@ -1845,6 +1977,7 @@ export const compile = Effect.fn('Store.compile')(function* (
 			limit: null,
 			hash: '',
 			keys: 0,
+			ways: [],
 			dependencies: b.dependencies()
 		}));
 	const nearest = (text: string, take: number): Fx<Compiled> =>
@@ -1854,6 +1987,7 @@ export const compile = Effect.fn('Store.compile')(function* (
 			limit: take,
 			hash: '',
 			keys: 0,
+			ways: [],
 			dependencies: b.dependencies()
 		}));
 	if (ir.kind === 'get') {
@@ -1865,7 +1999,7 @@ export const compile = Effect.fn('Store.compile')(function* (
 			return yield* one('SELECT NULL::text AS j WHERE false');
 		}
 		const key = `${a}."id" = ${b.bind(ir.id, id.pg, { kind: 'get_id', pg: id.pg })}`;
-		b.few = true;
+		b.few = fewRows({ named: true, pinned: false });
 		const cond = conj(key, yield* scope(b, c, a, lv));
 		b.few = false;
 		return yield* one(
@@ -1891,6 +2025,8 @@ export const compile = Effect.fn('Store.compile')(function* (
 			tail: (x) => [['$distance', jsonText(`to_jsonb(${x}."$distance")`)]],
 			again: (rows) => `${table} WHERE ${keyIn(b, c, a, rows)}`
 		});
+	// a measure and a nearest read every row their filter keeps; a page does unless its rows are named by key
+	if (ir.kind !== 'read') b.scanned.add(c.model.name);
 	if (ir.kind === 'similar' && probe?.field === SEMANTIC) {
 		b.unusable();
 		// `search.semantic`'s platform embedding, cosine, probed by an embedded text or by a readable record's own vector
@@ -1935,8 +2071,41 @@ export const compile = Effect.fn('Store.compile')(function* (
 		return yield* nearest(yield* distant(ir.select, dist, where, probe.take), probe.take);
 	}
 	if (ir.kind === 'aggregate') return yield* aggregate(b, c, a, ir, lv);
-	// read; a read naming its rows by id tests each through the hops its filter crosses
-	b.few = pinned(ir.where);
+	// A read. What its plan turns on is told from the request and the reader's scope before anything is printed, the plan
+	// is chosen from that alone (`choosePage`), and the statement is printed as the plan says.
+	const groups = ir.first_per ?? [];
+	const groupOrder: Order = groups.map((field) => ({
+		field,
+		dir: ir.order?.find((key) => key.field === field)?.dir ?? 'asc'
+	}));
+	const ordering = [
+		...groupOrder,
+		...(ir.order ?? []).filter(({ field }) => !groups.includes(field))
+	];
+	const [head] = ordering;
+	// a policy's arm compiles raw (its own paths, no exposure), as `scope` compiles it; the read's own `where` as the read
+	const arms = lv === 'scoped' ? b.scope?.rows(c.path, b.queryOf(c.path)) : undefined;
+	const armHop = arms?.length === 1 ? gatedHop(arms[0]) : undefined,
+		whereHop = gatedHop(ir.where);
+	/** Whether a set can hold what a hop reaches: an `is`, or a `some` through the child's own column. */
+	const held = (hop: Crossing | undefined) =>
+		hop === undefined
+			? undefined
+			: hop.t === 'one' || c.model.many.get(hop.rel)?.through === undefined;
+	const plan = choosePage({
+		grouped: groups.length > 0,
+		byId: c.model.key.length === 1 && c.model.key[0] === 'id',
+		pinned: pinned(ir.where),
+		// a search no order sorts is ranked; a distance, a related or an inline field is worked out for each row
+		computed:
+			(ir.search !== undefined && (ir.order?.length ?? 0) === 0) ||
+			head?.near !== undefined ||
+			(head !== undefined && head.field.includes('.') && !c.model.fields.has(head.field)),
+		arm: held(armHop),
+		where: held(whereHop)
+	});
+	b.few = plan.few;
+	if (!plan.few) b.scanned.add(c.model.name);
 	let search: string | null = null;
 	let first: Key[] = [];
 	/** The read's own search document when it is built as the read runs: built once a row (`lateral`), and what reads it. */
@@ -2040,6 +2209,7 @@ export const compile = Effect.fn('Store.compile')(function* (
 				limit: 'all',
 				hash: '',
 				keys: 0,
+				ways: [],
 				dependencies: b.dependencies()
 			};
 			return compiled;
@@ -2090,7 +2260,6 @@ export const compile = Effect.fn('Store.compile')(function* (
 			b.activeSearchSpec = prevSearch;
 		}
 	}
-	const groups = ir.first_per ?? [];
 	for (const field of groups) {
 		if (lv === 'scoped' && !exposed_field(c, field))
 			return yield* invalid(`first_per '${field}' must be readable`);
@@ -2098,27 +2267,12 @@ export const compile = Effect.fn('Store.compile')(function* (
 		if (c.model.fields.get(field)?.period_of !== undefined)
 			return yield* invalid(`first_per '${field}' is a period; it groups by one value`);
 	}
-	const groupOrder: Order = groups.map((field) => ({
-		field,
-		dir: ir.order?.find((key) => key.field === field)?.dir ?? 'asc'
-	}));
-	const ordering = [
-		...groupOrder,
-		...(ir.order ?? []).filter(({ field }) => !groups.includes(field))
-	];
 	// a computed sort key (a search's rank, a distance, a related or inline field) is computed once per row: the order,
 	// the cursor and a later page's seek all read it, and each would compute it again. Led by one, a page sorts every row
 	// its filter keeps: their ids and keys alone are read once (fenced), a related key joined once to the scan (never
 	// looked up a row at a time), and sorted; then the page's own rows are read by id. Else a key a walk reaches is
 	// computed for the rows it walks.
-	const [head] = ordering;
-	const led =
-		groups.length === 0 &&
-		c.model.key.length === 1 &&
-		c.model.key[0] === 'id' &&
-		(first.length > 0 ||
-			head?.near !== undefined ||
-			(head !== undefined && head.field.includes('.') && !c.model.fields.has(head.field)));
+	const led = plan.order === 'sort';
 	const joins: Joins = new Map();
 	const keys = led
 		? yield* order_by(b, c, a, ordering, lv, built?.first ?? first, joins)
@@ -2150,36 +2304,34 @@ export const compile = Effect.fn('Store.compile')(function* (
 	// a page crossing a hop its filter takes whole reads it from the side its reader's scope keeps narrow (`bounds`),
 	// decided before its filter compiles: a walked row is tested against the same set. A page led by a computed key reads
 	// every row its filter keeps, from the related side whenever the hop's set is held.
-	const arms = lv === 'scoped' ? b.scope?.rows(c.path, b.queryOf(c.path)) : undefined;
-	// a policy's arm compiles raw (its own paths, no exposure), as `scope` compiles it; the read's own `where` as the read
-	const gates =
-		groups.length === 0 && c.model.key.length === 1 && c.model.key[0] === 'id' && !pinned(ir.where);
-	const armHop = gates && arms?.length === 1 ? gatedHop(arms[0]) : undefined;
-	const gate = armHop ?? (gates ? gatedHop(ir.where) : undefined);
+	const gate = plan.gate === undefined ? undefined : plan.gate.of === 'arm' ? armHop : whereHop;
 	let set: Hop | undefined;
-	if (
-		gate !== undefined &&
-		(gate.t === 'one' || c.model.many.get(gate.rel)?.through === undefined)
-	) {
+	if (plan.gate !== undefined && gate !== undefined) {
+		const forced =
+			b.forced !== undefined && plan.gate.ways.includes(b.forced) ? FORCED[b.forced] : undefined;
+		// a forced way reads the set held to the cap, whatever the planner's counts would bound it to
 		const bound = b.cte(
-			led
-				? `SELECT ${NARROW_MAX}::int8 AS d, ${NARROW_MAX}::int8 AS m`
-				: bounds(take, c.model.name, gate.target),
+			forced === undefined
+				? bounds(plan.order, take, c.model.name, gate.target)
+				: `SELECT ${CAP.d}::int8 AS d, ${CAP.m}::int8 AS m`,
 			'$bound'
 		);
-		set = yield* hop(b, c, gate, armHop === undefined ? lv : RAW, {
-			limit: `(SELECT greatest(d, m) + 1 FROM ${bound})`,
+		set = yield* hop(b, c, gate, plan.gate.of === 'arm' ? RAW : lv, {
+			limit: `(SELECT ${formula_sql(COUNTED, { d: 'd', m: 'm' })} FROM ${bound})`,
 			narrow: `(SELECT m FROM ${q(NARROW)})`
 		});
 		// decided once per statement: every way and count of the read reads the one answer
+		const counted = { n: 'h.n', d: 'x.d', m: 'x.m' };
 		if (set !== undefined)
 			b.cte(
-				`SELECT h.n <= x.d AS v, h.n <= x.m AS m FROM (SELECT count(*) AS n FROM ${set.set}) h, ${bound} x`,
+				forced === undefined
+					? `SELECT ${within_sql('v', counted)} AS v, ${within_sql('m', counted)} AS m FROM (SELECT count(*) AS n FROM ${set.set}) h, ${bound} x`
+					: `SELECT ${String(forced.v)} AS v, ${String(forced.m)} AS m`,
 				NARROW
 			);
 	}
 	// the page's filter with its gating hop crossed as one way does (`Build.gate`); `kept` walks it
-	const way = (as: 'drive' | 'member' | 'walk') =>
+	const way = (as: Way) =>
 		Effect.gen(function* () {
 			b.gate = gate === undefined || set === undefined ? undefined : { p: gate, as };
 			const kept = [
@@ -2201,22 +2353,24 @@ export const compile = Effect.fn('Store.compile')(function* (
 					.slice(0, groups.length)
 					.map((k) => k.expr)
 					.join(', ')}) ${a}.* FROM ${table} WHERE ${filter} ORDER BY ${sort}) ${a}`;
-	// …from the related side while it is narrow, or testing each row it walks by key against the hop's set
-	const narrow =
-		gate === undefined || set === undefined
+	// the filter as each of the plan's ways crosses the hop: from the related side, or testing each row it walks
+	const crossed =
+		plan.gate === undefined || set === undefined
 			? undefined
-			: { drive: yield* way('drive'), member: led ? undefined : yield* way('member') };
-	// each way keeps the same rows: one runs, the others' filters are false before they read a row
+			: yield* Effect.forEach(plan.gate.ways, (as) =>
+					Effect.map(as === 'walk' ? Effect.succeed(kept) : way(as), (filter) => ({ as, filter }))
+				);
+	// each way keeps the same rows: one runs (`PAGE_RUNS`), the others' filters are false before they read a row
 	const ways = <A>(rows: (when: string, kept: readonly (string | null)[], narrow: boolean) => A) =>
-		narrow === undefined
+		crossed === undefined
 			? null
-			: [
-					rows(`(SELECT v FROM ${q(NARROW)})`, narrow.drive, true),
-					...(narrow.member === undefined
-						? []
-						: [rows(`(SELECT NOT v AND m FROM ${q(NARROW)})`, narrow.member, false)]),
-					rows(`(SELECT NOT (v OR m) FROM ${q(NARROW)})`, kept, false)
-				];
+			: crossed.map(({ as, filter }) =>
+					rows(
+						`(SELECT ${cond_sql(PAGE_RUNS[as], { v: 'v', m: 'm' })} FROM ${q(NARROW)})`,
+						filter,
+						as === 'drive'
+					)
+				);
 	// a computed key's rows: every row the filter keeps, its keys computed once (the search document built once a row)
 	const scanned = (when: string | null, kept: readonly (string | null)[]) =>
 		`SELECT ${a}."id", ${keys.map((k, i) => `${k.expr} AS ${q(`$k${i}`)}`).join(', ')} FROM ${table}${built?.lateral ?? ''}${[...joins.values()].map((j) => ` ${j.sql}`).join('')} WHERE ${conj(when, ...kept, built === undefined ? search : built.match)}`;
@@ -2289,6 +2443,12 @@ export const compile = Effect.fn('Store.compile')(function* (
 		limit,
 		hash: h,
 		keys: keys.length,
+		ways: [
+			...new Set<Way>([
+				...(crossed?.map(({ as }) => as) ?? []),
+				...(b.tested ? (['member', 'walk'] as const) : [])
+			])
+		],
 		dependencies: b.dependencies()
 	};
 	return compiled;
@@ -2317,7 +2477,7 @@ export const compile_gets = Effect.fn('Store.compile_gets')(function* (
 		`${id.pg}[]`,
 		{ kind: 'gets_ids', pg: id.pg }
 	);
-	b.few = true;
+	b.few = fewRows({ named: true, pinned: false });
 	const found = `${b.from(c.model.name)} ${a} WHERE ${conj(`${a}."id" = ANY(${list})`, yield* scope(b, c, a, lv))}`;
 	b.few = false;
 	const rows = rowsOf(b, c, select, a, found);
@@ -2518,6 +2678,7 @@ const aggregate = Effect.fnUntraced(function* (
 			limit: null,
 			hash: '',
 			keys: 0,
+			ways: [],
 			dependencies: b.dependencies()
 		};
 		return compiled;
@@ -2543,6 +2704,7 @@ const aggregate = Effect.fnUntraced(function* (
 		limit,
 		hash: h,
 		keys: groups.length,
+		ways: [],
 		dependencies: b.dependencies()
 	};
 	return compiled;
@@ -2556,36 +2718,22 @@ export const rebind_params = Effect.fnUntraced(function* (
 	const encode = (v: Json): Json => (v !== null && typeof v === 'object' ? JSON.stringify(v) : v);
 	const bindField = (
 		raw: Json,
-		t: { readonly name: string; readonly pg: string; readonly email: boolean },
+		t: Bound,
 		arrayExpr: boolean
-	): Fx<{ readonly ok: true; readonly value: Json } | { readonly ok: false }> => {
-		const p = comparable(raw);
-		if (p !== null && t.pg === 'uuid' && (typeof p !== 'string' || !UUID_PATTERN.test(p)))
-			return invalid(`'${t.name}' takes an id`);
-		const bound: Json =
-			t.pg === 'jsonb' && p !== null
-				? JSON.stringify(p)
-				: t.email && typeof p === 'string'
-					? p.toLowerCase()
-					: p;
-		if ((t.pg.endsWith('[]') && EffectArray.isArray(bound)) !== arrayExpr)
-			return Effect.succeed({ ok: false });
-		return Effect.succeed({ ok: true, value: encode(bound) });
-	};
+	): Fx<{ readonly ok: true; readonly value: Json } | { readonly ok: false }> =>
+		Effect.map(fieldParam(raw, t), (bound) =>
+			(t.pg.endsWith('[]') && EffectArray.isArray(bound)) !== arrayExpr
+				? { ok: false }
+				: { ok: true, value: encode(bound) }
+		);
 	const bindIn = (
 		raw: Json,
-		t: { readonly name: string; readonly pg: string; readonly email: boolean },
+		t: Bound,
 		arrayExpr: boolean
-	): Fx<{ readonly ok: true; readonly value: Json } | { readonly ok: false }> => {
-		const list = (EffectArray.isArray<typeof raw>(raw) ? raw : raw === null ? [] : [raw]).map((x) =>
-			comparable(x)
+	): Fx<{ readonly ok: true; readonly value: Json } | { readonly ok: false }> =>
+		Effect.map(listParam(raw, t), (list) =>
+			arrayExpr ? { ok: true, value: encode(list) } : { ok: false }
 		);
-		if (t.pg === 'uuid' && list.some((x) => typeof x !== 'string' || !UUID_PATTERN.test(x)))
-			return invalid(`'${t.name}' takes ids`);
-		const out: Json = t.email ? list.map((v) => String(v).toLowerCase()) : list;
-		if (arrayExpr !== true) return Effect.succeed({ ok: false });
-		return Effect.succeed({ ok: true, value: encode(out) });
-	};
 	const params: Json[] = [];
 	for (const spec of specs) {
 		switch (spec.kind) {
@@ -2674,7 +2822,7 @@ export const grant_sql = Effect.fn('Store.grant_sql')(function* (
 		b = new Build(cat, options),
 		a = b.alias();
 	const normalized = normalizePredicate(p);
-	b.few = pinned(normalized);
+	b.few = fewRows({ pinned: pinned(normalized) });
 	return yield* b.sql(
 		`SELECT ${a}."id" AS id FROM ${b.from(c.model.name)} ${a} WHERE ${yield* pred(b, c, a, normalized, RAW)} ORDER BY ${a}."id"`
 	);
@@ -2690,8 +2838,7 @@ export const where_sql = Effect.fn('Store.where_sql')(function* (
 	const { c, b, lv } = yield* start(cat, model, options, query);
 	const a = b.alias();
 	const normalized = normalizePredicate(p);
-	// rows named by id, or a write's images (`sources`), are few: each is tested through the hops it crosses
-	b.few = pinned(normalized) || options.sources !== undefined;
+	b.few = fewRows({ pinned: pinned(normalized), staged: options.sources !== undefined });
 	return yield* b.sql(
 		`SELECT ${a}."id" AS id FROM ${b.from(c.model.name)} ${a} WHERE ${conj(yield* scope(b, c, a, lv), yield* pred(b, c, a, normalized, lv))} ORDER BY ${a}."id"`
 	);

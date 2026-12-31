@@ -16,7 +16,11 @@ import type { makeConversations } from './conversation.ts';
 export type NotifySubscription = { readonly channels: readonly string[] };
 
 export const makeNotices = (
-	{ manifest, db, sms }: {
+	{
+		manifest,
+		db,
+		sms
+	}: {
 		readonly manifest: EngineManifest;
 		readonly db: TenantDbShape;
 		readonly sms: boolean;

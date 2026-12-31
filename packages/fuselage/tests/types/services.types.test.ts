@@ -185,6 +185,7 @@ is<Eq<Args<IdentityShape['authority']>, [holder: Holder, key?: string | undefine
 
 // ── live: publish stays synchronous; a connection is a stream ──
 is<Eq<LiveShape['publish'], (captured: readonly Captured[]) => number>>();
+is<Eq<LiveShape['lost'], Effect.Effect<void>>>();
 is<Eq<Answer<LiveShape['connect']>, Stream.Stream<Frame>>>();
 is<Eq<Args<LiveShape['register']>, [conn: string, view: string, read: LiveView]>>();
 is<Eq<Answer<LiveShape['register']>, Effect.Effect<void, EngineError>>>();

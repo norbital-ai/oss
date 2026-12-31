@@ -22,20 +22,21 @@ import { ApprovalRoute } from '../../protocol/approval-flow.ts';
 import { compareFlows, stepGates } from '../approvals/snapshot.ts';
 import { approvable, holders, type Holder } from '../approvals/lock.ts';
 import { teamGraph, teamPolicies } from '../identity/graph.ts';
-import {
-	LIMITS,
-	type Authority,
-	type Bindings,
-	type Outcome,
-	type RowData,
-	type WriteArm
-} from '../contracts.ts';
+import { LIMITS, type Authority, type Bindings, type Outcome, type RowData } from '../contracts.ts';
 import { storedChanges } from '../db/stored.ts';
 import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import type { EngineError } from '../errors.ts';
-import { layered } from '../manifest.ts';
+import { layered, type EngineManifest } from '../manifest.ts';
+import { admitAct, needsOf, type Judged, type Need, type Weighed } from './admission.kernel.ts';
 import { layerPath, stateStamps, withDefaults, type Item } from './flatten.ts';
-import { readRows, storedTrees, transformBridge, wireRows } from './rows.ts';
+import {
+	readableBy,
+	readRows,
+	storedTrees,
+	transformBridge,
+	wireRows,
+	writableBy
+} from './rows.ts';
 import {
 	actionOf,
 	changeDepth,
@@ -51,13 +52,12 @@ import {
 	named,
 	record,
 	refused,
+	stateField,
 	treeSelect,
 	writeTree,
 	type Admitted,
 	type CheckArm,
-	type Judged,
 	type Judgement,
-	type Need,
 	type PlanInput,
 	type PreparedPlan,
 	type Probe,
@@ -88,100 +88,162 @@ const forbidden = (need: Need | undefined, message: string): Outcome => ({
 });
 
 /**
- * Before any guest code: every (path, column) the batch writes, and every child path it acts on, must be named
- * by one of the root's arms of that verb (a `with` child is written through its root's access point, never its own);
- * the arms naming all of them admit the batch.
+ * The act's one admission point, before any guest code: every change as it is resolved (`pre` holds the row an upsert
+ * found), a `with` child through its root's access point, weighed by `admitAct` (`admission.kernel.ts`). It answers the
+ * arms that admit each verb's whole batch (an administrator holds every grant: none), or the refusal of the first grant
+ * the act lacks.
  */
 export function admit(
+	m: EngineManifest,
 	cat: Catalog,
 	auth: Authority,
 	root: string,
 	items: readonly Item[],
-	pre: ReadonlyMap<string, RowData>
-): Admitted | Outcome {
-	const verbs = new Map<Json, Judged>();
-	for (const item of items)
-		if (item.parent === undefined)
-			verbs.set(item.change.path[0] ?? null, actionOf(item.change, pre));
-	const needs = new Map<Judged, Need[]>();
-	for (const item of items) {
+	pre: ReadonlyMap<string, RowData>,
+	scope: {
+		readonly visibility: ReadonlyMap<string, boolean>;
+		readonly writable: ReadonlyMap<string, boolean>;
+	}
+): Admitted | undefined | Outcome {
+	const changes = items.map((item): Weighed & { readonly item: Item } => {
 		const c = item.change,
-			at = c.path[0] ?? null;
-		const verb = verbs.get(at) ?? actionOf(c, pre);
-		const list = needs.get(verb) ?? [];
-		needs.set(verb, list);
-		const need: Need = {
+			row = pre.get(k(c.model, named(c))),
+			verb = actionOf(c, pre),
+			state = stateField(m, c.model),
+			many = cat.models.get(c.model)?.many;
+		const next =
+			c.op === 'delete' ? undefined : (c.op === 'update' ? c.set : c.values)[state ?? ''];
+		const unread = item.refs.find((ref) => {
+			const target = pre.get(k(ref.to, ref.id));
+			return target === undefined || !readableBy(auth, ref.to, target, scope.visibility);
+		});
+		return {
+			item,
+			op: c.op,
+			row: c.path[0] ?? null,
+			nested: item.parent !== undefined,
+			taken: item.belongs === 'free',
 			path: layerPath(root, c.path),
-			...(typeof at === 'number' ? { row: at } : {})
+			// an administrator's arms are never asked: what the change differs in is left untold
+			fields:
+				auth.admin || c.op === 'delete'
+					? []
+					: suppliedChanges(cat, item, row ?? null).filter(
+							(field) => field !== item.parent?.fk && many?.has(field) !== true
+						),
+			...(row === undefined
+				? {}
+				: {
+						stored: {
+							readable: readableBy(auth, c.model, row, scope.visibility),
+							reachable: verb === 'create' || writableBy(auth, verb, c.model, row, scope.writable),
+							// A child its parent names is that parent's (an upsert by id that found its row too). One a link
+							// takes in is free: no parent's yet, this one's already, or a row the writer may itself update,
+							// as a change of its parent made on the child would ask.
+							held:
+								item.parent === undefined ||
+								row[item.parent.fk] === item.parent.id ||
+								(item.belongs === 'free' &&
+									((row[item.parent.fk] ?? null) === null ||
+										writableBy(auth, 'update', c.model, row, scope.writable)))
+						}
+					}),
+			...(unread === undefined ? {} : { unread }),
+			// (an upsert that keeps the row it finds writes none of its values: it moves no state)
+			...(state === undefined ||
+			typeof next !== 'string' ||
+			row === undefined ||
+			(c.op === 'upsert' && c.on_conflict === 'keep')
+				? {}
+				: { move: { field: state, from: String(row[state]), to: next } })
 		};
-		if (item.parent !== undefined) list.push(need);
-		if (c.op === 'delete') continue;
-		const many = cat.models.get(c.model)?.many;
-		for (const field of suppliedChanges(cat, item, pre.get(k(c.model, named(c))) ?? null))
-			if (field !== item.parent?.fk && many?.has(field) !== true) list.push({ ...need, field });
-	}
-	const out: { [verb in Judged]?: readonly CheckArm[] } = {};
-	for (const [verb, list] of needs) {
-		if (verb === 'delete') {
-			const arms = auth.models[root]?.delete ?? [];
-			if (arms.length === 0)
-				return forbidden(list[0], `You may not delete ${root}: ${held(auth)}.`);
-			out.delete = arms;
-			continue;
+	});
+	const grants = auth.models[root];
+	const result = admitAct({
+		admin: auth.admin,
+		moves: grants?.moves,
+		arms: {
+			create: grants?.create ?? [],
+			update: grants?.update ?? [],
+			delete: grants?.delete ?? []
+		},
+		changes
+	});
+	if ('refused' in result) {
+		const no = result.refused;
+		switch (no.why) {
+			case 'verb':
+				return forbidden(no.need, `You may not ${no.verb} ${root}: ${held(auth)}.`);
+			case 'outside':
+				return forbidden(
+					no.need,
+					no.need.field === undefined
+						? `You may not change ${no.need.path}.`
+						: `You may not write ${no.need.field} of ${no.need.path}.`
+				);
+			case 'split':
+				return forbidden(
+					no.need,
+					'No one policy admits this whole change; split it into smaller acts.'
+				);
 		}
-		const arms = auth.models[root]?.[verb] ?? [];
-		const first = arms[0];
-		if (first === undefined)
-			return forbidden(list[0], `You may not ${verb} ${root}: ${held(auth)}.`);
-		const covers = (arm: WriteArm, need: Need) =>
-			need.field === undefined
-				? Object.hasOwn(arm.columns, need.path)
-				: (arm.columns[need.path]?.includes(need.field) ?? false);
-		const outside = list.find((need) => !arms.some((arm) => covers(arm, need)));
-		if (outside !== undefined)
-			return forbidden(
-				outside,
-				outside.field === undefined
-					? `You may not change ${outside.path}.`
-					: `You may not write ${outside.field} of ${outside.path}.`
-			);
-		const admitting = arms.filter((arm) => list.every((need) => covers(arm, need)));
-		if (admitting.length === 0)
-			return forbidden(
-				list.find((need) => !covers(first, need)),
-				'No one policy admits this whole change; split it into smaller acts.'
-			);
-		if (verb === 'create' && root === 'sys_integration') {
-			const actor = auth.actor;
-			const personalOk =
-				actor.kind === 'member' &&
-				!actor.external &&
-				items.every((item) => {
-					const c = item.change;
-					if (
-						item.parent !== undefined ||
-						c.model !== 'sys_integration' ||
-						actionOf(c, pre) !== 'create'
-					)
-						return true;
-					const values = c.op === 'create' || c.op === 'upsert' ? c.values : {};
-					return (
-						values['owner'] === actor.id &&
-						typeof values['integration'] === 'string' &&
-						auth.capabilities.personal_connections.includes(values['integration'])
-					);
-				});
-			if (!personalOk) {
-				const remaining = admitting.filter((arm) => arm.policy !== PERSONAL_CONNECTIONS);
-				if (remaining.length === 0)
-					return forbidden(list[0], 'You may only connect your own allowed personal integrations.');
-				out[verb] = remaining;
-				continue;
-			}
+		const c = no.change.item.change;
+		switch (no.why) {
+			case 'missing':
+				return missing_record(c.path);
+			case 'elsewhere':
+				return refused('not_found', 'The record does not belong here.', c.path);
+			case 'link':
+				return refused(
+					'not_found',
+					`No readable ${no.unread.to} has this id: whoever writes this link must be able to read it.`,
+					[...c.path, no.unread.field]
+				);
+			case 'move':
+				return refused('forbidden', `You may not move ${no.move.field} to '${no.move.to}'.`, [
+					...c.path,
+					no.move.field
+				]);
 		}
-		out[verb] = admitting;
+		// outside what a policy that grants this write reads: the same words as outside its `where`
+		const verb = actionOf(c, pre);
+		const key =
+			verb === 'create'
+				? undefined
+				: grants?.[verb].find((arm) => arm.refuse !== undefined)?.refuse;
+		return key === undefined
+			? refused('forbidden', 'You may not change this record.', c.path)
+			: { ...refused('refused', message_text(m.messages, key), c.path), key };
 	}
-	return out;
+	const admitted = result.admitted;
+	if (admitted?.create === undefined || root !== 'sys_integration') return admitted;
+	const actor = auth.actor;
+	const personalOk =
+		actor.kind === 'member' &&
+		!actor.external &&
+		items.every((item) => {
+			const c = item.change;
+			if (
+				item.parent !== undefined ||
+				c.model !== 'sys_integration' ||
+				actionOf(c, pre) !== 'create'
+			)
+				return true;
+			const values = c.op === 'create' || c.op === 'upsert' ? c.values : {};
+			return (
+				values['owner'] === actor.id &&
+				typeof values['integration'] === 'string' &&
+				auth.capabilities.personal_connections.includes(values['integration'])
+			);
+		});
+	if (personalOk) return admitted;
+	const remaining = admitted.create.filter((arm) => arm.policy !== PERSONAL_CONNECTIONS);
+	return remaining.length === 0
+		? forbidden(
+				needsOf(changes).get('create')?.[0],
+				'You may only connect your own allowed personal integrations.'
+			)
+		: { ...admitted, create: remaining };
 }
 
 const VerdictSchema = Schema.Union([

@@ -19,7 +19,8 @@ import assert from 'node:assert/strict';
 import type { Json } from '@norbital-ai/store';
 import type { Value } from '@norbital-ai/store/kind';
 import type { ApprovalView, HistoryEntry } from '../src/client/contract.ts';
-import type { RecordCapabilities } from '../src/record/types.ts';
+import type { RecordCapabilities, RecordView } from '../src/record/types.ts';
+import { carried_contexts, open_record } from '../src/record/navigation.ts';
 import type { Row } from '../src/model/types.ts';
 import type { KindsHost } from '../src/kinds/context.ts';
 import type { ViewPart } from './view-harness.svelte';
@@ -28,7 +29,7 @@ import type { Outcome as WireOutcome } from '../../fuselage/build/protocol/schem
 import { it, afterEach } from '@effect/vitest';
 import { vi } from 'vitest';
 import { settle } from './settle.ts';
-const { flushSync, mount, unmount } = await import('svelte');
+const { createRawSnippet, flushSync, mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: RecordShell } = await import('../src/record/RecordShell.svelte');
 const { default: FooterHarness } = await import('./record-footer-harness.svelte');
@@ -1193,6 +1194,48 @@ it.live('a routed create settles pending approval and opens the record it commit
 		yield* browser(() => settle());
 		assert.deepEqual(acts, ['jobs.create']);
 		assert.deepEqual(new URL(location.href).searchParams.getAll('record'), ['jobs/candidate']);
+	})
+);
+
+it.live('a create tells its view what it was opened with, and still does after a reload', () =>
+	browser(async () => {
+		const { fuselage } = await fake(null);
+		const told = async (context: ReadonlyMap<unknown, unknown> | undefined) => {
+			const target = document.body.appendChild(document.createElement('div'));
+			const app = mount(Harness, {
+				target,
+				context: context === undefined ? undefined : new Map(context),
+				props: {
+					fuselage,
+					catalog: { jobs: { ...catalog.jobs, create: { columns: ['title', 'crew'] } } },
+					part: 'record',
+					view: RecordShell,
+					props: {
+						of: 'jobs',
+						mode: 'create',
+						children: createRawSnippet<[RecordView]>((view) => ({
+							render: () => {
+								const now = view();
+								return `<p data-told>${now.mode === 'create' ? JSON.stringify(now.values) : ''}</p>`;
+							}
+						}))
+					}
+				}
+			});
+			await settle();
+			const text = textOf(element(target, '[data-told]'));
+			await unmount(app);
+			target.remove();
+			return text;
+		};
+		mounted.push(async () => history.replaceState(null, '', '/'));
+		history.replaceState(null, '', '/');
+		open_record('jobs', 'new', { values: { crew: 'B' } });
+		assert.equal(await told(carried_contexts('jobs', 'new')), '{"crew":"B"}');
+		// a reload keeps the history entry, never the opener's contexts
+		assert.equal(await told(undefined), '{"crew":"B"}');
+		open_record('jobs', 'new');
+		assert.equal(await told(carried_contexts('jobs', 'new')), '{}');
 	})
 );
 
@@ -2790,58 +2833,63 @@ it.live(
 
 			assert.ok(target.querySelector('[data-record-head] [data-view=approval-outcome]'));
 			assert.ok(target.querySelector('[data-history-invalid]'));
-			assert.match(textOf(element<HTMLElement>(target, '[data-history-field=retired]')), /Archived value/);
+			assert.match(
+				textOf(element<HTMLElement>(target, '[data-history-field=retired]')),
+				/Archived value/
+			);
 			assert.equal(target.querySelector('[data-field=title]'), null);
 		})
 );
 
-it.live('fixated open approval mode disables history scrubbing while keeping decision controls', () =>
-	browser(async () => {
-		const { fuselage } = await fake(LIVE, [
-			{
-				id: 'open-pinned',
-				action: 'update',
-				status: 'Pending',
-				records: [
-					{
-						model: 'jobs',
-						id: 'j1',
-						op: 'update',
-						changes: [{ field: 'crew', before: 'A', after: 'B' }]
-					}
-				],
-				moves: [{ decision: 'approve', reason: 'optional' }]
-			}
-		]);
-		const target = document.body.appendChild(document.createElement('div'));
-		const app = mount(Harness, {
-			target,
-			props: {
-				fuselage,
-				catalog,
-				part: 'record',
-				view: RecordShell,
-				props: { of: 'jobs', id: 'j1', approval: 'open-pinned' }
-			}
-		});
-		mounted.push(async () => {
-			await unmount(app);
-			target.remove();
-		});
-		await settle();
+it.live(
+	'fixated open approval mode disables history scrubbing while keeping decision controls',
+	() =>
+		browser(async () => {
+			const { fuselage } = await fake(LIVE, [
+				{
+					id: 'open-pinned',
+					action: 'update',
+					status: 'Pending',
+					records: [
+						{
+							model: 'jobs',
+							id: 'j1',
+							op: 'update',
+							changes: [{ field: 'crew', before: 'A', after: 'B' }]
+						}
+					],
+					moves: [{ decision: 'approve', reason: 'optional' }]
+				}
+			]);
+			const target = document.body.appendChild(document.createElement('div'));
+			const app = mount(Harness, {
+				target,
+				props: {
+					fuselage,
+					catalog,
+					part: 'record',
+					view: RecordShell,
+					props: { of: 'jobs', id: 'j1', approval: 'open-pinned' }
+				}
+			});
+			mounted.push(async () => {
+				await unmount(app);
+				target.remove();
+			});
+			await settle();
 
-		assert.equal(
-			textOf(element<HTMLElement>(target, '[data-field=crew] [data-before]')).trim(),
-			'A'
-		);
-		assert.ok(target.querySelector('button[data-decision=approve]'));
-		element<HTMLButtonElement>(target, '[data-timeline-trigger]').click();
-		await settle();
-		element<HTMLElement>(
-			document,
-			'[data-record-timeline] [data-history-revision="2"] [data-toggle]'
-		).click();
-		await settle();
-		assert.equal(document.querySelector('[data-record-timeline] [data-show-version]'), null);
-	})
+			assert.equal(
+				textOf(element<HTMLElement>(target, '[data-field=crew] [data-before]')).trim(),
+				'A'
+			);
+			assert.ok(target.querySelector('button[data-decision=approve]'));
+			element<HTMLButtonElement>(target, '[data-timeline-trigger]').click();
+			await settle();
+			element<HTMLElement>(
+				document,
+				'[data-record-timeline] [data-history-revision="2"] [data-toggle]'
+			).click();
+			await settle();
+			assert.equal(document.querySelector('[data-record-timeline] [data-show-version]'), null);
+		})
 );

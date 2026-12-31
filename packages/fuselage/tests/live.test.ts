@@ -28,12 +28,8 @@ import type { Authority, Captured, EngineActor } from '../src/engine/contracts.t
 import { LIVE, LiveHubLive } from '../src/engine/live/hub.ts';
 import { NoDb } from './support/no-db.ts';
 import { imageOps } from '../src/engine/live/patch.ts';
-import {
-	create_fuselage,
-	patched,
-	type FuselageConfig,
-	type SyncStatus
-} from '../src/page/fuselage.ts';
+import { patched } from '../src/engine/live/patch.kernel.ts';
+import { create_fuselage, type FuselageConfig, type SyncStatus } from '../src/page/fuselage.ts';
 import { liveStream, type EventSourceLike } from '../src/page/stream.ts';
 import { FuselageError } from '../src/protocol/errors.ts';
 import type { RecordCapabilities } from '../src/protocol/record-contracts.ts';
@@ -761,7 +757,7 @@ describe('engine/live: routing on pre- and post-images', () => {
 	);
 
 	it.effect(
-		'commits coalesce per lane batch: one patch per view, no read, stamped with the batch sequence, then `v`',
+		'commits coalesce per lane batch: one patch per view, no read, stamped with the batch sequence, and no frame repeating it',
 		() =>
 			Effect.gen(function* () {
 				const { hub, frames, asked, connect } = yield* setup(() => page());
@@ -779,8 +775,14 @@ describe('engine/live: routing on pre- and post-images', () => {
 				yield* hub.settled;
 				yield* TestClock.adjust(0);
 				expect(asked).toHaveLength(0);
-				expect(frames.map((f) => f.t)).toEqual([expect.stringMatching(/^(delta|answer)$/), 'v']);
-				expect(frames[1]).toEqual({ t: 'v', v: 2 });
+				expect(frames).toEqual([
+					expect.objectContaining({ t: expect.stringMatching(/^(delta|answer)$/), v: 2 })
+				]);
+				// whoever wrote asks for the position: the frame has carried it, and nothing says it again
+				yield* hub.reached(admin);
+				yield* hub.settled;
+				yield* TestClock.adjust(0);
+				expect(frames).toHaveLength(1);
 				expect(held(frames, 'all', page())).toEqual(
 					page({ id: 'o1', title: 'desk' }, { id: 'o2', title: 'desk' })
 				);
@@ -2920,12 +2922,13 @@ describe("engine/live: a read request's named roots", () => {
 				expect(serialized.some((text) => text.includes(O(3)))).toBe(true);
 				for (const n of [1, 4, 5, 6, 7])
 					expect(serialized.some((text) => text.includes(O(n)))).toBe(false);
-				// the size moved op by op equals the same image measured whole, as a fresh registration of the read measures it
+				// the size moved op by op equals the same image measured whole, as a fresh registration of the read measures
+				// it: the two views then hold one answer, which the cell counts once
 				const tracked = yield* g.hub.retained;
 				yield* g.hub.register(g.conn, 'measured', { read: g.request });
 				yield* TestClock.adjust(0);
 				expect(held(g.frames, 'measured')).toEqual(held(g.frames, 'group'));
-				expect(yield* g.hub.retained).toBe(2 * tracked);
+				expect(yield* g.hub.retained).toBe(tracked);
 			})
 	);
 

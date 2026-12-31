@@ -1,11 +1,13 @@
 // Direct-import formal verification of production `patch.kernel.ts`. Two machines, one at a time:
 // 1. A view's answer: concurrent read/patch races against `readVersion` CAS, memory budget enforcement
-//    (`retained <= cellBytes`), partial-image column-diff routing, patch-vs-refetch thresholds and wire frame selection.
+//    (`retained <= cellBytes`; `patch.budget.verify.tla.ts` holds what the cell counts), partial-image column-diff
+//    routing, patch-vs-refetch thresholds and wire frame selection: no frame longer than the answer.
 // 2. A page (`open`): three rows, a filter, an order with ties, a limit, a count and a layer only a read tells, on each
 //    kind of page a view holds, under commits alone and two in a batch. After each batch the patched page, and the page a
 //    client makes of the coalesced ops, are the page a fresh read answers, or the decision was to read again; and a page
 //    that has room for what comes in is never read again.
 // And `coalesceOps`: ops on two rows of a page leave a client the page they leave it uncoalesced.
+// The client is the page's own applier (`patched`), never a copy of it.
 import {
 	captureTouchesColumns,
 	changedSince,
@@ -19,6 +21,7 @@ import {
 	jsonEqual,
 	nextAfter,
 	ownChange,
+	patched,
 	rereadsWhole,
 	rowPlace,
 	selectWireDelivery,
@@ -85,28 +88,8 @@ const toPatchOp = (step: OpStep): PatchOp => {
 	}
 };
 
-const isJsonRecord = (v: Json): v is { readonly [k: string]: Json } =>
+const isJsonRecord = (v: Json | undefined): v is { readonly [k: string]: Json } =>
 	typeof v === 'object' && v !== null && !Array.isArray(v);
-
-const applyOpsToRow = (
-	ops: readonly PatchOp[]
-): { readonly row: Record<string, Json> | null; readonly total: number } => {
-	let row: Record<string, Json> | null = { id: 'r1', a: 0 };
-	let total = 0;
-	for (const op of ops) {
-		if (op.op === 'patch' && row !== null && row['id'] === op.id) {
-			row = { ...row, ...op.set };
-			for (const k of op.unset ?? []) delete row[k];
-		} else if (op.op === 'upsert' && isJsonRecord(op.row)) {
-			row = { ...op.row };
-		} else if (op.op === 'remove' && row !== null && row['id'] === op.id) {
-			row = null;
-		} else if (op.op === 'meta' && op.key === 'total' && typeof op.value === 'number') {
-			total = op.value;
-		}
-	}
-	return { row, total };
-};
 
 export function startFullRead() {
 	if (mode !== 'closed') return;
@@ -115,7 +98,11 @@ export function startFullRead() {
 	inflightTicket = readVersion === 1 ? 1 : readVersion === 2 ? 2 : 3;
 }
 
-type PutMode = 'delta_small' | 'delta_large' | 'full_unchanged' | 'full_changed';
+/**
+ * A patch whose ops are shorter or longer than the answer; a re-read that changed nothing, a little (its image's ops are
+ * no longer than it), or most of it.
+ */
+type PutMode = 'delta_small' | 'delta_large' | 'full_unchanged' | 'full_changed' | 'full_far';
 
 export function completePut(useStaleTicket: boolean, nextBytes: 4 | 12, modeKind: PutMode) {
 	if (mode !== 'closed') return;
@@ -131,8 +118,8 @@ export function completePut(useStaleTicket: boolean, nextBytes: 4 | 12, modeKind
 		sameView: viewAlive,
 		currentVersion: readVersion,
 		expectedVersion: expected,
-		nextBytes,
-		currentViewBytes: viewBytes,
+		next: { bytes: nextBytes, others: 0 },
+		current: viewBytes === 0 ? undefined : { bytes: viewBytes, others: 0 },
 		totalRetainedBytes: retainedBytes,
 		maxSubscriptionBytes: MAX_SUB,
 		maxCellBytes: MAX_CELL
@@ -146,21 +133,28 @@ export function completePut(useStaleTicket: boolean, nextBytes: 4 | 12, modeKind
 		if (readVersion < 3) readVersion = decision.nextVersion;
 		hasValue = true;
 		inflightTicket = 0;
+		const frames = {
+			delta: deltaSmall ? 50 : 200,
+			image_delta: deltaSmall ? 100 : 101,
+			answer: 100
+		};
 		const mode = selectWireDelivery({
 			isDelta,
 			hasPreviousValue: hadPrev,
 			unchanged,
 			reusableKnownHash: !hadPrev && !isDelta,
 			hasArrivals: false,
-			deltaFrameBytes: deltaSmall ? 50 : 200,
-			answerBoundBytes: 100,
-			imageOpsCarried: true,
-			imageOpsBytes: deltaSmall ? 50 : 200,
-			fullTextBytes: 100
+			deltaFrameBytes: frames.delta,
+			imageFrameBytes: frames.image_delta,
+			answerFrameBytes: frames.answer
 		});
 		if (unchanged && mode !== 'skip') deliveryViolated = true;
 		if (!unchanged && isDelta && deltaSmall && mode !== 'delta') deliveryViolated = true;
 		if (!unchanged && isDelta && !deltaSmall && mode !== 'answer') deliveryViolated = true;
+		// no frame is longer than the answer, and a re-read image goes as its ops wherever they are no longer
+		if (mode !== 'skip' && mode !== 'same' && frames[mode] > frames.answer) deliveryViolated = true;
+		if (!unchanged && !isDelta && hadPrev && (mode === 'image_delta') !== deltaSmall)
+			deliveryViolated = true;
 	} else if (decision.kind === 'drop_error') {
 		retainedBytes -= viewBytes;
 		viewBytes = 0;
@@ -180,8 +174,10 @@ export function checkColumnDiffRouting(partialNew: boolean, watchedChanged: bool
 	}
 }
 
+/** Two ops on a page's one row and its count, where a page takes them in turn, leave it the page their coalesced ops do. */
 export function checkCoalesce(a: OpStep) {
 	if (hasValue || mode !== 'closed') return;
+	const start: Json = { rows: [{ id: 'r1', a: 0 }], total: 0 };
 	for (const b of ['patch_a1', 'patch_b2', 'unset_a', 'upsert_r1', 'remove_r1'] as const) {
 		const rawOps: PatchOp[] = [
 			toPatchOp(a),
@@ -189,42 +185,23 @@ export function checkCoalesce(a: OpStep) {
 			{ op: 'meta', path: [], key: 'total', value: 1 },
 			{ op: 'meta', path: [], key: 'total', value: 2 }
 		];
-		const coalesced = coalesceOps(rawOps);
-		if (JSON.stringify(applyOpsToRow(rawOps)) !== JSON.stringify(applyOpsToRow(coalesced))) {
+		const raw = patched(start, rawOps, 'page');
+		if (raw !== undefined && !jsonEqual(raw, patched(start, coalesceOps(rawOps), 'page')))
 			coalesceDiverged = true;
-		}
 	}
 }
 
-/** The rows a page's client makes of `ops`; `undefined`: an op names a row it does not hold, or a place past its last. */
+/** The rows a page's client makes of `ops`, and the keys beside them; `undefined`: an op does not fit what it holds. */
 const received = (
 	rows: readonly Row[],
 	ops: readonly PatchOp[],
-	metas: Record<string, Json> = {}
-): readonly Row[] | undefined => {
-	let held = [...rows];
-	for (const op of ops) {
-		if (op.op === 'meta') {
-			metas[op.key] = op.value;
-			continue;
-		}
-		if (op.op === 'unset') return undefined;
-		const id = op.op !== 'upsert' ? op.id : isJsonRecord(op.row) ? op.row['id'] : undefined;
-		const at = held.findIndex((row) => row['id'] === id);
-		const was = held[at];
-		if (op.op === 'upsert') {
-			held = held.filter((row) => row['id'] !== id);
-			if (op.index > held.length || !isJsonRecord(op.row)) return undefined;
-			held.splice(op.index, 0, op.row);
-		} else if (was === undefined) return undefined;
-		else if (op.op === 'remove') held.splice(at, 1);
-		else {
-			const next: Record<string, Json> = { ...was, ...op.set };
-			for (const key of op.unset ?? []) delete next[key];
-			held[at] = next;
-		}
-	}
-	return held;
+	metas: { readonly [key: string]: Json } = {}
+): { readonly [key: string]: Json; readonly rows: readonly Row[] } | undefined => {
+	const page = patched({ ...metas, rows }, ops, 'page');
+	const held = isJsonRecord(page) ? page['rows'] : undefined;
+	return isJsonRecord(page) && Array.isArray(held) && held.every(isJsonRecord)
+		? { ...page, rows: held }
+		: undefined;
 };
 
 type Turn = 'first' | 'last' | 'drop' | 'edit';
@@ -268,13 +245,13 @@ export function checkCoalescedOrder(
 	] as const) {
 		const step = opOf(rows, turn, id, n);
 		ops.push(...step);
-		rows = received(rows, step) ?? [];
+		rows = received(rows, step)?.rows ?? [];
 	}
 	const got = received(
 		start,
 		coalesceOps(ops, (_path, id) => id !== 'y' && (id !== 'x' || holdsX))
 	);
-	if (got === undefined || !jsonEqual([...got], [...rows])) coalesceDiverged = true;
+	if (got === undefined || !jsonEqual([...got.rows], [...rows])) coalesceDiverged = true;
 }
 
 const DECIDING = new Set(['key']);
@@ -449,17 +426,16 @@ const flush = (captures: readonly Capture[]) => {
 		else page = { ...answer, next };
 	}
 	if (total !== answer.total || !jsonEqual([...rows], [...answer.rows])) pageDiverged = true;
-	const metas: Record<string, Json> = { next: start.next, total: start.total };
 	const got = received(
 		start.rows,
 		coalesceOps(ops, (_path, id) => held(id) !== undefined),
-		metas
+		{ next: start.next, total: start.total }
 	);
 	if (
 		got === undefined ||
-		!jsonEqual([...got], [...rows]) ||
-		metas['next'] !== next ||
-		metas['total'] !== total
+		!jsonEqual([...got.rows], [...rows]) ||
+		got['next'] !== next ||
+		got['total'] !== total
 	)
 		clientDiverged = true;
 };
@@ -517,13 +493,7 @@ export function checkRecord(was: 0 | 1 | 2, is: 0 | 1 | 2) {
 	const before = shown(was),
 		row = shown(is);
 	const ops = turnRecord(before, { id: 'a', row, before }, []);
-	let held: Json = before;
-	for (const op of ops ?? []) {
-		if (op.op === 'upsert') held = op.row;
-		else if (op.op === 'remove') held = null;
-		else held = received(isJsonRecord(held) ? [held] : [], [op])?.[0] ?? null;
-	}
-	if (ops === undefined || !jsonEqual(held, row)) pageDiverged = true;
+	if (ops === undefined || !jsonEqual(patched(before, ops, 'get'), row)) pageDiverged = true;
 	// a record, or a page's row, that is not as the commit found it is read again; so is one a layer's commit brings in
 	const other: Row = { id: 'a', z: 3 },
 		commit = { id: 'a', row, before, related: false, kept: () => false, sorts: () => true };
@@ -543,6 +513,33 @@ export function checkRecord(was: 0 | 1 | 2, is: 0 | 1 | 2) {
 		if (Object.keys(set).length !== Number(was !== is) || unset.length !== Number(was !== is))
 			pageDiverged = true;
 	}
+}
+
+/**
+ * A page refuses a delta holding an op that does not fit its image, whatever follows it: a row it does not hold, a
+ * place past its last row, a path that leads to no page, a `get` view's row at another place. It registers again.
+ */
+export function checkMisfit(held: boolean) {
+	if (hasValue || readVersion !== 1 || mode !== 'closed') return;
+	const page: Json = { orders: { rows: held ? [{ id: 'x', n: 0 }] : [], next: null } };
+	const fits: PatchOp = { op: 'upsert', path: ['orders'], index: 0, row: { id: 'z', n: 0 } };
+	const misfits: readonly PatchOp[] = [
+		{ op: 'remove', path: ['orders'], id: 'y' },
+		{ op: 'patch', path: ['orders'], id: 'y', set: { n: 1 } },
+		{ op: 'upsert', path: ['orders'], index: held ? 2 : 1, row: { id: 'y', n: 1 } },
+		{ op: 'upsert', path: ['lines'], index: 0, row: { id: 'y', n: 1 } },
+		{ op: 'unset', path: ['orders'], key: 'total' }
+	];
+	if (patched(page, [fits], 'page') === undefined) clientDiverged = true;
+	for (const misfit of misfits)
+		if (patched(page, [misfit, fits], 'page') !== undefined) clientDiverged = true;
+	const row: Json = held ? { id: 'x', n: 0 } : null;
+	if (
+		patched(row, [{ op: 'upsert', path: [], index: 1, row: { id: 'x', n: 1 } }], 'get') !==
+			undefined ||
+		patched(row, [{ op: 'remove', path: [], id: 'y' }], 'get') !== undefined
+	)
+		clientDiverged = true;
 }
 
 /** The halved search answers as reading every row in order does, wherever the rows up to the place can be told. */

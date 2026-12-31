@@ -311,3 +311,40 @@ test('a picker of approved rows still names a chosen row that waits for approval
 		target.remove();
 	}
 });
+
+test('a selected record is named as its read named it, not as the browser would from the fields it sees', async () => {
+	const target = document.body.appendChild(document.createElement('div'));
+	const app = mount(Harness, {
+		target,
+		props: {
+			query: () =>
+				Effect.succeed({
+					plans: {
+						// the reader does not see the title's record: the read alone can tell that from an empty reference
+						rows: [{ id: 'p1', title: null, working_title: 'Draft', $label: 'Algebra · 2027' }],
+						next: null
+					}
+				}),
+			catalog: {
+				plans: {
+					label: ['working_title'],
+					record_label: 'record.title.name != null ? record.title.name : record.working_title',
+					fields: { working_title: { kind: 'text' } }
+				}
+			},
+			part: 'picker',
+			view: Picker,
+			props: { of: 'plans', value: 'p1', readonly: true, on_change: () => {} }
+		}
+	});
+	try {
+		await vi.waitFor(() => {
+			flushSync();
+			assert.match(target.textContent ?? '', /Algebra · 2027/);
+		});
+		assert.doesNotMatch(target.textContent ?? '', /Draft/);
+	} finally {
+		await unmount(app);
+		target.remove();
+	}
+});

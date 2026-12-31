@@ -55,7 +55,7 @@ it('enables native browser audio from Test sound and keeps the settings usable o
 	}
 });
 
-it('lists a member\'s notification channels: one switch each, none where they have no address, and a code to link a chat account', async () => {
+it("lists a member's notification channels: one switch each, none where they have no address, and a code to link a chat account", async () => {
 	// a waiting code reads the channels again on the edge's runtime
 	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
 	try {

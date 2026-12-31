@@ -117,6 +117,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 	import Editor, { load_editor } from './lazy-editor.svelte';
 	import { actOutcome, notify } from '../actions/outcome.js';
 	import { label as title } from '@norbital-ai/store/label';
+	import { recordText } from './record-text.js';
 	import { claimFieldControl, cn, ui_text, use_controls } from '../primitives/utils.js';
 	import { Effect, Schedule, Schema } from 'effect';
 	import { fork, observe_once as queryState } from '../effect/index.js';
@@ -218,18 +219,20 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		return first === undefined ? [] : [first.text];
 	};
 	const t = ui_text();
-	// The shared record identifier: declared label, otherwise its stable id.
+	// The shared record identifier: what the read answered for it, else its declared label, otherwise its stable id.
 	const textOf = (row: { readonly [f: string]: Value }) =>
-		title(row, label === undefined ? (target?.record_label ?? []) : labels, (f, v) => {
-			const kind = target?.fields[f];
-			return kind === undefined
-				? String(v)
-				: format(kind, v, {
-						locale: host.locale,
-						zone: host.zone,
-						currency: kind.kind === 'money' ? currencyOf(kind, row, host.currency) : undefined
-					});
-		}) ?? t('none');
+		label === undefined
+			? recordText(target, row) || t('none')
+			: (title(row, labels, (f, v) => {
+					const kind = target?.fields[f];
+					return kind === undefined
+						? String(v)
+						: format(kind, v, {
+								locale: host.locale,
+								zone: host.zone,
+								currency: kind.kind === 'money' ? currencyOf(kind, row, host.currency) : undefined
+							});
+				}) ?? t('none'));
 
 	let query = $state('');
 	const options = queryState<Hit[], ReadError>(() => {

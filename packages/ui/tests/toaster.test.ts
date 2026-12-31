@@ -47,7 +47,10 @@ it('renders Markdown headings, tables, badges, links, and escapes raw HTML in to
 		flushSync();
 		const description = element<HTMLElement>(target, '[data-toast-description]');
 		await vi.waitFor(() => assert.equal(description.getAttribute('aria-busy'), null));
-		assert.equal(description.querySelector('h3')?.textContent?.trim(), 'Can no longer be fulfilled');
+		assert.equal(
+			description.querySelector('h3')?.textContent?.trim(),
+			'Can no longer be fulfilled'
+		);
 		assert.ok(description.querySelector('table') !== null, 'renders GFM table');
 		assert.equal(description.querySelector('strong')?.textContent, 'TR-1');
 		assert.deepEqual(

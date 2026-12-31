@@ -162,9 +162,7 @@ const fake = (host: Host): typeof globalThis.fetch => {
 				return Response.json({
 					outcome: {
 						kind: 'committed',
-						output: subscribed
-							? { subscribed: true, channels: ['Email'] }
-							: { subscribed: false },
+						output: subscribed ? { subscribed: true, channels: ['Email'] } : { subscribed: false },
 						records: []
 					},
 					v: 1

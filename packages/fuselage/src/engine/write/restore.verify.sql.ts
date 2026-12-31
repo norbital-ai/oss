@@ -31,5 +31,19 @@ export const cases = (_m: EngineManifest) => [
 			PAST,
 			ORDER
 		)
+	},
+	{
+		name: 'a read with its own recursive piece over the past row',
+		statement: overPastSql(
+			{
+				text: 'WITH RECURSIVE own AS (SELECT t.title FROM "past" t WHERE t.id = $1::uuid UNION SELECT title FROM own) SELECT title FROM own',
+				params: [ORDER]
+			},
+			'past',
+			'orders',
+			'uuid',
+			PAST,
+			ORDER
+		)
 	}
 ];

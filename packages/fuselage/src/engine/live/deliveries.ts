@@ -21,12 +21,13 @@ import type { Captured, RowData } from '../contracts.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import { syncs_of } from '../sync/index.ts';
-import { readSnapshot, visibleIn, type ReadSnapshot } from '../query/snapshot.ts';
+import { readSnapshot, type ReadSnapshot } from '../query/snapshot.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { SyncState, ViewPlan } from '../query/view.ts';
 import { storedRow, storedRowSql } from '../db/stored.ts';
 import type { SyncAt } from './patch.ts';
 import { touches, type Reads } from './fields.ts';
+import { visibleIn } from './flush.kernel.ts';
 
 /** Records judged at most this many back keep the snapshot they were judged at. */
 const JUDGED = 10_000;

@@ -19,6 +19,7 @@ import { images_port } from '@norbital-ai/host-api/node';
 import { manifest as baseManifest } from './engine-fixture.ts';
 import type { Authority, ModelAuthority, EngineActor } from '../src/engine/contracts.ts';
 import { exposure } from '../src/engine/access/exposure.ts';
+import { decode_acts } from '../src/engine/callables/parse.ts';
 import {
 	can_open,
 	cookie_names,
@@ -566,7 +567,6 @@ describe('exposure (the boot catalog ui reads)', () => {
 				};
 				expect(yield* exposure(em, auth)).toEqual({
 					jobs: {
-						audit: false,
 						label: ['title'],
 						label_paths: ['title'],
 						record_label: 'record.title',
@@ -579,6 +579,34 @@ describe('exposure (the boot catalog ui reads)', () => {
 						grants: { create: 'unsupported', update: 'allow', delete: 'unsupported' }
 					}
 				});
+			})
+	);
+	it.effect(
+		'a caller whose policy grants no history still learns a model is audited: the host takes no delete without its revision',
+		() =>
+			Effect.gen(function* () {
+				const jobs = em.exposures['jobs'];
+				if (jobs === undefined) throw new Error('Missing jobs exposure');
+				const source: EngineManifest = { ...em, exposures: { jobs: { ...jobs, delete: {} } } };
+				const auth: Authority = {
+					...member([]),
+					models: {
+						jobs: access({
+							read: { default: { jobs: [{ policy: 'p', where: TRUE }] } },
+							delete: [{ policy: 'p', check: false }]
+						})
+					}
+				};
+				const refused = yield* Effect.flip(
+					decode_acts(source, { 'jobs.delete': [{ target: { id: 'j1' } }] })
+				);
+				expect(refused.message).toContain('must carry a valid revision');
+				const told = (yield* exposure(source, auth))['jobs'];
+				expect(told?.delete).toBe(true);
+				expect(told?.audit).toBeUndefined();
+				// a system model has no audit columns, whoever asks
+				const system = (yield* exposure(source, { ...auth, admin: true }))['sys_integration'];
+				expect(system?.audit).toBe(false);
 			})
 	);
 	it.effect(
@@ -601,7 +629,6 @@ describe('exposure (the boot catalog ui reads)', () => {
 					models: { jobs: access({ read: { brief: { jobs: [{ policy: 'p', where: TRUE }] } } }) }
 				};
 				expect((yield* exposure(source, auth))['jobs']).toEqual({
-					audit: false,
 					label: ['title'],
 					label_paths: ['title'],
 					record_label: 'record.title',

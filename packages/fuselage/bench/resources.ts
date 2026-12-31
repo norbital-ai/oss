@@ -1,7 +1,8 @@
 // The resource benchmark: one in-process workspace per fixture size through the test kit (PGlite,
 // no host), consumers on its live hub, and a database that counts statements. Per scenario: CPU per operation, wall
 // p50/p95, statements, serialized live bytes, heap after a forced GC, live/fiber/handle counts after churn, and the work
-// an idle workspace does. `run.ts` runs it against `budget.json`; `tests/resources.integration.test.ts` asserts its
+// an idle workspace does. An edit is measured under one to five listeners of its page, under fifty and five hundred
+// (with the heap each keeps), and under fifty readers each in a scope of their own. `run.ts` runs it against `budget.json`; `tests/resources.integration.test.ts` asserts its
 // deterministic counts. CPU and latency budgets are in reference units (the machine's fixed JSON round trip), so one
 // budget file serves a laptop and a CI runner.
 import { createRequire } from 'node:module';
@@ -91,6 +92,16 @@ export const manifest = {
 				lines: { queries: { default: {} } },
 				settings: { queries: { default: {} }, create: {}, update: {} }
 			}
+		},
+		// every order, in a scope no two members share: no note names its reader
+		reader: {
+			audience: 'member',
+			description: 'Reads the orders whose note does not name them',
+			grants: {
+				orders: {
+					queries: { default: { scopes: { orders: { note: { ne: { var: 'actor.id' } } } } } }
+				}
+			}
 		}
 	},
 	automations: {},
@@ -139,7 +150,10 @@ const Written = Schema.Struct({
 	)
 });
 
-/** A workspace of `rows` orders, its live hub, a clerk who reads and edits them, and the database it counts. */
+/**
+ * A workspace of `rows` orders, its live hub, a clerk who reads and edits them, an administrator, and the database it
+ * counts.
+ */
 export const workspace = (rows: number) =>
 	Effect.gen(function* () {
 		const sent: Sent = { trips: 0, statements: 0, trace: false, heads: new Set() };
@@ -149,12 +163,13 @@ export const workspace = (rows: number) =>
 		);
 		const t = Context.get(context, TestWorkspace),
 			live = Context.get(context, Live);
-		const clerk = yield* t.as(t.member(['clerk']));
+		const clerk = yield* t.as(t.member(['clerk'])),
+			admin = yield* t.as(t.admin);
 		/** Each row's revision, as its last write left it: an update names the one it changes. */
 		const revisions = new Map<string, number>();
-		const write = (input: Readonly<Record<string, Json>>) =>
+		const write = (input: Readonly<Record<string, Json>>, by = clerk) =>
 			Effect.gen(function* () {
-				const written = yield* Schema.decodeUnknownEffect(Written)(yield* clerk.wire_act(input));
+				const written = yield* Schema.decodeUnknownEffect(Written)(yield* by.wire_act(input));
 				for (const row of written.records) revisions.set(row.id, row.revision);
 				return written.records;
 			});
@@ -187,15 +202,26 @@ export const workspace = (rows: number) =>
 			t,
 			live,
 			clerk,
+			admin,
 			sent,
 			/** The orders page as a page holds it; `configured` adds the configuration root a document preview reads. */
 			view,
+			/** A member more who reads the orders, in a scope of their own. */
+			reader: Effect.map(
+				Effect.suspend(() => t.as(t.member(['reader']))),
+				(caller) => caller.authority
+			),
 			query: () => clerk.wire_query({ orders: { limit: rows, lines: {} } }),
-			/** One order's title, the same width every time. */
-			edit: (i: number) =>
-				write({
-					'orders.update': [{ target: target(order(i * 7919)), set: { title: `Edit  ${pad(i)}` } }]
-				}),
+			/** One order's title, the same width every time, by the clerk or by `by`. */
+			edit: (i: number, by = clerk) =>
+				write(
+					{
+						'orders.update': [
+							{ target: target(order(i * 7919)), set: { title: `Edit  ${pad(i)}` } }
+						]
+					},
+					by
+				),
 			/** One act updating 25 orders (every order of a smaller fixture). */
 			batch: (i: number) => {
 				const n = Math.min(25, rows),
@@ -287,17 +313,17 @@ export const delivered = (f: Fixture, consumers: readonly Consumer[]) =>
 		yield* f.live.settled;
 		yield* Effect.forEach(consumers, (c) => c.until(() => c.state.v >= v), { discard: true });
 	});
-/** `count` consumers holding `read` while `body` runs; closed after it. */
-export const holding = <A, E>(
+/** A consumer for each of `readers`, holding `read` while `body` runs; closed after it. */
+export const held = <A, E>(
 	f: Fixture,
-	count: number,
+	readers: readonly Authority[],
 	read: LiveView,
 	body: (consumers: readonly Consumer[]) => Effect.Effect<A, E>
 ) =>
 	Effect.gen(function* () {
 		const consumers: Consumer[] = [];
-		for (let i = 0; i < count; i++) {
-			const c = yield* consumer(f.live, f.clerk.authority);
+		for (const authority of readers) {
+			const c = yield* consumer(f.live, authority);
 			consumers.push(c);
 			yield* c.open('page', read);
 		}
@@ -305,6 +331,19 @@ export const holding = <A, E>(
 			Effect.ensuring(Effect.forEach(consumers, (c) => c.close, { discard: true }))
 		);
 	});
+/** `count` consumers of the clerk's holding `read` while `body` runs: listeners of one read. */
+export const holding = <A, E>(
+	f: Fixture,
+	count: number,
+	read: LiveView,
+	body: (consumers: readonly Consumer[]) => Effect.Effect<A, E>
+) =>
+	held(
+		f,
+		Array.from({ length: count }, () => f.clerk.authority),
+		read,
+		body
+	);
 
 const tally = (f: Fixture, consumers: readonly Consumer[]) => ({
 	statements: f.sent.statements,
@@ -532,6 +571,10 @@ const summary = (unit: number, measured: { cpu_ms: number; samples: readonly Sam
 
 export const SIZES = [25, 250, 2_500] as const;
 const CONSUMERS = [1, 2, 5] as const;
+/** Many listeners of one read: an edit's statements stay those of one listener, and each keeps a bounded heap. */
+const LISTENERS = [50, 500] as const;
+/** As many readers of the page, each in a scope of its own. */
+const SCOPES = 50;
 const COUNTS = { warmup: 5, samples: 30 } as const;
 const CYCLES = 60;
 
@@ -564,6 +607,45 @@ const suite = (sizes: readonly number[], unit: number) =>
 								(m) => summary(unit, m)
 							)
 						);
+					for (const n of LISTENERS)
+						yield* scenario(
+							`edit/${rows}/c${n}`,
+							// the first listener holds the answer; what each one more keeps is the heap past it, by listener
+							holding(f, 1, page, (first) => {
+								const one = heap();
+								return holding(f, n - 1, page, (rest) => {
+									const all = heap();
+									return Effect.map(
+										sampled(f, [...first, ...rest], (i) => f.edit(i + n * 1000), COUNTS),
+										(m) => ({
+											...summary(unit, m),
+											heap_per_listener: Math.round((all.heap_used - one.heap_used) / (n - 1))
+										})
+									);
+								});
+							})
+						);
+					yield* scenario(
+						`scopes/${rows}/c${SCOPES}`,
+						Effect.gen(function* () {
+							const readers = yield* Effect.forEach(Array.from({ length: SCOPES }), () => f.reader);
+							return summary(
+								unit,
+								yield* held(f, readers, page, (cs) =>
+									sampled(f, cs, (i) => f.edit(i + 7_000), COUNTS)
+								)
+							);
+						})
+					);
+					// the same edit by an administrator, whom no policy's scope or arm is asked of (last of the edits: the next
+					// edit of a row by another writer carries its `updated_by` too)
+					yield* scenario(
+						`edit/${rows}/admin`,
+						Effect.map(
+							holding(f, 1, page, (cs) => sampled(f, cs, (i) => f.edit(i + 9000, f.admin), COUNTS)),
+							(m) => summary(unit, m)
+						)
+					);
 					yield* scenario(
 						`batch/${rows}`,
 						Effect.map(
@@ -697,6 +779,7 @@ export const main = (argv: readonly string[]) => {
 							'p50_ms',
 							'p95_ms',
 							'statements',
+							'trips',
 							'live_bytes',
 							'frames',
 							'noise_cpu',

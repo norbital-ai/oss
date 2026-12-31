@@ -7,14 +7,7 @@ import { relations as manifestRelations } from '../manifest.ts';
 import { computed_kind, type LayerColumns } from '../../decl/model.ts';
 import { FieldsSchema } from '../../protocol/public-page.ts';
 import { SYSTEM } from '../../system/index.ts';
-import {
-	grantedArms,
-	historyArms,
-	queriesOf,
-	recordQueries,
-	sync_owned,
-	viewQuery
-} from './authority.ts';
+import { grantedArms, queriesOf, recordQueries, sync_owned, viewQuery } from './authority.ts';
 import { label_paths } from '@norbital-ai/store/label';
 import { catalog_of } from './pred.ts';
 import {
@@ -568,10 +561,7 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 			...(query === undefined || query === 'default' ? {} : { query }),
 			...(others.length === 0 ? {} : { queries: others }),
 			...(model.search?.semantic === undefined ? {} : { semantic: true as const }),
-			...(catalogued.models.get(c)?.audit === true &&
-			(a.admin || (query !== undefined && historyArms(a, c, query).length > 0))
-				? {}
-				: { audit: false as const }),
+			...(catalogued.models.get(c)?.audit === true ? {} : { audit: false as const }),
 			fields: yield* fieldsOf(fields),
 			...(write_only.length > 0 ? { write_only } : {}),
 			...(redactedEntries.length > 0 ? { redacted } : {}),

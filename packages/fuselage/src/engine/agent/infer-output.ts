@@ -67,7 +67,8 @@ const CONTAINERS = new Set([
 type Structure = {
 	readonly shape: Json;
 	readonly fields: readonly string[];
-	readonly read: (answer: Json) => Checked;
+	/** `written`: the answer in JSON's own scalars, what the rules compare (a decimal's `value` is its text). */
+	readonly read: (answer: Json) => Checked & { readonly written: Json };
 };
 const ofSchema = Effect.fnUntraced(function* (
 	schema: Json
@@ -87,6 +88,7 @@ const ofSchema = Effect.fnUntraced(function* (
 			const leaves = validator.validate(value).errors.filter((e) => !CONTAINERS.has(e.keyword));
 			return {
 				value,
+				written: value,
 				problems: [
 					...new Set(
 						leaves.map((e) => `${e.instanceLocation.replace(/^#/, '') || '/'}: ${e.error}`)
@@ -100,10 +102,12 @@ const ofKind = (kind: Kind): Structure => ({
 	shape: json_schema(kind),
 	fields: kind.kind === 'object' ? Object.keys(kind.fields) : [],
 	read: (answer) => {
-		const value = unquoted(kind, answer);
+		const written = unquoted(kind, answer);
+		const decoded = decodeInput({ output: kind }, { output: written });
 		return {
-			value,
-			problems: decodeInput({ output: kind }, { output: value }).problems.map(
+			value: decoded.ok && isObj(decoded.value) ? (decoded.value['output'] ?? null) : written,
+			written,
+			problems: decoded.problems.map(
 				(p) => `${p.path.replace(/^output\.?/, '/') || '/'}: ${p.message}`
 			)
 		};
@@ -168,8 +172,8 @@ export const outputOf = Effect.fnUntraced(function* ({
 		shape,
 		rules: all,
 		check: (answer) => {
-			const { value, problems } = read(answer);
-			return Effect.map(broken(value), (rest) => ({ value, problems: [...problems, ...rest] }));
+			const { value, written, problems } = read(answer);
+			return Effect.map(broken(written), (rest) => ({ value, problems: [...problems, ...rest] }));
 		}
 	};
 });

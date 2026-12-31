@@ -75,11 +75,7 @@ representation, or as its captured data where its schema or values no longer fit
 		onload: () => void;
 		/** A revision to show, the instant it was written, and its field changes; `null` (or `latest`)
 		 * returns to the live record. */
-		onpick: (
-			revision: number | null,
-			at: string | null,
-			changes?: readonly FieldChange[]
-		) => void;
+		onpick: (revision: number | null, at: string | null, changes?: readonly FieldChange[]) => void;
 	} = $props();
 	const fuselage = $derived(fuselage_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);

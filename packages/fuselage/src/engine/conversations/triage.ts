@@ -299,7 +299,14 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		const proven = !email || first.authenticated === 'true';
 		const directory =
 			!group && proven && sender !== ''
-				? yield* directoryMatchesForHandles(db, m.workspace, conv.integration, handle, [sender], now)
+				? yield* directoryMatchesForHandles(
+						db,
+						m.workspace,
+						conv.integration,
+						handle,
+						[sender],
+						now
+					)
 				: { members: [], teams: [] };
 		const candidates: EnvoyBindingCandidate[] = [];
 		for (const row of bindings) {

@@ -3,6 +3,7 @@
 import type { Sql } from '@norbital-ai/host-api';
 import { null_row_sql, q, type Catalog } from '@norbital-ai/store';
 import type { RowData } from '../contracts.ts';
+import { with_ctes } from '../query/approved.ts';
 
 /** A model's stored rows as `source`: those of `ids`, which the act writes, give way to `rows`. */
 export type Overlay = {
@@ -22,11 +23,7 @@ export const overlaidSql = (cat: Catalog, statement: Sql, overlays: readonly Ove
 		// inlined where the read names it, so its filters reach the stored table: materialized, it copies the table
 		return `${q(source)} AS NOT MATERIALIZED (SELECT original.* FROM ${q(model)} original WHERE NOT (original.id::text IN (SELECT jsonb_array_elements_text(${identities}))) UNION ALL SELECT * FROM jsonb_populate_recordset(${null_row_sql(model, cat.models.get(model)?.fields.keys() ?? [])},${argument}))`;
 	});
-	const body = statement.text.startsWith('WITH ') ? statement.text.slice(5) : statement.text;
-	const text = ctes.length
-		? `WITH ${ctes.join(', ')}${statement.text.startsWith('WITH ') ? ', ' : ' '}${body}`
-		: statement.text;
-	return { text, params };
+	return ctes.length === 0 ? statement : with_ctes({ text: statement.text, params }, ctes);
 };
 
 /** The compiled read `compiled` as the shared `cte`, its rows as one JSON array. */

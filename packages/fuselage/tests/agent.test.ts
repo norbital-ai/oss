@@ -768,6 +768,45 @@ describe('the AI port under the 20 s idle wall', () => {
 	);
 
 	it.effect(
+		'sys_2.infer: a decimal written as a number is handed over as its text, and a rule still compares it as a number',
+		() =>
+			Effect.gen(function* () {
+				const invoice = {
+					kind: 'object',
+					fields: {
+						total: { kind: 'decimal', scale: 2 },
+						tax: { kind: 'decimal', scale: 2, optional: true },
+						lines: {
+							kind: 'object',
+							fields: { amount: { kind: 'money' }, n: { kind: 'int' } },
+							many: true
+						}
+					}
+				};
+				const rules = [{ expression: 'total > 100.0', message: 'the total is over 100' }];
+				const written = (total: Json) => ({ total, tax: null, lines: [{ amount: 0.1, n: 3 }] });
+				const read = {
+					ok: true,
+					value: { total: '120.5', tax: null, lines: [{ amount: '0.1', n: 3 }] }
+				};
+				const { p, requests } = port([
+					done(JSON.stringify(written(99.5))),
+					done(JSON.stringify(written(120.5)))
+				]);
+				expect(yield* infer_facility(p)(single({ prompt: 'q', output: invoice, rules }))).toEqual(
+					read
+				);
+				expect(JSON.stringify(required(requests[1]).messages.at(-1))).toContain(
+					'rule broken: the total is over 100'
+				);
+				const submitted = port([tool('submit', { value: written(120.5) }, 's1')]);
+				expect(
+					yield* infer_facility(submitted.p)(multi({ prompt: 'q', output: invoice, rules }))
+				).toEqual(read);
+			})
+	);
+
+	it.effect(
 		'sys_2.infer advertises declared metadata rest while keeping named fields and closed objects strict',
 		() =>
 			Effect.gen(function* () {
