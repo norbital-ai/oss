@@ -5,10 +5,11 @@ import type { Json } from '../../../decl/values.ts';
 import { FuselageError } from '../../../protocol/errors.ts';
 import type { Authority, Outcome } from '../../contracts.ts';
 import type { EngineError } from '../../errors.ts';
-import { RUN_VIEW_COLUMNS, RunViewRow, run_view, runPending } from '../../runs/rows.ts';
+import { RunViewRow, run_view, runPending } from '../../runs/rows.ts';
 import { iso, schedule_due_at } from '../../runs/time.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import { given, isList, isObj } from '../json.ts';
+import { runSql, scheduledBySql } from './automations.sql.ts';
 import type { Consent } from './consent.ts';
 import { runAutomationTool, syncTool } from './definitions.ts';
 import {
@@ -40,19 +41,7 @@ const ScheduledRow = Schema.Struct({
 
 /** The runs `run` scheduled and theirs: `later` when one is still queued for after `at`. */
 const scheduledBy = (e: Engine, run: string, at: string) =>
-	e.db.rows(ScheduledRow, {
-		text: `WITH RECURSIVE tree AS (
-			SELECT r.id::text AS id, r.automation, r.state, r.error->>'message' AS error, r.due_at, r.attempts, 1 AS depth
-			FROM sys_run r WHERE r.trigger->'by'->>'run' = $1
-			UNION ALL
-			SELECT r.id::text, r.automation, r.state, r.error->>'message', r.due_at, r.attempts, t.depth + 1
-			FROM sys_run r JOIN tree t ON r.trigger->'by'->>'run' = t.id WHERE t.depth < 8
-		)
-		SELECT id, automation, state, error, due_at::text AS due,
-			(state = 'queued' AND attempts = 0 AND due_at > $2::timestamptz) AS later
-		FROM tree ORDER BY due_at, id LIMIT 1000`,
-		params: [run, at]
-	});
+	e.db.rows(ScheduledRow, scheduledBySql(run, at));
 
 /** What the runs a run scheduled came to: counts by state, each failure, and those waiting for a later time. */
 const scheduledSummary = (rows: readonly (typeof ScheduledRow.Type)[]): Json => {
@@ -85,10 +74,7 @@ const standingOf = Effect.fnUntraced(function* (
 	a: Authority,
 	run: string
 ): Effect.gen.Return<Standing, EngineError> {
-	const row = yield* e.db.one(RunViewRow, {
-		text: `SELECT ${RUN_VIEW_COLUMNS} FROM sys_run WHERE id = $1`,
-		params: [run]
-	});
+	const row = yield* e.db.one(RunViewRow, runSql(run));
 	if (Option.isNone(row))
 		return yield* FuselageError.make('invalid_input', 'admission', `run ${run} is gone`);
 	const { state, error } = row.value;

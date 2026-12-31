@@ -78,6 +78,29 @@ const SNAPSHOTS = new Set(['__snapshots__', '__screenshots__']);
 /** A string that quotes code (an expected error, a guest's source) is data: the line is read without it. */
 const QUOTED_CODE = /"[^"\n]*'[^"\n]*"|'[^'\n]*"[^'\n]*'|`[^`\n]*['"][^`\n]*`/g;
 
+/**
+ * Where a statement is born: a `Chain`, the `sql` helper over a literal or as a template's tag, or a `{ text }` literal
+ * that opens with a SQL verb.
+ */
+const INLINE_SQL =
+	/\bnew Chain\(|(?<![.\w])sql(?:\(\s*[`'"]|`)|\btext:\s*[`'"]\s*(?:with|select|insert|update|delete)\b/gi;
+/** A source file whose statements are described another way says so in a line of its own. */
+const SQL_INLINE = /^\/\/ sql-inline: \S/m;
+/** Source that sends SQL: a module under a `src/` folder, never a builder file, a declaration or a spec. */
+const SQL_SOURCE = /(?:^|\/)src\/.*(?<!\.sql|\.d|\.verify\.tla|\.kernel)\.[cm]?ts$/;
+/**
+ * Statements built outside a `*.sql.ts` builder file, as `path:line message`: PostgreSQL describes only what a builder
+ * file's cases build (`describePlatformSqlCases`), so a statement born anywhere else is one nothing checks.
+ */
+export const lintInlineSql = (path: string, text: string): readonly string[] => {
+	if (!SQL_SOURCE.test(path.replaceAll('\\', '/')) || SQL_INLINE.test(text)) return [];
+	const stripped = text.replace(BLOCK_COMMENTS, (match) => match.replace(/[^\n]/g, ' '));
+	return [...stripped.matchAll(INLINE_SQL)].map(
+		(match) =>
+			`${path}:${stripped.slice(0, match.index).split('\n').length} a statement is built outside a *.sql.ts builder file: move it into one beside its cases (X.sql.ts, X.verify.sql.ts), or say in a "// sql-inline: <reason>" line why this file's statements are described another way`
+	);
+};
+
 /** One file's violations, as `path:line message`. */
 export const lintTest = (path: string, text: string): readonly string[] => {
 	const lines = text.split('\n');
@@ -227,6 +250,23 @@ export const lintTree = (
 						found.push(diag.message);
 					}
 				}
+			} else if (norm.endsWith('.verify.sql.ts')) {
+				// Platform statement cases stand beside the builders they describe
+				const builders = `${norm.slice(0, -'.verify.sql.ts'.length)}.sql.ts`;
+				if (!fileSet.has(builders))
+					found.push(`${shown}:1 statement cases have no colocated ${builders} beside them`);
+			} else if (norm.endsWith('.sql.ts')) {
+				// Platform statement builders: every exported one is built by its colocated cases
+				const cases = `${norm.slice(0, -'.sql.ts'.length)}.verify.sql.ts`;
+				if (!fileSet.has(cases)) {
+					found.push(`${shown}:1 statement builders require colocated ${cases} cases`);
+				} else {
+					const text = yield* fs.readFileString(absPath);
+					const source = yield* fs.readFileString(join(root, cases));
+					for (const diag of lintServiceVerifyCoverage(norm, text, [{ relPath: cases, source }])) {
+						found.push(diag.message);
+					}
+				}
 			} else if (norm.endsWith('.verify.tla.ts') && !norm.startsWith('src/service/')) {
 				const dir = dirname(norm);
 				const fileName = norm.slice(dir === '.' ? 0 : dir.length + 1);
@@ -244,6 +284,8 @@ export const lintTree = (
 					found.push(diag.message);
 				}
 			}
+			if (SQL_SOURCE.test(norm))
+				found.push(...lintInlineSql(shown, yield* fs.readFileString(absPath)));
 			const test = SOURCE.test(shown) && TEST.test(shown),
 				assert = options.assertions === true && asserted(shown),
 				crossBrowser =

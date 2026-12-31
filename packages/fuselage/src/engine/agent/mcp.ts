@@ -19,6 +19,7 @@ import type { TenantDbShape } from '../db/tenant-db.ts';
 import type { EngineError } from '../errors.ts';
 import { Drivers } from '../ports.ts';
 import { McpRule, ruleOf } from './mcp-rule.ts';
+import { connectedSql } from './mcp.sql.ts';
 import { agentSettings } from './settings.ts';
 
 const WorkspaceConfiguration = Schema.Struct({
@@ -100,15 +101,7 @@ const connectedFor = Effect.fnUntraced(function* (
 ) {
 	const personalOwner = personalOwnerOf(authority);
 	const allowPersonal = personalOwner !== null && (yield* agentSettings(db)).personal_mcp === true;
-	const rows = yield* db.rows(Row, {
-		text: `SELECT id::text AS id, name, integration, owner::text AS owner, configuration FROM sys_integration
-			WHERE state = 'connected'
-			  AND ((integration = 'mcp' AND owner IS NULL)
-			    OR ($1::boolean AND integration = 'personal_mcp' AND owner = $2::text))
-			  AND ($3::text IS NULL OR id = $3::text)
-			ORDER BY (owner IS NOT NULL), name, id`,
-		params: [allowPersonal, personalOwner, only ?? null]
-	});
+	const rows = yield* db.rows(Row, connectedSql(allowPersonal, personalOwner, only));
 	const workspace: LoadedServer[] = [];
 	const personal: LoadedServer[] = [];
 	for (const row of rows) {

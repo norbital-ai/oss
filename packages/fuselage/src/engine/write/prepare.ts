@@ -1,4 +1,5 @@
 // Level-by-level upsert resolution, guest write callbacks, and built-in system transforms.
+// sql-inline: the act statement is built from what a workspace declares; nothing describes it against a schema yet
 import { Effect, Schema } from 'effect';
 import { canonical } from '@norbital-ai/store';
 import { FuselageError } from '../../protocol/errors.ts';

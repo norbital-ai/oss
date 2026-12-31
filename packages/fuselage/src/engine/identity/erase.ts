@@ -7,7 +7,7 @@ import type { FuselageError } from '../../protocol/errors.ts';
 import type { Json } from '../../decl/values.ts';
 import type { Authority, Bindings, RowData } from '../contracts.ts';
 import type { EngineManifest } from '../manifest.ts';
-import { evaluate } from '../query/eval.ts';
+import { evaluate, judging } from '../query/eval.ts';
 import { catalog_of, toPred } from '../access/pred.ts';
 import { check_of } from '@norbital-ai/store';
 
@@ -108,8 +108,8 @@ export const judgeErase = Effect.fnUntraced(function* (
 	const rules = yield* Effect.forEach(Object.values(spec.locks ?? {}), (rule) =>
 		Effect.map(toPred(m, model, rule.where), (where) => ({ where, except: rule.except }))
 	);
-	const locked = (row: RowData) =>
-		rules.filter((rule) => evaluate({ cat, bindings }, model, rule.where, row));
+	const env = judging(cat, bindings);
+	const locked = (row: RowData) => rules.filter((rule) => evaluate(env, model, rule.where, row));
 	if (req.mode === 'remove')
 		return rows.some((row) => locked(row).length > 0)
 			? { ok: false, code: 'locked', message: 'A locked record can only be anonymised.' }

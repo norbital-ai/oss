@@ -3,8 +3,7 @@ import { Deferred, Effect, Option, Schema } from 'effect';
 import { sha256_hex } from '@norbital-ai/store';
 import type { Json } from '../../../decl/values.ts';
 import { FuselageError } from '../../../protocol/errors.ts';
-import { CapturedResult, capturePiece, nativeCommit } from '../../db/captured.ts';
-import { Chain } from '../../write/sql.ts';
+import { CapturedResult, nativeCommit } from '../../db/captured.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import {
 	cached,
@@ -26,6 +25,7 @@ import {
 } from '../ingest.ts';
 import { memberId } from './consent.ts';
 import type { SourceFile } from './files.ts';
+import { addIngestCommit, outputsSql, patchIngestCommit } from './ingests.sql.ts';
 import { jobId } from './jobs.ts';
 import type { ToolContext } from './types.ts';
 
@@ -62,9 +62,7 @@ export type Ingest = typeof Ingest.Type;
 const decodeIngest = Schema.decodeUnknownOption(Ingest);
 
 export const ingestsOf = Effect.fn('AgentTool.ingests')(function* (x: ToolContext) {
-	const [r] = yield* x.engine.db.read([
-		{ text: 'SELECT outputs FROM sys_conversation WHERE id = $1', params: [x.conv.id] }
-	]);
+	const [r] = yield* x.engine.db.read([outputsSql(x.conv.id)]);
 	const outputs = r?.rows[0]?.['outputs'];
 	return (Array.isArray(outputs) ? outputs : []).flatMap((entry) =>
 		Option.toArray(decodeIngest(entry))
@@ -73,17 +71,9 @@ export const ingestsOf = Effect.fn('AgentTool.ingests')(function* (x: ToolContex
 
 /** Changes the entry of `output`: its own fields by `patch`, its ingest's by `state`. */
 const patchIngest = (x: ToolContext, output: string, patch: Json, state: Json) => {
-	const chain = new Chain();
-	capturePiece(
-		chain,
-		'patched',
-		'sys_conversation',
-		`UPDATE sys_conversation SET outputs = (SELECT jsonb_agg(CASE WHEN e->'ingest'->>'output' = ${chain.p(output)}
-			THEN (e || ${chain.p(JSON.stringify(patch))}::jsonb) || jsonb_build_object('ingest', (e->'ingest') || ${chain.p(JSON.stringify(state))}::jsonb) ELSE e END ORDER BY n)
-			FROM jsonb_array_elements(outputs) WITH ORDINALITY AS t(e, n)) WHERE id = ${chain.p(x.conv.id)}`
-	);
+	const { chain, select } = patchIngestCommit(x.conv.id, output, patch, state);
 	return Effect.asVoid(
-		nativeCommit(x.engine.db.write, x.engine.live.publish, chain, CapturedResult)
+		nativeCommit(x.engine.db.write, x.engine.live.publish, chain, CapturedResult, select)
 	);
 };
 const failIngest = (x: ToolContext, output: string, error: string) =>
@@ -124,22 +114,13 @@ const AddedOutput = Schema.Struct({
 
 /** Adds the entry of an ingest that starts, under the conversation's next output name. */
 const addIngest = Effect.fnUntraced(function* (x: ToolContext, entry: Json, state: Json) {
-	const chain = new Chain();
-	capturePiece(
-		chain,
-		'added',
-		'sys_conversation',
-		`UPDATE sys_conversation SET outputs = outputs || jsonb_build_array(${chain.p(JSON.stringify(entry))}::jsonb || jsonb_build_object('ingest',
-			${chain.p(JSON.stringify(state))}::jsonb || jsonb_build_object('output', 'o' || (1 + (SELECT count(*) FROM jsonb_array_elements(outputs) e WHERE e ? 'ingest')))))
-			WHERE id = ${chain.p(x.conv.id)}`,
-		{ returning: (_before, after) => `${after}.outputs->-1->'ingest'->>'output' AS output` }
-	);
+	const { chain, select } = addIngestCommit(x.conv.id, entry, state);
 	const { output } = yield* nativeCommit(
 		x.engine.db.write,
 		x.engine.live.publish,
 		chain,
 		AddedOutput,
-		'(SELECT output FROM added) AS output'
+		select
 	);
 	return (
 		output ??

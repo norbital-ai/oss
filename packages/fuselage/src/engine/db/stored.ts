@@ -380,7 +380,10 @@ export function storedWireValue(
 }
 
 /** A logical field read from its physical cells, including exclusive reference arms. */
-export function storedField(field: FieldInfo, row: RowData): Json | undefined {
+export function storedField(
+	field: Pick<FieldInfo, 'arms' | 'column' | 'pg'>,
+	row: RowData
+): Json | undefined {
 	if (field.arms === undefined) return storedWireValue(field, row[field.column]);
 	if (field.arms.some((arm) => row[`${field.column}__${arm}`] === undefined)) return undefined;
 	const arm = field.arms.find((arm) => row[`${field.column}__${arm}`] !== null);

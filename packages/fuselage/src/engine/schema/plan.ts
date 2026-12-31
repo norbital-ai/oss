@@ -1,3 +1,4 @@
+// sql-inline: migration statements; every build replays them on its scratch database
 import { workspace_settings_objects } from '../../system/settings.ts';
 // Schema projection and planning. Hosts and tests execute verified SQL files through apply_migrations.
 import { Effect, Schema } from 'effect';

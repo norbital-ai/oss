@@ -17,6 +17,6 @@
 			"@norbital-ai/fuselage/tooling": ["../src/tooling/index.ts"]
 		}
 	},
-	"include": ["./**/*.ts", "../bench/**/*.ts", "../src/**/*.verify.tla.ts"],
+	"include": ["./**/*.ts", "../bench/**/*.ts", "../src/**/*.verify.tla.ts", "../src/**/*.verify.sql.ts"],
 	"exclude": ["fixtures/**"]
 }

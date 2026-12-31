@@ -11,13 +11,14 @@ import { LIMITS } from '../contracts.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { HistorySnapshotSchema } from '../../protocol/record-contracts.ts';
 import { storedChanges } from '../db/stored.ts';
-import { q, type Catalog } from '@norbital-ai/store';
+import type { Catalog } from '@norbital-ai/store';
 import { read_histories } from '../query/history.ts';
 import { fingerprinting, type Fingerprint } from '../write/sql.ts';
 import type { Write } from '../write/commit.ts';
 import { k, treeSelect, wireRows, writeTree, type Need } from '../write/act.ts';
 import type { Judged } from '../write/shared.ts';
 import type { Holder } from './lock.ts';
+import { checkpointsSql } from './review.sql.ts';
 import { rebasedRow } from './snapshot.ts';
 
 const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
@@ -79,14 +80,7 @@ export const reviewChanges = Effect.fn('Approvals.reviewChanges')(function* (
 			o: Schema.NullOr(Schema.Json),
 			stands: Schema.Boolean
 		}),
-		{
-			text: `SELECT entry.collection AS model, entry.id, entry.op, entry.before, coalesce(entry.unnamed, false) AS unnamed,
-		coalesce(entry.rebased, false) AS rebased, entry.o,
-		CASE WHEN entry.collection = a.collection THEN EXISTS (SELECT 1 FROM ${q(cat.exposures.get(request.model)?.model.name ?? request.model)} t
-			WHERE t.id = entry.id::${cat.models.get(request.model)?.fields.get('id')?.pg ?? 'text'}) ELSE true END AS stands
-		FROM fus_approvals a, jsonb_to_recordset(a.records) AS entry(collection text,id text,op text,before int,unnamed boolean,rebased boolean,o jsonb) WHERE a.id=$1::uuid`,
-			params: [request.id]
-		}
+		checkpointsSql(cat, request.model, request.id)
 	);
 	if (!records.some((record) => record.model === request.model && record.id === request.record))
 		return yield* FuselageError.make(

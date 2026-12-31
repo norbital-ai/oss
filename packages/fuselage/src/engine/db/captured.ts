@@ -4,7 +4,7 @@ import type { LiveShape } from '../services.ts';
 import type { Chain } from '../write/sql.ts';
 import { decodeOne } from './rows.ts';
 import { literal } from '@norbital-ai/store';
-import type { RawDb } from '@norbital-ai/host-api';
+import type { RawDb, Sql } from '@norbital-ai/host-api';
 
 /** The committed pre/post images shared by native writers and the live lane. */
 export const Captured = Schema.Struct({
@@ -71,6 +71,12 @@ export const captureRows = (c: Chain): string =>
 		: `(SELECT coalesce(jsonb_agg(x.__fuselage_capture ORDER BY x.piece), '[]'::jsonb)
 		FROM (${c.captures.map((name, piece) => `SELECT ${piece} AS piece, __fuselage_capture FROM ${name}`).join(' UNION ALL ')}) x)`;
 
+/** A commit as its builder leaves it: the pieces, and what the final select answers beside the captured images. */
+export type Commit = { readonly chain: Chain; readonly select: string };
+/** The one statement a commit of `c` sends: its pieces, `select`, and every image they captured. */
+export const commitSql = (c: Chain, select = ''): Sql =>
+	c.sql(`${select === '' ? '' : `${select}, `}${captureRows(c)} AS captured`);
+
 /** Decode one native answer; active generations publish after commit, bootstrap has no subscriptions. */
 export function nativeCommit<A extends typeof CapturedResult.Type>(
 	write: RawDb['write'],
@@ -80,10 +86,7 @@ export function nativeCommit<A extends typeof CapturedResult.Type>(
 	select = ''
 ) {
 	return Effect.gen(function* () {
-		const result = yield* decodeOne(
-			schema,
-			yield* write(c.sql(`${select === '' ? '' : `${select}, `}${captureRows(c)} AS captured`))
-		);
+		const result = yield* decodeOne(schema, yield* write(commitSql(c, select)));
 		if (Option.isNone(result))
 			return yield* Effect.fail(
 				FuselageError.make('corrupt', 'commit', 'a native statement returned no answer')

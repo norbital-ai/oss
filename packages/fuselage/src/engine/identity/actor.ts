@@ -1,10 +1,7 @@
 // Actor resolution: a member holds their teams' policies, read from the team graph. Descendants scope teamTree
 // without inheriting grants. Static actors hold their declared policies.
 import { bindingsAt } from '../query/reader.ts';
-import { memberTeams } from './teams.ts';
-import { sql } from '../db/sql.ts';
 import { compile_authority, withHeld, type Holder } from '../access/authority.ts';
-import { gates_sql, open_sql } from '../approvals/sql.ts';
 import type { Authority, EngineActor } from '../contracts.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
@@ -14,15 +11,9 @@ import type { DbError } from '@norbital-ai/host-api';
 import { BoundedLru } from '@norbital-ai/store';
 import { CapturedResult, nativeCommit, type CommitPublication } from '../db/captured.ts';
 import { triggers_of } from '../runs/queue.ts';
-import {
-	identityHistory,
-	identityPiece,
-	jsonb,
-	partyRow,
-	signup_of,
-	IdentityStatement,
-	SESSION_MEMO_MS
-} from './session.ts';
+import { signup_of, SESSION_MEMO_MS } from './session.ts';
+import { partySql } from './session.sql.ts';
+import { bindCommit, channelSql, heldSql, keySql, memberSql } from './actor.sql.ts';
 import { envoySpec } from '../envoys/spec.ts';
 import { closure, path, teamGraph } from './graph.ts';
 import { agentSettings } from '../agent/settings.ts';
@@ -134,7 +125,7 @@ export class Authorities {
 							? { kind: 'email' as const, value: u.email }
 							: null;
 				if (address === null) return u;
-				const [rows] = yield* db.read([partyRow(signup, address)]);
+				const [rows] = yield* db.read([partySql(signup, address)]);
 				if (rows === undefined)
 					return yield* FuselageError.make(
 						'corrupt',
@@ -152,29 +143,19 @@ export class Authorities {
 						? null
 						: { model: signup.party.model, id: only, matched: true };
 				if (party === null && u.party === null) return u;
-				const s = new IdentityStatement();
-				identityPiece(
-					s,
-					'bound',
-					'sys_user',
-					`UPDATE sys_user SET party = ${s.p(jsonb(party))}::jsonb, revision = revision + 1
-	WHERE id = ${s.p(u.id)} AND party IS NOT DISTINCT FROM ${s.p(jsonb(u.party))}::jsonb`
-				);
-				identityHistory(
-					s,
-					'sys_user',
-					'bound',
+				const bound = bindCommit(
+					u.id,
+					party,
+					u.party,
 					new Date(yield* Clock.currentTimeMillis),
-					`member:${u.id}`,
-					triggers_of(this.m).writes,
-					0
+					triggers_of(this.m).writes
 				);
 				const { revision } = yield* nativeCommit(
 					db.write,
 					publication,
-					s,
+					bound.chain,
 					Schema.Struct({ ...CapturedResult.fields, revision: Schema.NullOr(Schema.Number) }),
-					"(SELECT (n->>'revision')::int FROM bound) AS revision"
+					bound.select
 				);
 				// a concurrent request got there first with this answer: its revision, never the old record's
 				return { ...u, party, revision: typeof revision === 'number' ? revision : u.revision + 1 };
@@ -187,15 +168,7 @@ export class Authorities {
 			function* (this: Authorities) {
 				const at = yield* Clock.currentTimeMillis,
 					stamp = db.identityWrites();
-				const [users] = yield* db.read([
-					sql(
-						`SELECT u.id, u.email, u.phone, u.kind, u.active, u.admin, u.team, u.party, u.signup, u.revision
-						 ${this.m.workspace.memberships === undefined ? '' : ', ' + memberTeams(this.m.workspace, '$2') + ' AS granted_teams'}
-						 FROM sys_user u WHERE u.id = $1`,
-						userId,
-						...(this.m.workspace.memberships === undefined ? [] : [new Date(at).toISOString()])
-					)
-				]);
+				const [users] = yield* db.read([memberSql(this.m.workspace, userId, at)]);
 				if (users === undefined)
 					return yield* FuselageError.make(
 						'corrupt',
@@ -354,18 +327,7 @@ export class Authorities {
 					return hit.records;
 				const records = yield* db.rows(
 					Schema.Struct({ collection: Schema.String, id: Schema.String }),
-					sql(
-						`SELECT DISTINCT r ->> 'collection' AS collection, r ->> 'id' AS id
-						 FROM fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) r
-						 WHERE ${open_sql('a.state')} AND a.requestor <> $1 AND a.requestor_user IS DISTINCT FROM $2
-						 AND (a.route -> 'superseded_by' ?| ARRAY(SELECT jsonb_array_elements_text($3::jsonb)) OR EXISTS (
-							SELECT 1 FROM jsonb_array_elements(a.route -> 'steps') AS step(s) CROSS JOIN LATERAL jsonb_array_elements(${gates_sql('s')}) AS gate(g)
-							WHERE g -> 'teams' ?| ARRAY(SELECT jsonb_array_elements_text($3::jsonb)) OR g -> 'users' ? $2))
-						 ORDER BY 1, 2 LIMIT 2000`,
-						`member:${id}`,
-						id,
-						JSON.stringify(direct)
-					)
+					heldSql(id, direct)
 				);
 				if (this.cache !== 'compiled') this.holds.set(key, { records, stamp, at: now });
 				return records;
@@ -470,12 +432,7 @@ export class Authorities {
 	api_key(db: TenantDb, keyId: string) {
 		return Effect.gen(
 			function* (this: Authorities) {
-				const [keys] = yield* db.read([
-					sql(
-						'SELECT id, team, revision FROM sys_api_key WHERE id = $1 AND revoked_at IS NULL',
-						keyId
-					)
-				]);
+				const [keys] = yield* db.read([keySql(keyId)]);
 				if (keys === undefined)
 					return yield* FuselageError.make(
 						'corrupt',
@@ -522,16 +479,7 @@ export class Authorities {
 					return yield* Effect.fail(
 						FuselageError.make('unknown_envoy', 'admission', `no envoy '${o.envoy}'`)
 					);
-				const [rows] = yield* db.read([
-					sql(
-						`SELECT (i.revision + ec.revision)::int AS revision
-						 FROM sys_integration i
-						 JOIN sys_envoy_channel ec ON ec.integration = i.id AND ec.envoy = $2::uuid
-						 WHERE i.id = $1 AND i.active AND i.owner IS NULL AND ec.active`,
-						o.instance,
-						o.envoy
-					)
-				]);
+				const [rows] = yield* db.read([channelSql(o.instance, o.envoy)]);
 				if (rows === undefined)
 					return yield* FuselageError.make(
 						'corrupt',

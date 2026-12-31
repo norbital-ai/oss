@@ -9,13 +9,14 @@ import type { ActsRequest, CallablesShape } from '../services.ts';
 import type { EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { catalog_of } from '../access/pred.ts';
-import { q, SYSTEM_COLUMN_SET } from '@norbital-ai/store';
+import { SYSTEM_COLUMN_SET } from '@norbital-ai/store';
 import { lower_read, read_engine } from '../query/engine.ts';
 import { read_histories } from '../query/history.ts';
 import { decodeValue } from './flatten.ts';
 import type { RestorePreview, RestoreSkip } from '../../protocol/record-contracts.ts';
 import { HistorySnapshotSchema } from '../../protocol/record-contracts.ts';
 import { storedRow } from '../db/stored.ts';
+import { overPastSql, probeSql } from './restore.sql.ts';
 import { readRows } from './rows.ts';
 import { k, stateField, type WriteEngine } from './shared.ts';
 import { record_capabilities } from '../capabilities/record.ts';
@@ -109,34 +110,14 @@ export const restorePreview = Effect.fn('Fuselage.restorePreview')(function* (
 	const table = c.model.name,
 		key = cat.models.get(model)?.fields.get('id')?.pg ?? 'text';
 	// the stored values that still cast to their column (a jsonb column takes any value), and those that differ from live
-	const probe = yield* e.db.one(Probe, {
-		text: `WITH e AS (SELECT e.k, e.v FROM jsonb_each($1::jsonb) e(k, v)
-	JOIN pg_attribute a ON a.attrelid = $2::regclass AND a.attname = e.k AND a.attnum > 0 AND NOT a.attisdropped
-	WHERE a.atttypid = 'jsonb'::regtype OR jsonb_typeof(e.v) NOT IN ('string', 'number', 'boolean')
-		OR pg_input_is_valid(e.v #>> '{}', format_type(a.atttypid, a.atttypmod))),
-kept AS (SELECT coalesce(jsonb_object_agg(k, v), '{}'::jsonb) AS j FROM e)
-SELECT kept.j AS kept, (SELECT coalesce(jsonb_agg(d.key), '[]'::jsonb) FROM jsonb_each(to_jsonb(jsonb_populate_record(t, kept.j))) d
-	WHERE to_jsonb(t) -> d.key IS DISTINCT FROM d.value) AS differs
-FROM kept, ${q(table)} t WHERE t.id = $3::${key}`,
-		params: [JSON.stringify(past), q(table), id]
-	});
+	const probe = yield* e.db.one(Probe, probeSql(table, key, past, id));
 	if (Option.isNone(probe)) return gone;
 	const { kept, differs } = probe.value;
 	// the past row as the caller reads it: the read engine over the live row with the past values laid on it
 	const prospective = {
 		...e.db,
 		read: (statements: Parameters<typeof e.db.read>[0]) =>
-			e.db.read(
-				statements.map((s) => {
-					const params = [...s.params, JSON.stringify(kept), id];
-					const cte = `${q(PAST)} AS (SELECT (jsonb_populate_record(t, $${params.length - 1}::jsonb)).* FROM ${q(table)} t WHERE t.id = $${params.length}::${key})`;
-					const text = s.text.trimStart();
-					return {
-						text: `WITH ${cte}${text.startsWith('WITH ') ? `, ${text.slice(5)}` : ` ${text}`}`,
-						params
-					};
-				})
-			)
+			e.db.read(statements.map((s) => overPastSql(s, PAST, table, key, kept, id)))
 	};
 	const then = asRow(
 		yield* read_engine({

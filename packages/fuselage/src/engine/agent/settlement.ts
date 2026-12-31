@@ -2,13 +2,13 @@
 // call without a result each get the answer the model needs to go on, and no saved call ever runs twice.
 import { Deferred, Effect } from 'effect';
 import { FuselageError } from '../../protocol/errors.ts';
-import { decline, move } from '../conversations/store.ts';
 import type { EngineError } from '../errors.ts';
-import { Chain } from '../write/sql.ts';
+import type { Chain } from '../write/sql.ts';
 import { projection } from './context.ts';
 import type { InsertMessageRow } from './messages.ts';
 import { FIXED } from './replies.ts';
 import type { ConversationRow, MessageRow } from './schema.ts';
+import { declinePendingCommit, unfinishedCommit, unreportedCommit } from './settlement.sql.ts';
 
 type SettlementDeps = {
 	readonly messageStatement: (
@@ -34,18 +34,7 @@ const unsettled = (rows: readonly MessageRow[]) => {
 export const makeSettlement = ({ messageStatement, transcript, insert }: SettlementDeps) => {
 	/** Closes the rows a step left open, of one turn (`of`) or of any. */
 	const unfinished = (conversation: string, of?: string) => {
-		const chain = new Chain();
-		const source = move(
-			chain,
-			'cut',
-			`m.conversation = ${chain.p(conversation)} ${of === undefined ? '' : `AND m.turn = ${chain.p(of)}`}`,
-			`meta = CASE WHEN m.role = 'assistant' THEN coalesce(m.meta, '{"tag":"cut"}'::jsonb) ELSE m.meta END,
-			content = CASE WHEN m.role = 'tool' THEN m.content || jsonb_build_object('result', jsonb_strip_nulls(jsonb_build_object(
-				'error', 'The turn ended before this call finished.',
-				'files', (SELECT jsonb_agg(f - 'message') FROM sys_conversation c, jsonb_array_elements(c.outputs) f
-					WHERE c.id = m.conversation AND f->>'message' = m.id)
-			))) ELSE m.content END`
-		);
+		const { chain, source } = unfinishedCommit(conversation, of);
 		return messageStatement(chain, source).pipe(Effect.tapCause(Effect.logWarning));
 	};
 
@@ -70,10 +59,8 @@ export const makeSettlement = ({ messageStatement, transcript, insert }: Settlem
 		);
 
 	const declinePending = (id: string, turn?: string) => {
-		const chain = new Chain();
-		const reason =
-			turn === undefined ? 'A new turn started before approval.' : 'Stopped before approval.';
-		return messageStatement(chain, decline(chain, id, reason, turn));
+		const { chain, source } = declinePendingCommit(id, turn);
+		return messageStatement(chain, source);
 	};
 
 	/** Approved cards end with their receipts, or, once nothing here runs them, with a warning to check. */
@@ -84,16 +71,8 @@ export const makeSettlement = ({ messageStatement, transcript, insert }: Settlem
 				concurrency: 'unbounded',
 				discard: true
 			});
-		const chain = new Chain();
-		yield* messageStatement(
-			chain,
-			move(
-				chain,
-				'unreported',
-				`m.conversation = ${chain.p(id)} AND m.role = 'tool' AND m.meta->>'tag' = 'confirm'`,
-				`content = m.content || jsonb_build_object('result', ${chain.p({ error: FIXED.unreported })}::jsonb)`
-			)
-		);
+		const { chain, source } = unreportedCommit(id);
+		yield* messageStatement(chain, source);
 	});
 
 	/** The rows a step's request is built from, each settled first. */

@@ -12,6 +12,7 @@
 //
 // A squash retires files: one baseline's SQL stands for them, and the lock keeps each one's name and checksum, so a
 // database that ran them is still known by its ledger and never asked to run anything again.
+// sql-inline: migration statements; every build replays them on its scratch database
 import { Effect, Predicate, Result, Schema } from 'effect';
 import { q as ident, literal as lit } from '../sql.ts';
 import * as Base64 from 'effect/encoding/Base64';

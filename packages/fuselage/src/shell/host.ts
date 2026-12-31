@@ -1,5 +1,6 @@
 import { sha256_hex } from '@norbital-ai/store';
-import { activeEnvoysOf, activeEnvoysRead } from '../engine/envoys/spec.ts';
+import { activeEnvoysOf } from '../engine/envoys/spec.ts';
+import { activeEnvoysSql } from '../engine/envoys/spec.sql.ts';
 // The shell's host half: the session routes (`/__fuselage/session/*`), the
 // caller's Authority for every data route (session cookie, API key, visitor, preview-as), the visitor gates in front
 // of `/q`, `/act`, `/files` and `/live`, the shell's boot, inbox, runs and settings reads, and the PWA manifest.
@@ -53,11 +54,9 @@ import {
 import { Syncs } from '../engine/sync/index.ts';
 import { mayUpdate } from '../engine/write/act.ts';
 import { workspaceBulletin } from '../engine/bulletin.ts';
-import {
-	channelsOf,
-	channelsRead,
-	MemberChannels
-} from '../engine/notifications/preferences.ts';
+import { channelsOf, MemberChannels } from '../engine/notifications/preferences.ts';
+import { channelsRead } from '../engine/notifications/preferences.sql.ts';
+import { signupConfigSql } from '../engine/identity/session.sql.ts';
 import { WorkspaceNotices } from '../engine/notifications/workspace.ts';
 import { TenantDb } from '../engine/db/tenant-db.ts';
 import { attachmentsFor } from '../engine/agent/attachments.ts';
@@ -112,7 +111,6 @@ import {
 	requireAdmin,
 	revokeSession,
 	send_code,
-	SIGNUP_KEY,
 	verify_code,
 	type IdentityHost,
 	keysOf
@@ -126,6 +124,12 @@ import {
 	canonical_path,
 	under
 } from '../protocol/wire.ts';
+import {
+	agentConfigSql,
+	bootNamesSql,
+	instanceOwnerSql,
+	memberNameSql
+} from './host.sql.ts';
 import { inbox } from './inbox/data.ts';
 import { syncNoticeReader } from '../engine/notifications/rows.ts';
 import { instance_messages } from './integration/messages.ts';
@@ -1061,10 +1065,10 @@ const makeShell = Effect.gen(function* () {
 					)),
 					name:
 						Option.getOrNull(
-							yield* db.one(Schema.Struct({ name: Schema.NullOr(Schema.String) }), {
-								text: 'SELECT name FROM sys_user WHERE id = $1',
-								params: [me.actor.id]
-							})
+							yield* db.one(
+								Schema.Struct({ name: Schema.NullOr(Schema.String) }),
+								memberNameSql(me.actor.id)
+							)
 						)?.name ?? null,
 					preview: x.preview,
 					catalog: yield* exposure(m, kioskAuth),
@@ -1128,12 +1132,9 @@ const makeShell = Effect.gen(function* () {
 		const [[users, envoys, agentRows, channelRows], notice, studio_bundle, host_surfaces] = yield* Effect.all(
 			[
 				db.read([
-					{
-						text: `SELECT u.name, (SELECT name FROM sys_workspace) AS workspace_name FROM sys_user u WHERE u.id = $1`,
-						params: [auth.actor.id]
-					},
-					activeEnvoysRead,
-					{ text: "SELECT value FROM sys_config WHERE key = 'agent'", params: [] },
+					bootNamesSql(auth.actor.id),
+					activeEnvoysSql(),
+					agentConfigSql(),
 					channelsRead(auth.actor.id)
 				]),
 				noticePort === undefined ? Effect.succeed(null) : hostCall(() => noticePort(auth)),
@@ -1312,9 +1313,7 @@ const makeShell = Effect.gen(function* () {
 	> = {
 		[`GET ${PATHS.session.methods}`]: () =>
 			Effect.gen(function* () {
-				const [config] = yield* h.db.read([
-					{ text: `SELECT value FROM sys_config WHERE key = '${SIGNUP_KEY}'`, params: [] }
-				]);
+				const [config] = yield* h.db.read([signupConfigSql()]);
 				const open = h.signup !== undefined && config?.rows[0]?.value !== 'closed',
 					phone = h.phone !== undefined;
 				const methods: SignInMethods = {
@@ -1514,10 +1513,10 @@ const makeShell = Effect.gen(function* () {
 		auth: Authority,
 		instance: string
 	) {
-		const found = yield* db.one(Schema.Struct({ owner: Schema.NullOr(Schema.String) }), {
-			text: 'SELECT owner::text AS owner FROM sys_integration WHERE id = $1',
-			params: [instance]
-		});
+		const found = yield* db.one(
+			Schema.Struct({ owner: Schema.NullOr(Schema.String) }),
+			instanceOwnerSql(instance)
+		);
 		if (Option.isNone(found))
 			return yield* Effect.fail(
 				FuselageError.make('not_found', 'admission', 'No such integration instance.')

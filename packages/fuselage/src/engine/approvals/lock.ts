@@ -16,7 +16,8 @@ import { capturePiece } from '../db/captured.ts';
 import { literal } from '@norbital-ai/store';
 import { RowApprovalSchema } from '../../protocol/approval-view.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { gates_sql, open_sql, record_op_sql, step_sql } from './sql.ts';
+import { heldModelsSql, holdersSql } from './lock.sql.ts';
+import { eligible, gates_sql, open_sql, step_sql } from './sql.ts';
 /** Physical relationship edges shared by lock admission, checkpoint extension and approval reachability. */
 const relationEdges = (m: EngineManifest, cat: Catalog) =>
 	relations(m).all.flatMap((rel) => {
@@ -70,23 +71,6 @@ export const checkpoint = (x: string) =>
 const held = (records: string, c: string, id: string) =>
 	`EXISTS (SELECT 1 FROM jsonb_array_elements(${records}) r WHERE r ->> 'collection' = ${c} AND r ->> 'id' = ${id})`;
 
-/**
- * Unified eligibility predicate (isomorphic to `route.ts` `canApprove` & `isExactRequester`):
- * - Pending: non-requester (never previewed by requester) who can sign an unsatisfied gate, respecting `distinct_approvers`.
- * - ChangesRequested: exact requester with no active preview (`previewBy IS NULL`).
- */
-const eligible = (team: string, id: string, ref: string, previewBy: string) =>
-	`coalesce((a.state = 'Pending' AND ${id}::text IS NOT NULL
-			AND a.requestor <> ${ref} AND a.requestor_user IS DISTINCT FROM ${id}::text
-			AND (${previewBy}::text IS NULL OR (a.requestor <> ('member:' || ${previewBy}::text) AND a.requestor_user IS DISTINCT FROM ${previewBy}::text))
-			AND (NOT coalesce((a.route ->> 'distinct_approvers')::boolean, false)
-				OR (NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(a.route -> '__fuselageGateSigners', '[]'::jsonb)) gs WHERE gs ? ${id}::text)
-					AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(a.route -> '__fuselagePriorSigners', '[]'::jsonb)) ps WHERE (ps -> 'signers') ? ${id}::text)))
-			AND EXISTS (SELECT 1 FROM jsonb_array_elements(${gates_sql(step_sql('a'))}) WITH ORDINALITY AS gate(g, ord)
-				WHERE (gate.g -> 'teams' ?| ARRAY(SELECT jsonb_array_elements_text(${team}::jsonb)) OR gate.g -> 'users' ? ${id}::text)
-				AND coalesce(jsonb_array_length(a.route -> '__fuselageGateSigners' -> (gate.ord - 1)::int), 0) < (gate.g ->> 'required')::int
-				AND NOT coalesce((a.route -> '__fuselageGateSigners' -> (gate.ord - 1)::int) ? ${id}::text, false)))
-			OR (a.state = 'ChangesRequested' AND ${previewBy}::text IS NULL AND a.requestor = ${ref}), false)`;
 /** The actor's own team and member id, as `eligible` compares them (static identities have neither). */
 const own = (actor: EngineActor) =>
 	actor.kind === 'member' ? { team: actor.teams, id: actor.id } : { team: [], id: null };
@@ -203,20 +187,7 @@ export const holders = Effect.fn('Approvals.holders')(function* (
 ) {
 	if (refs.length === 0) return [];
 	const { team, id } = own(actor);
-	return yield* db.rows(Holder, {
-		text: `SELECT a.id::text AS id, ${eligible('$2', '$3', '$4', '$5')} AS eligible, a.route ? '__fuselageReadGuards' AS "readGuarded", a.state AS status, ($5::text IS NULL AND a.requestor = $4) AS requester,
-		a.collection AS model, a.record, ${record_op_sql('a')} AS action, hit.refs FROM fus_approvals a
-	CROSS JOIN LATERAL (SELECT jsonb_agg(DISTINCT jsonb_build_array(t.c, t.id)) AS refs FROM jsonb_array_elements(a.records) r
-		JOIN jsonb_to_recordset($1::jsonb) AS t(c text, id text) ON t.c = r ->> 'collection' AND t.id = r ->> 'id') hit
-	WHERE ${open_sql('a.state')} AND hit.refs IS NOT NULL`,
-		params: [
-			JSON.stringify(refs.map(([c, id]) => ({ c, id }))),
-			JSON.stringify(team),
-			id,
-			actor_ref(actor),
-			previewBy ?? null
-		]
-	});
+	return yield* db.rows(Holder, holdersSql(refs, team, id, actor_ref(actor), previewBy ?? null));
 });
 
 const approvables = new WeakMap<EngineManifest, ReadonlySet<string>>();
@@ -258,18 +229,12 @@ export const rowApproval = (raw: unknown): Effect.Effect<RowApproval, FuselageEr
  * every model a request can hold (a new request opens only where a current grant routes).
  */
 export const heldModels = (db: Pick<TenantDbShape, 'rows'>) =>
-	db
-		.rows(Schema.Struct({ c: Schema.String }), {
-			text: `SELECT DISTINCT r ->> 'collection' AS c FROM fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) r
-	WHERE ${open_sql('a.state')}`,
-			params: []
-		})
-		.pipe(
-			Effect.map((rows) => new Set(rows.map((r) => r.c))),
-			// a database not yet planned has no requests
-			Effect.catch((error) =>
-				error instanceof DbError && error.sqlstate === '42P01'
-					? Effect.succeed(new Set<string>())
-					: Effect.fail(error)
-			)
-		);
+	db.rows(Schema.Struct({ c: Schema.String }), heldModelsSql()).pipe(
+		Effect.map((rows) => new Set(rows.map((r) => r.c))),
+		// a database not yet planned has no requests
+		Effect.catch((error) =>
+			error instanceof DbError && error.sqlstate === '42P01'
+				? Effect.succeed(new Set<string>())
+				: Effect.fail(error)
+		)
+	);

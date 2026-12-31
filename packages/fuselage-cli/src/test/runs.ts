@@ -1,3 +1,4 @@
+// sql-inline: the test kit's own statements, sent only where the kit runs
 import { Effect, Schema } from 'effect';
 import { KitInvalid, type JobResult, type Kit } from './effect.ts';
 

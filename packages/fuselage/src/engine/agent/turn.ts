@@ -3,7 +3,6 @@
 import { Port } from '@norbital-ai/host-api';
 import { Cause, Clock, Effect, Exit, type Scope } from 'effect';
 import { FuselageError } from '../../protocol/errors.ts';
-import { sql } from '../db/sql.ts';
 import type { EngineError } from '../errors.ts';
 import { madeBy, originOfConversation } from '../log.ts';
 import { RunUnits } from '../ports.ts';
@@ -15,52 +14,10 @@ import { inApp, TASK } from './schema.ts';
 import type { Jobs } from './tools/jobs.ts';
 import { transcriptRow } from './transcript-row.ts';
 import { openTools } from './turn-context.ts';
+import { approvalResultSql, heldSql } from './turn.sql.ts';
 import { fail, stopTyping, summary, systemRow } from './turn-io.ts';
 import { Turn, TurnState, type TurnRuntime } from './turn-state.ts';
 import { takeStep } from './turn-step.ts';
-
-/**
- * A card (native confirm or held Studio approval) waits for the person: only their own message — or, for Studio,
- * the host's decision/merge notice — starts the next turn; never a sibling's answer, background job or sub-agent.
- */
-const HELD = `SELECT 1 FROM sys_message m
-	WHERE m.conversation = $1 AND m.role = 'tool' AND (
-		(
-			m.state = 'confirm'
-			AND NOT EXISTS (
-				SELECT 1 FROM sys_message u
-				WHERE u.conversation = $1 AND u.role = 'user' AND u.state = 'queued'
-				AND u.meta->>'tag' IS DISTINCT FROM 'report'
-			)
-		)
-		OR (
-			m.copied_from IS NULL
-			AND (
-				jsonb_typeof(m.content->'result'->'approval'->'id') = 'string'
-				OR jsonb_typeof(m.content->'approval_id') = 'string'
-			)
-			AND NOT (m.content ? 'approval_result')
-			AND NOT EXISTS (SELECT 1 FROM sys_conversation c WHERE c.id = $1 AND c.parent IS NOT NULL)
-			AND NOT EXISTS (
-				SELECT 1 FROM sys_message after
-				WHERE after.conversation = $1 AND after.seq > m.seq
-				AND after.state IS DISTINCT FROM 'cancelled'
-				AND (
-					after.role = 'assistant'
-					OR (after.role = 'user' AND after.state = 'consumed' AND after.meta->>'tag' IS DISTINCT FROM 'report')
-					OR (after.role = 'system' AND after.state = 'consumed' AND after.meta->>'notice' IS NOT NULL)
-				)
-			)
-			AND NOT EXISTS (
-				SELECT 1 FROM sys_message w
-				WHERE w.conversation = $1 AND w.state = 'queued'
-				AND (
-					(w.role = 'user' AND w.meta->>'tag' IS DISTINCT FROM 'report')
-					OR (w.role = 'system' AND w.meta->>'notice' IS NOT NULL)
-				)
-			)
-		)
-	) LIMIT 1`;
 
 /** The approvals the last turn left held are rejected as this one starts, and each call that asked says so. */
 const withdrawApprovals = Effect.fnUntraced(function* ({ config, store }: TurnRuntime, id: string) {
@@ -75,8 +32,7 @@ const withdrawApprovals = Effect.fnUntraced(function* ({ config, store }: TurnRu
 		const approval = transcriptRow(row, true, false)?.tool?.approval;
 		if (row.role !== 'tool' || approval === undefined || !rejected.includes(approval)) continue;
 		yield* store.changed(
-			sql(
-				`UPDATE sys_message m SET content = content || jsonb_build_object('approval_result', $2::jsonb) WHERE id = $1`,
+			approvalResultSql(
 				row.id,
 				j({ declined: true, reason: 'A new turn started before approval.' })
 			)
@@ -189,7 +145,7 @@ export const makeTurnRunner = (agent: TurnRuntime) =>
 		turn: string,
 		options: DrainOptions = {}
 	): Effect.fn.Return<TurnResult, EngineError, Scope.Scope> {
-		const [held] = yield* agent.config.engine.db.read([sql(HELD, id)]);
+		const [held] = yield* agent.config.engine.db.read([heldSql(id)]);
 		const admitted = (held?.rows.length ?? 0) > 0 ? null : yield* agent.store.claim(id, turn);
 		if (admitted === null) return { ran: false, reply: null };
 		// a system agent's task answers no person, so like any run it waits for the host's memory before it takes some

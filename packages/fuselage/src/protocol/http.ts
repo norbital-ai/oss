@@ -20,7 +20,7 @@ import * as HttpServerRequest from 'effect/http/HttpServerRequest';
 import * as HttpServerResponse from 'effect/http/HttpServerResponse';
 import type { Json } from '../decl/values.ts';
 import type { Authority, Invocation, Outcome } from '../engine/contracts.ts';
-import { Captured, capturedFields } from '../engine/db/captured.ts';
+import { Captured } from '../engine/db/captured.ts';
 import { relations, type EngineManifest } from '../engine/manifest.ts';
 import { catalog_of } from '../engine/access/pred.ts';
 import { bindingsAt } from '../engine/query/reader.ts';
@@ -126,6 +126,7 @@ import {
 } from './wire.ts';
 import { HOOKS } from '../engine/integrations/links.ts';
 import { sseResponse } from './sse.ts';
+import { markReadSql, tailSql } from './http.sql.ts';
 
 export class SessionAuthority extends Context.Service<
 	SessionAuthority,
@@ -585,15 +586,15 @@ export const dispatch_act = Effect.fn('protocol.dispatchAct')(function* (
 			if (authority.actor.kind !== 'member' || authority.actor.external)
 				return yield* Effect.fail(forbidden('Only staff members have an inbox.'));
 			const db = yield* TenantDb;
-			const captured = yield* db.returning(Captured, {
-				text: `UPDATE sys_notification SET read_at = $4::timestamptz WHERE member = $1 AND ($2::boolean OR id IN (SELECT jsonb_array_elements_text($3::jsonb))) AND read_at IS NULL RETURNING ${capturedFields("'sys_notification'")}`,
-				params: [
+			const captured = yield* db.returning(
+				Captured,
+				markReadSql(
 					authority.actor.id,
 					'all' in decoded.input,
 					'ids' in decoded.input ? decoded.input.ids : [],
 					b.now
-				]
-			});
+				)
+			);
 			live.publish(captured);
 			outcome = committed(null);
 		} else if (
@@ -736,10 +737,10 @@ const lower = Effect.fn('protocol.lower_read')(function* (
 		const n = Schema.is(JsonObject)(tail) && typeof tail['tail'] === 'number' ? tail['tail'] : 0;
 		const start =
 			n > 0
-				? yield* (yield* TenantDb).one(Schema.Struct({ seq: Schema.NumberFromString }), {
-						text: 'SELECT seq::text AS seq FROM sys_message WHERE conversation = $1 ORDER BY seq DESC OFFSET $2 LIMIT 1',
-						params: [id, Math.floor(n) - 1]
-					})
+				? yield* (yield* TenantDb).one(
+						Schema.Struct({ seq: Schema.NumberFromString }),
+						tailSql(id, n)
+					)
 				: Option.none();
 		const access =
 			conversation.run != null

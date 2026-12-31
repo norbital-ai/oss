@@ -4,20 +4,19 @@
 // phones), `sys_user.telegram`, `.slack` and `.discord` for theirs. An administrator sets those (the command center's
 // People). On a conversation with no handle (WeChat, a custom chat) only a linked account names a member.
 import { Effect, Schema } from 'effect';
-import { sql } from '../db/sql.ts';
 import type { HandleKind } from '../../decl/runtime/integration.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import { ancestors, teamGraph } from '../identity/graph.ts';
-import { memberTeams } from '../identity/teams.ts';
 import { canonicalHandle } from '../integrations/scope.ts';
 import type { Chain } from '../write/sql.ts';
+import { membersSql, teamsSql } from './senders.sql.ts';
 /**
  * A handle kind's member column in SQL, in its canonical form (the same rule as `canonicalHandle`): an email by its
  * `lower(email)` index (a stored address holds no whitespace), a phone by its `phone_key` index (the number's digits), as
  * sign-in finds them.
  */
-const CANONICAL: {
+export const CANONICAL: {
 	readonly [K in HandleKind]: string;
 } = {
 	email: `lower(u.email)`,
@@ -27,7 +26,7 @@ const CANONICAL: {
 	discord: `lower(trim(split_part(ltrim(u.discord, '@'), '@', 1)))`
 };
 /** SQL: the active members who linked one of the accounts `handles` (a JSON array parameter) on connection `instance`. */
-const linkedTo = (instance: string, handles: string): string =>
+export const linkedTo = (instance: string, handles: string): string =>
 	`fus_channel_link l JOIN sys_user u ON u.id = l.member AND u.active
 	WHERE l.integration = ${instance} AND l.handle = ANY(ARRAY(SELECT jsonb_array_elements_text(${handles}::jsonb)))`;
 /** The canonical forms of `handles` a member column is compared with; none for a conversation that carries no handle. */
@@ -52,17 +51,7 @@ export const membersByHandle = Effect.fn('Agents.membersByHandle')(function* (
 	const canonicals = canonicalsOf(kind, handles);
 	const rows = yield* db.rows(
 		Schema.Struct({ id: Schema.String, key: Schema.String, linked: Schema.Boolean }),
-		sql(
-			`SELECT l.member AS id, l.handle AS key, true AS linked FROM ${linkedTo('$1', '$2')}${
-				kind === null || canonicals.length === 0
-					? ''
-					: ` UNION ALL SELECT u.id, ${CANONICAL[kind]}, false FROM sys_user u
-			WHERE u.active AND ${CANONICAL[kind]} = ANY(ARRAY(SELECT jsonb_array_elements_text($3::jsonb)))`
-			}`,
-			instance,
-			JSON.stringify(handles),
-			...(kind === null || canonicals.length === 0 ? [] : [JSON.stringify(canonicals)])
-		)
+		membersSql(instance, kind, handles, canonicals)
 	);
 	const links = new Map(rows.filter((row) => row.linked).map((row) => [row.key, row.id]));
 	const members = Map.groupBy(
@@ -116,12 +105,7 @@ export const directoryMatchesForHandles = Effect.fn('Agents.directoryMatchesForH
 	if (ids.length === 0) return EMPTY_DIRECTORY_MATCHES;
 	const matched = yield* db.rows(
 		Schema.Struct({ id: Schema.String, teams: Schema.Array(Schema.String) }),
-		sql(
-			`SELECT u.id, ${memberTeams(workspace, '$2')} AS teams FROM sys_user u
-			 WHERE u.id IN (SELECT jsonb_array_elements_text($1::jsonb))`,
-			JSON.stringify(ids),
-			...(workspace.memberships === undefined ? [] : [now])
-		)
+		teamsSql(workspace, ids, now)
 	);
 	if (matched.length === 0) return EMPTY_DIRECTORY_MATCHES;
 	const graph = yield* teamGraph(db);

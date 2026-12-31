@@ -10,22 +10,16 @@ import { notice_path } from '../../protocol/wire.ts';
 import { renderNoticeForLocale } from '../notifications/i18n.ts';
 import { prepareNoticeFiles } from '../notifications/notify.ts';
 import { Manifest, type RunHandler } from '../services.ts';
+import { pushNoticesSql, subscribeSql, unsubscribeSql } from './push.sql.ts';
 import { retryOnly } from './queue.ts';
 
 /** Stores (or, with `remove`, forgets) one device of `user`'s; an endpoint belongs to one member at a time. */
 export const subscribe = (user: string, body: PushBody) =>
 	Effect.gen(function* () {
 		const db = yield* TenantDb;
-		if ('remove' in body)
-			return yield* db.write({
-				text: `DELETE FROM fus_push_subscriptions WHERE "user" = $1 AND endpoint = $2`,
-				params: [user, body.endpoint]
-			});
+		if ('remove' in body) return yield* db.write(unsubscribeSql(user, body.endpoint));
 		const id = yield* (yield* SecureRandom.SecureRandom).uuidV7();
-		return yield* db.write({
-			text: `WITH gone AS (DELETE FROM fus_push_subscriptions WHERE endpoint = $3) INSERT INTO fus_push_subscriptions (id, "user", endpoint, keys, kind) VALUES ($1, $2, $3, $4::jsonb, $5)`,
-			params: [id, user, body.endpoint, JSON.stringify(body.keys), body.kind ?? 'web']
-		});
+		return yield* db.write(subscribeSql(id, user, body));
 	});
 const Input = Schema.Struct({ ids: Schema.Array(Schema.String) });
 const Notice = Schema.Struct({
@@ -53,10 +47,7 @@ export const notice_push = Effect.gen(function* () {
 			);
 			if (body.ids.length === 0) return { sent: 0, failed: 0 };
 			yield* prepareNoticeFiles(body.ids).pipe(Effect.provideContext(context));
-			const rows = yield* db.rows(Notice, {
-				text: `SELECT n.id, n.title, n.body, n.link, n.recipient->'i18n' AS i18n, u.preferences->>'locale' AS locale, s.kind, s.endpoint, s.keys FROM sys_notification n JOIN fus_push_subscriptions s ON s."user" = n.member JOIN sys_user u ON u.id = n.member AND u.active WHERE n.id = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb))) ORDER BY s."user"`,
-				params: [JSON.stringify(body.ids)]
-			});
+			const rows = yield* db.rows(Notice, pushNoticesSql(body.ids));
 			let sent = 0,
 				failed = 0,
 				transient = 0;

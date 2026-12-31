@@ -4,7 +4,6 @@ import { teamGraph, teamPolicies } from '../identity/graph.ts';
 import { membershipModels } from '../identity/teams.ts';
 import { Authorities } from '../identity/actor.ts';
 import { acting_member, actor_ref } from '../access/actor.ts';
-import { runPiece } from './rows.ts';
 // One body execution path for queued attempts and request calls. Only a durable attempt supplies ledger controls.
 import {
 	Cause,
@@ -48,10 +47,10 @@ import {
 	type Outcome,
 	type RunTrigger
 } from '../contracts.ts';
-import { prepareSend, sendPiece } from '../conversations/outbound.ts';
+import { prepareSend } from '../conversations/outbound.ts';
 import { preview, stableId } from '../conversations/store.ts';
 import { SqlReadCapture, TenantDb } from '../db/tenant-db.ts';
-import { CapturedResult, nativeCommit, nativeCommits } from '../db/captured.ts';
+import { CapturedResult, nativeCommit, nativeCommits, type Commit } from '../db/captured.ts';
 import { readableFiles } from '../decision.ts';
 import { is_transient, type EngineError } from '../errors.ts';
 import { storeFile, TASK_NEEDS_RUN } from '../facilities.ts';
@@ -89,20 +88,28 @@ import {
 } from '../services.ts';
 
 import { mayUpdate } from '../write/act.ts';
-import { Chain, makeReadGuards, noticeInsert } from '../write/sql.ts';
+import { makeReadGuards } from '../write/sql.ts';
 import { chunked } from '../write/commit.ts';
-import { effectOf, next_due } from './queue.ts';
+import { effectOf } from './queue.ts';
 import { disabledAutomations } from './disabled.ts';
 import { given } from '../agent/json.ts';
 import { effectImages, loadInputRows } from './input.ts';
-import { parseGrainSeconds, timerCurrent } from './timers.ts';
 import {
-	scheduleChanges,
-	scheduleKey,
-	scheduleWrite,
-	scheduleConflict,
-	staleSchedule
-} from './schedules.ts';
+	checkpointCommit,
+	fileFieldsSql,
+	inferenceSql,
+	inferredSql,
+	noticesCommit,
+	progressCommit,
+	scheduledCommit,
+	scheduleVersionSql,
+	sendCommit,
+	taskFilesSql,
+	transcriptSql,
+	zonedInstantSql
+} from './invoke.sql.ts';
+import { parseGrainSeconds } from './timers.ts';
+import { scheduleKey, scheduleWrite, scheduleConflict, staleSchedule } from './schedules.ts';
 import { iso } from './time.ts';
 type Starter = Holder;
 const EFFECTS = new Set([
@@ -466,22 +473,19 @@ export const AutomationsLive = Layer.effect(
 					return `${run.id}:${digest}:${ordinal}`;
 				};
 				/** One statement of a run's own effect (schedule, notify, send), ungated. */
-				const effect = (pieces: (c: Chain) => void, outcome: (c: Chain) => string) =>
+				const effect = (build: () => Commit) =>
 					Effect.gen(function* () {
-						const c = new Chain();
-						c.cte('idem', 'SELECT 1 AS active');
-						if (timer) c.assert(timerCurrent(c, timer), 'fingerprint');
-						pieces(c);
+						const { chain, select } = build();
 						const result = yield* nativeCommit(
 							db.write,
 							live.publish,
-							c,
+							chain,
 							Schema.Struct({
 								...CapturedResult.fields,
 								outcome: Schema.Json,
 								next_due: Schema.NullOr(Schema.String)
 							}),
-							`${outcome(c)} AS outcome, (${next_due(c)})::text AS next_due`
+							select
 						);
 						if (result.next_due !== null) yield* wake.at(result.next_due);
 						return result.outcome;
@@ -507,10 +511,10 @@ export const AutomationsLive = Layer.effect(
 					Effect.gen(function* () {
 						if (facts.reads.length === 0) return true;
 						const stored = new Map(
-							(yield* db.rows(Schema.Struct({ id: Schema.String, field: Schema.String }), {
-								text: `SELECT id, coalesce(field, '') AS field FROM sys_file WHERE id = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))`,
-								params: [JSON.stringify(facts.reads)]
-							})).map((row) => [row.id, row.field])
+							(yield* db.rows(
+								Schema.Struct({ id: Schema.String, field: Schema.String }),
+								fileFieldsSql(facts.reads)
+							)).map((row) => [row.id, row.field])
 						);
 						if (facts.reads.some((id) => !stored.has(id))) return false;
 						for (const [field, ids] of Map.groupBy(
@@ -573,10 +577,7 @@ export const AutomationsLive = Layer.effect(
 											size: Schema.Number,
 											field: Schema.String
 										}),
-										{
-											text: 'SELECT id, name, mime, size, field FROM sys_file WHERE id = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))',
-											params: [JSON.stringify(ids)]
-										}
+										taskFilesSql(ids)
 									)
 									.pipe(Effect.result);
 								if (Result.isFailure(stored)) return failure(stored.failure);
@@ -751,15 +752,14 @@ export const AutomationsLive = Layer.effect(
 						const label = Option.isSome(named) ? named.value.label : undefined;
 						if (job !== undefined)
 							yield* db
-								.write({
-									text: "INSERT INTO sys_conversation (id, title, run, status, model) VALUES ($1, $2, $3, 'running', $4) ON CONFLICT (id) DO UPDATE SET status = 'running', updated_at = now()",
-									params: [
+								.write(
+									inferenceSql(
 										session,
 										label === undefined ? run.automation : `${run.automation} · ${label}`,
 										run.id,
 										(Option.isSome(named) ? named.value.model : undefined) ?? 'default'
-									]
-								})
+									)
+								)
 								.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
 						// a tool row carries the call's input as the panel shows a step (its query, address or path), as an
 						// agent's does; the model's own messages keep it once, in its call
@@ -806,20 +806,19 @@ export const AutomationsLive = Layer.effect(
 										? words.text
 										: JSON.stringify(content);
 							return db
-								.write({
-									text: "INSERT INTO sys_message (id, conversation, role, content, text, preview, mode, author) VALUES ($1, $2, $3, $4::jsonb, $5, $6, 'agent', $7) ON CONFLICT (id) DO NOTHING",
-									// the automation asked: its prompt is written by it, as a member writes theirs
-									params: [
-										stableId(session, String(index)),
+								.write(
+									transcriptSql({
+										id: stableId(session, String(index)),
 										session,
-										message.role,
+										role: message.role,
 										// a prompt is a bare string: encoded, it is JSON like every other content
-										JSON.stringify(content),
+										content: JSON.stringify(content),
 										text,
-										preview(text),
-										message.role === 'user' ? run.automation : null
-									]
-								})
+										preview: preview(text),
+										// the automation asked: its prompt is written by it, as a member writes theirs
+										author: message.role === 'user' ? run.automation : null
+									})
+								)
 								.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
 						};
 						return yield* infer_facility(ai, {
@@ -835,10 +834,7 @@ export const AutomationsLive = Layer.effect(
 								job === undefined
 									? Effect.void
 									: db
-											.write({
-												text: "UPDATE sys_conversation SET status = 'idle', updated_at = now() WHERE id = $1",
-												params: [session]
-											})
+											.write(inferredSql(session))
 											.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
 							)
 						);
@@ -881,18 +877,15 @@ export const AutomationsLive = Layer.effect(
 										)
 									)
 								);
-								const c = new Chain();
-								runPiece(
-									c,
-									'progressed',
-									`UPDATE sys_run SET progress = CASE WHEN state = 'running' THEN coalesce(progress, '{}'::jsonb) || ${c.p(
-										{
-											ratio: decoded.ratio ?? null,
-											text: decoded.text?.slice(0, 500) ?? null
-										}
-									)}::jsonb ELSE progress END WHERE id = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(job.ids)}::jsonb)))`
+								const result = yield* nativeCommit(
+									db.write,
+									live.publish,
+									progressCommit(job.ids, {
+										ratio: decoded.ratio ?? null,
+										text: decoded.text?.slice(0, 500) ?? null
+									}).chain,
+									CapturedResult
 								);
-								const result = yield* nativeCommit(db.write, live.publish, c, CapturedResult);
 								if (result.captured.some((row) => row.new?.['state'] === 'stopped')) {
 									job.stop();
 									return cross_failure('stopped', 'The run was stopped.');
@@ -904,13 +897,12 @@ export const AutomationsLive = Layer.effect(
 								priorReads.reset();
 								if (job === undefined) return { ok: true, value: { yield: false } };
 								if (call.checkpoint !== undefined) {
-									const c = new Chain();
-									runPiece(
-										c,
-										'scan_checkpoint',
-										`UPDATE sys_run SET progress = CASE WHEN state = 'running' THEN coalesce(progress, '{}'::jsonb) || jsonb_build_object('$scan', ${c.p(call.checkpoint)}::jsonb) ELSE progress END WHERE id = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(job.ids)}::jsonb)))`
+									const result = yield* nativeCommit(
+										db.write,
+										live.publish,
+										checkpointCommit(job.ids, call.checkpoint).chain,
+										CapturedResult
 									);
-									const result = yield* nativeCommit(db.write, live.publish, c, CapturedResult);
 									if (result.captured.some((row) => row.new?.['state'] === 'stopped')) {
 										job.stop();
 										return cross_failure('stopped', 'The run was stopped.');
@@ -989,10 +981,10 @@ export const AutomationsLive = Layer.effect(
 											'invalid_input',
 											`schedule: '${zone}' is not a valid IANA time zone`
 										);
-									const resolved = yield* db.value(Schema.NullOr(Schema.String), {
-										text: `SELECT (($1::date + $2::time) AT TIME ZONE $3::text)::text`,
-										params: [day, time, zone]
-									});
+									const resolved = yield* db.value(
+										Schema.NullOr(Schema.String),
+										zonedInstantSql(day, time, zone)
+									);
 									at = resolved === null ? Number.NaN : Date.parse(resolved);
 								}
 								if (!Number.isFinite(at))
@@ -1056,11 +1048,10 @@ export const AutomationsLive = Layer.effect(
 								);
 								if (prior?.kind === 'cancel') return { ok: true, value: { cancelled: false } };
 								// Match the precise version we observed. A later replacement must survive our settlement.
-								const version = yield* db.value(Schema.NullOr(Schema.String), {
-									text: `SELECT (SELECT id || ':' || xmin::text FROM sys_run
-										WHERE key=$1 AND state='queued' AND attempts=0)`,
-									params: [scheduleKey(call.automation, call.key)]
-								});
+								const version = yield* db.value(
+									Schema.NullOr(Schema.String),
+									scheduleVersionSql(scheduleKey(call.automation, call.key))
+								);
 								stagedSchedules.push({
 									kind: 'cancel',
 									automation: call.automation,
@@ -1085,25 +1076,17 @@ export const AutomationsLive = Layer.effect(
 								}).pipe(Effect.provideService(TenantDb, db));
 								const teams = teamPolicies(yield* teamGraph(db));
 								// a large batch as bounded statements of one transaction
+								const sent = noticesCommit(chunked(rows), b.now, teams, m.workspace, timer);
 								const answers = yield* nativeCommits(
 									db.transaction,
 									live.publish,
-									chunked(rows).map((chunk) => {
-										const c = new Chain();
-										c.cte('idem', 'SELECT 1 AS active');
-										if (timer) c.assert(timerCurrent(c, timer), 'fingerprint');
-										noticeInsert(c, 'n', chunk, b.now, undefined, teams, m.workspace);
-										return c;
-									}),
+									sent.chains,
 									Schema.Struct({
 										...CapturedResult.fields,
 										unaddressed: Schema.Array(Schema.String),
 										next_due: Schema.NullOr(Schema.String)
 									}),
-									(
-										c
-									) => `(SELECT coalesce(jsonb_agg(title), '[]'::jsonb) FROM n_to WHERE member IS NULL) AS unaddressed,
-									(${next_due(c)})::text AS next_due`
+									sent.select
 								);
 								yield* Effect.forEach(
 									answers,
@@ -1127,12 +1110,7 @@ export const AutomationsLive = Layer.effect(
 									job === undefined
 										? yield* newId
 										: stableId('send', keyOf('send', call.to, call.message));
-								const value = yield* effect(
-									(c) => {
-										sendPiece(c, { ...prepared, id }, b.now, true);
-									},
-									(c) => `to_jsonb(${c.p(id)}::text)`
-								);
+								const value = yield* effect(() => sendCommit({ ...prepared, id }, b.now, timer));
 								return { ok: true, value };
 							}
 							case 'request': {
@@ -1306,15 +1284,14 @@ export const AutomationsLive = Layer.effect(
 					outcome.output
 				);
 				if (stagedSchedules.length > 0) {
-					const c = new Chain();
-					const next = scheduleChanges(c, stagedSchedules, yield* Clock.currentTimeMillis, 'true');
-					const write = scheduleWrite(c, db, retained, 'true');
+					const staged = scheduledCommit(stagedSchedules, yield* Clock.currentTimeMillis);
+					const write = scheduleWrite(staged.chain, db, retained, 'true');
 					const flushed = yield* nativeCommit(
 						write,
 						live.publish,
-						c,
+						staged.chain,
 						Schema.Struct({ ...CapturedResult.fields, next_due: Schema.NullOr(Schema.String) }),
-						`${next}::text AS next_due`
+						staged.select
 					).pipe(Effect.catchIf(scheduleConflict, () => Effect.succeed(undefined)));
 					if (!flushed) return staleSchedule;
 					if (flushed.next_due === null || stagedSchedules.some((s) => s.kind === 'cancel'))

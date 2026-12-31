@@ -195,9 +195,9 @@ const program = Effect.gen(function* () {
 	);
 	if (code !== 0)
 		return yield* new BuildFailed({ message: `${command} exited with code ${code}.` });
-	// Verification specs live beside pure kernels in `src/` and never ship in `build/`.
+	// Verification specs and statement cases live beside what they verify in `src/` and never ship in `build/`.
 	for (const entry of yield* fs.readDirectory(staging, { recursive: true })) {
-		if (/\.verify\.tla\.(?:js|mjs|cjs|d\.ts|d\.ts\.map|ts)$/.test(entry)) {
+		if (/\.verify\.(?:tla|sql)\.(?:js|mjs|cjs|d\.ts|d\.ts\.map|ts)$/.test(entry)) {
 			yield* fs.remove(path.join(staging, entry), { force: true });
 		}
 	}

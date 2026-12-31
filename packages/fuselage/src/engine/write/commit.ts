@@ -1,6 +1,7 @@
 // One write statement per act, a large one bounded statements of one transaction (`parts`): guarded direct writes and
 // the referential actions they imply, roll-ups, row history, approvals, queued runs, notices, the sync outbox and the
 // audit receipt, every row image taken from the pieces' RETURNING.
+// sql-inline: the act statement is built from what a workspace declares; nothing describes it against a schema yet
 import type { Json } from '../../decl/values.ts';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import type { ApprovalSnapshot } from '../../protocol/approval-flow.ts';
@@ -9,7 +10,7 @@ import type { DbBatch, Lock, Sql } from '@norbital-ai/host-api';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import { capturePiece, captureRows } from '../db/captured.ts';
 import { storedCaptures, storedImageSql } from '../db/stored.ts';
-import { readGuardBaseline } from '../approvals/read-guards.ts';
+import { readGuardBaseline } from '../approvals/read-guards.sql.ts';
 import { open_sql } from '../approvals/sql.ts';
 import { Effect, Schema } from 'effect';
 import type { TeamPolicies } from '../identity/graph.ts';

@@ -3,9 +3,9 @@ import { Effect, Schema } from 'effect';
 import { FuselageError } from '../../protocol/errors.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
-import { next_due } from '../runs/queue.ts';
 import type { LiveShape } from '../services.ts';
 import type { Chain } from '../write/sql.ts';
+import { agentCommit } from './commit.sql.ts';
 import { Message } from './schema.ts';
 
 export type CommitDeps = {
@@ -24,16 +24,13 @@ const Committed = Schema.Struct({
 /** Commits a chain; answers the rows of its message piece `source` and the image of every row it changed. */
 export const makeCommit = ({ db, publish, announce }: CommitDeps) =>
 	Effect.fn('Agents.commit')(function* (chain: Chain, source?: string) {
-		const messages =
-			source === undefined
-				? "'[]'::jsonb"
-				: `(SELECT coalesce(jsonb_agg(r), '[]'::jsonb) FROM ${source})`;
+		const committed = agentCommit(chain, source);
 		const result = yield* nativeCommit(
 			db.write,
 			publish,
-			chain,
+			committed.chain,
 			Committed,
-			`${messages} AS messages, ${next_due(chain)}::text AS due`
+			committed.select
 		);
 		if (result.due !== null) yield* announce(result.due);
 		return result;

@@ -7,7 +7,7 @@ import type { EngineManifest } from '../manifest.ts';
 import { teamGraph } from '../identity/graph.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import { stableId } from '../conversations/store.ts';
-import { Captured, capturedFields } from '../db/captured.ts';
+import { Captured } from '../db/captured.ts';
 import { Live } from '../services.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { NoticeI18n, NoticeLink } from '../../protocol/schema.ts';
@@ -18,6 +18,7 @@ import { convertDocument } from '../facilities.ts';
 import { ConnectionState } from '../../decl/runtime/connection.ts';
 import type { HandleKind } from '../../decl/runtime/integration.ts';
 import { conversationOf, definitionOf } from '../integrations/instances.ts';
+import { attachmentsSql, convertedSql, deliveriesSql } from './notify.sql.ts';
 
 const Recipient = Schema.Union([
 	Schema.Struct({ team: Schema.NonEmptyString }),
@@ -218,10 +219,7 @@ export const prepareNoticeFiles = Effect.fn('Fuselage.prepareNoticeFiles')(funct
 			id: Schema.String,
 			attachments: Schema.Array(Schema.Union([FileLink, Document]))
 		}),
-		{
-			text: `SELECT id, coalesce(attachments, '[]'::jsonb) AS attachments FROM sys_notification WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))`,
-			params: [JSON.stringify(ids)]
-		}
+		attachmentsSql(ids)
 	);
 	const converted = yield* Effect.forEach(
 		rows.filter((row) => row.attachments.some((attachment) => 'document' in attachment)),
@@ -233,12 +231,7 @@ export const prepareNoticeFiles = Effect.fn('Fuselage.prepareNoticeFiles')(funct
 			}))
 	);
 	if (converted.length === 0) return;
-	// every converted notice in one statement, each only while it still holds the attachments read
-	const captured = yield* db.returning(Captured, {
-		text: `UPDATE sys_notification n SET attachments = v.attachments FROM jsonb_to_recordset($1::jsonb) AS v(id text, attachments jsonb, before jsonb)
-	WHERE n.id = v.id AND n.attachments = v.before RETURNING ${capturedFields("'sys_notification'")}`,
-		params: [JSON.stringify(converted)]
-	});
+	const captured = yield* db.returning(Captured, convertedSql(converted));
 	live.publish(captured);
 });
 
@@ -305,19 +298,7 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 	ids: readonly string[],
 	publicUrl?: string
 ) {
-	const rows = yield* db.rows(Delivery, {
-		text: `SELECT n.id, n.member, coalesce(nullif(u.name, ''), u.email, u.id) AS name, n.title, n.body, n.link, n.recipient->'i18n' AS i18n,
-	coalesce(n.attachments, '[]'::jsonb) AS attachments, i.id AS connection, i.name AS connection_name, i.integration, i.notifies, i.state,
-	u.email, u.phone, u.telegram, u.slack, u.discord, l.handle AS linked, u.preferences->>'locale' AS locale
-FROM sys_notification n
-JOIN sys_user u ON u.id = n.member AND u.active
-JOIN fus_notification_preferences p ON p.member = n.member AND p.connection IS NOT NULL
-JOIN sys_integration i ON i.id = p.connection
-LEFT JOIN fus_channel_link l ON l.member = n.member AND l.integration = i.id
-WHERE n.id IN (SELECT jsonb_array_elements_text($1::jsonb))
-ORDER BY n.id, i.id`,
-		params: [JSON.stringify(ids)]
-	});
+	const rows = yield* db.rows(Delivery, deliveriesSql(ids));
 	const sends: { readonly slot: string; readonly message: RowData; readonly id: string }[] = [];
 	const unreachable: Unreachable[] = [];
 	for (const n of rows) {

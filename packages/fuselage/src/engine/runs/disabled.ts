@@ -4,6 +4,7 @@
 import { Effect, Option, Schema } from 'effect';
 import type { EngineManifest } from '../manifest.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
+import { disabledSql } from './disabled.sql.ts';
 
 export const AUTOMATIONS_DISABLED_KEY = 'automations.disabled';
 export const DisabledAutomationsSchema = Schema.Array(Schema.String);
@@ -27,10 +28,7 @@ export const isJobAutomation = (m: EngineManifest, name: string): boolean => {
 /** The currently disabled job automation names from `sys_config 'automations.disabled'`. */
 export const disabledAutomations = (db: Pick<TenantDbShape, 'one'>) =>
 	db
-		.one(Schema.Struct({ value: Schema.fromJsonString(DisabledAutomationsSchema) }), {
-			text: `SELECT coalesce((SELECT value FROM sys_config WHERE key = '${AUTOMATIONS_DISABLED_KEY}'), '[]') AS value`,
-			params: []
-		})
+		.one(Schema.Struct({ value: Schema.fromJsonString(DisabledAutomationsSchema) }), disabledSql())
 		.pipe(
 			Effect.map(
 				Option.match({

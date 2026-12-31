@@ -1,5 +1,6 @@
 // The write area's SQL plumbing: the `WITH` chain builder behind the one write statement, its idempotency gate and
 // outcome, notices and rate charges, the SQLSTATE map, invocation-minted ids and the transform's fingerprints.
+// sql-inline: the act statement is built from what a workspace declares; nothing describes it against a schema yet
 import type { Json } from '../../decl/values.ts';
 import type { TeamPolicies } from '../identity/graph.ts';
 import { memberTeams } from '../identity/teams.ts';

@@ -11,7 +11,6 @@ import {
 	type DecisionResult,
 	FacilityFailure,
 	Port,
-	REFERENCE,
 	uuidv7
 } from '@norbital-ai/host-api';
 import { type Authority, type Bindings, type FacilityError, port_failure } from './contracts.ts';
@@ -22,8 +21,6 @@ import { Ai, Logs } from './ports.ts';
 import { Decisions, type DecisionUse, type ReadsShape, type ShapeOf } from './services.ts';
 import { catalog_of } from './access/pred.ts';
 import { exposed, grantedArms, queriesOf } from './access/authority.ts';
-import { q } from '@norbital-ai/store';
-import { PUBLIC_ENVOY } from './agent/conversation-list.ts';
 import { clip } from './agent/schema.ts';
 import { RunOutputRow, readsRunResult } from './runs/rows.ts';
 import { outputFiles } from './runs/output-files.ts';
@@ -37,6 +34,17 @@ import {
 	mergeAccessVerdicts,
 	planFileReadRoute
 } from './decision.kernel.ts';
+import {
+	boundFilesSql,
+	broughtBySql,
+	holdersOfEachSql,
+	holdersOfSql,
+	notifiedSql,
+	ownFilesSql,
+	runsHoldingSql,
+	sharedSql,
+	storedFilesSql
+} from './decision.sql.ts';
 
 export type { DecisionEntry, DecisionQuestion, DecisionState };
 /** Every `FileRef` id a value names. */
@@ -177,12 +185,6 @@ type FileReader = {
 	authority: Authority;
 	bindings: Bindings;
 };
-/** Each element (a `FileRef`, or the value itself) of a file field's stored value `column`, as SQL rows `e`. */
-const fileElements = (column: string) =>
-	`jsonb_array_elements(CASE jsonb_typeof(${column}) WHEN 'array' THEN ${column} ELSE jsonb_build_array(${column}) END) e`;
-/** SQL: the text array of a JSON array parameter, as `= ANY(…)` compares a key with it. */
-const anyOf = (parameter: string) =>
-	`ANY(ARRAY(SELECT jsonb_array_elements_text(${parameter}::jsonb)))`;
 /** The runs of an automation one statement reads while looking for those whose output holds a file. */
 const RUN_PAGE = 100;
 
@@ -211,11 +213,10 @@ export const readableFiles = Effect.fn('Decisions.readableFiles')(function* (
 	const unjudged = () => JSON.stringify([...left]);
 	if (left.size === 0) return readable;
 	if (o.authority.actor.kind === 'member') {
-		const notified = yield* o.db.rows(Schema.Struct({ id: Schema.String }), {
-			text: `SELECT f.id FROM jsonb_array_elements_text($2::jsonb) f(id) WHERE EXISTS (SELECT 1 FROM sys_notification
-				WHERE member = $1 AND attachments @> jsonb_build_array(jsonb_build_object('id', f.id)))`,
-			params: [o.authority.actor.id, unjudged()]
-		});
+		const notified = yield* o.db.rows(
+			Schema.Struct({ id: Schema.String }),
+			notifiedSql(o.authority.actor.id, unjudged())
+		);
 		if (!grant(notified.map((row) => row.id))) return readable;
 	}
 	/**
@@ -233,18 +234,8 @@ export const readableFiles = Effect.fn('Decisions.readableFiles')(function* (
 		const found = yield* o.db.read(
 			granted.map(([model, field]) =>
 				single !== undefined
-					? {
-							text: `SELECT b.id::text AS id
-								FROM ${q(model)} b CROSS JOIN LATERAL ${fileElements(`b.${q(field)}`)}
-								WHERE b.${q(field)} IS NOT NULL AND e ->> 'id' = $1 LIMIT 20`,
-							params: [single]
-						}
-					: {
-							text: `SELECT h.id FROM (SELECT b.id::text AS id, row_number() OVER (PARTITION BY e ->> 'id') AS n
-								FROM ${q(model)} b CROSS JOIN LATERAL ${fileElements(`b.${q(field)}`)}
-								WHERE b.${q(field)} IS NOT NULL AND e ->> 'id' = ${anyOf('$1')}) h WHERE h.n <= 20`,
-							params: [files]
-						}
+					? holdersOfSql(model, field, single)
+					: holdersOfEachSql(model, field, files)
 			)
 		);
 		const cat = catalog_of(o.manifest);
@@ -311,12 +302,7 @@ export const readableFiles = Effect.fn('Decisions.readableFiles')(function* (
 			if (o.authority.models['sys_message'] !== undefined) {
 				const msgRows = yield* o.db.rows(
 					Schema.Struct({ file: Schema.String, message: Schema.String }),
-					{
-						text: `SELECT m.file, m.message FROM (SELECT e->>'id' AS file, e->>'message' AS message,
-						row_number() OVER (PARTITION BY e->>'id') AS n FROM sys_conversation c, LATERAL jsonb_array_elements(c.inputs) e
-						WHERE e->>'id' = ${anyOf('$1')} AND e->>'message' IS NOT NULL) m WHERE m.n <= 20`,
-						params: [unjudged()]
-					}
+					broughtBySql(unjudged())
 				);
 				if (msgRows.length > 0) {
 					const cat = catalog_of(o.manifest);
@@ -360,16 +346,10 @@ export const readableFiles = Effect.fn('Decisions.readableFiles')(function* (
 		}
 		// admins read in-app files, an envoy thread's only through the rule above; an ingest's files are grouped under its
 		// output entry (`{ files: [{ id }] }`)
-		const shared = yield* o.db.rows(Schema.Struct({ id: Schema.String }), {
-			text: `SELECT f.id FROM jsonb_array_elements_text($1::jsonb) f(id)
-			WHERE EXISTS (SELECT 1 FROM sys_file WHERE id = f.id AND field = $5 AND created_by = $2)
-			OR EXISTS (SELECT 1 FROM sys_conversation c WHERE (c.inputs @> jsonb_build_array(jsonb_build_object('id', f.id))
-				OR c.outputs @> jsonb_build_array(jsonb_build_object('id', f.id))
-				OR c.outputs @> jsonb_build_array(jsonb_build_object('files', jsonb_build_array(jsonb_build_object('id', f.id)))))
-				AND (c.owner = $2 OR ($4 AND c.integration IS NULL) OR ($3 AND c.integration IS NOT NULL AND ${PUBLIC_ENVOY}) OR EXISTS (SELECT 1 FROM sys_message p WHERE p.conversation = c.id
-					AND ($2 IN (p."as"->>'member', p."as"->'envoy'->>'member')))))`,
-			params: [unjudged(), a.id, !a.external, o.authority.admin, owner]
-		});
+		const shared = yield* o.db.rows(
+			Schema.Struct({ id: Schema.String }),
+			sharedSql(unjudged(), a.id, !a.external, o.authority.admin, owner)
+		);
 		if (grant(shared.map((row) => row.id))) grant(yield* filed());
 		return readable;
 	}
@@ -380,12 +360,10 @@ export const readableFiles = Effect.fn('Decisions.readableFiles')(function* (
 	if (route.kind === 'automation_runs' && automation !== undefined) {
 		let after: string | null = null;
 		for (;;) {
-			const runs: readonly (typeof RunOutputRow.Type)[] = yield* o.db.rows(RunOutputRow, {
-				text: `SELECT id, automation, output, starter FROM sys_run WHERE automation = $1 AND ($3::text IS NULL OR id > $3)
-				AND EXISTS (SELECT 1 FROM jsonb_array_elements_text($2::jsonb) f(id) WHERE jsonb_path_exists(output, '$.**.id ? (@ == $id)', jsonb_build_object('id', f.id)))
-				ORDER BY id LIMIT ${RUN_PAGE}`,
-				params: [owner, unjudged(), after]
-			});
+			const runs: readonly (typeof RunOutputRow.Type)[] = yield* o.db.rows(
+				RunOutputRow,
+				runsHoldingSql(owner, unjudged(), after, RUN_PAGE)
+			);
 			for (const run of runs)
 				if (
 					readsRunResult(o.authority, run) &&
@@ -407,10 +385,10 @@ export const readableFiles = Effect.fn('Decisions.readableFiles')(function* (
 	// An import upload or export file belongs to the member who ran its file sync or conversion.
 	if (route.kind === 'member_transfer') {
 		if (o.authority.actor.kind !== 'member') return readable;
-		const mine = yield* o.db.rows(Schema.Struct({ id: Schema.String }), {
-			text: `SELECT id FROM sys_file WHERE id = ${anyOf('$1')} AND field = $2 AND created_by = $3`,
-			params: [unjudged(), owner, o.authority.actor.id]
-		});
+		const mine = yield* o.db.rows(
+			Schema.Struct({ id: Schema.String }),
+			ownFilesSql(unjudged(), owner, o.authority.actor.id)
+		);
 		grant(mine.map((row) => row.id));
 		return readable;
 	}
@@ -446,16 +424,11 @@ export const unwritableFile = <F extends { readonly id: string; readonly owner: 
 		const stored = new Map(
 			(yield* o.db.rows(
 				Schema.Struct({ id: Schema.String, field: Schema.String, mine: Schema.Boolean }),
-				{
-					text: `SELECT f.id, coalesce(f.field, '') AS field, ($3::boolean AND f.created_by IS NOT DISTINCT FROM $2) AS mine
-				FROM sys_file f WHERE f.id = ${anyOf('$1')} AND f.mime <> $4`,
-					params: [
-						JSON.stringify([...new Set(files.map((file) => file.id))]),
-						by ?? null,
-						by !== undefined,
-						REFERENCE.mime
-					]
-				}
+				storedFilesSql(
+					JSON.stringify([...new Set(files.map((file) => file.id))]),
+					by ?? null,
+					by !== undefined
+				)
 			)).map((row) => [row.id, row])
 		);
 		// its own upload for this owner is the writer's while no row holds it yet
@@ -480,11 +453,13 @@ export const unwritableFile = <F extends { readonly id: string; readonly owner: 
 			filed.length === 0
 				? []
 				: yield* o.db.read(
-						filed.map(({ owner, model, field }) => ({
-							text: `SELECT DISTINCT e ->> 'id' AS id FROM ${q(model)} b CROSS JOIN LATERAL ${fileElements(`b.${q(field)}`)}
-				WHERE b.${q(field)} IS NOT NULL AND e ->> 'id' = ${anyOf('$1')}`,
-							params: [JSON.stringify((fresh.get(owner) ?? []).map((file) => file.id))]
-						}))
+						filed.map(({ owner, model, field }) =>
+							boundFilesSql(
+								model,
+								field,
+								JSON.stringify((fresh.get(owner) ?? []).map((file) => file.id))
+							)
+						)
 					);
 		const bound = new Set(
 			filed.flatMap(({ owner }, index) =>

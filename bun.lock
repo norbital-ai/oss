@@ -45,7 +45,7 @@
     },
     "packages/fuselage": {
       "name": "@norbital-ai/fuselage",
-      "version": "0.0.159",
+      "version": "0.0.160",
       "dependencies": {
         "@cfworker/json-schema": "4.1.7",
         "@effect/platform-bun": "catalog:",
@@ -82,7 +82,7 @@
     },
     "packages/fuselage-cli": {
       "name": "@norbital-ai/fuselage-cli",
-      "version": "0.0.159",
+      "version": "0.0.160",
       "bin": {
         "fuselage": "./build/cli/main.js",
       },
@@ -114,7 +114,7 @@
     },
     "packages/fuselage-server": {
       "name": "@norbital-ai/fuselage-server",
-      "version": "0.0.159",
+      "version": "0.0.160",
       "bin": {
         "fuselage-server": "./build/main.js",
       },
@@ -136,7 +136,7 @@
     },
     "packages/host-api": {
       "name": "@norbital-ai/host-api",
-      "version": "0.0.63",
+      "version": "0.0.64",
       "dependencies": {
         "@effect/platform-bun": "catalog:",
         "@electric-sql/pglite": "^0.6.1",
@@ -164,7 +164,7 @@
     },
     "packages/providers": {
       "name": "@norbital-ai/providers",
-      "version": "0.0.66",
+      "version": "0.0.67",
       "dependencies": {
         "@effect/platform-bun": "catalog:",
         "@modelcontextprotocol/client": "2.4.0",
@@ -194,7 +194,7 @@
     },
     "packages/store": {
       "name": "@norbital-ai/store",
-      "version": "0.0.30",
+      "version": "0.0.31",
       "dependencies": {
         "@marcbachmann/cel-js": "^8.0.0",
         "fflate": "0.8.3",
@@ -212,7 +212,7 @@
     },
     "packages/ui": {
       "name": "@norbital-ai/ui",
-      "version": "0.0.159",
+      "version": "0.0.160",
       "dependencies": {
         "@codemirror/lang-javascript": "^6.2.5",
         "@codemirror/lang-json": "^6.0.2",

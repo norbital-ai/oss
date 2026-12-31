@@ -4,13 +4,13 @@ import { sha256_hex } from '@norbital-ai/store';
 import { Effect, Option, Schema } from 'effect';
 import { FuselageError } from '../../protocol/errors.ts';
 import { stableId } from '../conversations/store.ts';
-import { sql } from '../db/sql.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import type { SystemTask } from '../services.ts';
 import type { AgentStore } from './messages.ts';
 import type { Queue } from './queue.ts';
 import { TASK, type As } from './schema.ts';
 import { agentSettings, overTaskLimit } from './settings.ts';
+import { startedSql, steeredSql, workerSql } from './system-tasks.sql.ts';
 import { keyedSerial } from './throttle.ts';
 
 const IdRow = Schema.Struct({ id: Schema.String });
@@ -29,30 +29,9 @@ export const makeSystemTasks = Effect.fn('Agents.systemTasks')(function* (deps: 
 
 	/** The conversation this run started or steered already: a retried call site posts nothing again. */
 	const startedBy = (run: string, id: string, thread: string | null) =>
-		db.one(
-			IdRow,
-			thread === null
-				? sql('SELECT id FROM sys_conversation WHERE id = $1', id)
-				: sql(
-						`SELECT m.conversation AS id FROM sys_message m JOIN sys_conversation c ON c.id = m.conversation
-						WHERE c.kind = $1 AND m."as"->>'run' = $2 LIMIT 1`,
-						TASK,
-						run
-					)
-		);
+		db.one(IdRow, thread === null ? startedSql(id) : steeredSql(run));
 
-	const worker = (thread: string) =>
-		db.one(
-			IdRow,
-			sql(
-				`SELECT c.id FROM sys_conversation c WHERE c.kind = $1 AND c.integration IS NULL AND c.thread = $2
-				AND (c.status = 'running' OR EXISTS (SELECT 1 FROM sys_message m
-					WHERE m.conversation = c.id AND m.state IN ('queued', 'pending', 'streaming', 'running')))
-				ORDER BY c.updated_at DESC LIMIT 1`,
-				TASK,
-				thread
-			)
-		);
+	const worker = (thread: string) => db.one(IdRow, workerSql(thread));
 
 	const execute = Effect.fn('Agents.startTask')(function* (
 		o: SystemTask,

@@ -13,6 +13,7 @@
 // Every read admits the branch first, in the same snapshot as its rows: the applied slice must declare these fields as
 // written here. Another layout, a missing table or column, or no applied schema refuses `UnknownStorage`; nothing is
 // guessed. A release that changes any of these fields changes `HOST_API_VERSION`.
+// sql-inline: this package has no statement check yet, so these statements are not described
 import { Effect, Schema } from 'effect';
 import type { DbError } from './errors.ts';
 import type { RawDb, Rows, Sql } from './db.ts';

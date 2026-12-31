@@ -5,15 +5,22 @@ import { sha256_hex } from '@norbital-ai/store';
 import type { Json } from '../../../decl/values.ts';
 import { FuselageError } from '../../../protocol/errors.ts';
 import { actor_ref } from '../../access/actor.ts';
-import { CapturedResult, capturePiece, nativeCommit } from '../../db/captured.ts';
+import { CapturedResult, nativeCommit } from '../../db/captured.ts';
 import { readableFile } from '../../decision.ts';
 import { row as systemRow } from '../../system/rows.ts';
-import { Chain } from '../../write/sql.ts';
 import { MODEL_FILES } from '../ai.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import { flight } from '../ingest.ts';
 import { RUN_JS } from '../run-js.ts';
 import { memberId } from './consent.ts';
+import {
+	fileStandingSql,
+	inputFileSql,
+	inputFilesSql,
+	recordFileCommit,
+	registeredSql,
+	sourceFileSql
+} from './files.sql.ts';
 import { CallOrigin, type ToolContext } from './types.ts';
 
 const InputFile = systemRow('sys_file', ['id', 'name', 'mime', 'key', 'size']);
@@ -33,29 +40,12 @@ const isUuid = Schema.is(Schema.String.check(Schema.isUUID()));
 export const fileId = (name: string): boolean => isUuid(name);
 
 export const sourceFile = Effect.fnUntraced(function* (x: ToolContext, id: string) {
-	const [file] = yield* x.engine.db.rows(SourceFile, {
-		text: 'SELECT id, name, mime, size, key, sha256 FROM sys_file WHERE id = $1',
-		params: [id]
-	});
+	const [file] = yield* x.engine.db.rows(SourceFile, sourceFileSql(id));
 	return file;
 });
 
-/** Whether the file `f` is among the outputs of `conversation`, itself or in an ingest's own files. */
-const outputOf = (conversation: string) => `EXISTS (
-	SELECT 1 FROM sys_conversation c, LATERAL jsonb_array_elements(c.outputs) o
-	WHERE c.id = ${conversation} AND (o->>'id' = f.id OR o->'files' @> jsonb_build_array(jsonb_build_object('id', f.id)))
-)`;
-
 export const canRead = Effect.fn('AgentTool.canRead')(function* (x: ToolContext, id: string) {
-	const [r] = yield* x.engine.db.read([
-		{
-			text: `SELECT f.field, f.created_by, f.mime, ${outputOf('$2')} AS own, EXISTS (
-					SELECT 1 FROM sys_conversation c, LATERAL jsonb_array_elements(c.inputs) i
-					WHERE c.id = $2 AND i->>'id' = f.id
-				) AS here FROM sys_file f WHERE f.id = $1`,
-			params: [id, x.conv.id]
-		}
-	]);
+	const [r] = yield* x.engine.db.read([fileStandingSql(id, x.conv.id)]);
 	const row = r?.rows[0],
 		field = row?.['field'],
 		member = memberId(x.authority);
@@ -102,13 +92,10 @@ const offered = <R extends { readonly id: string }>(origin: typeof CallOrigin.Se
 };
 
 const registered = Effect.fnUntraced(function* (x: ToolContext, id: string, file: Output) {
-	const row = yield* x.engine.db.one(Schema.Struct({ saved: Schema.Boolean }), {
-		text: `SELECT EXISTS (SELECT 1 FROM sys_file f WHERE f.id = $1 AND f.field = 'sys_conversation.outputs'
-			AND f.created_by IS NOT DISTINCT FROM $2 AND f.name = $3 AND f.mime = $4 AND f.size = $5 AND f.sha256 = $6
-			AND c.outputs @> jsonb_build_array(jsonb_build_object('id', f.id))) AS saved
-			FROM sys_conversation c WHERE c.id = $7`,
-		params: [id, memberId(x.authority), file.name, file.mime, file.bytes, file.sha256, x.conv.id]
-	});
+	const row = yield* x.engine.db.one(
+		Schema.Struct({ saved: Schema.Boolean }),
+		registeredSql(id, memberId(x.authority), file, x.conv.id)
+	);
 	if (Option.isNone(row))
 		return yield* FuselageError.make('invalid_input', 'admission', 'This conversation is gone.');
 	return row.value.saved;
@@ -122,26 +109,22 @@ export const recordFile = Effect.fn('Agents.recordFile')(function* (
 	const origin = yield* CallOrigin;
 	const ref = outputRef(x, origin?.turn ?? x.turn, file);
 	const listed = origin === undefined ? ref : { ...ref, message: origin.message };
-	const chain = new Chain();
-	capturePiece(
-		chain,
-		'filed',
-		'sys_file',
-		`INSERT INTO sys_file (id, name, mime, size, key, sha256, field, created_at, created_by)
-		SELECT ${chain.p(ref.id)}, ${chain.p(file.name)}, ${chain.p(file.mime)}, ${chain.p(file.bytes)}, ${chain.p(file.key)}, ${chain.p(file.sha256)},
-			'sys_conversation.outputs', ${chain.p(x.bindings.now)}::timestamptz, ${chain.p(memberId(x.authority))}
-		FROM sys_conversation WHERE id = ${chain.p(x.conv.id)} FOR KEY SHARE
-		ON CONFLICT (id) DO NOTHING`
-	);
-	capturePiece(
-		chain,
-		'listed',
-		'sys_conversation',
-		`UPDATE sys_conversation SET outputs = outputs || ${chain.p([listed])}::jsonb WHERE id = ${chain.p(x.conv.id)}
-			AND EXISTS (SELECT 1 FROM filed)`
+	const built = recordFileCommit(
+		ref.id,
+		file,
+		x.bindings.now,
+		memberId(x.authority),
+		x.conv.id,
+		listed
 	);
 	const commit = yield* Effect.result(
-		nativeCommit(x.engine.db.write, x.engine.live.publish, chain, CapturedResult)
+		nativeCommit(
+			x.engine.db.write,
+			x.engine.live.publish,
+			built.chain,
+			CapturedResult,
+			built.select
+		)
 	);
 	if (Result.isFailure(commit)) {
 		if (commit.failure._tag !== 'DbError' || !commit.failure.outcome_unknown)
@@ -189,20 +172,16 @@ export const conversationFiles = Effect.fn('Agents.runFileInputs')(function* (
 		member = memberId(x.authority);
 	if (member === null || files === undefined)
 		return yield* FacilityFailure.invalid('This run can be handed no files.');
-	const rows = yield* db.rows(InputFile, {
-		text: `SELECT id, name, mime, key, size FROM sys_file f WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))
-			AND field IN ('sys_conversation.inputs', 'sys_conversation.outputs') AND (created_by = $2 OR ${outputOf('$3')})`,
+	const rows = yield* db.rows(
+		InputFile,
 		// Running source is private to its owner, including every supplied dependency.
-		params: [JSON.stringify(ids), member, entry === undefined ? x.conv.id : null]
-	});
+		inputFilesSql(ids, member, entry === undefined ? x.conv.id : null)
+	);
 	const byId = new Map(rows.map((file) => [file.id, file]));
 	// (a record's file, as `read_file` opens it; running source is its owner's alone)
 	for (const id of entry === undefined ? ids : []) {
 		if (byId.has(id) || !(yield* canRead(x, id))) continue;
-		const file = yield* db.one(InputFile, {
-			text: 'SELECT id, name, mime, key, size FROM sys_file WHERE id = $1',
-			params: [id]
-		});
+		const file = yield* db.one(InputFile, inputFileSql(id));
 		if (Option.isSome(file)) byId.set(id, file.value);
 	}
 	const named: { readonly name: string; readonly file: (typeof rows)[number] }[] = [],

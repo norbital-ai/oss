@@ -1,3 +1,4 @@
+// sql-inline: this package has no statement check yet, so these statements are not described
 import { connect } from 'node:http2';
 import { Agent, request as httpsRequest } from 'node:https';
 import { createHash, createPrivateKey, sign } from 'node:crypto';

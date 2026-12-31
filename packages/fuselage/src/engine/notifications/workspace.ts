@@ -20,12 +20,10 @@ import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import type { EngineError } from '../errors.ts';
 import { bindingsAt } from '../query/reader.ts';
-import { next_due } from '../runs/queue.ts';
 import { Activation, AgentHost, Live, Manifest, Wake } from '../services.ts';
-import { Chain } from '../write/sql.ts';
-import { noticePiece, OWN_RECIPIENT } from './queue.ts';
+import { alertsSql, saveAlertsSql, toldCommit } from './workspace.sql.ts';
 
-/** Whether a note is told to whoever an agent works for: a staff member who hears it (`HEARS`). */
+/** Whether a note is told to whoever an agent works for: a staff member who hears it (`HEARS`, workspace.sql.ts). */
 export const hears = (
 	{ to }: Pick<WorkspaceNote, 'to'>,
 	{ actor, admin }: Pick<Authority, 'actor' | 'admin'>
@@ -33,31 +31,18 @@ export const hears = (
 	actor.kind === 'member' &&
 	!actor.external &&
 	(to === 'everyone' || (to === 'admins' ? admin : to.member === actor.id));
-/** SQL: staff member `u` hears note `n`. */
-const HEARS = `u.active AND u.kind = 'staff' AND CASE n."to"
-	WHEN '"everyone"' THEN true WHEN '"admins"' THEN u.admin ELSE n."to"->>'member' = u.id END`;
 
-const ALERTS_KEY = 'alerts';
 /** Which of its own failures a workspace tells its administrators; all of them until one says otherwise. */
 export const alertSettings = (db: Pick<TenantDbShape, 'one'>) =>
 	db
-		.one(Schema.Struct({ value: Schema.fromJsonString(WorkspaceAlerts) }), {
-			text: 'SELECT value FROM sys_config WHERE key = $1',
-			params: [ALERTS_KEY]
-		})
+		.one(Schema.Struct({ value: Schema.fromJsonString(WorkspaceAlerts) }), alertsSql())
 		.pipe(
 			Effect.map(
 				Option.match({ onNone: () => DEFAULT_WORKSPACE_ALERTS, onSome: ({ value }) => value })
 			)
 		);
 export const saveAlertSettings = (db: TenantDbShape, settings: WorkspaceAlerts) =>
-	db
-		.write({
-			text: `INSERT INTO sys_config (key, value) VALUES ($1, $2)
-				ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-			params: [ALERTS_KEY, JSON.stringify(settings)]
-		})
-		.pipe(Effect.as(settings));
+	db.write(saveAlertsSql(settings)).pipe(Effect.as(settings));
 /** The settings beside the month's AI spend and its limit, as Command center shows them. */
 export const alertsState = (db: TenantDbShape) =>
 	Effect.all([alertSettings(db), agentSettings(db), spent(db, null)]).pipe(
@@ -143,26 +128,13 @@ export const WorkspaceNoticesLive = Layer.effect(
 				: DEFAULT_WORKSPACE_ALERTS;
 			const filtered = notes.filter((note) => enabledFor(note.category, settings));
 			if (filtered.length === 0) return;
-			const c = new Chain();
-			noticePiece(
-				c,
-				'told',
-				`INSERT INTO sys_notification (id, source, recipient, member, title, body, link, once, attachments, at)
-SELECT 'event:' || n.id || ':' || u.id, 'workspace',
-	CASE WHEN n.i18n IS NULL THEN ${OWN_RECIPIENT} ELSE ${OWN_RECIPIENT} || jsonb_build_object('i18n', n.i18n) END,
-	u.id, n.title, n.body, n.link,
-	'event:' || n.id || ':' || u.id, '[]'::jsonb, n.at::timestamptz
-FROM jsonb_to_recordset(${c.p(JSON.stringify(filtered))}::jsonb)
-	AS n(id text, at text, title text, body text, "to" jsonb, link jsonb, i18n jsonb)
-JOIN sys_user u ON ${HEARS}
-ON CONFLICT (once) DO NOTHING`
-			);
+			const built = toldCommit(filtered);
 			const told = yield* nativeCommit(
 				db.write,
 				live.publish,
-				c,
+				built.chain,
 				Schema.Struct({ ...CapturedResult.fields, next_due: Schema.NullOr(Schema.String) }),
-				`${next_due(c)}::text AS next_due`
+				built.select
 			);
 			if (told.next_due !== null) yield* wake.at(told.next_due);
 		});

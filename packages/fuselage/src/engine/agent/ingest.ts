@@ -14,12 +14,12 @@ import {
 } from '../../decl/runtime/facilities.ts';
 import { type Ingested, uuidv7 } from '@norbital-ai/host-api';
 import type { TenantDbShape } from '../db/tenant-db.ts';
-import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
+import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import type { LiveShape } from '../services.ts';
-import { Chain } from '../write/sql.ts';
 import type { Files } from '../ports.ts';
 import { row } from '../system/rows.ts';
 import { size } from './context.ts';
+import { stashCommit, storedIngestSql } from './ingest.sql.ts';
 import { given } from './json.ts';
 import { sequenceRanges } from './request.ts';
 import { attachmentMime, convertedTypes, SVG } from '../../protocol/attachments.ts';
@@ -258,11 +258,7 @@ export const cached = Effect.fn('Agents.ingestCached')(function* (
 	files: Files['Service'],
 	sha256: string
 ) {
-	// ponytail: a prefix scan on sys_file.name; an index on (field, name) when ingests grow
-	const rows = yield* db.rows(StoredFile, {
-		text: `SELECT id, name, mime, size, key FROM sys_file WHERE field = 'sys_conversation.outputs' AND starts_with(name, $1) ORDER BY created_at`,
-		params: [prefix(sha256)]
-	});
+	const rows = yield* db.rows(StoredFile, storedIngestSql(prefix(sha256)));
 	const byPath = new Map(rows.map((r) => [r.name.slice(prefix(sha256).length), r]));
 	const all = [...byPath.values()],
 		index = byPath.get('index.json'),
@@ -325,17 +321,12 @@ export const stash = Effect.fn('Agents.ingestStash')(function* (
 				),
 			{ concurrency: PUTS }
 		);
-		const chain = new Chain();
-		capturePiece(
-			chain,
-			'filed',
-			'sys_file',
-			`INSERT INTO sys_file (id, name, mime, size, key, sha256, field, created_at, created_by)
-			SELECT f.id::uuid, f.name, f.mime, f.size, f.key, f.sha256, 'sys_conversation.outputs', ${chain.p(o.now)}::timestamptz, ${chain.p(o.member)}
-			FROM jsonb_to_recordset(${chain.p(JSON.stringify(stored.map(({ file, sha256 }) => ({ ...file, sha256 }))))}::jsonb)
-				AS f(id text, name text, mime text, size bigint, key text, sha256 text)`
+		const built = stashCommit(
+			stored.map(({ file, sha256 }) => ({ ...file, sha256 })),
+			o.now,
+			o.member
 		);
-		yield* nativeCommit(db.write, publish, chain, CapturedResult);
+		yield* nativeCommit(db.write, publish, built.chain, CapturedResult, built.select);
 		return { main: stored[0].file, rest: stored.slice(1).map(({ file }) => file) };
 	});
 	if (ingested.kind === 'data') {

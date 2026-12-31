@@ -13,6 +13,7 @@ import { send_input_schema, deliverRun, EPOCH, QUEUED } from '../integrations/ou
 import { conversationOf, definitionOf } from '../integrations/instances.ts';
 import { driver_name } from '../../decl/runtime/integration.ts';
 import { conversationId, preview, threadOf, msg as messagePiece } from './store.ts';
+import { sendingInstanceSql } from './outbound.sql.ts';
 import type { RowData } from '../contracts.ts';
 /** A message already built: one queued row in its conversation on `instance`. */
 type Send = {
@@ -64,10 +65,7 @@ export const prepareSend = Effect.fn('Agents.prepareSend')(function* (
 ) {
 	const found = yield* db.one(
 		Schema.Struct({ integration: Schema.String, owner: Schema.NullOr(Schema.String) }),
-		{
-			text: 'SELECT integration,owner FROM sys_integration WHERE id=$1',
-			params: [to]
-		}
+		sendingInstanceSql(to)
 	);
 	if (Option.isNone(found)) return { error: `no integration instance '${to}'` };
 	const inst = found.value;

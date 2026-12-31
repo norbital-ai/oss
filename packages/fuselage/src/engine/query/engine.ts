@@ -1,5 +1,6 @@
 // The read engine: one batch = one pipelined round trip. Identical reads run once; an index search's
 // probe runs before the round trip and its re-rank after. Nothing is clamped: `all` past its cap is `too_large`.
+// sql-inline: wraps or builds reads from what a workspace declares; no statement check describes them yet
 import {
 	Cache,
 	Clock,

@@ -9,6 +9,7 @@ import {
 } from '@norbital-ai/host-api';
 import { layered } from '../../manifest.ts';
 import { row as systemRow } from '../../system/rows.ts';
+import { usableConnectionsSql } from './connection.sql.ts';
 import type { ToolContext } from './types.ts';
 
 const InstanceRow = systemRow('sys_integration', ['id', 'epoch']);
@@ -27,12 +28,10 @@ export const viaConnection = Effect.fn('Agents.viaConnection')(function* (
 	if (sealed === undefined || http === undefined || spec === undefined)
 		return request.instance === undefined ? undefined : yield* unavailable();
 	const workspace = a.admin || spec.lend === true;
-	const [row, other] = yield* e.db.rows(InstanceRow, {
-		text: `SELECT id, epoch FROM sys_integration
-			WHERE integration = $1 AND active AND (owner = $2 OR (owner IS NULL AND $3))
-			AND ($4::text IS NULL OR id = $4) LIMIT 2`,
-		params: [integration, member, workspace, request.instance ?? null]
-	});
+	const [row, other] = yield* e.db.rows(
+		InstanceRow,
+		usableConnectionsSql(integration, member, workspace, request.instance)
+	);
 	if (row === undefined) return request.instance === undefined ? undefined : yield* unavailable();
 	if (other !== undefined)
 		return yield* FacilityFailure.invalid(

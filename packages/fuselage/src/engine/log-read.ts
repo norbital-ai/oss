@@ -7,6 +7,7 @@ import { actor_id } from './access/actor.ts';
 import { LIMITS, type Authority } from './contracts.ts';
 import type { TenantDbShape } from './db/tenant-db.ts';
 import type { EngineError } from './errors.ts';
+import { connectionsSql, namesSql } from './log-read.sql.ts';
 import type { LogsShape } from './ports.ts';
 import { runList } from './runs/rows.ts';
 
@@ -30,13 +31,7 @@ const named = Effect.fnUntraced(function* (
 		rows.flatMap((row) => Object.keys(NAMES).map((name) => attribute(row, name) ?? [])).flat()
 	);
 	if (ids.size === 0) return rows;
-	const found = yield* db.rows(Named, {
-		text: `WITH asked AS (SELECT jsonb_array_elements_text($1::jsonb) AS id)
-			SELECT u.id::text AS id, coalesce(nullif(u.name, ''), u.email) AS name FROM sys_user u JOIN asked ON asked.id = u.id::text
-			UNION ALL SELECT e.id::text, e.name FROM sys_envoy e JOIN asked ON asked.id = e.id::text
-			UNION ALL SELECT i.id::text, i.name FROM sys_integration i JOIN asked ON asked.id = i.id::text`,
-		params: [JSON.stringify([...ids])]
-	});
+	const found = yield* db.rows(Named, namesSql([...ids]));
 	const names = new Map(found.map(({ id, name }) => [id, name]));
 	return rows.map((row): LogRow => {
 		const known = Object.entries(NAMES).flatMap(([id, name]) => {
@@ -144,13 +139,7 @@ export const logPage = Effect.fn('Logs.page')(function* (
 					(yield* runList(from.db, authority, { id: read.run, limit: 1 })).rows[0]?.detail ===
 						'full'));
 	const found =
-		asked === undefined
-			? []
-			: yield* from.db.rows(ConnectionRow, {
-					text: `SELECT i.id::text AS id, i.owner::text AS owner FROM sys_integration i
-						WHERE i.id::text = $1 OR lower(i.name) = lower($1) OR i.integration = $1 ORDER BY i.id`,
-					params: [asked]
-				});
+		asked === undefined ? [] : yield* from.db.rows(ConnectionRow, connectionsSql(asked));
 	const connections = yield* Effect.filter(found, ({ id, owner }) => {
 		if (person && (admin || owner === actor_id(actor))) return Effect.succeed(true);
 		return owner === null && from.manages !== undefined ? from.manages(id) : Effect.succeed(false);

@@ -1,10 +1,11 @@
 // Write admission and policy verdict evaluation: column-level grants, guest verdicts, probes, and submitted-change inputs.
 import { Effect, Predicate, Schema } from 'effect';
 import {
-	argument_list,
 	canonical,
 	grant_sql,
+	standing,
 	type Catalog,
+	type JudgeEnv,
 	type Pred,
 	type SelectIR
 } from '@norbital-ai/store';
@@ -15,7 +16,7 @@ import { SYSTEM } from '../../system/index.ts';
 import { PERSONAL_CONNECTIONS } from '../access/authority.ts';
 import { resolveVerdictJoin, type ArmOutcome } from '../access/policy.kernel.ts';
 import { catalog_of } from '../access/pred.ts';
-import { evaluate, type EvalEnv } from '../query/eval.ts';
+import { evaluate, judging } from '../query/eval.ts';
 import { resolverOf } from '../query/reader.ts';
 import { ApprovalRoute } from '../../protocol/approval-flow.ts';
 import { compareFlows, stepGates } from '../approvals/snapshot.ts';
@@ -199,28 +200,8 @@ const VerdictSchema = Schema.Union([
 	Schema.Struct({ kind: Schema.Literal('approve'), flow: ApprovalRoute })
 ]);
 
-const SQL_PREDS = new Set([
-	'path',
-	'each',
-	'arm',
-	'search',
-	'similar',
-	'one',
-	'many',
-	'count',
-	'agg'
-]);
-const needsSql = (p: Pred): boolean =>
-	p.t === 'and' || p.t === 'or'
-		? p.of.some(needsSql)
-		: p.t === 'not'
-			? needsSql(p.of)
-			: p.t === 'in'
-				? !argument_list(p.args) && p.args._tag === 'Member'
-				: SQL_PREDS.has(p.t);
-
 const evalMem = (
-	env: EvalEnv,
+	env: JudgeEnv,
 	model: string,
 	rows: readonly RowData[],
 	predAt: (i: number) => Pred
@@ -275,7 +256,8 @@ const evalWriteWhere = Effect.fnUntraced(function* (
 	reads?: { readonly tables: Set<string>; readonly fingerprints: Fingerprint[] }
 ): Effect.fn.Return<readonly boolean[], EngineError> {
 	if (rows.length === 0) return [];
-	const env: EvalEnv = { cat, bindings: b, authority: auth };
+	const env = judging(cat, b, auth);
+	const needsSql = (p: Pred) => standing(cat.models, model, p) === 'database';
 	if (!needsSql(pred)) return yield* evalMem(env, model, rows, () => pred);
 	const match = Effect.fnUntraced(function* (table: string, ids: readonly string[], p: Pred) {
 		const matched = new Set<string>(),

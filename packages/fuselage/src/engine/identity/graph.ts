@@ -3,10 +3,10 @@
 import { Effect, Exit } from 'effect';
 import type { DbError } from '@norbital-ai/host-api';
 import type { FuselageError } from '../../protocol/errors.ts';
-import { sql } from '../db/sql.ts';
 import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import { row } from '../system/rows.ts';
 import { SESSION_MEMO_MS, sha256 } from './session.ts';
+import { teamsSql } from './graph.sql.ts';
 
 const TeamRow = row('sys_team', ['id', 'name', 'parent', 'policies', 'revision']);
 export type Team = {
@@ -29,21 +29,15 @@ const remembered = new WeakMap<
 const readGraph = (db: TenantDb) =>
 	Effect.suspend(() => {
 		const stamp = db.teamWrites();
-		return Effect.map(
-			db.rows(
-				TeamRow,
-				sql('SELECT id, name, parent, policies, revision FROM sys_team ORDER BY id')
-			),
-			(rows): Held => ({
-				graph: {
-					teams: Object.fromEntries(
-						rows.map(({ id, name, parent, policies }) => [id, { name, parent, policies }])
-					),
-					revision: sha256(rows.map(({ id, revision }) => `${id}:${revision}`).join(','))
-				},
-				stamp
-			})
-		);
+		return Effect.map(db.rows(TeamRow, teamsSql()), (rows): Held => ({
+			graph: {
+				teams: Object.fromEntries(
+					rows.map(({ id, name, parent, policies }) => [id, { name, parent, policies }])
+				),
+				revision: sha256(rows.map(({ id, revision }) => `${id}:${revision}`).join(','))
+			},
+			stamp
+		}));
 	});
 
 /** The graph, from memory while no statement writing `sys_team` has finished since it was read. */

@@ -13,6 +13,7 @@ import type { As, MessageRow } from '../agent/schema.ts';
 import { lockedHead } from '../queue.ts';
 import { DRAIN_KEY_PREFIX } from '../runs/queue.ts';
 import { runPiece } from '../runs/rows.ts';
+import { threadSql } from './store.sql.ts';
 
 /** A `sys_message` row as the piece builder writes it. */
 export type MessageInsert = {
@@ -262,9 +263,6 @@ export const threadOf = Effect.fn('Messages.threadOf')(function* (
 		return typeof message['thread'] === 'string' ? message['thread'] : yield* crypto.uuidV7();
 	const to = String(message['to']);
 	const db = yield* TenantDb;
-	const found = yield* db.one(Schema.Struct({ thread: Schema.String }), {
-		text: 'SELECT thread FROM sys_conversation WHERE id = $1 AND integration = $2',
-		params: [to, instance]
-	});
+	const found = yield* db.one(Schema.Struct({ thread: Schema.String }), threadSql(to, instance));
 	return Option.match(found, { onNone: () => to, onSome: (row) => row.thread });
 });

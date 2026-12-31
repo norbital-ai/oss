@@ -104,6 +104,15 @@ export {
 	type Scope,
 	type Sql
 } from './read/sql.ts';
+export {
+	contains,
+	judge,
+	matchLike,
+	standing,
+	type JudgeEnv,
+	type Standing,
+	type Stored
+} from './read/semantics.kernel.ts';
 export { database_value, cells, comparable } from './read/values.ts';
 export { type Binder, type OwnPredOptions, own_pred_sql } from './write/predicate.ts';
 export { FieldSpec } from './lang/kind.ts';

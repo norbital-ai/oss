@@ -5,6 +5,7 @@ import { decode_acts } from '../../callables/parse.ts';
 import type { Outcome } from '../../contracts.ts';
 import type { EngineError } from '../../errors.ts';
 import { given, isList, isObj } from '../json.ts';
+import { queuedRunsSql } from './act.sql.ts';
 import { memberId, throughAgent, type Consent } from './consent.ts';
 import { actTool, decideTool } from './definitions.ts';
 import {
@@ -134,12 +135,7 @@ const QueuedRow = Schema.Struct({ id: Schema.String, automation: Schema.String }
 const queuedRuns = (x: ToolContext, records: Records) =>
 	records.length === 0
 		? Effect.succeed<readonly (typeof QueuedRow.Type)[]>([])
-		: x.engine.db.rows(QueuedRow, {
-				text: `SELECT id, automation FROM sys_run
-		WHERE state IN ('queued', 'running') AND cause = 'effect'
-		AND input -> 'ids' ?| ARRAY(SELECT jsonb_array_elements_text($1::jsonb))`,
-				params: [JSON.stringify(records.map(({ id }) => id))]
-			});
+		: x.engine.db.rows(QueuedRow, queuedRunsSql(records.map(({ id }) => id)));
 
 /** Commits a write map as the caller; beside its receipt, the stored rows and the runs it queued. */
 export const commitActs = Effect.fn('AgentTool.commitActs')(function* (

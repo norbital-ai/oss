@@ -67,6 +67,7 @@ import {
 	type Parser
 } from '../files/parse.ts';
 import { xlsxOf, type Cell } from '../files/xlsx.ts';
+import { importFileSql } from './file.sql.ts';
 
 type Obj = { readonly [field: string]: Json };
 /** The tabular formats an export or template is written in (a calendar is read, never written). */
@@ -415,10 +416,10 @@ const importFile = Effect.fn('FileSyncs.import')(function* (
 		db = yield* TenantDb,
 		files = yield* Files,
 		calls = yield* Callables;
-	const f = yield* db.one(FileRow, {
-		text: `SELECT key, name, mime FROM sys_file WHERE id = $1 AND field = $2 AND created_by = $3`,
-		params: [input.file, `${s.model}.$import.${s.sync}`, caller.member]
-	});
+	const f = yield* db.one(
+		FileRow,
+		importFileSql(input.file, `${s.model}.$import.${s.sync}`, caller.member)
+	);
 	if (Option.isNone(f))
 		return yield* Effect.fail(
 			FuselageError.make('not_found', 'admission', 'The import file is not found or not yours.')

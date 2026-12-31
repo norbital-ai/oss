@@ -2,12 +2,11 @@
 import { Clock, type Cause, Effect, Fiber, Queue, Schedule, Stream } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { settle as settleMessage, stream as streamMessage } from '../conversations/store.ts';
-import { Chain } from '../write/sql.ts';
 import { STREAM_FLUSH_MS, streamFlushMs, TYPING_REFRESH_MS } from './limits.ts';
 import type { AgentStore, InsertMessageRow } from './messages.ts';
 import { NO_AI } from './models.ts';
-import { inApp, storable, type ConversationRow, type MessageRow, type Meta } from './schema.ts';
+import { inApp, type ConversationRow, type MessageRow, type Meta } from './schema.ts';
+import { settleCommit, streamCommit } from './turn-io.sql.ts';
 import { Turn, type Step, type Streamer } from './turn-state.ts';
 
 export type StreamerDeps = {
@@ -47,8 +46,7 @@ export const makeStreamer = ({ id, turn, insert, messageStatement }: StreamerDep
 					turn
 				});
 			else {
-				const chain = new Chain(),
-					source = streamMessage(chain, row.id, text, content);
+				const { chain, source } = streamCommit(row.id, text, content);
 				row = (yield* messageStatement(chain, source))[0] ?? row;
 			}
 			saved = writing;
@@ -138,14 +136,7 @@ export const rewrite = Effect.fnUntraced(function* (
 	to: Pick<InsertMessageRow, 'content' | 'text' | 'meta' | 'as'> & { readonly state?: 'confirm' }
 ) {
 	const { agent } = yield* Turn;
-	const chain = new Chain();
-	const source = settleMessage(chain, row.id, {
-		as: to.as,
-		content: storable(to.content),
-		text: to.text == null ? null : storable(to.text),
-		meta: to.meta == null ? null : storable(to.meta),
-		state: to.state ?? null
-	});
+	const { chain, source } = settleCommit(row.id, to);
 	const [updated] = yield* agent.store.messageStatement(chain, source);
 	if (updated === undefined)
 		return yield* FuselageError.make('corrupt', 'commit', 'the message settle returned no row');

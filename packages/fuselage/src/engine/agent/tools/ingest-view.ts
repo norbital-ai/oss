@@ -14,6 +14,7 @@ import {
 import type { readFileTool } from './definitions.ts';
 import { sourceFile } from './files.ts';
 import { err, ok } from './helpers.ts';
+import { storedFilesSql } from './ingest-view.sql.ts';
 import type { Ingest } from './ingests.ts';
 import { pageOf } from './page.ts';
 import { showPicture } from './picture.ts';
@@ -45,10 +46,7 @@ const storedOf = Effect.fnUntraced(function* (x: ToolContext, entry: Ingest) {
 			`The ingest of ${name} failed: ${reason ?? 'its files are not stored'}.`
 		);
 	}
-	const rows = yield* x.engine.db.rows(StoredFile, {
-		text: `SELECT id, name, mime, size, key FROM sys_file WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))`,
-		params: [JSON.stringify(entry.files.map((f) => f.id))]
-	});
+	const rows = yield* x.engine.db.rows(StoredFile, storedFilesSql(entry.files.map((f) => f.id)));
 	const byId = new Map(rows.map((f) => [f.id, f])),
 		main = byId.get(entry.id);
 	if (main === undefined)

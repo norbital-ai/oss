@@ -1,6 +1,7 @@
 import { Context } from 'effect';
-import type { AuditEvent, DbBatch, Sql } from '@norbital-ai/host-api';
+import type { AuditEvent, DbBatch } from '@norbital-ai/host-api';
 import type { Json } from '../decl/values.ts';
+import { auditContextSql, auditReceiptSql } from './audit-context.sql.ts';
 
 /** A row change a commit statement kept history for, as the terminal event carries it. */
 export type AuditedRow = {
@@ -42,21 +43,12 @@ export const AuditMutation = Context.Reference<AuditMutation | undefined>(
 		defaultValue: () => undefined
 	}
 );
-const auditContextSql = (operation: AuditMutation): Sql => ({
-	text: "SELECT set_config('fuselage.audit',$1,true)",
-	params: [operation.event.operation_id]
-});
 /** The receipt insert, its values placed by `p` by role (a commit statement shares its key, digest and operation). */
 export const auditReceipt = (
 	operation: AuditMutation,
 	p: (role: string, value: Json) => string
 ): string =>
 	`INSERT INTO fus_audit_receipt(operation,at,outcome_key,digest,run,approval,expires_at) VALUES(${p('operation', operation.event.operation_id)},${p('audit_at', operation.event.at)}::timestamptz,${p('key', operation.outcomeKey ?? null)},${p('digest', operation.digest ?? null)},${p('run', operation.run ?? null)},${p('approval', operation.approval ?? null)}::uuid,${p('recorded_at', operation.recorded_at)}::timestamptz+interval '30 days') ON CONFLICT(operation) DO NOTHING`;
-const auditReceiptSql = (operation: AuditMutation): Sql => {
-	const params: Json[] = [];
-	const text = auditReceipt(operation, (_role, value) => `$${params.push(value)}`);
-	return { text, params };
-};
 export const auditedBatch = (batch: DbBatch, operation: AuditMutation): DbBatch => ({
 	...batch,
 	statements: [auditContextSql(operation), ...batch.statements, auditReceiptSql(operation)]

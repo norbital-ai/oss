@@ -1,5 +1,6 @@
 // Editable committed SQL: replay the history and the declared schema before issuing a release lock, retire the files a
 // squash replaces, and derive the definitions a release carries.
+// sql-inline: migration statements; every build replays them on its scratch database
 import { Effect, FileSystem, Path, Result, Schema } from 'effect';
 import {
 	INTROSPECT,

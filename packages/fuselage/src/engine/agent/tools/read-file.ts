@@ -24,6 +24,7 @@ import { decodeReport, findIngest, ingestsOf, startIngest } from './ingests.ts';
 import { jobFailed, JOBS } from './jobs.ts';
 import { showVideo } from './media.ts';
 import { showPicture } from './picture.ts';
+import { attachedSql, versionsSql } from './read-file.sql.ts';
 import { readReference } from './references.ts';
 import { type AddTool, type AttachmentPort, LINE_CHARS, type ToolContext } from './types.ts';
 
@@ -47,24 +48,13 @@ const versionsOf = Effect.fnUntraced(function* (x: ToolContext, name: string) {
 		conv.run
 	)
 		return err('Look up versions in your own workspace chat.');
-	const versions = yield* x.engine.db.rows(Version, {
-		text: `SELECT id, size, sha256, created_at FROM sys_file
-					WHERE created_by = $1 AND name = $2 AND mime <> $3
-					AND field IN ('sys_conversation.inputs', 'sys_conversation.outputs')
-					ORDER BY created_at DESC, id DESC LIMIT 16`,
-		params: [member, name, REFERENCE.mime]
-	});
+	const versions = yield* x.engine.db.rows(Version, versionsSql(member, name));
 	return ok({ versions: [...versions] });
 });
 
 /** The files people attached to this conversation, as its messages list them. */
 const attachedTo = Effect.fnUntraced(function* (x: ToolContext) {
-	const [r] = yield* x.engine.db.read([
-		{
-			text: `SELECT i - 'message' AS file FROM sys_conversation c, jsonb_array_elements(c.inputs) i WHERE c.id = $1`,
-			params: [x.conv.id]
-		}
-	]);
+	const [r] = yield* x.engine.db.read([attachedSql(x.conv.id)]);
 	return (r?.rows ?? []).flatMap(({ file }) => (isObj(file) ? [file] : []));
 });
 

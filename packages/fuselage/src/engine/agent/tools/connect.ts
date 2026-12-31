@@ -7,6 +7,7 @@ import { integrationChoices } from '../../integrations/instances.ts';
 import { layered } from '../../manifest.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import { commitActs } from './act.ts';
+import { connectionSql, envoyChannelSql, sharedConnectionNameSql } from './connect.sql.ts';
 import { connectTool, pairTool } from './definitions.ts';
 import { callablesFor, err, ok } from './helpers.ts';
 import { setupBlock } from './describe.ts';
@@ -31,17 +32,15 @@ export const connectionFact = Effect.fnUntraced(function* (
 	integration?: string
 ) {
 	if (a.actor.kind !== 'member') return;
-	const [row] = yield* e.db.rows(ConnectionRow, {
-		text: `SELECT id, integration, owner, state, status->>'error' AS error
-			FROM sys_integration WHERE id = $1 AND (owner = $2 OR (owner IS NULL AND $3))
-			AND ($4::text IS NULL OR integration = $4)`,
-		params: [
+	const [row] = yield* e.db.rows(
+		ConnectionRow,
+		connectionSql(
 			id,
 			a.actor.id,
 			callablesFor(e.manifest, a).has('sys_integration.update'),
-			integration ?? null
-		]
-	});
+			integration
+		)
+	);
 	if (!row) return;
 	return {
 		instance: row.id,
@@ -55,7 +54,7 @@ export const connectionFact = Effect.fnUntraced(function* (
 /** The record a form opens on, by the name the card shows; what to choose when there is none. */
 const TARGETS = {
 	'integration.manage': {
-		text: 'SELECT name FROM sys_integration WHERE owner IS NULL AND id::text = $1',
+		statement: sharedConnectionNameSql,
 		missing: 'Choose a shared connection.'
 	}
 } as const;
@@ -76,11 +75,8 @@ const openForm = Effect.fnUntraced(function* (
 	const blocked = setupBlock(manifest, capability, 'record' in form ? form.record : undefined);
 	if (blocked) return err(blocked);
 	if (form.capability !== 'integration.manage') return { confirm: true, input } as const;
-	const { text, missing } = TARGETS[form.capability];
-	const [target] = yield* db.rows(Schema.Struct({ name: Schema.String }), {
-		text,
-		params: [form.record]
-	});
+	const { statement, missing } = TARGETS[form.capability];
+	const [target] = yield* db.rows(Schema.Struct({ name: Schema.String }), statement(form.record));
 	return target === undefined
 		? err(missing)
 		: ({ confirm: true, input: { ...input, target: target.name } } as const);
@@ -96,10 +92,10 @@ export function bindConnect(x: ToolContext, add: AddTool, member: string): void 
 		if ('capability' in i) return yield* openForm(x, i);
 		let existing = 'instance' in i ? i.instance : undefined;
 		if (!('instance' in i) && i.envoy !== undefined) {
-			const [channel] = yield* e.db.rows(Schema.Struct({ id: Schema.String }), {
-				text: 'SELECT i.id FROM sys_envoy_channel ec JOIN sys_integration i ON i.id = ec.integration WHERE ec.envoy::text = $1 AND i.integration = $2 AND ec.active ORDER BY i.id LIMIT 1',
-				params: [i.envoy, i.integration]
-			});
+			const [channel] = yield* e.db.rows(
+				Schema.Struct({ id: Schema.String }),
+				envoyChannelSql(i.envoy, i.integration)
+			);
 			existing = channel?.id;
 		}
 		if (existing !== undefined) {

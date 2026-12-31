@@ -13,7 +13,7 @@ import type { EngineError } from '../errors.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import { catalog_of } from '../access/pred.ts';
-import { q, SYSTEM_COLUMN_SET } from '@norbital-ai/store';
+import { SYSTEM_COLUMN_SET } from '@norbital-ai/store';
 import { storedRow } from '../db/stored.ts';
 import { read_histories, type HistoryReads } from '../query/history.ts';
 import { HistorySnapshotSchema } from '../../protocol/record-contracts.ts';
@@ -21,6 +21,7 @@ import type { RolledBack, Skipped } from '../../protocol/approval-view.ts';
 import { decodeValue } from '../write/flatten.ts';
 import { k, readRows } from '../write/act.ts';
 import type { Write } from '../write/commit.ts';
+import { lastRevisionsSql, probeSql } from './rollback.sql.ts';
 import { Checkpoint, rebasedRow } from './snapshot.ts';
 import {
 	classifyRollbackRecord,
@@ -32,29 +33,6 @@ import {
 const Row = Schema.Record(Schema.String, Schema.Json);
 const Probe = Schema.Struct({ id: Schema.String, kept: Row, differs: Schema.Array(Schema.String) });
 const decodeSnapshot = Schema.decodeUnknownEffect(HistorySnapshotSchema);
-/**
- * Each past row's values that still cast to their column (a jsonb column takes any value), and the columns where it
- * differs from the live row: one statement over every record of `table`, joined on its key of type `key`.
- */
-const probed = (
-	db: Pick<TenantDbShape, 'rows'>,
-	table: string,
-	key: string,
-	pasts: readonly { id: string; past: RowData }[]
-) =>
-	db.rows(Probe, {
-		text: `WITH p AS MATERIALIZED (SELECT p.id, p.past FROM jsonb_to_recordset($1::jsonb) AS p(id text, past jsonb)),
-e AS (SELECT p.id, e.k, e.v FROM p CROSS JOIN LATERAL jsonb_each(p.past) e(k, v)
-	JOIN pg_attribute a ON a.attrelid = $2::regclass AND a.attname = e.k AND a.attnum > 0 AND NOT a.attisdropped
-	WHERE a.atttypid = 'jsonb'::regtype OR jsonb_typeof(e.v) NOT IN ('string', 'number', 'boolean')
-		OR pg_input_is_valid(e.v #>> '{}', format_type(a.atttypid, a.atttypmod))),
-kept AS (SELECT p.id, coalesce(jsonb_object_agg(e.k, e.v) FILTER (WHERE e.k IS NOT NULL), '{}'::jsonb) AS j FROM p LEFT JOIN e ON e.id = p.id GROUP BY p.id)
-SELECT kept.id, kept.j AS kept, (SELECT coalesce(jsonb_agg(d.key), '[]'::jsonb) FROM jsonb_each(to_jsonb(jsonb_populate_record(t, kept.j))) d
-	WHERE to_jsonb(t) -> d.key IS DISTINCT FROM d.value) AS differs
-FROM kept JOIN ${q(table)} t ON t.id = kept.id::${key}`,
-		params: [JSON.stringify(pasts), q(table)]
-	});
-
 /** A held record whose model a release removed: there is nothing left to put back. */
 export const modelRemoved = (r: Pick<Checkpoint, 'model' | 'id'>): Skipped => ({
 	model: r.model,
@@ -144,13 +122,7 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 			gone.length === 0
 				? Effect.succeed([])
 				: own
-						.read([
-							{
-								text: `SELECT x.c, x.id, coalesce((SELECT max(h.revision) FROM fus_history h WHERE h.collection = x.c AND h.record = x.id::uuid), 0)::int AS n
-				FROM jsonb_to_recordset($1::jsonb) AS x(c text, id text)`,
-								params: [JSON.stringify(gone.map((r) => ({ c: r.model, id: r.id })))]
-							}
-						])
+						.read([lastRevisionsSql(gone.map((r) => ({ c: r.model, id: r.id })))])
 						.pipe(
 							Effect.flatMap(([rows]) =>
 								Schema.decodeUnknownEffect(
@@ -254,12 +226,16 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 				Effect.forEach(
 					byModel(restoring),
 					([model, held]) =>
-						probed(
-							own,
-							cat.exposures.get(model)?.model.name ?? model,
-							cat.models.get(model)?.fields.get('id')?.pg ?? 'text',
-							held.map((r) => ({ id: r.id, past: pastOf(r) }))
-						).pipe(Effect.map((rows) => rows.map((row) => [k(model, row.id), row] as const))),
+						own
+							.rows(
+								Probe,
+								probeSql(
+									cat.exposures.get(model)?.model.name ?? model,
+									cat.models.get(model)?.fields.get('id')?.pg ?? 'text',
+									held.map((r) => ({ id: r.id, past: pastOf(r) }))
+								)
+							)
+							.pipe(Effect.map((rows) => rows.map((row) => [k(model, row.id), row] as const))),
 					{ concurrency: 'unbounded' }
 				),
 				(rows) => new Map(rows.flat())

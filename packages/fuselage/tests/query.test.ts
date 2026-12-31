@@ -2,12 +2,13 @@ import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import { Base64Url } from 'effect/encoding';
 import { catalog } from '../src/protocol/catalog.ts';
-import { evaluate, matchLike } from '../src/engine/query/eval.ts';
+import { evaluate, judging } from '../src/engine/query/eval.ts';
 import {
 	aggregate,
 	catalog_for,
 	compile,
 	encode_cursor,
+	matchLike,
 	read,
 	similar,
 	where,
@@ -253,7 +254,7 @@ describe('next query: decode', () => {
 		'the JS evaluator: nulls never match, ne and not-in are distinct-from, email folds, operands resolve',
 		() =>
 			Effect.gen(function* () {
-				const env = { cat, bindings, authority: rep };
+				const env = judging(cat, bindings, rep);
 				const row = {
 					id: 'x',
 					status: 'open',
@@ -304,7 +305,7 @@ describe('next query: decode', () => {
 					actor: { kind: 'visitor', app: 'lobby', visitor: 'v-1' }
 				};
 				const guestIs = (p: Pred) =>
-					evaluate({ cat, bindings, authority: guest }, 'orders', p, { ...row, note: 'v-1' });
+					evaluate(judging(cat, bindings, guest), 'orders', p, { ...row, note: 'v-1' });
 				expect(
 					guestIs(yield* where(cat, 'orders', { note: { eq: { var: 'actor.visitor' } } }))
 				).toBe(true);

@@ -3,8 +3,7 @@ import { TenantDb } from '../db/tenant-db.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import type { EngineError } from '../errors.ts';
 import { Live } from '../services.ts';
-import { Chain } from '../write/sql.ts';
-import { enqueue } from './queue.ts';
+import { slotCommit } from './ledger.sql.ts';
 import type { Row } from './rows.ts';
 import { iso } from './time.ts';
 
@@ -25,20 +24,13 @@ export const cronLedger = Effect.fn('Runs.cronLedger')(function* (run: Row, now:
 	let written = false;
 	const record = yield* Effect.cached(
 		Effect.gen(function* () {
-			const c = new Chain();
-			const inserted = enqueue(
-				c,
-				{
-					select: `SELECT ${c.p(run.id)}::text AS id, ${c.p(run.automation)}::text AS automation, ${c.p(run.due_at)}::timestamptz AS due_at, 'cron'::text AS cause, ${c.p(run.trigger)}::jsonb AS trigger, 0 AS depth, 'running'::text AS state, 1 AS attempts, ${c.p(iso(now))}::timestamptz AS started_at`
-				},
-				{ conflict: 'keep' }
-			);
+			const slot = slotCommit(run, iso(now));
 			const result = yield* nativeCommit(
 				db.write,
 				live.publish,
-				c,
+				slot.chain,
 				Schema.Struct({ ...CapturedResult.fields, n: Schema.Number }),
-				`(SELECT count(*) FROM ${inserted})::int AS n`
+				slot.select
 			);
 			written = result.n > 0;
 			return written;

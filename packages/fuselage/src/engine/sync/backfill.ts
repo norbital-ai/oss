@@ -1,27 +1,24 @@
 // Native initialization of a write sync's current rows, one bounded page per durable run.
-import { canonical, q, sha256_hex } from '@norbital-ai/store';
+import { canonical, sha256_hex } from '@norbital-ai/store';
 import { Clock, Effect, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { catalog_of } from '../access/pred.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
-import { storedRowSql } from '../db/stored.ts';
 import type { EngineManifest } from '../manifest.ts';
-import { enqueue, next_due } from '../runs/queue.ts';
+import { enqueue } from '../runs/queue.ts';
 import { runPiece } from '../runs/rows.ts';
 import { iso } from '../runs/time.ts';
-import { Chain, GATED } from '../write/sql.ts';
+import { type Chain, GATED } from '../write/sql.ts';
 import { syncs_of, type RemoteSync, type SyncEngine } from './index.ts';
-import { enqueueReplicas, SYNC_EPOCH } from './outbox.ts';
-import { open_sql } from '../approvals/sql.ts';
+import { SYNC_EPOCH } from './outbox.ts';
+import { pageCommit } from './backfill.sql.ts';
 
 export const SYNC_BACKFILL = 'sync.backfill';
-const PAGE_ROWS = 250;
-const PAGE_BYTES = 1024 * 1024;
 const pieces = new WeakMap<Chain, number>();
-const generation = (m: EngineManifest, s: RemoteSync, c: Chain, updated: string) =>
+export const generation = (m: EngineManifest, s: RemoteSync, c: Chain, updated: string) =>
 	`md5(${c.p(sha256_hex(canonical({ sync: s.entry, model: m.models[s.model] })))} || ':' || ${SYNC_EPOCH} || ':' || extract(epoch from ${updated})::text)`;
-const key = (sync: string, instance: string, generation: string, after: string) =>
+export const key = (sync: string, instance: string, generation: string, after: string) =>
 	`'fuselage.sync.backfill:' || ${sync} || ':' || ${instance} || ':' || ${generation} || ':' || coalesce(${after}, '')`;
 const replayId = (run: string) => `'fuselage.sync.replay:' || ${run}`;
 
@@ -146,67 +143,11 @@ export const makeBackfill = (e: SyncEngine) =>
 		const m = e.manifest,
 			s = syncs_of(m).get(x.sync);
 		if (s === undefined || !s.write) return { queued: 0 };
-		const cat = catalog_of(m);
-		if (!cat.models.has(s.model))
+		if (!catalog_of(m).models.has(s.model))
 			return yield* Effect.fail(
 				FuselageError.make('bad_answer', 'decode', `The sync model '${s.model}' is missing.`)
 			);
-		const c = new Chain(),
-			now = iso(yield* Clock.currentTimeMillis),
-			at = c.p(now),
-			name = c.p(s.name),
-			instance = c.p(x.instance),
-			version = c.p(x.generation);
-		const target = c.cte(
-			'target',
-			`SELECT i.id FROM sys_integration i WHERE i.id = ${instance}
-		AND i.active AND i.integration = ${c.p(s.definition)} AND ${generation(m, s, c, 'i.updated_at')} = ${version}`
-		);
-		// pages walk the primary key in its own order, from after the last page's highest key
-		const candidates = c.cte(
-			'candidates',
-			`SELECT t.id, t.revision, ${storedRowSql(cat, s.model, 't')} AS image
-		FROM ${q(s.model)} t WHERE EXISTS (SELECT 1 FROM ${target})
-		${x.after === null ? '' : `AND t.id > ${c.p(x.after)}::${cat.models.get(s.model)?.fields.get('id')?.pg ?? 'text'}`} ORDER BY t.id LIMIT ${PAGE_ROWS}`
-		);
-		const page = c.cte(
-			'page',
-			`SELECT id, revision, image FROM (
-		SELECT *, row_number() OVER (ORDER BY id) AS n,
-		sum(octet_length(image::text)) OVER (ORDER BY id) AS bytes FROM ${candidates}
-	) bounded WHERE n = 1 OR bytes <= ${PAGE_BYTES}`
-		);
-		// a derived revision (a rollup) is sent by no write, so it is nothing left to send here either
-		const queued = enqueueReplicas(
-			c,
-			now,
-			`SELECT ${name}::text AS sync, ${instance}::text AS instance,
-		${c.p(s.model)}::text AS model, p.id::text AS record,
-			CASE WHEN r.id IS NULL THEN 'create' ELSE 'update' END AS op, p.revision AS record_revision, true AS preserve_local,
-			(SELECT coalesce(jsonb_agg(k), '[]'::jsonb) FROM jsonb_object_keys(p.image) k
-			WHERE k NOT IN ('id', 'revision', 'created_at', 'created_by', 'updated_at', 'updated_by')) AS changed,
-			p.image, NULL::text AS writer FROM ${page} p
-		LEFT JOIN sys_sync_row r ON r.sync = ${name} AND r.instance = ${instance} AND r.record = p.id::text
-		WHERE ${s.entry.initialize === 'unbound' ? 'r.id IS NULL AND ' : ''}(r.acked_revision IS NULL OR r.acked_revision < p.revision - (SELECT count(*) FROM fus_history h
-			WHERE h.collection = ${c.p(s.model)} AND h.record = p.id::text::uuid AND h.revision > r.acked_revision
-			AND h.revision <= p.revision AND h.cause = 'derived'))
-		AND NOT EXISTS (SELECT 1 FROM sys_outbox o WHERE o.sync = ${name} AND o.instance = ${instance}
-			AND o.record = p.id::text AND o.record_revision >= p.revision)
-		AND NOT EXISTS (SELECT 1 FROM fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) held
-			WHERE ${open_sql('a.state')} AND held ->> 'collection' = ${c.p(s.model)} AND held ->> 'id' = p.id::text)`
-		);
-		const next = `(SELECT id::text FROM ${page} ORDER BY id DESC LIMIT 1)`;
-		enqueue(
-			c,
-			{
-				select: `SELECT ${c.p(SYNC_BACKFILL)}::text AS automation,
-		jsonb_build_object('sync', ${name}::text, 'instance', ${instance}::text, 'generation', ${version}::text, 'after', ${next}) AS input,
-		${at}::timestamptz AS due_at, ${key(`${name}::text`, `${instance}::text`, `${version}::text`, next)} AS key,
-		'schedule'::text AS cause, 0 AS depth WHERE (SELECT count(*) FROM ${candidates}) = ${PAGE_ROWS}
-		OR (SELECT count(*) FROM ${candidates}) > (SELECT count(*) FROM ${page})`
-			},
-			{ conflict: 'keep' }
-		);
+		const paged = pageCommit(m, s, x, iso(yield* Clock.currentTimeMillis));
 		const result = yield* nativeCommit(
 			(statement) =>
 				e.db.write(statement, {
@@ -214,13 +155,13 @@ export const makeBackfill = (e: SyncEngine) =>
 					mode: 'SHARE ROW EXCLUSIVE'
 				}),
 			e.live.publish,
-			c,
+			paged.chain,
 			Schema.Struct({
 				...CapturedResult.fields,
 				queued: Schema.Number,
 				next: Schema.NullOr(Schema.String)
 			}),
-			`(SELECT count(*)::int FROM ${queued}) AS queued, ${next_due(c)}::text AS next`
+			paged.select
 		);
 		if (result.next !== null) yield* e.announce(result.next);
 		return { queued: result.queued };

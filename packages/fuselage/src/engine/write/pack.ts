@@ -5,12 +5,8 @@ import { EMBED } from '../integrations/embed.ts';
 import { INDEX } from './index-run.ts';
 import { SYSTEM } from '../../system/index.ts';
 import { Effect, FileSystem, Schema, Stream } from 'effect';
-import { literal } from '@norbital-ai/store';
-import { enqueue } from '../runs/queue.ts';
-import { queueTranslations } from '../runs/translation.ts';
 import { reconcileTimers } from '../runs/timers.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
-import { Chain } from './sql.ts';
 import type { Json } from '../../decl/values.ts';
 import {
 	DbError,
@@ -25,15 +21,24 @@ import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import { cyclic } from '../identity/graph.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { restorer, SYNC_SEED } from './seed.ts';
-import { storedField, storedRowSql } from '../db/stored.ts';
+import { storedField } from '../db/stored.ts';
 import { jsonArray } from './shared.ts';
 export { SYNC_SEED };
 import { decodeConfiguration, definitionOf } from '../integrations/instances.ts';
 import { scope_of } from '../../decl/runtime/integration.ts';
 import { catalog_of } from '../access/pred.ts';
-import { null_row_sql, q } from '@norbital-ai/store';
 import { WorkspaceThemeData } from '../../decl/theme.ts';
 import { THEME_KEY } from '../theme.ts';
+import {
+	capturedCountsSql,
+	capturedFilesSql,
+	capturePageSql,
+	configSql,
+	identitySql,
+	occupiedSql,
+	queuedCommit,
+	refuseOccupiedSql
+} from './pack.sql.ts';
 /** A seed pack's decoded `pack.json`: its name, hash, starting automations, row counts per model and asset list. */
 export type PackJson = typeof PackSchema.Type;
 export type SeedAsset = PackJson['assets'][number];
@@ -419,20 +424,13 @@ export const packLoader = Effect.fn('Fuselage.packLoader')(function* (
 			...SYNC_SEED,
 			...Object.keys(m.models).filter((table) => !Object.hasOwn(SYSTEM.models, table))
 		];
-		const [probe] = yield* db.read([
-			{
-				text: tables.map((t) => `SELECT 1 FROM "${t}"`).join(' UNION ALL ') + ' LIMIT 1',
-				params: []
-			}
-		]);
+		const [probe] = yield* db.read([occupiedSql(tables)]);
 		if (probe === undefined)
 			return yield* Effect.fail(
 				DbError.make('XX000', 'The database did not answer the seed emptiness read.')
 			);
 		if (probe.rows.length > 0) return false;
-		const probeSql = tables.map((table) => `select 1 from ${q(table)}`).join(' union all ');
-		const body = `begin if exists (${probeSql}) then raise exception using errcode = 'BP001', message = 'the seed database is no longer empty'; end if; end`;
-		const statements: Sql[] = [{ text: `do ${literal(body)}`, params: [] }];
+		const statements: Sql[] = [refuseOccupiedSql(tables)];
 		// Model and decoding finished before the batch: no stream, file or guest work holds its locks.
 		for (const table of IDENTITY)
 			for (const rows of Map.groupBy(identity[table] ?? [], (row) =>
@@ -441,18 +439,11 @@ export const packLoader = Effect.fn('Fuselage.packLoader')(function* (
 				const first = rows[0];
 				if (first === undefined) continue;
 				const columns = IDENTITY_COLUMNS[table].filter((column) => first[column] !== undefined);
-				statements.push({
-					text: `insert into ${q(table)} (${columns.map(q).join(', ')}) select ${columns.map((column) => `r.${q(column)}`).join(', ')}
-					from jsonb_populate_recordset(${null_row_sql(table, cat.models.get(table)?.fields.keys() ?? [])}, $1::jsonb) r on conflict (id) do nothing`,
-					params: [JSON.stringify(rows)]
-				});
+				statements.push(identitySql(cat, table, columns, rows));
 			}
 		for (const row of identity['sys_config'] ?? []) {
 			if (typeof row['key'] === 'string' && typeof row['value'] === 'string') {
-				statements.push({
-					text: 'insert into "sys_config" ("key", "value") values ($1, $2) on conflict ("key") do nothing',
-					params: [row['key'], row['value']]
-				});
+				statements.push(configSql(row['key'], row['value']));
 			}
 		}
 		return yield* db
@@ -489,9 +480,7 @@ export const packLoader = Effect.fn('Fuselage.packLoader')(function* (
 				depth: 0
 			}))
 		];
-		const chain = new Chain();
-		if (runs.length > 0) enqueue(chain, runs);
-		queueTranslations(m, chain, now);
+		const { chain } = queuedCommit(m, runs, now);
 		if (chain.captures.length === 0) return Effect.void;
 		return nativeCommit(db.write, 'bootstrap', chain, CapturedResult).pipe(Effect.asVoid);
 	});
@@ -579,13 +568,10 @@ export const capture_pack = Effect.fn('Fuselage.capture_pack')(function* (
 			: IDENTITY_COLUMNS[identity].some((column) => column === field.name)
 	);
 	// ponytail: each page sorts the table by id text; a keyset on the native key if a workspace outgrows it
-	const stored = yield* db.value(CapturedRows, {
-		text: `SELECT COALESCE(jsonb_agg(r.j ORDER BY r.k), '[]'::jsonb)::text FROM (
-			SELECT ${storedRowSql(cat, model, 't')} AS j, t.id::text COLLATE "C" AS k FROM ${q(model)} t
-			WHERE ($1::text IS NULL OR t.id::text COLLATE "C" > $1)${model === 'sys_user' ? ` AND t.kind <> 'anonymous'` : ''}
-			ORDER BY k LIMIT ${CAPTURE_PAGE}) r`,
-		params: [cursor?.after ?? null]
-	});
+	const stored = yield* db.value(
+		CapturedRows,
+		capturePageSql(cat, model, cursor?.after ?? null, CAPTURE_PAGE)
+	);
 	const fileFields = fields.filter((field) => declared[field.name]?.kind === 'file');
 	const fileIds = (value: Json | undefined): readonly string[] =>
 		jsonArray(value)
@@ -599,11 +585,9 @@ export const capture_pack = Effect.fn('Fuselage.capture_pack')(function* (
 	const files = new Map(
 		ids.length === 0
 			? []
-			: (yield* db.value(CapturedFiles, {
-					text: `SELECT COALESCE(jsonb_agg(jsonb_build_object('id', f.id, 'name', f.name, 'mime', f.mime, 'size', f.size, 'sha256', f.sha256)), '[]'::jsonb)::text
-						FROM sys_file f WHERE f.id IN (SELECT jsonb_array_elements_text($1::jsonb))`,
-					params: [JSON.stringify(ids)]
-				})).map((file) => [file.id, file] as const)
+			: (yield* db.value(CapturedFiles, capturedFilesSql(ids))).map(
+					(file) => [file.id, file] as const
+				)
 	);
 	const assets = new Map<string, SeedAsset>();
 	const asset = (value: Json): Effect.Effect<Json, FuselageError> => {
@@ -652,12 +636,4 @@ export const capture_pack = Effect.fn('Fuselage.capture_pack')(function* (
 const Counts = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Int));
 /** How many rows each captured model holds: what a reload of the capture must hold again. */
 export const count_captured = (db: TenantDb, m: EngineManifest) =>
-	db.value(Counts, {
-		text: `SELECT jsonb_object_agg(c, n)::text FROM (${captured_models(m)
-			.map(
-				(c) =>
-					`SELECT ${literal(c)}::text AS c, count(*)::int AS n FROM ${q(c)}${c === 'sys_user' ? ` WHERE kind <> 'anonymous'` : ''}`
-			)
-			.join(' UNION ALL ')}) t`,
-		params: []
-	});
+	db.value(Counts, capturedCountsSql(captured_models(m)));

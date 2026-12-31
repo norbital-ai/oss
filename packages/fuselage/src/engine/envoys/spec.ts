@@ -5,6 +5,7 @@ import type { NonEmpty } from '../../decl/values.ts';
 import { decodeRows } from '../db/rows.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import { row } from '../system/rows.ts';
+import { envoySql, activeEnvoysSql } from './spec.sql.ts';
 
 const Identity = row('sys_envoy', ['id', 'name']);
 const Configuration = row('sys_envoy', [
@@ -27,22 +28,14 @@ export type EnvoySpec = Omit<
 	readonly triage: false | { readonly scope: typeof Configuration.Type.triage_scope };
 };
 
-/** The active envoys' read: a caller with reads of its own sends it in the same trip, and answers with `activeEnvoysOf`. */
-export const activeEnvoysRead = {
-	text: 'SELECT id, name FROM sys_envoy WHERE active ORDER BY name, id',
-	params: []
-};
-/** The active envoys from what `activeEnvoysRead` answered. */
+/** The active envoys from what `activeEnvoysSql` answered. */
 export const activeEnvoysOf = (rows: Rows) => decodeRows(Identity, rows);
-export const activeEnvoys = (db: TenantDbShape) => db.rows(Identity, activeEnvoysRead);
+export const activeEnvoys = (db: TenantDbShape) => db.rows(Identity, activeEnvoysSql());
 
 /** An envoy answers only while its runtime row is active and has authority. */
 export const envoySpec = Effect.fn('Envoys.spec')(function* (db: TenantDbShape, id: string) {
 	if (!Schema.is(IdValue)(id)) return undefined;
-	const found = yield* db.one(Configuration, {
-		text: 'SELECT name, audience, task, policies, group_messages, delegation, triage, triage_scope, dm FROM sys_envoy WHERE id = $1::uuid AND active',
-		params: [id]
-	});
+	const found = yield* db.one(Configuration, envoySql(id));
 	if (Option.isNone(found)) return undefined;
 	const {
 		group_messages,

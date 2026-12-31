@@ -4,7 +4,6 @@ import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import { Effect, Schema } from 'effect';
 import { equal_json } from '@norbital-ai/store/kind';
 import {
-	APPLIED,
 	AppliedRow,
 	IntrospectRow,
 	MIGRATIONS_TABLE,
@@ -23,8 +22,10 @@ import {
 import type { DbError, RawDb } from '@norbital-ai/host-api';
 import { PgliteDb, Pristine } from '@norbital-ai/host-api/node';
 import { log_ddl } from './log/ddl.ts';
-import { log_current, log_introspect, log_migration_guard, verify_log } from './log/migrations.ts';
+import { log_migration_guard } from './log/migrations.sql.ts';
+import { log_current, verify_log } from './log/migrations.ts';
 import type { AppendOnlyLogSpec } from './log/spec.ts';
+import { appliedSql, introspectSql } from './migrations.sql.ts';
 import { audit_log_spec } from './schema.ts';
 
 type AuditMigrations = {
@@ -83,7 +84,7 @@ export const audit_migration_proof = (
 			const replay = yield* open,
 				declared = yield* open;
 			const ddl = yield* log_ddl(spec),
-				inspect = { text: log_introspect(spec), params: [] };
+				inspect = introspectSql(spec);
 			const lines = (db: RawDb) =>
 				db.read([inspect]).pipe(
 					Effect.mapError((cause) => invalid(cause.message)),
@@ -143,10 +144,10 @@ export const apply_audit_migrations = (db: RawDb, migrations: AuditMigrations) =
 		for (const text of (yield* log_ddl(migrations.spec)).slice(0, 2))
 			yield* db.write({ text, params: [] }, advisory);
 		yield* db.write({ text: MIGRATIONS_TABLE, params: [] }, advisory);
-		const inspect = { text: log_introspect(migrations.spec), params: [] };
+		const inspect = introspectSql(migrations.spec);
 		while (true) {
 			const rows = yield* db.transaction({
-				statements: [{ text: APPLIED, params: [] }, inspect],
+				statements: [appliedSql(), inspect],
 				lock: advisory
 			});
 			const [appliedResult, inspectResult] = rows;

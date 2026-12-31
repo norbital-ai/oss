@@ -1,4 +1,5 @@
 // The stored rows without what waits for approval, as the SQL source of each held model (`as_of: 'approved'`).
+// sql-inline: wraps or builds reads from what a workspace declares; no statement check describes them yet
 import type { Sql } from '@norbital-ai/host-api';
 import { literal, null_row_sql, q, type Catalog } from '@norbital-ai/store';
 import { open_sql } from '../approvals/sql.ts';

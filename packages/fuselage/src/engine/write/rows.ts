@@ -5,9 +5,6 @@ import {
 	canonical,
 	compile_gets,
 	database_value,
-	literal,
-	null_row_sql,
-	q,
 	type Catalog,
 	type ConstraintMeta,
 	type SelectIR
@@ -18,17 +15,15 @@ import { readsAny, writePredicates } from '../access/authority.ts';
 import { catalog_of } from '../access/pred.ts';
 import type { Authority, Bindings, CrossAnswer, Invocation, RowData } from '../contracts.ts';
 import { storedRows } from '../db/rows.ts';
-import { storedRowSql } from '../db/stored.ts';
 import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import type { EngineError } from '../errors.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { read_composed, read_engine, ReadDeps, readTargets } from '../query/engine.ts';
-import { with_ctes } from '../query/approved.ts';
-import { open_sql } from '../approvals/sql.ts';
 import { composable, printed, readOptions, scopeOf } from '../query/reader.ts';
 import type { Bridge } from '../services.ts';
 import type { Item } from './flatten.ts';
 import { CommitAnswer, LOST_OUTCOME } from './result.ts';
+import { heldBasesSql, overHeldBasesSql, storedSql, upsertedSql } from './rows.sql.ts';
 import { k, treeSelect, writeTree, type ReadVisibility } from './shared.ts';
 import { decideError, fingerprinting, type Fingerprint } from './sql.ts';
 
@@ -121,13 +116,13 @@ export const readRows = Effect.fn('Fuselage.readRows')(function* (
 			read_composed(
 				db,
 				grouped.map(([t, targets]) =>
-					composable({
-						// by its key, whatever the table holds: a join may hash the whole table
-						text: `SELECT ${storedRowSql(cat, t, 't')} AS j FROM ${q(t)} t WHERE t.id = ANY(ARRAY(SELECT r.id FROM jsonb_populate_recordset(${null_row_sql(t, cat.models.get(t)?.fields.keys() ?? [])}, $1::jsonb) r))`,
-						params: [
-							JSON.stringify([...new Set(targets.map(([, id]) => id))].map((id) => ({ id })))
-						]
-					})
+					composable(
+						storedSql(
+							cat,
+							t,
+							targets.map(([, id]) => id)
+						)
+					)
 				)
 			),
 			visible.length === 0 ? Effect.succeed([]) : read_composed(recorded.db, visible)
@@ -158,15 +153,6 @@ export const readRows = Effect.fn('Fuselage.readRows')(function* (
 	return rows;
 });
 
-const syncBaseCte = (cat: Catalog, model: string, source: string): string => {
-	const held = `fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) r
-		WHERE ${open_sql('a.state')} AND r ->> 'collection' = ${literal(model)} AND jsonb_typeof(r -> 'o') = 'object'`;
-	return `${q(source)} AS NOT MATERIALIZED (SELECT original.* FROM ${q(model)} original
-		WHERE original.id::text NOT IN (SELECT r ->> 'id' FROM ${held})
-		UNION ALL SELECT before.* FROM (SELECT r -> 'o' AS o FROM ${held}) image CROSS JOIN LATERAL jsonb_populate_record(
-			${null_row_sql(model, cat.models.get(model)?.fields.keys() ?? [])}, image.o) before)`;
-};
-
 /**
  * Approved checkpoint bases (`r -> 'o'`) for open approvals holding any of `ids` of `model`, decoded as stored rows.
  * Used by inbound remote sync so diffs, transforms and rules compare against the committed base rather than unapproved proposals.
@@ -182,19 +168,7 @@ export const readHeldBases = Effect.fn('Fuselage.readHeldBases')(function* (
 	);
 	if (named.length === 0) return new Map();
 	const table = cat.exposures.get(model)?.model.name ?? model;
-	const [res] = yield* read_composed(db, [
-		{
-			text: `SELECT ${storedRowSql(cat, model, 'bo')} AS j
-		FROM fus_approvals a
-		CROSS JOIN LATERAL jsonb_array_elements(a.records) r
-		CROSS JOIN LATERAL jsonb_populate_record(${null_row_sql(table, cat.models.get(model)?.fields.keys() ?? [])}, r -> 'o') bo
-		WHERE ${open_sql('a.state')}
-			AND r ->> 'collection' = $1
-			AND r ->> 'id' = ANY(ARRAY(SELECT jsonb_array_elements_text($2::jsonb)))
-			AND jsonb_typeof(r -> 'o') = 'object'`,
-			params: [model, JSON.stringify([...new Set(named)])]
-		}
-	]);
+	const [res] = yield* read_composed(db, [heldBasesSql(cat, model, table, named)]);
 	const out = new Map<string, RowData>();
 	for (const row of yield* storedRows(cat, model, res)) out.set(k(model, row.id), row);
 	return out;
@@ -226,7 +200,7 @@ export const wireRows = Effect.fn('Fuselage.wireRows')(function* (
 		readOptions({ as: 'workspace' }, b, asOfApproved ? { sources: new Map([[c, baseSource]]) } : {})
 	).pipe(Effect.mapError(from_store));
 	const mainRead = asOfApproved
-		? printed(with_ctes(compiled, [syncBaseCte(cat, c, baseSource)]))
+		? printed(overHeldBasesSql(cat, compiled, c, baseSource))
 		: composable(printed(compiled));
 	// a write reads every stored layer it may touch, whatever its caller's queries show: the caller's write scope
 	// picks the rows alone
@@ -308,12 +282,6 @@ export const storedTrees = (
 		)
 	);
 
-const required = (m: EngineManifest, model: string, field: string): boolean => {
-	const kind = m.models[model]?.fields[field],
-		rel = m.relationships[`${model}.${field}`];
-	return kind !== undefined ? kind.optional !== true : rel !== undefined && rel.optional !== true;
-};
-
 export const resolveUpserts = Effect.fn('Fuselage.resolveUpserts')(function* (
 	db: TenantDb,
 	m: EngineManifest,
@@ -341,24 +309,15 @@ export const resolveUpserts = Effect.fn('Fuselage.resolveUpserts')(function* (
 	const raw = yield* read_composed(
 		db,
 		tables.map(([t, { on, items }]) =>
-			composable({
-				// each input row looks its key up (`OFFSET 0` keeps it a lookup): a join may hash the whole table
-				text: `SELECT DISTINCT x.j FROM jsonb_populate_recordset(${null_row_sql(t, cat.models.get(t)?.fields.keys() ?? [])}, $1::jsonb) r
-			CROSS JOIN LATERAL (SELECT ${storedRowSql(cat, t, 't')} AS j FROM ${q(t)} t
-			WHERE ${on.map((f) => `t.${q(f)} ${required(m, t, f) ? '=' : 'IS NOT DISTINCT FROM'} r.${q(f)}`).join(' AND ')} OFFSET 0) x`,
-				params: [
-					JSON.stringify(
-						items.map(({ values }) =>
-							Object.fromEntries(
-								on.map((field) => [
-									field,
-									database_value(values[field] ?? null, cat.models.get(t)?.fields.get(field))
-								])
-							)
-						)
-					)
-				]
-			})
+			composable(
+				upsertedSql(
+					m,
+					cat,
+					t,
+					on,
+					items.map(({ values }) => values)
+				)
+			)
 		)
 	);
 	for (const [index, [table, { on, items }]] of tables.entries()) {

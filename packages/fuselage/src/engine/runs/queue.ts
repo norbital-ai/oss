@@ -19,6 +19,7 @@ import type { TenantDbShape } from '../db/tenant-db.ts';
 import { duration } from './time.ts';
 import { cronFields, parse_cron } from './cron.ts';
 import { isDisabledSql } from './disabled.ts';
+import { retryOnlySql } from './queue.sql.ts';
 import {
 	armTimers,
 	badTrigger,
@@ -129,11 +130,7 @@ export const retryOnly = (
 	run: string,
 	ids: readonly string[],
 	settled?: { readonly sent: number; readonly failed: number }
-) =>
-	db.write({
-		text: `UPDATE sys_run SET input = $2::jsonb WHERE id = $1 AND state = 'running'`,
-		params: [run, JSON.stringify({ ids, settled })]
-	});
+) => db.write(retryOnlySql(run, ids, settled));
 /** Drain keys belong only to waiting work: claiming the run releases its key for the next pass. */
 export const DRAIN_KEY_PREFIX = 'fuselage.drain:';
 /** Batched write-trigger keys collapse burst writes for one automation into a single queued run. */

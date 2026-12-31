@@ -10,7 +10,7 @@ import { LIMITS } from '../contracts.ts';
 import { type EngineError } from '../errors.ts';
 import { catalog_of } from '../access/pred.ts';
 import { readsAny } from '../access/authority.ts';
-import { null_row_sql, q, type Catalog } from '@norbital-ai/store';
+import type { Catalog } from '@norbital-ai/store';
 import { read_where } from '@norbital-ai/store';
 import { FuselageError, from_store } from '../../protocol/errors.ts';
 import { readOptions } from '../query/reader.ts';
@@ -19,6 +19,7 @@ import { read_composed } from '../query/engine.ts';
 import { composable } from '../query/reader.ts';
 import type { Item } from './flatten.ts';
 import { modelKey } from './flatten.ts';
+import { keyedSql } from './import.sql.ts';
 import { database_value } from '@norbital-ai/store';
 const ImportConflict = Schema.Literals(['update', 'keep', 'refuse']);
 const decodeConflict = Schema.decodeUnknownOption(ImportConflict);
@@ -226,19 +227,14 @@ export const importRefs = Effect.fn('Fuselage.importRefs')(function* (
 	const res = yield* read_composed(
 		db,
 		list.map((w) =>
-			composable({
-				// each named key looked up (`OFFSET 0` keeps it a lookup): a join may hash the whole table
-				text: `SELECT DISTINCT x.* FROM jsonb_populate_recordset(${null_row_sql(w.target, cat.models.get(w.target)?.fields.keys() ?? [])}, $1::jsonb) r
-			CROSS JOIN LATERAL (SELECT t.id::text AS id, ${w.key.map((f) => `t.${q(f)}::text AS ${q(f)}`).join(', ')} FROM ${q(w.target)} t
-			WHERE ${w.key.map((f) => `t.${q(f)} = r.${q(f)}`).join(' AND ')} OFFSET 0) x`,
-				params: [
-					JSON.stringify(
-						w.at.map(({ v }) =>
-							Object.fromEntries(w.key.map((f) => [f, database_value(v[f] ?? null)]))
-						)
-					)
-				]
-			})
+			composable(
+				keyedSql(
+					cat,
+					w.target,
+					w.key,
+					w.at.map(({ v }) => v)
+				)
+			)
 		)
 	);
 	const visibleIds = new Map<number, Set<string>>();

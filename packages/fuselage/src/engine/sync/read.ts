@@ -15,22 +15,20 @@
 // only when it changes. A sync over a driver that pushes (a conversation's messages, a calendar's items) hears its news
 // from hints, so while healthy its slots rest until tomorrow; a page that found nothing and moved nothing commits nothing.
 import { Clock, Effect, Option, Predicate, Schema, Semaphore, Struct } from 'effect';
-import { canonical, database_value, q, sha256_hex } from '@norbital-ai/store';
+import { canonical, database_value, sha256_hex } from '@norbital-ai/store';
 import { madeByConnection } from '../log.ts';
 import { Health as ReadHealth } from '../../decl/runtime/connection.ts';
 import { driver_of } from '../../decl/runtime/integration.ts';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { type DriverPage, Port, storedInstant } from '@norbital-ai/host-api';
-import { catalog_of } from '../access/pred.ts';
 import { LIMITS, type Authority, type EngineActor } from '../contracts.ts';
 import { is_transient, type EngineError } from '../errors.ts';
-import { enqueue } from '../runs/queue.ts';
 import { iso } from '../runs/time.ts';
 import { modelKey } from '../write/flatten.ts';
-import { Chain, fingerprintAsserts, fingerprinting, GATED, type ReadGuards } from '../write/sql.ts';
+import { type Chain, fingerprinting, GATED, type ReadGuards } from '../write/sql.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
-import { filesOf, stableId } from '../conversations/store.ts';
+import { stableId } from '../conversations/store.ts';
 import {
 	conversationOf,
 	definitionOf,
@@ -49,11 +47,24 @@ import {
 	readStep,
 	resumeState
 } from './read.kernel.ts';
+import {
+	adoptedSql,
+	advanceCommit,
+	deliveriesSql,
+	droppedCommit,
+	failedCommit,
+	mappedSql,
+	messagesSql,
+	readRunCommit,
+	stateSql,
+	statesSql,
+	sweepSql
+} from './read.sql.ts';
 import { outdated, reconcileRow } from './reconcile.kernel.ts';
 
 type Obj = { readonly [k: string]: Json };
 /** Rows a single SQL act commits at most; larger returns flush in `PAGE_ROWS` chunks. */
-const PAGE_ROWS = 1000;
+export const PAGE_ROWS = 1000;
 /** Maximum rows a single `read` return value may carry directly. */
 const RESULT_MAX_ROWS = LIMITS.act.rows;
 /** Pages a run reads before it queues its continuation. */
@@ -70,7 +81,7 @@ const HealthSchema = Schema.Struct({
 	/** When this read began failing, independent of its last successful observation (`sys_integration.status.failing`). */
 	since: Schema.optionalKey(Schema.String)
 });
-type Health = typeof HealthSchema.Type;
+export type Health = typeof HealthSchema.Type;
 const READY: Health = { state: 'ready' };
 const MINUTE = 60_000,
 	DAY = 1_440 * MINUTE,
@@ -149,7 +160,7 @@ const StateSchema = Schema.Struct({
 	health: Schema.NullOr(HealthSchema),
 	digest: Schema.String
 });
-type State = typeof StateSchema.Type;
+export type State = typeof StateSchema.Type;
 const StoredState = Schema.Struct({
 	...StateSchema.fields,
 	sync: Schema.String,
@@ -158,7 +169,6 @@ const StoredState = Schema.Struct({
 	last_read_at: Schema.NullOr(Schema.String)
 });
 type StoredRow = typeof StoredState.Type;
-const STORED_STATE = `sync, instance, partition, cursor, cycle, phase, health, digest, version, last_read_at::text AS last_read_at`;
 /** One id map entry a page writes: the remote row, its record and the remote version last seen. */
 type Mark = {
 	readonly rid: string;
@@ -166,7 +176,7 @@ type Mark = {
 	readonly version: string | null;
 };
 /** What a page leaves besides its act: id map entries, released remote ids, retagged cycles and consumed deliveries. */
-type Effects = {
+export type Effects = {
 	readonly marks: readonly Mark[];
 	readonly gone: readonly string[];
 	readonly retag: readonly string[];
@@ -183,6 +193,79 @@ const worst = (all: Iterable<Health | null>): Health => {
 const CheckSchema = Schema.Record(Schema.String, Schema.UndefinedOr(Schema.String));
 /** What starts a read: a run's id, cause and attempt. */
 type Start = { readonly id: string; readonly cause?: string; readonly attempts?: number };
+/** The sync and the instance a read's statements name. */
+export type Reading = {
+	readonly s: Pick<RemoteSync, 'name'>;
+	readonly inst: Pick<Instance, 'id'>;
+};
+/**
+ * The page's state pieces: the cursor compare-and-set, then (only when it held) the id map entries, the released remote
+ * ids and the consumed deliveries. `gate` is the act's statement gate, `true` for a page that writes no row.
+ */
+export const statePieces = (
+	c: Chain,
+	x: Reading,
+	partition: string,
+	state: State,
+	next: State,
+	now: string,
+	fx: Effects,
+	gate: string,
+	revision: (record: string) => string
+) => {
+	const [sync, inst, part] = [c.p(x.s.name), c.p(x.inst.id), c.p(partition)];
+	capturePiece(
+		c,
+		'sync_cursor',
+		'sys_sync',
+		`INSERT INTO sys_sync (id, sync, instance, partition, cursor, cycle, phase, health, digest, version, last_read_at, last_change_at)
+		SELECT uuidv7(), ${sync}, ${inst}, ${part}, ${c.p(next.cursor === null ? null : JSON.stringify(next.cursor))}::jsonb,
+			${c.p(next.cycle)}, ${c.p(next.phase)}, ${c.p(JSON.stringify(next.health))}::jsonb, ${c.p(next.digest)}, ${c.p(next.version)},
+			${c.p(now)}::timestamptz, ${c.p(fx.changed ? now : null)}::timestamptz WHERE ${gate}
+		ON CONFLICT (sync, instance, partition) DO UPDATE SET cursor = excluded.cursor, cycle = excluded.cycle, phase = excluded.phase,
+			health = excluded.health, digest = excluded.digest, version = excluded.version, last_read_at = excluded.last_read_at,
+			last_change_at = coalesce(excluded.last_change_at, sys_sync.last_change_at)
+		WHERE sys_sync.version = ${c.p(state.version)}`,
+		{ returning: 'version' }
+	);
+	const after = `${gate} AND EXISTS (SELECT 1 FROM sync_cursor)`;
+	if (fx.marks.length > 0)
+		capturePiece(
+			c,
+			'sync_marks',
+			'sys_sync_row',
+			`INSERT INTO sys_sync_row (id, sync, instance, partition, remote_id, record, remote_version, cycle, acked_revision)
+			SELECT uuidv7(), ${sync}, ${inst}, ${part}, k.rid, k.record, k.version, ${c.p(next.cycle)}, ${revision('k.record')}
+			FROM jsonb_to_recordset(${c.p(fx.marks)}::jsonb) AS k(rid text, record text, version text) WHERE ${after}
+			ON CONFLICT (sync, instance, record) DO UPDATE SET remote_id = excluded.remote_id, partition = excluded.partition,
+				remote_version = coalesce(excluded.remote_version, sys_sync_row.remote_version), cycle = excluded.cycle,
+				acked_revision = coalesce(excluded.acked_revision, sys_sync_row.acked_revision)`
+		);
+	if (fx.gone.length > 0)
+		capturePiece(
+			c,
+			'sync_gone',
+			'sys_sync_row',
+			`DELETE FROM sys_sync_row WHERE sync = ${sync} AND instance = ${inst}
+			AND remote_id = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(fx.gone)}::jsonb))) AND ${after}`
+		);
+	if (fx.retag.length > 0)
+		capturePiece(
+			c,
+			'sync_retag',
+			'sys_sync_row',
+			`UPDATE sys_sync_row SET cycle = ${c.p(next.cycle)} WHERE sync = ${sync} AND instance = ${inst}
+			AND remote_id = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(fx.retag)}::jsonb))) AND ${after}`
+		);
+	if (fx.consumed.length > 0)
+		capturePiece(
+			c,
+			'sync_consumed',
+			'sys_inbox',
+			`UPDATE sys_inbox SET consumed_at = ${c.p(now)}::timestamptz WHERE consumed_at IS NULL
+			AND id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text(${c.p(fx.consumed)}::jsonb) x)) AND ${after}`
+		);
+};
 const text = (v: Json) => {
 	const x = database_value(v);
 	return typeof x === 'string' ? x : JSON.stringify(x);
@@ -190,37 +273,18 @@ const text = (v: Json) => {
 
 export function makeRead(e: SyncEngine) {
 	const { manifest: m, db } = e;
-	const cat = catalog_of(m);
-	/** The type of `model`'s key: a mapped record cast to it, never the key to text, lets the primary key answer. */
-	const keyType = (model: string) => cat.models.get(model)?.fields.get('id')?.pg ?? 'text';
 	const enqueue_read = Effect.fn('Syncs.enqueue_read')(function* (
 		automation: string,
 		input: { instance: string; partition: string },
 		admission: { cause: 'continue'; key: string } | { cause: 'provider' }
 	) {
-		const at = iso(yield* Clock.currentTimeMillis),
-			c = new Chain();
-		const options =
-			admission.cause === 'continue'
-				? { conflict: 'keep' as const }
-				: {
-						when: `NOT EXISTS (SELECT 1 FROM sys_run WHERE automation = ${c.p(automation)} AND state = 'queued' AND input = ${c.p(input)}::jsonb)`
-					};
-		enqueue(
-			c,
-			[
-				{
-					automation,
-					input,
-					due_at: at,
-					...(admission.cause === 'continue' ? { key: admission.key } : {}),
-					cause: admission.cause,
-					depth: 0
-				}
-			],
-			options
+		const at = iso(yield* Clock.currentTimeMillis);
+		yield* nativeCommit(
+			db.write,
+			e.live.publish,
+			readRunCommit(automation, input, admission, at).chain,
+			CapturedResult
 		);
-		yield* nativeCommit(db.write, e.live.publish, c, CapturedResult);
 		yield* e.announce(at);
 	});
 	/** The connection's other syncs of what `s`'s rows own, read once those rows are here: an order's lines. */
@@ -274,74 +338,6 @@ export function makeRead(e: SyncEngine) {
 		};
 	}
 	type Session = ReturnType<typeof session>;
-	/**
-	 * The page's state pieces: the cursor compare-and-set, then (only when it held) the id map entries, the released remote
-	 * ids and the consumed deliveries. `gate` is the act's statement gate, `true` for a page that writes no row.
-	 */
-	const statePieces = (
-		c: Chain,
-		x: Session,
-		partition: string,
-		state: State,
-		next: State,
-		now: string,
-		fx: Effects,
-		gate: string,
-		revision: (record: string) => string
-	) => {
-		const [sync, inst, part] = [c.p(x.s.name), c.p(x.inst.id), c.p(partition)];
-		capturePiece(
-			c,
-			'sync_cursor',
-			'sys_sync',
-			`INSERT INTO sys_sync (id, sync, instance, partition, cursor, cycle, phase, health, digest, version, last_read_at, last_change_at)
-			SELECT uuidv7(), ${sync}, ${inst}, ${part}, ${c.p(next.cursor === null ? null : JSON.stringify(next.cursor))}::jsonb,
-				${c.p(next.cycle)}, ${c.p(next.phase)}, ${c.p(JSON.stringify(next.health))}::jsonb, ${c.p(next.digest)}, ${c.p(next.version)},
-				${c.p(now)}::timestamptz, ${c.p(fx.changed ? now : null)}::timestamptz WHERE ${gate}
-			ON CONFLICT (sync, instance, partition) DO UPDATE SET cursor = excluded.cursor, cycle = excluded.cycle, phase = excluded.phase,
-				health = excluded.health, digest = excluded.digest, version = excluded.version, last_read_at = excluded.last_read_at,
-				last_change_at = coalesce(excluded.last_change_at, sys_sync.last_change_at)
-			WHERE sys_sync.version = ${c.p(state.version)}`,
-			{ returning: 'version' }
-		);
-		const after = `${gate} AND EXISTS (SELECT 1 FROM sync_cursor)`;
-		if (fx.marks.length > 0)
-			capturePiece(
-				c,
-				'sync_marks',
-				'sys_sync_row',
-				`INSERT INTO sys_sync_row (id, sync, instance, partition, remote_id, record, remote_version, cycle, acked_revision)
-				SELECT uuidv7(), ${sync}, ${inst}, ${part}, k.rid, k.record, k.version, ${c.p(next.cycle)}, ${revision('k.record')}
-				FROM jsonb_to_recordset(${c.p(fx.marks)}::jsonb) AS k(rid text, record text, version text) WHERE ${after}
-				ON CONFLICT (sync, instance, record) DO UPDATE SET remote_id = excluded.remote_id, partition = excluded.partition,
-					remote_version = coalesce(excluded.remote_version, sys_sync_row.remote_version), cycle = excluded.cycle,
-					acked_revision = coalesce(excluded.acked_revision, sys_sync_row.acked_revision)`
-			);
-		if (fx.gone.length > 0)
-			capturePiece(
-				c,
-				'sync_gone',
-				'sys_sync_row',
-				`DELETE FROM sys_sync_row WHERE sync = ${sync} AND instance = ${inst}
-				AND remote_id = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(fx.gone)}::jsonb))) AND ${after}`
-			);
-		if (fx.retag.length > 0)
-			capturePiece(
-				c,
-				'sync_retag',
-				'sys_sync_row',
-				`UPDATE sys_sync_row SET cycle = ${c.p(next.cycle)} WHERE sync = ${sync} AND instance = ${inst}
-				AND remote_id = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(fx.retag)}::jsonb))) AND ${after}`
-			);
-		if (fx.consumed.length > 0)
-			capturePiece(
-				c,
-				'sync_consumed',
-				'sys_inbox',
-				`UPDATE sys_inbox SET consumed_at = ${c.p(now)}::timestamptz WHERE consumed_at IS NULL
-				AND id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text(${c.p(fx.consumed)}::jsonb) x)) AND ${after}`
-			);
-	};
 	/** A page that writes no row: its state pieces alone, in one statement. */
 	const advance = Effect.fn('Syncs.advance')(function* (
 		x: Session,
@@ -351,10 +347,8 @@ export function makeRead(e: SyncEngine) {
 		fx: Effects = NONE,
 		reads?: ReadGuards
 	) {
-		const c = new Chain(),
-			now = iso(yield* Clock.currentTimeMillis);
-		fingerprintAsserts(c, reads?.fingerprints ?? [], 'true');
-		statePieces(c, x, partition, state, next, now, fx, 'true', () => 'NULL::int');
+		const now = iso(yield* Clock.currentTimeMillis);
+		const advanced = advanceCommit(x, partition, state, next, now, fx, reads?.fingerprints ?? []);
 		const answer = yield* nativeCommit(
 			(statement) =>
 				db.write(statement, {
@@ -362,9 +356,9 @@ export function makeRead(e: SyncEngine) {
 					mode: 'SHARE ROW EXCLUSIVE'
 				}),
 			e.live.publish,
-			c,
+			advanced.chain,
 			Schema.Struct({ ...CapturedResult.fields, n: Schema.Number }),
-			'(SELECT count(*) FROM sync_cursor)::int AS n'
+			advanced.select
 		).pipe(
 			Effect.mapError((error) =>
 				error._tag === 'DbError' &&
@@ -520,14 +514,7 @@ export function makeRead(e: SyncEngine) {
 					remote_version: Schema.NullOr(Schema.String),
 					exists: Schema.Boolean
 				}),
-				{
-					// each remote id's row and its record by their keys (`OFFSET 0` keeps each a lookup): a join may hash the table
-					text: `SELECT r.remote_id, r.record, r.remote_version, (t.id IS NOT NULL) AS exists
-				FROM sys_sync_row r LEFT JOIN LATERAL (SELECT t.id FROM ${q(s.model)} t WHERE t.id = r.record::${keyType(s.model)} OFFSET 0) t ON true
-				WHERE r.sync = $1 AND r.instance = $2
-				AND r.remote_id = ANY(ARRAY(SELECT jsonb_array_elements_text($3::jsonb))) ORDER BY r.remote_id`,
-					params: [s.name, x.inst.id, JSON.stringify(rids)]
-				}
+				mappedSql(m, s.model, s.name, x.inst.id, rids)
 			)).map((r) => [r.remote_id, r])
 		);
 		// a stored row the id map does not know yet (or whose mapped row was removed), with this row's key, is adopted
@@ -540,20 +527,16 @@ export function makeRead(e: SyncEngine) {
 		const adopted = new Map(
 			unmapped.length === 0
 				? []
-				: (yield* observed.db.rows(Schema.Struct({ rid: Schema.String, id: Schema.String }), {
-						text: `SELECT k.rid, t.id::text AS id FROM jsonb_to_recordset($1::jsonb) AS k(rid text, v jsonb)
-					JOIN ${q(s.model)} t ON ${key.map((f, i) => `t.${q(f)}::text = k.v ->> ${i}`).join(' AND ')}
-					WHERE NOT EXISTS (SELECT 1 FROM sys_sync_row r WHERE r.sync = $2 AND r.instance = $3
-						AND r.record = t.id::text AND r.remote_id IS NOT NULL AND r.remote_id <> k.rid)
-					ORDER BY k.rid, t.id::text`,
-						params: [
-							JSON.stringify(
-								unmapped.map(([rid, row]) => ({ rid, v: key.map((k) => text(row[k] ?? null)) }))
-							),
+				: (yield* observed.db.rows(
+						Schema.Struct({ rid: Schema.String, id: Schema.String }),
+						adoptedSql(
+							s.model,
+							key,
 							s.name,
-							x.inst.id
-						]
-					})).map((r) => [r.rid, r.id])
+							x.inst.id,
+							unmapped.map(([rid, row]) => ({ rid, v: key.map((k) => text(row[k] ?? null)) }))
+						)
+					)).map((r) => [r.rid, r.id])
 		);
 		const upserts: Obj[] = [],
 			deletes: string[] = [],
@@ -603,13 +586,7 @@ export function makeRead(e: SyncEngine) {
 		const observed = fingerprinting(db);
 		const rows = yield* observed.db.rows(
 			Schema.Struct({ remote_id: Schema.String, id: Schema.NullOr(Schema.String) }),
-			{
-				text: `SELECT r.remote_id, t.id::text AS id FROM sys_sync_row r
-			LEFT JOIN LATERAL (SELECT t.id FROM ${q(x.s.model)} t WHERE t.id = r.record::${keyType(x.s.model)} OFFSET 0) t ON true
-			WHERE r.sync = $1 AND r.instance = $2 AND r.partition = $3 AND r.remote_id IS NOT NULL
-			AND r.cycle < $4 ORDER BY r.remote_id LIMIT ${PAGE_ROWS}`,
-				params: [x.s.name, x.inst.id, partition, below]
-			}
+			sweepSql(m, x.s.model, x.s.name, x.inst.id, partition, below)
 		);
 		const next = afterSweep(state, rows.length, PAGE_ROWS);
 		const live = rows.flatMap((r) => (r.id === null ? [] : [r.id]));
@@ -625,11 +602,10 @@ export function makeRead(e: SyncEngine) {
 	});
 	/** The deliveries the inbox holds for this sync and instance, oldest first, as `read` receives them. */
 	const deliveries = Effect.fn('Syncs.deliveries')(function* (x: Session) {
-		const rows = yield* db.rows(Schema.Struct({ id: Schema.String, body: Schema.Json }), {
-			text: `SELECT id::text AS id, body FROM sys_inbox WHERE sync = $1 AND instance = $2 AND consumed_at IS NULL
-			ORDER BY received_at, id LIMIT ${PAGE_ROWS}`,
-			params: [x.s.name, x.inst.id]
-		});
+		const rows = yield* db.rows(
+			Schema.Struct({ id: Schema.String, body: Schema.Json }),
+			deliveriesSql(x.s.name, x.inst.id)
+		);
 		const messages = rows.flatMap((r) =>
 			Predicate.isObject(r.body) && r.body['kind'] === 'message' && typeof r.body['id'] === 'string'
 				? [r.body['id']]
@@ -658,13 +634,7 @@ export function makeRead(e: SyncEngine) {
 		ids: readonly string[]
 	) {
 		const kind = conversationOf(inst.definition)?.kind ?? 'chat';
-		const rows = yield* db.rows(StoredMessage, {
-			text: `SELECT m.id, m.provider_id, coalesce(m.deleted_at::text, m.version) AS version, m.deleted_at IS NOT NULL AS deleted, m.sender, m.sender_name,
-				m.sent_at::text AS sent_at, m.text, m.email, ${filesOf('m')} AS files, m.reply_to, c.thread, c.kind, c.participants
-			FROM sys_message m LEFT JOIN sys_conversation c ON c.id = m.conversation
-			WHERE m.integration = $1 AND m.direction = 'inbound' AND m.id = ANY(ARRAY(SELECT jsonb_array_elements_text($2::jsonb))) ORDER BY m.seq`,
-			params: [inst.id, JSON.stringify(ids)]
-		});
+		const rows = yield* db.rows(StoredMessage, messagesSql(inst.id, ids));
 		return rows.map((m): { readonly id: string; readonly item: Json } => {
 			const { provider_id: id, version } = m;
 			if (m.deleted)
@@ -1112,11 +1082,7 @@ export function makeRead(e: SyncEngine) {
 		const rows =
 			instances.length === 0
 				? []
-				: yield* db.rows(StoredState, {
-						text: `SELECT ${STORED_STATE} FROM sys_sync
-						WHERE instance IN (SELECT jsonb_array_elements_text($1::jsonb))`,
-						params: [JSON.stringify(instances.map((i) => i.id))]
-					});
+				: yield* db.rows(StoredState, statesSql(instances.map((i) => i.id)));
 		const next = { writes, instances, rows };
 		seen.set(definition, next);
 		return next;
@@ -1215,12 +1181,12 @@ export function makeRead(e: SyncEngine) {
 			// a partition the configuration dropped releases its cursor and id map; its rows stay as they are
 			const dropped = [...states.keys()].filter((p) => !partitions.includes(p));
 			if (dropped.length > 0) {
-				const c = new Chain(),
-					where = `sync = ${c.p(s.name)} AND instance = ${c.p(inst.id)}
-					AND partition = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(dropped)}::jsonb)))`;
-				capturePiece(c, 'released', 'sys_sync_row', `DELETE FROM sys_sync_row WHERE ${where}`);
-				capturePiece(c, 'dropped', 'sys_sync', `DELETE FROM sys_sync WHERE ${where}`);
-				yield* nativeCommit(db.write, e.live.publish, c, CapturedResult);
+				yield* nativeCommit(
+					db.write,
+					e.live.publish,
+					droppedCommit(s.name, inst.id, dropped).chain,
+					CapturedResult
+				);
 			}
 			for (partition of options.partition === undefined
 				? partitions
@@ -1310,17 +1276,15 @@ export function makeRead(e: SyncEngine) {
 						unread = failed;
 						return;
 					}
-					const c = new Chain();
-					capturePiece(
-						c,
-						'sync_failed',
-						'sys_sync',
-						`INSERT INTO sys_sync (id, sync, instance, partition, health, digest, cycle, version)
-						VALUES (uuidv7(), ${c.p(s.name)}, ${c.p(inst.id)}, ${c.p(partition)},
-							${c.p(JSON.stringify(failed))}::jsonb, ${c.p(prior?.digest ?? digest)}, ${c.p(prior?.cycle ?? 0)}, 1)
-						ON CONFLICT (sync, instance, partition) DO UPDATE SET health = excluded.health`
+					const kept = failedCommit(
+						s.name,
+						inst.id,
+						partition,
+						failed,
+						prior?.digest ?? digest,
+						prior?.cycle ?? 0
 					);
-					yield* nativeCommit(db.write, e.live.publish, c, CapturedResult).pipe(
+					yield* nativeCommit(db.write, e.live.publish, kept.chain, CapturedResult).pipe(
 						Effect.catch((written) => Effect.sync(() => failures.push(written)))
 					);
 				})
@@ -1577,10 +1541,7 @@ export function makeRead(e: SyncEngine) {
 			)
 		);
 		const partition = partitionsOf(s, inst)[0] ?? '';
-		const [stored] = yield* db.rows(StoredState, {
-			text: `SELECT ${STORED_STATE} FROM sys_sync WHERE sync = $1 AND instance = $2 AND partition = $3`,
-			params: [s.name, inst.id, partition]
-		});
+		const [stored] = yield* db.rows(StoredState, stateSql(s.name, inst.id, partition));
 		let state: State = stored ?? {
 			cursor: null,
 			cycle: 0,

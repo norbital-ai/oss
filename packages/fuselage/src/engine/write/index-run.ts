@@ -2,17 +2,16 @@
 // index's missing vectors after the load, a guest batch at a time, writing the vector column only (derived data: no
 // audit, effect or notice).
 import { Clock, Effect, Schema } from 'effect';
-import { index_column, q } from '@norbital-ai/store';
+import { index_column } from '@norbital-ai/store';
 import { LIMITS } from '../contracts.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import { Guest, Manifest, Live, Wake, type RunHandler } from '../services.ts';
 import { catalog_of } from '../access/pred.ts';
 import { bindingsAt } from '../query/reader.ts';
-import { Chain } from './sql.ts';
-import { enqueue } from '../runs/queue.ts';
 import { iso } from '../runs/time.ts';
 import { k, pureVectors, readRows } from './act.ts';
+import { continueCommit, pendingSql, vectorsSql } from './index-run.sql.ts';
 
 export const INDEX = 'fuselage.index';
 /** Rows one run evaluates before it queues its continuation, keeping a run inside its CPU budget. */
@@ -52,24 +51,12 @@ export const indexRun = Effect.gen(function* () {
 				) {
 					if (selected >= RUN_ROWS) {
 						const at = iso(yield* Clock.currentTimeMillis),
-							c = new Chain();
-						enqueue(c, [
-							{
-								automation: INDEX,
-								input: { model, index: name, after },
-								due_at: at,
-								cause: 'continue',
-								depth: 0
-							}
-						]);
-						yield* nativeCommit(db.write, live.publish, c, CapturedResult);
+							{ chain } = continueCommit(INDEX, { model, index: name, after }, at);
+						yield* nativeCommit(db.write, live.publish, chain, CapturedResult);
 						yield* wake.at(at);
 						return { indexed, continued: true };
 					}
-					const pending = yield* db.rows(Pending, {
-						text: `SELECT id::text AS id, revision FROM ${q(model)} WHERE ${q(column)} IS NULL${after === '' ? '' : ` AND id > $1::${key}`} ORDER BY id LIMIT ${LIMITS.writeChunk}`,
-						params: after === '' ? [] : [after]
-					});
+					const pending = yield* db.rows(Pending, pendingSql(model, column, key, after));
 					const last = pending.at(-1);
 					if (last === undefined) break;
 					after = last.id;
@@ -105,10 +92,7 @@ export const indexRun = Effect.gen(function* () {
 					});
 					if (set.length === 0) continue;
 					// a row written since it was read carries its own act's vector
-					const result = yield* db.write({
-						text: `UPDATE ${q(model)} t SET ${q(column)} = v.v::vector FROM jsonb_to_recordset($1::jsonb) AS v(id text, revision int, v text) WHERE t.id = v.id::${key} AND t.revision = v.revision AND t.${q(column)} IS NULL RETURNING t.id`,
-						params: [JSON.stringify(set)]
-					});
+					const result = yield* db.write(vectorsSql(model, column, key, set));
 					indexed += result.rows.length;
 				}
 			}

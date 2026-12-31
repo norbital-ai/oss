@@ -11,12 +11,13 @@ import { sha256 as sha256Of, sha256_hex, to_hex } from '@norbital-ai/store';
 import { FuselageError } from '../../protocol/errors.ts';
 import { ATTACHMENT_BYTES, RATE_LIMITED } from '../../protocol/wire.ts';
 import type { RateCharge } from '../write/commit.ts';
-import { Chain, GATED, gate, answer, storedOutcome, rate } from '../write/sql.ts';
 import { actor_ref } from '../access/actor.ts';
 import { stableId } from '../conversations/store.ts';
 import { WriteOutcome } from '../../protocol/schema.ts';
 import { acceptsAttachment } from '../../protocol/attachments.ts';
 import { acceptOf, parserFor, parsersOf } from '../files/parse.ts';
+import { storedOutcomeSql } from './index.sql.ts';
+import { uploadSql } from './upload.sql.ts';
 
 /** The `Fuselage-Stored` header: an upload's blob as the host stored it. */
 export const StoredUpload = /*#__PURE__*/ Schema.fromJsonString(
@@ -183,28 +184,17 @@ export const upload = Effect.fn('Callables.upload')(function* (u: Upload) {
 	const id = stableId('file', ...identity);
 	const key = stableId('upload', actor, u.id);
 	const digest = sha256_hex(JSON.stringify([...identity, size]));
-	const c = new Chain();
-	gate(c, key, digest, u.now);
-	c.cte(
-		'uploaded',
-		`INSERT INTO sys_file (id, name, mime, size, key, sha256, field, created_at, created_by)
-	SELECT ${c.p(id)}, ${c.p(u.name)}, ${c.p(u.mime)}, ${c.p(size)}, ${c.p(blob.key)}, ${c.p(sha256)}, ${c.p(field)},
-		${c.p(u.now)}::timestamptz, ${c.p(u.authority.actor.kind === 'member' ? u.authority.actor.id : null)} WHERE ${GATED}
-	ON CONFLICT (id) DO UPDATE SET id = excluded.id RETURNING id, name, mime, size, sha256`
-	);
-	rate(c, u.rate ?? []);
 	const result = yield* db
 		.returning(
 			Schema.Struct({ outcome: Schema.NullOr(WriteOutcome) }),
-			c.sql(
-				answer(
-					c,
-					key,
-					digest,
-					`(SELECT jsonb_build_object('kind', 'committed', 'records', '[]'::jsonb,
-			'output', jsonb_build_object('id', id, 'name', name, 'mime', mime, 'bytes', size, 'sha256', sha256)) FROM uploaded)`
-				)
-			)
+			uploadSql({
+				key,
+				digest,
+				now: u.now,
+				file: { id, name: u.name, mime: u.mime, size, key: blob.key, sha256, field },
+				by: u.authority.actor.kind === 'member' ? u.authority.actor.id : null,
+				charges: u.rate ?? []
+			})
 		)
 		.pipe(
 			Effect.catchTag('DbError', (error) =>
@@ -214,11 +204,5 @@ export const upload = Effect.fn('Callables.upload')(function* (u: Upload) {
 	const row = result[0];
 	if (row === undefined) return refuse('rate_limited', RATE_LIMITED);
 	// A concurrent retry may have waited for the gate after this statement's snapshot was taken.
-	return (
-		row.outcome ??
-		(yield* db.value(WriteOutcome, {
-			text: `SELECT ${storedOutcome('$1', '$2')} AS outcome`,
-			params: [key, digest]
-		}))
-	);
+	return row.outcome ?? (yield* db.value(WriteOutcome, storedOutcomeSql(key, digest)));
 });

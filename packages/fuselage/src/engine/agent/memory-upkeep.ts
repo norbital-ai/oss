@@ -13,22 +13,23 @@ import { FuselageError } from '../../protocol/errors.ts';
 import { Audit, type AuditShape } from '../audit.ts';
 import { audited } from '../audit-operation.ts';
 import { LIMITS } from '../contracts.ts';
-import { sql } from '../db/sql.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import { EMBED } from '../integrations/embed.ts';
 import { Ai, Logs } from '../ports.ts';
 import { iso } from '../runs/time.ts';
 import { Wake, type RunHandler } from '../services.ts';
 import { infer_facility } from './infer.ts';
+import { MEMORY_UPKEEP_RUN, announceQueued, memoryUpkeep } from './memory.ts';
+import { queueRunsSql, recordPassSql } from './memory.sql.ts';
 import {
-	MEMORY_UPKEEP_RUN,
-	announceQueued,
-	memoryUpkeep,
-	queueRuns,
-	recordPass
-} from './memory.ts';
+	obsoleteSql,
+	recordConceptsSql,
+	relatedSql,
+	supersedeSql,
+	unreadSql
+} from './memory-upkeep.sql.ts';
 
-const { notes: PASS, related: RELATED, chars: CHARS } = LIMITS.memory.upkeep;
+const { notes: PASS, chars: CHARS } = LIMITS.memory.upkeep;
 const CONCEPTS = 6,
 	CONCEPT = 60;
 
@@ -130,32 +131,7 @@ const verdictOf = (
 
 /** Retires a note at the revision read. */
 const retire = (v: Exclude<Verdict, { readonly kind: 'keep' }>) =>
-	v.kind === 'obsolete'
-		? sql(
-				`UPDATE sys_memory SET status = 'obsolete', revision = revision + 1, reviewed = revision + 1
-				WHERE id::text = $1 AND revision = $2 AND status = 'current' RETURNING id`,
-				v.note.id,
-				v.note.revision
-			)
-		: sql(
-				// the replacement first: still current, of the same owner and, to take merged text, as it was read
-				`WITH replacement AS (${
-					v.merged === null
-						? `SELECT id FROM sys_memory WHERE id::text = $3 AND status = 'current' AND owner IS NOT DISTINCT FROM $4`
-						: `UPDATE sys_memory SET text = $6, revision = revision + 1, reviewed = revision + 1, updated_at = now(),
-							saved_by = NULL, fus_embedding = NULL
-							WHERE id::text = $3 AND revision = $5 AND status = 'current' AND owner IS NOT DISTINCT FROM $4 RETURNING id`
-				})
-				UPDATE sys_memory SET status = 'superseded', superseded_by = (SELECT id::text FROM replacement),
-					revision = revision + 1, reviewed = revision + 1
-				WHERE id::text = $1 AND revision = $2 AND status = 'current' AND owner IS NOT DISTINCT FROM $4
-				AND EXISTS (SELECT 1 FROM replacement) RETURNING id`,
-				v.note.id,
-				v.note.revision,
-				v.by.id,
-				v.note.owner,
-				...(v.merged === null ? [] : [v.by.revision, v.merged])
-			);
+	v.kind === 'obsolete' ? obsoleteSql(v.note) : supersedeSql(v.note, v.by, v.merged);
 const merges = (v: Verdict) => v.kind === 'superseded' && v.merged !== null;
 
 /** What a pass reads: the notes under review, and all it shows with them. */
@@ -168,31 +144,10 @@ type Reading = {
 const reading = Effect.fnUntraced(function* (
 	db: TenantDbShape
 ): Effect.fn.Return<Reading, DbError | FuselageError> {
-	const unread = yield* db.rows(
-		Read,
-		sql(`SELECT m.id::text AS id, m.owner, m.title, m.text, m.revision, to_json(m.updated_at)#>>'{}' AS at
-			FROM sys_memory m WHERE m.status = 'current' AND m.reviewed IS DISTINCT FROM m.revision
-			ORDER BY m.updated_at, m.id LIMIT ${PASS + 1}`)
-	);
+	const unread = yield* db.rows(Read, unreadSql());
 	if (unread.length === 0) return { review: [], shown: [], left: false };
 	const oldest = unread.slice(0, PASS);
-	// each note's nearest current notes of its own owner: by meaning where both are embedded, else by its title's words
-	const related = yield* db.rows(
-		Related,
-		sql(
-			`SELECT f.id::text AS near, n.id::text AS id, n.owner, n.title, n.text, n.revision, to_json(n.updated_at)#>>'{}' AS at
-			FROM sys_memory f CROSS JOIN LATERAL (
-				SELECT n.* FROM sys_memory n
-				WHERE n.status = 'current' AND n.id <> f.id AND n.owner IS NOT DISTINCT FROM f.owner
-				AND ((f.fus_embedding IS NOT NULL AND n.fus_embedding IS NOT NULL AND (n.fus_embedding <=> f.fus_embedding) < ${LIMITS.memory.near})
-					OR n.fus_search @@ fus_search_query(f.title, false))
-				ORDER BY CASE WHEN f.fus_embedding IS NOT NULL AND n.fus_embedding IS NOT NULL THEN n.fus_embedding <=> f.fus_embedding ELSE 1 END,
-					ts_rank(n.fus_search, fus_search_query(f.title, false)) DESC, n.updated_at DESC, n.id
-				LIMIT ${RELATED}) n
-			WHERE f.id::text IN (SELECT jsonb_array_elements_text($1::jsonb))`,
-			JSON.stringify(oldest.map(({ id }) => id))
-		)
-	);
+	const related = yield* db.rows(Related, relatedSql(oldest.map(({ id }) => id)));
 	// the pass reads notes in order while their text fits, at least one; the rest wait for the next pass
 	const shown = new Map<string, Read>(),
 		review: Read[] = [];
@@ -284,17 +239,6 @@ const auditOf = (v: Verdict) => ({
 	...(v.kind === 'keep' ? {} : { reason: v.reason }),
 	concepts: [...v.concepts]
 });
-/** Every note read: its concepts, at the revision it was read. */
-const recordConcepts = (verdicts: readonly Verdict[]) =>
-	sql(
-		`UPDATE sys_memory m SET concepts = CASE WHEN cardinality(r.concepts) > 0 THEN r.concepts ELSE m.concepts END,
-							reviewed = m.revision
-							FROM jsonb_to_recordset($1::jsonb) AS r(id text, revision int, concepts text[])
-							WHERE m.id::text = r.id AND m.revision = r.revision RETURNING m.id`,
-		JSON.stringify(
-			verdicts.map((v) => ({ id: v.note.id, revision: v.note.revision, concepts: v.concepts }))
-		)
-	);
 
 type PassPorts = {
 	readonly db: TenantDbShape;
@@ -339,9 +283,11 @@ const upkeepPass = Effect.fnUntraced(function* (
 		},
 		db.transaction({
 			statements: [
-				recordConcepts(verdicts),
+				recordConceptsSql(
+					verdicts.map((v) => ({ id: v.note.id, revision: v.note.revision, concepts: v.concepts }))
+				),
 				...retiring.map(retire),
-				...(next.length > 0 ? [queueRuns(next)] : [])
+				...(next.length > 0 ? [queueRunsSql(next)] : [])
 			]
 		})
 	).pipe(Effect.provideService(Audit, audit));
@@ -356,7 +302,7 @@ const upkeepPass = Effect.fnUntraced(function* (
 		obsolete
 	};
 	if (next.length > 0) yield* announceQueued(wake.at, results.at(-1));
-	yield* db.write(recordPass(last));
+	yield* db.write(recordPassSql(last));
 	return { ...last, ...(left ? { continued: true } : {}) };
 });
 

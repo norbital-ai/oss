@@ -1,5 +1,4 @@
 // The caller's approval inbox and addressed notifications.
-import { sql } from '../../engine/db/sql.ts';
 import { Effect, Schema } from 'effect';
 import type { Authority } from '../../engine/contracts.ts';
 import type { TenantDbShape } from '../../engine/db/tenant-db.ts';
@@ -8,7 +7,8 @@ import { NoticeRow } from '../../protocol/schema.ts';
 import { inboxSql, visibleRequests, type InboxRequest } from '../../engine/approvals/inbox.ts';
 export type { InboxRequest } from '../../engine/approvals/inbox.ts';
 
-import { INBOX_LIMIT, syncNoticeReader } from '../../engine/notifications/rows.ts';
+import { syncNoticeReader } from '../../engine/notifications/rows.ts';
+import { noticesSql, unreadSql } from './data.sql.ts';
 
 const Rows = Schema.Struct({
 	notices: Schema.Array(NoticeRow),
@@ -18,16 +18,8 @@ const Rows = Schema.Struct({
 /** The inbox's reads, one trip: the open requests, the member's latest notices and their unread count. */
 const inboxReads = (auth: Authority, member: string) => [
 	inboxSql(auth),
-	// an inbox notice is one row per member, fanned out when it was written; the member reads their own
-	sql(
-		`SELECT id, source, title, body, link, recipient->'i18n' AS i18n, at::text AS at, read_at IS NOT NULL AS read FROM sys_notification WHERE member = $1
-		ORDER BY at DESC LIMIT ${INBOX_LIMIT}`,
-		member
-	),
-	sql(
-		'SELECT count(*)::int AS unread FROM sys_notification WHERE member = $1 AND read_at IS NULL',
-		member
-	)
+	noticesSql(member),
+	unreadSql(member)
 ];
 /** The inbox from what `inboxReads` answered, in their order. */
 const inboxOf = (

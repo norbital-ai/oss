@@ -89,6 +89,16 @@ import {
 import { WorkspaceNotices } from '../notifications/workspace.ts';
 import { Syncs, syncs_of } from '../sync/index.ts';
 import { cappedBody, Replays, UNSTAMPED, verifiedWebhook } from './webhook.ts';
+import {
+	holdingSql,
+	instancesSql,
+	ownerSql,
+	reconciledSql,
+	reconcilingSql,
+	rowSql,
+	seenThreadsSql,
+	storedThreadsSql
+} from './links.sql.ts';
 
 export const HOOKS = '/hooks/integration/';
 export const webhook_url = (public_url: string, instance: string): string =>
@@ -202,8 +212,6 @@ const TEST_TEXT = 'Norbital test message: this integration is connected.';
 const DAY = 86_400_000;
 /** The least time between two reconciles of a link, however often it reconnects. */
 const RECONCILE_GAP_MS = 3_600_000;
-/** `sys_config`: when a link last began to reconcile, so a line that outlives its generations still does so once a day. */
-const reconciledKey = (instance: string) => `links.reconciled:${instance}`;
 const isDatabase = (definition: IntegrationSpec) => driver_name(definition) === 'sqlserver';
 const isRequest = (definition: IntegrationSpec) => driver_of(definition).request !== undefined;
 const unavailable = (reason: string) => FuselageError.make('unavailable', 'facility', reason);
@@ -330,10 +338,7 @@ export const integration_links = (
 				Effect.gen(function* () {
 					const db = yield* TenantDb;
 					const manifest = yield* Manifest;
-					const found = yield* db.one(RowSchema, {
-						text: `SELECT integration, owner, active, status, import_start, EXISTS (SELECT 1 FROM fus_credential c WHERE c.instance = i.id) AS stored FROM sys_integration i WHERE i.id = $1`,
-						params: [instance]
-					});
+					const found = yield* db.one(RowSchema, rowSql(instance));
 					if (Option.isNone(found)) return undefined;
 					const x = found.value,
 						definition = definitionOf(manifest, x.integration);
@@ -584,13 +589,9 @@ export const integration_links = (
 				held.life = life;
 				const { since, threads } = yield* h.enter(
 					Effect.gen(function* () {
-						yield* (yield* TenantDb).write({
-							text: `INSERT INTO sys_config (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-							params: [
-								reconciledKey(held.instance),
-								new Date(yield* Clock.currentTimeMillis).toISOString()
-							]
-						});
+						yield* (yield* TenantDb).write(
+							reconcilingSql(held.instance, new Date(yield* Clock.currentTimeMillis).toISOString())
+						);
 						return yield* (yield* Conversations).recent(held.instance);
 					})
 				);
@@ -619,10 +620,7 @@ export const integration_links = (
 			h
 				.enter(
 					Effect.flatMap(TenantDb, (db) =>
-						db.one(Schema.Struct({ value: Schema.String }), {
-							text: 'SELECT value FROM sys_config WHERE key = $1',
-							params: [reconciledKey(instance)]
-						})
+						db.one(Schema.Struct({ value: Schema.String }), reconciledSql(instance))
 					)
 				)
 				.pipe(
@@ -1222,10 +1220,7 @@ export const integration_links = (
 						const manifest = yield* Manifest;
 						const rows = yield* db.rows(
 							Schema.Struct({ id: Schema.String, integration: Schema.String }),
-							{
-								text: `SELECT i.id, i.integration FROM sys_integration i WHERE i.active AND EXISTS (SELECT 1 FROM fus_credential c WHERE c.instance = i.id AND c.name = $1) ORDER BY i.id`,
-								params: [PROVIDER]
-							}
+							holdingSql(PROVIDER)
 						);
 						return rows.flatMap((x) => {
 							const d = definitionOf(manifest, x.integration);
@@ -1295,10 +1290,7 @@ export const integration_links = (
 								? yield* h
 										.enter(
 											Effect.flatMap(TenantDb, (db) =>
-												db.rows(Schema.Struct({ id: Schema.String }), {
-													text: 'SELECT id FROM sys_integration ORDER BY id',
-													params: []
-												})
+												db.rows(Schema.Struct({ id: Schema.String }), instancesSql())
 											)
 										)
 										.pipe(Effect.map((rows) => rows.map((row) => row.id)))
@@ -1576,19 +1568,8 @@ export const integration_links = (
 						Effect.gen(function* () {
 							const db = yield* TenantDb;
 							const [seenRows, convRows] = yield* Effect.all([
-								db.rows(SeenRow, {
-									text: `SELECT thread, kind, title, sender, sender_name, last_at::text AS last_at
-										   FROM fus_seen_thread WHERE instance = $1 ORDER BY last_at DESC LIMIT 200`,
-									params: [instance]
-								}),
-								db.rows(SeenRow, {
-									text: `SELECT c.thread, coalesce(c.kind, 'dm') AS kind, c.title,
-										   (SELECT m.sender FROM sys_message m WHERE m.conversation = c.id AND m.direction = 'inbound' ORDER BY m.seq DESC LIMIT 1) AS sender,
-										   (SELECT m.sender_name FROM sys_message m WHERE m.conversation = c.id AND m.direction = 'inbound' ORDER BY m.seq DESC LIMIT 1) AS sender_name,
-										   c.updated_at::text AS last_at
-										   FROM sys_conversation c WHERE c.integration = $1 AND c.thread IS NOT NULL ORDER BY c.updated_at DESC LIMIT 200`,
-									params: [instance]
-								})
+								db.rows(SeenRow, seenThreadsSql(instance)),
+								db.rows(SeenRow, storedThreadsSql(instance))
 							]);
 							return { seen: seenRows, stored: convRows };
 						})
@@ -1660,10 +1641,10 @@ export const integration_links = (
 						const db = yield* TenantDb;
 						const guest = yield* Guest;
 						// Personal connections are strictly owner-isolated: never accessible to admins or other members.
-						const found = yield* db.one(Schema.Struct({ owner: Schema.NullOr(Schema.String) }), {
-							text: 'SELECT owner::text AS owner FROM sys_integration WHERE id = $1',
-							params: [instance]
-						});
+						const found = yield* db.one(
+							Schema.Struct({ owner: Schema.NullOr(Schema.String) }),
+							ownerSql(instance)
+						);
 						if (Option.isNone(found)) return null;
 						if (found.value.owner !== null) {
 							return (

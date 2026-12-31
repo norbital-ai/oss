@@ -34,10 +34,10 @@ import {
 	type ClassifierConfig
 } from '../../decl/message-import.ts';
 import { keyedSerial } from '../agent/throttle.ts';
-import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
+import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import { decisionEvent, decisionUsage, failed } from '../decision.ts';
-import { directoryMatchesForHandles, unknownSenders } from '../envoys/senders.ts';
+import { directoryMatchesForHandles } from '../envoys/senders.ts';
 import { envoySpec, type EnvoySpec } from '../envoys/spec.ts';
 import type { EngineError } from '../errors.ts';
 import { conversationOf, definitionOf } from '../integrations/instances.ts';
@@ -49,7 +49,7 @@ import {
 } from '../integrations/scope.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { Ai, Files, Images, Logs } from '../ports.ts';
-import { enqueue, next_due, queue_writes, triggers_of, visitorTrigger } from '../runs/queue.ts';
+import { triggers_of } from '../runs/queue.ts';
 import {
 	ChannelTriage as ChannelTriageTag,
 	Envoys,
@@ -61,17 +61,22 @@ import {
 	type EnvoyBatchRow,
 	type LiveShape
 } from '../services.ts';
-import { Chain } from '../write/sql.ts';
 import { is_auto_reply } from './status.ts';
 import { burstAction, holdable, settlement } from './triage.kernel.ts';
+import { CHANNEL_HOLD_MAX_MS, CHANNEL_TRIAGE, preview } from './store.ts';
 import {
-	CHANNEL_HOLD_MAX_MS,
-	CHANNEL_TRIAGE,
-	filesOf,
-	msg as messagePiece,
-	preview,
-	triageKey
-} from './store.ts';
+	bindingsSql,
+	conversationSql,
+	envoyCommit,
+	holdCommit,
+	lastAnswerSql,
+	pendingCommit,
+	settleCommit,
+	typingThreadSql,
+	unsettledSql,
+	windowSql,
+	type From
+} from './triage.sql.ts';
 import {
 	askTriage,
 	completenessQuestions,
@@ -79,8 +84,7 @@ import {
 	holdSeconds,
 	isPartialDecision,
 	prepareTriageAttachments,
-	surely,
-	WINDOW_ROWS
+	surely
 } from './triage-shared.ts';
 
 const BATCH_LIMIT = 50;
@@ -345,35 +349,11 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 				: { ...baseSpec, group_messages: matched.group_messages };
 		if (group && spec.group_messages === 'disabled') return undefined;
 		if (conv.envoy !== matched.envoy) {
-			const stamp = new Chain();
-			capturePiece(
-				stamp,
-				'conv_envoy',
-				'sys_conversation',
-				`UPDATE sys_conversation SET envoy = ${stamp.p(matched.envoy)} WHERE id = ${stamp.p(conv.id)} AND envoy IS DISTINCT FROM ${stamp.p(matched.envoy)}`
-			);
-			yield* nativeCommit(db.write, cfg.engine.live.publish, stamp, CapturedResult);
+			const { chain } = envoyCommit(conv.id, matched.envoy);
+			yield* nativeCommit(db.write, cfg.engine.live.publish, chain, CapturedResult);
 		}
 		return { envoy: matched.envoy, spec };
 	});
-
-	/** SQL: whether people not signed in here sent all of these, so what they start waits behind everyone else's. */
-	const fromVisitors = (
-		chain: Chain,
-		rows: readonly (typeof UnsettledRow.Type)[],
-		spec: NonNullable<ReturnType<typeof conversationOf>>,
-		instance: string
-	): string =>
-		rows.some((row) => row.direction === 'outbound')
-			? 'false'
-			: unknownSenders(
-					chain,
-					instance,
-					spec.handle,
-					rows.flatMap(({ sender, authenticated }) =>
-						sender === null || (spec.kind === 'email' && authenticated !== 'true') ? [] : [sender]
-					)
-				);
 
 	const admitToEnvoy = Effect.fn('ChannelTriage.admitToEnvoy')(function* (
 		o: Addressee,
@@ -417,11 +397,7 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		readonly read: { readonly full: boolean; readonly left: number };
 		readonly to?: Addressee | undefined;
 		/** The rows that may start work, their channel and its instance: whose work that is. */
-		readonly from?: readonly [
-			readonly (typeof UnsettledRow.Type)[],
-			NonNullable<ReturnType<typeof conversationOf>>,
-			string
-		];
+		readonly from?: From;
 	}) {
 		const plan = settlement(
 			o.rows.map(({ row, envoy, workspace }) => ({ id: row.id, envoy, workspace })),
@@ -434,51 +410,13 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 			plan.tells.length > 0 ||
 			plan.continues
 		) {
-			const chain = new Chain();
-			const visitor = () => (o.from === undefined ? 'false' : fromVisitors(chain, ...o.from));
-			if (plan.ignored.length > 0)
-				messagePiece(
-					chain,
-					`UPDATE sys_message m SET state = NULL, addressed = false
-					 WHERE m.conversation = ${chain.p(o.conversation)}
-					   AND m.id IN (SELECT jsonb_array_elements_text(${chain.p(plan.ignored)}::jsonb))
-					   AND m.role IS NULL AND m.deleted_at IS NULL`
-				);
-			if (plan.workspace.length > 0)
-				messagePiece(
-					chain,
-					`UPDATE sys_message m SET state = NULL, addressed = true
-					 WHERE m.conversation = ${chain.p(o.conversation)}
-					   AND m.id IN (SELECT jsonb_array_elements_text(${chain.p(plan.workspace)}::jsonb))
-					   AND m.role IS NULL AND m.deleted_at IS NULL`
-				);
-			if (plan.tells.length > 0)
-				queue_writes(
-					chain,
-					createListeners,
-					`${chain.p(o.now)}::timestamptz`,
-					`(SELECT 'sys_message'::text AS c, t.id, 'create'::text AS op, NULL::jsonb AS o, to_jsonb(m) AS n FROM jsonb_array_elements_text(${chain.p(plan.tells)}::jsonb) AS t(id) LEFT JOIN sys_message m ON m.id = t.id)`,
-					0,
-					{ visitor: visitor() }
-				);
-			if (plan.continues)
-				enqueue(
-					chain,
-					{
-						select: `SELECT '${CHANNEL_TRIAGE}'::text AS automation,
-						 jsonb_build_object('conversation', ${chain.p(o.conversation)}::text) AS input,
-						 ${chain.p(o.now)}::timestamptz AS due_at,
-						 ${chain.p(triageKey(o.conversation))}::text AS key,
-						 'schedule'::text AS cause, 0 AS depth, ${visitorTrigger(`${chain.p(o.now)}::text`, visitor())} AS trigger`
-					},
-					{ conflict: 'keep' }
-				);
+			const settled = settleCommit(plan, o.conversation, o.now, createListeners, o.from);
 			const result = yield* nativeCommit(
 				db.write,
 				cfg.engine.live.publish,
-				chain,
+				settled.chain,
 				SettledCommit,
-				`${next_due(chain)}::text AS due`
+				settled.select
 			);
 			for (const id of [...plan.ignored, ...plan.workspace]) told.delete(id);
 			for (const id of plan.tells) if (plan.envoy.includes(id)) told.add(id);
@@ -494,90 +432,11 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 
 	const loadState = Effect.fn('ChannelTriage.loadState')(function* (conversation: string) {
 		const [convs, unsettledRes, windowRes, bindingRes, lastRes] = yield* db.read([
-			{
-				text: `SELECT c.id, c.integration, c.thread, c.kind, c.status, c.envoy,
-				 i.integration AS definition, i.owner, i.active, i.classifier
-				 FROM sys_conversation c
-				 JOIN sys_integration i ON i.id = c.integration
-				 WHERE c.id = $1`,
-				params: [conversation]
-			},
-			{
-				text: `SELECT m.id, m.direction, m.origin, m.sender, m.sender_name,
-				 coalesce(m.text, '') AS text,
-				 (extract(epoch FROM coalesce(m.sent_at, m.created_at)) * 1000)::float8 AS at,
-				 m.invocation, m.state,
-				 m.email->>'subject' AS subject,
-				 m.email->>'authenticated' AS authenticated,
-				 m.email->'headers' AS headers,
-				 ${filesOf('m')} AS files
-				 FROM sys_message m
-				 WHERE m.conversation = $1
-				   AND m.origin IS NOT NULL
-				   AND m.addressed IS NULL
-				   AND m.role IS NULL
-				   AND m.deleted_at IS NULL
-				 ORDER BY m.seq ASC
-				 LIMIT ${BATCH_LIMIT}`,
-				params: [conversation]
-			},
-			{
-				text: `SELECT CASE
-				   WHEN role = 'assistant' THEN 'assistant'
-				   WHEN role IS NULL AND direction = 'outbound' AND origin IS NULL THEN 'assistant'
-				   WHEN direction = 'outbound' THEN 'outbound'
-				   ELSE 'inbound'
-				 END AS role,
-				 coalesce(author, sender_name, sender) AS sender,
-				 coalesce(text, '') AS text,
-				 (extract(epoch FROM coalesce(sent_at, created_at)) * 1000)::float8 AS at,
-				 addressed IS NOT DISTINCT FROM false AS filtered
-				 FROM sys_message
-				 WHERE conversation = $1
-				   AND deleted_at IS NULL
-				   AND NOT (origin IS NOT NULL AND addressed IS NULL AND role IS NULL)
-				   AND coalesce(state, '') NOT IN ('pending', 'scheduled')
-				   AND (role IN ('user', 'assistant') OR role IS NULL AND (origin IS NOT NULL OR status = 'sent'))
-				   AND coalesce(text, '') <> ''
-				 ORDER BY seq DESC
-				 LIMIT ${WINDOW_ROWS}`,
-				params: [conversation]
-			},
-			{
-				text: `SELECT ec.id::text AS id, ec.envoy::text AS envoy, e.audience, ec.scope, ec.group_messages
-				 FROM sys_envoy_channel ec
-				 JOIN sys_envoy e ON e.id = ec.envoy
-				 JOIN sys_conversation c ON c.integration = ec.integration
-				 JOIN sys_integration i ON i.id = ec.integration
-				 WHERE c.id = $1 AND i.active AND i.owner IS NULL AND ec.active AND e.active AND cardinality(e.policies) > 0
-				 ORDER BY ec.id`,
-				params: [conversation]
-			},
-			{
-				text: `SELECT coalesce(a.text, '') AS text,
-				 coalesce(a.meta->>'asked' = 'true', false) AS asked,
-				 (extract(epoch FROM coalesce(a.sent_at, a.created_at)) * 1000)::float8 AS at,
-				 p.who AS partner, p.name,
-				 (SELECT coalesce(jsonb_agg(coalesce(o.sender, o."as"->>'member')), '[]'::jsonb)
-				  FROM sys_message o
-				  WHERE o.conversation = $1 AND o.seq > a.seq
-				    AND coalesce(o.role, 'user') = 'user'
-				    AND o.direction IS DISTINCT FROM 'outbound'
-				    AND coalesce(o.state, '') <> 'pending'
-				    AND NOT (o.origin IS NOT NULL AND o.addressed IS NULL AND o.role IS NULL)
-				    AND coalesce(o.sender, o."as"->>'member') IS NOT NULL) AS since
-				 FROM sys_message a
-				 LEFT JOIN LATERAL (
-				   SELECT coalesce(u.sender, u."as"->>'member') AS who,
-				          coalesce(u.author, u.sender_name, u.sender) AS name
-				   FROM sys_message u
-				   WHERE u.conversation = $1 AND u.delivered_turn = a.turn
-				   ORDER BY u.seq DESC LIMIT 1
-				 ) p ON true
-				 WHERE a.conversation = $1 AND a.role = 'assistant' AND coalesce(a.text, '') <> ''
-				 ORDER BY a.seq DESC LIMIT 1`,
-				params: [conversation]
-			}
+			conversationSql(conversation),
+			unsettledSql(conversation, BATCH_LIMIT, true),
+			windowSql(conversation),
+			bindingsSql(conversation),
+			lastAnswerSql(conversation)
 		]);
 		return {
 			conv: (yield* decode(ConvRow, convs?.rows ?? []))[0],
@@ -612,43 +471,9 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 	) {
 		const now = yield* cfg.clock;
 		const [convs, unsettledRes, bindingRes] = yield* db.read([
-			{
-				text: `SELECT c.id, c.integration, c.thread, c.kind, c.status, c.envoy,
-				 i.integration AS definition, i.owner, i.active, i.classifier
-				 FROM sys_conversation c
-				 JOIN sys_integration i ON i.id = c.integration
-				 WHERE c.id = $1`,
-				params: [conversation]
-			},
-			{
-				text: `SELECT m.id, m.direction, m.origin, m.sender, m.sender_name,
-				 coalesce(m.text, '') AS text,
-				 (extract(epoch FROM coalesce(m.sent_at, m.created_at)) * 1000)::float8 AS at,
-				 m.invocation, m.state,
-				 m.email->>'subject' AS subject,
-				 m.email->>'authenticated' AS authenticated,
-				 m.email->'headers' AS headers,
-				 '[]'::jsonb AS files
-				 FROM sys_message m
-				 WHERE m.conversation = $1
-				   AND m.origin IS NOT NULL
-				   AND m.addressed IS NULL
-				   AND m.role IS NULL
-				   AND m.deleted_at IS NULL
-				 ORDER BY m.seq ASC
-				 LIMIT ${BATCH_LIMIT}`,
-				params: [conversation]
-			},
-			{
-				text: `SELECT ec.id::text AS id, ec.envoy::text AS envoy, e.audience, ec.scope, ec.group_messages
-				 FROM sys_envoy_channel ec
-				 JOIN sys_envoy e ON e.id = ec.envoy
-				 JOIN sys_conversation c ON c.integration = ec.integration
-				 JOIN sys_integration i ON i.id = ec.integration
-				 WHERE c.id = $1 AND i.active AND i.owner IS NULL AND ec.active AND e.active AND cardinality(e.policies) > 0
-				 ORDER BY ec.id`,
-				params: [conversation]
-			}
+			conversationSql(conversation),
+			unsettledSql(conversation, BATCH_LIMIT, false),
+			bindingsSql(conversation)
 		]);
 		const conv = (yield* decode(ConvRow, convs?.rows ?? []))[0];
 		const allUnsettled = yield* decode(UnsettledRow, unsettledRes?.rows ?? []);
@@ -882,15 +707,8 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		// Mark rows `state = 'pending'` while System 1 decides so observers and crash recovery see them in-flight.
 		const unpendingIds = unsettled.filter((r) => r.state !== 'pending').map((r) => r.id);
 		if (unpendingIds.length > 0) {
-			const markChain = new Chain();
-			messagePiece(
-				markChain,
-				`UPDATE sys_message m SET state = 'pending'
-				 WHERE m.conversation = ${markChain.p(conversation)}
-				   AND m.id IN (SELECT jsonb_array_elements_text(${markChain.p(unpendingIds)}::jsonb))
-				   AND m.addressed IS NULL AND m.role IS NULL AND m.deleted_at IS NULL`
-			);
-			yield* nativeCommit(db.write, cfg.engine.live.publish, markChain, CapturedResult);
+			const { chain } = pendingCommit(conversation, unpendingIds);
+			yield* nativeCommit(db.write, cfg.engine.live.publish, chain, CapturedResult);
 		}
 
 		const at = (r: { readonly at: number }) => new Date(r.at).toISOString();
@@ -1052,24 +870,13 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		if (action === 'wait') {
 			const seconds = holdSeconds(d, bad, CHANNEL_HOLD_MAX_MS);
 			const until = new Date(Date.parse(now) + Math.round(seconds * 1000)).toISOString();
-			const holdChain = new Chain();
-			enqueue(
-				holdChain,
-				{
-					select: `SELECT '${CHANNEL_TRIAGE}'::text AS automation,
-					 jsonb_build_object('conversation', ${holdChain.p(conversation)}::text, 'held', true, 'first', to_jsonb(${holdChain.p(now)}::timestamptz)) AS input,
-					 ${holdChain.p(until)}::timestamptz AS due_at,
-					 ${holdChain.p(triageKey(conversation))}::text AS key,
-					 'schedule'::text AS cause, 0 AS depth, ${visitorTrigger(`${holdChain.p(until)}::text`, fromVisitors(holdChain, unsettled, convSpec, conv.integration))} AS trigger`
-				},
-				{ conflict: 'replace' }
-			);
+			const hold = holdCommit(conversation, now, until, [unsettled, convSpec, conv.integration]);
 			const wake = yield* nativeCommit(
 				db.write,
 				cfg.engine.live.publish,
-				holdChain,
+				hold.chain,
 				SettledCommit,
-				`${next_due(holdChain)}::text AS due`
+				hold.select
 			);
 			if (wake.due !== null) yield* cfg.announce(wake.due);
 			return event;
@@ -1144,12 +951,7 @@ export const ChannelTriageLive = Layer.effect(
 			announce: wake.at,
 			typing: (conversation, on) =>
 				Effect.gen(function* () {
-					const [rows] = yield* db.read([
-						{
-							text: 'SELECT integration, thread FROM sys_conversation WHERE id = $1',
-							params: [conversation]
-						}
-					]);
+					const [rows] = yield* db.read([typingThreadSql(conversation)]);
 					const row = rows?.rows[0];
 					if (typeof row?.['integration'] === 'string' && typeof row['thread'] === 'string')
 						yield* links.typing(row['integration'], row['thread'], on);

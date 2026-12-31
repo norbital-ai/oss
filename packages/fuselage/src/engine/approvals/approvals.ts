@@ -115,9 +115,11 @@ import type {
 	RouteGate
 } from '../../protocol/approval-flow.ts';
 import { Checkpoint, stepGates, StoredSnapshot } from './snapshot.ts';
-import { readGuardBaseline, still_reads } from './read-guards.ts';
+import { still_reads } from './read-guards.ts';
+import { readGuardBaseline } from './read-guards.sql.ts';
 import { checkpoint } from './lock.ts';
-import { approvalList, LogEntry, STORED, StoredRow, toStored, type Stored } from './list.ts';
+import { requestSql, zonesSql } from './approvals.sql.ts';
+import { approvalList, LogEntry, StoredRow, toStored, type Stored } from './list.ts';
 import { moveOf, OPEN, transition, type ApprovalDecision, type Step } from './machine.kernel.ts';
 import { modelRemoved, rollbackPlan } from './rollback.ts';
 import { Authorities } from '../identity/actor.ts';
@@ -350,7 +352,7 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 		a.records.filter((r) => r.model === a.model).length;
 	const load = Effect.fn('Approvals.load')(function* (id: string) {
 		if (!UUID_PATTERN.test(id)) return null;
-		const rows = yield* db.rows(StoredRow, { text: `${STORED} WHERE id = $1::uuid`, params: [id] });
+		const rows = yield* db.rows(StoredRow, requestSql(id));
 		return rows[0] === undefined ? null : toStored(rows[0]);
 	});
 	/** One statement's rows over `reader`, decoded: a coalescing reader's concurrent statements cross as one. */
@@ -983,19 +985,11 @@ ON CONFLICT (once) DO NOTHING`
 					: Effect.succeed(new Map<string, RowData>()),
 				zoned.length === 0
 					? Effect.succeed([])
-					: rowsOver(own, Schema.Struct({ key: Schema.String, zone: Schema.String }), {
-							text: zoned
-								.map(
-									(
-										{ dc },
-										index
-									) => `SELECT DISTINCT ${literal(`${dc.model}.${dc.column}`)}::text AS key, ${q(dc.column)}::text AS zone
-	FROM ${q(table(dc.model))} WHERE id = ANY(ARRAY(SELECT x::${keyType(dc.model)} FROM jsonb_array_elements_text($${index + 1}::jsonb) x))
-	AND ${q(dc.column)} IS NOT NULL`
-								)
-								.join('\nUNION ALL\n'),
-							params: zoned.map(({ ids }) => JSON.stringify(ids))
-						})
+					: rowsOver(
+							own,
+							Schema.Struct({ key: Schema.String, zone: Schema.String }),
+							zonesSql(cat, zoned)
+						)
 			],
 			{ concurrency: 'unbounded' }
 		);

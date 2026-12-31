@@ -1,10 +1,9 @@
 // Outbound conversation messages: queued once, delivered in order, and reported through the sync inbox.
-import { sql } from '../db/sql.ts';
 import { Clock, Effect, Layer, Predicate, Result, Schema } from 'effect';
 import * as EffectArray from 'effect/Array';
 import { WorkspaceNotices, type WorkspaceNoticesShape } from '../notifications/workspace.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
-import { CapturedResult, nativeCommit } from '../db/captured.ts';
+import { CapturedResult, nativeCommit, type Commit } from '../db/captured.ts';
 import { madeByConnection } from '../log.ts';
 import { Files, Logs } from '../ports.ts';
 import {
@@ -24,37 +23,47 @@ import {
 	OutboundReference,
 	Port,
 	SendRefused,
-	type Sql,
 	Unavailable
 } from '@norbital-ai/host-api';
 import { iso } from '../runs/time.ts';
-import {
-	ClaimToken,
-	claim_matches,
-	claimedBy,
-	claimSql,
-	leaseExpiry,
-	renewClaims,
-	retryDelay
-} from '../queue.ts';
+import { ClaimToken, retryDelay } from '../queue.ts';
 import { enqueueDrain } from '../runs/queue.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { Json } from '../../decl/values.ts';
 import { LIMITS } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { Chain } from '../write/sql.ts';
+import type { Chain } from '../write/sql.ts';
 import { msg, providerThread } from '../conversations/store.ts';
 import { RANK, sendRefusal, TERMINAL, type DeliveryEntry } from '../conversations/status.ts';
 import { conversationOf, definitionOf } from './instances.ts';
 import { reportRowsPiece } from '../sync/hint.ts';
 import { LINK_DOWN } from './abi.ts';
+import {
+	activateSql,
+	attachmentsSql,
+	claimCommit,
+	cleanupCommit,
+	drainCommit,
+	epochSql,
+	failedCommit,
+	nextSql,
+	parkedCommit,
+	quietSql,
+	recordCommit,
+	referenceCommit,
+	referencesSql,
+	renewSql,
+	resumeCommit,
+	sentCommit,
+	type Recorded
+} from './outbound.sql.ts';
 /** The messages a conversation carries: chat (`{ to, text }`) or email. */
 type ConversationKind = 'chat' | 'email';
 /** The platform run that delivers every queued outbound row. */
 export const DELIVER = 'integrations.deliver';
 /** Where the environment's epoch is kept (`activate`): the host's, a fork's or a restore's own. */
-const EPOCH_KEY = 'integrations.epoch';
+export const EPOCH_KEY = 'integrations.epoch';
 /** The epoch new outbound rows carry; a row of another epoch (a fork, a restore) is never sent. */
 export const EPOCH = `coalesce((SELECT value FROM sys_config WHERE key = '${EPOCH_KEY}'), '')`;
 /** A new row's timeline: accepted by fuselage, not yet handed to the provider. */
@@ -150,7 +159,7 @@ const MailInput = Schema.Struct({
 export const send_input_schema = (kind: ConversationKind): Schema.Codec<Obj> =>
 	kind === 'email' ? MailInput : ChatInput;
 /** A timeline entry as stored: `raw` bounded to 4 KB. */
-const entry = (e: DeliveryEntry): string => {
+export const entry = (e: DeliveryEntry): string => {
 	const raw = e.raw === undefined ? undefined : JSON.stringify(e.raw);
 	return JSON.stringify(
 		raw === undefined || raw.length <= 4096 ? e : { ...e, raw: raw.slice(0, 4096) }
@@ -160,7 +169,7 @@ const entry = (e: DeliveryEntry): string => {
  * The status after kind `k` in SQL: `queued < sent < deferred < delivered < read | opened < replied`; `bounced`, `failed`
  * and `complained` are terminal (a later `delivered` never overrides a `bounced`), and `auto_replied` never moves it.
  */
-const AFTER = (
+export const AFTER = (
 	col: string,
 	k: string,
 	t: string,
@@ -168,10 +177,11 @@ const AFTER = (
 ) => `CASE WHEN ${k} = 'auto_replied' OR coalesce(${col}, '') IN (SELECT jsonb_array_elements_text(${t}::jsonb)) THEN ${col}
 	WHEN ${k} IN (SELECT jsonb_array_elements_text(${t}::jsonb)) THEN ${k}
 	WHEN (${r}::jsonb ->> ${k})::int > coalesce((${r}::jsonb ->> ${col})::int, 0) THEN ${k} ELSE ${col} END`;
-const TERMINALS = JSON.stringify([...TERMINAL]),
+export const TERMINALS = JSON.stringify([...TERMINAL]),
 	RANKS = JSON.stringify(RANK);
 
-function report_delivery(
+/** The syncs of the messages `changed` holds hear of `event`. */
+export function report_delivery(
 	m: EngineManifest,
 	c: Chain,
 	changed: string,
@@ -237,9 +247,6 @@ const MAX_ATTEMPTS = 8;
 const SEND_CONVERSATIONS = 4;
 /** How long a row waits for a link that is down before it asks again; the link's connect (`resume`) comes first. */
 const PARKED_MS = 86_400_000;
-/** A sync's queued sends wait until its id map and acknowledgement commit, so their reports have a destination. */
-const RELEASED = (row: string) =>
-	`(${row}.meta ->> 'sync_write' IS NULL OR EXISTS (SELECT 1 FROM sys_outbox o WHERE o.key = ${row}.meta ->> 'sync_write' AND o.status = 'acked'))`;
 type OutboundConfig = {
 	engine: { manifest: EngineManifest; db: TenantDbShape; live: Live['Service'] };
 	send: Links['Service']['send'];
@@ -252,26 +259,17 @@ type OutboundConfig = {
 function makeOutbound(cfg: OutboundConfig) {
 	const { manifest: m, db } = cfg.engine,
 		epoch = cfg.epoch;
-	const mutateMessage = (
-		statement: Sql,
-		returning: string | ((before: string) => string) = '1 AS changed',
-		event?: DeliveryEntry
-	) => {
-		const c = new Chain();
-		c.params.push(...statement.params);
-		const changed = msg(c, statement.text, returning);
-		if (event !== undefined) report_delivery(m, c, changed, event);
-		return nativeCommit(
+	const mutateMessage = (built: Commit) =>
+		nativeCommit(
 			db.write,
 			cfg.engine.live.publish,
-			c,
+			built.chain,
 			Schema.Struct({
 				...CapturedResult.fields,
 				messages: Schema.Array(Schema.Record(Schema.String, Schema.Json))
 			}),
-			`coalesce((SELECT jsonb_agg(to_jsonb(r) - '__fuselage_capture') FROM ${changed} r), '[]'::jsonb) AS messages`
+			built.select
 		).pipe(Effect.map((result) => result.messages));
-	};
 	const attachmentsOf = Effect.fn('Outbound.attachmentsOf')(function* (refs: readonly Json[]) {
 		const decoded = yield* decodeAttachmentRefs(refs).pipe(
 			Effect.mapError(() => new SendRefused('an attachment is a stored FileRef'))
@@ -284,10 +282,7 @@ function makeOutbound(cfg: OutboundConfig) {
 				size: Schema.Number,
 				key: Schema.String
 			}),
-			{
-				text: `SELECT id, name, mime, size, key FROM sys_file WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))`,
-				params: [JSON.stringify(decoded.map((ref) => ref.id))]
-			}
+			attachmentsSql(decoded.map((ref) => ref.id))
 		);
 		const byId = new Map(rows.map((row) => [row.id, row]));
 		const total = rows.reduce((sum, row) => sum + row.size, 0),
@@ -320,14 +315,6 @@ function makeOutbound(cfg: OutboundConfig) {
 		let token = yield* decodeClaimToken(r).pipe(
 			Effect.mapError((error) => FuselageError.make('internal', 'decode', error.message, error))
 		);
-		const owned = (statement: Sql, settled = false): Sql => {
-			const c = new Chain();
-			c.params.push(...statement.params);
-			return {
-				text: `${statement.text} AND ${settled ? claim_matches(c, token) : claimedBy(c, token)}`,
-				params: c.params
-			};
-		};
 		const instance = String(r['integration']),
 			inst = Predicate.isObject(r['inst']) ? r['inst'] : {},
 			now = iso(yield* Clock.currentTimeMillis);
@@ -339,15 +326,7 @@ function makeOutbound(cfg: OutboundConfig) {
 				FuselageError.make('bad_answer', 'deliver', 'the outbound row has no message')
 			)
 		);
-		const [refs] = yield* db.read([
-			sql(
-				`SELECT provider_id FROM sys_message WHERE conversation = $1 AND provider_id IS NOT NULL AND id <> $2
-				AND (direction = 'inbound' OR status IN ('sent', 'deferred', 'delivered', 'read', 'opened', 'replied'))
-				AND deleted_at IS NULL ORDER BY seq DESC LIMIT 50`,
-				r['conversation'] ?? null,
-				r['id'] ?? null
-			)
-		]);
+		const [refs] = yield* db.read([referencesSql(r['conversation'] ?? null, r['id'] ?? null)]);
 		const references = (refs?.rows ?? []).map((x) => String(x['provider_id'])).reverse();
 		const thread = String(r['conv_thread']),
 			to = email ? {} : { to: thread },
@@ -377,11 +356,10 @@ function makeOutbound(cfg: OutboundConfig) {
 							? attachments
 							: [];
 						const files = yield* attachmentsOf(attachmentRefs);
-						const c = new Chain();
-						const [renewed] = yield* db.returning(ClaimToken, {
-							text: renewClaims('outbound', c, [token], iso(yield* Clock.currentTimeMillis)),
-							params: c.params
-						});
+						const [renewed] = yield* db.returning(
+							ClaimToken,
+							renewSql(token, iso(yield* Clock.currentTimeMillis))
+						);
 						if (renewed === undefined) return null;
 						token = renewed;
 						handed = true;
@@ -398,25 +376,7 @@ function makeOutbound(cfg: OutboundConfig) {
 					? new Date(Date.parse(now) + receipt.presume_after_ms).toISOString()
 					: null;
 			const changed = yield* mutateMessage(
-				owned(
-					sql(
-						`UPDATE sys_message SET status = ${AFTER('status', "'sent'", '$6', '$7')}, provider_id = $2, sent_at = $3::timestamptz,
-				error = CASE WHEN status IN ('sending', 'sent') THEN NULL ELSE error END,
-				presume_at = CASE WHEN status IN ('sending', 'sent', 'deferred') THEN coalesce(presume_at, $4::timestamptz) END,
-				delivery = coalesce(delivery, '[]'::jsonb) || jsonb_build_array($5::jsonb)
-				WHERE id = $1 AND (provider_id IS NULL OR provider_id = $2)`,
-						r['id'] ?? null,
-						receipt.provider_id,
-						now,
-						presume,
-						entry({ kind: 'sent', at: now, provider: 'fuselage' }),
-						TERMINALS,
-						RANKS
-					),
-					true
-				),
-				'id, integration, NULL::text AS before, status',
-				{ kind: 'sent', at: now, provider: 'fuselage' }
+				sentCommit(m, token, r['id'] ?? null, receipt.provider_id, now, presume)
 			);
 			if (changed.length === 0) return 'lost';
 			yield* cfg.announce(now);
@@ -428,16 +388,7 @@ function makeOutbound(cfg: OutboundConfig) {
 		// A known unavailable connection is no provider handoff: keep the row until pairing/reconnection.
 		if (cause instanceof Unavailable && cause.facility === LINK_DOWN) {
 			yield* mutateMessage(
-				owned(
-					sql(
-						`UPDATE sys_message SET status = 'queued', attempts = attempts - 1, claimed_at = NULL,
-					error = coalesce(error, $3), next_attempt_at = $2::timestamptz WHERE id = $1`,
-						r['id'] ?? null,
-						iso(Date.parse(now) + PARKED_MS),
-						cause.reason
-					)
-				),
-				'id, integration, NULL::text AS before, status'
+				parkedCommit(token, r['id'] ?? null, iso(Date.parse(now) + PARKED_MS), cause.reason)
 			);
 			return 'retry';
 		}
@@ -490,19 +441,14 @@ function makeOutbound(cfg: OutboundConfig) {
 							...failureCode
 						};
 		const changed = yield* mutateMessage(
-			owned(
-				sql(
-					`UPDATE sys_message SET status = $2, error = $3, next_attempt_at = $4::timestamptz, delivery = delivery || coalesce($5::jsonb, '[]'::jsonb) WHERE id = $1`,
-					r['id'] ?? null,
-					status,
-					error.slice(0, 2000),
-					iso(Date.parse(now) + retryDelay(attempts, 1_000, 300_000)),
-					e === null ? null : `[${entry(e)}]`
-				)
-			),
-			'id, integration, NULL::text AS before, status',
-			// The first retry and a final failure reach the sync's next read, atomically with the message status.
-			e !== null && (status === 'failed' || attempts === 1) ? e : undefined
+			failedCommit(m, token, r['id'] ?? null, {
+				status,
+				error: error.slice(0, 2000),
+				next: iso(Date.parse(now) + retryDelay(attempts, 1_000, 300_000)),
+				noted: e,
+				// The first retry and a final failure reach the sync's next read, atomically with the message status.
+				reported: e !== null && (status === 'failed' || attempts === 1) ? e : undefined
+			})
 		);
 		if (changed.length === 0) return 'lost';
 		if (e !== null && (status === 'failed' || attempts === 1)) yield* cfg.announce(now);
@@ -529,50 +475,15 @@ function makeOutbound(cfg: OutboundConfig) {
 		let sent = 0,
 			failed = 0,
 			exhausted = true;
-		const cleanup = new Chain();
-		msg(
-			cleanup,
-			`UPDATE sys_message SET status = 'skipped', error = 'queued in another environment epoch'
-            WHERE direction = 'outbound' AND status IN ('queued', 'sending') AND coalesce(epoch, '') <> ${cleanup.p(epoch)}`,
-			'1 AS changed'
+		yield* nativeCommit(
+			db.write,
+			cfg.engine.live.publish,
+			cleanupCommit(epoch).chain,
+			CapturedResult
 		);
-		msg(
-			cleanup,
-			`UPDATE sys_message SET status = 'failed', error = 'a personal account never sends'
-            WHERE direction = 'outbound' AND status IN ('queued', 'sending') AND integration IN (SELECT id FROM sys_integration WHERE owner IS NOT NULL)`,
-			'1 AS changed'
-		);
-		msg(
-			cleanup,
-			`UPDATE sys_message s SET status = 'skipped', error = 'the sync write was refused'
-			WHERE s.direction = 'outbound' AND s.status = 'queued' AND EXISTS
-			(SELECT 1 FROM sys_outbox o WHERE o.key = s.meta ->> 'sync_write' AND o.status IN ('failed', 'skipped'))`,
-			'1 AS changed'
-		);
-		yield* nativeCommit(db.write, cfg.engine.live.publish, cleanup, CapturedResult);
 		for (let round = 0; round < 1000; round++) {
 			const now = iso(yield* Clock.currentTimeMillis);
-			// Unpaired rows keep their queued state and budget; prior sends still need uncertainty recovery.
-			const claimed = yield* mutateMessage(
-				{
-					text: claimSql('outbound', {
-						at: '$1',
-						where: `q.direction = 'outbound' AND q.integration IS NOT NULL AND q.message IS NOT NULL AND q.conversation IS NOT NULL
-							AND EXISTS (SELECT 1 FROM sys_integration i WHERE i.id = q.integration AND i.active
-								AND (q.status = 'sending' OR i.state = 'connected'))
-							AND ${RELEASED('q')}
-							AND NOT EXISTS (SELECT 1 FROM sys_message p WHERE p.integration = q.integration AND p.direction = 'outbound' AND p.status IN ('queued', 'sending') AND p.seq < q.seq AND p.conversation = q.conversation)`,
-						order: 'q.seq',
-						limit: 1000
-					}),
-					params: [now]
-				},
-				(
-					before
-				) => `q.id, q.integration, q.conversation, q.message, q.attempts, q.claimed_at::text AS claimed_at, ${before}.status AS was,
-					(SELECT thread FROM sys_conversation c WHERE c.id = q.conversation) AS conv_thread,
-					(SELECT jsonb_build_object('name', i.name, 'integration', i.integration, 'configuration', i.configuration, 'idempotent', i.status -> 'idempotent_sends') FROM sys_integration i WHERE i.id = q.integration) AS inst`
-			);
+			const claimed = yield* mutateMessage(claimCommit(now));
 			if (claimed.length === 0) {
 				exhausted = false;
 				break;
@@ -606,61 +517,37 @@ function makeOutbound(cfg: OutboundConfig) {
 		// a quiet window passed with no delivered, bounced or failed report: delivered, presumed
 		// ponytail: unindexed scan of outbound rows with a presume_at; add a partial index when outbound volume makes it show
 		const now = iso(yield* Clock.currentTimeMillis);
-		const [quiet] = yield* db.read([
-			sql(
-				`SELECT id FROM sys_message WHERE direction = 'outbound' AND presume_at <= $1::timestamptz
-			AND status IN ('sent', 'deferred') ORDER BY presume_at LIMIT 1000`,
-				now
-			)
-		]);
+		const [quiet] = yield* db.read([quietSql(now)]);
 		const presumed = (quiet?.rows ?? []).flatMap((r) =>
 			typeof r['id'] === 'string' ? [r['id']] : []
 		);
 		if (presumed.length > 0)
 			yield* record(
-				'id IN (SELECT jsonb_array_elements_text($1::jsonb))',
-				[JSON.stringify(presumed)],
-				{ kind: 'delivered', at: now, provider: 'fuselage', presumed: true },
-				'each'
+				{ ids: presumed },
+				{ kind: 'delivered', at: now, provider: 'fuselage', presumed: true }
 			);
 		// a due row left here waits behind an earlier one, and that one's retry or lease decides; a run lost with its fiber
 		// comes back at boot and reaches this, so a send that never answered gets its wake without one queued before each send
-		const [next] = yield* db.read([
-			sql(
-				`SELECT least(min(next_attempt_at) FILTER (WHERE status = 'queued' AND next_attempt_at > $1::timestamptz), min(${leaseExpiry('outbound', '')}) FILTER (WHERE status = 'sending'),
-				min(presume_at) FILTER (WHERE status IN ('sent', 'deferred')))::text AS due
-			FROM sys_message s WHERE direction = 'outbound' AND (status IN ('queued', 'sending') OR presume_at IS NOT NULL) AND ${RELEASED('s')}`,
-				now
-			)
-		]);
+		const [next] = yield* db.read([nextSql(now)]);
 		const due = exhausted ? now : next?.rows[0]?.['due'];
 		if (
 			typeof due === 'string' &&
 			(exhausted || Date.parse(due) > Date.parse(iso(yield* Clock.currentTimeMillis)))
 		) {
 			const at = new Date(due).toISOString();
-			const c = new Chain();
-			enqueueDrain(c, DELIVER, c.p(at));
-			yield* nativeCommit(db.write, cfg.engine.live.publish, c, CapturedResult);
+			yield* nativeCommit(db.write, cfg.engine.live.publish, drainCommit(at).chain, CapturedResult);
 			yield* cfg.announce(at);
 		}
 		return { sent, failed };
 	});
-	const record = Effect.fn('Outbound.record')(function* (
-		where: string,
-		params: readonly Json[],
-		e: DeliveryEntry,
-		reach: 'newest' | 'each' = 'newest'
-	) {
-		const c = new Chain();
-		c.params.push(...params);
-		const changed = delivery_piece(m, c, where, e, {}, reach);
+	const record = Effect.fn('Outbound.record')(function* (on: Recorded, e: DeliveryEntry) {
+		const built = recordCommit(m, on, e);
 		const result = yield* nativeCommit(
 			db.write,
 			cfg.engine.live.publish,
-			c,
+			built.chain,
 			Schema.Struct({ ...CapturedResult.fields, n: Schema.Number }),
-			`(SELECT count(*) FROM ${changed})::int AS n`
+			built.select
 		);
 		if (result.n > 0) yield* cfg.announce(e.at);
 	});
@@ -677,16 +564,7 @@ function makeOutbound(cfg: OutboundConfig) {
 				)
 			);
 			const changed = yield* mutateMessage(
-				sql(
-					`UPDATE sys_message SET provider_id = $3 WHERE id = $2 AND integration = $1
-				AND direction = 'outbound' AND status = 'sending' AND deleted_at IS NULL
-				AND coalesce(epoch, '') = ${EPOCH}
-				AND (provider_id IS NULL OR provider_id = $3)
-				AND EXISTS (SELECT 1 FROM sys_integration i WHERE i.id = $1 AND i.owner IS NULL AND i.active)`,
-					instance,
-					reference.message,
-					reference.provider_id
-				)
+				referenceCommit(instance, reference.message, reference.provider_id)
 			);
 			if (changed.length === 0)
 				return yield* Effect.fail(
@@ -699,32 +577,20 @@ function makeOutbound(cfg: OutboundConfig) {
 		}),
 		resume: Effect.fn('Outbound.resume')(function* (instance: string) {
 			const now = iso(yield* Clock.currentTimeMillis),
-				c = new Chain();
-			const due = msg(
-				c,
-				`UPDATE sys_message SET next_attempt_at = ${c.p(now)}::timestamptz WHERE integration = ${c.p(instance)}
-				AND direction = 'outbound' AND status = 'queued'`,
-				'id'
-			);
-			deliverRun(c, due, now);
+				built = resumeCommit(instance, now);
 			const row = yield* nativeCommit(
 				db.write,
 				cfg.engine.live.publish,
-				c,
+				built.chain,
 				Schema.Struct({ ...CapturedResult.fields, n: Schema.Number }),
-				`(SELECT count(*) FROM ${due})::int AS n`
+				built.select
 			);
 			if (row.n > 0) yield* cfg.announce(now);
 		}),
 		activate: Effect.fn('Outbound.activate')(function* () {
-			const current = yield* db.value(Schema.String, sql(`SELECT ${EPOCH} AS epoch`));
+			const current = yield* db.value(Schema.String, epochSql());
 			if (current === epoch) return;
-			yield* db.write(
-				sql(
-					`INSERT INTO sys_config (key, value) VALUES ('${EPOCH_KEY}', $1) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-					epoch
-				)
-			);
+			yield* db.write(activateSql(epoch));
 		}),
 		/** A provider's report on a message an instance sent, by the id its `send` answered. */
 		delivered: (
@@ -733,8 +599,7 @@ function makeOutbound(cfg: OutboundConfig) {
 			report: DeliveryReport
 		): Effect.Effect<void, EngineError> =>
 			record(
-				'integration = $1 AND provider_id = $2',
-				[instance, provider_id],
+				{ instance, provider_id },
 				(report.kind === 'bounced' || report.kind === 'failed') && report.reason === undefined
 					? { ...report, reason: report.code ?? report.kind }
 					: report

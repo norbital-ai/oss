@@ -23,6 +23,7 @@ import { AGENT_KEY } from '../settings.ts';
 import { internal, memberId, throughAgent } from './consent.ts';
 import { settingsTool } from './definitions.ts';
 import { err, ok } from './helpers.ts';
+import { revisionSql, unchangedSql } from './settings.sql.ts';
 import { CLOSED, type AddTool, type ToolContext } from './types.ts';
 
 const invalid = (message: string) => FuselageError.make('invalid_input', 'decode', message);
@@ -113,7 +114,7 @@ export const targetOf = (change: WorkspaceSettingsOp) => {
 type Target = NonNullable<ReturnType<typeof targetOf>>;
 
 /** The revision of a config row nobody has written yet. */
-const UNWRITTEN = '-';
+export const UNWRITTEN = '-';
 const STALE =
 	'The target changed while approval was pending. Review the current settings and request a new confirmation.';
 
@@ -133,10 +134,7 @@ const guarded = (identity: IdentityHost, target: Target, revision: string) => {
 					revision === UNWRITTEN
 						? { ...given, tables: [...(given?.tables ?? []), target.table] }
 						: given;
-				const unchanged = {
-					text: `SELECT fus_assert(coalesce((${target.version} FOR UPDATE), '${UNWRITTEN}') = $2, 'stale_settings', NULL)`,
-					params: [target.id, revision]
-				};
+				const unchanged = unchangedSql(target, revision);
 				return db
 					.transaction({
 						...(lock === undefined ? {} : { lock }),
@@ -236,10 +234,7 @@ export function bindSettings(x: ToolContext, add: AddTool): void {
 		const target = targetOf(change);
 		if (x.approved(settingsTool.name, asked)) return yield* commit(x, identity, change, target);
 		if (target === undefined) return { confirm: true, input: asked };
-		const revision = yield* db.value(Schema.String, {
-			text: `SELECT coalesce((${target.version}), '${UNWRITTEN}')`,
-			params: [target.id]
-		});
+		const revision = yield* db.value(Schema.String, revisionSql(target));
 		return { confirm: true, input: asked, revision };
 	});
 }

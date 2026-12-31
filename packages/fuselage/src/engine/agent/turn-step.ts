@@ -4,9 +4,7 @@ import { FacilityFailure, Unavailable } from '@norbital-ai/host-api';
 import { Effect, Result } from 'effect';
 import type { AgentSettings } from '../../protocol/shell-schemas.ts';
 import type { Authority } from '../contracts.ts';
-import { claim as claimMessage } from '../conversations/store.ts';
 import type { EngineManifest } from '../manifest.ts';
-import { Chain } from '../write/sql.ts';
 import { ModelIdle, overflow, stalled } from './ai.ts';
 import {
 	envoyName,
@@ -58,6 +56,7 @@ import {
 } from './turn-io.ts';
 import { compact, observed, verifyPlan } from './turn-model.ts';
 import { Turn, type Attended, type Served, type Step, type TurnState } from './turn-state.ts';
+import { claimCommit } from './turn-step.sql.ts';
 
 /** The conversation once this step holds its input; none when the turn lost it, or has nothing to answer. */
 const admit = Effect.fnUntraced(function* (force: boolean) {
@@ -76,10 +75,8 @@ const admit = Effect.fnUntraced(function* (force: boolean) {
 		return undefined;
 	}
 	const conv = { ...stored, model: allowedModel(settings, stored.model) };
-	// `delivered_turn` marks each row new input at most once
-	// one sender's inputs per step, oldest first; a later sender's steer is claimed at the next step under its own authority
-	const chain = new Chain();
-	const claimed = yield* store.messageStatement(chain, claimMessage(chain, id, turn));
+	const { chain, source } = claimCommit(id, turn);
+	const claimed = yield* store.messageStatement(chain, source);
 	const heard = state.hear(
 		claimed.toSorted((a, b) => a.seq - b.seq),
 		conv.plan?.status === 'draft' && conv.parent === null

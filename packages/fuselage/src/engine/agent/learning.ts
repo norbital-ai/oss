@@ -1,9 +1,8 @@
 // Personal hints come only from completed work in this tenant. No copied messages, values or record ids.
 import { sha256_hex } from '@norbital-ai/store';
 import { Effect } from 'effect';
-import { LIMITS } from '../contracts.ts';
-import { sql } from '../db/sql.ts';
 import { isList, isObj } from './json.ts';
+import { recentWorkSql } from './learning.sql.ts';
 import type { Meta } from './schema.ts';
 import type { CatalogueIndex, ToolContext } from './tools/types.ts';
 
@@ -40,23 +39,7 @@ export const recentWork = Effect.fn('Agents.recentWork')(function* (
 	scope: string,
 	index: CatalogueIndex
 ) {
-	const [result] = yield* ctx.engine.db.read([
-		sql(
-			`SELECT m.learned FROM (
-			SELECT id FROM sys_conversation
-			WHERE owner = $1 AND parent IS NULL AND integration IS NULL AND envoy IS NULL
-				AND archived_at IS NULL AND run IS NULL AND updated_at > now() - interval '${LIMITS.workHintDays} days'
-			ORDER BY updated_at DESC, id DESC LIMIT 8
-		) c CROSS JOIN LATERAL (
-			SELECT meta->'learned' AS learned, created_at, seq, role, deleted_at, copied_from
-			FROM sys_message WHERE conversation = c.id ORDER BY seq DESC LIMIT 16
-		) m WHERE m.role = 'assistant' AND m.deleted_at IS NULL AND m.copied_from IS NULL
-			AND m.created_at > now() - interval '${LIMITS.workHintDays} days' AND m.created_at <= now()
-			AND m.learned->>'scope' = $2 ORDER BY m.created_at DESC, m.seq DESC LIMIT 8`,
-			ctx.conv.owner,
-			scope
-		)
-	]);
+	const [result] = yield* ctx.engine.db.read([recentWorkSql(ctx.conv.owner, scope)]);
 	const learned = (result?.rows ?? []).flatMap((row) => {
 		const keys = isObj(row['learned']) ? row['learned']['keys'] : undefined;
 		return isList(keys) ? keys : [];

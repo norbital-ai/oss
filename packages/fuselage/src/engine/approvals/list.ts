@@ -1,6 +1,6 @@
 // The approval requests a caller may see, as their views (`approvals.list`, and the live `approvals` read).
 import { Clock, Effect, Schema } from 'effect';
-import { DEFAULT_QUERY, literal, q, SYSTEM_COLUMN_SET } from '@norbital-ai/store';
+import { DEFAULT_QUERY, SYSTEM_COLUMN_SET } from '@norbital-ai/store';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import type { Json } from '../../decl/values.ts';
 import {
@@ -14,15 +14,14 @@ import { catalog_of } from '../access/pred.ts';
 import type { Authority } from '../contracts.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import { teamGraph } from '../identity/graph.ts';
-import { memberTeams } from '../identity/teams.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { ApprovalFilter } from '../../protocol/reads.ts';
 import type { Readable } from '../services.ts';
 import { k } from '../write/shared.ts';
+import { heldChangesSql, namesSql, requestsSql, stalledSql } from './list.sql.ts';
 import { decisionsFor } from './machine.kernel.ts';
 import { isExactRequester, participant, rolesOf } from './route.ts';
 import { Checkpoint, stepGates, StoredSnapshot } from './snapshot.ts';
-import { gates_sql, open_sql, record_op_sql, step_sql } from './sql.ts';
 
 export const LogEntry = Schema.Struct({
 	...ApprovalLogFields,
@@ -52,19 +51,10 @@ export const toStored = ({ at_text, ...stored }: typeof StoredRow.Type): Stored 
 	...stored,
 	at: new Date(at_text).toISOString()
 });
-/**
- * Selects stored requests (`StoredRow`). `fus_approvals` is a ledger no migration may write, so its columns keep the
- * names they were created with (`state`, `collection`, `requestor`); every read of it gives them the engine's.
- */
-export const STORED = `SELECT id::text AS id,
-		(SELECT revision FROM approval_request WHERE id = fus_approvals.id) AS revision, state AS status, step, requestor AS requester, requestor_user AS "user", route, collection AS model, record,
-		${record_op_sql('fus_approvals')} AS action, action AS verb, records, log, to_json(at)#>>'{}' AS at_text FROM fus_approvals`;
 
 /** Each request of `filter` the caller may see: their own, one they decide or decided, or one whose record they read. */
 export function approvalList(m: EngineManifest, db: TenantDbShape) {
 	const cat = catalog_of(m);
-	const table = (model: string) => cat.exposures.get(model)?.model.name ?? model;
-	const keyType = (model: string) => cat.models.get(model)?.fields.get('id')?.pg ?? 'text';
 	/** The fields of `model` the viewer reads: their granted queries' own layer, and the default query a participant reads. */
 	const readFields = (
 		auth: Authority,
@@ -118,27 +108,14 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 			)
 		);
 		if (own.size === 0) return out;
-		const params: string[] = [JSON.stringify(changing.map((a) => a.id))];
-		const arms = [...own].map(([model, fields]) => {
-			params.push(
-				JSON.stringify(fields.map((f) => f.column)),
-				JSON.stringify(fields.filter((f) => f.pg === 'numeric').map((f) => f.column))
-			);
-			const columns = `$${params.length - 1}::jsonb`,
-				texts = `$${params.length}::jsonb`;
-			// a decimal crosses as text, as a read gives it
-			return `SELECT a.id::text AS request, r ->> 'op' AS op, ${literal(model)}::text AS model, r ->> 'id' AS id, e.key AS column,
-		CASE WHEN ${texts} ? e.key THEN to_jsonb(e.value #>> '{}') ELSE e.value END AS before,
-		CASE WHEN ${texts} ? e.key THEN to_jsonb(now.value #>> '{}') ELSE now.value END AS after
-	FROM fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) r
-	LEFT JOIN ${q(table(model))} t ON t.id = (r ->> 'id')::${keyType(model)} AND r ->> 'op' = 'update'
-	CROSS JOIN LATERAL jsonb_each(r -> 'o') e
-	CROSS JOIN LATERAL (SELECT coalesce(to_jsonb(t) -> e.key, 'null') AS value) now
-	WHERE a.id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text($1::jsonb) x))
-		AND r ->> 'collection' = ${literal(model)} AND (r ->> 'op' = 'delete' OR t.id IS NOT NULL) AND jsonb_typeof(r -> 'o') = 'object'
-		AND ${columns} ? e.key AND e.value IS DISTINCT FROM now.value`;
-		});
-		const rows = yield* db.rows(Changed, { text: arms.join('\nUNION ALL\n'), params });
+		const rows = yield* db.rows(
+			Changed,
+			heldChangesSql(
+				cat,
+				changing.map((a) => a.id),
+				own
+			)
+		);
 		const byId = new Map(changing.map((a) => [a.id, a]));
 		const reads = new Map<string, 'all' | ReadonlySet<string>>();
 		for (const row of rows) {
@@ -172,23 +149,10 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 		// A page counts visible requests. Resume at the exact database timestamp and sequence of
 		// the last candidate, including when a whole page was private to someone else.
 		while (seen.length < pageSize) {
-			const rows: readonly (typeof StoredRow.Type)[] = yield* db.rows(StoredRow, {
-				text: `${STORED}
-				WHERE ($1::jsonb IS NULL OR id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text($1::jsonb) x)))
-					AND (($2::text IS NULL OR collection = $2) AND ($3::jsonb IS NULL OR record IN (SELECT jsonb_array_elements_text($3::jsonb)))
-						OR EXISTS (SELECT 1 FROM jsonb_array_elements(records) r WHERE ($2::text IS NULL OR r->>'collection' = $2)
-							AND ($3::jsonb IS NULL OR r->>'id' IN (SELECT jsonb_array_elements_text($3::jsonb)))))
-					AND ($4 OR ${open_sql('state')})
-					AND ($5::uuid IS NULL OR (at, seq) < (SELECT at, seq FROM fus_approvals WHERE id = $5))
-				ORDER BY at DESC, seq DESC LIMIT ${pageSize}`,
-				params: [
-					validIds === undefined ? null : JSON.stringify(validIds),
-					filter.model ?? null,
-					filter.records === undefined ? null : JSON.stringify(filter.records),
-					filter.all === true,
-					before
-				]
-			});
+			const rows: readonly (typeof StoredRow.Type)[] = yield* db.rows(
+				StoredRow,
+				requestsSql({ ...filter, ids: validIds }, before, pageSize)
+			);
 			const candidates = rows.map(toStored);
 			const asked = candidates.filter(
 				(a) =>
@@ -212,20 +176,16 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 		const stalled = new Set(
 			pending.length === 0
 				? []
-				: (yield* db.rows(Schema.Struct({ id: Schema.String }), {
-						text: `SELECT a.id::text AS id FROM fus_approvals a
-							WHERE a.id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text($1::jsonb) x)) AND NOT EXISTS (
-								SELECT 1 FROM sys_user u WHERE u.active AND u.kind <> 'anonymous'
-								AND 'member:' || u.id <> a.requestor AND u.id::text IS DISTINCT FROM a.requestor_user
-								AND EXISTS (SELECT 1 FROM jsonb_array_elements(${gates_sql(step_sql('a'))}) AS gate(g)
-									WHERE g -> 'users' ? u.id::text OR g -> 'teams' ?| ${memberTeams(m.workspace, '$2')}))`,
-						params: [
-							JSON.stringify(pending),
-							...(m.workspace.memberships === undefined
-								? []
-								: [new Date(yield* Clock.currentTimeMillis).toISOString()])
-						]
-					})).map((row) => row.id)
+				: (yield* db.rows(
+						Schema.Struct({ id: Schema.String }),
+						stalledSql(
+							m.workspace,
+							pending,
+							m.workspace.memberships === undefined
+								? null
+								: new Date(yield* Clock.currentTimeMillis).toISOString()
+						)
+					)).map((row) => row.id)
 		);
 		const member = 'member:';
 		const ids = [
@@ -241,10 +201,10 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 		const names =
 			ids.length === 0
 				? []
-				: yield* db.rows(Schema.Struct({ id: Schema.String, name: Schema.NullOr(Schema.String) }), {
-						text: `SELECT id::text AS id, coalesce(name, email) AS name FROM sys_user WHERE id::text IN (SELECT jsonb_array_elements_text($1::jsonb))`,
-						params: [JSON.stringify(ids)]
-					});
+				: yield* db.rows(
+						Schema.Struct({ id: Schema.String, name: Schema.NullOr(Schema.String) }),
+						namesSql(ids)
+					);
 		const name = new Map(names.map((n) => [n.id, n.name]));
 		const who = (ref: string): ApprovalView['requester'] => ({
 			ref,

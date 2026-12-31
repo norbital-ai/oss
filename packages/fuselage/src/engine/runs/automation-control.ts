@@ -9,9 +9,7 @@ import type { EngineManifest } from '../manifest.ts';
 import { CapturedResult, type CommitPublication, nativeCommit } from '../db/captured.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import type { DeadlinesShape } from '../services.ts';
-import { Chain } from '../write/sql.ts';
-import { AUTOMATIONS_DISABLED_KEY, DISABLED_ERROR } from './disabled.ts';
-import { runPiece } from './rows.ts';
+import { disableCommit, enableCommit } from './automation-control.sql.ts';
 import { iso } from './time.ts';
 import { reconcileTimers } from './timers.ts';
 
@@ -55,49 +53,18 @@ export const setAutomationEnabled = Effect.fn('Runs.setAutomationEnabled')(funct
 		);
 	const nowIso = iso(yield* Clock.currentTimeMillis);
 	if (!enabled) {
-		const c = new Chain();
-		const name = c.p(automation);
-		const at = c.p(nowIso);
-		const errJson = c.p(DISABLED_ERROR);
-		c.cte(
-			'disabled_cfg',
-			`INSERT INTO sys_config (key, value) VALUES ('${AUTOMATIONS_DISABLED_KEY}', jsonb_build_array(${name}::text)::text)
-			ON CONFLICT (key) DO UPDATE SET value = (
-				CASE
-					WHEN coalesce(sys_config.value::jsonb, '[]'::jsonb) ? ${name}::text
-					THEN sys_config.value::jsonb
-					ELSE coalesce(sys_config.value::jsonb, '[]'::jsonb) || jsonb_build_array(${name}::text)
-				END
-			)::text
-			RETURNING key`
-		);
-		runPiece(
-			c,
-			'stopped_runs',
-			`UPDATE sys_run SET state = 'stopped', key = NULL, finished_at = ${at}::timestamptz, error = ${errJson}::jsonb
-			WHERE automation = ${name}::text AND state = 'queued'`,
-			{ returning: 'id' }
-		);
-		c.cte(
-			'dropped_timers',
-			`DELETE FROM fus_timer WHERE automation = ${name}::text RETURNING kind`
-		);
+		const disabled = disableCommit(automation, nowIso);
 		const result = yield* nativeCommit(
 			ports.db.write,
 			ports.publish,
-			c,
+			disabled.chain,
 			Schema.Struct({
 				...CapturedResult.fields,
 				stopped_ids: Schema.Array(Schema.String),
 				dropped_timers: Schema.Int,
 				next_due: Schema.NullOr(Schema.String)
 			}),
-			`(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM stopped_runs) AS stopped_ids,
-			 (SELECT count(*)::int FROM dropped_timers) AS dropped_timers,
-			 least(
-				(SELECT min(due_at) FROM sys_run WHERE state = 'queued' AND id NOT IN (SELECT id FROM stopped_runs)),
-				(SELECT min(due_at) FROM fus_timer WHERE automation <> ${name}::text)
-			 )::text AS next_due`
+			disabled.select
 		);
 		if (result.stopped_ids.length > 0 && ports.ends !== undefined)
 			yield* PubSub.publish(ports.ends, result.stopped_ids);
@@ -109,20 +76,12 @@ export const setAutomationEnabled = Effect.fn('Runs.setAutomationEnabled')(funct
 		return { automation, enabled: false, stopped: result.stopped_ids.length };
 	}
 
-	const c = new Chain();
-	const name = c.p(automation);
-	c.cte(
-		'enabled_cfg',
-		`UPDATE sys_config
-		SET value = coalesce((
-			SELECT jsonb_agg(elem)
-			FROM jsonb_array_elements_text(coalesce(sys_config.value::jsonb, '[]'::jsonb)) elem
-			WHERE elem <> ${name}::text
-		), '[]'::jsonb)::text
-		WHERE key = '${AUTOMATIONS_DISABLED_KEY}'
-		RETURNING key`
+	yield* nativeCommit(
+		ports.db.write,
+		ports.publish,
+		enableCommit(automation).chain,
+		CapturedResult
 	);
-	yield* nativeCommit(ports.db.write, ports.publish, c, CapturedResult);
 	const next = yield* reconcileTimers(ports.manifest, ports.rawDb ?? ports.db, nowIso);
 	if (next !== null && ports.deadlines !== undefined) yield* ports.deadlines.announce(next);
 	return { automation, enabled: true, stopped: 0 };

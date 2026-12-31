@@ -1,4 +1,5 @@
 // Synthetic schemas use the compiler's SQL generation and replay proofs, then the host's migration executor.
+// sql-inline: the test kit's own statements, sent only where the kit runs
 import { Effect, FileSystem, Schema } from 'effect';
 import type { PlatformError } from 'effect/PlatformError';
 import { dirname, join } from 'node:path';

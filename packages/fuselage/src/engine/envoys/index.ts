@@ -4,13 +4,10 @@
 // Admission enforces audience (`private` vs `public` via registered handles in `senders.ts`; an unknown
 // sender is refused silently), the fixed rate-limited notice, rate limits (`envoys.receive`
 // per sender/subject and `agent` desk-wide), and promotes admitted rows into the agent transcript.
-import { sql } from '../db/sql.ts';
 import { Clock, Context, Effect, FiberSet, Layer, Schema } from 'effect';
 import { RateLimits } from '../access/limits.ts';
-import { chargedPiece, charges_for, type Charge } from '../access/rate.ts';
+import { charges_for, type Charge } from '../access/rate.ts';
 import { AgentDrains, type As } from '../agent/index.ts';
-import { visitorAs } from '../agent/schema.ts';
-import { enqueueTurn } from '../agent/turns.ts';
 import {
 	Conversations as ConversationsTag,
 	Envoys as EnvoysTag,
@@ -23,7 +20,6 @@ import {
 	type EnvoyBatchRow,
 	type EnvoyOutcome
 } from '../services.ts';
-import { msg as messagePiece } from '../conversations/store.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { AgentEngine } from '../agent/index.ts';
 import { TenantDb } from '../db/tenant-db.ts';
@@ -32,11 +28,9 @@ import type { EngineError } from '../errors.ts';
 import { TurnHandlers } from '../agent/turns.ts';
 import { Authorities } from '../identity/actor.ts';
 import { conversationOf, definitionOf } from '../integrations/instances.ts';
-import { DELIVER, EPOCH } from '../integrations/outbound.ts';
-import { Chain } from '../write/sql.ts';
-import { enqueue, next_due } from '../runs/queue.ts';
 import { canonicalHandle } from '../integrations/scope.ts';
 import { membersByHandle } from './senders.ts';
+import { admitCommit, shipCommit, shippingSql } from './index.sql.ts';
 
 export type EnvoysConfig = {
 	engine: Pick<AgentEngine, 'manifest' | 'db' | 'live'>;
@@ -201,41 +195,20 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 			admitted.push({ id: row.id, as });
 			outcomes.push('queued');
 		}
-		const chain = new Chain();
-		chargedPiece(chain, { charges, now });
-		if (settled.length > 0)
-			messagePiece(
-				chain,
-				`UPDATE sys_message m SET state = NULL, addressed = v.addressed, refused = coalesce(v.refused, m.refused)
-				 FROM jsonb_to_recordset(${chain.p(settled)}::jsonb) AS v(id text, addressed boolean, refused text)
-				 WHERE m.id = v.id`,
-				'm.id'
-			);
-		if (admitted.length > 0) {
-			const entries = admitted.map((entry) => ({ id: entry.id, as: entry.as }));
-			const source = messagePiece(
-				chain,
-				`UPDATE sys_message m SET addressed = true, refused = NULL, role = 'user', state = 'queued', mode = 'agent',
-				 "as" = v.as, content = jsonb_build_object('text', coalesce(m.text, '')), author = coalesce(m.sender_name, m.sender)
-				 FROM (SELECT e->>'id' AS id, e->'as' AS "as" FROM jsonb_array_elements(${chain.p(entries)}::jsonb) e) v
-				 WHERE m.id = v.id AND m.role IS NULL AND m.deleted_at IS NULL`,
-				'm.id'
-			);
-			enqueueTurn(
-				chain,
-				batch.conversation,
-				new Date(now).toISOString(),
-				`EXISTS (SELECT 1 FROM ${source})`,
-				admitted.every(({ as }) => visitorAs(as))
-			);
-		}
+		const built = admitCommit({
+			conversation: batch.conversation,
+			now,
+			charges,
+			settled,
+			admitted
+		});
 		if (settled.length > 0 || admitted.length > 0) {
 			const result = yield* nativeCommit(
 				db.write,
 				cfg.engine.live.publish,
-				chain,
+				built.chain,
 				Schema.Struct({ ...CapturedResult.fields, due: Schema.NullOr(Schema.String) }),
-				`${next_due(chain)}::text AS due`
+				built.select
 			);
 			if (result.due !== null) yield* cfg.announce(result.due);
 		}
@@ -259,14 +232,7 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 		row.role === 'assistant' ? ship(conversation) : Effect.succeed(0);
 
 	const ship = Effect.fn('Envoys.ship')(function* (conversation: string) {
-		const [res] = yield* db.read([
-			sql(
-				`SELECT c.integration, c.thread, i.integration AS definition, (SELECT jsonb_build_object('sender', sender, 'subject', email->>'subject')
-			FROM sys_message WHERE conversation = c.id AND direction = 'inbound' ORDER BY seq DESC LIMIT 1) AS last
-			FROM sys_conversation c JOIN sys_integration i ON i.id = c.integration WHERE c.id = $1 AND i.owner IS NULL`,
-				conversation
-			)
-		]);
+		const [res] = yield* db.read([shippingSql(conversation)]);
 		if (res === undefined)
 			return yield* FuselageError.make(
 				'corrupt',
@@ -288,38 +254,25 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 				'deliver',
 				'The email conversation has no provider thread.'
 			);
-		const message = email
-			? `jsonb_build_object('to', jsonb_build_array($4::text), 'subject', $5::text, 'text', m.text, 'thread', $6::text)`
-			: `jsonb_build_object('to', $1::text, 'text', m.text)`;
 		const now = yield* clock,
-			chain = new Chain();
-		chain.params.push(
-			conversation,
-			conv.integration,
-			now,
-			...(email ? [last?.sender ?? '', reSubject(last?.subject), conv.thread] : [])
-		);
-		const source = messagePiece(
-			chain,
-			`UPDATE sys_message m SET direction = 'outbound', status = 'queued', integration = $2, message = ${message},
-            epoch = ${EPOCH}, next_attempt_at = $3::timestamptz
-            WHERE m.conversation = $1 AND m.role = 'assistant' AND m.direction IS NULL AND coalesce(m.text, '') <> '' AND m.state IS DISTINCT FROM 'streaming'
-            AND ${email ? `m.meta->>'tag' IN ('reply', 'failed')` : `(m.meta IS NULL OR m.meta->>'tag' IN ('reply', 'failed'))`}`,
-			'm.id'
-		);
-		enqueue(chain, {
-			select: `SELECT '${DELIVER}'::text AS automation, '{}'::jsonb AS input, $3::timestamptz AS due_at, 'schedule'::text AS cause, 0 AS depth WHERE EXISTS (SELECT 1 FROM ${source})`
-		});
+			built = shipCommit(
+				conversation,
+				conv.integration,
+				now,
+				email
+					? { to: last?.sender ?? '', subject: reSubject(last?.subject), thread: conv.thread }
+					: undefined
+			);
 		const result = yield* nativeCommit(
 			db.write,
 			cfg.engine.live.publish,
-			chain,
+			built.chain,
 			Schema.Struct({
 				...CapturedResult.fields,
 				n: Schema.Number,
 				due: Schema.NullOr(Schema.String)
 			}),
-			`(SELECT count(*) FROM ${source})::int AS n, ${next_due(chain)}::text AS due`
+			built.select
 		);
 		const n = result.n;
 		if (result.due !== null) yield* cfg.announce(result.due);

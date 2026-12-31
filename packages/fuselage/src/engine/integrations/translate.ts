@@ -4,10 +4,8 @@
 // the run its own write queued; the others of its row are kept.
 import { Clock, Effect, Option, Schema, Stream } from 'effect';
 import type { FacilityFailure } from '@norbital-ai/host-api';
-import { I18N_COLUMN, literal, q, untranslated } from '@norbital-ai/store';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { catalog_of } from '../access/pred.ts';
 import { servesModel } from '../agent/ai.ts';
 import { infer_facility } from '../agent/infer.ts';
 import {
@@ -17,31 +15,27 @@ import {
 	translationSpent,
 	upstream
 } from '../agent/settings.ts';
-import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
-import { sql } from '../db/sql.ts';
-import { storedRowSql } from '../db/stored.ts';
+import { CapturedResult, nativeCommit, type Commit } from '../db/captured.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import { storable } from '../db/wire.ts';
 import { WorkspaceNotices } from '../notifications/workspace.ts';
 import { Ai } from '../ports.ts';
-import { enqueueDrain } from '../runs/queue.ts';
 import { iso } from '../runs/time.ts';
-import {
-	languagesOf,
-	MARKS_KEY,
-	marksOf,
-	TRANSLATE,
-	translatedModels
-} from '../runs/translation.ts';
+import { languagesOf, marksOf, TRANSLATE, translatedModels } from '../runs/translation.ts';
 import { Live, Manifest, Wake, type RunHandler } from '../services.ts';
-import { Chain } from '../write/sql.ts';
+import {
+	clearCommit,
+	continueCommit,
+	marksSql,
+	saveMarksSql,
+	storeCommit,
+	waitingSql
+} from './translate.sql.ts';
 
 /** One call's rows, and the characters of their texts it takes past its first row. */
 const CALL = { rows: 20, chars: 12_000 };
 /** Calls a run makes before it queues its continuation: a planned close waits for a run. */
 const RUN_CALLS = 5;
-/** Rows one statement empties when a model's marks or the languages changed. */
-const CLEAR_ROWS = 500;
 const MODEL = 'fast';
 
 const facility = Effect.mapError((failure: FacilityFailure) =>
@@ -112,8 +106,7 @@ export const translateRun = Effect.gen(function* () {
 		ai = yield* Ai,
 		wake = yield* Wake,
 		notices = yield* WorkspaceNotices;
-	const cat = catalog_of(manifest),
-		models = translatedModels(manifest),
+	const models = translatedModels(manifest),
 		languages = languagesOf(manifest),
 		names = new Intl.DisplayNames(['en'], { type: 'language' }),
 		spoken = Object.fromEntries(languages.map((code) => [code, names.of(code) ?? code]));
@@ -134,54 +127,24 @@ export const translateRun = Effect.gen(function* () {
 		{ reasoningEffort: 'low' }
 	);
 
-	/** Writes `set` into the kept translations of the rows `rest` names, and tells open pages; answers how many rows. */
-	const keep = (c: Chain, model: string, set: string, rest: string) => {
-		c.cte(
-			'context',
-			`SELECT set_config('store.write', '{"mode":"maintain"}', true), set_config('fuselage.write', statement_timestamp()::text, true)`
+	/** Commits a change of the kept translations, and tells open pages; answers how many rows. */
+	const keep = (built: Commit) =>
+		nativeCommit(db.write, live.publish, built.chain, Changed, built.select).pipe(
+			Effect.map(({ rows }) => rows)
 		);
-		capturePiece(
-			c,
-			'kept',
-			model,
-			`UPDATE ${q(model)} t SET ${q(I18N_COLUMN)} = ${set} ${rest} AND EXISTS (SELECT 1 FROM context)`,
-			{ image: (row) => storedRowSql(cat, model, row) }
-		);
-		return nativeCommit(
-			db.write,
-			live.publish,
-			c,
-			Changed,
-			'(SELECT count(*)::int FROM kept) AS rows'
-		).pipe(Effect.map(({ rows }) => rows));
-	};
 
 	/** Translations made for other marks or languages go; the rows wait for new ones. */
 	const clearOutdated = Effect.gen(function* () {
 		const stored = yield* db.one(
 			Schema.Struct({ value: Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)) }),
-			sql(`SELECT value FROM sys_config WHERE key = $1`, MARKS_KEY)
+			marksSql()
 		);
 		const before = Option.isSome(stored) ? stored.value.value : {},
 			marks = marksOf(manifest);
 		const outdated = Object.keys(marks).filter((model) => marks[model] !== before[model]);
-		for (const model of outdated)
-			while (
-				(yield* keep(
-					new Chain(),
-					model,
-					'NULL',
-					`WHERE t.id IN (SELECT id FROM ${q(model)} WHERE ${q(I18N_COLUMN)} IS NOT NULL LIMIT ${CLEAR_ROWS})`
-				)) > 0
-			);
+		for (const model of outdated) while ((yield* keep(clearCommit(manifest, model))) > 0);
 		if (outdated.length > 0 || Object.keys(before).length !== Object.keys(marks).length)
-			yield* db.write(
-				sql(
-					`INSERT INTO sys_config (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-					MARKS_KEY,
-					JSON.stringify(marks)
-				)
-			);
+			yield* db.write(saveMarksSql(marks));
 	});
 
 	/** Whether another call may be paid for; at translation's own limit administrators hear it once in the month. */
@@ -215,29 +178,18 @@ export const translateRun = Effect.gen(function* () {
 		return (yield* overLimit(db, settings, null, [])) === null;
 	});
 
-	/** The next rows one call takes, after `after` in key order: found by the partial index `untranslated` names. */
-	const nextRows = (model: string, fields: readonly string[], after: string) => {
-		const key = cat.models.get(model)?.fields.get('id')?.pg ?? 'text';
-		const texts = fields.map(
-			(f) => `${literal(f)}, CASE WHEN ${untranslated([f])} THEN ${q(f)} END`
-		);
-		return db
-			.rows(Waiting, {
-				text: `SELECT id::text AS id, jsonb_strip_nulls(jsonb_build_object(${texts.join(', ')})) AS texts FROM ${q(model)}
-				WHERE ${untranslated(fields)}${after === '' ? '' : ` AND id > $1::${key}`} ORDER BY id LIMIT ${CALL.rows}`,
-				params: after === '' ? [] : [after]
+	/** The next rows one call takes, after `after` in key order. */
+	const nextRows = (model: string, fields: readonly string[], after: string) =>
+		db.rows(Waiting, waitingSql(manifest, model, fields, after, CALL.rows)).pipe(
+			Effect.map((rows) => {
+				let chars = 0;
+				const over = rows.findIndex(({ texts }, index) => {
+					chars += Object.values(texts).reduce((sum, text) => sum + text.length, 0);
+					return index > 0 && chars > CALL.chars;
+				});
+				return over < 0 ? rows : rows.slice(0, over);
 			})
-			.pipe(
-				Effect.map((rows) => {
-					let chars = 0;
-					const over = rows.findIndex(({ texts }, index) => {
-						chars += Object.values(texts).reduce((sum, text) => sum + text.length, 0);
-						return index > 0 && chars > CALL.chars;
-					});
-					return over < 0 ? rows : rows.slice(0, over);
-				})
-			);
-	};
+		);
 
 	/** What an answer keeps of `text`; none where it leaves a language out. */
 	const keptOf = (
@@ -306,30 +258,18 @@ export const translateRun = Effect.gen(function* () {
 		fields: readonly string[],
 		rows: readonly Waiting[],
 		kept: ReadonlyMap<string, Readonly<Record<string, Kept>>>
-	) => {
-		const c = new Chain();
-		const values = c.p(
-			rows.flatMap(({ id, texts }) => {
-				const entries = kept.get(id);
-				return entries === undefined ? [] : [{ id, texts, entries }];
-			})
+	) =>
+		keep(
+			storeCommit(
+				manifest,
+				model,
+				fields,
+				rows.flatMap(({ id, texts }) => {
+					const entries = kept.get(id);
+					return entries === undefined ? [] : [{ id, texts, entries }];
+				})
+			)
 		);
-		const same = (f: string) =>
-			`v.entries ? ${literal(f)} AND t.${q(f)} = v.texts ->> ${literal(f)}`;
-		return keep(
-			c,
-			model,
-			[
-				`coalesce(t.${q(I18N_COLUMN)}, '{}'::jsonb)`,
-				...fields.map(
-					(f) =>
-						`CASE WHEN ${same(f)} THEN jsonb_build_object(${literal(f)}, v.entries -> ${literal(f)}) ELSE '{}'::jsonb END`
-				)
-			].join(' || '),
-			`FROM jsonb_to_recordset(${values}::jsonb) AS v(id text, texts jsonb, entries jsonb)
-			WHERE t.id = v.id::${cat.models.get(model)?.fields.get('id')?.pg ?? 'text'} AND (${fields.map((f) => `(${same(f)})`).join(' OR ')})`
-		);
-	};
 
 	const run: RunHandler = () =>
 		Effect.gen(function* () {
@@ -349,10 +289,8 @@ export const translateRun = Effect.gen(function* () {
 						return { translated: rows, waits: 'the monthly limit is reached' };
 					if (calls === RUN_CALLS) {
 						if (answered === 0) return yield* stuck(calls);
-						const at = iso(yield* Clock.currentTimeMillis),
-							c = new Chain();
-						enqueueDrain(c, TRANSLATE, c.p(at));
-						yield* nativeCommit(db.write, live.publish, c, CapturedResult);
+						const at = iso(yield* Clock.currentTimeMillis);
+						yield* nativeCommit(db.write, live.publish, continueCommit(at).chain, CapturedResult);
 						yield* wake.at(at);
 						return { translated: rows, continued: true };
 					}

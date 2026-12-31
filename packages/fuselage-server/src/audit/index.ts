@@ -15,6 +15,7 @@ import {
 	Unavailable
 } from '@norbital-ai/host-api';
 import type { Sql, StoreError } from '@norbital-ai/store';
+import { foreignRelationSql } from './index.sql.ts';
 import { log_statements } from './log/statements.ts';
 import { apply_audit_migrations, read_audit_migrations } from './migrations.ts';
 import { PgliteDb, Pristine } from '@norbital-ai/host-api/node';
@@ -125,13 +126,7 @@ const open_audit = (directory: string) =>
 			})
 		);
 		return yield* Effect.gen(function* () {
-			const existing = yield* native(() =>
-				pg.query<unknown>(`SELECT c.relname FROM pg_class c
-            JOIN pg_namespace n ON n.oid=c.relnamespace
-            WHERE n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema','fus_audit')
-              AND NOT (n.nspname='public' AND c.relname='store_migration')
-              AND c.relkind IN ('r','p','v','m','f','S') LIMIT 1`)
-			);
+			const existing = yield* native(() => pg.query<unknown>(foreignRelationSql().text));
 			if (existing.rows.length !== 0)
 				return yield* Effect.fail(
 					FacilityFailure.invalid(

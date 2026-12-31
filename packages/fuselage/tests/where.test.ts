@@ -5,10 +5,11 @@ import type { Reader } from '../src/engine/contracts.ts';
 import { WHERE_MAX_LIST } from '../src/decl/where.ts';
 import { catalog } from '../src/protocol/catalog.ts';
 import { viewCatalog } from '../../ui/src/filter/catalog.ts';
-import { contains, evaluate, midnight, startOfDate } from '../src/engine/query/eval.ts';
+import { evaluate, judging, midnight, startOfDate } from '../src/engine/query/eval.ts';
 import {
 	catalog_for,
 	compile,
+	contains,
 	decode_view,
 	order,
 	read,
@@ -59,7 +60,7 @@ it.effect(
 				['2026-09-25T16:00:00.000Z', '2026-09-26', false]
 			] as const) {
 				const clock = bindingsAt(instant, bindings.tz);
-				expect(evaluate({ cat, authority, bindings: clock }, 'orders', pred, row)).toBe(visible);
+				expect(evaluate(judging(cat, clock, authority), 'orders', pred, row)).toBe(visible);
 				const options = readOptions({ as: 'caller', authority }, clock);
 				expect((yield* compile(cat, readOrder, options)).sql.params).toContain(day);
 			}
@@ -296,7 +297,7 @@ describe('the widened language', () => {
 				at: { gte: week }
 			};
 			const p = yield* where(cat, 'orders', filter);
-			const env = { cat, bindings };
+			const env = judging(cat, bindings);
 			const row = {
 				id: 'x',
 				placed: '2026-09-02',

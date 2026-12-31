@@ -1,5 +1,4 @@
 // Administrator settings reads and decoded identity/secret operations.
-import { sql } from '../../engine/db/sql.ts';
 import { Effect, Option, type PubSub, Schema } from 'effect';
 import type { EngineError } from '../../engine/errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -24,14 +23,9 @@ import { SYSTEM } from '../../system/index.ts';
 import { conversational } from '../../engine/integrations/instances.ts';
 import { teamGraph } from '../../engine/identity/graph.ts';
 import * as members from '../../engine/identity/members.ts';
+import { requireAdmin, type IdentityHost } from '../../engine/identity/session.ts';
+import { signupConfigSql } from '../../engine/identity/session.sql.ts';
 import {
-	requireAdmin,
-	SIGNUP_CONFIG,
-	SIGNUP_KEY,
-	type IdentityHost
-} from '../../engine/identity/session.ts';
-import {
-	ACCESS_CONFIG,
 	ACCESS_DEFAULTS,
 	AccessSettings,
 	StoredAccessSettings,
@@ -45,14 +39,13 @@ import {
 	WorkspaceThemeData,
 	type WorkspaceThemeDataType
 } from '../../decl/theme.ts';
-import { saveWorkspaceTheme, THEME_KEY, workspaceTheme } from '../../engine/theme.ts';
+import { saveWorkspaceTheme, workspaceTheme } from '../../engine/theme.ts';
 import { isObj } from '../../engine/agent/json.ts';
 import type { AgentChoice, SettingsNow } from '../../decl/workspace-client.ts';
 import type { PolicySummary } from '../../protocol/shell-schemas.ts';
 import {
 	Retention,
 	RETENTION_DEFAULTS,
-	RETENTION_KEY,
 	StoredRetention,
 	retentionState,
 	saveRetention
@@ -60,6 +53,7 @@ import {
 import { disabledAutomations } from '../../engine/runs/disabled.ts';
 import { setAutomationEnabled } from '../../engine/runs/automation-control.ts';
 import { InvitationRow, KeyRow, Member } from '../api-types.ts';
+import { settingsReads } from './data.sql.ts';
 import { policyCatalogue } from './policy-catalogue.ts';
 
 const nullableText = Schema.NullOr(Schema.String);
@@ -231,43 +225,7 @@ export const settings = Effect.fn('shell.settings')(function* (
 		access,
 		themeRows,
 		pendingEmailChanges
-	] = yield* h.db.read([
-		// administrators first, then staff, then external members; by name, else address. Anonymous visitors are no members.
-		sql(`SELECT u.id, u.revision::int AS revision, u.email, u.phone, u.telegram, u.slack, u.discord, u.name, u.kind, u.active, u.admin, u.team, u.last_seen::text AS last_seen
-			FROM sys_user u WHERE u.kind <> 'anonymous' ORDER BY u.admin DESC, u.kind = 'external', lower(coalesce(nullif(u.name, ''), u.email, u.phone, '')), u.id`),
-		sql(
-			`SELECT id, email, phone, team, external, CASE WHEN accepted_at IS NOT NULL THEN 'accepted' WHEN revoked_at IS NOT NULL THEN 'revoked'
-			WHEN expires_at <= $1::timestamptz THEN 'expired' ELSE 'open' END AS status, expires_at::text AS expires_at FROM sys_invitation ORDER BY expires_at DESC`,
-			now.toISOString()
-		),
-		sql(
-			'SELECT id, name, prefix, team, created_by, created_at::text AS created_at, revoked_at::text AS revoked_at, last_used_at::text AS last_used_at FROM sys_api_key ORDER BY name, id'
-		),
-		sql(
-			`SELECT integration, count(*) FILTER (WHERE status IN ('sent', 'deferred', 'delivered', 'read', 'opened', 'replied'))::int AS sent, count(*) FILTER (WHERE status IN ('queued', 'sending') AND attempts = 0)::int AS pending,
-			count(*) FILTER (WHERE status IN ('queued', 'sending') AND attempts > 0)::int AS retrying, count(*) FILTER (WHERE status IN ('failed', 'uncertain', 'bounced', 'complained'))::int AS failed, count(*) FILTER (WHERE status = 'skipped')::int AS skipped,
-			min(next_attempt_at) FILTER (WHERE status = 'queued' AND attempts > 0)::text AS next_retry,
-			(array_agg(error ORDER BY created_at DESC) FILTER (WHERE status IN ('failed', 'uncertain', 'bounced', 'complained') AND error IS NOT NULL))[1] AS last_error
-			FROM sys_message WHERE direction = 'outbound' AND created_at > $1::timestamptz - interval '1 day' GROUP BY integration`,
-			now.toISOString()
-		),
-		sql(`SELECT value FROM sys_config WHERE key = '${SIGNUP_KEY}'`),
-		sql(
-			'SELECT id, name, integration, owner, active, state, listen, classifier, status, configuration, revision::int AS revision FROM sys_integration ORDER BY name, id'
-		),
-		sql(
-			'SELECT id::text AS id, name, audience, task, policies, group_messages, delegation, triage, dm, active FROM sys_envoy ORDER BY name, id'
-		),
-		sql(
-			'SELECT id::text AS id, envoy::text AS envoy, integration, scope, group_messages, active, revision::int AS revision FROM sys_envoy_channel ORDER BY id'
-		),
-		sql(
-			`SELECT coalesce((SELECT value FROM sys_config WHERE key = '${RETENTION_KEY}'), '{}') AS value`
-		),
-		ACCESS_CONFIG,
-		sql(`SELECT value FROM sys_config WHERE key = '${THEME_KEY}'`),
-		sql(`SELECT key, value FROM sys_config WHERE key LIKE '${members.EMAIL_CHANGE_PREFIX}%'`)
-	]);
+	] = yield* h.db.read(settingsReads(now.toISOString()));
 	const idle: Delivery = {
 		sent: 0,
 		pending: 0,
@@ -537,7 +495,7 @@ export const settingsNow = Effect.fn('shell.settings_now')(function* (
 		{ settings: retention } = yield* retentionState(h.db),
 		access = yield* accessSettings(h.db),
 		theme = yield* workspaceTheme(h.db),
-		kept = yield* h.db.one(Schema.Struct({ value: Schema.String }), SIGNUP_CONFIG),
+		kept = yield* h.db.one(Schema.Struct({ value: Schema.String }), signupConfigSql()),
 		disabled_automations = yield* disabledAutomations(h.db);
 	const now: SettingsNow = {
 		agent: agentChoice(agent, manifest),

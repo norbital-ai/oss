@@ -32,3 +32,8 @@ export {
 	type PlatformTlaSpecsOptions,
 	type PlatformTlaSuiteApi
 } from './platform-runner.ts';
+export {
+	describePlatformSqlCases,
+	type PlatformSqlCasesOptions,
+	type SqlCase
+} from './sql-runner.ts';

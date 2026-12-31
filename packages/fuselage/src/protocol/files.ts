@@ -24,6 +24,7 @@ import {
 } from './http.ts';
 import { HEADERS, PATHS, status_of } from './wire.ts';
 import { ImagePreviews } from './image-previews.ts';
+import { fileSql } from './files.sql.ts';
 
 /** What a browser only displays: every other type could script this origin, which all workspaces share. */
 const INLINE = /^(?:image\/(?:png|jpeg|gif|webp|avif|heic|heif)|audio\/|video\/|application\/pdf$)/;
@@ -139,10 +140,7 @@ export const files_routes = (request: HttpServerRequest.HttpServerRequest) =>
 					{ status: 405 }
 				)
 			);
-		const row = yield* db.one(FileRow, {
-			text: 'SELECT key, mime, name, field FROM sys_file WHERE id = $1',
-			params: [rest]
-		});
+		const row = yield* db.one(FileRow, fileSql(rest));
 		// A reference index contains internal storage keys. Its entries are read through the agent.
 		if (Option.isNone(row) || row.value.mime === REFERENCE.mime)
 			return yield* Effect.fail(

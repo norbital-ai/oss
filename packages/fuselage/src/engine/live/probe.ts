@@ -2,6 +2,7 @@
 // (`ReadView.matches` answers `undefined` across a relation, a text test or an inline path). The images are read as rows
 // of their model's table and held to the predicate the reader's read compiles to (`where_sql`): every reader and
 // statement that asks, in one round trip.
+// sql-inline: wraps or builds reads from what a workspace declares; no statement check describes them yet
 import { Effect, Schema } from 'effect';
 import { q, where_sql, type Catalog, type Pred } from '@norbital-ai/store';
 import type { Json } from '../../decl/values.ts';

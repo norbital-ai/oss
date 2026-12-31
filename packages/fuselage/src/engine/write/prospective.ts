@@ -13,8 +13,6 @@ import { FuselageError, from_store } from '../../protocol/errors.ts';
 import { readOptions } from '../query/reader.ts';
 import { LIMITS } from '../contracts.ts';
 import {
-	null_row_sql,
-	q,
 	RECORD_LABEL_COLUMN,
 	SEARCH_COLUMN,
 	EMBEDDING_COLUMN,
@@ -33,6 +31,7 @@ import {
 	partitionCrossRoots,
 	resolveProspectiveOverlayRow
 } from './prospective.kernel.ts';
+import { namedReadSql, overlaidSql } from './prospective.sql.ts';
 
 /**
  * A write callback's bridge: an `as_of: 'write'` root overlays `act` on stored rows: the calling key's rows as they stand
@@ -183,30 +182,22 @@ export function prospectiveBridge(
 				}
 				nativeRows.set(model, rows);
 			}
-			const withSources = (statement: Sql): Sql => {
-				const params = [...statement.params];
-				const ctes = [...nativeRows].map(([model, rows]) => {
-					const group = groups.get(model),
-						source = sources.get(model);
-					if (group === undefined || source === undefined)
-						throw FuselageError.make(
-							'prepared_read',
-							'guest',
-							'A prospective source lost its row identities.'
-						);
-					params.push(JSON.stringify(rows));
-					const argument = `$${params.length}::jsonb`;
-					params.push(JSON.stringify(group.map(({ item }) => item.change.id)));
-					const identities = `$${params.length}::jsonb`;
-					// inlined where the read names it, so its filters reach the stored table: materialized, it copies the table
-					return `${q(source)} AS NOT MATERIALIZED (SELECT original.* FROM ${q(model)} original WHERE NOT (original.id::text IN (SELECT jsonb_array_elements_text(${identities}))) UNION ALL SELECT * FROM jsonb_populate_recordset(${null_row_sql(model, cat.models.get(model)?.fields.keys() ?? [])},${argument}))`;
-				});
-				const body = statement.text.startsWith('WITH ') ? statement.text.slice(5) : statement.text;
-				const text = ctes.length
-					? `WITH ${ctes.join(', ')}${statement.text.startsWith('WITH ') ? ', ' : ' '}${body}`
-					: statement.text;
-				return { text, params };
-			};
+			const withSources = (statement: Sql): Sql =>
+				overlaidSql(
+					cat,
+					statement,
+					[...nativeRows].map(([model, rows]) => {
+						const group = groups.get(model),
+							source = sources.get(model);
+						if (group === undefined || source === undefined)
+							throw FuselageError.make(
+								'prepared_read',
+								'guest',
+								'A prospective source lost its row identities.'
+							);
+						return { model, source, rows, ids: group.map(({ item }) => item.change.id) };
+					})
+				);
 			// The native read is isolated, so its complete SQL can be checked before the raw driver boundary.
 			// The reader compiles the same query and retains its ordinary decoding and row delivery.
 			if (nativeRead.page._tag !== 'Limit' || nativeRead.page.limit !== 0) {
@@ -215,10 +206,7 @@ export function prospectiveBridge(
 						return withSources(
 							nativeRead.cte === undefined
 								? compiled.sql
-								: {
-										text: `WITH ${q(nativeRead.cte)} AS (${compiled.sql.text}) SELECT 0 AS m, (SELECT coalesce(jsonb_agg(to_jsonb(s)), '[]'::jsonb) FROM ${q(nativeRead.cte)} s) AS j`,
-										params: compiled.sql.params
-									}
+								: namedReadSql(nativeRead.cte, compiled.sql)
 						);
 					},
 					catch: (error) =>

@@ -3,14 +3,12 @@ import {
 	type HostSkill,
 	Port,
 	type SearchRequest,
+	type Sql,
 	type WorkspaceNote
 } from '@norbital-ai/host-api';
 import { Effect, Schema } from 'effect';
-import type { Json } from '../../decl/values.ts';
 import { acting_member } from '../access/actor.ts';
 import { LIMITS, type Authority } from '../contracts.ts';
-import { MSG } from '../conversations/store.ts';
-import { sql } from '../db/sql.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import { activeEnvoys, envoySpec } from '../envoys/spec.ts';
 import type { EngineError } from '../errors.ts';
@@ -40,6 +38,14 @@ import { AUTHORING_SKILLS, PLATFORM_SKILLS, platformFile } from './skills.ts';
 import { isStudioAuthoringTool } from './tools/host.ts';
 import { JOBS, jobs } from './tools/jobs.ts';
 import { TEXT_FIRST_BYTES, type Audience, type Skill, type ToolContext } from './tools/types.ts';
+import {
+	heardSinceSql,
+	historySql,
+	newestSenderSql,
+	outputSql,
+	planSql,
+	saidSql
+} from './turn-context.sql.ts';
 import type { AgentRuntime, Attended, Served, TurnState } from './turn-state.ts';
 
 /** Skills by name, each with its files behind `read`. */
@@ -164,14 +170,7 @@ export const unheardEvents = (
 ) =>
 	Effect.gen(function* () {
 		if (events === undefined || !inApp(conv)) return [];
-		const since = yield* db.value(
-			Schema.NullOr(Schema.String),
-			sql(
-				`SELECT to_json(coalesce(max((meta->>'at')::timestamptz) FILTER (WHERE meta->>'tag' = 'event'), min(created_at)))#>>'{}'
-				 FROM sys_message WHERE conversation = $1`,
-				conv.id
-			)
-		);
+		const since = yield* db.value(Schema.NullOr(Schema.String), heardSinceSql(conv.id));
 		if (since === null) return [];
 		return (yield* Port.attempt('agent.events', () => events(since)))
 			.filter((note) => hears(note, authority))
@@ -181,21 +180,13 @@ export const unheardEvents = (
 		Effect.orElseSucceed((): readonly WorkspaceNote[] => [])
 	);
 
-/** The messages (`m`) a condition picks, each with its files. */
-export const messagesWhere = (db: TenantDbShape, where: string, ...params: Json[]) =>
-	db
-		.read([sql(`SELECT ${MSG} FROM sys_message m WHERE ${where}`, ...params)])
-		.pipe(Effect.flatMap(([found]) => rowsOf(found?.rows ?? [])));
+/** The messages a statement picks (`messagesSql`). */
+export const readMessages = (db: TenantDbShape, statement: Sql) =>
+	db.read([statement]).pipe(Effect.flatMap(([found]) => rowsOf(found?.rows ?? [])));
 
 /** The newest row that says whom it acts for: anyone's, or a person's message alone (`role`). */
 export const newestSender = (db: TenantDbShape, conversation: string, role: 'user' | null) =>
-	messagesWhere(
-		db,
-		`m.conversation = $1 AND ($2::text IS NULL OR m.role = $2)
-		AND m."as" IS NOT NULL AND m."as" <> 'null'::jsonb ORDER BY m.seq DESC LIMIT 1`,
-		conversation,
-		role
-	);
+	readMessages(db, newestSenderSql(conversation, role));
 
 /** The MCP servers and jobs of one turn or confirmed call; a job that outlives it queues its report and wakes it. */
 export const openTools = Effect.fnUntraced(function* (
@@ -225,26 +216,9 @@ const transcriptReads = (
 ): Pick<ToolContext, 'messages' | 'output' | 'history'> => {
 	const { db } = agent.config.engine;
 	return {
-		messages: ({ limit, before = null }) =>
-			messagesWhere(
-				db,
-				`conversation = $1 AND deleted_at IS NULL AND refused IS NULL AND coalesce(role, 'user') IN ('user', 'assistant')
-				AND coalesce(state, '') <> 'scheduled' AND ($2::bigint IS NULL OR seq < $2) ORDER BY seq DESC LIMIT $3`,
-				id,
-				before,
-				limit
-			),
+		messages: ({ limit, before = null }) => readMessages(db, saidSql(id, before, limit)),
 		output: Effect.fn('Agents.toolOutput')(function* (call) {
-			const [result] = yield* db.read([
-				sql(
-					`SELECT coalesce(meta->'full', CASE role WHEN 'tool' THEN content->'result' ELSE to_jsonb(text) END) AS full
-					FROM sys_message WHERE conversation = $1 AND ((role = 'tool' AND content->>'id' = $2)
-						OR (role = 'system' AND meta->>'tag' = 'note' AND (meta->>'notice' = $2 OR meta->>'job' = $2)))
-					ORDER BY seq DESC LIMIT 1`,
-					id,
-					call
-				)
-			]);
+			const [result] = yield* db.read([outputSql(id, call)]);
 			return result?.rows[0]?.['full'] ?? undefined;
 		}),
 		history: Effect.fn('Agents.history')(function* (text, scope, limit) {
@@ -254,15 +228,7 @@ const transcriptReads = (
 					? actor.instance
 					: null;
 			const [found] = yield* db.read([
-				sql(
-					`SELECT m.conversation, m.seq, m.role, coalesce(m.author, m.sender_name, m.sender) AS author,
-						CASE WHEN length(m.text) > 500 THEN left(m.text, 500) || '… [the first 500 of ' || length(m.text) || ' characters]' ELSE m.text END AS text,
-						m.created_at::text AS at
-					FROM sys_message m JOIN sys_conversation c ON c.id = m.conversation
-					WHERE strpos(lower(m.text), lower($1)) > 0 AND m.role IN ('user', 'assistant') AND m.deleted_at IS NULL
-						AND (m.conversation = $2 OR ($3::text IS NOT NULL AND CASE WHEN $5::text IS NULL THEN c.owner = $3 OR m."as"->>'member' = $3
-							ELSE c.integration = $5 AND EXISTS (SELECT 1 FROM sys_message p WHERE p.conversation = c.id AND p."as"->'envoy'->>'member' = $3) END))
-					ORDER BY m.seq DESC LIMIT $4`,
+				historySql(
 					text,
 					id,
 					// the member whose own conversations the search covers; a group turn searches no one's
@@ -394,7 +360,7 @@ export const buildToolContext = Effect.fn('Agents.context')(function* (
 		setPlan: (body) => {
 			const revision = (conv.plan?.revision ?? 0) + 1;
 			const plan: Plan = { revision, body, status: 'draft', checkpoint: 0, verdicts: 0 };
-			return Effect.asVoid(store.setConv(id, 'plan = $2::jsonb', j(plan)));
+			return Effect.asVoid(store.convChanged(planSql(id, j(plan))));
 		},
 		ask: (question) => state.ask(question),
 		...transcriptReads(attended, authority),

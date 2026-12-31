@@ -1,7 +1,7 @@
 // Sub-agents. Each is a child conversation run detached under the delegating turn's `as`, never wider: that turn goes on
 // (or ends), and the child's report arrives in its conversation as a message.
 import { Effect, FiberSet, Option, PubSub, Schema } from 'effect';
-import { sql } from '../db/sql.ts';
+import { reportWaitsSql } from './delegation.sql.ts';
 import { given } from './json.ts';
 import { AGENT_LIMITS } from './limits.ts';
 import { clip } from './schema.ts';
@@ -105,13 +105,7 @@ export const delegation = (
 		report: (ms) =>
 			Effect.gen(function* () {
 				const arrivals = yield* PubSub.subscribe(reports);
-				const waiting = yield* config.engine.db.value(
-					Schema.Boolean,
-					sql(
-						`SELECT EXISTS (SELECT 1 FROM sys_message WHERE conversation = $1 AND state = 'queued' AND meta->>'tag' = 'report')`,
-						id
-					)
-				);
+				const waiting = yield* config.engine.db.value(Schema.Boolean, reportWaitsSql(id));
 				if (waiting) return true;
 				const arrived = yield* PubSub.take(arrivals).pipe(
 					Effect.repeat({ until: (parent) => parent === id }),

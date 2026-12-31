@@ -2,9 +2,8 @@
 import { Effect, Schema } from 'effect';
 import { FuselageError } from '../../protocol/errors.ts';
 import { InstanceMessage } from '../../protocol/schema.ts';
-import { sql } from '../db/sql.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
-import { filesOf } from './store.ts';
+import { instanceExistsSql, instanceMessagesSql } from './history.sql.ts';
 
 const decodeInstanceMessages = Schema.decodeUnknownEffect(Schema.Array(InstanceMessage));
 
@@ -18,17 +17,8 @@ export const readInstanceMessages = Effect.fn('Conversations.readInstanceMessage
 	before?: string
 ) {
 	const [known, rows] = yield* db.read([
-		sql('SELECT 1 FROM sys_integration WHERE id = $1', instance),
-		sql(
-			`SELECT m.id, m.seq::text AS seq, m.direction, coalesce(m.sent_at, m.created_at)::text AS at, c.thread, c.kind, c.title,
-			m.sender, m.sender_name, m.text, jsonb_array_length(${filesOf('m')}) AS files, m.status, m.error,
-			CASE WHEN m.direction = 'outbound' AND jsonb_typeof(m.delivery) = 'array' THEN m.delivery ELSE '[]'::jsonb END AS delivery
-		FROM sys_message m LEFT JOIN sys_conversation c ON c.id = m.conversation
-		WHERE m.integration = $1 AND m.direction IN ('inbound', 'outbound') AND ($2::bigint IS NULL OR m.seq < $2::bigint)
-		ORDER BY m.seq DESC LIMIT 100`,
-			instance,
-			before !== undefined && /^\d{1,18}$/.test(before) ? before : null
-		)
+		instanceExistsSql(instance),
+		instanceMessagesSql(instance, before !== undefined && /^\d{1,18}$/.test(before) ? before : null)
 	]);
 	if ((known?.rows.length ?? 0) === 0)
 		return yield* Effect.fail(

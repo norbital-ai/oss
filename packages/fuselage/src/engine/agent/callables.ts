@@ -6,12 +6,10 @@ import { MemoryRef, SaveMemory } from '../../protocol/shell-schemas.ts';
 import { Audit } from '../audit.ts';
 import type { Charged } from '../access/rate.ts';
 import type { Authority } from '../contracts.ts';
-import { sql } from '../db/sql.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import type { EngineError } from '../errors.ts';
 import { Agents, Manifest, Turns, Wake } from '../services.ts';
-import { sharedConversations } from './conversation-list.ts';
-import { CONVERSATION_COLUMNS } from './conversation.ts';
+import { messageConversationSql, visibleConversationSql } from './callables.sql.ts';
 import { given } from './json.ts';
 import {
 	forgetNote,
@@ -62,15 +60,7 @@ export const conversationFor = Effect.fn('Agents.conversationFor')(function* (
 	const member = authority.actor.kind === 'member' ? authority.actor.id : null;
 	const row = yield* db.one(
 		Conversation,
-		sql(
-			`SELECT ${CONVERSATION_COLUMNS} FROM sys_conversation c WHERE c.id = $1 AND
-			((c.integration IS NULL AND c.owner IS NOT NULL AND ($2 OR c.owner = $3)) OR
-			${sharedConversations({ member: '$3', admin: '$2', staff: '$4' })})`,
-			id,
-			authority.admin,
-			member,
-			isStaff(authority)
-		)
+		visibleConversationSql(id, authority.admin, member, isStaff(authority))
 	);
 	if (Option.isNone(row)) return yield* hidden();
 	return row.value;
@@ -143,7 +133,7 @@ export const agentCallables = Effect.gen(function* () {
 	const conversationOf = Effect.fn('Agents.conversationOf')(function* (message: string) {
 		const found = yield* db.one(
 			Conv.annotate({ identifier: 'sys_message' }),
-			sql('SELECT conversation FROM sys_message WHERE id = $1', message)
+			messageConversationSql(message)
 		);
 		if (Option.isNone(found)) return yield* hidden();
 		return found.value.conversation;

@@ -7,7 +7,7 @@ import { audited, type AuditIntent } from '../audit-operation.ts';
 import { createHmac, randomBytes } from 'node:crypto';
 import { same_secret } from '../crypto.ts';
 import { canonical, sha256 as sha256Bytes, to_hex } from '@norbital-ai/store';
-import { addressBucket, macKey, ratePiece, type Charge, type RateWindows } from '../access/rate.ts';
+import { addressBucket, macKey, type Charge, type RateWindows } from '../access/rate.ts';
 import { RATE_LIMITED } from '../../protocol/wire.ts';
 import {
 	DbError,
@@ -31,7 +31,6 @@ import {
 	nativeCommit,
 	type CommitPublication
 } from '../db/captured.ts';
-import { storedRowSql } from '../db/stored.ts';
 import {
 	Activation,
 	HostIdentity,
@@ -40,24 +39,41 @@ import {
 	Manifest,
 	type Authenticated
 } from '../services.ts';
-import { catalog_of, toOwnSql } from '../access/pred.ts';
+import { rowWhere, type RowWhere } from '../access/pred.ts';
 import { Authorities } from './actor.ts';
 import { RateWindows as Windows } from '../access/rate.ts';
 import { IdentityRefusal } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { answer, Chain, GATED, gate } from '../write/sql.ts';
+import { Chain } from '../write/sql.ts';
 import { history_piece } from '../write/commit.ts';
 import { queue_writes, triggers_of, type WriteTrigger } from '../runs/queue.ts';
+import { ADDRESS_HINT, addressKey, parse_address, type Address } from './address.ts';
+import { StoredAccessSettings, accessSettings } from './settings.ts';
+import { accessConfigSql } from './settings.sql.ts';
+import { guessable, guessed, sentCode } from './sign-in-code.kernel.ts';
 import {
-	ADDRESS_HINT,
-	addressKey,
-	member_column,
-	member_value,
-	parse_address,
-	type Address
-} from './address.ts';
-import { ACCESS_CONFIG, ACCESS_KEY, StoredAccessSettings, accessSettings } from './settings.ts';
-import { guessable, guessed, sentCode, type Challenge } from './sign-in-code.kernel.ts';
+	anonymousCommit,
+	anonymousSql,
+	challengeCommit,
+	challengeSql,
+	founderCommit,
+	invitationsSql,
+	memberAtSql,
+	mergeCommit,
+	mintCommit,
+	partySql,
+	presentedSql,
+	recipientSql,
+	refreshedCommit,
+	revokedCommit,
+	saveKeysSql,
+	seenCommit,
+	sessionSql,
+	spentCommit,
+	storedKeysSql,
+	verifyCommit,
+	signupConfigSql
+} from './session.sql.ts';
 /**
  * Self sign-up (the workspace's `signup`): who may join without an invitation, by which proof, holding which policies, and
  * the record that is them — the row of `party.model` whose `party.match[kind]` field holds the proven address.
@@ -129,9 +145,10 @@ export const sha256 = (s: string) => to_hex(sha256Bytes(s));
 const randomToken = () => randomBytes(32).toString('base64url');
 const HOUR = 3600000,
 	DAY = 24 * HOUR;
-/** An anonymous user's session (its `via`) and how long it lives unused: the visitor cookie's lifetime, the prune's horizon. */
-const ANONYMOUS = 'anonymous',
-	ANONYMOUS_MS = 30 * DAY;
+/** An anonymous user's kind, and their session's `via`. */
+export const ANONYMOUS = 'anonymous';
+/** How long an anonymous user's session lives unused: the visitor cookie's lifetime, the prune's horizon. */
+const ANONYMOUS_MS = 30 * DAY;
 /** Texts to numbers that are not yet members, per workspace per hour: what open sign-up can cost at most. */
 export const SIGNUP_TEXTS = 50;
 /** What one address may spend of them, so no single caller can close sign-up for the hour. */
@@ -160,10 +177,7 @@ const StoredKey = Schema.Struct({
 export const load_keys = Effect.fn('Fuselage.load_keys')(function* (db: TenantDb) {
 	const read = () =>
 		db
-			.rows(StoredKey, {
-				text: `SELECT key, value FROM sys_config WHERE key IN ('session', 'ip_mac')`,
-				params: []
-			})
+			.rows(StoredKey, storedKeysSql())
 			.pipe(
 				Effect.mapError((error) =>
 					error instanceof DbError
@@ -174,10 +188,7 @@ export const load_keys = Effect.fn('Fuselage.load_keys')(function* (db: TenantDb
 	let rows = yield* read();
 	if (!rows.some((row) => row.key === 'session') || !rows.some((row) => row.key === 'ip_mac')) {
 		const hex = () => randomBytes(32).toString('hex');
-		yield* db.write({
-			text: `INSERT INTO sys_config (key, value) VALUES ('session', $1), ('ip_mac', $2) ON CONFLICT (key) DO NOTHING`,
-			params: [hex(), hex()]
-		});
+		yield* db.write(saveKeysSql(hex(), hex()));
 		rows = yield* read();
 	}
 	const session = rows.find((row) => row.key === 'session'),
@@ -249,16 +260,6 @@ const signupOpen = (
 		  }
 		| undefined
 ) => h.signup !== undefined && h.signup.via.includes(a.kind) && config?.value !== 'closed';
-export const SIGNUP_CONFIG = {
-	text: `SELECT value FROM sys_config WHERE key = '${SIGNUP_KEY}'`,
-	params: []
-};
-/** The open invitations addressed to `a`, newest first. */
-const invitationsTo = (a: Address, now: Date) => ({
-	text: `SELECT id, email, phone, team, external, party FROM sys_invitation WHERE ${a.kind === 'email' ? 'lower(email) = $1' : `regexp_replace(phone, '\\D', '', 'g') = $1`}
-		AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > $2::timestamptz ORDER BY expires_at DESC LIMIT 1`,
-	params: [member_value(a), now.toISOString()]
-});
 /**
  * Checks membership, an open invitation or self sign-up before persisting the challenge and sending
  * an email or asking the phone verifier to send by `via` (SMS unless WhatsApp is chosen). Ineligible addresses are
@@ -288,12 +289,9 @@ export const send_code = Effect.fn('Fuselage.send_code')(function* (
 	if (limited) return yield* Effect.fail(limited);
 	const now = yield* h.now;
 	const [users, invitations, config] = yield* h.db.read([
-		{
-			text: `SELECT active, preferences->>'locale' AS locale FROM sys_user WHERE ${member_column(a, '$1')}`,
-			params: [member_value(a)]
-		},
-		invitationsTo(a, now),
-		SIGNUP_CONFIG
+		recipientSql(a),
+		invitationsSql(a, now),
+		signupConfigSql()
 	]);
 	if (users === undefined || invitations === undefined || config === undefined)
 		return yield* Effect.fail(
@@ -338,21 +336,13 @@ export const send_code = Effect.fn('Fuselage.send_code')(function* (
 	}
 	const code = h.dev_sink === true ? '123456' : six_digits();
 	const challenge = sentCode(codeMac(keys, a, code), now.getTime(), SIGN_IN_CODE_MS);
-	const s = new IdentityStatement();
-	const rate = ratePiece(s, charges, now.getTime());
-	s.cte(
-		'ch',
-		`INSERT INTO sys_challenge (address_mac, code_mac, attempts, expires_at)
-	SELECT ${s.p(macKey(keys.ipMac, addressKey(a)))}, ${s.p(challenge.code_mac)}, ${s.p(challenge.attempts)}::int, ${s.p(new Date(challenge.expires_at).toISOString())}::timestamptz
-	WHERE ${rate}
-	ON CONFLICT (address_mac) DO UPDATE SET code_mac = excluded.code_mac, attempts = excluded.attempts, expires_at = excluded.expires_at RETURNING 1`
-	);
+	const sending = challengeCommit(charges, now, macKey(keys.ipMac, addressKey(a)), challenge);
 	const saved = yield* nativeCommit(
 		h.db.write,
 		h.publication,
-		s,
+		sending.chain,
 		Schema.Struct({ ...CapturedResult.fields, saved: Schema.Number }),
-		'(SELECT count(*)::int FROM ch) AS saved'
+		sending.select
 	);
 	if (saved.saved !== 1)
 		return yield* Effect.fail(refuse('rate_limited', RATE_LIMITED, retryAfter(now)));
@@ -478,18 +468,9 @@ export function acceptPieces(
 		identityHistory(s, 'sys_user', 'member', now, actor, writes, 0);
 	}
 }
-const openInvitation = (s: IdentityStatement, id: string, now: Date) =>
+/** SQL: the invitation `id`, while it is open. */
+export const openInvitation = (s: IdentityStatement, id: string, now: Date) =>
 	`id = ${s.p(id)} AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ${s.p(now.toISOString())}::timestamptz`;
-const sessionValues = (
-	s: IdentityStatement,
-	now: Date,
-	via: string,
-	hash: string,
-	id: string,
-	sessionMs: number
-) =>
-	`${s.p(id)}, ${s.p(hash)}, ${s.p(via)}, ${s.p(now.toISOString())}::timestamptz, ${s.p(new Date(now.getTime() + sessionMs).toISOString())}::timestamptz, ${s.p(now.toISOString())}::timestamptz`;
-const SESSION_COLUMNS = `(id, "user", token_hash, via, created_at, expires_at, refreshed_at)`;
 /** Persist only non-credential session metadata; the bearer is assembled after its audit settles. */
 const SessionOutcome = Schema.Union([
 	Schema.Struct({
@@ -526,32 +507,6 @@ const auditedIdentity = <O extends Json>(
 			nativeCommit(write, h.publication, s, schema, select).pipe(Effect.map((row) => row.outcome))
 		).pipe(Effect.provideService(Audit, audit));
 	});
-const sessionOutcome = (
-	s: IdentityStatement,
-	key: string,
-	digest: string,
-	code: 'invalid_code' | 'not_found' | 'forbidden',
-	message: string
-) =>
-	answer(
-		s,
-		key,
-		digest,
-		`CASE WHEN EXISTS (SELECT 1 FROM sess) THEN jsonb_build_object('kind','committed','output',
-			(SELECT jsonb_build_object('user',"user",'sessionId',id,'expiresAt',expires_at::text,'count',1) FROM sess),
-			'records','[]'::jsonb) ELSE ${s.p({ kind: 'refused', code, message })}::jsonb END`
-	);
-/** The records `signup.party` names for `a` (its match field holds the address); exactly one is the person. */
-export const partyRow = (signup: Signup | undefined, a: Address) => {
-	const field = signup?.party?.match[a.kind];
-	if (signup?.party === undefined || field === undefined)
-		return { text: 'SELECT NULL::text AS id WHERE false', params: [] };
-	const column = `"${signup.party.model}"."${field}"`;
-	return {
-		text: `SELECT id::text AS id FROM "${signup.party.model}" WHERE ${a.kind === 'email' ? `lower(${column}) = $1` : `regexp_replace(${column}, '\\D', '', 'g') = $1`} LIMIT 2`,
-		params: [member_value(a)]
-	};
-};
 /**
  * `ATTEMPTS` guesses per code, compared in constant time, single use. Success mints a session for the member; for
  * an address with no member yet, it creates one in the same statement: accepting the open invitation to it, or, where
@@ -576,18 +531,12 @@ export const verify_code = Effect.fn('Fuselage.verify_code')(function* (
 	const now = yield* h.now,
 		address = macKey(keys.ipMac, addressKey(a));
 	const [challenges, users, invitations, config, parties, accessRows] = yield* h.db.read([
-		{
-			text: 'SELECT code_mac, attempts, expires_at FROM sys_challenge WHERE address_mac = $1',
-			params: [address]
-		},
-		{
-			text: `SELECT id, active, kind, party FROM sys_user WHERE ${member_column(a, '$1')}`,
-			params: [member_value(a)]
-		},
-		invitationsTo(a, now),
-		SIGNUP_CONFIG,
-		partyRow(h.signup, a),
-		ACCESS_CONFIG
+		challengeSql(address),
+		memberAtSql(a),
+		invitationsSql(a, now),
+		signupConfigSql(),
+		partySql(h.signup, a),
+		accessConfigSql()
 	]);
 	if (
 		challenges === undefined ||
@@ -611,17 +560,6 @@ export const verify_code = Effect.fn('Fuselage.verify_code')(function* (
 		!guessable({ attempts: ch.attempts, expires_at: Date.parse(ch.expires_at) }, now.getTime())
 	)
 		return yield* Effect.fail(refuse('invalid_code', 'The code is wrong or has expired.'));
-	const s = new IdentityStatement();
-	const rate = ratePiece(s, charges, now.getTime());
-	/** SQL: this address's challenge, while its `unchanged` columns are what this guess read (`guessed`). */
-	const challenge = (unchanged: readonly (keyof Challenge)[]) =>
-		[
-			`address_mac = ${s.p(address)}`,
-			...unchanged.map(
-				(column) =>
-					`${column} = ${s.p(ch[column])}${column === 'expires_at' ? '::timestamptz' : ''}`
-			)
-		].join(' AND ');
 	// a number's code is the verifier's, checked there; an email's is ours, compared in constant time
 	const checked =
 		a.kind === 'email'
@@ -634,15 +572,10 @@ export const verify_code = Effect.fn('Fuselage.verify_code')(function* (
 		return yield* Effect.fail(
 			portRefusal(checked.failure, 'The code could not be checked. Try again.')
 		);
-	const guess = guessed(typeof checked === 'boolean' ? checked : checked.success);
+	const guess = guessed(typeof checked === 'boolean' ? checked : checked.success),
+		judged = { charges, now, address, challenge: ch, unchanged: guess.unchanged };
 	if (guess.write === 'spend') {
-		// the increment is the row's own, never the value read above, so parallel wrong guesses all count; a spent code
-		// stays until a new one replaces it, refused by its count
-		s.cte(
-			'bump',
-			`UPDATE sys_challenge SET attempts = attempts + 1 WHERE ${challenge(guess.unchanged)} RETURNING 1`
-		);
-		yield* nativeCommit(h.db.write, h.publication, s, CapturedResult);
+		yield* nativeCommit(h.db.write, h.publication, spentCommit(judged).chain, CapturedResult);
 		return yield* Effect.fail(refuse('invalid_code', 'The code is wrong or has expired.'));
 	}
 	const user = yield* identityRow(
@@ -677,39 +610,13 @@ export const verify_code = Effect.fn('Fuselage.verify_code')(function* (
 	const upgraded =
 		user === undefined && anonymous !== null
 			? Option.getOrNull(
-					yield* h.db.one(Schema.Struct({ id: Schema.String }), {
-						text: `SELECT id FROM sys_user WHERE id = $1 AND kind = 'anonymous' AND active`,
-						params: [anonymous]
-					})
+					yield* h.db.one(Schema.Struct({ id: Schema.String }), anonymousSql(anonymous))
 				)?.id
 			: undefined;
 	const token = randomToken(),
 		userId = user?.id ?? upgraded ?? (yield* h.crypto.uuidV7()),
 		sessionId = yield* h.crypto.uuidV7();
 	const born = user === undefined;
-	/** The newcomer's row: inserted, or the anonymous user's, updated in place (`kind = 'anonymous'` guards the race). */
-	const birth = (columns: { readonly [column: string]: string }, when: string) => {
-		identityPiece(
-			s,
-			'born',
-			'sys_user',
-			upgraded === undefined
-				? `INSERT INTO sys_user (id, ${Object.keys(columns).join(', ')})
-	SELECT ${s.p(userId)}, ${Object.values(columns).join(', ')} WHERE ${when}`
-				: `UPDATE sys_user SET ${Object.entries(columns)
-						.map(([k, v]) => `${k} = ${v}`)
-						.join(', ')}, revision = revision + 1
-	WHERE id = ${s.p(userId)} AND kind = 'anonymous' AND active AND ${when}`
-		);
-		identityHistory(s, 'sys_user', 'born', now, `member:${userId}`, h.writes, 0);
-		if (upgraded !== undefined)
-			capturePiece(
-				s,
-				'anonymous_sessions',
-				'sys_session',
-				`DELETE FROM sys_session WHERE "user" IN (SELECT id FROM born) AND via = ${s.p(ANONYMOUS)}`
-			);
-	};
 	const access = yield* identityRow(
 		Schema.Struct({ value: Schema.fromJsonString(StoredAccessSettings) }),
 		accessRows.rows[0]
@@ -725,62 +632,25 @@ export const verify_code = Effect.fn('Fuselage.verify_code')(function* (
 	};
 	const outcomeKey = sha256(`identity:session.verify:${sessionId}`),
 		digest = sha256(canonical(payload));
-	gate(s, outcomeKey, digest, now.toISOString());
-	s.cte(
-		'used',
-		`DELETE FROM sys_challenge WHERE ${challenge(guess.unchanged)} AND ${rate} AND ${GATED} RETURNING 1`
-	);
-	const email = a.kind === 'email' ? a.value : (inv?.email ?? null),
-		phone = a.kind === 'phone' ? a.value : (inv?.phone ?? null);
-	const name = defaultName(a);
-	// parameters bind as they are named, so only a branch that writes the newcomer names their contact
-	const contact = () => ({ email: s.p(email), phone: s.p(phone), name: s.p(name) });
-	if (user === undefined && inv !== undefined) {
-		birth(
-			{
-				...contact(),
-				kind: s.p(inv.external ? 'external' : 'staff'),
-				team: s.p(inv.team),
-				party: `${s.p(jsonb(inv.party))}::jsonb`
-			},
-			`EXISTS (SELECT 1 FROM used) AND EXISTS (SELECT 1 FROM sys_invitation WHERE ${openInvitation(s, inv.id, now)})`
-		);
-		acceptPieces(s, inv, userId, now, 'EXISTS (SELECT 1 FROM born)', true, h.writes);
-	} else if (signup) {
-		birth(
-			{ ...contact(), kind: `'external'`, party: `${s.p(jsonb(party))}::jsonb`, signup: 'true' },
-			'EXISTS (SELECT 1 FROM used)'
-		);
-		s.cte('member', 'SELECT id FROM born');
-	} else if (user?.kind === 'external' && user.party === null && party !== null) {
-		identityPiece(
-			s,
-			'bound',
-			'sys_user',
-			`UPDATE sys_user SET party = ${s.p(jsonb(party))}::jsonb, revision = revision + 1
-	WHERE id = ${s.p(userId)} AND party IS NULL AND EXISTS (SELECT 1 FROM used)`
-		);
-		identityHistory(s, 'sys_user', 'bound', now, `member:${userId}`, h.writes, 0);
-	}
-	capturePiece(
-		s,
-		'sess',
-		'sys_session',
-		`INSERT INTO sys_session ${SESSION_COLUMNS} SELECT v.id, ${s.p(userId)}, v.h, v.via, v.c, v.e, v.r
-	FROM (VALUES (${sessionValues(s, now, via, sha256(token), sessionId, sessionMs)})) v(id, h, via, c, e, r)
-	WHERE EXISTS (SELECT 1 FROM ${born ? 'member' : 'used'})`,
-		{ returning: 'id,"user",expires_at' }
-	);
-	const result = sessionOutcome(
-		s,
+	const verified = verifyCommit(judged, {
+		a,
+		user,
+		inv,
+		signup,
+		party,
+		upgraded,
+		userId,
+		sessionId,
+		sessionMs,
+		tokenHash: sha256(token),
+		via,
 		outcomeKey,
 		digest,
-		'invalid_code',
-		'The code is wrong or has expired.'
-	);
+		writes: h.writes
+	});
 	const out = yield* auditedIdentity(
 		h,
-		s,
+		verified.chain,
 		{
 			action: 'session.verify',
 			actor: { kind: 'member', id: userId, label: null },
@@ -789,7 +659,7 @@ export const verify_code = Effect.fn('Fuselage.verify_code')(function* (
 			digest
 		},
 		SessionResult,
-		result,
+		verified.select,
 		lock(born)
 	);
 	if (out.kind === 'refused') return yield* Effect.fail(refuse(out.code, out.message));
@@ -803,26 +673,26 @@ export const mintAnonymous = Effect.fn('Fuselage.mintAnonymous')(function* (h: I
 	const now = yield* h.now,
 		token = randomToken(),
 		user = yield* h.crypto.uuidV7(),
-		session = yield* h.crypto.uuidV7(),
-		s = new IdentityStatement(),
-		at = s.p(now.toISOString());
-	identityPiece(
-		s,
-		'born',
-		'sys_user',
-		`INSERT INTO sys_user (id, name, kind) VALUES (${s.p(user)}, 'Anonymous', ${s.p(ANONYMOUS)})`
+		session = yield* h.crypto.uuidV7();
+	const minted = anonymousCommit(
+		user,
+		session,
+		sha256(token),
+		now,
+		new Date(now.getTime() + ANONYMOUS_MS),
+		h.writes
 	);
-	identityHistory(s, 'sys_user', 'born', now, `visitor:${user}`, h.writes, 0);
-	capturePiece(
-		s,
-		'sess',
-		'sys_session',
-		`INSERT INTO sys_session ${SESSION_COLUMNS} SELECT ${s.p(session)}, id, ${s.p(sha256(token))}, ${s.p(ANONYMOUS)},
-	${at}::timestamptz, ${s.p(new Date(now.getTime() + ANONYMOUS_MS).toISOString())}::timestamptz, ${at}::timestamptz FROM born`
-	);
-	yield* nativeCommit(h.db.write, h.publication, s, CapturedResult);
+	yield* nativeCommit(h.db.write, h.publication, minted.chain, CapturedResult);
 	return { token, user };
 });
+/** A model's reference to `sys_user` that an anonymous user's merge moves, except where one of `locks` holds. */
+export type AnonymousMove = {
+	/** Its place among the workspace's relations, which names its piece. */
+	readonly index: number;
+	readonly model: string;
+	readonly fk: string;
+	readonly locks: readonly RowWhere[];
+};
 /**
  * Signing in to an account that already exists while holding an anonymous user (`from`): every `sys_user` ref of a
  * workspace model holding `from` moves to the account (`to`), except where the row's state locks that field, and the
@@ -836,35 +706,16 @@ export const mergeAnonymous = Effect.fn('Fuselage.mergeAnonymous')(function* (
 	to: string
 ) {
 	const now = yield* h.now,
-		s = new IdentityStatement(),
-		anon = `(SELECT id FROM anon)`;
-	s.cte(
-		'anon',
-		`SELECT id FROM sys_user WHERE id = ${s.p(from)} AND kind = ${s.p(ANONYMOUS)} AND id <> ${s.p(to)}`
-	);
-	for (const [i, r] of relations(m).all.entries()) {
+		moves: AnonymousMove[] = [];
+	for (const [index, r] of relations(m).all.entries()) {
 		if (r.targets.length !== 1 || r.targets[0] !== 'sys_user') continue;
-		const locked: string[] = [];
+		const locks: RowWhere[] = [];
 		for (const rule of Object.values(m.models[r.from]?.locks ?? {}))
-			if (!rule.except?.includes(r.fk))
-				locked.push(`(NOT ${yield* toOwnSql(m, r.from, rule.where, 't.', s, true)})`);
-		capturePiece(
-			s,
-			`move_${i}`,
-			r.from,
-			`UPDATE "${r.from}" t SET "${r.fk}" = ${s.p(to)} WHERE t."${r.fk}" = ${anon}${locked.map((l) => ` AND ${l}`).join('')}`,
-			{ image: (alias) => storedRowSql(catalog_of(m), r.from, alias) }
-		);
+			if (!rule.except?.includes(r.fk)) locks.push(yield* rowWhere(m, r.from, rule.where));
+		moves.push({ index, model: r.from, fk: r.fk, locks });
 	}
-	capturePiece(s, 'gone', 'sys_session', `DELETE FROM sys_session WHERE "user" = ${anon}`);
-	identityPiece(
-		s,
-		'retired',
-		'sys_user',
-		`UPDATE sys_user SET active = false, revision = revision + 1 WHERE id = ${anon} AND active`
-	);
-	identityHistory(s, 'sys_user', 'retired', now, `member:${to}`, h.writes, 0);
-	yield* nativeCommit(h.db.write, h.publication, s, CapturedResult).pipe(
+	const merged = mergeCommit(m, from, to, moves, now, h.writes);
+	yield* nativeCommit(h.db.write, h.publication, merged.chain, CapturedResult).pipe(
 		Effect.catchTag('DbError', (error) =>
 			Effect.logWarning('an anonymous user was not merged into its account', error)
 		)
@@ -927,15 +778,7 @@ const lookup = Effect.fn('Fuselage.lookup')(function* (
 	hash: string
 ): Effect.fn.Return<Authenticated | null, LookupError> {
 	const now = yield* h.now;
-	const [rows] = yield* h.db.read([
-		{
-			text: `SELECT s.id, s."user", s.impersonated_by, s.agent, s.via, s.refreshed_at, s.expires_at, u.last_seen,
-			coalesce((SELECT value FROM sys_config WHERE key = '${ACCESS_KEY}'), '{}') AS access
-		FROM sys_session s JOIN sys_user u ON u.id = s."user"
-		WHERE s.token_hash = $1 AND s.expires_at > $2::timestamptz AND u.active`,
-			params: [hash, now.toISOString()]
-		}
-	]);
+	const [rows] = yield* h.db.read([sessionSql(hash, now)]);
 	if (rows === undefined)
 		return yield* Effect.fail(
 			DbError.make('XX000', 'The database did not answer the session lookup read.')
@@ -963,29 +806,15 @@ const lookup = Effect.fn('Fuselage.lookup')(function* (
 		r.agent === null &&
 		(r.last_seen === null || now.getTime() - Date.parse(r.last_seen) >= HOUR)
 	) {
-		const c = new Chain();
-		capturePiece(
-			c,
-			'seen',
-			'sys_user',
-			`UPDATE sys_user SET last_seen = ${c.p(now.toISOString())}::timestamptz WHERE id = ${c.p(r.user)}`
-		);
-		yield* nativeCommit(h.db.write, h.publication, c, CapturedResult);
+		yield* nativeCommit(h.db.write, h.publication, seenCommit(r.user, now).chain, CapturedResult);
 	}
 	const sessionMs = r.via === ANONYMOUS ? ANONYMOUS_MS : r.access.session_days * DAY;
 	const refreshAfter = r.via === ANONYMOUS ? DAY : Math.min(DAY, Math.floor(sessionMs / 2));
 	let expiresAt = Date.parse(r.expires_at);
 	if (now.getTime() - Date.parse(r.refreshed_at) >= refreshAfter) {
 		expiresAt = now.getTime() + sessionMs;
-		const c = new Chain();
-		capturePiece(
-			c,
-			'refreshed',
-			'sys_session',
-			`UPDATE sys_session SET refreshed_at = ${c.p(now.toISOString())}::timestamptz,
-			expires_at = ${c.p(new Date(expiresAt).toISOString())}::timestamptz WHERE id = ${c.p(r.id)}`
-		);
-		yield* nativeCommit(h.db.write, h.publication, c, CapturedResult);
+		const refreshed = refreshedCommit(r.id, now, new Date(expiresAt));
+		yield* nativeCommit(h.db.write, h.publication, refreshed.chain, CapturedResult);
 	}
 	return {
 		user: r.user,
@@ -1007,7 +836,6 @@ export const mint = Effect.fn('Fuselage.mint')(function* (
 	const now = yield* h.now,
 		token = randomToken(),
 		sessionId = yield* h.crypto.uuidV7(),
-		s = new IdentityStatement(),
 		sessionMs = (yield* accessSettings(h.db)).session_days * DAY;
 	const payload = {
 		user,
@@ -1019,20 +847,19 @@ export const mint = Effect.fn('Fuselage.mint')(function* (
 	};
 	const outcomeKey = sha256(`identity:session.mint:${sessionId}`),
 		digest = sha256(canonical(payload));
-	gate(s, outcomeKey, digest, now.toISOString());
-	capturePiece(
-		s,
-		'sess',
-		'sys_session',
-		`INSERT INTO sys_session (id, "user", token_hash, via, created_at, expires_at, refreshed_at, agent)
-	SELECT v.id, u.id, v.h, v.via, v.c, v.e, v.r, ${s.p(agent?.conversation ?? null)}::text FROM sys_user u, (VALUES (${sessionValues(s, now, 'host', sha256(token), sessionId, sessionMs)})) v(id, h, via, c, e, r)
-	WHERE u.id = ${s.p(user)} AND u.active AND ${GATED}`,
-		{ returning: 'id,"user",expires_at' }
-	);
-	const result = sessionOutcome(s, outcomeKey, digest, 'not_found', 'No active member.');
+	const minted = mintCommit({
+		user,
+		agent: agent?.conversation ?? null,
+		sessionId,
+		sessionMs,
+		tokenHash: sha256(token),
+		now,
+		outcomeKey,
+		digest
+	});
 	const out = yield* auditedIdentity(
 		h,
-		s,
+		minted.chain,
 		{
 			action: 'session.mint',
 			actor: { kind: 'system', id: 'host', label: null },
@@ -1041,7 +868,7 @@ export const mint = Effect.fn('Fuselage.mint')(function* (
 			digest
 		},
 		SessionResult,
-		result
+		minted.select
 	);
 	if (out.kind === 'refused') return yield* Effect.fail(refuse(out.code, out.message));
 	return { token, user: out.output.user, expiresAt: new Date(out.output.expiresAt).toISOString() };
@@ -1052,14 +879,13 @@ export const revokeSession = Effect.fn('Fuselage.revokeSession')(function* (
 	token: string
 ) {
 	const hash = sha256(token);
-	const session = yield* h.db.one(Schema.Struct({ id: Schema.String, user: Schema.String }), {
-		text: 'SELECT id,"user" FROM sys_session WHERE token_hash=$1',
-		params: [hash]
-	});
+	const session = yield* h.db.one(
+		Schema.Struct({ id: Schema.String, user: Schema.String }),
+		presentedSql(hash)
+	);
 	if (session._tag === 'None') return;
 	const now = yield* h.now,
-		op = yield* h.crypto.uuidV7(),
-		s = new IdentityStatement();
+		op = yield* h.crypto.uuidV7();
 	const payload = {
 		user: session.value.user,
 		sessionId: session.value.id,
@@ -1067,23 +893,10 @@ export const revokeSession = Effect.fn('Fuselage.revokeSession')(function* (
 	};
 	const outcomeKey = sha256(`identity:session.revoke:${op}`),
 		digest = sha256(canonical(payload));
-	gate(s, outcomeKey, digest, now.toISOString());
-	capturePiece(
-		s,
-		'gone',
-		'sys_session',
-		`DELETE FROM sys_session WHERE id=${s.p(session.value.id)} AND token_hash=${s.p(hash)} AND ${GATED}`
-	);
-	const select = answer(
-		s,
-		outcomeKey,
-		digest,
-		`jsonb_build_object('kind','committed','output',jsonb_build_object('sessionId',${s.p(session.value.id)}::text,
-			'count',(SELECT count(*)::int FROM gone)),'records','[]'::jsonb)`
-	);
+	const revoked = revokedCommit(session.value.id, hash, now, outcomeKey, digest);
 	yield* auditedIdentity(
 		h,
-		s,
+		revoked.chain,
 		{
 			action: 'session.revoke',
 			actor: { kind: 'member', id: session.value.user, label: null },
@@ -1101,7 +914,7 @@ export const revokeSession = Effect.fn('Fuselage.revokeSession')(function* (
 				})
 			})
 		}),
-		select
+		revoked.select
 	);
 });
 /** A new member's display name until they set one: an email's local part as words (`mei.ling.tan` → `Mei Ling Tan`), else the number. */
@@ -1143,7 +956,6 @@ export const founder_bootstrap = Effect.fn('Fuselage.founder_bootstrap')(functio
 	const a = parse_address(typed);
 	if (a === null) return yield* Effect.fail(refuse('check', ADDRESS_HINT));
 	const now = yield* h.now,
-		s = new IdentityStatement(),
 		id = yield* h.crypto.uuidV7(),
 		op = yield* h.crypto.uuidV7();
 	const payload = {
@@ -1153,40 +965,19 @@ export const founder_bootstrap = Effect.fn('Fuselage.founder_bootstrap')(functio
 	};
 	const outcomeKey = sha256(`identity:founder.bootstrap:${op}`),
 		digest = sha256(canonical(payload));
-	gate(s, outcomeKey, digest, now.toISOString());
 	return yield* Effect.gen(function* () {
-		s.cte(
-			'existing',
-			`SELECT id FROM sys_user WHERE ${member_column(a, s.p(member_value(a)))} AND admin AND active`
-		);
-		identityPiece(
-			s,
-			'ins',
-			'sys_user',
-			`INSERT INTO sys_user (id, email, phone, name, kind, admin)
-		SELECT ${s.p(id)}, ${s.p(a.kind === 'email' ? a.value : null)}, ${s.p(a.kind === 'phone' ? a.value : null)}, ${s.p(name ?? defaultName(a))}, 'staff', true
-		WHERE NOT EXISTS (SELECT 1 FROM sys_user WHERE admin) AND ${GATED}
-		ON CONFLICT (${a.kind === 'email' ? 'lower(email)' : 'phone_key'}) DO UPDATE
-		SET admin = true, revision = sys_user.revision + 1
-		WHERE sys_user.kind = 'staff' AND sys_user.active AND NOT EXISTS (SELECT 1 FROM sys_user WHERE admin)`
-		);
-		identityHistory(s, 'sys_user', 'ins', now, 'host', h.writes, 0);
-		s.cte('u', 'SELECT id FROM existing UNION ALL SELECT id FROM ins');
-		const result = answer(
-			s,
+		const founded = founderCommit({
+			a,
+			id,
+			name: payload.name,
+			now,
 			outcomeKey,
 			digest,
-			`CASE WHEN EXISTS (SELECT 1 FROM u) THEN jsonb_build_object('kind','committed','output',
-				(SELECT jsonb_build_object('user',id,'count',1) FROM u LIMIT 1),
-				'records','[]'::jsonb) ELSE ${s.p({
-					kind: 'refused',
-					code: 'forbidden',
-					message: 'This workspace already has an administrator.'
-				})}::jsonb END`
-		);
+			writes: h.writes
+		});
 		const out = yield* auditedIdentity(
 			h,
-			s,
+			founded.chain,
 			{
 				action: 'founder.bootstrap',
 				actor: { kind: 'system', id: 'host', label: null },
@@ -1195,7 +986,7 @@ export const founder_bootstrap = Effect.fn('Fuselage.founder_bootstrap')(functio
 				digest
 			},
 			FounderResult,
-			result,
+			founded.select,
 			{ advisory: ['sys_user.admins'] }
 		);
 		if (out.kind === 'refused') return yield* Effect.fail(refuse(out.code, out.message));

@@ -1,15 +1,10 @@
 // The conversation's own controls: a tour, a completion notice, the plan, sub-agents, a question and a wait.
 import { Effect, Option, PubSub } from 'effect';
 import type { AgentQuestionItem } from '../../../protocol/schema.ts';
-import {
-	RUN_VIEW_COLUMNS,
-	type RunView,
-	RunViewRow,
-	run_view,
-	runPending
-} from '../../runs/rows.ts';
+import { type RunView, RunViewRow, run_view, runPending } from '../../runs/rows.ts';
 import { given } from '../json.ts';
 import { internal } from './consent.ts';
+import { runsSql } from './conversation.sql.ts';
 import {
 	askTool,
 	notifyMeTool,
@@ -189,12 +184,8 @@ const waitForRuns = Effect.fnUntraced(function* (
 ) {
 	const { db, runEnds } = x.engine;
 	const ended = runEnds === undefined ? undefined : yield* PubSub.subscribe(runEnds);
-	const read = Effect.map(
-		db.rows(RunViewRow, {
-			text: `SELECT ${RUN_VIEW_COLUMNS} FROM sys_run WHERE id = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))`,
-			params: [JSON.stringify(ids)]
-		}),
-		(rows) => rows.map((row) => run_view(x.authority, row)).filter((view) => view !== null)
+	const read = Effect.map(db.rows(RunViewRow, runsSql(ids)), (rows) =>
+		rows.map((row) => run_view(x.authority, row)).filter((view) => view !== null)
 	);
 	const views = yield* read,
 		settled = settledOf(views);

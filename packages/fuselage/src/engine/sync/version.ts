@@ -1,5 +1,4 @@
-// Sync version ordering & SQL expression; pure ordering lives in `version.kernel.ts` (verified by `version.verify.tla.ts`).
-export { remoteVersionNewer } from './version.kernel.ts';
+// Sync version SQL expression; the ordering it mirrors lives in `version.kernel.ts` (verified by `version.verify.tla.ts`).
 
 const NUMBER = '^-?[0-9]+([.][0-9]+)?$';
 const INSTANT = '^[0-9]{4}-[0-9]{2}-[0-9]{2}';

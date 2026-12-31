@@ -42,7 +42,7 @@ const run = (body: QBody, reads: ReadsShape) =>
 				invokeProgram: () => Effect.die('A read runs no tenant code.')
 			})
 		),
-		// rate limits are rate-limits.integration.test.ts's: every read here is admitted
+		// every read here is admitted
 		Effect.provideService(RateLimits, {
 			ipBucket: (address) => Effect.succeed(address),
 			charge: () => Effect.succeed({ ok: true }),

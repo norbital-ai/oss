@@ -2,6 +2,7 @@
 // branch of it answers the host's operator (`WorkspaceBranch.integrations`) and the recovery storage contract.
 // Framework-free: each check is a named Promise a host runs in its own test runner, in order, against a release on its
 // own disk; the branch checks share one branch.
+// sql-inline: the test kit's own statements, sent only where the kit runs
 import { Effect, Result, Schema } from 'effect';
 import type { Json } from '@norbital-ai/store';
 import { ReleaseFacts } from './answers.ts';

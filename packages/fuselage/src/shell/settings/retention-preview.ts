@@ -8,8 +8,7 @@ import type { TenantDbShape } from '../../engine/db/tenant-db.ts';
 import type { EngineError } from '../../engine/errors.ts';
 import type { EngineManifest } from '../../engine/manifest.ts';
 import { retentionState } from '../../engine/runs/retention.ts';
-import { retainedBackfills } from '../../engine/sync/backfill.ts';
-import { Chain } from '../../engine/write/sql.ts';
+import { retentionPreviewSql } from './retention-preview.sql.ts';
 
 export const RUN_RETENTION_PRESETS = [30, 90, 180, 365] as const;
 export const NOTIFICATION_RETENTION_PRESETS = [7, 30, 90, 180] as const;
@@ -17,17 +16,6 @@ export const NOTIFICATION_RETENTION_PRESETS = [7, 30, 90, 180] as const;
 const PreviewRow = Schema.Struct({
 	preview: RetentionPreview
 });
-
-const bucketObject = (
-	c: Chain,
-	buckets: readonly number[],
-	predicate: (daysParam: string) => string
-): string =>
-	`jsonb_build_object(${buckets
-		.map(
-			(days) => `${c.p(String(days))}::text, count(*) FILTER (WHERE ${predicate(c.p(days))})::int`
-		)
-		.join(', ')})`;
 
 /**
  * Computes preset-bucketed retention impact counts matching `prune.ts` exact predicates.
@@ -46,65 +34,10 @@ export const retentionPreview = Effect.fn('shell.retentionPreview')(function* (
 		...new Set<number>([...NOTIFICATION_RETENTION_PRESETS, settings.notifications_days])
 	].sort((a, b) => a - b);
 
-	const c = new Chain();
-	c.params.push(now.toISOString());
-	const kept = c.cte('retained_backfills', retainedBackfills(m, c));
-
-	const runStats = c.cte(
-		'run_stats',
-		`SELECT count(*)::int AS total_finished,
-			${bucketObject(
-				c,
-				runBuckets,
-				(d) =>
-					`finished_at < $1::timestamptz - make_interval(days => ${d}::int) AND NOT EXISTS (SELECT 1 FROM ${kept} retained WHERE retained.id = sys_run.id)`
-			)} AS older_than
-		FROM sys_run
-		WHERE state IN ('succeeded', 'failed', 'stopped', 'skipped')`
+	const row = yield* db.one(
+		PreviewRow,
+		retentionPreviewSql(m, now.toISOString(), runBuckets, notifBuckets, pass)
 	);
-
-	const outboxStats = c.cte(
-		'outbox_stats',
-		`SELECT ${bucketObject(
-			c,
-			runBuckets,
-			(d) =>
-				`greatest(at, acked_at, claimed_at) < $1::timestamptz - make_interval(days => ${d}::int) AND NOT EXISTS (SELECT 1 FROM sys_message s WHERE s.direction = 'outbound' AND s.status IN ('queued', 'sending') AND s.meta->>'sync_write' = sys_outbox.key)`
-		)} AS outbox_older_than
-		FROM sys_outbox
-		WHERE status IN ('acked', 'failed', 'skipped')`
-	);
-
-	const notifStats = c.cte(
-		'notif_stats',
-		`SELECT count(*) FILTER (WHERE read_at IS NOT NULL)::int AS total_read,
-			count(*) FILTER (WHERE read_at IS NULL)::int AS total_unread,
-			${bucketObject(
-				c,
-				notifBuckets,
-				(d) =>
-					`read_at IS NOT NULL AND read_at < $1::timestamptz - make_interval(days => ${d}::int)`
-			)} AS older_than
-		FROM sys_notification`
-	);
-
-	const query = c.sql(
-		`jsonb_build_object(
-			'last_pass_day', ${c.p(pass)}::text,
-			'runs', jsonb_build_object(
-				'total_finished', (SELECT total_finished FROM ${runStats}),
-				'older_than', (SELECT older_than FROM ${runStats}),
-				'outbox_older_than', (SELECT outbox_older_than FROM ${outboxStats})
-			),
-			'notifications', jsonb_build_object(
-				'total_read', (SELECT total_read FROM ${notifStats}),
-				'total_unread', (SELECT total_unread FROM ${notifStats}),
-				'older_than', (SELECT older_than FROM ${notifStats})
-			)
-		) AS preview`
-	);
-
-	const row = yield* db.one(PreviewRow, query);
 	if (row._tag === 'None')
 		return yield* Effect.fail(
 			FuselageError.make('corrupt', 'decode', 'The retention preview query returned no row.')

@@ -4,8 +4,7 @@
 // Layer or service key of one copy is not one of the other. So the contract is plain: Promise + AbortSignal +
 // Schema-encoded JSON, failures included. `Request`, `Response`, `AbortSignal` and `Uint8Array` are the realm's own and
 // cross as they are; a port is a record of Promise functions, the engine's Node dependencies (the release's files, the
-// database, keys, guest isolates, http, images) among them. The test kit composes Fuselage's layers directly;
-// `host-api.conformance.integration.test.ts` runs one slice through both entries.
+// database, keys, guest isolates, http, images) among them. The test kit composes Fuselage's layers directly.
 //
 // Two rules at the edge: an answer the host interprets rejects with an encoded `HostApiFailure`, never this release's
 // class; a port the host only relays back (`WorkspaceLinks.port`) keeps this release's own failures. A host port's
@@ -154,6 +153,7 @@ import {
 } from '../engine/artifact/read.ts';
 import { needs_guest, SessionAuthority } from './http.ts';
 import { FuselageHost, FuselageHostLive } from './host.ts';
+import { unpairSql } from './host-api.sql.ts';
 import { PublicPages, public_pages } from './pages.ts';
 import { IntegrationManager, integration_routes } from './integrations.ts';
 
@@ -724,10 +724,7 @@ const branch = Effect.fn('fuselage.hostApi.branch')(function* (ports: BranchPort
 									integration.driver === 'http' || integration.driver === 'sqlserver'
 							)
 							.map(([name]) => name);
-						yield* db.write({
-							text: `WITH requests AS (SELECT jsonb_array_elements_text($1::jsonb) AS name), gone AS (DELETE FROM fus_credential c USING sys_integration i WHERE c.instance = i.id AND i.integration NOT IN (SELECT name FROM requests)) UPDATE sys_integration SET epoch = NULL, status = '{"state":"unpaired","account":null}'::jsonb WHERE integration NOT IN (SELECT name FROM requests)`,
-							params: [JSON.stringify(requests)]
-						});
+						yield* db.write(unpairSql(requests));
 					}),
 					signal
 				),

@@ -10,6 +10,7 @@ import { forget, memoryOwner, remember, searchMemory } from '../memory.ts';
 import { historyTool, memoryTool, readMessagesTool } from './definitions.ts';
 import { err, type Handling, type InputOf, ok, readQueries } from './helpers.ts';
 import { readAs } from './read.ts';
+import { conversationInputsSql } from './recall.sql.ts';
 import type { AddTool, ToolContext } from './types.ts';
 
 export function bindHistory(x: ToolContext, add: AddTool): void {
@@ -145,10 +146,7 @@ const filesByMessage = Effect.fnUntraced(function* (
 	const rows =
 		conversations.size === 0
 			? []
-			: yield* x.engine.db.rows(ConversationInputs, {
-					text: 'SELECT id, inputs FROM sys_conversation WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))',
-					params: [JSON.stringify([...conversations])]
-				});
+			: yield* x.engine.db.rows(ConversationInputs, conversationInputsSql([...conversations]));
 	const inputs = rows.flatMap((row) => (isList(row.inputs) ? row.inputs.filter(isObj) : []));
 	return Map.groupBy(inputs, ({ message }) => message);
 });

@@ -21,6 +21,7 @@ import { equal_json } from '@norbital-ai/store/kind';
 import { from_store } from '../../protocol/errors.ts';
 import { packLoader, type Pack, type PackSource, type SeedAsset } from '../write/pack.ts';
 import { boot_triggers } from '../runs/queue.ts';
+import { seededFilesSql } from './read.sql.ts';
 
 /** Schema of a release's `artifact.json`: its contract, handle, schema fingerprint, entries and recorded digests. */
 export const ArtifactJson = Schema.Struct({
@@ -496,25 +497,20 @@ export const pack_asset_loader = Effect.fn('fuselage.packAssetLoader')(function*
 				)).key;
 		});
 	const record = (keys: ReadonlyMap<string, string>) =>
-		db.write({
-			text: `INSERT INTO sys_file (id, name, mime, size, key, sha256, field, created_at)
-		SELECT x.id, x.name, x.mime, x.size, x.key, x.sha256, x.field, $2::timestamptz
-		FROM jsonb_to_recordset($1::jsonb) AS x(id text, name text, mime text, size int, key text, sha256 text, field text) ON CONFLICT (id) DO NOTHING`,
-			params: [
-				JSON.stringify(
-					[...seeded.files].map(([id, { field, path, asset }]) => ({
-						id,
-						name: pathService.basename(path),
-						mime: asset.content_type,
-						size: asset.bytes,
-						key: keys.get(path),
-						sha256: asset.sha256,
-						field
-					}))
-				),
+		db.write(
+			seededFilesSql(
+				[...seeded.files].map(([id, { field, path, asset }]) => ({
+					id,
+					name: pathService.basename(path),
+					mime: asset.content_type,
+					size: asset.bytes,
+					key: keys.get(path),
+					sha256: asset.sha256,
+					field
+				})),
 				now
-			]
-		});
+			)
+		);
 	const step = Effect.gen(function* () {
 		if (phase._tag === 'Done') return phase.outcome;
 		if (phase._tag === 'Rows') {

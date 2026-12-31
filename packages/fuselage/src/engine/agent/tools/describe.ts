@@ -21,6 +21,13 @@ import type { ModelListing } from '../models.ts';
 import { modelCard, said, toldShapes } from './catalogue.ts';
 import { internal } from './consent.ts';
 import { connectTool, describeTool, grepSource, mcpTool, skillTool } from './definitions.ts';
+import {
+	envoyChannelsSql,
+	envoysSql,
+	mcpInstancesSql,
+	sharedConnectionsSql,
+	teamsSql
+} from './describe.sql.ts';
 import { before, callablesFor, err, ok, readQueries, readPaths, skillOf } from './helpers.ts';
 import { mcpReport } from './mcp.ts';
 import { clientRead } from './read.ts';
@@ -305,19 +312,7 @@ export function describeWorkspace(
 /** Safe to show a workspace administrator. Personal accounts and provider error payloads stay private. */
 export const sharedConnections = (
 	filter: { provider?: string | undefined; instance?: string; envoy?: string } = {}
-) => ({
-	text: `SELECT i.id, i.name, i.integration,
-		i.state,
-		coalesce((SELECT array_agg(ec.envoy::text ORDER BY ec.envoy) FROM sys_envoy_channel ec
-			WHERE ec.integration = i.id AND ec.active), ARRAY[]::text[]) AS envoys
-		FROM sys_integration i WHERE i.owner IS NULL
-			AND ($1::text IS NULL OR i.integration = $1)
-			AND ($2::text IS NULL OR i.id = $2)
-			AND ($3::text IS NULL OR EXISTS (SELECT 1 FROM sys_envoy_channel ec
-				WHERE ec.integration = i.id AND ec.active AND ec.envoy::text = $3))
-		ORDER BY i.name, i.id`,
-	params: [filter.provider ?? null, filter.instance ?? null, filter.envoy ?? null]
-});
+) => sharedConnectionsSql(filter.provider, filter.instance, filter.envoy);
 
 /** A part of `ctx` told on demand, by name (`partOf`). */
 type PartOf = (name: string) => string | undefined;
@@ -414,22 +409,10 @@ const systemReport = Effect.fnUntraced(function* (
 	const { db, manifest } = x.engine;
 	const [connected, envoys, channels, teams, mcpInstances] = yield* db.read([
 		sharedConnections(),
-		{
-			text: 'SELECT id, name, audience, task, policies, group_messages, delegation, triage, triage_scope, dm, active, revision FROM sys_envoy ORDER BY name',
-			params: []
-		},
-		{
-			text: 'SELECT id, envoy, integration, scope, group_messages, active, revision FROM sys_envoy_channel ORDER BY envoy, integration',
-			params: []
-		},
-		{
-			text: 'SELECT id::text AS id, name, policies FROM sys_team ORDER BY name, id',
-			params: []
-		},
-		{
-			text: "SELECT id::text AS id, name, integration, owner, configuration FROM sys_integration WHERE integration = 'mcp' AND owner IS NULL ORDER BY name, id",
-			params: []
-		}
+		envoysSql(),
+		envoyChannelsSql(),
+		teamsSql(),
+		mcpInstancesSql()
 	]);
 	const has = { envoys: !!envoys?.rows.length, connections: !!connected?.rows.length };
 	const asStrings = (value: unknown): readonly string[] =>

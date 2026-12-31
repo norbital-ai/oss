@@ -35,6 +35,7 @@ import { infer_facility } from './agent/infer.ts';
 import { indexOf, route, sheetsOf, transcriptOf } from './agent/ingest.ts';
 import { attachmentMime } from '../protocol/attachments.ts';
 import { PATHS } from '../protocol/wire.ts';
+import { recordFileSql, storedFileSql } from './facilities.sql.ts';
 
 const BrowserSteps = Schema.Array(BrowserStepSchema);
 
@@ -88,19 +89,14 @@ const refOf = (row: FileRow): Json => ({
 	sha256: row.sha256
 });
 const stored_file = (db: TenantDbShape, id: string) =>
-	db
-		.one(FileRow, {
-			text: `SELECT id, name, mime, size, key, sha256, coalesce(field, '') AS field FROM sys_file WHERE id = $1`,
-			params: [id]
-		})
-		.pipe(
-			Effect.mapError(databaseFailure),
-			Effect.flatMap((row) =>
-				Option.isNone(row)
-					? Effect.fail(FacilityFailure.invalid(`no file '${id}'`))
-					: Effect.succeed(row.value)
-			)
-		);
+	db.one(FileRow, storedFileSql(id)).pipe(
+		Effect.mapError(databaseFailure),
+		Effect.flatMap((row) =>
+			Option.isNone(row)
+				? Effect.fail(FacilityFailure.invalid(`no file '${id}'`))
+				: Effect.succeed(row.value)
+		)
+	);
 
 const stored_bytes = ({ files }: Pick<FacilityPorts, 'files'>, row: FileRow) =>
 	files.get(row.key, LIMITS.storedFileBytes).pipe(Port.call('files', LIMITS.callMs.other));
@@ -193,20 +189,19 @@ const recordFile = (
 			now = new Date(nowMs).toISOString(),
 			id = uuidv7(nowMs);
 		yield* ports.db
-			.write({
-				text: `INSERT INTO sys_file (id, name, mime, size, key, sha256, field, created_at, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9)`,
-				params: [
+			.write(
+				recordFileSql({
 					id,
-					file.name,
-					file.mime,
-					blob.bytes,
-					blob.key,
-					blob.sha256,
-					file.for,
+					name: file.name,
+					mime: file.mime,
+					bytes: blob.bytes,
+					key: blob.key,
+					sha256: blob.sha256,
+					field: file.for,
 					now,
-					file.by ?? null
-				]
-			})
+					by: file.by ?? null
+				})
+			)
 			.pipe(Effect.mapError(databaseFailure));
 		return { id, name: file.name, mime: file.mime, bytes: blob.bytes, sha256: blob.sha256 };
 	});

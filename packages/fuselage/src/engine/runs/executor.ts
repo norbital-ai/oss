@@ -46,30 +46,29 @@ import {
 	RunEnds,
 	RunHandlers,
 	type AutomationJob,
-	type RunHandler
+	type RunHandler,
+	type ScheduleIntent
 } from '../services.ts';
 import { retryDelay } from '../queue.ts';
-import { caseSql, Chain } from '../write/sql.ts';
 import type { RunAttempt, RunError } from './attempt.ts';
 import { authored, type makeRunsEnded } from './ended.ts';
 import { effectImages, EffectInput } from './input.ts';
-import { DISABLED_ERROR_SQL, isDisabledSql } from './disabled.ts';
-import { ATTEMPT, continuedRun, goesOn, HEARTBEAT_MS, settledRun, TAKES } from './leases.kernel.ts';
+import {
+	continuedCommit,
+	interruptedCommit,
+	leaseSql,
+	settleCommit,
+	skippedCommit
+} from './executor.sql.ts';
+import { HEARTBEAT_MS, settledRun } from './leases.kernel.ts';
 import { QUEUED, type Ledger } from './ledger.ts';
 import { PRUNE, type makePruner } from './prune.ts';
 import { effectOf } from './queue.ts';
-import { liveTimerRecords, timerCurrent } from './timers.ts';
-import {
-	scheduleChanges,
-	scheduleKey,
-	scheduleWrite,
-	scheduleConflict,
-	staleSchedule
-} from './schedules.ts';
-import { inState, runPiece, type Row } from './rows.ts';
-import { duration, due_at, iso, self_schedule_due_at } from './time.ts';
+import { liveTimerRecords } from './timers.ts';
+import { scheduleKey, scheduleWrite, scheduleConflict, staleSchedule } from './schedules.ts';
+import type { Row } from './rows.ts';
+import { duration, due_at, iso, schedule_due_at, self_schedule_due_at } from './time.ts';
 import { LIMITS } from '../contracts.ts';
-export { RUN_LEASE_MS } from './leases.kernel.ts';
 
 /**
  * A run retries a transient failure, a write that lost a race and a read that changed under its attempt. The guest
@@ -145,20 +144,6 @@ function writerInput(
 		after: change.after === null ? null : shown(change.after)
 	}));
 }
-/** Row `s` is one of `rows`, held by the attempt this generation runs: each by its key, never a scan of the run table. */
-const heldBy = (c: Chain, rows: readonly Row[]): string => {
-	const held = c.p(
-		Object.fromEntries(rows.map((row) => [row.id, ATTEMPT.map((column) => row[column])]))
-	);
-	return [
-		inState(TAKES.held, 's.'),
-		`s.id = ANY(ARRAY(SELECT jsonb_object_keys(${held}::jsonb)))`,
-		...ATTEMPT.map((column, at) => `s.${column} = (${held}::jsonb->s.id->>${at})::int`)
-	].join(' AND ');
-};
-/** SQL over a held row `s`: what `decide` answers for its automation turned on or off. */
-const byOff = (decide: (off: boolean) => string): string =>
-	caseSql([['off', isDisabledSql('s.automation')]], (held) => decide(held.has('off')));
 /**
  * The runs that write or send a person their answer: none waits for the host's memory (`RunUnits`). A system agent's
  * turn does, once its conversation is known (`makeTurnRunner`).
@@ -203,28 +188,13 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 	) {
 		if (!ledger.written()) yield* ledger.record;
 		const at = iso(yield* Clock.currentTimeMillis);
-		const c = new Chain(),
-			atIso = `${c.p(at)}::timestamptz`,
-			error = `${c.p({ code: 'interrupted', message })}::jsonb`;
-		const set = (column: (state: 'running' | 'stopped') => string) =>
-			byOff((off) => column(goesOn('running', off)));
-		runPiece(
-			c,
-			'interrupted',
-			`UPDATE sys_run s SET
-				state = ${set((state) => `'${state}'`)},
-				key = ${set((state) => (state === 'stopped' ? 'NULL' : 's.key'))},
-				finished_at = ${set((state) => (state === 'stopped' ? atIso : 's.finished_at'))},
-				error = ${set((state) => (state === 'stopped' ? DISABLED_ERROR_SQL : error))}
-				WHERE ${heldBy(c, rows)}`,
-			{ returning: 's.id, s.state' }
-		);
+		const cut = interruptedCommit(rows, message, at);
 		const answer = yield* nativeCommit(
 			db.write,
 			live.publish,
-			c,
+			cut.chain,
 			Schema.Struct({ ...CapturedResult.fields, stopped: Schema.Array(Schema.String) }),
-			`(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM interrupted WHERE state = 'stopped') AS stopped`
+			cut.select
 		);
 		if (answer.stopped.length > 0) yield* PubSub.publish(ends, answer.stopped);
 	});
@@ -237,12 +207,8 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 			Effect.andThen(
 				Effect.forkScoped(
 					Effect.gen(function* () {
-						const c = new Chain();
 						yield* db
-							.write({
-								text: `UPDATE sys_run s SET started_at = ${c.p(iso(yield* Clock.currentTimeMillis))}::timestamptz WHERE ${heldBy(c, rows)}`,
-								params: c.params
-							})
+							.write(leaseSql(rows, iso(yield* Clock.currentTimeMillis)))
 							.pipe(
 								Effect.catch((cause) => Effect.logWarning('A run lease did not renew.', cause))
 							);
@@ -263,8 +229,8 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		const platformRetry = yield* registry.retry(head.automation),
 			policy = spec?.retry ?? Option.getOrUndefined(platformRetry);
 		const end = outcome.kind === 'ok' ? 'ok' : retriable(outcome) ? 'transient' : 'failed';
-		const settles = (off: boolean) => settledRun(end, head.attempts, policy?.attempts ?? 1, off);
-		const state = settles(false),
+		const attempts = policy?.attempts ?? 1;
+		const state = settledRun(end, head.attempts, attempts, false),
 			retry = state === 'queued';
 		const at = yield* Clock.currentTimeMillis,
 			jitter = 0.5 + (yield* Random.next);
@@ -315,58 +281,45 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 						state: retry ? 'queued' : 'failed',
 						...(error === null ? {} : { error })
 					};
-		const c = new Chain();
-		// only this attempt settles its row: a stopped run, or one its lease handed to a later attempt, stays as it is
-		const stateSql = c.p(state),
-			errorSql = `${c.p(error)}::jsonb`,
-			finishedSql = `${c.p(iso(at))}::timestamptz`,
-			dueSql = `coalesce(${c.p(due === null ? null : iso(due))}::timestamptz, s.due_at)`;
-		const set = (column: (state: ReturnType<typeof settledRun>) => string) =>
-			byOff((off) => column(settles(off)));
-		runPiece(
-			c,
-			'done',
-			`UPDATE sys_run s SET state = ${set((next) => (next === 'stopped' ? `'stopped'` : stateSql))}, key = ${set((next) => (next === 'stopped' ? 'NULL' : 's.key'))}, output = ${c.p(outcome.kind === 'ok' ? JSON.stringify(outcome.output) : null)}::jsonb, error = ${set((next) => (next === 'stopped' ? DISABLED_ERROR_SQL : errorSql))}, finished_at = ${set((next) => (next === 'queued' ? 'NULL' : finishedSql))}, due_at = ${set((next) => (next === 'stopped' ? 's.due_at' : dueSql))}, results = s.results || jsonb_build_array(${c.p(result)}::jsonb) WHERE ${heldBy(c, rows)}`,
-			{ returning: 's.id, s.state, s.due_at' }
-		);
 		let spinClamped = false;
 		const schedules = state === 'succeeded' ? job?.schedules : undefined;
+		/** When each staged schedule is due, a self-continuation's pace guarded. */
+		const dues = new Map<ScheduleIntent, number>();
+		for (const s of schedules ?? []) {
+			if (s.kind === 'cancel') continue;
+			const spinKey = `${s.automation}:${s.key ?? ''}`;
+			let schedDue =
+				s.self && s.key !== undefined && scheduleKey(s.automation, s.key) === head.run_key
+					? self_schedule_due_at(at, s.at, s.grainSeconds)
+					: schedule_due_at(at, s.at, s.grainSeconds);
+			if (s.self && head.cause === 'schedule' && schedDue - at < LIMITS.wakeSpin.gapMs) {
+				if (at >= pruneSpinsAt) {
+					for (const [key, times] of wakeSpins)
+						if ((times.at(-1) ?? 0) < at - LIMITS.wakeSpin.windowMs) wakeSpins.delete(key);
+					pruneSpinsAt = at + LIMITS.wakeSpin.windowMs;
+				}
+				const recent = (wakeSpins.get(spinKey) ?? []).filter(
+					(ts) => ts >= at - LIMITS.wakeSpin.windowMs
+				);
+				recent.push(at);
+				wakeSpins.set(spinKey, recent);
+				if (recent.length >= LIMITS.wakeSpin.limit) {
+					schedDue = at + LIMITS.wakeSpin.backoffMs;
+					spinClamped = true;
+				}
+			} else if (s.self) {
+				wakeSpins.delete(spinKey);
+			}
+			dues.set(s, schedDue);
+		}
 		const admitted = 'EXISTS (SELECT 1 FROM done)';
-		if (schedules?.length && head.trigger?.kind === 'system' && head.trigger.cause === 'time')
-			c.assert(
-				timerCurrent(c, { id: head.id, attempt: head.attempts, records: head.trigger.records }),
-				'fingerprint',
-				null,
-				admitted
-			);
-		const next = schedules?.length
-			? scheduleChanges(c, schedules, at, admitted, (s, due) => {
-					const spinKey = `${s.automation}:${s.key ?? ''}`;
-					let schedDue =
-						s.self && s.key !== undefined && scheduleKey(s.automation, s.key) === head.run_key
-							? self_schedule_due_at(at, s.at, s.grainSeconds)
-							: due;
-					if (s.self && head.cause === 'schedule' && schedDue - at < LIMITS.wakeSpin.gapMs) {
-						if (at >= pruneSpinsAt) {
-							for (const [key, times] of wakeSpins)
-								if ((times.at(-1) ?? 0) < at - LIMITS.wakeSpin.windowMs) wakeSpins.delete(key);
-							pruneSpinsAt = at + LIMITS.wakeSpin.windowMs;
-						}
-						const recent = (wakeSpins.get(spinKey) ?? []).filter(
-							(ts) => ts >= at - LIMITS.wakeSpin.windowMs
-						);
-						recent.push(at);
-						wakeSpins.set(spinKey, recent);
-						if (recent.length >= LIMITS.wakeSpin.limit) {
-							schedDue = at + LIMITS.wakeSpin.backoffMs;
-							spinClamped = true;
-						}
-					} else if (s.self) {
-						wakeSpins.delete(spinKey);
-					}
-					return schedDue;
-				})
-			: undefined;
+		const done = settleCommit(
+			rows,
+			head,
+			outcome,
+			{ end, attempts, at, due, error, result, schedules, dues },
+			admitted
+		);
 		if (spinClamped) {
 			yield* logs.write({
 				severity: 'warn',
@@ -377,18 +330,17 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		const rawCommit: Effect.Effect<
 			typeof CapturedResult.Type & { readonly next_queued: string | null | undefined },
 			DbError | FuselageError
-		> =
-			next === undefined
-				? nativeCommit(db.write, live.publish, c, CapturedResult).pipe(
-						Effect.map((r) => ({ ...r, next_queued: undefined }))
-					)
-				: nativeCommit(
-						scheduleWrite(c, db, job?.scheduleReads, admitted),
-						live.publish,
-						c,
-						SettledWithNext,
-						`${next}::text AS next_queued`
-					);
+		> = !schedules?.length
+			? nativeCommit(db.write, live.publish, done.chain, CapturedResult).pipe(
+					Effect.map((r) => ({ ...r, next_queued: undefined }))
+				)
+			: nativeCommit(
+					scheduleWrite(done.chain, db, job?.scheduleReads, admitted),
+					live.publish,
+					done.chain,
+					SettledWithNext,
+					done.select
+				);
 		const commit = rawCommit.pipe(
 			Effect.retry({ schedule: Schedule.exponential('1 second'), times: 4, while: is_transient })
 		);
@@ -454,30 +406,13 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		rows: readonly Row[]
 	) {
 		const at = yield* Clock.currentTimeMillis;
-		const c = new Chain(),
-			atIso = `${c.p(iso(at))}::timestamptz`;
-		const set = (column: (next: ReturnType<typeof continuedRun>) => string) =>
-			byOff((off) => column(continuedRun(off)));
-		runPiece(
-			c,
-			'continued',
-			`UPDATE sys_run s SET
-				state = ${set((next) => `'${next.state}'`)},
-				key = ${set((next) => (next.state === 'stopped' ? 'NULL' : 's.key'))},
-				attempts = ${set((next) => (next.attempts === 'kept' ? 's.attempts' : String(next.attempts)))},
-				started_at = ${set((next) => (next.state === 'stopped' ? 's.started_at' : 'NULL'))},
-				finished_at = ${set((next) => (next.state === 'stopped' ? atIso : 'NULL'))},
-				error = ${set((next) => (next.state === 'stopped' ? DISABLED_ERROR_SQL : 's.error'))},
-				due_at = ${set((next) => (next.state === 'stopped' ? 's.due_at' : atIso))}
-			WHERE ${heldBy(c, rows)}`,
-			{ returning: 's.id, s.state' }
-		);
+		const continued = continuedCommit(rows, iso(at));
 		const answer = yield* nativeCommit(
 			db.write,
 			live.publish,
-			c,
+			continued.chain,
 			Schema.Struct({ ...CapturedResult.fields, stopped: Schema.Array(Schema.String) }),
-			`(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM continued WHERE state = 'stopped') AS stopped`
+			continued.select
 		).pipe(
 			Effect.retry({ schedule: Schedule.exponential('1 second'), times: 4, while: is_transient }),
 			Effect.catch((cause) =>
@@ -510,15 +445,8 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 			if (first.trigger?.kind === 'system' && first.trigger.cause === 'time') {
 				const records = yield* liveTimerRecords(db, first.id, first.attempts);
 				if (records.length === 0) {
-					const c = new Chain();
-					runPiece(
-						c,
-						'skipped',
-						`UPDATE sys_run s SET state='skipped',
-						finished_at=${c.p(iso(yield* Clock.currentTimeMillis))}::timestamptz
-						WHERE ${heldBy(c, rows)}`
-					);
-					const skipped = yield* nativeCommit(db.write, live.publish, c, CapturedResult);
+					const skip = skippedCommit(rows, iso(yield* Clock.currentTimeMillis));
+					const skipped = yield* nativeCommit(db.write, live.publish, skip.chain, CapturedResult);
 					if (skipped.captured.length) yield* PubSub.publish(ends, [first.id]);
 					return [];
 				}

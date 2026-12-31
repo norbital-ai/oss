@@ -3,12 +3,12 @@ import { Effect, Option, Predicate, Schema } from 'effect';
 
 import { equal_json } from '@norbital-ai/store/kind';
 import {
-	argument_list,
 	catalog_for,
 	decode_cursor_payload,
 	exposure_of,
 	default_fields,
 	I18N_COLUMN,
+	standing,
 	type Catalog,
 	type Pred,
 	type SelectIR,
@@ -25,7 +25,7 @@ import {
 	type RowData
 } from '../contracts.ts';
 import type { EngineManifest } from '../manifest.ts';
-import { canRead, evaluate, type EvalEnv } from './eval.ts';
+import { evaluate, judging } from './eval.ts';
 import { readPredicates } from '../access/authority.ts';
 import { readTargets, sortTargets } from './engine.ts';
 import {
@@ -206,44 +206,6 @@ const newest =
 		}
 		return rows.length;
 	};
-function decidable(cat: Catalog, model: string, p: Pred): boolean {
-	switch (p.t) {
-		case 'and':
-		case 'or':
-			return p.of.every((part) => decidable(cat, model, part));
-		case 'not':
-			return decidable(cat, model, p.of);
-		case 'one':
-		case 'many':
-		case 'count':
-		case 'agg':
-		case 'geo':
-		case 'period':
-		case 'bound':
-		case 'path':
-		case 'each':
-		case 'arm':
-		case 'search':
-		case 'similar':
-		case 'sync':
-			return false;
-		case 'const':
-			return true;
-		case 'cmp':
-			if (
-				p.op !== 'eq' &&
-				p.op !== 'ne' &&
-				cat.models.get(model)?.fields.get(p.field)?.pg === 'text'
-			)
-				return false;
-			return !p.field.includes('.') && !(p.arg._tag === 'Field' && p.arg.field.includes('.'));
-		case 'in':
-			return !p.field.includes('.') && (argument_list(p.args) || p.args._tag !== 'Member');
-		default:
-			return !p.field.includes('.');
-	}
-}
-
 /** Whether `p` reads `model`'s own table again (a relation back to it, a similarity): another row of it can decide a row. */
 export const rereads = (p: Pred, model: string): boolean => {
 	switch (p.t) {
@@ -308,13 +270,13 @@ export class ViewCompiler {
 		const syncs = where === undefined ? [] : syncsIn(where);
 		const decide = (where: Pred | undefined) => {
 			const unknown =
-				(where !== undefined && !decidable(cat, model, where)) ||
-				predicates?.some((p) => !decidable(cat, model, p));
+				(where !== undefined && standing(cat.models, model, where) !== 'exact') ||
+				predicates?.some((p) => standing(cat.models, model, p) !== 'exact');
 			return (row: RowData, bindings: Bindings): boolean | undefined => {
 				if (unknown) return undefined;
-				const env: EvalEnv = { cat, bindings, authority };
+				const env = judging(cat, bindings, authority);
 				return (
-					canRead(env, model, row, query ?? 'default') &&
+					(predicates === undefined || predicates.some((p) => evaluate(env, model, p, row))) &&
 					(where === undefined || evaluate(env, model, where, row))
 				);
 			};

@@ -3,23 +3,27 @@
 import { Effect, Schema } from 'effect';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { Authority } from '../contracts.ts';
-import { post as postMessage } from '../conversations/store.ts';
-import { capturePiece } from '../db/captured.ts';
-import { sql } from '../db/sql.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import type { Ai } from '../ports.ts';
-import { runPiece } from '../runs/rows.ts';
 import type { AgentsShape } from '../services.ts';
-import { Chain } from '../write/sql.ts';
 import { servesModel } from './ai.ts';
 import type { Commit } from './commit.ts';
 import { bound, restOf } from './context.ts';
+import {
+	archiveSql,
+	discardPlanSql,
+	familySql,
+	modelSql,
+	noticeCommit,
+	removeChain,
+	removeMessagesSql,
+	startPlanSql
+} from './conversation-commands.sql.ts';
 import { j } from './json.ts';
 import type { AgentStore } from './messages.ts';
 import type { Queue } from './queue.ts';
 import type { RunningTurns } from './running-turns.ts';
 import { AgentRefusal, type As, type Plan } from './schema.ts';
-import { TURN_RUN } from './turns.ts';
 
 type ConversationCommandsDeps = {
 	readonly db: TenantDbShape;
@@ -39,24 +43,8 @@ export const makeConversationCommands = (deps: ConversationCommandsDeps) => {
 		yield* store.conversation(o.conversation);
 		// a host's notice (a finished job's whole result among them) enters the transcript bounded, the whole kept
 		const text = bound(o.text, restOf(o.id));
-		const chain = new Chain();
-		const [row] = yield* store.messageStatement(
-			chain,
-			postMessage(
-				chain,
-				{
-					conversation: o.conversation,
-					role: 'system',
-					content: { text },
-					text,
-					state: 'queued',
-					mode: 'agent',
-					as: o.as ?? null,
-					meta: { tag: 'note', notice: o.id, ...(text === o.text ? {} : { full: o.text }) }
-				},
-				`NOT EXISTS (SELECT 1 FROM sys_message WHERE conversation = ${chain.p(o.conversation)} AND meta->>'notice' = ${chain.p(o.id)})`
-			)
-		);
+		const { chain, source } = noticeCommit(o, text);
+		const [row] = yield* store.messageStatement(chain, source);
 		if (row === undefined) return false;
 		yield* begin(o.conversation);
 		return true;
@@ -94,24 +82,21 @@ export const makeConversationCommands = (deps: ConversationCommandsDeps) => {
 				Effect.mapError((error) => FuselageError.make(error.kind, 'facility', error.message, error))
 			));
 		if (!served) return yield* new AgentRefusal({ message: `the host runs no model '${model}'` });
-		yield* store.setConv(id, 'model = $2', model);
+		yield* store.convChanged(modelSql(id, model));
 	});
 
 	/** The plan starts at the transcript as it stands: its verifier reads what came after. */
 	const execute_plan = Effect.fn('Agents.execute_plan')(function* (id: string, as: As) {
 		const { plan } = yield* store.conversation(id);
 		if (plan === null) return yield* new AgentRefusal({ message: 'there is no plan to execute' });
-		yield* store.setConv(
-			id,
-			`plan = $2::jsonb || jsonb_build_object('checkpoint',
-				(SELECT coalesce(max(m.seq), 0) FROM sys_message m WHERE m.conversation = c.id))`,
-			j({ ...plan, status: 'active', verdicts: 0 } satisfies Plan)
+		yield* store.convChanged(
+			startPlanSql(id, j({ ...plan, status: 'active', verdicts: 0 } satisfies Plan))
 		);
 		yield* queue.post({ conversation: id, as, text: 'Execute the plan.', mode: 'agent' });
 		return yield* turns.drain(id);
 	});
 
-	const discard_plan = (id: string) => store.setConv(id, 'plan = NULL').pipe(Effect.asVoid);
+	const discard_plan = (id: string) => store.convChanged(discardPlanSql(id)).pipe(Effect.asVoid);
 
 	const owned = Effect.fn('Agents.ownedInApp')(function* (
 		id: string,
@@ -129,7 +114,7 @@ export const makeConversationCommands = (deps: ConversationCommandsDeps) => {
 		by: Authority
 	) {
 		yield* owned(id, by, 'archives');
-		yield* store.setConv(id, `archived_at = ${archived ? 'now()' : 'NULL'}`);
+		yield* store.convChanged(archiveSql(id, archived));
 	});
 
 	/**
@@ -138,27 +123,10 @@ export const makeConversationCommands = (deps: ConversationCommandsDeps) => {
 	 */
 	const remove = Effect.fn('Agents.remove')(function* (id: string, by: Authority) {
 		yield* owned(id, by, 'deletes');
-		const family = yield* db.rows(
-			Schema.Struct({ id: Schema.String }),
-			sql('SELECT id FROM sys_conversation WHERE id = $1 OR parent = $1', id)
-		);
+		const family = yield* db.rows(Schema.Struct({ id: Schema.String }), familySql(id));
 		for (const member of family) yield* turns.interrupt(member.id);
-		const gone = 'IN (SELECT id FROM sys_conversation WHERE id = $1 OR parent = $1)';
-		yield* store.changed(sql(`DELETE FROM sys_message m WHERE conversation ${gone}`, id));
-		const chain = new Chain();
-		chain.params.push(id);
-		runPiece(
-			chain,
-			'unqueued',
-			`DELETE FROM sys_run WHERE automation = '${TURN_RUN}' AND state = 'queued' AND input->>'conversation' ${gone}`
-		);
-		capturePiece(
-			chain,
-			'removed',
-			'sys_conversation',
-			'DELETE FROM sys_conversation WHERE id = $1 OR parent = $1'
-		);
-		yield* commit(chain);
+		yield* store.changed(removeMessagesSql(id));
+		yield* commit(removeChain(id));
 	});
 
 	return { notify, resume, set_model, execute_plan, discard_plan, archive, remove };

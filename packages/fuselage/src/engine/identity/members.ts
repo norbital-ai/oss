@@ -13,27 +13,42 @@ import type { Item } from '../write/flatten.ts';
 import { refused } from '../write/shared.ts';
 import { IdentityRefusal, type EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
+import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import { ADDRESS_HINT, digits, parse_address, type Address } from './address.ts';
 import { writerOf } from '../runs/queue.ts';
-import { Chain } from '../write/sql.ts';
 import {
 	identityPort,
 	identityRow,
 	InvitationSchema,
-	acceptPieces,
 	by,
-	identityHistory,
-	identityPiece,
-	jsonb,
 	refuse,
 	requireAdmin,
 	sha256,
-	SIGNUP_KEY,
-	IdentityStatement,
-	type IdentityHost
+	type IdentityHost,
+	type IdentityStatement
 } from './session.ts';
 import { accessSettings } from './settings.ts';
+import {
+	acceptCommit,
+	addressesSql,
+	confirmEmailCommit,
+	emailChangeSql,
+	endAllSessionsCommit,
+	endSessionsCommit,
+	invitationSql,
+	inviteCommit,
+	issueKeyCommit,
+	keyUsedCommit,
+	localeSql,
+	memberNameSql,
+	offeredSql,
+	presentedKeySql,
+	resendCommit,
+	revokeInvitationCommit,
+	revokeKeyCommit,
+	rotateKeyCommit,
+	signupCommit
+} from './members.sql.ts';
 const DAY = 24 * 3600000;
 function write<A extends typeof CapturedResult.Type>(
 	h: IdentityHost,
@@ -105,7 +120,7 @@ const noTeam =
 			: error;
 // ── invitations ──
 /** An invitation names its person by email, by mobile number (international form), or both; the link goes to each. */
-type InviteInput = {
+export type InviteInput = {
 	email?: string;
 	phone?: string;
 	team?: string;
@@ -237,26 +252,14 @@ export const inviteMany = Effect.fn('Fuselage.inviteMany')(function* (
 		prepared.push({ input, to, id: yield* h.crypto.uuidV7() });
 	}
 	const now = yield* h.now,
-		s = new IdentityStatement(),
 		inviteMs = (yield* accessSettings(h.db)).invitation_days * DAY;
-	const values = prepared.map(
-		({
-			input,
-			to,
-			id
-		}) => `(${s.p(id)}, ${s.p(to.find((a) => a.kind === 'email')?.value ?? null)}, ${s.p(to.find((a) => a.kind === 'phone')?.value ?? null)},
-		${s.p(input.team ?? null)}, ${s.p(input.external === true)}, ${s.p(jsonb(input.party))}::jsonb,
-		${s.p(auth.actor.kind === 'member' ? auth.actor.id : null)}, ${s.p(new Date(now.getTime() + inviteMs).toISOString())}::timestamptz)`
+	const invited = inviteCommit(
+		prepared,
+		auth.actor.kind === 'member' ? auth.actor.id : null,
+		new Date(now.getTime() + inviteMs),
+		{ now, by: by(auth), depth: writerOf(auth).depth, writes: h.writes }
 	);
-	identityPiece(
-		s,
-		'ins',
-		'sys_invitation',
-		`INSERT INTO sys_invitation (id, email, phone, team, external, party, invited_by, expires_at)
-	VALUES ${values.join(',')}`
-	);
-	identityHistory(s, 'sys_invitation', 'ins', now, by(auth), h.writes, writerOf(auth).depth);
-	yield* write(h, s, CapturedResult).pipe(
+	yield* write(h, invited.chain, CapturedResult).pipe(
 		Effect.mapError(noTeam(...inputs.map((input) => input.team)))
 	);
 	const failed: string[] = [];
@@ -277,12 +280,7 @@ export const inspectInvitation = Effect.fn('Fuselage.inspectInvitation')(functio
 	h: IdentityHost,
 	id: string
 ) {
-	const [rows] = yield* h.db.read([
-		{
-			text: 'SELECT email, phone, team, external, expires_at, accepted_at, revoked_at FROM sys_invitation WHERE id = $1',
-			params: [id]
-		}
-	]);
+	const [rows] = yield* h.db.read([invitationSql(id)]);
 	if (rows === undefined)
 		return yield* FuselageError.make(
 			'corrupt',
@@ -326,13 +324,7 @@ export const acceptInvitation = Effect.fn('Fuselage.acceptInvitation')(function*
 	id: string
 ) {
 	const now = yield* h.now;
-	const [invs, users] = yield* h.db.read([
-		{
-			text: 'SELECT id, email, phone, team, external, party, expires_at, accepted_at, revoked_at FROM sys_invitation WHERE id = $1',
-			params: [id]
-		},
-		{ text: 'SELECT email, phone FROM sys_user WHERE id = $1 AND active', params: [session.user] }
-	]);
+	const [invs, users] = yield* h.db.read([offeredSql(id), addressesSql(session.user)]);
 	if (invs === undefined || users === undefined)
 		return yield* FuselageError.make(
 			'corrupt',
@@ -371,9 +363,8 @@ export const acceptInvitation = Effect.fn('Fuselage.acceptInvitation')(function*
 		Date.parse(inv.expires_at) <= now.getTime()
 	)
 		return yield* Effect.fail(refuse('expired', 'This invitation has expired.'));
-	const s = new IdentityStatement();
-	acceptPieces(s, inv, session.user, now, 'true', false, h.writes);
-	const result = yield* write(h, s, CapturedResult);
+	const accepted = acceptCommit(inv, session.user, now, h.writes);
+	const result = yield* write(h, accepted.chain, CapturedResult);
 	if (!result.captured.some((row) => row.model === 'sys_user'))
 		return yield* Effect.fail(refuse('expired', 'This invitation has expired.'));
 	return null;
@@ -384,17 +375,14 @@ export const revokeInvitation = Effect.fn('Fuselage.revokeInvitation')(function*
 	id: string
 ) {
 	yield* requireAdmin(auth);
-	const s = new IdentityStatement(),
-		now = yield* h.now;
-	identityPiece(
-		s,
-		'u',
-		'sys_invitation',
-		`UPDATE sys_invitation SET revoked_at = ${s.p(now.toISOString())}::timestamptz, revision = revision + 1
-	WHERE id = ${s.p(id)} AND accepted_at IS NULL AND revoked_at IS NULL`
-	);
-	identityHistory(s, 'sys_invitation', 'u', now, by(auth), h.writes, writerOf(auth).depth);
-	const result = yield* write(h, s, CapturedResult);
+	const now = yield* h.now;
+	const revoked = revokeInvitationCommit(id, {
+		now,
+		by: by(auth),
+		depth: writerOf(auth).depth,
+		writes: h.writes
+	});
+	const result = yield* write(h, revoked.chain, CapturedResult);
 	if (result.captured.length === 0)
 		return yield* Effect.fail(refuse('not_found', 'No open invitation.'));
 	return null;
@@ -409,27 +397,24 @@ export const resendInvitation = Effect.fn('Fuselage.resendInvitation')(function*
 	id: string
 ) {
 	yield* requireAdmin(auth);
-	const s = new IdentityStatement(),
-		now = yield* h.now,
+	const now = yield* h.now,
 		inviteMs = (yield* accessSettings(h.db)).invitation_days * DAY;
-	identityPiece(
-		s,
-		'u',
-		'sys_invitation',
-		`UPDATE sys_invitation SET expires_at = ${s.p(new Date(now.getTime() + inviteMs).toISOString())}::timestamptz, revision = revision + 1
-	WHERE id = ${s.p(id)} AND accepted_at IS NULL AND revoked_at IS NULL`
-	);
-	identityHistory(s, 'sys_invitation', 'u', now, by(auth), h.writes, writerOf(auth).depth);
+	const resent = resendCommit(id, new Date(now.getTime() + inviteMs), {
+		now,
+		by: by(auth),
+		depth: writerOf(auth).depth,
+		writes: h.writes
+	});
 	const result = yield* write(
 		h,
-		s,
+		resent.chain,
 		Schema.Struct({
 			...CapturedResult.fields,
 			rows: Schema.Array(
 				Schema.Struct({ email: Schema.NullOr(Schema.String), phone: Schema.NullOr(Schema.String) })
 			)
 		}),
-		"(SELECT coalesce(jsonb_agg(jsonb_build_object('email', n->>'email', 'phone', n->>'phone')), '[]'::jsonb) FROM u) AS rows"
+		resent.select
 	);
 	const row = result.rows[0];
 	if (row === undefined) return yield* Effect.fail(refuse('not_found', 'No open invitation.'));
@@ -450,14 +435,7 @@ export const setSignup = Effect.fn('Fuselage.setSignup')(function* (
 	yield* requireAdmin(auth);
 	if (h.signup === undefined)
 		return yield* Effect.fail(refuse('not_found', 'This workspace declares no sign-up.'));
-	const s = new IdentityStatement();
-	s.cte(
-		'signup',
-		open
-			? `DELETE FROM sys_config WHERE key = '${SIGNUP_KEY}' RETURNING key`
-			: `INSERT INTO sys_config (key, value) VALUES ('${SIGNUP_KEY}', 'closed') ON CONFLICT (key) DO UPDATE SET value = 'closed' RETURNING key`
-	);
-	yield* nativeCommit(h.db.write, h.publication, s, CapturedResult);
+	yield* nativeCommit(h.db.write, h.publication, signupCommit(open).chain, CapturedResult);
 	return null;
 });
 /**
@@ -470,15 +448,12 @@ export const endSessions = Effect.fn('Fuselage.endSessions')(function* (
 	user: string
 ) {
 	yield* requireAdmin(auth);
-	const s = new IdentityStatement(auth.actor),
-		u = s.p(user);
-	capturePiece(s, 'sessions', 'sys_session', `DELETE FROM sys_session WHERE "user" = ${u}`);
-	s.cte('push', `DELETE FROM fus_push_subscriptions WHERE "user" = ${u}`);
+	const signedOut = endSessionsCommit(auth.actor, user);
 	const { found } = yield* write(
 		h,
-		s,
+		signedOut.chain,
 		Schema.Struct({ ...CapturedResult.fields, found: Schema.Boolean }),
-		`EXISTS (SELECT 1 FROM sys_user WHERE id = ${u} AND kind <> 'anonymous') AS found`
+		signedOut.select
 	);
 	if (!found) return yield* Effect.fail(refuse('not_found', 'No such member.'));
 	return null;
@@ -493,26 +468,15 @@ export const endAllSessions = Effect.fn('Fuselage.endAllSessions')(function* (
 	keepToken?: string | null
 ) {
 	yield* requireAdmin(auth);
-	const s = new IdentityStatement(auth.actor);
-	const keepHash = keepToken == null || keepToken === '' ? null : sha256(keepToken);
-	const kept = keepHash === null ? '' : ` AND token_hash <> ${s.p(keepHash)}`;
-	capturePiece(
-		s,
-		'sessions',
-		'sys_session',
-		`DELETE FROM sys_session WHERE via <> 'anonymous'${kept}`
-	);
-	s.cte(
-		'push',
-		keepHash === null
-			? `DELETE FROM fus_push_subscriptions`
-			: `DELETE FROM fus_push_subscriptions WHERE "user" NOT IN (SELECT "user" FROM sys_session WHERE token_hash = ${s.p(keepHash)})`
+	const signedOut = endAllSessionsCommit(
+		auth.actor,
+		keepToken == null || keepToken === '' ? null : sha256(keepToken)
 	);
 	const { ended } = yield* write(
 		h,
-		s,
+		signedOut.chain,
 		Schema.Struct({ ...CapturedResult.fields, ended: Schema.Int }),
-		`(SELECT count(*)::int FROM sessions) AS ended`
+		signedOut.select
 	);
 	return { ended };
 });
@@ -708,26 +672,19 @@ export const deliverEmailChange = Effect.fn('Fuselage.deliverEmailChange')(funct
 	tokenSecret: string
 ) {
 	const link = under(h.public_url, `/verify-email/${encodeURIComponent(`${user}.${tokenSecret}`)}`);
-	const recipientLocale = yield* h.db
-		.read([
-			{
-				text: `SELECT preferences->>'locale' AS locale FROM sys_user WHERE id = $1`,
-				params: [user]
-			}
-		])
-		.pipe(
-			Effect.flatMap(([rows]) =>
-				identityRow(
-					Schema.UndefinedOr(Schema.Struct({ locale: Schema.NullOr(Schema.String) })),
-					rows?.rows[0]
-				)
-			),
-			Effect.map((row) => row?.locale ?? null),
-			Effect.tapError((cause) =>
-				Effect.logWarning('Failed to read member locale for email change', cause)
-			),
-			Effect.catch(() => Effect.succeed(null))
-		);
+	const recipientLocale = yield* h.db.read([localeSql(user)]).pipe(
+		Effect.flatMap(([rows]) =>
+			identityRow(
+				Schema.UndefinedOr(Schema.Struct({ locale: Schema.NullOr(Schema.String) })),
+				rows?.rows[0]
+			)
+		),
+		Effect.map((row) => row?.locale ?? null),
+		Effect.tapError((cause) =>
+			Effect.logWarning('Failed to read member locale for email change', cause)
+		),
+		Effect.catch(() => Effect.succeed(null))
+	);
 	const zh = isZhLocale(recipientLocale ?? h.locale);
 	const sent = yield* identityPort('email', h.mail, LIMITS.callMs.other, (mail, signal) =>
 		mail.send(
@@ -755,13 +712,7 @@ export const inspectEmailChange = Effect.fn('Fuselage.inspectEmailChange')(funct
 	const parsed = parseEmailChangeToken(token);
 	if (parsed === null) return null;
 	const key = `${EMAIL_CHANGE_PREFIX}${parsed.user}`;
-	const [configs, users] = yield* h.db.read([
-		{ text: 'SELECT value FROM sys_config WHERE key = $1', params: [key] },
-		{
-			text: `SELECT name FROM sys_user WHERE id = $1 AND kind <> 'anonymous'`,
-			params: [parsed.user]
-		}
-	]);
+	const [configs, users] = yield* h.db.read([emailChangeSql(key), memberNameSql(parsed.user)]);
 	const raw = yield* identityRow(
 		Schema.UndefinedOr(Schema.Struct({ value: Schema.String })),
 		configs?.rows[0]
@@ -789,9 +740,7 @@ export const confirmEmailChange = Effect.fn('Fuselage.confirmEmailChange')(funct
 			refuse('not_found', 'This verification link is invalid or already used.')
 		);
 	const key = `${EMAIL_CHANGE_PREFIX}${parsed.user}`;
-	const [configs] = yield* h.db.read([
-		{ text: 'SELECT value FROM sys_config WHERE key = $1', params: [key] }
-	]);
+	const [configs] = yield* h.db.read([emailChangeSql(key)]);
 	const raw = yield* identityRow(
 		Schema.UndefinedOr(Schema.Struct({ value: Schema.String })),
 		configs?.rows[0]
@@ -808,20 +757,8 @@ export const confirmEmailChange = Effect.fn('Fuselage.confirmEmailChange')(funct
 	const now = yield* h.now;
 	if (Date.parse(pending.value.expires_at) <= now.getTime())
 		return yield* Effect.fail(refuse('expired', 'This verification link has expired.'));
-	const s = new IdentityStatement();
-	identityPiece(
-		s,
-		'u',
-		'sys_user',
-		`UPDATE sys_user SET email = ${s.p(pending.value.email)}, revision = revision + 1
-		WHERE id = ${s.p(parsed.user)} AND kind <> 'anonymous'`
-	);
-	identityHistory(s, 'sys_user', 'u', now, `member:${parsed.user}`, h.writes, 0);
-	s.cte(
-		'clear',
-		`DELETE FROM sys_config WHERE key = ${s.p(key)} AND EXISTS (SELECT 1 FROM u) RETURNING key`
-	);
-	const result = yield* write(h, s, CapturedResult).pipe(
+	const confirmed = confirmEmailCommit(parsed.user, pending.value.email, key, now, h.writes);
+	const result = yield* write(h, confirmed.chain, CapturedResult).pipe(
 		Effect.catch((e) =>
 			e instanceof DbError && e.sqlstate === '23505'
 				? Effect.fail(refuse('check', 'Another member already uses this email address.'))
@@ -845,15 +782,8 @@ export const issueKey = Effect.fn('Fuselage.issueKey')(function* (
 	const id = yield* h.crypto.uuidV7(),
 		prefix = prefixOf(),
 		key = `nbk_${prefix}_${secret()}`,
-		s = new IdentityStatement(auth.actor);
-	capturePiece(
-		s,
-		'issued',
-		'sys_api_key',
-		`INSERT INTO sys_api_key (id, name, prefix, hash, team, created_by)
-	VALUES (${s.p(id)}, ${s.p(name)}, ${s.p(prefix)}, ${s.p(sha256(key))}, ${s.p(team)}, ${s.p(auth.actor.kind === 'member' ? auth.actor.id : null)})`
-	);
-	yield* write(h, s, CapturedResult).pipe(Effect.mapError(noTeam(team)));
+		issued = issueKeyCommit(auth.actor, { id, name, prefix, hash: sha256(key), team });
+	yield* write(h, issued.chain, CapturedResult).pipe(Effect.mapError(noTeam(team)));
 	return { id, key };
 });
 /** A new secret under the same principal; the revision moves, so a cached Authority for the old one is never hit. */
@@ -865,15 +795,8 @@ export const rotateKey = Effect.fn('Fuselage.rotateKey')(function* (
 	yield* requireAdmin(auth);
 	const prefix = prefixOf(),
 		key = `nbk_${prefix}_${secret()}`,
-		s = new IdentityStatement(auth.actor);
-	capturePiece(
-		s,
-		'rotated',
-		'sys_api_key',
-		`UPDATE sys_api_key SET prefix = ${s.p(prefix)}, hash = ${s.p(sha256(key))}, revision = revision + 1
-	WHERE id = ${s.p(id)} AND revoked_at IS NULL`
-	);
-	const result = yield* write(h, s, CapturedResult);
+		rotated = rotateKeyCommit(auth.actor, id, prefix, sha256(key));
+	const result = yield* write(h, rotated.chain, CapturedResult);
 	if (result.captured.length === 0) return yield* Effect.fail(refuse('not_found', 'No such key.'));
 	return { key };
 });
@@ -883,15 +806,8 @@ export const revokeKey = Effect.fn('Fuselage.revokeKey')(function* (
 	id: string
 ) {
 	yield* requireAdmin(auth);
-	const s = new IdentityStatement(auth.actor);
-	capturePiece(
-		s,
-		'revoked',
-		'sys_api_key',
-		`UPDATE sys_api_key SET revoked_at = ${s.p((yield* h.now).toISOString())}::timestamptz, revision = revision + 1
-	WHERE id = ${s.p(id)} AND revoked_at IS NULL`
-	);
-	const result = yield* write(h, s, CapturedResult);
+	const revoked = revokeKeyCommit(auth.actor, id, yield* h.now);
+	const result = yield* write(h, revoked.chain, CapturedResult);
 	if (result.captured.length === 0) return yield* Effect.fail(refuse('not_found', 'No such key.'));
 	return null;
 });
@@ -906,12 +822,7 @@ export const authenticateKey = Effect.fn('Fuselage.authenticateKey')(function* (
 ) {
 	const prefix = /^nbk_([0-9a-f]{12})_[A-Za-z0-9_-]{43}$/.exec(bearer)?.[1];
 	if (prefix === undefined) return null;
-	const [rows] = yield* h.db.read([
-		{
-			text: 'SELECT id, hash, last_used_at FROM sys_api_key WHERE prefix = $1 AND revoked_at IS NULL',
-			params: [prefix]
-		}
-	]);
+	const [rows] = yield* h.db.read([presentedKeySql(prefix)]);
 	if (rows === undefined)
 		return yield* FuselageError.make(
 			'corrupt',
@@ -936,13 +847,6 @@ export const authenticateKey = Effect.fn('Fuselage.authenticateKey')(function* (
 /** Records that a key signed a request, at most once a day: its revision stays, so nothing its holder has open ends. */
 export const keyUsed = Effect.fn('Fuselage.keyUsed')(function* (h: IdentityHost, id: string) {
 	const at = yield* h.now,
-		c = new Chain();
-	capturePiece(
-		c,
-		'used',
-		'sys_api_key',
-		`UPDATE sys_api_key SET last_used_at = ${c.p(at.toISOString())}::timestamptz
-	WHERE id = ${c.p(id)} AND (last_used_at IS NULL OR last_used_at <= ${c.p(new Date(at.getTime() - KEY_USE_MS).toISOString())}::timestamptz)`
-	);
-	yield* nativeCommit(h.db.write, h.publication, c, CapturedResult);
+		used = keyUsedCommit(id, at, new Date(at.getTime() - KEY_USE_MS));
+	yield* nativeCommit(h.db.write, h.publication, used.chain, CapturedResult);
 });

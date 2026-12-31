@@ -11,10 +11,10 @@ import type { EngineError } from '../errors.ts';
 import { FuselageError, from_store } from '../../protocol/errors.ts';
 import { layered, type EngineManifest } from '../manifest.ts';
 import { SYSTEM } from '../../system/index.ts';
-import { grant_sql, type Catalog, type Pred } from '@norbital-ai/store';
+import { grant_sql, type Catalog, type JudgeEnv, type Pred } from '@norbital-ai/store';
 import { admitMove, readPredicates, sync_owned } from '../access/authority.ts';
 import { catalog_of, toPred } from '../access/pred.ts';
-import { evaluate, type EvalEnv } from '../query/eval.ts';
+import { evaluate, judging } from '../query/eval.ts';
 import { resolverOf } from '../query/reader.ts';
 import { holders } from '../approvals/lock.ts';
 import type { Write } from '../write/commit.ts';
@@ -22,7 +22,7 @@ import { k, opened, readRows, stateField, type Probe } from '../write/act.ts';
 
 /** Whether a lock holds the row: without fields, for deletion; an update, for the fields it changes. */
 const modelLock = Effect.fnUntraced(function* (
-	env: EvalEnv,
+	env: JudgeEnv,
 	m: EngineManifest,
 	model: string,
 	row: RowData,
@@ -260,7 +260,8 @@ export const record_capabilities = Effect.fn('Fuselage.recordCapabilities')(func
 		nested === undefined && spec?.update !== undefined ? yield* verdicts('update') : undefined;
 	const deletes =
 		nested === undefined && spec?.delete !== undefined ? yield* verdicts('delete') : undefined;
-	const env: EvalEnv = { cat, bindings, authority };
+	const env = judging(cat, bindings, authority),
+		callerless = judging(cat, bindings);
 	const state = stateField(m, model);
 	const stateKind = state === undefined ? undefined : stored.fields[state];
 	const advised = yield* Effect.forEach(rows, ({ id, visible, row, revision, refs, locks }) =>
@@ -281,9 +282,7 @@ export const record_capabilities = Effect.fn('Fuselage.recordCapabilities')(func
 				locks.some((lock) =>
 					lock.ids.some((parent) => {
 						const held = pre.get(k(lock.parent, parent));
-						return (
-							held === undefined || !evaluate({ cat, bindings }, lock.parent, lock.where, held)
-						);
+						return held === undefined || !evaluate(callerless, lock.parent, lock.where, held);
 					})
 				)
 			)

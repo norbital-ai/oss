@@ -2,21 +2,25 @@
 import { Effect, Schema } from 'effect';
 import type { Sql } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
-import {
-	cancel as cancelMessage,
-	type MessageInsert,
-	move,
-	msg as messagePiece,
-	post as postMessage,
-	transcriptSql
-} from '../conversations/store.ts';
-import { sql } from '../db/sql.ts';
-import { Chain } from '../write/sql.ts';
+import type { MessageInsert } from '../conversations/store.ts';
+import type { Chain } from '../write/sql.ts';
 import { inserted } from './commit.ts';
 import { makeNotices } from './completion-notice.ts';
 import { type ConversationDeps, makeConversations } from './conversation.ts';
-import { j } from './json.ts';
-import { rowsOf, storable, type As, type MessageRow, type Meta } from './schema.ts';
+import {
+	cancelQueuedCommit,
+	diedJobsCommit,
+	discardSql,
+	dropJobSql,
+	insertCommit,
+	lateJobCommit,
+	messageChange,
+	openJobSql,
+	orphanedJobsSql,
+	transcriptPageSql,
+	wholeTranscriptSql
+} from './messages.sql.ts';
+import { rowsOf, type As, type MessageRow, type Meta } from './schema.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { makeSettlement } from './settlement.ts';
 import type { JobLine } from './tools/jobs.ts';
@@ -41,17 +45,16 @@ export const makeAgentStore = (deps: StoreDeps) => {
 		commit(chain, source).pipe(Effect.map(({ messages }) => messages));
 
 	const changed = (statement: Sql) => {
-		const chain = new Chain();
-		return messageStatement(chain, messagePiece(chain, chain.embed(statement)));
+		const { chain, source } = messageChange(statement);
+		return messageStatement(chain, source);
 	};
 
 	const cancelQueued = (conversation: string) => {
-		const chain = new Chain();
-		return messageStatement(chain, cancelMessage(chain, conversation, null));
+		const { chain, source } = cancelQueuedCommit(conversation);
+		return messageStatement(chain, source);
 	};
 
-	const discard = (row: MessageRow) =>
-		changed(sql('DELETE FROM sys_message m WHERE id = $1', row.id));
+	const discard = (row: MessageRow) => changed(discardSql(row.id));
 
 	/** Conversation `id`'s rows in order: all of them, or the last `limit` before a sequence number. */
 	const transcript = Effect.fn('Agents.transcript')(function* (
@@ -59,25 +62,15 @@ export const makeAgentStore = (deps: StoreDeps) => {
 		page?: { readonly before: number; readonly limit: number }
 	) {
 		if (page === undefined) {
-			const [all] = yield* db.read([sql(transcriptSql(), id)]);
+			const [all] = yield* db.read([wholeTranscriptSql(id)]);
 			return yield* rowsOf(all?.rows ?? []);
 		}
-		const [last] = yield* db.read([
-			sql(transcriptSql('AND m.seq < $2 ORDER BY m.seq DESC LIMIT $3'), id, page.before, page.limit)
-		]);
+		const [last] = yield* db.read([transcriptPageSql(id, page)]);
 		return yield* rowsOf((last?.rows ?? []).toReversed());
 	});
 
 	const insert = Effect.fn('Agents.insert')(function* (row: InsertMessageRow) {
-		const chain = new Chain();
-		const source = postMessage(chain, {
-			...row,
-			content: storable(row.content),
-			text: row.text == null ? null : storable(row.text),
-			state: row.state ?? null,
-			mode: row.mode ?? null,
-			meta: row.meta == null ? null : storable(row.meta)
-		});
+		const { chain, source } = insertCommit(row);
 		return yield* inserted(commit, chain, source);
 	});
 
@@ -101,29 +94,8 @@ export const makeAgentStore = (deps: StoreDeps) => {
 	/** Records a job under no conversation, saying what it will say if its host dies: `jobsDied` then delivers it. */
 	const openJob = (conversation: string, as: As | null, job: string, label: string) =>
 		db
-			.returning(
-				Schema.Struct({ id: Schema.String }),
-				sql(
-					`INSERT INTO sys_message AS m (id, role, content, text, preview, state, mode, "as", meta)
-			VALUES (uuidv7()::text, 'system', $1::jsonb, $2, $2, 'job', 'agent', $3::jsonb, '{"tag":"note"}'::jsonb) RETURNING id`,
-					j({ conversation }),
-					`[job ${job} died] ${label}: its host stopped before it finished`,
-					j(as)
-				)
-			)
+			.returning(Schema.Struct({ id: Schema.String }), openJobSql(conversation, as, job, label))
 			.pipe(Effect.map(([row]) => row?.id));
-
-	/** A job's record becomes its conversation's input. */
-	const reportJobs = (chain: Chain, where: string, text: string, set = '') =>
-		messageStatement(
-			chain,
-			move(
-				chain,
-				'report',
-				`m.conversation IS NULL AND ${where}`,
-				`conversation = m.content->>'conversation', content = jsonb_build_object('text', ${text})${set}`
-			)
-		);
 
 	/** Ends a job's record: its `late` answer is delivered; one the turn already took is dropped, `true` if it was there. */
 	const closeJob = Effect.fn('Agents.closeJob')(function* (
@@ -132,35 +104,19 @@ export const makeAgentStore = (deps: StoreDeps) => {
 		late: JobLine | undefined
 	) {
 		if (late === undefined) {
-			const dropped = yield* db.returning(
-				Schema.Struct({ id: Schema.String }),
-				sql(
-					`DELETE FROM sys_message m WHERE id = $1 AND m.conversation IS NULL AND m.state = 'job' RETURNING id`,
-					record
-				)
-			);
+			const dropped = yield* db.returning(Schema.Struct({ id: Schema.String }), dropJobSql(record));
 			return dropped.length > 0;
 		}
-		const chain = new Chain(),
-			text = `${chain.p(late.text)}::text`;
-		const rows = yield* reportJobs(
-			chain,
-			`m.id = ${chain.p(record)}`,
-			text,
-			`, text = ${text}, preview = ${text}, meta = ${chain.p(storable(late.meta))}::jsonb`
-		);
+		const { chain, source } = lateJobCommit(record, late);
+		const rows = yield* messageStatement(chain, source);
 		if (rows.length > 0) yield* kick(conversation);
 		return false;
 	});
 
 	const jobsDied = Effect.gen(function* () {
-		const spoken = `EXISTS (SELECT 1 FROM sys_conversation c WHERE c.id = m.content->>'conversation')`;
-		const rows = yield* reportJobs(new Chain(), spoken, 'm.text');
-		yield* db.write(
-			sql(
-				`DELETE FROM sys_message m WHERE m.conversation IS NULL AND m.state = 'job' AND NOT ${spoken}`
-			)
-		);
+		const { chain, source } = diedJobsCommit();
+		const rows = yield* messageStatement(chain, source);
+		yield* db.write(orphanedJobsSql());
 		for (const id of new Set(rows.map((r) => r.conversation))) yield* kick(id);
 	}).pipe(Effect.ignoreCause({ log: 'Warn' }));
 

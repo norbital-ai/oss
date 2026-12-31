@@ -6,12 +6,19 @@
 import { Context, Effect, Exit, Layer, Option, Schema, Stream } from 'effect';
 import { FacilityFailure } from '@norbital-ai/host-api';
 import { AgentSettings, SYSTEM_AGENTS, TRANSLATION_USD } from '../../protocol/shell-schemas.ts';
-import { sql } from '../db/sql.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import type { EngineError } from '../errors.ts';
 import { WorkspaceNotices } from '../notifications/workspace.ts';
 import { Ai } from '../ports.ts';
-import { TASK } from './schema.ts';
+import {
+	agentSettingsSql,
+	recordSpendSql,
+	recordTranslationSql,
+	saveAgentSettingsSql,
+	spentSql,
+	tasksSpentSql,
+	translationSpentSql
+} from './settings.sql.ts';
 
 export { AgentSettings, SYSTEM_AGENTS };
 export const AGENT_KEY = 'agent';
@@ -33,10 +40,7 @@ export const SpendActor = Context.Reference<
 
 export const agentSettings = (db: Pick<TenantDbShape, 'one'>) =>
 	db
-		.one(
-			Schema.Struct({ value: Schema.fromJsonString(AgentSettings) }),
-			sql(`SELECT value FROM sys_config WHERE key = '${AGENT_KEY}'`)
-		)
+		.one(Schema.Struct({ value: Schema.fromJsonString(AgentSettings) }), agentSettingsSql())
 		.pipe(Effect.map(Option.match({ onNone: () => NONE, onSome: ({ value }) => value })));
 
 const AGENT_SETTINGS_CACHE_MS = 5_000;
@@ -68,23 +72,7 @@ export const cachedAgentSettings = Effect.fn('Agents.cachedSettings')(function* 
 });
 
 export const saveAgentSettings = (db: TenantDbShape, s: AgentSettings) =>
-	db.write(
-		sql(
-			`INSERT INTO sys_config (key, value) VALUES ('${AGENT_KEY}', $1) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-			JSON.stringify(s)
-		)
-	);
-
-const MONTH_SPEND = `'agent.spend.' || to_char(date_trunc('month', now() AT TIME ZONE 'UTC'), 'YYYY-MM')`;
-/** The current UTC month's bucket of non-chat AI spend: the workspace's, or the `member`'s (a SQL value) when not null. */
-const spendBucket = (member: string) => `${MONTH_SPEND} || coalesce('.m.' || ${member}::text, '')`;
-/** What of the workspace's bucket translating records cost. */
-const TRANSLATION_SPEND = `${MONTH_SPEND} || '.translation'`;
-/** Adds `$1` USD to a bucket. */
-const addTo = (
-	bucket: string
-) => `INSERT INTO sys_config (key, value) VALUES (${bucket}, ($1::float8)::text)
-	ON CONFLICT (key) DO UPDATE SET value = ((coalesce(nullif(sys_config.value, ''), '0')::float8) + $1::float8)::text`;
+	db.write(saveAgentSettingsSql(s));
 
 /** Atomically records non-chat AI facility spend (`infer_facility`, `sys_1`, `embed`) in the current UTC month bucket. */
 export const recordSpend = Effect.fn('Agents.recordSpend')(function* (
@@ -93,50 +81,22 @@ export const recordSpend = Effect.fn('Agents.recordSpend')(function* (
 	member: string | null = null
 ) {
 	for (const bucket of member === null ? [null] : [null, member])
-		yield* db.write(sql(addTo(spendBucket('$2')), costUsd, bucket));
+		yield* db.write(recordSpendSql(costUsd, bucket));
 });
 /** Counts what translating records cost, beside the workspace's bucket `AdminAi` charges. */
 export const recordTranslation = (db: TenantDbShape, costUsd: number) =>
-	db.write(sql(addTo(TRANSLATION_SPEND), costUsd));
+	db.write(recordTranslationSql(costUsd));
 /** What translating records cost this calendar month (UTC). */
 export const translationSpent = (db: TenantDbShape) =>
-	db.value(
-		Schema.Number,
-		sql(
-			`SELECT coalesce((SELECT nullif(value, '')::float8 FROM sys_config WHERE key = ${TRANSLATION_SPEND}), 0)::float8`
-		)
-	);
+	db.value(Schema.Number, translationSpentSql());
 
 /** What replies and AI facilities cost this calendar month (UTC): the workspace's, and `member`'s own (sub-agents included). */
 export const spent = (db: TenantDbShape, member: string | null) =>
-	db.value(
-		Schema.Number,
-		sql(
-			`SELECT (coalesce((
-				SELECT sum((m.meta->'usage'->>'cost')::float8)
-				FROM sys_message m JOIN sys_conversation c ON c.id = m.conversation
-				WHERE m.copied_from IS NULL AND m.meta->>'tag' IN ('reply', 'failed')
-				  AND m.created_at >= date_trunc('month', now())
-				  AND ($1::text IS NULL OR c.owner = $1)
-			), 0) + coalesce((
-				SELECT (nullif(value, ''))::float8 FROM sys_config WHERE key = ${spendBucket('$1')}
-			), 0))::float8`,
-			member
-		)
-	);
+	db.value(Schema.Number, spentSql(member));
 
 /** What system agents' tasks cost: this calendar month (UTC) across all of them, or `task`'s alone since it began. */
 const tasksSpent = (db: TenantDbShape, task: string | null) =>
-	db.value(
-		Schema.Number,
-		sql(
-			`SELECT coalesce(sum((m.meta->'usage'->>'cost')::float8), 0)::float8
-			FROM sys_message m JOIN sys_conversation c ON c.id = m.conversation
-			WHERE c.kind = '${TASK}' AND m.copied_from IS NULL AND m.meta->>'tag' IN ('reply', 'failed')
-			  AND CASE WHEN $1::text IS NULL THEN m.created_at >= date_trunc('month', now()) ELSE c.id = $1 END`,
-			task
-		)
-	);
+	db.value(Schema.Number, tasksSpentSql(task));
 
 /** Whether spend reaches a cap; what is in flight may answer it with no read. */
 const reaches = Effect.fnUntraced(function* (

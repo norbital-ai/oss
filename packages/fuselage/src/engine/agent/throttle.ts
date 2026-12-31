@@ -5,31 +5,34 @@
 import { Clock, Context, Effect, FiberSet, Layer, Option, RcMap, Schema, Semaphore } from 'effect';
 import { type DecisionRequest, uuidv7 } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
-import { chargedPiece, type Charged } from '../access/rate.ts';
+import type { Charged } from '../access/rate.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { move, post as postMessage, preview } from '../conversations/store.ts';
+import { preview } from '../conversations/store.ts';
 import {
 	askTriage,
 	completenessQuestions,
 	holdLevels,
 	holdSeconds,
-	isPartialDecision,
-	WINDOW_ROWS
+	isPartialDecision
 } from '../conversations/triage-shared.ts';
-import { sql } from '../db/sql.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import { decisionEvent, decisionUsage, failed } from '../decision.ts';
 import type { EngineError } from '../errors.ts';
 import { madeBy } from '../log.ts';
 import { Ai, Logs } from '../ports.ts';
-import { enqueue } from '../runs/queue.ts';
-import { runPiece } from '../runs/rows.ts';
 import { Live, Manifest, RunHandlers, Turns, Wake } from '../services.ts';
-import { Chain } from '../write/sql.ts';
 import { inserted, makeCommit } from './commit.ts';
-import { answered, opened } from './conversation.ts';
+import { opened } from './conversation.sql.ts';
 import { personMessage } from './queue.ts';
 import { cachedAgentSettings } from './settings.ts';
+import {
+	backstopChain,
+	burstSql,
+	holdChain,
+	overChain,
+	postCommit,
+	releaseChain
+} from './throttle.sql.ts';
 import { TurnHandlers } from './turns.ts';
 
 /** The durable run's name for in-app burst holds. */
@@ -51,8 +54,6 @@ const said = {
 	text: Schema.String,
 	at: Schema.Number
 };
-const SAID = `'sender', coalesce(m.author, m.sender_name, m.sender), 'text', coalesce(m.text, ''),
-	'at', (extract(epoch FROM coalesce(m.sent_at, m.created_at)) * 1000)::float8`;
 const BurstRow = Schema.Struct({
 	status: Schema.String,
 	files: Schema.Boolean,
@@ -74,9 +75,6 @@ type Burst =
 	  }
 	/** System 1 says whether its writer has finished: it is held, once, or answered. */
 	| { readonly _tag: 'Open'; readonly row: typeof BurstRow.Type };
-
-const queued = (conversation: string) =>
-	`automation = '${THROTTLE_RUN}' AND state = 'queued' AND input->>'conversation' = ${conversation}::text`;
 
 /** One holder per key at a time; a key's lock lives only while someone holds or waits for it. */
 export const keyedSerial = Effect.fn('SmartThrottle.keyedSerial')(function* () {
@@ -113,36 +111,14 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* () {
 	const start = (set: FiberSet.FiberSet<void, never>, work: Effect.Effect<unknown, EngineError>) =>
 		FiberSet.run(set, work.pipe(Effect.ignoreCause({ log: 'Warn' }))).pipe(Effect.asVoid);
 
-	/** The burst's durable record, unless it has one. */
-	const backstop = (chain: Chain, conversation: string, now: string) => {
-		const id = chain.p(conversation),
-			due = chain.p(new Date(Date.parse(now) + TAKEOVER_MS).toISOString());
-		enqueue(chain, {
-			select: `SELECT '${THROTTLE_RUN}'::text AS automation, jsonb_build_object('conversation', ${id}::text) AS input,
-			${due}::timestamptz AS due_at, 'schedule'::text AS cause, 0 AS depth WHERE NOT EXISTS (SELECT 1 FROM sys_run WHERE ${queued(id)})`
-		});
-	};
-
 	/** The burst's run becomes its one recheck at `until`, its hold spent. */
 	const hold = Effect.fn('SmartThrottle.hold')(function* (conversation: string, until: string) {
-		const chain = new Chain(),
-			id = chain.p(conversation);
-		runPiece(chain, 'flush', `DELETE FROM sys_run WHERE ${queued(id)}`);
-		enqueue(chain, {
-			select: `SELECT '${THROTTLE_RUN}'::text AS automation, jsonb_build_object('conversation', ${id}::text, 'held', true) AS input,
-			${chain.p(until)}::timestamptz AS due_at, 'schedule'::text AS cause, 0 AS depth`
-		});
-		yield* commit(chain);
+		yield* commit(holdChain(conversation, until));
 	});
 
 	/** Queues every pending in-app row with the `agent.turn` run behind it, and removes the throttle run. */
 	const release = Effect.fn('SmartThrottle.release')(function* (conversation: string) {
-		const chain = new Chain(),
-			id = chain.p(conversation);
-		runPiece(chain, 'flush', `DELETE FROM sys_run WHERE ${queued(id)}`);
-		const admitted = move(chain, 'admit', `m.conversation = ${id}`);
-		answered(chain, conversation, yield* clock, admitted);
-		yield* commit(chain);
+		yield* commit(releaseChain(conversation, yield* clock));
 	});
 	const admit = (conversation: string) =>
 		release(conversation).pipe(Effect.andThen(start(started, turns.drain(conversation, 'Agent'))));
@@ -153,24 +129,7 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* () {
 		now: string,
 		ran: boolean
 	) {
-		const found = yield* db.one(
-			BurstRow,
-			sql(
-				`SELECT c.status,
-				EXISTS (SELECT 1 FROM sys_message m, jsonb_array_elements(c.inputs) f
-					WHERE m.conversation = c.id AND m.state = 'pending' AND f->>'message' = m.id) AS files,
-				(SELECT coalesce(jsonb_agg(jsonb_build_object('id', m.id, ${SAID}) ORDER BY m.seq), '[]'::jsonb)
-					FROM sys_message m WHERE m.conversation = c.id AND m.state = 'pending') AS pending,
-				(SELECT coalesce(jsonb_agg(jsonb_build_object('role', m.role, ${SAID}) ORDER BY m.seq), '[]'::jsonb)
-					FROM (SELECT * FROM sys_message WHERE conversation = c.id AND coalesce(state, '') NOT IN ('pending', 'scheduled')
-						AND coalesce(role, 'user') IN ('user', 'assistant') AND coalesce(text, '') <> ''
-						ORDER BY seq DESC LIMIT ${WINDOW_ROWS}) m) AS earlier,
-				(SELECT jsonb_build_object('held', coalesce((input->>'held')::boolean, false), 'due', (extract(epoch FROM due_at) * 1000)::float8)
-					FROM sys_run WHERE ${queued('c.id')} ORDER BY due_at LIMIT 1) AS run
-				FROM sys_conversation c WHERE c.id = $1`,
-				conversation
-			)
-		);
+		const found = yield* db.one(BurstRow, burstSql(conversation));
 		const row = Option.getOrUndefined(found);
 		if (row === undefined || row.status === 'stopped' || row.pending.length === 0)
 			return { _tag: 'Over' } satisfies Burst;
@@ -231,28 +190,17 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* () {
 	const decide = Effect.fn('SmartThrottle.decide')(function* (conversation: string, ran: boolean) {
 		const now = yield* clock;
 		const state: Burst = yield* burst(conversation, now, ran);
-		const chain = new Chain();
 		switch (state._tag) {
-			case 'Over': {
-				const id = chain.p(conversation);
-				runPiece(
-					chain,
-					'flush',
-					`DELETE FROM sys_run WHERE ${queued(id)} AND NOT EXISTS (SELECT 1 FROM sys_message WHERE conversation = ${id} AND state = 'pending')`
-				);
-				yield* commit(chain);
+			case 'Over':
+				yield* commit(overChain(conversation));
 				return { pending: 0 };
-			}
 			case 'Held':
 				return { held: true };
 			case 'Complete':
 				yield* admit(conversation);
 				return { action: 'respond', ...state.why };
 			case 'Open': {
-				if (state.row.run === null) {
-					backstop(chain, conversation, now);
-					yield* commit(chain);
-				}
+				if (state.row.run === null) yield* commit(backstopChain(conversation, now));
 				const { event, until } = yield* ask(conversation, state.row, now);
 				yield* until === null ? admit(conversation) : hold(conversation, until);
 				return event;
@@ -283,10 +231,7 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* () {
 		o: Parameters<typeof personMessage>[0] & { readonly charged?: Charged | undefined }
 	) {
 		yield* commit(opened(o.conversation, o.text));
-		const chain = new Chain();
-		if (o.charged !== undefined) chargedPiece(chain, o.charged);
-		const source = postMessage(chain, personMessage(o, 'pending'));
-		backstop(chain, o.conversation, yield* clock);
+		const { chain, source } = postCommit(personMessage(o, 'pending'), o.charged, yield* clock);
 		const { id } = yield* inserted(commit, chain, source);
 		yield* start(decisions, serial(o.conversation)(decide(o.conversation, false)));
 		return { id };

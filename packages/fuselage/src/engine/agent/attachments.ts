@@ -7,6 +7,7 @@ import { Images, type Files, type Logs } from '../ports.ts';
 import { image_jpeg } from '../files/image.ts';
 import { row } from '../system/rows.ts';
 import { MODEL_FILES } from './ai.ts';
+import { contentSql, mediaSql, uploadedSql } from './attachments.sql.ts';
 import type { AttachmentPort } from './tools.ts';
 import type { FileRef as MessageFile } from './schema.ts';
 import { imageLabel } from '@norbital-ai/host-api';
@@ -45,10 +46,7 @@ export const attachmentsFor = Effect.fn('Agents.attachments')(function* (
 	if (decoded.length > MODEL_FILES.count)
 		return yield* refused(`Attach at most ${MODEL_FILES.count} files.`);
 	const ids = [...new Set(decoded.map((ref) => ref.id))];
-	const rows = yield* db.rows(Stored, {
-		text: `SELECT id, name, mime, size, sha256 FROM sys_file WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb)) AND field IN ('sys_conversation.inputs', 'sys_conversation.outputs') AND created_by = $2`,
-		params: [JSON.stringify(ids), member]
-	});
+	const rows = yield* db.rows(Stored, uploadedSql(ids, member));
 	const byId = new Map(rows.map((file) => [file.id, file]));
 	return yield* Effect.forEach(ids, (id) => {
 		const file = byId.get(id);
@@ -74,10 +72,7 @@ export function file_attachments(
 					FuselageError.make('invalid_input', 'decode', error.message, error)
 				)
 			);
-			const stored = yield* db.one(Content, {
-				text: 'SELECT key, mime FROM sys_file WHERE id = $1',
-				params: [ref.id]
-			});
+			const stored = yield* db.one(Content, contentSql(ref.id));
 			if (Option.isNone(stored)) return yield* refused('the file is not stored');
 			const mime = stored.value.mime,
 				name = ref.name ?? '';
@@ -127,13 +122,7 @@ export const triageAttachments = Effect.fn('Agents.triageAttachments')(function*
 	const ids = [
 		...new Set(messages.flatMap((m) => m.files.flatMap((f) => (f.id === undefined ? [] : [f.id]))))
 	];
-	const stored =
-		ids.length === 0
-			? []
-			: yield* db.rows(StoredMedia, {
-					text: "SELECT id, name, mime, size, key FROM sys_file WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb)) AND field IN ('sys_conversation.inputs','sys_conversation.outputs')",
-					params: [JSON.stringify(ids)]
-				});
+	const stored = ids.length === 0 ? [] : yield* db.rows(StoredMedia, mediaSql(ids));
 	const byId = new Map(stored.map((f) => [f.id, f]));
 	let bytes = 0,
 		images = 0;

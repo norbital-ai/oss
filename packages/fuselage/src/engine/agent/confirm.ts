@@ -6,10 +6,10 @@ import type { Json } from '../../decl/values.ts';
 import { sessionScoped, type ActEdits, type ScriptTraceEntry } from '../../protocol/schema.ts';
 import { setupRequest, type SystemUiRequest } from '../../protocol/system-ui.ts';
 import type { Authority } from '../contracts.ts';
-import { sql } from '../db/sql.ts';
 import type { EngineError } from '../errors.ts';
 import { failedResult } from './calls.ts';
 import { crossing, errorIn, runsIn, summarizeCrossing } from './code-mode-trace.ts';
+import { cardSql, claimCardSql, receiptSql } from './confirm.sql.ts';
 import { bound, wholeResult } from './context.ts';
 import { changedActs, checkEdits, editedCall } from './edits.ts';
 import { given, isObj, j } from './json.ts';
@@ -30,9 +30,9 @@ import { CallOrigin } from './tools/types.ts';
 import { sharedConnections } from './tools/describe.ts';
 import {
 	buildToolContext,
-	messagesWhere,
 	newestSender,
 	openTools,
+	readMessages,
 	servedBy
 } from './turn-context.ts';
 import { TurnState, type AgentRuntime } from './turn-state.ts';
@@ -174,13 +174,7 @@ const editedReceipt = ({ card, target }: Answering) => {
 const claim = Effect.fnUntraced(function* (answering: Answering) {
 	const edited = editedReceipt(answering);
 	const won = yield* answering.agent.store.changed(
-		sql(
-			`UPDATE sys_message m SET state = 'approved', meta = m.meta || COALESCE($2::jsonb, '{}'::jsonb)
-			 WHERE id = $1 AND state = 'confirm'
-			 AND EXISTS (SELECT 1 FROM sys_conversation c WHERE c.id = m.conversation AND c.status <> 'stopped')`,
-			answering.card.row.id,
-			edited === undefined ? null : j(storable(edited.meta))
-		)
+		claimCardSql(answering.card.row.id, edited === undefined ? null : j(storable(edited.meta)))
 	);
 	if (won.length === 0) return yield* new AgentRefusal({ message: ANSWERED });
 	answering.held = 'approved';
@@ -303,21 +297,13 @@ const settle = Effect.fnUntraced(function* (
 		result: shown
 	});
 	return yield* agent.store.changed(
-		sql(
-			`UPDATE sys_message m SET state = NULL, content = $2::jsonb,
-			meta = (
-				CASE WHEN $4::boolean THEN jsonb_set(meta, '{approved}', 'true'::jsonb, true) ELSE meta END
-			) - 'full'
-				|| CASE WHEN $5::text IS NOT NULL THEN jsonb_build_object('session', true, 'sessionAuthority', $5::text) ELSE '{}'::jsonb END
-				|| CASE WHEN $3::jsonb IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('full', $3::jsonb) END
-			WHERE id = $1 AND state = $6 `,
-			card.row.id,
-			j(receipt),
-			shown === whole ? null : j(storable(whole)),
+		receiptSql(card.row.id, {
+			receipt: j(receipt),
+			full: shown === whole ? null : j(storable(whole)),
 			approved,
-			sessionAuthority ?? null,
+			sessionAuthority: sessionAuthority ?? null,
 			held
-		)
+		})
 	);
 });
 
@@ -330,7 +316,7 @@ export const makeConfirm = (agent: AgentRuntime) =>
 	) {
 		const { config, store } = agent,
 			edits = options?.edits;
-		const [row] = yield* messagesWhere(config.engine.db, 'id = $1', messageId);
+		const [row] = yield* readMessages(config.engine.db, cardSql(messageId));
 		const card = yield* cardOf(row, by),
 			{ conversation } = card.row,
 			state = new TurnState({ as: card.as });

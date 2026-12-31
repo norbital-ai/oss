@@ -5,16 +5,8 @@ import { Clock, Context, Effect, Layer, Ref } from 'effect';
 import type { DbError } from '@norbital-ai/host-api';
 import { TenantDb } from '../db/tenant-db.ts';
 import { lazyKeys } from '../identity/session.ts';
-import { Chain } from '../write/sql.ts';
-import {
-	addressBucket,
-	chargedPiece,
-	macKey,
-	OPEN_WINDOWS_SQL,
-	OpenWindow,
-	RateWindows,
-	type Charged
-} from './rate.ts';
+import { openWindowsSql, saveChargesSql } from './limits.sql.ts';
+import { addressBucket, macKey, OpenWindow, RateWindows, type Charged } from './rate.ts';
 
 export class RateLimits extends Context.Service<
 	RateLimits,
@@ -38,10 +30,7 @@ export class RateLimits extends Context.Service<
 				keys = lazyKeys(db);
 			db.owe(
 				Effect.gen(function* () {
-					loaded.load(
-						yield* db.rows(OpenWindow, { text: OPEN_WINDOWS_SQL, params: [] }),
-						yield* Clock.currentTimeMillis
-					);
+					loaded.load(yield* db.rows(OpenWindow, openWindowsSql()), yield* Clock.currentTimeMillis);
 				}).pipe(Effect.catchTag('FuselageError', Effect.die))
 			);
 			const windows = yield* Ref.make(loaded);
@@ -52,9 +41,7 @@ export class RateLimits extends Context.Service<
 					Ref.modify(windows, (w) => [w.charge(charges, now), w]),
 				save: Effect.fn('RateLimits.save')(function* (charged: Charged) {
 					if (charged.charges.length === 0) return;
-					const chain = new Chain();
-					chargedPiece(chain, charged);
-					yield* db.write(chain.sql('true'));
+					yield* db.write(saveChargesSql(charged));
 				})
 			};
 		})

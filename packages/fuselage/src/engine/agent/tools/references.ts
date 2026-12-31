@@ -7,6 +7,7 @@ import { memberId } from './consent.ts';
 import { fileId } from './files.ts';
 import { ok } from './helpers.ts';
 import { pageOf } from './page.ts';
+import { referenceIndexSql } from './references.sql.ts';
 import { READ_LINES, type ToolContext } from './types.ts';
 
 const IndexFile = systemRow('sys_file', ['key', 'size']);
@@ -25,12 +26,10 @@ const openReference = Effect.fn('Agents.referenceIndex')(function* (x: ToolConte
 	if (member === null || files === undefined)
 		return yield* FacilityFailure.invalid('This run reads no repository references.');
 	// A file id pins one snapshot. Repeated imports of the same index are equivalent.
-	const [row, other] = yield* db.rows(IndexFile, {
-		text: `SELECT DISTINCT ON (sha256) key, size FROM sys_file
-			WHERE ${fileId(name) ? 'id' : 'name'} = $1 AND mime = $2 AND field = 'sys_conversation.outputs' AND created_by = $3
-			ORDER BY sha256, created_at DESC LIMIT 2`,
-		params: [name, REFERENCE.mime, member]
-	});
+	const [row, other] = yield* db.rows(
+		IndexFile,
+		referenceIndexSql(fileId(name) ? 'id' : 'name', name, member)
+	);
 	if (row === undefined)
 		return yield* FacilityFailure.invalid(
 			`No repository reference '${name}' is yours: bring it in with reference first.`

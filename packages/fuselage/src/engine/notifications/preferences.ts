@@ -15,6 +15,15 @@ import type {
 import { isDeliverableEmail } from '../runs/mail.ts';
 import { isDeliverablePhone } from '../runs/sms.ts';
 import { addressOn } from './notify.ts';
+import {
+	linkCodeSql,
+	linkSql,
+	switchOffSql,
+	switchOnSql,
+	unlinkOthersSql,
+	useCodeSql,
+	channelsRead
+} from './preferences.sql.ts';
 
 const invalid = (message: string) => FuselageError.make('invalid', 'decode', message);
 /** How long a link code holds. */
@@ -53,17 +62,6 @@ const memberOf = (actor: PreferencesActor, member: string | undefined) =>
 						"Only an administrator changes another member's notification channels."
 					)
 				);
-
-/** The read behind a member's channels: one row for an active staff member, none for anyone else. */
-export const channelsRead = (member: string) => ({
-	text: `SELECT u.email, u.phone, u.telegram, u.slack, u.discord,
-	coalesce((SELECT jsonb_agg(p.channel) FROM fus_notification_preferences p WHERE p.member = u.id), '[]'::jsonb) AS switched,
-	coalesce((SELECT jsonb_agg(jsonb_build_object('id', i.id, 'name', i.name, 'integration', i.integration, 'notifies', i.notifies, 'linked', l.handle) ORDER BY i.name, i.id)
-		FROM sys_integration i LEFT JOIN fus_channel_link l ON l.integration = i.id AND l.member = u.id
-		WHERE i.owner IS NULL AND (i.notifies OR EXISTS (SELECT 1 FROM fus_notification_preferences p WHERE p.member = u.id AND p.connection = i.id))), '[]'::jsonb) AS connections
-FROM sys_user u WHERE u.id = $1 AND u.active AND u.kind = 'staff'`,
-	params: [member]
-});
 
 /**
  * Every channel a member's notices may go out on, and whether each is switched on: email, SMS where the host sends
@@ -175,16 +173,8 @@ export const setNotificationPreferences = Effect.fn('Fuselage.setNotificationPre
 					)
 				);
 			if (channel.address === null) return yield* Effect.fail(invalid(NO_ADDRESS[channel.kind]));
-			yield* db.write({
-				text: `INSERT INTO fus_notification_preferences (member, channel) VALUES ($1, $2)
-ON CONFLICT (member, channel) DO NOTHING`,
-				params: [member, input.channel]
-			});
-		} else
-			yield* db.write({
-				text: 'DELETE FROM fus_notification_preferences WHERE member = $1 AND channel = $2',
-				params: [member, input.channel]
-			});
+			yield* db.write(switchOnSql(member, input.channel));
+		} else yield* db.write(switchOffSql(member, input.channel));
 		return { channels: yield* notificationChannels(m, db, sms, member) };
 	}
 );
@@ -216,11 +206,7 @@ export const issueLinkCode = Effect.fn('Fuselage.issueLinkCode')(function* (
 		return yield* Effect.fail(invalid('That connection does not link accounts by code.'));
 	const code = yield* linkCode,
 		expires_at = new Date((yield* Clock.currentTimeMillis) + LINK_CODE_MS).toISOString();
-	yield* db.write({
-		text: `INSERT INTO fus_channel_link_code (code, member, integration, expires_at) VALUES ($1, $2, $3, $4::timestamptz)
-ON CONFLICT (member, integration) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at`,
-		params: [code, member, connection, expires_at]
-	});
+	yield* db.write(linkCodeSql(code, member, connection, expires_at));
 	return { code, expires_at } satisfies NotificationLinkCode;
 });
 
@@ -238,23 +224,12 @@ export const consumeLinkCode = Effect.fn('Fuselage.consumeLinkCode')(function* (
 ) {
 	const [used] = yield* db.returning(
 		Schema.Struct({ member: Schema.String, locale: Schema.NullOr(Schema.String) }),
-		{
-			text: `WITH used AS (DELETE FROM fus_channel_link_code WHERE code = $1 AND integration = $2 AND expires_at > $3::timestamptz RETURNING member)
-SELECT used.member, u.preferences->>'locale' AS locale FROM used JOIN sys_user u ON u.id = used.member`,
-			params: [code, integration, now]
-		}
+		useCodeSql(code, integration, now)
 	);
 	if (used === undefined) return null;
 	// one account names one member on a connection: whoever held it before no longer does
-	yield* db.write({
-		text: 'DELETE FROM fus_channel_link WHERE integration = $1 AND handle = $2 AND member <> $3',
-		params: [integration, handle, used.member]
-	});
-	yield* db.write({
-		text: `INSERT INTO fus_channel_link (member, integration, handle, linked_at) VALUES ($1, $2, $3, $4::timestamptz)
-ON CONFLICT (member, integration) DO UPDATE SET handle = excluded.handle, linked_at = excluded.linked_at`,
-		params: [used.member, integration, handle, now]
-	});
+	yield* db.write(unlinkOthersSql(integration, handle, used.member));
+	yield* db.write(linkSql(used.member, integration, handle, now));
 	return { locale: used.locale };
 });
 

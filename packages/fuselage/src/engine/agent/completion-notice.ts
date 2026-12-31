@@ -3,13 +3,13 @@
 import { Effect } from 'effect';
 import type { SetNotificationPreferences } from '../../protocol/schema.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
-import { sql } from '../db/sql.ts';
 import type { EngineManifest } from '../manifest.ts';
 import {
 	notificationChannels,
 	setNotificationPreferences,
 	type PreferencesActor
 } from '../notifications/preferences.ts';
+import { subscribeSql, touchSql, unsubscribeSql } from './completion-notice.sql.ts';
 import type { makeConversations } from './conversation.ts';
 
 /** A completion notice turned on: the channels beyond their inbox it also reaches the member on, as people name them. */
@@ -24,8 +24,7 @@ export const makeNotices = (
 	convChanged: ReturnType<typeof makeConversations>['convChanged']
 ) => {
 	/** The bell shows on the conversation's live row. */
-	const touch = (conversation: string) =>
-		convChanged(sql('UPDATE sys_conversation SET updated_at = now() WHERE id = $1', conversation));
+	const touch = (conversation: string) => convChanged(touchSql(conversation));
 
 	/** Turns on `member`'s completion notice of `conversation`. A notice already on stays. */
 	const subscribe = Effect.fn('Agents.subscribe')(function* (conversation: string, member: string) {
@@ -34,14 +33,7 @@ export const makeNotices = (
 			.map((channel) =>
 				channel.kind === 'email' ? 'Email' : channel.kind === 'sms' ? 'SMS' : channel.name
 			);
-		yield* db.write(
-			sql(
-				`INSERT INTO fus_conversation_notify (conversation, member, created_at) VALUES ($1, $2, now())
-				ON CONFLICT (conversation, member) DO UPDATE SET created_at = now()`,
-				conversation,
-				member
-			)
-		);
+		yield* db.write(subscribeSql(conversation, member));
 		yield* touch(conversation);
 		return { channels } satisfies NotifySubscription;
 	});
@@ -53,13 +45,7 @@ export const makeNotices = (
 		notify: boolean
 	) {
 		if (!notify) {
-			yield* db.write(
-				sql(
-					'DELETE FROM fus_conversation_notify WHERE conversation = $1 AND member = $2',
-					conversation,
-					member
-				)
-			);
+			yield* db.write(unsubscribeSql(conversation, member));
 			yield* touch(conversation);
 			return { subscribed: false as const };
 		}

@@ -9,11 +9,11 @@
 import { Clock, DateTime, Effect, Option, Predicate, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
-import { type Captured, CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
+import { type Captured, CapturedResult, nativeCommit } from '../db/captured.ts';
 import { Drivers, Logs } from '../ports.ts';
 import { Manifest, Reads, Live, Wake, type Bridge } from '../services.ts';
 import type { GuestShape } from '../services.ts';
-import { prepareSend, sendPiece } from '../conversations/outbound.ts';
+import { prepareSend } from '../conversations/outbound.ts';
 import { stableId } from '../conversations/store.ts';
 import { parse_rate } from '../access/rate.ts';
 import {
@@ -54,13 +54,23 @@ import {
 import { type EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { decodeInput } from '../callables/decode.ts';
-import { enqueue, next_due, queue_writes, triggers_of } from '../runs/queue.ts';
+import { triggers_of } from '../runs/queue.ts';
 import type { Item } from '../write/flatten.ts';
-import { Chain } from '../write/sql.ts';
+import type { Chain } from '../write/sql.ts';
 import { validate_database_request, validate_database_result } from './database.ts';
 import type { Credentials } from './credentials.ts';
 import { decodeClassifierConfigStrict, decodeListeningScopeStrict } from './scope.ts';
 import { madeByConnection } from '../log.ts';
+import {
+	adminSql,
+	configureCommit,
+	instancesSql,
+	pauseCommit,
+	restoredCommit,
+	revisionSql,
+	sendCommit,
+	statusCommit
+} from './instances.sql.ts';
 
 /** A definition by name: the workspace's, else one of fuselage's conversation definitions. */
 export const definitionOf = (
@@ -365,24 +375,17 @@ export const instancesOf = (
 	db: Pick<TenantDbShape, 'rows'>,
 	where: { ids: readonly string[] } | { integration: string }
 ) =>
-	db
-		.rows(InstanceSchema, {
-			text: `SELECT id, name, integration, owner, active, configuration, status, state FROM sys_integration WHERE ${'ids' in where ? 'id IN (SELECT jsonb_array_elements_text($1::jsonb))' : 'integration = $1'} ORDER BY id`,
-			params: ['ids' in where ? JSON.stringify(where.ids) : where.integration]
-		})
-		.pipe(
-			Effect.map((rows) =>
-				rows.flatMap((row): Instance[] => {
-					const definition = definitionOf(manifest, row.integration);
-					return definition === undefined ? [] : [{ ...row, definition }];
-				})
-			)
-		);
+	db.rows(InstanceSchema, instancesSql(where)).pipe(
+		Effect.map((rows) =>
+			rows.flatMap((row): Instance[] => {
+				const definition = definitionOf(manifest, row.integration);
+				return definition === undefined ? [] : [{ ...row, definition }];
+			})
+		)
+	);
 
 const missing = (instance: string) =>
 	FuselageError.make('not_found', 'facility', `no integration instance '${instance}'`);
-/** An instance as an operator observes it: never its account, pairing or credential values. */
-const ADMIN = `active, coalesce((SELECT array_agg(ec.envoy::text ORDER BY ec.envoy) FROM sys_envoy_channel ec WHERE ec.integration = sys_integration.id AND ec.active), ARRAY[]::text[]) AS envoys, status ->> 'state' AS state, EXISTS (SELECT 1 FROM fus_credential c WHERE c.instance = sys_integration.id) AS stored, revision`;
 const Admin = Schema.Struct({
 	active: Schema.Boolean,
 	envoys: Schema.Array(Schema.String),
@@ -408,10 +411,7 @@ export const instance_admin = Effect.fn('Integrations.instance_admin')(function*
 	db: TenantDbShape,
 	instance: string
 ) {
-	const found = yield* db.one(Admin, {
-		text: `SELECT ${ADMIN} FROM sys_integration WHERE id = $1`,
-		params: [instance]
-	});
+	const found = yield* db.one(Admin, adminSql(instance));
 	if (Option.isNone(found)) return yield* missing(instance);
 	return { instance, ...found.value };
 });
@@ -425,27 +425,16 @@ export const configure_instance = Effect.fn('Integrations.configure_instance')(f
 	change: { readonly active: boolean; readonly revision: number },
 	publish: BranchPublication
 ) {
-	const c = new Chain();
-	const moved = capturePiece(
-		c,
-		'moved',
-		'sys_integration',
-		`UPDATE sys_integration SET active = ${c.p(change.active)}, revision = revision + 1
-			WHERE id = ${c.p(instance)} AND revision = ${c.p(change.revision)}`,
-		{ returning: ADMIN }
-	);
+	const built = configureCommit(instance, change);
 	const { admin } = yield* branchCommit(
 		db,
 		publish,
-		c,
+		built.chain,
 		Schema.Struct({ ...CapturedResult.fields, admin: Schema.NullOr(Admin) }),
-		`(SELECT to_jsonb(x) - '__fuselage_capture' FROM ${moved} x) AS admin`
+		built.select
 	);
 	if (admin !== null) return { instance, ...admin };
-	const held = yield* db.one(Schema.Struct({ revision: Schema.Number }), {
-		text: 'SELECT revision FROM sys_integration WHERE id = $1',
-		params: [instance]
-	});
+	const held = yield* db.one(Schema.Struct({ revision: Schema.Number }), revisionSql(instance));
 	if (Option.isNone(held)) return yield* missing(instance);
 	return yield* FuselageError.make(
 		'conflict',
@@ -467,19 +456,13 @@ export const restore_instance = Effect.fn('Integrations.restore_instance')(
 		active: boolean,
 		publish: BranchPublication
 	) {
-		const pause = new Chain();
-		const paused = capturePiece(
-			pause,
-			'paused',
-			'sys_integration',
-			`UPDATE sys_integration SET active = false, revision = revision + 1 WHERE id = ${pause.p(instance)}`
-		);
+		const pause = pauseCommit(instance);
 		const { n } = yield* branchCommit(
 			db,
 			publish,
-			pause,
+			pause.chain,
 			Schema.Struct({ ...CapturedResult.fields, n: Schema.Number }),
-			`(SELECT count(*) FROM ${paused})::int AS n`
+			pause.select
 		);
 		if (n === 0) return yield* missing(instance);
 		const saved = yield* sealed.open(instance);
@@ -488,14 +471,7 @@ export const restore_instance = Effect.fn('Integrations.restore_instance')(
 		);
 		for (const [name, value] of Object.entries(values)) changes.set(name, value);
 		yield* sealed.write(instance, saved.epoch, changes, true);
-		const done = new Chain();
-		capturePiece(
-			done,
-			'restored',
-			'sys_integration',
-			`UPDATE sys_integration SET active = ${done.p(active)}, status = '{"state":"unpaired","account":null}'::jsonb, revision = revision + 1 WHERE id = ${done.p(instance)}`
-		);
-		yield* branchCommit(db, publish, done, CapturedResult);
+		yield* branchCommit(db, publish, restoredCommit(instance, active).chain, CapturedResult);
 	},
 	Effect.catchTag('Fenced', () =>
 		Effect.fail(
@@ -516,53 +492,22 @@ export const writeStatus = (instance: string, patch: ConnectionStatus) =>
 			live = yield* Live,
 			wake = yield* Wake,
 			logs = yield* Logs;
-		const c = new Chain(),
-			at = new Date(yield* Clock.currentTimeMillis).toISOString(),
-			p = c.p(patch),
-			base = `coalesce(i.status, '{}'::jsonb) || ${p}::jsonb`;
-		// Concurrent feeds own separate entries: merged under the row lock.
-		const merged =
-			patch.observed !== undefined && Object.keys(patch.observed).length > 0
-				? `${base} || jsonb_build_object('observed', coalesce(i.status -> 'observed', '{}'::jsonb) || (${p}::jsonb -> 'observed'))`
-				: base;
-		const since = `CASE WHEN ${p}::jsonb -> 'state' IS NOT NULL AND i.status -> 'state' IS DISTINCT FROM ${p}::jsonb -> 'state' THEN jsonb_build_object('since', ${c.p(at)}::text) ELSE '{}'::jsonb END`;
-		capturePiece(
-			c,
-			'status',
-			'sys_integration',
-			`UPDATE sys_integration i SET status = ${merged} || ${since}, revision = i.revision + 1 WHERE i.id = ${c.p(instance)} AND ${merged} IS DISTINCT FROM coalesce(i.status, '{}'::jsonb)`,
-			{
-				returning: (before, after) =>
-					`coalesce(${after}.id, ${before}.id) AS id, to_jsonb(${before}) AS o, to_jsonb(${after}) AS n`
-			}
-		);
-		// a status that changed is a `sys_integration` update to its listeners, so a notice needs no sweep
-		const listening = triggers_of(manifest).writes.filter((w) => w.model === 'sys_integration');
-		if (listening.length > 0)
-			queue_writes(
-				c,
-				listening,
-				`${c.p(at)}::timestamptz`,
-				`(SELECT 'sys_integration'::text AS c, id, 'update'::text AS op, o, n FROM status)`,
-				0
-			);
-		if (patch.state === 'connected')
-			enqueue(
-				c,
-				[{ automation: 'sync.deliver', input: {}, due_at: at, cause: 'schedule', depth: 0 }],
-				{
-					when: `EXISTS (SELECT 1 FROM status x JOIN sys_outbox o ON o.instance = x.id WHERE o.status IN ('queued', 'sending'))`
-				}
+		const at = new Date(yield* Clock.currentTimeMillis).toISOString(),
+			built = statusCommit(
+				instance,
+				patch,
+				at,
+				triggers_of(manifest).writes.filter((w) => w.model === 'sys_integration')
 			);
 		const answer = yield* nativeCommit(
 			db.write,
 			live.publish,
-			c,
+			built.chain,
 			Schema.Struct({
 				...CapturedResult.fields,
 				next_due: Schema.NullOr(Schema.String)
 			}),
-			`(${next_due(c)})::text AS next_due`
+			built.select
 		);
 		if (answer.next_due !== null) yield* wake.at(answer.next_due);
 		for (const { id, old, new: now } of answer.captured) {
@@ -901,14 +846,16 @@ export const integrationBody = (
 				);
 				if ('error' in prepared) return cross_failure('invalid_input', prepared.error);
 				const id = stableId('sync.send', options.key ?? options.id, String(sends++)),
-					c = new Chain();
-				sendPiece(
-					c,
-					{ ...prepared, id, ...(options.key === undefined ? {} : { syncWrite: options.key }) },
-					bindings.now
-				);
+					built = sendCommit(
+						{
+							...prepared,
+							id,
+							...(options.key === undefined ? {} : { syncWrite: options.key })
+						},
+						bindings.now
+					);
 				if (options.fence !== undefined) yield* options.fence();
-				yield* nativeCommit(cfg.db.write, cfg.live.publish, c, CapturedResult);
+				yield* nativeCommit(cfg.db.write, cfg.live.publish, built.chain, CapturedResult);
 				yield* cfg.announce(bindings.now);
 				return { ok: true, value: id };
 			});

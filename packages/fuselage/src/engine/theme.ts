@@ -7,9 +7,9 @@ import {
 	WorkspaceThemeData,
 	type WorkspaceThemeDataType
 } from '../decl/theme.ts';
-import { sql } from './db/sql.ts';
 import type { TenantDbShape } from './db/tenant-db.ts';
 import type { EngineError } from './errors.ts';
+import { clearThemeSql, saveThemeSql, themeSql } from './theme.sql.ts';
 
 export const THEME_KEY = 'theme';
 
@@ -17,19 +17,14 @@ export const THEME_KEY = 'theme';
 export const workspaceTheme = (
 	db: Pick<TenantDbShape, 'one'>
 ): Effect.Effect<WorkspaceThemeDataType | null, EngineError> =>
-	db
-		.one(
-			Schema.Struct({ value: Schema.fromJsonString(WorkspaceThemeData) }),
-			sql(`SELECT value FROM sys_config WHERE key = '${THEME_KEY}'`)
+	db.one(Schema.Struct({ value: Schema.fromJsonString(WorkspaceThemeData) }), themeSql()).pipe(
+		Effect.map(
+			Option.match({
+				onNone: () => null,
+				onSome: ({ value }) => normalizeWorkspaceTheme(value)
+			})
 		)
-		.pipe(
-			Effect.map(
-				Option.match({
-					onNone: () => null,
-					onSome: ({ value }) => normalizeWorkspaceTheme(value)
-				})
-			)
-		);
+	);
 
 export type CachedWorkspaceTheme = {
 	readonly theme: WorkspaceThemeDataType | null;
@@ -79,14 +74,9 @@ export const saveWorkspaceTheme = Effect.fn('Theme.save')(function* (
 ): Effect.fn.Return<WorkspaceThemeDataType | null, EngineError> {
 	const normalized = normalizeWorkspaceTheme(theme);
 	if (normalized === null) {
-		yield* db.write(sql(`DELETE FROM sys_config WHERE key = '${THEME_KEY}'`));
+		yield* db.write(clearThemeSql());
 		return null;
 	}
-	yield* db.write(
-		sql(
-			`INSERT INTO sys_config (key, value) VALUES ('${THEME_KEY}', $1) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-			JSON.stringify(normalized)
-		)
-	);
+	yield* db.write(saveThemeSql(JSON.stringify(normalized)));
 	return normalized;
 });

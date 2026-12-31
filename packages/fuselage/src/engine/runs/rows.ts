@@ -56,7 +56,8 @@ import {
 	type QueueAutomationTrigger
 } from '../../protocol/shell-schemas.ts';
 import type { EngineManifest } from '../manifest.ts';
-import { AUTOMATIONS_DISABLED_KEY, DisabledAutomationsSchema } from './disabled.ts';
+import { DisabledAutomationsSchema } from './disabled.ts';
+import { queueAutomationsSql, runListSql } from './rows.sql.ts';
 export { RunCause, RunState };
 export const RowSchema = Schema.Struct({
 	id: Schema.String,
@@ -244,7 +245,7 @@ export function run_view(authority: Authority, row: RunViewRow, brief = false): 
 				attempts: row.results
 			};
 }
-type RunsIR = Extract<ReadIR, { readonly kind: 'runs' }>;
+export type RunsIR = Extract<ReadIR, { readonly kind: 'runs' }>;
 /** A page's `next`: where its last run stands, newest first. */
 export const runsCursor = ({
 	due_at,
@@ -333,7 +334,7 @@ export const runList = Effect.fn('Runs.list')(function* (
 	read: Partial<RunsIR>
 ) {
 	const a = auth.actor,
-		{ match, limit: asked = 100 } = read;
+		{ limit: asked = 100 } = read;
 	if (a.kind !== 'member') return { rows: [], next: null };
 	const after =
 		read.after === undefined
@@ -344,34 +345,7 @@ export const runList = Effect.fn('Runs.list')(function* (
 					)
 				);
 	const limit = Math.min(Math.max(1, asked), 500);
-	// an input condition holds only where `canInspectRun` shows the input: the same test over the row's columns
-	const rows = yield* db.rows(RunViewRow, {
-		text: `SELECT ${RUN_VIEW_COLUMNS} FROM sys_run
-		WHERE ($1 OR actor = $2 OR automation IN (SELECT jsonb_array_elements_text($3::jsonb))) AND ($4::text IS NULL OR automation = $4) AND ($5::text IS NULL OR id = $5)
-		AND ($6::text IS NULL OR id = $6) AND ($7::text IS NULL OR state = $7)
-		AND ($8::jsonb IS NULL OR (input = $8::jsonb AND (
-			($1 OR automation IN (SELECT jsonb_array_elements_text($3::jsonb)) OR starter->'actor' = $9::jsonb) AND (cause <> 'effect' OR $1)
-			OR (cause = 'start' AND actor = $2))))
-		AND ($10::text IS NULL OR cause = $10) AND ($11::timestamptz IS NULL OR due_at >= $11::timestamptz) AND ($12::timestamptz IS NULL OR due_at < $12::timestamptz)
-		AND ($13::timestamptz IS NULL OR (due_at, id COLLATE "C") < ($13::timestamptz, $14::text COLLATE "C"))
-		ORDER BY sys_run.due_at DESC, id COLLATE "C" DESC LIMIT ${limit + 1}`,
-		params: [
-			auth.admin,
-			actor_ref(a),
-			JSON.stringify(visible_run_names(auth)),
-			read.automation ?? null,
-			read.id ?? null,
-			match?.id?.eq ?? null,
-			match?.status?.eq ?? null,
-			match?.input === undefined ? null : JSON.stringify(match.input.eq),
-			JSON.stringify(a),
-			match?.cause?.eq ?? null,
-			match?.due_at?.gte ?? null,
-			match?.due_at?.lt ?? null,
-			after?.[0] ?? null,
-			after?.[1] ?? null
-		]
-	});
+	const rows = yield* db.rows(RunViewRow, runListSql(auth, read, after, limit));
 	const last = rows.length > limit ? rows[limit - 1] : undefined;
 	return {
 		rows: rows.slice(0, limit).flatMap((row) => listedRun(auth, row, read.brief === true) ?? []),
@@ -414,30 +388,7 @@ export const queueAutomations = Effect.fn('Runs.queueAutomations')(function* (
 		.sort(([a], [b]) => a.localeCompare(b));
 	if (jobs.length === 0) return { automations: [], disabled_count: 0 };
 	const names = jobs.map(([name]) => name);
-	const [disabledRes, countsRes, lastRes] = yield* db.read([
-		{
-			text: `SELECT coalesce((SELECT value FROM sys_config WHERE key = '${AUTOMATIONS_DISABLED_KEY}'), '[]') AS value`,
-			params: []
-		},
-		{
-			text: `SELECT automation,
-				count(*) FILTER (WHERE state = 'queued')::int AS waiting,
-				count(*) FILTER (WHERE state = 'running')::int AS running
-			FROM sys_run
-			WHERE state IN ('queued', 'running')
-				AND automation = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))
-			GROUP BY automation`,
-			params: [JSON.stringify(names)]
-		},
-		{
-			text: `SELECT DISTINCT ON (automation)
-				automation, id, state, cause, due_at::text AS due_at, finished_at::text AS finished_at, error->>'code' AS error_code
-			FROM sys_run
-			WHERE automation = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))
-			ORDER BY automation, due_at DESC, id COLLATE "C" DESC`,
-			params: [JSON.stringify(names)]
-		}
-	]);
+	const [disabledRes, countsRes, lastRes] = yield* db.read(queueAutomationsSql(names));
 	const decodeList = <A>(schema: Schema.Decoder<A>, rows: unknown) =>
 		Schema.decodeUnknownEffect(Schema.Array(schema))(rows).pipe(
 			Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message, error))

@@ -2,6 +2,7 @@
 // checks → the policies' checks on the submitted trees → the staged rows (every act of a batch stages before any plans
 // on) → batched per-verb callbacks → defaults and model rules → the approval route → the planned commit, which
 // `Callables.acts` commits in one statement.
+// sql-inline: the act statement is built from what a workspace declares; nothing describes it against a schema yet
 import { Effect, Predicate, Schema } from 'effect';
 import { type Catalog } from '@norbital-ai/store';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';

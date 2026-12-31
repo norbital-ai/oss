@@ -5,6 +5,7 @@ import { TenantDb } from './db/tenant-db.ts';
 import type { DbError, PortFailure } from '@norbital-ai/host-api';
 import { FuselageError } from '../protocol/errors.ts';
 import { Keys } from './ports.ts';
+import { clearSecretSql, saveSecretSql, sealedKeysSql, sealedSql } from './secrets.sql.ts';
 
 export type SecretsCodec = {
 	readonly seal: (
@@ -69,10 +70,10 @@ export class Secrets extends Context.Service<Secrets, SecretsShape>()('fuselage/
 				let loaded = declared.length === 0;
 				const load = Effect.gen(function* () {
 					if (loaded) return;
-					const rows = yield* db.rows(stored.annotate({ identifier: 'sys_config' }), {
-						text: 'SELECT key, value FROM sys_config WHERE key LIKE $1',
-						params: [`${prefix('workspace')}%`]
-					});
+					const rows = yield* db.rows(
+						stored.annotate({ identifier: 'sys_config' }),
+						sealedSql(prefix('workspace'))
+					);
 					for (const row of rows) {
 						const name = row.key.slice(prefix('workspace').length);
 						const value = yield* open('workspace', name, row.value);
@@ -106,10 +107,7 @@ export class Secrets extends Context.Service<Secrets, SecretsShape>()('fuselage/
 					status: Effect.fn('Secrets.status')(function* (owner) {
 						const answer = yield* db.rows(
 							Schema.Struct({ key: Schema.String }).annotate({ identifier: 'sys_config' }),
-							{
-								text: 'SELECT key FROM sys_config WHERE key LIKE $1',
-								params: [`${prefix(owner)}%`]
-							}
+							sealedKeysSql(prefix(owner))
 						);
 						const set = new Set(answer.map((row) => row.key.slice(prefix(owner).length)));
 						return Object.fromEntries(
@@ -122,17 +120,11 @@ export class Secrets extends Context.Service<Secrets, SecretsShape>()('fuselage/
 								FuselageError.make('invalid', 'facility', `'${name}' is not a declared secret`)
 							);
 						const envelope = yield* seal(owner, name, value);
-						yield* db.write({
-							text: 'INSERT INTO sys_config (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
-							params: [prefix(owner) + name, envelope]
-						});
+						yield* db.write(saveSecretSql(prefix(owner) + name, envelope));
 						if (owner === 'workspace') workspace.set(name, value);
 					}),
 					clear: Effect.fn('Secrets.clear')(function* (owner, name) {
-						yield* db.write({
-							text: 'DELETE FROM sys_config WHERE key = $1',
-							params: [prefix(owner) + name]
-						});
+						yield* db.write(clearSecretSql(prefix(owner) + name));
 						if (owner === 'workspace') workspace.delete(name);
 					})
 				});

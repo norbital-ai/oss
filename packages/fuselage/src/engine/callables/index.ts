@@ -35,7 +35,7 @@ import {
 	type ShapeOf,
 	acts_json
 } from '../services.ts';
-import { enqueue, holderOf, next_due, writerOf } from '../runs/queue.ts';
+import { holderOf, writerOf } from '../runs/queue.ts';
 import { disabledAutomations } from '../runs/disabled.ts';
 import { due_at as roundedDueAt } from '../runs/time.ts';
 import { approval_hook } from '../approvals/approvals.ts';
@@ -56,7 +56,7 @@ import {
 import { FuselageError } from '../../protocol/errors.ts';
 import { RATE_LIMITED } from '../../protocol/wire.ts';
 import { RateLimits } from '../access/limits.ts';
-import { chargedPiece, parse_rate, type Charge } from '../access/rate.ts';
+import { parse_rate, type Charge } from '../access/rate.ts';
 import { catalog_of } from '../access/pred.ts';
 import { readsAny, viewQuery } from '../access/authority.ts';
 
@@ -83,9 +83,10 @@ import {
 } from '../write/commit.ts';
 import { settleCommit } from '../write/result.ts';
 import { canonical, DEFAULT_QUERY, sha256_hex } from '@norbital-ai/store';
-import { Chain, decided, KEY_REUSE, storedOutcome } from '../write/sql.ts';
+import { decided, KEY_REUSE } from '../write/sql.ts';
 import { decodeInput, decodeAutomationInput, type Decoded } from './decode.ts';
 import { unwritableFile } from '../decision.ts';
+import { startCommit, storedOutcomeSql } from './index.sql.ts';
 export { parse_callable, decode_acts, VERBS } from './parse.ts';
 
 type Caller = CallerContext & {};
@@ -314,10 +315,7 @@ export const commitActs = (
 		);
 		const digest = sha256_hex(canonical({ callable, input }));
 		const stored = Effect.fn('Callables.stored')(function* () {
-			return yield* e.db.value(Schema.NullOr(importedOutcome), {
-				text: `SELECT ${storedOutcome('$1', '$2')} AS outcome`,
-				params: [key, digest]
-			});
+			return yield* e.db.value(Schema.NullOr(importedOutcome), storedOutcomeSql(key, digest));
 		});
 		if (r.retry) {
 			const previous = yield* stored();
@@ -778,39 +776,28 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 		const starter = starterOf(r.authority),
 			trigger = triggerOf(r.authority, r.agent ?? r.authority.agent, r.bindings.now);
 		const actor = actor_ref(r.authority.actor);
-		const chain = new Chain();
-		chargedPiece(chain, {
-			charges: [startCharge(r.automation, r.authority)],
+		const queued = startCommit({
+			automation: r.automation,
+			runs: r.runs,
+			due,
+			depth,
+			actor,
+			starter,
+			trigger,
+			charge: startCharge(r.automation, r.authority),
 			now: Date.parse(r.bindings.now)
 		});
-		const inserted = enqueue(
-			chain,
-			r.runs.map((run) => ({
-				id: run.id,
-				automation: r.automation,
-				input: run.input,
-				due_at: due,
-				cause: 'start' as const,
-				depth,
-				actor,
-				starter,
-				trigger
-			})),
-			{ conflict: 'keep' }
-		);
-		// each run is new, or the same run already queued (a retried start): any other id clash is a key reuse; each id
-		// looks its run up by key (`OFFSET 0` keeps it a lookup), never by a join that may hash the whole run table
 		const result = yield* nativeCommit(
 			e.db.write,
 			config.live.publish,
-			chain,
+			queued.chain,
 			Schema.Struct({
 				...CapturedResult.fields,
 				created: Schema.Number,
 				same: Schema.Number,
 				next_due: Schema.NullOr(Schema.String)
 			}),
-			`(SELECT count(*)::int FROM ${inserted}) AS created, (SELECT count(*)::int FROM jsonb_to_recordset(${chain.p(r.runs.map((run) => ({ id: run.id, input: run.input })))}::jsonb) x(id text, input jsonb) CROSS JOIN LATERAL (SELECT 1 FROM sys_run s WHERE s.id = x.id AND s.automation = ${chain.p(r.automation)} AND s.actor = ${chain.p(actor)} AND s.input = x.input OFFSET 0) s) AS same, ${next_due(chain)} AS next_due`
+			queued.select
 		);
 		if (result.next_due !== null) yield* config.wake.at(result.next_due);
 		return result.created + result.same === r.runs.length

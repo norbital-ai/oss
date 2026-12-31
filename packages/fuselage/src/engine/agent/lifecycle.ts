@@ -5,22 +5,29 @@ import { Effect, FiberSet, PubSub, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { NoticeI18n } from '../../protocol/schema.ts';
-import { capturePiece } from '../db/captured.ts';
-import { sql } from '../db/sql.ts';
 import type { EngineError } from '../errors.ts';
-import { noticePiece, OWN_RECIPIENT } from '../notifications/queue.ts';
-import { Chain } from '../write/sql.ts';
 import { makeCommit } from './commit.ts';
 import type { AgentConfig } from './config.ts';
 import { TurnInput } from './conversation.ts';
 import { given, isObj } from './json.ts';
+import {
+	answeredSql,
+	consumeNoticesSql,
+	endedRunsSql,
+	noticeChain,
+	releaseSql,
+	reportedSql,
+	settleSql,
+	standInChain,
+	unreportedSql
+} from './lifecycle.sql.ts';
 import { FIXED } from './replies.ts';
 import { TASK, type As, type MessageRow } from './schema.ts';
 import type { JobLine } from './tools/jobs.ts';
-import { messagesWhere } from './turn-context.ts';
+import { readMessages } from './turn-context.ts';
 import type { RunningTurns } from './running-turns.ts';
 import type { AgentRuntime } from './turn-state.ts';
-import { enqueueTurn, TURN_RUN } from './turns.ts';
+import { TURN_RUN } from './turns.ts';
 
 type LifecycleDeps = Pick<
 	AgentRuntime,
@@ -135,10 +142,6 @@ const wordedAs = ({ kind, said }: ReturnType<typeof noticeOf>, named: string | n
 	return { title: named === null ? title : `${title} · ${named}`, body: words || body, i18n };
 };
 
-const PENDING_CARD = `role = 'tool' AND state = 'confirm' ORDER BY seq DESC`;
-const FIRST_REQUEST = `role = 'user' ORDER BY seq`;
-const LAST_ANSWER = `role = 'assistant' AND meta->>'tag' IN ('reply', 'failed') ORDER BY seq DESC`;
-
 const Subscribed = Schema.Struct({
 	member: Schema.String,
 	title: Schema.NullOr(Schema.String)
@@ -160,14 +163,6 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 	const { db, live, announce } = config.engine;
 	const commit = makeCommit({ db, publish: live.publish, announce });
 
-	/** The first row each clause finds in a conversation. */
-	const firstOf = (conversation: string, ...clauses: string[]) => {
-		const picks = clauses.map(
-			(clause) => `(SELECT id FROM sys_message WHERE conversation = $1 AND ${clause} LIMIT 1)`
-		);
-		return messagesWhere(db, `m.id IN (${picks.join(', ')})`, conversation);
-	};
-
 	const steer = (conversation: string, as: As | null, lines: readonly JobLine[]) =>
 		Effect.gen(function* () {
 			for (const line of lines) yield* store.queuedNote(conversation, as, line.text, line.meta);
@@ -179,16 +174,7 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 	 * interruption records the same unknown outcome before shutdown. Never submit the saved call on startup.
 	 */
 	const resumeSettled = Effect.gen(function* () {
-		const rows = yield* store.changed(
-			sql(
-				`UPDATE sys_message m SET state = NULL, content = content ||
-					jsonb_build_object('resumed', true, 'result', jsonb_build_object('error', $1::text))
-				WHERE m.role = 'tool' AND m.copied_from IS NULL AND m.meta->>'tag' = 'confirm' AND NOT m.content ? 'resumed'
-				AND (m.state = 'approved' OR (m.state IS NULL AND m.content->'result'->>'error' = $1))
-				AND NOT EXISTS (SELECT 1 FROM sys_message a WHERE a.conversation = m.conversation AND a.seq > m.seq AND a.role = 'assistant')`,
-				FIXED.unreported
-			)
-		);
+		const rows = yield* store.changed(unreportedSql());
 		for (const id of new Set(rows.map((r) => r.conversation)))
 			yield* FiberSet.run(
 				detached,
@@ -211,7 +197,7 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 		const { parent, kind, status, title } = yield* store.conversation(child);
 		if (parent === null && kind !== TASK) return;
 		if (status === 'running' || (status === 'stopped') !== stopped) return;
-		const rows = yield* firstOf(child, FIRST_REQUEST, PENDING_CARD);
+		const rows = yield* readMessages(db, reportedSql(child));
 		const as = rows.find((r) => r.role === 'user')?.as ?? null,
 			held = rows.find((r) => r.role === 'tool');
 		const state = stateOf(reply, held !== undefined, stopped),
@@ -257,34 +243,10 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 		reply: MessageRow | null
 	) {
 		const { now } = yield* config.bindings;
-		const consumed = yield* db.returning(
-			Subscribed,
-			sql(
-				`DELETE FROM fus_conversation_notify n
-USING sys_conversation c
-WHERE n.conversation = c.id
-	AND c.id = $1
-	AND c.status = 'idle'
-	AND c.integration IS NULL
-	AND c.parent IS NULL
-	AND NOT EXISTS (SELECT 1 FROM sys_message j WHERE j.conversation IS NULL AND j.state = 'job' AND j.content->>'conversation' = c.id)
-	AND NOT EXISTS (
-		WITH RECURSIVE up AS (
-			SELECT r.id::text AS id, r.trigger FROM sys_run r
-			WHERE r.state = 'running' OR (r.state = 'queued' AND (r.attempts > 0 OR r.due_at <= $2::timestamptz))
-			UNION
-			SELECT p.id::text, p.trigger FROM sys_run p JOIN up ON p.id::text = up.trigger->'by'->>'run'
-		)
-		SELECT 1 FROM up WHERE up.trigger->'agent'->>'conversation' = c.id
-	)
-RETURNING n.member, c.title`,
-				conversation,
-				now
-			)
-		);
+		const consumed = yield* db.returning(Subscribed, consumeNoticesSql(conversation, now));
 		const [first] = consumed;
 		if (first === undefined) return;
-		const rows = yield* firstOf(conversation, PENDING_CARD, LAST_ANSWER);
+		const rows = yield* readMessages(db, answeredSql(conversation));
 		const latest = reply ?? rows.find((r) => r.role === 'assistant');
 		const held = rows.some((r) => r.role === 'tool');
 		const { title, body, i18n } = wordedAs(noticeOf(held, latest), first.title || null);
@@ -292,27 +254,11 @@ RETURNING n.member, c.title`,
 			path: `/?agent=${encodeURIComponent(conversation)}`,
 			label: 'Open conversation'
 		};
-		const chain = new Chain();
 		const recipients = consumed.map(({ member }) => ({
 			id: member,
 			once: `agent-done:${conversation}:${latest?.id ?? now}:${member}`
 		}));
-		noticePiece(
-			chain,
-			'agent_done',
-			`INSERT INTO sys_notification (id, recipient, member, title, body, link, once, attachments, at)
-SELECT u.once, ${OWN_RECIPIENT} || jsonb_build_object('i18n', ${chain.p(i18n)}::jsonb),
-	u.id, ${chain.p(title)}, ${chain.p(body)}, ${chain.p(link)}::jsonb, u.once, '[]'::jsonb, ${chain.p(now)}::timestamptz
-FROM jsonb_to_recordset(${chain.p(recipients)}::jsonb) AS u(id text, once text)
-ON CONFLICT (once) DO NOTHING`
-		);
-		capturePiece(
-			chain,
-			'agent_done_conv',
-			'sys_conversation',
-			`UPDATE sys_conversation SET updated_at = ${chain.p(now)}::timestamptz WHERE id = ${chain.p(conversation)}`
-		);
-		yield* commit(chain);
+		yield* commit(noticeChain(conversation, now, { title, body, i18n, link, recipients }));
 	});
 
 	/** Turns that died with their host: each says so, and a sub-agent's parent hears it. */
@@ -334,13 +280,7 @@ ON CONFLICT (once) DO NOTHING`
 	/** Releases the conversations of failed turn runs. */
 	const released = Effect.fnUntraced(function* (runs: readonly (typeof EndedRun.Type)[]) {
 		if (runs.length === 0) return [];
-		const rows = yield* store.convChanged(
-			sql(
-				`UPDATE sys_conversation AS c SET status = 'idle', lease_turn = NULL, revision = revision + 1, updated_at = now()
-				WHERE c.status = 'running' AND c.id IN (SELECT jsonb_array_elements_text($1::jsonb))`,
-				JSON.stringify(runs.map((run) => run.conversation))
-			)
-		);
+		const rows = yield* store.convChanged(releaseSql(runs.map((run) => run.conversation)));
 		return rows.flatMap(idsOf);
 	});
 
@@ -352,18 +292,7 @@ ON CONFLICT (once) DO NOTHING`
 	const runsEnded = Effect.fn('Agents.runsEnded')(function* (ids: readonly string[]) {
 		const unwatched = ids.filter((id) => !watched.delete(id));
 		if (unwatched.length === 0) return;
-		const ended = yield* db.rows(
-			EndedRun,
-			sql(
-				`SELECT r.id::text AS id, r.automation, r.state, r.error->>'message' AS error,
-				coalesce(r.trigger->'agent'->>'conversation', r.input->>'conversation') AS conversation
-				FROM sys_run r WHERE r.id::text IN (SELECT jsonb_array_elements_text($1::jsonb)) AND r.state NOT IN ('queued', 'running')
-				AND ((r.trigger->'agent'->>'conversation' IS NOT NULL
-				AND NOT EXISTS (SELECT 1 FROM sys_message m WHERE m.conversation = r.trigger->'agent'->>'conversation' AND m.meta->>'run' = r.id::text))
-				OR (r.automation = '${TURN_RUN}' AND r.state = 'failed'))`,
-				JSON.stringify(unwatched)
-			)
-		);
+		const ended = yield* db.rows(EndedRun, endedRunsSql(unwatched));
 		const turns = ended.filter((run) => run.automation === TURN_RUN && !turning(run.conversation));
 		yield* gaveUp(yield* released(turns));
 		const runs = ended.filter((run) => run.automation !== TURN_RUN);
@@ -396,20 +325,11 @@ ON CONFLICT (once) DO NOTHING`
 			return { conversation: id, ran: true };
 		if (!turning(id)) {
 			// a card it left waits for the person: the conversation is not running, and their answer starts its next turn
-			yield* store.convChanged(
-				sql(
-					`UPDATE sys_conversation AS c SET status = 'idle', lease_turn = NULL
-					WHERE id = $1 AND status = 'running' AND lease_turn IS NOT DISTINCT FROM $2::text`,
-					id,
-					conv.lease_turn ?? null
-				)
-			);
+			yield* store.convChanged(settleSql(id, conv.lease_turn ?? null));
 			return { conversation: id, ran: false };
 		}
 		// its turn is running here, now: this run steps aside, and another stands behind that turn in its place
-		const chain = new Chain();
-		enqueueTurn(chain, id, (yield* config.bindings).now);
-		yield* commit(chain);
+		yield* commit(standInChain(id, (yield* config.bindings).now));
 		return { conversation: id, running: true };
 	});
 
