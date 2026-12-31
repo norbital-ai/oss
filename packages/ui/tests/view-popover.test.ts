@@ -2027,3 +2027,88 @@ it.live('ViewPopover: Group by selector persists ?<key>.group= in URL and restor
 		yield* browser(v.done);
 	})
 );
+
+it.live(
+	'Table column header filter (▼) filters a column directly without triggering sort, shows active state, and clears cleanly',
+	() =>
+		Effect.gen(function* () {
+			yield* browser(() => import('../src/filter/ColumnFilterPanel.svelte'));
+			const s = yield* browser(() => scripted());
+			const v = yield* browser(() =>
+				show(
+					{
+						part: 'table',
+						view: Table,
+						props: { of: 'jobs', columns: ['title', 'hours', 'status'] },
+						fuselage: s.fuselage,
+						catalog
+					},
+					'/'
+				)
+			);
+			const trigger = element<HTMLButtonElement>(v.target, '[data-column-filter="title"]');
+			assert.equal(trigger.getAttribute('data-active'), null);
+			trigger.click();
+			yield* browser(settle);
+			// Clicking the header filter button does not sort the column
+			assert.equal(
+				element<HTMLElement>(v.target, 'th[data-column="title"]').getAttribute('data-sort-dir'),
+				null
+			);
+			const panel = element<HTMLElement>(document, '[data-column-filter-panel="title"]');
+			const input = element<HTMLInputElement>(panel, '[data-value] input');
+			input.value = 'pipe';
+			input.dispatchEvent(new Event('input', { bubbles: true }));
+			yield* browser(settle);
+			assert.equal(trigger.getAttribute('data-active'), 'true');
+			assert.deepEqual(s.last().where, { title: { like: '%pipe%' } });
+
+			element<HTMLButtonElement>(panel, '[data-column-filter-clear]').click();
+			yield* browser(settle);
+			assert.equal(trigger.getAttribute('data-active'), null);
+			assert.equal(new URLSearchParams(location.search).get('jobs.where'), '{}');
+			yield* browser(v.done);
+		})
+);
+
+it.live(
+	'FilterPanel: entering a bare field name opens a condition row for that field without failing describe',
+	() =>
+		Effect.gen(function* () {
+			let describeCalls = 0;
+			const s = yield* browser(() =>
+				scripted({
+					describe: () => {
+						describeCalls++;
+						return Effect.fail(new Error('should not be called for bare field name'));
+					}
+				})
+			);
+			const v = yield* browser(() =>
+				show(
+					{
+						part: 'table',
+						view: Table,
+						props: { of: 'jobs', columns: ['title', 'hours', 'assignee'] },
+						fuselage: s.fuselage,
+						catalog
+					},
+					'/'
+				)
+			);
+			element<HTMLElement>(document, '[data-view-trigger]').click();
+			yield* browser(settle);
+			const input = element<HTMLInputElement>(document, '[data-describe] input');
+			input.value = 'Assignee';
+			input.dispatchEvent(new Event('input', { bubbles: true }));
+			flushSync();
+			element<HTMLButtonElement>(document, '[data-describe] button[type="button"]').click();
+			yield* browser(settle);
+			assert.equal(describeCalls, 0);
+			assert.equal(document.querySelector('[data-view-error]'), null);
+			assert.equal(element<HTMLDetailsElement>(document, '[data-view-details]').open, true);
+			assert.ok(document.querySelector('[data-cond="assignee"]'));
+			assert.equal(input.value, '');
+			yield* browser(v.done);
+		})
+);

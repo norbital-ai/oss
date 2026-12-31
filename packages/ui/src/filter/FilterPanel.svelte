@@ -23,7 +23,8 @@
 	} from './text.js';
 	import { ORDER_MAX_KEYS, type SortKey } from './order.js';
 	import { pathOf } from './catalog.js';
-	import type { Node as FilterRow } from './node.js';
+	import { matchFieldByLabel, selectField } from './edit.js';
+	import { complete, type Node as FilterRow } from './node.js';
 	import FilterNode from './FilterNode.svelte';
 	import AddFilter from './AddFilter.svelte';
 	import FilterSummary from './FilterSummary.svelte';
@@ -92,6 +93,7 @@
 	);
 	let text = $state('');
 	let describeState = $state<'idle' | 'applying' | 'applied' | 'failed'>('idle');
+	let builderOpen = $state<boolean | null>(null);
 	const timeline = create_disclosure();
 	const steps = $derived(view.describeSteps ?? []);
 	const currentStep = $derived(
@@ -108,6 +110,7 @@
 	const describes = $derived(
 		capabilities?.describe !== false && optional_fuselage_of(ctx)?.describe !== undefined
 	);
+	const detailsOpen = $derived(builderOpen ?? expanded ?? !describes);
 	const fieldWords = $derived(fieldHumanizer(fuselage));
 	const filterCopy = $derived(filterText(fuselage));
 	/** The catalogue's words for an operator on a path, localized when the viewer's locale overrides English. */
@@ -145,6 +148,36 @@
 	function describe(e?: Event) {
 		e?.preventDefault();
 		if (describeState === 'applying' || text.trim() === '') return;
+		// Typing a bare field or relation name (e.g. "业务员" / "Owner") opens a ready condition row for that field
+		// instead of failing natural-language description parsing.
+		const matched = matchFieldByLabel(catalog, model, text, fieldWords);
+		if (matched !== null) {
+			const hasIncomplete = view.rows.some(
+				(row) =>
+					!complete(row) &&
+					((row.t === 'cond' && row.path === matched.path) ||
+						(row.t === 'many' && row.rel === matched.path))
+			);
+			if (!hasIncomplete) {
+				const next = selectField(
+					catalog,
+					model,
+					blank,
+					matched.path,
+					matched.many,
+					view.offers,
+					[],
+					variables,
+					capabilities?.strict_operators === true
+				);
+				view.setRows([...view.rows, next]);
+			}
+			builderOpen = true;
+			text = '';
+			describeState = 'idle';
+			timeline.hide();
+			return;
+		}
 		describeState = 'applying';
 		timeline.hide();
 		fork(
@@ -339,7 +372,14 @@
 		</p>
 	{/if}
 
-	<details open={expanded ?? !describes} class="group" data-view-details>
+	<details
+		open={detailsOpen}
+		ontoggle={(e) => {
+			builderOpen = e.currentTarget.open;
+		}}
+		class="group"
+		data-view-details
+	>
 		<summary
 			class="text-muted-foreground hover:text-foreground flex cursor-pointer list-none items-center gap-1 text-xs"
 			data-show-builder

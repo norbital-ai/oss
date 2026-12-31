@@ -90,3 +90,52 @@ it('a period control is called by what it is of and by the period picked', async
 		await unmount(view);
 	}
 });
+
+it('clicking an outside-month date on the calendar selects it unless disabled', async () => {
+	const target = document.body.appendChild(document.createElement('div'));
+	const changes: (string | null)[] = [];
+	const view = mount(DateInput, {
+		target,
+		props: {
+			ctx: bare_ctx({ locale: 'en-US' }),
+			value: '2026-12-31',
+			on_change: (v: string | null) => changes.push(v)
+		}
+	});
+	flushSync();
+	target.querySelector<HTMLElement>('[data-segment="trigger"]')?.click();
+	flushSync();
+	const jan1 = document.querySelector<HTMLElement>(
+		'[data-value="2027-01-01"][data-outside-month]'
+	);
+	expect(jan1).not.toBeNull();
+	expect(jan1?.className).not.toContain('data-[outside-month]:pointer-events-none');
+	jan1?.click();
+	flushSync();
+	expect(changes).toEqual(['2027-01-01']);
+	await unmount(view);
+
+	// Respects max bound even on outside-month cells
+	const boundedChanges: (string | null)[] = [];
+	const bounded = mount(DateInput, {
+		target,
+		props: {
+			ctx: bare_ctx({ locale: 'en-US' }),
+			value: '2026-12-31',
+			max: '2026-12-31',
+			on_change: (v: string | null) => boundedChanges.push(v)
+		}
+	});
+	flushSync();
+	target.querySelector<HTMLElement>('[data-segment="trigger"]')?.click();
+	flushSync();
+	const blockedJan1 = document.querySelector<HTMLElement>(
+		'[data-value="2027-01-01"][data-outside-month]'
+	);
+	expect(blockedJan1?.hasAttribute('data-disabled')).toBe(true);
+	blockedJan1?.click();
+	flushSync();
+	expect(boundedChanges).toEqual([]);
+	await unmount(bounded);
+	target.remove();
+});

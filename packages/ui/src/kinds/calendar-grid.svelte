@@ -109,7 +109,7 @@
 											range
 												? 'data-[selection-start]:bg-primary data-[selection-start]:text-primary-foreground data-[selection-end]:bg-primary data-[selection-end]:text-primary-foreground'
 												: 'data-[selected]:bg-primary data-[selected]:text-primary-foreground',
-											'data-[outside-month]:pointer-events-none data-[outside-month]:opacity-40 data-[disabled]:opacity-50 data-[unavailable]:line-through'
+											'data-[outside-month]:opacity-40 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[unavailable]:line-through'
 										)}
 									>
 										{date.day}

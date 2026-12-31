@@ -839,13 +839,14 @@ export function create_calendar(options: CalendarOptions) {
 					if (!outside && !off) focusedDate = date;
 				},
 				onclick: () => {
-					if (!outside && !off) {
+					if (!off) {
 						focusedDate = date;
+						if (outside) setPlaceholder(date);
 						selectDay(date);
 					}
 				},
 				onpointerenter: () => {
-					if (mode === 'range' && pendingRange !== null && !outside && !off) {
+					if (mode === 'range' && pendingRange !== null && !off) {
 						pendingRange = { start: pendingRange.start, hovered: date };
 					}
 				},
@@ -856,7 +857,10 @@ export function create_calendar(options: CalendarOptions) {
 					const h = rtl ? -1 : 1;
 					if (e.key === 'Enter' || e.key === ' ') {
 						e.preventDefault();
-						if (!outside && !off) selectDay(date);
+						if (!off) {
+							if (outside) setPlaceholder(date);
+							selectDay(date);
+						}
 					} else if (e.key === 'ArrowRight') {
 						e.preventDefault();
 						focusDay(date.add({ days: h }));

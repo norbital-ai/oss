@@ -6,7 +6,10 @@ import {
 	type Offer,
 	type FilterStep,
 	childOf,
-	manyOffers
+	filterable,
+	isInlineField,
+	manyOffers,
+	unwrapShape
 } from './catalog.js';
 import { CmpSchema, isManyScope, type Op, type Node, type Arg, type Quant } from './node.js';
 import {
@@ -207,4 +210,91 @@ export function selectQuantifier(
 		op,
 		n: aggregateValue(cat, childOf(cat, model, m.rel) ?? '', q, field, prevN)
 	};
+}
+
+/** Whether a filter node targets the given column (directly, via an inline sub-path, or via a many-relation). */
+export function nodeTargetsColumn(node: Node, field: string): boolean {
+	if (node.t === 'cond')
+		return (
+			node.path === field || node.path.startsWith(`${field}.`) || node.path.startsWith(`${field}:`)
+		);
+	if (node.t === 'many') return node.rel === field || node.rel.startsWith(`${field}.`);
+	return false;
+}
+
+/** Picks the best initial filter path for a column header filter (unwrapping inline JSON objects/unions to a scalar child). */
+export function defaultColumnFilterPath(
+	cat: Catalog,
+	model: string,
+	field: string
+): { readonly path: string; readonly many: boolean } | null {
+	if (childOf(cat, model, field) !== undefined) return { path: field, many: true };
+	const r = resolve(cat, model, field);
+	if (r === null) return null;
+	if (r.leaf === 'field' && isInlineField(r.kind)) {
+		const shape = unwrapShape(r.kind);
+		if (shape.kind === 'union' && 'arms' in shape) {
+			const disc = `${field}.${shape.by}`;
+			if (resolve(cat, model, disc) !== null) return { path: disc, many: false };
+		} else if (shape.kind === 'object') {
+			const preferred = ['status', 'state', 'kind', 'name', 'reference'];
+			const entries = Object.entries(shape.fields);
+			const chosen =
+				entries.find(([name, child]) => preferred.includes(name) && !isInlineField(child)) ??
+				entries.find(([, child]) => !isInlineField(child));
+			if (chosen !== undefined) {
+				const sub = `${field}.${chosen[0]}`;
+				if (resolve(cat, model, sub) !== null) return { path: sub, many: false };
+			}
+		}
+	}
+	return { path: field, many: false };
+}
+
+/** Matches a bare field or relation name (by localized label or raw identifier) in the filter describe input. */
+export function matchFieldByLabel(
+	cat: Catalog,
+	model: string,
+	query: string,
+	labelOf: (model: string, field: string) => string
+): { readonly path: string; readonly many: boolean } | null {
+	const needle = query.trim().toLowerCase();
+	if (needle === '') return null;
+	const x = cat[model];
+	if (x === undefined) return null;
+	const hits: { readonly path: string; readonly many: boolean }[] = [];
+	const seen = new Set<string>();
+	const consider = (name: string, many: boolean) => {
+		if (seen.has(name)) return;
+		const localized = labelOf(model, name).trim().toLowerCase();
+		if (needle !== localized && needle !== name.toLowerCase()) return;
+		const target = many
+			? childOf(cat, model, name) !== undefined
+				? { path: name, many: true }
+				: null
+			: defaultColumnFilterPath(cat, model, name);
+		if (target !== null) {
+			seen.add(name);
+			hits.push(target);
+		}
+	};
+	for (const f of [...Object.keys(x.fields), 'created_at', 'updated_at']) {
+		if (x.relations?.[f] !== undefined) continue;
+		if (!filterable(x, f) && f !== 'created_at' && f !== 'updated_at') continue;
+		const k = x.fields[f];
+		if (
+			k?.kind === 'vector' ||
+			(k?.kind === 'json' &&
+				(k.shape === undefined ||
+					k.shape.kind === 'json' ||
+					(k.shape.kind === 'record' && k.shape.of.kind === 'json')))
+		)
+			continue;
+		consider(f, false);
+	}
+	for (const [fk, rel] of Object.entries(x.relations ?? {})) {
+		if (rel.targets.length === 1) consider(fk, false);
+	}
+	for (const rel of x.many ?? []) consider(rel, true);
+	return hits.length === 1 ? (hits[0] ?? null) : null;
 }
