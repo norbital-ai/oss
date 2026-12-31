@@ -66,9 +66,8 @@ export function layoutPdf({
 						const page = await context.newPage();
 						page.setDefaultTimeout(timeoutMs);
 						await page.goto(ORIGIN, { waitUntil: 'load' });
-						await page.evaluate(async () => {
-							await document.fonts.ready;
-						});
+						// a string: the compiled program keeps no function source for Playwright to send
+						await page.evaluate('document.fonts.ready.then(() => undefined)');
 						return new Uint8Array(
 							await page.pdf({
 								format: request.page ?? 'A4',
