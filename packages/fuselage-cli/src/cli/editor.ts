@@ -130,9 +130,11 @@ const index = Effect.fnUntraced(function* (root: string) {
 		return {
 			// none is refused
 			configIdentity: sha256_hex(last),
+			// sorted: a directory lists in no fixed order, and the same tree must give the same answer
 			watchedFiles: (yield* fs.readDirectory(join(root, 'src'), { recursive: true }))
 				.filter((name) => !name.endsWith('.svelte'))
 				.map((name) => join(root, 'src', name))
+				.toSorted()
 		};
 	});
 	return { read: alone.withPermits(1)(read), text: () => last };
