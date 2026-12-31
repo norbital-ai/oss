@@ -136,7 +136,7 @@
     },
     "packages/host-api": {
       "name": "@norbital-ai/host-api",
-      "version": "0.0.62",
+      "version": "0.0.63",
       "dependencies": {
         "@effect/platform-bun": "catalog:",
         "@electric-sql/pglite": "^0.6.1",
