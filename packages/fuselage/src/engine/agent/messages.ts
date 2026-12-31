@@ -17,12 +17,14 @@ import { makeNotices } from './completion-notice.ts';
 import { type ConversationDeps, makeConversations } from './conversation.ts';
 import { j } from './json.ts';
 import { rowsOf, storable, type As, type MessageRow, type Meta } from './schema.ts';
+import type { EngineManifest } from '../manifest.ts';
 import { makeSettlement } from './settlement.ts';
 import type { JobLine } from './tools/jobs.ts';
 
 export type StoreDeps = ConversationDeps & {
 	readonly kick: (conversation: string) => Effect.Effect<void>;
-	/** Whether the host sends text messages: a completion notice then reaches a member's mobile number too. */
+	readonly manifest: EngineManifest;
+	/** Whether the host sends text messages: SMS is then a channel a member's notices may go out on. */
 	readonly sms: boolean;
 };
 

@@ -15,6 +15,7 @@ import { lightRowLabel } from '../src/relations/read-light.ts';
 import { unref as lightUnref } from '../src/read/index.ts';
 import { element } from './elements.ts';
 import { browser, viewFixture, type ReadOptions, type ViewScript } from './view-fixture.ts';
+import { settle } from './settle.ts';
 
 const { flushSync, mount, tick, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
@@ -24,14 +25,6 @@ const { default: ShortcutHelpHarness } = await import('./shortcut-help-harness.s
 const { toasts } = await import('../src/toast/toast.svelte.ts');
 
 const mounted: (() => Promise<void>)[] = [];
-const settle = async () => {
-	for (let i = 0; i < 3; i++) {
-		flushSync();
-		await tick();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-	}
-	flushSync();
-};
 
 afterEach(async () => {
 	for (const close of mounted.splice(0).reverse()) await close();

@@ -1,13 +1,18 @@
 // Direct-import formal verification of production `commit-log.kernel.ts`.
 // Proves bounded ring-buffer memory, fail-closed full_snapshot across epoch/reset/role/day boundaries,
-// fail-closed full_snapshot on buffer overflow, and zero false-unchanged verdicts when watched columns mutate.
+// fail-closed full_snapshot on buffer overflow, zero false-unchanged verdicts when watched columns mutate, and that a
+// logged commit, which keeps no row, says of any column what its captures say.
 import {
 	appendCommitLog,
+	changeTouchesColumns,
 	createCommitLog,
 	invalidateCommitLog,
+	logCommit,
 	planDeltaCatchUp,
+	type CommitLogCapture,
 	type CommitLogState
 } from './commit-log.kernel.ts';
+import { captureTouchesColumns } from './patch.kernel.ts';
 
 const MAX_COMMITS = 2;
 const WATCHED_MODELS = new Set(['orders']);
@@ -32,6 +37,19 @@ const CAPTURE_WATCHED = {
 	new: { id: 'o1', status: 'closed', note: 'a' },
 	changed: new Set(['status'])
 } as const;
+/** Its images were not read whole: the status may have changed unseen. */
+const CAPTURE_PARTIAL = {
+	model: 'orders',
+	old: { id: 'o1', status: 'open', note: 'a' },
+	new: { id: 'o1', note: 'b' },
+	changed: new Set(['note'])
+} as const;
+const CAPTURE_CREATED = {
+	model: 'orders',
+	old: null,
+	new: { id: 'o2', status: 'open', note: 'a' },
+	changed: new Set<string>()
+} as const;
 
 let state: CommitLogState = createCommitLog('e1', '2026-12-30', 0);
 let clientEpoch = 'e1';
@@ -41,6 +59,7 @@ let clientToday = '2026-12-30';
 /** Ground-truth oracle: true if any watched commit or invalidation happened since client's last snapshot. */
 let clientDirty = false;
 let safetyViolated = false;
+let logMisread = false;
 
 export function commitChange(target: 'watched_col' | 'unwatched_col' | 'other_model') {
 	if (state.currentV >= 3) return;
@@ -69,6 +88,35 @@ export function boundaryEvent(kind: 'reset_epoch' | 'role_change' | 'day_rollove
 	clientDirty = true;
 }
 
+const KINDS: readonly CommitLogCapture[] = [
+	CAPTURE_UNWATCHED,
+	CAPTURE_WATCHED,
+	CAPTURE_PARTIAL,
+	CAPTURE_CREATED
+];
+
+/**
+ * A commit of two captures of one model, logged after another, touches a column where one of its captures does. It
+ * reads no state: the first state asks every pair.
+ */
+export function checkLogged() {
+	if (state.currentV > 0 || state.baseV > 0 || clientDirty) return;
+	const before = [{ v: 1, models: logCommit([CAPTURE_WATCHED], []) }];
+	for (const first of KINDS)
+		for (const second of KINDS) {
+			const captures = [first, second];
+			const change = logCommit(captures, before).get('orders');
+			for (const column of ['status', 'note', 'id']) {
+				const columns = new Set([column]);
+				const touched = captures.some((c) =>
+					captureTouchesColumns(c.old, c.new, c.changed, columns)
+				);
+				if (change === undefined || changeTouchesColumns(change, columns) !== touched)
+					logMisread = true;
+			}
+		}
+}
+
 export function clientReconnectAndCheck() {
 	const plan = planDeltaCatchUp(state, {
 		epoch: clientEpoch,
@@ -95,5 +143,5 @@ export function clientReconnectAndCheck() {
 }
 
 export function commitLogCatchUpAlwaysSafeAndBounded() {
-	return !safetyViolated && state.entries.length <= MAX_COMMITS;
+	return !safetyViolated && !logMisread && state.entries.length <= MAX_COMMITS;
 }

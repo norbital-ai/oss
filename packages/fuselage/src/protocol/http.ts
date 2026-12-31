@@ -77,7 +77,11 @@ import { lowerRuns } from '../engine/runs/rows.ts';
 
 import { filter_describe } from '../engine/filter-describe/index.ts';
 import type { RateCharge } from '../engine/write/commit.ts';
-import { setNotificationPreferences } from '../engine/notifications/preferences.ts';
+import {
+	issueLinkCode,
+	readNotificationPreferences,
+	setNotificationPreferences
+} from '../engine/notifications/preferences.ts';
 import { Transport } from '../engine/ports.ts';
 import { TenantDb, type TenantDbShape } from '../engine/db/tenant-db.ts';
 import {
@@ -592,18 +596,22 @@ export const dispatch_act = Effect.fn('protocol.dispatchAct')(function* (
 			});
 			live.publish(captured);
 			outcome = committed(null);
-		} else if (decoded.callable === 'sys_notification.set_preferences') {
+		} else if (
+			decoded.callable === 'sys_notification.set_preferences' ||
+			decoded.callable === 'sys_notification.preferences' ||
+			decoded.callable === 'sys_notification.link'
+		) {
 			if (authority.actor.kind !== 'member' || authority.actor.external)
 				return yield* Effect.fail(forbidden('Only staff members have notification preferences.'));
-			const transport = Option.getOrUndefined(yield* Effect.serviceOption(Transport));
+			const sms = Option.getOrUndefined(yield* Effect.serviceOption(Transport))?.sms !== false,
+				db = yield* TenantDb,
+				actor = { id: authority.actor.id, admin: authority.admin };
 			outcome = committed(
-				yield* setNotificationPreferences(
-					yield* TenantDb,
-					transport?.sms !== false,
-					authority.actor.id,
-					decoded.input,
-					b.now
-				)
+				decoded.callable === 'sys_notification.set_preferences'
+					? yield* setNotificationPreferences(m, db, sms, actor, decoded.input)
+					: decoded.callable === 'sys_notification.preferences'
+						? yield* readNotificationPreferences(m, db, sms, actor, decoded.input.member)
+						: yield* issueLinkCode(m, db, sms, actor.id, decoded.input.channel)
 			);
 		} else if (decoded.callable === 'history.preview') {
 			const previewed = yield* restorePreview(yield* probe, decoded.input, authority, b);

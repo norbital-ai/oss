@@ -133,15 +133,11 @@ import { attach } from '../src/engine/agent/tools/helpers.ts';
 import { randomUUID } from 'node:crypto';
 import { actor_ref } from '../src/engine/access/actor.ts';
 import { targetOf as settingsTargetOf } from '../src/engine/agent/tools/settings.ts';
+import { required } from './support/required.ts';
 
 const checker = scriptChecker();
 const typingPortFor = (m: EngineManifest, tenant = 'agent-tools') =>
 	Effect.map(checker, (service) => typing_port(service, scriptWorkspace(tenant)));
-
-const required = <A>(value: A | null | undefined): A => {
-	if (value === null || value === undefined) throw new Error('Missing fixture value');
-	return value;
-};
 
 const member = (
 	o: {
@@ -359,9 +355,8 @@ const ctx = (
 			output: () => Effect.succeed(undefined),
 			history: () => Effect.succeed([]),
 			heard: Effect.never,
-			notify: () => Effect.succeed({ reached: [], missing: [] }),
-			preferences: (who, input) =>
-				setNotificationPreferences(tenant, true, who, input, '2026-09-26T00:00:00.000Z'),
+			notify: () => Effect.succeed({ channels: [] }),
+			preferences: (who, input) => setNotificationPreferences(m, tenant, true, who, input),
 			aiModels: Effect.succeed({
 				models: {
 					_tag: 'Listed',
@@ -546,18 +541,15 @@ const first = <A>(items: readonly A[]): A => {
 };
 describe('walkthroughs and completion notices', () => {
 	it.effect(
-		"a walkthrough with no task named opens a tour at once; notify_me reaches only the person's own contacts",
+		'a walkthrough with no task named opens a tour at once; notify_me names the channels switched on and takes none',
 		() =>
 			Effect.gen(function* () {
-				const asked: [string, string | undefined][] = [];
+				const asked: string[] = [];
 				const x = yield* ctx({
-					notify: (member, via) =>
+					notify: (member) =>
 						Effect.sync(() => {
-							asked.push([member, via]);
-							return {
-								reached: [],
-								missing: ['sms: they have no mobile number on file that can receive text messages']
-							};
+							asked.push(member);
+							return { channels: ['Email'] };
 						})
 				});
 				expect(yield* result(x, 'walkthrough', {})).toEqual({
@@ -566,20 +558,23 @@ describe('walkthroughs and completion notices', () => {
 				expect(yield* result(x, 'walkthrough', { goal: ' File a claim ' })).toEqual({
 					result: { walkthrough: true, goal: 'File a claim' }
 				});
-				expect(yield* result(x, 'notify_me', { via: 'sms' })).toEqual({
+				expect(yield* result(x, 'notify_me', {})).toEqual({
 					result: {
-						notifies: [],
-						missing: ['sms: they have no mobile number on file that can receive text messages'],
+						notifies: ['in the app', 'Email'],
 						carries:
 							'your last reply as text and a link back to this conversation; files stay here, not attached'
 					}
 				});
-				expect(asked).toEqual([[expect.any(String), 'sms']]);
-				// an address or number is never the model's to give: the person's own contacts alone
+				expect(asked).toEqual([expect.any(String)]);
+				// a channel or an address is never the model's to give: whatever it passes, the person's own settings decide
 				expect(yield* result(x, 'notify_me', { via: 'sms', to: '+6580000000' })).toEqual({
-					result: { error: expect.stringContaining("Invalid parameters for tool 'notify_me'") }
+					result: {
+						notifies: ['in the app', 'Email'],
+						carries:
+							'your last reply as text and a link back to this conversation; files stay here, not attached'
+					}
 				});
-				expect(asked).toHaveLength(1);
+				expect(asked).toHaveLength(2);
 			})
 	);
 });
@@ -2300,46 +2295,60 @@ describe("settings: one's own notices at once, workspace settings an in-app admi
 				params: [me, `${me}@acme.co`, other, `${other}@acme.co`]
 			});
 			const stored = x.engine.db.rows(
-				Schema.Struct({
-					member: Schema.String,
-					channel: Schema.String,
-					approvals: Schema.Boolean,
-					alerts: Schema.Boolean
-				}),
+				Schema.Struct({ member: Schema.String, channel: Schema.String }),
 				{
-					text: 'SELECT member, channel, approvals, alerts FROM fus_notification_preferences WHERE member IN ($1, $2)',
+					text: 'SELECT member, channel FROM fus_notification_preferences WHERE member IN ($1, $2) ORDER BY channel',
 					params: [me, other]
 				}
 			);
-			expect(
-				yield* result(x, 'settings', { op: 'notifications', input: { approvals: true } })
-			).toEqual({
-				result: { channel: 'email', approvals: true, alerts: true, bulletin: true }
+			const email = (on: boolean) => ({
+				channel: 'email',
+				kind: 'email',
+				on,
+				address: `${me}@acme.co`,
+				linkable: false,
+				offered: true
 			});
-			expect(
-				yield* result(x, 'settings', { op: 'notifications', input: { alerts: false } })
-			).toEqual({
-				result: { channel: 'email', approvals: true, alerts: false, bulletin: true }
-			});
-			expect(yield* stored).toEqual([
-				{ member: me, channel: 'email', approvals: true, alerts: false }
-			]);
-			// its input names no member: another person's preferences are beyond it
+			const sms = {
+				channel: 'sms',
+				kind: 'sms',
+				on: false,
+				address: null,
+				linkable: false,
+				offered: true
+			};
+			// nothing is on until they switch it on
+			expect(yield* stored).toEqual([]);
 			expect(
 				yield* result(x, 'settings', {
 					op: 'notifications',
-					input: { member: other, approvals: false }
+					input: { channel: 'email', on: true }
 				})
-			).toEqual({ result: { error: expect.stringContaining('member') } });
-			// text messages need a mobile number on the account, which only the account page verifies
+			).toEqual({ result: { channels: [email(true), sms] } });
+			expect(yield* stored).toEqual([{ member: me, channel: 'email' }]);
+			// another person's channels are an administrator's to switch, never a member's
 			expect(
-				yield* result(x, 'settings', { op: 'notifications', input: { channel: 'sms' } })
+				yield* result(x, 'settings', {
+					op: 'notifications',
+					input: { member: other, channel: 'email', on: true }
+				})
 			).toEqual({
-				result: { error: 'Add a mobile number to your account before using SMS notifications.' }
+				result: { error: "Only an administrator changes another member's notification channels." }
 			});
-			expect(yield* stored).toEqual([
-				{ member: me, channel: 'email', approvals: true, alerts: false }
-			]);
+			// text messages need a mobile number on the account
+			expect(
+				yield* result(x, 'settings', { op: 'notifications', input: { channel: 'sms', on: true } })
+			).toEqual({
+				result: { error: 'Add a mobile number to the account before using SMS notifications.' }
+			});
+			expect(yield* stored).toEqual([{ member: me, channel: 'email' }]);
+			expect(
+				yield* result(x, 'settings', {
+					op: 'notifications',
+					input: { channel: 'email', on: false }
+				})
+			).toEqual({ result: { channels: [email(false), sms] } });
+			expect(yield* stored).toEqual([]);
 			// a member changes no workspace setting
 			expect(yield* result(x, 'settings', { op: 'setSignup', input: { open: false } })).toEqual({
 				result: { error: 'Only a workspace administrator reads or changes workspace settings.' }

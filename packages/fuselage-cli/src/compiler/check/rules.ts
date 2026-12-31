@@ -1091,7 +1091,13 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 					name,
 					`policies: there is no policy '${String(p)}'`
 				);
-			else if (namesActor(m.policies[p].grants))
+		// a run holds its policies and what they extend
+		const held = resolvePolicyExtends(
+			policies.filter((p): p is string => typeof p === 'string'),
+			m.policies
+		);
+		for (const p of held)
+			if (namesActor(m.policies[p]?.grants))
 				at(
 					'check/actor-scoped-automation',
 					'automation',
@@ -1116,7 +1122,7 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 					`input.${field}: '${kind.of}' is no readable model`
 				);
 			else if (
-				!a.policies.some(
+				!held.some(
 					(policy) => m.policies[policy]?.grants[kind.of]?.queries?.['default'] !== undefined
 				)
 			)
@@ -1410,7 +1416,10 @@ function policyRules({ m, at }: RuleContext): void {
 			const parentSpec = m.policies[parent];
 			if (parentSpec === undefined)
 				at('access/policy-extends', 'policy', p, `extends names unknown policy '${parent}'`);
-			else if (parentSpec.audience !== spec.audience)
+			else if (
+				parentSpec.audience !== spec.audience &&
+				!(spec.audience === 'system' && parentSpec.audience === 'member')
+			)
 				at(
 					'access/policy-extends',
 					'policy',

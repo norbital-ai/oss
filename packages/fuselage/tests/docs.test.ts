@@ -8,11 +8,7 @@ import { expect, it } from '@effect/vitest';
 import { Effect, Schema } from 'effect';
 import { docs as cached } from '../src/docs/index.ts';
 import { corpus } from '../src/engine/docs-corpus.ts';
-
-const required = <A>(value: A | null | undefined): A => {
-	if (value == null) throw new Error('A required documentation entry is missing');
-	return value;
-};
+import { required } from './support/required.ts';
 
 it.effect('validates and decodes each documentation document once', () =>
 	Effect.gen(function* () {
@@ -379,7 +375,7 @@ it.effect(
 			expect(card('automation.md')).toContain('- policies: NonEmpty<string>');
 			expect(card('automation.md')).toContain('## Notice');
 			expect(card('automation.md')).toContain('## Notify');
-			expect(docs.symbol('fuselage', 'Notice')?.docs).toContain('fuselage.mail');
+			expect(docs.symbol('fuselage', 'Notice')?.docs).toContain('sys_integration.notifies');
 			expect(card('page.md')).toContain('## Surface');
 			expect(card('page.md').length).toBeLessThan(28_000);
 			expect(card('behaviors.md')).toContain('## create_tree');

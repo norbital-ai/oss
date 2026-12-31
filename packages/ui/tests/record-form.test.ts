@@ -10,8 +10,9 @@ import { mount_edge } from '../src/effect/index.ts';
 import { committed, single_act } from './act-envelope.ts';
 import { confirmDialog, element } from './elements.ts';
 import { browser, textOf, viewFixture } from './view-fixture.ts';
+import { settle } from './settle.ts';
 
-const { createRawSnippet, flushSync, mount, tick, unmount } = await import('svelte');
+const { createRawSnippet, mount, unmount } = await import('svelte');
 const { default: RecordForm } = await import('../src/record/RecordForm.svelte');
 
 const catalog = {
@@ -24,13 +25,6 @@ const catalog = {
 	}
 } satisfies NonNullable<KindsHost['catalog']>;
 const STORED = { id: 'j1', revision: 3, title: 'Paint', crew: 'B' };
-const settle = async () => {
-	for (let i = 0; i < 5; i++) {
-		flushSync();
-		await tick();
-		await new Promise((r) => setTimeout(r, 0));
-	}
-};
 const mounted: (() => Promise<void>)[] = [];
 afterEach(async () => {
 	for (const close of mounted.splice(0).reverse()) await close();

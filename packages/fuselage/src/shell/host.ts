@@ -53,6 +53,11 @@ import {
 import { Syncs } from '../engine/sync/index.ts';
 import { mayUpdate } from '../engine/write/act.ts';
 import { workspaceBulletin } from '../engine/bulletin.ts';
+import {
+	channelsOf,
+	channelsRead,
+	MemberChannels
+} from '../engine/notifications/preferences.ts';
 import { WorkspaceNotices } from '../engine/notifications/workspace.ts';
 import { TenantDb } from '../engine/db/tenant-db.ts';
 import { attachmentsFor } from '../engine/agent/attachments.ts';
@@ -64,8 +69,6 @@ import { decodeOne } from '../engine/db/rows.ts';
 import { Secrets } from '../engine/secrets.ts';
 import { madeBy, originOf } from '../engine/log.ts';
 import { Ai, Logs, Transport } from '../engine/ports.ts';
-import { isDeliverableEmail } from '../engine/runs/mail.ts';
-import { isDeliverablePhone } from '../engine/runs/sms.ts';
 import { RenderGrants } from '../engine/render.ts';
 import { RateLimits } from '../engine/access/limits.ts';
 import {
@@ -1122,18 +1125,16 @@ const makeShell = Effect.gen(function* () {
 		const bundlePort = c.studio?.bundle?.bind(c.studio);
 		// none waits on another: the member's name, the workspace's, active envoys and agent settings are one trip; the inbox is the
 		// shell's live view (`INBOX_READ`), never the boot's
-		const [[users, envoys, agentRows], notice, studio_bundle, host_surfaces] = yield* Effect.all(
+		const [[users, envoys, agentRows, channelRows], notice, studio_bundle, host_surfaces] = yield* Effect.all(
 			[
 				db.read([
 					{
-						text: `SELECT u.name, u.email, u.phone, p.channel, p.approvals, p.alerts, p.bulletin, (SELECT name FROM sys_workspace) AS workspace_name
-FROM sys_user u
-LEFT JOIN fus_notification_preferences p ON p.member = u.id
-WHERE u.id = $1`,
+						text: `SELECT u.name, (SELECT name FROM sys_workspace) AS workspace_name FROM sys_user u WHERE u.id = $1`,
 						params: [auth.actor.id]
 					},
 					activeEnvoysRead,
-					{ text: "SELECT value FROM sys_config WHERE key = 'agent'", params: [] }
+					{ text: "SELECT value FROM sys_config WHERE key = 'agent'", params: [] },
+					channelsRead(auth.actor.id)
 				]),
 				noticePort === undefined ? Effect.succeed(null) : hostCall(() => noticePort(auth)),
 				s.studio && bundlePort !== undefined ? hostCall(() => bundlePort()) : Effect.succeed(null),
@@ -1156,23 +1157,17 @@ WHERE u.id = $1`,
 				: yield* decodeOne(
 						Schema.Struct({
 							name: Schema.NullOr(Schema.String),
-							email: Schema.NullOr(Schema.String),
-							phone: Schema.NullOr(Schema.String),
-							channel: Schema.NullOr(Schema.Literals(['email', 'sms'])),
-							approvals: Schema.NullOr(Schema.Boolean),
-							alerts: Schema.NullOr(Schema.Boolean),
-							bulletin: Schema.NullOr(Schema.Boolean),
 							workspace_name: Schema.NullOr(Schema.String)
 						}),
 						users
 					);
 		const memberRow = Option.getOrNull(user);
 		const transport = Option.getOrUndefined(yield* Effect.serviceOption(Transport));
-		const smsAvailable = transport?.sms !== false;
-		const deliverableEmail =
-			memberRow?.email != null && isDeliverableEmail(memberRow.email) ? memberRow.email : null;
-		const deliverablePhone =
-			memberRow?.phone != null && isDeliverablePhone(memberRow.phone) ? memberRow.phone : null;
+		// a staff member's notification channels; nobody else has any
+		const channels =
+			channelRows === undefined
+				? null
+				: Option.getOrNull(yield* decodeOne(MemberChannels, channelRows));
 		ws = { ...ws, name: memberRow?.workspace_name ?? ws.name };
 		const runtimeEnvoys = envoys === undefined ? [] : yield* activeEnvoysOf(envoys);
 		const b: ShellBoot = {
@@ -1188,24 +1183,8 @@ WHERE u.id = $1`,
 			preview: x.preview,
 			surfaces: s,
 			push: s.inbox ? (c.push?.public_key ?? null) : null,
-			...(s.inbox
-				? {
-						notifications: {
-							channel:
-								memberRow?.channel ??
-								(deliverableEmail !== null
-									? 'email'
-									: smsAvailable && deliverablePhone !== null
-										? 'sms'
-										: 'email'),
-							approvals: memberRow?.approvals ?? true,
-							...(auth.admin ? { alerts: memberRow?.alerts ?? true } : {}),
-							bulletin: memberRow?.bulletin ?? true,
-							email: deliverableEmail,
-							phone: deliverablePhone,
-							sms_available: smsAvailable
-						}
-					}
+			...(s.inbox && channels !== null
+				? { notifications: { channels: channelsOf(m, transport?.sms !== false, channels) } }
 				: {}),
 			...(c.ai === false ? { ai_unconfigured: true as const } : {}),
 			...(notice === null ? {} : { notice }),

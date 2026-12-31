@@ -155,7 +155,6 @@ layer(TestWorkspace.layer({ manifest: source }))('team rows', (it) => {
 					t.clock.now(),
 					'true',
 					POLICIES,
-					[],
 					current.workspace
 				);
 				yield* t.db.write(notice.sql('1 AS done'));
@@ -210,71 +209,41 @@ layer(TestWorkspace.layer({ manifest: source }))('team rows', (it) => {
 		})
 	);
 
-	it.effect(
-		'notice fan-out follows the direct team and signup policies, one notice per member',
-		() =>
-			Effect.gen(function* () {
-				const t = yield* TestWorkspace;
-				const sales = t.member([]),
-					branch = t.member([]),
-					signedUp = t.member([]);
-				yield* t.db.write({
-					text: "UPDATE sys_user SET team = CASE WHEN id = $1 THEN 'sales-id' ELSE 'branch-id' END WHERE id IN ($1,$2)",
-					params: [sales.id, branch.id]
-				});
-				yield* t.db.write({
-					text: 'UPDATE sys_user SET signup = true WHERE id = $1',
-					params: [signedUp.id]
-				});
-				const c = new Chain();
-				noticeInsert(
-					c,
-					'n',
-					[
-						{
-							id: 'source-notice',
-							to: [{ policy: 'sales' }, { team: 'sales-id' }, { user: sales.id }],
-							title: 'Source holders',
-							attachments: [],
-							once: 'source-notice'
-						}
-					],
-					t.clock.now(),
-					'true',
-					POLICIES
-				);
-				yield* t.db.write(c.sql('1 AS done'));
-				const origin = new Chain();
-				noticeInsert(
-					origin,
-					'n',
-					[
-						{
-							id: 'signup-notice',
-							to: [{ policy: 'viewer' }],
-							title: 'Signup holders',
-							attachments: [],
-							once: 'signup-notice'
-						}
-					],
-					t.clock.now(),
-					'true',
-					POLICIES,
-					['viewer']
-				);
-				yield* t.db.write(origin.sql('1 AS done'));
-				const [rows] = yield* t.db.read([
+	it.effect('notice fan-out follows the direct team, one notice per member', () =>
+		Effect.gen(function* () {
+			const t = yield* TestWorkspace;
+			const sales = t.member([]),
+				branch = t.member([]);
+			yield* t.db.write({
+				text: "UPDATE sys_user SET team = CASE WHEN id = $1 THEN 'sales-id' ELSE 'branch-id' END WHERE id IN ($1,$2)",
+				params: [sales.id, branch.id]
+			});
+			const c = new Chain();
+			noticeInsert(
+				c,
+				'n',
+				[
 					{
-						text: 'SELECT member FROM sys_notification WHERE member IN ($1,$2,$3) ORDER BY member',
-						params: [sales.id, branch.id, signedUp.id]
+						id: 'source-notice',
+						to: [{ policy: 'sales' }, { team: 'sales-id' }, { user: sales.id }],
+						title: 'Source holders',
+						attachments: [],
+						once: 'source-notice'
 					}
-				]);
-				expect(rows?.rows).toEqual(
-					[{ member: sales.id }, { member: signedUp.id }].sort((a, b) =>
-						a.member.localeCompare(b.member)
-					)
-				);
-			})
+				],
+				t.clock.now(),
+				'true',
+				POLICIES
+			);
+			yield* t.db.write(c.sql('1 AS done'));
+			const [rows] = yield* t.db.read([
+				{
+					text: 'SELECT member FROM sys_notification WHERE member IN ($1,$2)',
+					params: [sales.id, branch.id]
+				}
+			]);
+			expect(rows?.rows).toEqual([{ member: sales.id }]);
+		})
 	);
 
 	it.effect('self-signup policies never spread to invited external members', () =>

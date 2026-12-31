@@ -17,20 +17,13 @@ import { ActRefused } from '../../fuselage/build/decl/errors.js';
 import { running_fibers } from '../src/effect/index.ts';
 import { it, afterEach } from '@effect/vitest';
 import { vi } from 'vitest';
-const { flushSync, mount, tick, unmount } = await import('svelte');
+import { settle } from './settle.ts';
+const { mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: Table } = await import('../src/table/Table.svelte');
 const { toasts } = await import('../src/toast/toast.svelte.ts');
 
 const mounted: (() => Promise<void>)[] = [];
-const settle = async () => {
-	for (let i = 0; i < 3; i++) {
-		flushSync();
-		await tick();
-		await new Promise((r) => setTimeout(r, 0));
-	}
-	flushSync();
-};
 afterEach(async () => {
 	for (const close of mounted.splice(0).reverse()) await close();
 	document.body.replaceChildren();

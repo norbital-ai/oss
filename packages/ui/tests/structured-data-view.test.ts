@@ -8,18 +8,13 @@ import type { JsonSchema } from '../src/kinds/json-schema.ts';
 import { dataEntries } from '../src/kinds/structured-data.ts';
 import { browser, required, textOf } from './view-fixture.ts';
 import { element } from './elements.ts';
-const { mount, unmount, flushSync, tick } = await import('svelte');
+import { flush as settle } from './settle.ts';
+const { mount, unmount } = await import('svelte');
 // the editors as after a first edit: whether they load lazily is `startup-graph.test.ts`'s, not this file's
 await import('../src/kinds/editor.svelte');
 const { default: Harness } = await import('./structured-data-view-harness.svelte');
 const { default: Renderer } = await import('./packaging-renderer.svelte');
 const disposals: (() => Promise<void>)[] = [];
-const settle = async () => {
-	for (let i = 0; i < 3; i++) {
-		flushSync();
-		await tick();
-	}
-};
 afterEach(async () => {
 	for (const dispose of disposals.splice(0).reverse()) await dispose();
 	document.body.replaceChildren();

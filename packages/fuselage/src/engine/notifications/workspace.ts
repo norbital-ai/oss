@@ -19,12 +19,11 @@ import { LIMITS, type Authority } from '../contracts.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import type { EngineError } from '../errors.ts';
-import { Transport } from '../ports.ts';
 import { bindingsAt } from '../query/reader.ts';
 import { next_due } from '../runs/queue.ts';
 import { Activation, AgentHost, Live, Manifest, Wake } from '../services.ts';
 import { Chain } from '../write/sql.ts';
-import { noticePiece, ownRecipient } from './queue.ts';
+import { noticePiece, OWN_RECIPIENT } from './queue.ts';
 
 /** Whether a note is told to whoever an agent works for: a staff member who hears it (`HEARS`). */
 export const hears = (
@@ -81,7 +80,7 @@ const shown = ({ kind, run }: Pick<WorkspaceFault, 'kind' | 'run'>): NoteLink =>
 export type LocalizedWorkspaceNote = WorkspaceNote & { readonly i18n?: NoticeI18n | undefined };
 
 export type WorkspaceNoticesShape = {
-	/** Tells each note to the staff its `to` names, once each; an `alert` reaches them by their own email or SMS too. */
+	/** Tells each note to the staff its `to` names, once each, in their inbox and on each channel switched on for them. */
 	readonly tell: (notes: readonly LocalizedWorkspaceNote[]) => Effect.Effect<void, EngineError>;
 	/** Tells the host of a failure, and administrators of its problem once in the workspace's day. */
 	readonly failed: (fault: WorkspaceFault) => Effect.Effect<void>;
@@ -89,6 +88,11 @@ export type WorkspaceNoticesShape = {
 	readonly paced: (automation: string, run: string) => Effect.Effect<void>;
 	/** Tells administrators once a month that AI spend passed their threshold, and once that it reached the limit. */
 	readonly spending: Effect.Effect<void>;
+	/**
+	 * Tells administrators, once in the workspace's day per channel, that a notice did not go out on a channel switched
+	 * on for its member (`channel` is the channel's name as people read it). Nothing was sent elsewhere instead.
+	 */
+	readonly undelivered: (channel: string, reason: string) => Effect.Effect<void>;
 };
 export class WorkspaceNotices extends Context.Service<WorkspaceNotices, WorkspaceNoticesShape>()(
 	'fuselage/WorkspaceNotices'
@@ -103,19 +107,14 @@ export const WorkspaceNoticesLive = Layer.effect(
 				tell: () => Effect.void,
 				failed: () => Effect.void,
 				paced: () => Effect.void,
-				spending: Effect.void
+				spending: Effect.void,
+				undelivered: () => Effect.void
 			};
 		const db = yield* TenantDb,
 			live = yield* Live,
 			wake = yield* Wake,
 			{ workspace } = yield* Manifest,
-			transport = yield* Transport,
 			{ fault: follow } = yield* AgentHost;
-		const recipientFor = (bulletinEmail: boolean) =>
-			ownRecipient(
-				transport.sms !== false,
-				`(n.alert IS TRUE AND p.alerts IS NOT FALSE) OR (n.bulletin IS TRUE AND ${bulletinEmail ? 'p.bulletin IS NOT FALSE' : 'false'})`
-			);
 
 		const enabledFor = (
 			category: WorkspaceNote['category'],
@@ -139,26 +138,23 @@ export const WorkspaceNoticesLive = Layer.effect(
 			notes: readonly LocalizedWorkspaceNote[]
 		) {
 			if (notes.length === 0) return;
-			const needsSettings = notes.some(
-				(note) => note.category !== undefined || note.bulletin === true
-			);
-			const settings = needsSettings ? yield* alertSettings(db) : DEFAULT_WORKSPACE_ALERTS;
+			const settings = notes.some((note) => note.category !== undefined)
+				? yield* alertSettings(db)
+				: DEFAULT_WORKSPACE_ALERTS;
 			const filtered = notes.filter((note) => enabledFor(note.category, settings));
 			if (filtered.length === 0) return;
-			const recipient = recipientFor(settings.bulletin_email);
 			const c = new Chain();
 			noticePiece(
 				c,
 				'told',
 				`INSERT INTO sys_notification (id, source, recipient, member, title, body, link, once, attachments, at)
 SELECT 'event:' || n.id || ':' || u.id, 'workspace',
-	CASE WHEN n.i18n IS NULL THEN ${recipient} ELSE ${recipient} || jsonb_build_object('i18n', n.i18n) END,
+	CASE WHEN n.i18n IS NULL THEN ${OWN_RECIPIENT} ELSE ${OWN_RECIPIENT} || jsonb_build_object('i18n', n.i18n) END,
 	u.id, n.title, n.body, n.link,
 	'event:' || n.id || ':' || u.id, '[]'::jsonb, n.at::timestamptz
 FROM jsonb_to_recordset(${c.p(JSON.stringify(filtered))}::jsonb)
-	AS n(id text, at text, title text, body text, "to" jsonb, alert boolean, bulletin boolean, link jsonb, i18n jsonb)
+	AS n(id text, at text, title text, body text, "to" jsonb, link jsonb, i18n jsonb)
 JOIN sys_user u ON ${HEARS}
-LEFT JOIN fus_notification_preferences p ON p.member = u.id
 ON CONFLICT (once) DO NOTHING`
 			);
 			const told = yield* nativeCommit(
@@ -192,7 +188,6 @@ ON CONFLICT (once) DO NOTHING`
 					title: `${fault.kind === 'automation' ? 'Automation' : 'Integration'} failed: ${fault.name}`,
 					body: fault.error.trim().slice(0, 500) || undefined,
 					to: 'admins',
-					alert: true,
 					link,
 					i18n: {
 						title: {
@@ -221,7 +216,6 @@ ON CONFLICT (once) DO NOTHING`
 					title: `Automation slowed: ${name}`,
 					body: `Keeps starting itself; slowed to once every ${seconds} s`,
 					to: 'admins',
-					alert: true,
 					link,
 					i18n: {
 						title: { key: 'Automation slowed: {name}', values: { name } },
@@ -255,7 +249,6 @@ ON CONFLICT (once) DO NOTHING`
 						: `AI spend passed ${threshold}% of the monthly limit`,
 					body: `Spent in ${month} (UTC): USD ${current.toFixed(2)} of USD ${monthly.toFixed(2)} (${pct}%).`,
 					to: 'admins',
-					alert: true,
 					link: { path: '/workspace/organization/assistant', label: 'Review the limit' },
 					i18n: {
 						title: reached
@@ -279,13 +272,36 @@ ON CONFLICT (once) DO NOTHING`
 			]);
 		});
 
+		const undelivered = Effect.fn('WorkspaceNotices.undelivered')(function* (
+			channel: string,
+			reason: string
+		) {
+			const { now, today } = bindingsAt(yield* Clock.currentTimeMillis, workspace.tz);
+			const link = { path: '/workspace/command-center/people', label: 'Open People' };
+			yield* tell([
+				{
+					id: `undelivered:${channel}:${today}`,
+					at: now,
+					title: `Notification not delivered: ${channel}`,
+					body: reason.trim().slice(0, 500) || undefined,
+					to: 'admins',
+					link,
+					i18n: {
+						title: { key: 'Notification not delivered: {channel}', values: { channel } },
+						label: { key: link.label }
+					}
+				}
+			]);
+		});
+
 		const logged = <E>(work: Effect.Effect<void, E>) =>
 			work.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
 		return {
 			tell,
 			failed: (fault) => logged(failed(fault)),
 			paced: (automation, run) => logged(paced(automation, run)),
-			spending: logged(Effect.suspend(spending))
+			spending: logged(Effect.suspend(spending)),
+			undelivered: (channel, reason) => logged(undelivered(channel, reason))
 		};
 	})
 );

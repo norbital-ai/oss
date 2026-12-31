@@ -453,6 +453,7 @@ const built = Effect.gen(function* () {
 	mkdirSync(join(dir, 'assets'));
 	writeFileSync(join(dir, 'assets', 'logo.png'), 'png');
 	cpSync(migrations, join(dir, 'migrations'), { recursive: true });
+	cpSync(join(dirname(migrations), '.norbital', 'cache', 'physical.json'), join(dir, 'physical.json'));
 	const body = {
 		format: 1 as const,
 		contract: CONTRACT,

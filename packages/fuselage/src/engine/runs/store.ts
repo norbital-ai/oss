@@ -7,12 +7,21 @@ import { sql } from '../db/sql.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import type { makeParking } from '../parking.ts';
 import { Deadlines, Live, Manifest, RunEnds } from '../services.ts';
-import { Chain } from '../write/sql.ts';
+import { caseSql, Chain } from '../write/sql.ts';
 import { PRUNE } from './prune.ts';
-import { DISABLED_ERROR, isDisabledSql } from './disabled.ts';
+import { DISABLED_ERROR_SQL, isDisabledSql } from './disabled.ts';
 import { DRAIN_KEY_PREFIX, next_due } from './queue.ts';
 import {
+	leaseCut,
+	LOST_LEASES,
+	lostRun,
+	RUN_LEASE_MS,
+	TAKES,
+	type LostRun
+} from './leases.kernel.ts';
+import {
 	canInspectRun,
+	inState,
 	RowSchema,
 	RunViewRow,
 	RUN_VIEW_COLUMNS,
@@ -20,7 +29,6 @@ import {
 	runPiece
 } from './rows.ts';
 import { iso } from './time.ts';
-import { RUN_LEASE_MS } from './executor.ts';
 import { FailedRun, type makeRunsEnded } from './ended.ts';
 import { queueTranslations, translationDue } from './translation.ts';
 import { enqueueBackfills, missingBackfills, SYNC_BACKFILL } from '../sync/backfill.ts';
@@ -42,6 +50,14 @@ const SCOPE_KEY = 'runs.scope';
 /** SQL: the runs a statement's `lost` piece failed (`FailedRun`) or settled to `'stopped'` because disabled. */
 const LOST = `(SELECT coalesce(jsonb_agg(jsonb_build_object('id', id, 'automation', automation, 'message', error->>'message')), '[]'::jsonb) FROM lost WHERE state = 'failed')`;
 const LOST_STOPPED = `(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM lost WHERE state = 'stopped')`;
+/** SQL: the error a lost attempt leaves its run (`lostRun`). */
+const LOST_ERROR: Readonly<Record<LostRun['error'], string>> = {
+	off: DISABLED_ERROR_SQL,
+	host_lost: `'{"code":"lost_lease","message":"The host was lost before the request answered."}'::jsonb`,
+	spent: `'{"code":"lost_lease","message":"The run lost its lease ${LOST_LEASES} times."}'::jsonb`,
+	none: 'NULL',
+	kept: 'error'
+};
 const BootResult = Schema.Struct({
 	...CapturedResult.fields,
 	next: Schema.NullOr(Schema.String),
@@ -75,18 +91,27 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 		deadlines = yield* Deadlines,
 		ends = yield* RunEnds;
 	/**
-	 * Running rows `where` names lost their attempt: each goes back to the queue, or fails once it has lost 3 leases. A
-	 * close that interrupted a run is no lost lease (only a crash writes no `interrupted`): restarts cannot use up its
-	 * three. A handed-off request's work lived in its generation's memory: it is not run again (the person asks again).
+	 * Running rows `where` names lost their attempt: each moves as `lostRun` says. Only a crash writes no `interrupted`, so
+	 * a close that interrupted a run is told from a lost lease.
 	 */
 	const lost = (c: Chain, at: string, where: string) => {
-		const closed = `error->>'code' = 'interrupted'`,
-			disabled = isDisabledSql('automation'),
-			fails = `(cause = 'handoff' OR (leases >= 3 AND ${closed} IS NOT TRUE))`;
+		const set = (column: (next: LostRun) => string) =>
+			caseSql(
+				[
+					['off', isDisabledSql('automation')],
+					['handoff', `cause = 'handoff'`],
+					['closed', `error->>'code' = 'interrupted'`],
+					['spent', `leases >= ${LOST_LEASES}`]
+				],
+				(run) => column(lostRun(run))
+			);
 		return runPiece(
 			c,
 			'lost',
-			`UPDATE sys_run SET leases = leases + CASE WHEN ${closed} OR ${disabled} THEN 0 ELSE 1 END, due_at = ${at}::timestamptz, key = CASE WHEN ${disabled} THEN NULL ELSE key END, state = CASE WHEN ${disabled} THEN 'stopped' WHEN ${fails} THEN 'failed' ELSE 'queued' END, finished_at = CASE WHEN ${disabled} OR ${fails} THEN ${at}::timestamptz END, error = CASE WHEN ${disabled} THEN ${c.p(DISABLED_ERROR)}::jsonb WHEN cause = 'handoff' THEN '{"code":"lost_lease","message":"The host was lost before the request answered."}'::jsonb WHEN ${closed} THEN NULL WHEN leases < 3 THEN error ELSE '{"code":"lost_lease","message":"The run lost its lease 3 times."}'::jsonb END WHERE state = 'running' AND (${where})`,
+			`UPDATE sys_run SET state = ${set((next) => `'${next.state}'`)}, leases = leases + ${set((next) => (next.counts ? '1' : '0'))},
+				due_at = ${at}::timestamptz, key = ${set((next) => (next.state === 'stopped' ? 'NULL' : 'key'))},
+				finished_at = ${set((next) => (next.state === 'queued' ? 'NULL' : `${at}::timestamptz`))}, error = ${set((next) => LOST_ERROR[next.error])}
+				WHERE ${inState(TAKES.held)} AND (${where})`,
 			{ returning: 'id, automation, state, due_at, error' }
 		);
 	};
@@ -210,7 +235,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 		const c = new Chain(),
 			due = c.p(iso(now)),
 			authored = c.p(Object.keys(m.automations));
-		lost(c, due, `started_at <= ${due}::timestamptz - interval '${RUN_LEASE_MS} milliseconds'`);
+		lost(c, due, `started_at <= ${c.p(iso(leaseCut(now)))}::timestamptz`);
 		c.cte(
 			'admitted',
 			`WITH busy AS (${busy}),
@@ -226,11 +251,11 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			c,
 			'claimed',
 			`WITH queue_head AS MATERIALIZED (SELECT q.id FROM sys_run q JOIN admitted a ON a.id = q.id
-					WHERE a.before < ${CLAIM_BYTES} AND q.state = 'queued' AND q.due_at <= ${due}::timestamptz FOR UPDATE OF q SKIP LOCKED)
+					WHERE a.before < ${CLAIM_BYTES} AND ${inState(TAKES.claim, 'q.')} AND q.due_at <= ${due}::timestamptz FOR UPDATE OF q SKIP LOCKED)
 				UPDATE sys_run q SET state = 'running', attempts = q.attempts + 1, started_at = ${due}::timestamptz,
 					run_key = coalesce(q.key, q.run_key),
 					key = CASE WHEN q.automation IN (SELECT jsonb_array_elements_text(${authored}::jsonb)) OR starts_with(q.key, '${DRAIN_KEY_PREFIX}') THEN NULL ELSE q.key END
-				WHERE q.id IN (SELECT id FROM queue_head) AND q.state = 'queued'`,
+				WHERE q.id IN (SELECT id FROM queue_head) AND ${inState(TAKES.claim, 'q.')}`,
 			{ returning: 'q.*' }
 		);
 		c.cte(
@@ -317,7 +342,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			`UPDATE sys_run SET state = 'stopped',
 				key = CASE WHEN automation = ${c.p(SYNC_BACKFILL)} THEN key ELSE NULL END,
 				finished_at = $2::timestamptz, error = jsonb_build_object('code', 'stopped', 'message', 'The run was stopped.')
-				WHERE id = $1 AND state IN ('queued', 'running')`,
+				WHERE id = $1 AND ${inState(TAKES.stop)}`,
 			{ returning: RUN_VIEW_COLUMNS }
 		);
 		const result = yield* nativeCommit(

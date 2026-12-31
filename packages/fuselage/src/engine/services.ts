@@ -767,11 +767,8 @@ export type AgentsShape = {
 		notify: boolean
 	) => Effect.Effect<
 		| { readonly subscribed: false }
-		| {
-				readonly subscribed: true;
-				readonly channel: 'email' | 'sms';
-				readonly destination: string;
-		  },
+		/** The channels beyond their inbox the notice also reaches the member on, as people name them. */
+		| { readonly subscribed: true; readonly channels: readonly string[] },
 		EngineError
 	>;
 	/** Waiting input is edited in place; a consumed one is superseded by a new queued input. Answers the row that holds the text. */

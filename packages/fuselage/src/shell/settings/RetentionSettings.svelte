@@ -109,9 +109,6 @@
 	// 0 ms lookup against pre-bucketed preview counts.
 	const runsRemoved = $derived(preview?.runs.older_than[String(runsDays)] ?? 0);
 	const outboxRemoved = $derived(preview?.runs.outbox_older_than[String(runsDays)] ?? 0);
-	const channelNoticesRemoved = $derived(
-		preview?.runs.channel_notices_older_than[String(runsDays)] ?? 0
-	);
 	const runsKept = $derived(
 		preview === null ? 0 : Math.max(0, preview.runs.total_finished - runsRemoved)
 	);
@@ -123,9 +120,7 @@
 
 	const shorteningRuns = $derived(runsDays < retention.runs_days);
 	const shorteningNotifs = $derived(notificationsDays < retention.notifications_days);
-	const shorteningAffectedRuns = $derived(
-		shorteningRuns ? runsRemoved + outboxRemoved + channelNoticesRemoved : 0
-	);
+	const shorteningAffectedRuns = $derived(shorteningRuns ? runsRemoved + outboxRemoved : 0);
 	const shorteningAffectedNotifs = $derived(shorteningNotifs ? notifsRemoved : 0);
 	const shorteningWithImpact = $derived(shorteningAffectedRuns > 0 || shorteningAffectedNotifs > 0);
 
@@ -158,13 +153,6 @@
 				parts.push(
 					t('{count} completed sync receipts older than {date}')
 						.replace('{count}', fmtNum(outboxRemoved))
-						.replace('{date}', runsCutoffLabel)
-				);
-			}
-			if (shorteningRuns && channelNoticesRemoved > 0) {
-				parts.push(
-					t('{count} channel-only notices older than {date}')
-						.replace('{count}', fmtNum(channelNoticesRemoved))
 						.replace('{date}', runsCutoffLabel)
 				);
 			}
@@ -310,7 +298,7 @@
 					</div>
 					<p class="text-meta">
 						{t(
-							'Includes completed sync outbox receipts and channel-only notices. Active sync cursors and unresolved sync errors are always kept.'
+							'Includes completed sync outbox receipts. Active sync cursors and unresolved sync errors are always kept.'
 						)}
 					</p>
 				</div>
@@ -398,13 +386,12 @@
 								.replace('{kept}', fmtNum(runsKept))
 								.replace('{date}', runsCutoffLabel)}
 						</li>
-						{#if outboxRemoved > 0 || channelNoticesRemoved > 0}
+						{#if outboxRemoved > 0}
 							<li class="text-muted-foreground">
-								{t(
-									'Also removes {outbox} completed sync receipts and {channel} channel-only notices.'
-								)
-									.replace('{outbox}', fmtNum(outboxRemoved))
-									.replace('{channel}', fmtNum(channelNoticesRemoved))}
+								{t('Also removes {outbox} completed sync receipts.').replace(
+									'{outbox}',
+									fmtNum(outboxRemoved)
+								)}
 							</li>
 						{/if}
 						<li>

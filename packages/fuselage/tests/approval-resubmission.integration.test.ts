@@ -12,11 +12,8 @@ import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { manifest as base } from './write-fixture.ts';
 import { one_act } from './support/act-one.ts';
+import { required } from './support/required.ts';
 
-const required = <A>(value: A | undefined | null): A => {
-	if (value === undefined || value === null) throw new Error('Missing approval fixture value.');
-	return value;
-};
 const orders = required(base.models['orders']),
 	exposed = required(base.exposures['orders']);
 const manifest: EngineManifest = {

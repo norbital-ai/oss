@@ -16,6 +16,9 @@ import type { IntegrationUi } from './integration/setup.ts';
 import { resolve_device, type DeviceApi } from '../page/device.ts';
 import type { ActOutcome } from '../engine/contracts.ts';
 import { FUSELAGE, HEADERS, PATHS, RATE_LIMITED, type PushBody } from '../protocol/wire.ts';
+import { cleanNoticeMarkdown, stripInlineMarkup } from '../protocol/notice-format.ts';
+import { NoticeRow } from '../protocol/schema.ts';
+import { localizeNotice } from './notices.ts';
 import {
 	AgentModels,
 	InstanceMessage,
@@ -72,7 +75,7 @@ import {
 import { browserTransport } from '../protocol/client.ts';
 import { take_boot } from '../page/preboot.ts';
 import { ProtocolFailed, TransportFailed } from '../decl/errors/browser.ts';
-import { ActReply, WireError } from '../protocol/schema.ts';
+import { ActReply, NotificationLinkCode, WireError } from '../protocol/schema.ts';
 import {
 	SentFeedback,
 	SkillReview,
@@ -255,6 +258,28 @@ export function shell_api(
 						})
 			)
 		);
+	/** A platform callable's committed answer, decoded; a refusal is its own error. */
+	const answered = <A>(callable: string, input: Json, schema: Schema.Decoder<A>) =>
+		act(callable, input).pipe(
+			Effect.filterOrFail(
+				(outcome) => outcome.kind === 'committed',
+				(outcome) =>
+					outcome.kind === 'refused'
+						? new ShellError({ code: outcome.code, message: outcome.message, status: 200 })
+						: undefined
+			),
+			Effect.flatMap(({ output }) => Schema.decodeUnknownEffect(schema)(output)),
+			Effect.mapError((error) =>
+				error instanceof ShellError
+					? error
+					: new ShellError({
+							code: 'protocol',
+							message:
+								'The server returned an unexpected response. Reload the page and try again.',
+							status: 200
+						})
+			)
+		);
 	return {
 		tourPlan: (input, onStep) =>
 			Effect.gen(function* () {
@@ -368,6 +393,13 @@ export function shell_api(
 			call(Schema.Json, 'POST', `${SHELL}/settings`, { op, input }),
 		alerts: () => call(WorkspaceAlertsState, 'GET', `${SHELL}/alerts`),
 		save_alerts: (next) => call(WorkspaceAlerts, 'POST', `${SHELL}/alerts`, next),
+		notification_channels: (member) =>
+			answered(
+				'sys_notification.preferences',
+				member === undefined ? {} : { member },
+				NoticeChoiceAnswer
+			),
+		link_channel: (channel) => answered('sys_notification.link', { channel }, NotificationLinkCode),
 		/** An integration instance's host verbs (`/__fuselage/integrations/<instance>/…`); the host authorizes "may update this row". */
 		integration: instances,
 		integration_offers: () =>
@@ -461,26 +493,7 @@ export function shell_api(
 			revokeInvitation: (input) => setting(InvitationAnswer, 'revokeInvitation', input),
 			resendInvitation: (input) => setting(InvitationAnswer, 'resendInvitation', input),
 			notifications: (change) =>
-				act('sys_notification.set_preferences', change).pipe(
-					Effect.filterOrFail(
-						(outcome) => outcome.kind === 'committed',
-						(outcome) =>
-							outcome.kind === 'refused'
-								? new ShellError({ code: outcome.code, message: outcome.message, status: 200 })
-								: undefined
-					),
-					Effect.flatMap(({ output }) => Schema.decodeUnknownEffect(NoticeChoiceAnswer)(output)),
-					Effect.mapError((error) =>
-						error instanceof ShellError
-							? error
-							: new ShellError({
-									code: 'protocol',
-									message:
-										'The server returned an unexpected response. Reload the page and try again.',
-									status: 200
-								})
-					)
-				)
+				answered('sys_notification.set_preferences', change, NoticeChoiceAnswer)
 		},
 		studio: () => call(StudioView, 'GET', `${SHELL}/studio`),
 		studio_run: (op: import('@norbital-ai/host-api').StudioOp) =>
@@ -795,13 +808,17 @@ export function shell_fuselage(
 						visitor.site_key === undefined ? null : (options.challenge ?? null),
 						scoped
 					);
+		let translateNotice = (key: string) => key;
 		const client = yield* create_fuselage({
 			on_notice: (notice) => {
-				if (typeof notice['title'] === 'string')
-					toast.info(
-						notice['title'],
-						typeof notice['body'] === 'string' ? { description: notice['body'] } : undefined
-					);
+				const decoded = Schema.decodeUnknownOption(NoticeRow)(notice);
+				if (Option.isNone(decoded)) {
+					console.warn('[fuselage] Malformed notice:', notice);
+					return;
+				}
+				const { title, body } = localizeNotice(decoded.value, translateNotice),
+					description = body === null ? '' : cleanNoticeMarkdown(body);
+				toast.info(stripInlineMarkup(title), description === '' ? undefined : { description });
 			},
 			base: base(),
 			actor: boot.actor,
@@ -825,6 +842,7 @@ export function shell_fuselage(
 				: { on_warning: (message: string) => console.warn(`[fuselage] ${message}`) }),
 			contract: boot.contract
 		});
+		translateNotice = client.t;
 		const agent = options.agent ?? agent_panel();
 		const api = shell_api(options.fetch, {
 			...(options.billing_paused === undefined ? {} : { billing_paused: options.billing_paused }),

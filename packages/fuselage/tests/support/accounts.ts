@@ -8,7 +8,7 @@ export type RuntimeAccount = Pick<Row<'sys_integration'>, 'id' | 'integration'> 
 	Partial<
 		Pick<
 			Row<'sys_integration'>,
-			'name' | 'owner' | 'active' | 'listen' | 'configuration' | 'status'
+			'name' | 'owner' | 'active' | 'listen' | 'notifies' | 'configuration' | 'status'
 		>
 	>;
 
@@ -18,8 +18,8 @@ export const seed_accounts = Effect.fn('Test.seed_accounts')(function* (
 ) {
 	for (const account of accounts)
 		yield* db.write({
-			text: `INSERT INTO sys_integration (id,integration,name,owner,active,listen,configuration,status)
-				VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb)`,
+			text: `INSERT INTO sys_integration (id,integration,name,owner,active,listen,configuration,status,notifies)
+				VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb,$9)`,
 			params: [
 				account.id,
 				account.integration,
@@ -28,7 +28,8 @@ export const seed_accounts = Effect.fn('Test.seed_accounts')(function* (
 				account.active ?? true,
 				account.listen ?? null,
 				account.configuration ?? {},
-				account.status ?? null
+				account.status ?? null,
+				account.notifies ?? false
 			]
 		});
 });

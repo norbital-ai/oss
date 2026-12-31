@@ -1,11 +1,10 @@
 // Synthetic schemas use the compiler's SQL generation and replay proofs, then the host's migration executor.
 import { Effect, FileSystem, Schema } from 'effect';
 import type { PlatformError } from 'effect/PlatformError';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
 	canonical,
 	checksum_of,
-	physical_definitions_of,
 	sha256_hex,
 	APPLIED,
 	AppliedRow,
@@ -22,7 +21,7 @@ import {
 	type TenantDbShape
 } from '@norbital-ai/fuselage/engine';
 import { schema_slice, type SchemaSlice } from '@norbital-ai/fuselage/tooling';
-import { prepare_migrations } from '../compiler/migrations.ts';
+import { derive_definitions, prepare_migrations } from '../compiler/migrations.ts';
 import { CHECKPOINTS, inputs, keep, tree_hash } from './checkpoint.ts';
 
 export type MigrationOptions = { readonly accept?: true | readonly string[] };
@@ -35,13 +34,16 @@ const decode = (text: string) =>
 const directory = join(CHECKPOINTS, 'migrations');
 const ledgerKey = (files: readonly Applied[]) => sha256_hex(canonical(files));
 const remembered = new Map<string, Effect.Effect<void, PlatformError>>();
+/** The ledger of an empty database that ran the history: its newest baseline, then the files after it. */
+const freshLedger = (bundle: MigrationBundle): readonly Applied[] =>
+	[...bundle.squashes, ...bundle.files].map((file) => ({
+		name: file.name,
+		checksum: checksum_of(file)
+	}));
 /** Keeps a history under the ledger it produced, once per process: one ledger is one immutable history. */
 export const rememberMigrations = (
 	bundle: MigrationBundle,
-	ledger: readonly Applied[] = bundle.files.map((file) => ({
-		name: file.name,
-		checksum: checksum_of(file)
-	}))
+	ledger: readonly Applied[] = freshLedger(bundle)
 ) =>
 	Effect.gen(function* () {
 		const key = ledgerKey(ledger);
@@ -52,7 +54,12 @@ export const rememberMigrations = (
 		}
 		return yield* kept;
 	});
-const committed = new Map<string, ReturnType<typeof read_migrations>>();
+/** A workspace's history with the definitions derived from it, as a release would carry both. */
+const readWorkspace = (root: string) =>
+	Effect.flatMap(derive_definitions(root), (definitions) =>
+		read_migrations(join(root, 'migrations'), definitions)
+	);
+const committed = new Map<string, ReturnType<typeof readWorkspace>>();
 /**
  * A workspace's committed `migrations/`, read and verified (every prefix's physical proof hashed) once per process per
  * content: each workspace a suite starts reads the same files.
@@ -62,7 +69,7 @@ export const committedMigrations = (path: string) =>
 		const key = yield* tree_hash(path);
 		let verified = committed.get(key);
 		if (verified === undefined) {
-			verified = yield* Effect.cached(read_migrations(path));
+			verified = yield* Effect.cached(readWorkspace(dirname(path)));
 			committed.set(key, verified);
 		}
 		return yield* verified;
@@ -100,41 +107,18 @@ const generatedMigrations = Effect.fn('TestDb.generatedMigrations')(function* (
 				yield* fs.makeDirectory(migrations);
 				for (const file of previous.files)
 					yield* fs.writeFileString(join(migrations, file.name), file.sql);
-				for (const receipt of previous.lock.squashes ?? []) {
-					const archive = join(migrations, 'archive', receipt.archive);
-					yield* fs.makeDirectory(archive, { recursive: true });
-					for (const saved of receipt.replaces) {
-						const file = previous.files.find((file) => file.name === saved.name);
-						if (file === undefined)
-							return yield* FuselageError.make(
-								'migration_changed',
-								'decode',
-								'The retained migration archive is incomplete.'
-							);
-						yield* fs.writeFileString(join(archive, file.name), file.sql);
-					}
-					const squash = previous.squashes.find((file) => file.name === receipt.file);
-					if (squash === undefined)
-						return yield* FuselageError.make(
-							'migration_changed',
-							'decode',
-							'The retained squash source is missing.'
-						);
+				for (const file of previous.squashes) {
 					yield* fs.makeDirectory(join(migrations, 'squashes'), { recursive: true });
-					yield* fs.writeFileString(join(migrations, 'squashes', squash.name), squash.sql);
+					yield* fs.writeFileString(join(migrations, 'squashes', file.name), file.sql);
 				}
 				yield* fs.writeFileString(join(migrations, 'snapshot.json'), previous.snapshotText);
 				yield* fs.writeFileString(
 					join(migrations, 'migrations.lock.json'),
 					JSON.stringify(previous.lock)
 				);
-				yield* fs.writeFileString(
-					join(migrations, 'physical.json'),
-					physical_definitions_of(previous.physical)
-				);
 			}
 			yield* prepare_migrations(root, slice, { kind: 'generate', ...options });
-			const bundle = yield* read_migrations(migrations);
+			const bundle = yield* readWorkspace(root);
 			yield* rememberMigrations(bundle);
 			yield* keep(file, JSON.stringify(bundle));
 			return bundle;
@@ -165,11 +149,7 @@ export const prepareTestMigrations = Effect.fn('TestDb.prepare_migrations')(func
 		source = yield* read(join(directory, `${ledgerKey(ledger)}.json`));
 		if (source === undefined) {
 			const baseline = yield* generatedMigrations(previous.schema, undefined, { accept: true });
-			if (
-				ledgerKey(
-					baseline.files.map((file) => ({ name: file.name, checksum: checksum_of(file) }))
-				) !== ledgerKey(ledger)
-			)
+			if (ledgerKey(freshLedger(baseline)) !== ledgerKey(ledger))
 				return yield* FuselageError.make(
 					'migration_changed',
 					'admission',

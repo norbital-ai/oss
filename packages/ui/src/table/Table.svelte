@@ -225,6 +225,17 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		type GridCell,
 		type ReorderDragState
 	} from '../behaviors/index.js';
+	import {
+		noStaged,
+		pastePlan,
+		pasteText,
+		saved,
+		stage,
+		undoStaged,
+		type Copied,
+		type Staged,
+		type Verdict
+	} from '../behaviors/sheet.kernel.js';
 	import { motion_duration } from '../behaviors/motion.js';
 	import { currentSearchParams, replaceSearchParams } from '../utilities/url.js';
 	import { Button } from '../primitives/button/index.js';
@@ -1520,7 +1531,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	);
 	const selecting = $derived(selected.size > 0);
 	const tsvCell = (value: string) => value.replaceAll('\t', ' ').replaceAll(/\r?\n/g, ' ');
-	let lastCopiedPayload: { readonly text: string; readonly osWritten: boolean } | null = null;
+	let lastCopiedPayload: Copied | null = null;
 	function writeClipboard(payload: string, successMessage: string) {
 		lastCopiedPayload = { text: payload, osWritten: false };
 		const write = typeof navigator !== 'undefined' ? navigator.clipboard?.writeText : undefined;
@@ -1757,9 +1768,22 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		readonly target: { readonly id: string; readonly revision?: number };
 		readonly set: Readonly<Record<string, KindValue>>;
 	};
-	let stagedEdits = $state<ReadonlyMap<string, Readonly<Record<string, KindValue>>>>(new Map());
-	let stagedUndo = $state<readonly ReadonlyMap<string, Readonly<Record<string, KindValue>>>[]>([]);
-	let cellErrors = $state<ReadonlyMap<string, string>>(new Map());
+	const cellErrorKey = (id: string, field: string) => `${id}:${field}`;
+	const sameValue = (a: KindValue, b: KindValue) => JSON.stringify(a) === JSON.stringify(b);
+	let sheet = $state<Staged<KindValue>>(noStaged());
+	/** The staged edits as one patch per row. */
+	const stagedEdits = $derived.by(() => {
+		const patches = new Map<string, Record<string, KindValue>>();
+		for (const [key, value] of sheet.edits) {
+			const at = key.lastIndexOf(':');
+			const id = key.slice(0, at);
+			const patch = patches.get(id) ?? {};
+			patch[key.slice(at + 1)] = value;
+			patches.set(id, patch);
+		}
+		return patches;
+	});
+	const cellErrors = $derived(sheet.errors);
 	const saveAction = async_action<
 		{ readonly modelName: string; readonly batch: readonly StagedBatchItem[] },
 		{
@@ -1784,18 +1808,16 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 					phase.value.outcome.kind === 'committed' ||
 					phase.value.outcome.kind === 'pending_approval'
 				) {
-					const remaining = new Map<string, Record<string, KindValue>>();
-					for (const [id, patch] of stagedEdits.entries()) remaining.set(id, { ...patch });
-					for (const item of phase.value.batch) {
-						const cur = remaining.get(item.target.id);
-						if (cur === undefined) continue;
-						for (const [f, val] of Object.entries(item.set)) {
-							if (JSON.stringify(cur[f]) === JSON.stringify(val)) delete cur[f];
-						}
-						if (Object.keys(cur).length === 0) remaining.delete(item.target.id);
-					}
-					stagedEdits = remaining;
-					if (remaining.size === 0) stagedUndo = [];
+					sheet = saved(
+						sheet,
+						phase.value.batch.flatMap((item) =>
+							Object.entries(item.set).map(([field, value]) => ({
+								key: cellErrorKey(item.target.id, field),
+								value
+							}))
+						),
+						sameValue
+					);
 				}
 				saveAction.reset();
 			} else if (phase.status === 'failed') {
@@ -1804,7 +1826,6 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 			}
 		}
 	);
-	const cellErrorKey = (id: string, field: string) => `${id}:${field}`;
 	const cellErrorOf = (row: ReadRow, field: string): string | null =>
 		recordRow(row) ? (cellErrors.get(cellErrorKey(row.id, field)) ?? null) : null;
 	const errorCount = $derived(cellErrors.size);
@@ -1917,16 +1938,11 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	);
 	function discardStagedEdits() {
 		if (stagedCount === 0 && errorCount === 0) return;
-		stagedEdits = new Map();
-		stagedUndo = [];
-		cellErrors = new Map();
+		sheet = noStaged();
 		toast.success(msg(text, 'table.discardedChanges'));
 	}
 	function undoStagedEdit() {
-		const prev = stagedUndo.at(-1);
-		if (prev === undefined) return;
-		stagedEdits = prev;
-		stagedUndo = stagedUndo.slice(0, -1);
+		sheet = undoStaged(sheet);
 	}
 	function saveStagedEdits() {
 		if (
@@ -2055,12 +2071,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		options?: { readonly tolerant?: boolean; readonly label?: string }
 	): { readonly applied: number; readonly skipped: number } {
 		if (kind !== 'model' || model === '' || edits.length === 0) return { applied: 0, skipped: 0 };
-		const next = new Map<string, Record<string, KindValue>>();
-		for (const [id, patch] of stagedEdits.entries()) next.set(id, { ...patch });
-		const nextErrors = new Map(cellErrors);
-		let applied = 0;
-		let skipped = 0;
-		let invalidCount = 0;
+		const verdicts: Verdict<KindValue>[] = [];
 		let firstError: string | null = null;
 		for (const e of edits) {
 			const row = shownRows[e.row];
@@ -2068,44 +2079,32 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 			if (row === undefined || col === undefined || !recordRow(row)) continue;
 			const field = colOf(col).field;
 			if (!isInlineEditable(row, field)) {
-				skipped++;
+				verdicts.push({ kind: 'skip' });
 				continue;
 			}
-			const errKey = cellErrorKey(row.id, field);
+			const key = cellErrorKey(row.id, field);
 			const parsed = parseInlineValue(row, field, e.raw);
 			if (!parsed.ok) {
-				nextErrors.set(errKey, parsed.reason);
-				invalidCount++;
-				if (firstError === null) firstError = `${colLabel(col)}: ${parsed.reason}`;
-				if (options?.tolerant === true) {
-					skipped++;
-					continue;
-				}
-				cellErrors = nextErrors;
-				toast.error(`${colLabel(col)}: ${parsed.reason}`);
-				return { applied: 0, skipped };
-			}
-			nextErrors.delete(errKey);
-			const baseVal = committedValue(row, field);
-			const patch = next.get(row.id) ?? {};
-			if (JSON.stringify(parsed.value) === JSON.stringify(baseVal)) {
-				delete patch[field];
-				if (Object.keys(patch).length === 0) next.delete(row.id);
-				else next.set(row.id, patch);
-			} else {
-				patch[field] = parsed.value;
-				next.set(row.id, patch);
-			}
-			applied++;
+				verdicts.push({ kind: 'invalid', key, reason: parsed.reason });
+				firstError ??= `${colLabel(col)}: ${parsed.reason}`;
+			} else
+				verdicts.push(
+					sameValue(parsed.value, committedValue(row, field))
+						? { kind: 'same', key }
+						: { kind: 'set', key, value: parsed.value }
+				);
 		}
-		cellErrors = nextErrors;
+		// one entry typed into many cells stages for all of them or for none
+		const step = stage(sheet, verdicts, options?.tolerant !== true);
+		sheet = step.state;
+		const applied = step.applied;
+		const invalidCount = step.invalid;
+		const skipped = step.skipped + step.invalid;
 		if (applied === 0) {
 			if (firstError !== null) toast.error(firstError);
 			else if (skipped > 0) toast.error(msg(text, 'view.grantUnsupportedEdit'));
 			return { applied: 0, skipped };
 		}
-		stagedUndo = [...stagedUndo.slice(-29), stagedEdits];
-		stagedEdits = next;
 		if (options?.label !== undefined) {
 			const suffix =
 				invalidCount > 0
@@ -2256,22 +2255,17 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	}
 	function stageTypedEdits(
 		edits: readonly { readonly row: number; readonly col: number; readonly value: KindValue }[],
-		options?: { readonly tolerant?: boolean; readonly label?: string }
+		options?: { readonly label?: string }
 	): { readonly applied: number; readonly skipped: number } {
 		if (kind !== 'model' || model === '' || edits.length === 0) return { applied: 0, skipped: 0 };
-		const next = new Map<string, Record<string, KindValue>>();
-		for (const [id, patch] of stagedEdits.entries()) next.set(id, { ...patch });
-		const nextErrors = new Map(cellErrors);
-		let applied = 0;
-		let skipped = 0;
-		let firstError: string | null = null;
+		const verdicts: Verdict<KindValue>[] = [];
 		for (const e of edits) {
 			const row = shownRows[e.row];
 			const col = ordered[e.col];
 			if (row === undefined || col === undefined || !recordRow(row)) continue;
 			const field = colOf(col).field;
 			if (!isInlineEditable(row, field)) {
-				skipped++;
+				verdicts.push({ kind: 'skip' });
 				continue;
 			}
 			const k = kindOf(field);
@@ -2280,48 +2274,32 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 				const targetState = typeof e.value === 'string' ? e.value : '';
 				if (![cur, ...allowedStateTargets(field, k, cur)].includes(targetState)) {
 					const moveErr = msg(text, 'table.cannotMove', { from: cur, to: targetState });
-					if (options?.tolerant === true) {
-						skipped++;
-						if (firstError === null) firstError = `${colLabel(col)}: ${moveErr}`;
-						continue;
-					}
-					toast.error(`${colLabel(col)}: ${moveErr}`);
-					return { applied: 0, skipped };
+					verdicts.push({ kind: 'skip', reason: `${colLabel(col)}: ${moveErr}` });
+					continue;
 				}
 			} else if (k !== undefined && relationOf(field) === undefined) {
 				const issues = problems(k, e.value, '', uiText);
 				if (issues.size > 0) {
 					const reason = [...issues.values()][0] ?? msg(text, 'table.invalidValue');
-					if (options?.tolerant === true) {
-						skipped++;
-						if (firstError === null) firstError = `${colLabel(col)}: ${reason}`;
-						continue;
-					}
-					toast.error(`${colLabel(col)}: ${reason}`);
-					return { applied: 0, skipped };
+					verdicts.push({ kind: 'skip', reason: `${colLabel(col)}: ${reason}` });
+					continue;
 				}
 			}
-			nextErrors.delete(cellErrorKey(row.id, field));
-			const baseVal = committedValue(row, field);
-			const patch = next.get(row.id) ?? {};
-			if (JSON.stringify(e.value) === JSON.stringify(baseVal)) {
-				delete patch[field];
-				if (Object.keys(patch).length === 0) next.delete(row.id);
-				else next.set(row.id, patch);
-			} else {
-				patch[field] = e.value;
-				next.set(row.id, patch);
-			}
-			applied++;
+			const key = cellErrorKey(row.id, field);
+			verdicts.push(
+				sameValue(e.value, committedValue(row, field))
+					? { kind: 'same', key }
+					: { kind: 'set', key, value: e.value }
+			);
 		}
+		const step = stage(sheet, verdicts);
+		sheet = step.state;
+		const { applied, skipped } = step;
 		if (applied === 0) {
-			if (firstError !== null) toast.error(firstError);
+			if (step.refusal !== null) toast.error(step.refusal);
 			else if (skipped > 0) toast.error(msg(text, 'view.grantUnsupportedEdit'));
 			return { applied: 0, skipped };
 		}
-		stagedUndo = [...stagedUndo.slice(-29), stagedEdits];
-		stagedEdits = next;
-		cellErrors = nextErrors;
 		if (options?.label !== undefined) {
 			const suffix = skipped > 0 ? msg(text, 'table.cellsSkipped', { skipped }) : '';
 			const tail =
@@ -2351,10 +2329,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		editSession = { kind: 'idle' };
 		stageTypedEdits(
 			pe.targets.map((cell) => ({ row: cell.row, col: cell.col, value: nextValue })),
-			{
-				tolerant: pe.targets.length > 1,
-				...(pe.targets.length > 1 ? { label: msg(text, 'table.actionStaged') } : {})
-			}
+			pe.targets.length > 1 ? { label: msg(text, 'table.actionStaged') } : {}
 		);
 		queueMicrotask(() => gridFocus.focus(returnCell));
 	}
@@ -2381,10 +2356,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 			const current = valueAt(presentRow(row), field) === true;
 			stageTypedEdits(
 				effectiveTargets.map((cell) => ({ row: cell.row, col: cell.col, value: !current })),
-				{
-					tolerant: effectiveTargets.length > 1,
-					...(effectiveTargets.length > 1 ? { label: msg(text, 'table.actionStaged') } : {})
-				}
+				effectiveTargets.length > 1 ? { label: msg(text, 'table.actionStaged') } : {}
 			);
 			return;
 		}
@@ -2525,38 +2497,25 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		const anchorVal = valueAt(presentRow(plan.anchorRow), plan.anchorField) ?? null;
 		stageTypedEdits(
 			plan.targets.map((cell) => ({ row: cell.row, col: cell.col, value: anchorVal })),
-			{ tolerant: true, label: msg(text, 'table.actionFilled') }
+			{ label: msg(text, 'table.actionFilled') }
 		);
 	}
 	function applyPastedText(raw: string): boolean {
 		const b = cellRange.bounds;
 		if (b === null || kind !== 'model' || raw === '') return false;
 		const origin = { row: b.top, col: b.left };
-		const matrix = text_to_cells(raw);
-		const mRows = matrix.length;
-		const mCols = matrix.reduce((acc, rowVals) => Math.max(acc, rowVals.length), 0);
-		if (mRows === 0 || mCols === 0) return false;
-		const selRows = b.bottom - b.top + 1;
-		const selCols = b.right - b.left + 1;
-		// Excel-style matrix fitting: 1x1 fills the whole selection; larger selection tiles M x N; single anchor or smaller slot expands to fit M x N.
-		const tileIntoSelection =
-			(mRows === 1 && mCols === 1) ||
-			(selRows >= mRows && selCols >= mCols && (selRows > 1 || selCols > 1));
-		const targetRows = tileIntoSelection ? selRows : mRows;
-		const targetCols = tileIntoSelection ? selCols : mCols;
-		const maxRows = Math.min(targetRows, shownRows.length - origin.row);
-		const maxCols = Math.min(targetCols, ordered.length - origin.col);
-		const edits: { row: number; col: number; raw: string }[] = [];
-		for (let dr = 0; dr < maxRows; dr++) {
-			const srcRow = matrix[dr % mRows];
-			if (srcRow === undefined || srcRow.length === 0) continue;
-			for (let dc = 0; dc < maxCols; dc++) {
-				const cellRaw = srcRow[dc % srcRow.length];
-				if (cellRaw !== undefined)
-					edits.push({ row: origin.row + dr, col: origin.col + dc, raw: cellRaw });
-			}
-		}
-		const result = stageCellEdits(edits, {
+		const {
+			entries,
+			rows: maxRows,
+			cols: maxCols
+		} = pastePlan(
+			text_to_cells(raw),
+			origin,
+			{ rows: b.bottom - b.top + 1, cols: b.right - b.left + 1 },
+			{ rows: shownRows.length, cols: ordered.length }
+		);
+		if (entries.length === 0) return false;
+		const result = stageCellEdits(entries, {
 			tolerant: maxRows * maxCols > 1,
 			label: msg(text, 'table.actionPasted')
 		});
@@ -2573,12 +2532,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 			return;
 		if (activeCell === null || kind !== 'model') return;
 		const osRaw = event.clipboardData?.getData('text/plain') ?? '';
-		const raw =
-			lastCopiedPayload !== null && !lastCopiedPayload.osWritten
-				? lastCopiedPayload.text
-				: osRaw !== ''
-					? osRaw
-					: (lastCopiedPayload?.text ?? '');
+		const raw = pasteText(lastCopiedPayload, osRaw);
 		if (raw === '') return;
 		event.preventDefault();
 		applyPastedText(raw);
@@ -3621,7 +3575,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 							{/if}
 						</span>
 					{/if}
-					{#if stagedUndo.length > 0}
+					{#if sheet.undo.length > 0}
 						<Button
 							variant="ghost"
 							class="h-6 px-1.5 text-xs"
@@ -3991,7 +3945,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 								(e.metaKey || e.ctrlKey) &&
 								e.key.toLowerCase() === 'z' &&
 								!e.shiftKey &&
-								stagedUndo.length > 0
+								sheet.undo.length > 0
 							) {
 								e.preventDefault();
 								undoStagedEdit();

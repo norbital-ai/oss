@@ -1,7 +1,7 @@
 // A chat platform as an adapter, in the shape of Chat SDK's: each platform is one folder that says how to connect,
-// verify and parse a delivery, send, and read history, using the platform's own SDK where it publishes one. Everything
-// between an adapter and the engine is `chatProvider`, so every platform stores before it acknowledges, dedupes and
-// recovers the same way. An adapter holds no unbounded state.
+// verify and parse a delivery, send, and read history. Everything between an adapter and the engine is `chatProvider`,
+// so every platform stores before it acknowledges, dedupes and recovers the same way. An adapter holds no unbounded
+// state.
 import { Clock, Context, Effect, Predicate, Schedule, Schema, Semaphore } from 'effect';
 import type { DeliveryReport, DriverOpen, OutboundAttachment } from '@norbital-ai/host-api';
 import type { Json } from 'effect/Schema';

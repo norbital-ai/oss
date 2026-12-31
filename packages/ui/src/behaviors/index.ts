@@ -470,6 +470,8 @@ export {
 	type PatternViolation
 } from './testing.js';
 export {
+	DISCLOSURE_DURATION,
+	DISCLOSURE_EASING,
 	disclosure_slide,
 	motion_duration,
 	snappy_spring,

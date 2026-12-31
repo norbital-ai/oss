@@ -505,8 +505,7 @@ it('organization settings are one tab per concern, each saving only its own', as
 				runs: {
 					total_finished: 40,
 					older_than: { '30': 12, '90': 10, '180': 4, '365': 1 },
-					outbox_older_than: { '30': 5, '90': 2, '180': 0, '365': 0 },
-					channel_notices_older_than: { '30': 2, '90': 0, '180': 0, '365': 0 }
+					outbox_older_than: { '30': 5, '90': 2, '180': 0, '365': 0 }
 				},
 				notifications: {
 					total_read: 50,
@@ -1640,7 +1639,7 @@ it('keeps Available to connect descriptions contained inside cards and scrolls S
 					{
 						name: 'chat',
 						title: 'Chat',
-						description: 'Connect Teams, Messenger, LINE, or another chat platform.',
+						description: 'Connect WeCom or a personal WeChat account.',
 						driver: 'chat',
 						scope: 'workspace' as const,
 						custom: false,

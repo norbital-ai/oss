@@ -45,11 +45,11 @@ export function bindWalkthrough(x: ToolContext, add: AddTool): void {
 }
 
 export function bindNotifyMe(x: ToolContext, add: AddTool, member: string): void {
-	add(notifyMeTool, function* (i) {
-		const { reached, missing } = yield* x.notify(member, i.via);
+	add(notifyMeTool, function* () {
+		const { channels } = yield* x.notify(member);
 		return ok({
-			notifies: reached.map(({ channel, destination }) => `${channel} to ${destination}`),
-			...(missing.length === 0 ? {} : { missing }),
+			// the channels switched on for them in Settings → Notifications; this tool turns none on
+			notifies: ['in the app', ...channels],
 			// what the person receives, so the model does not promise attachments
 			carries:
 				'your last reply as text and a link back to this conversation; files stay here, not attached'

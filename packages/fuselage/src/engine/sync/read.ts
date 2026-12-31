@@ -40,7 +40,16 @@ import {
 } from '../integrations/instances.ts';
 import { ReadDeps } from '../query/engine.ts';
 import { READ_RETRY, syncActor, syncs_of, type RemoteSync, type SyncEngine } from './index.ts';
-import { remoteVersionNewer } from './version.ts';
+import {
+	afterPage,
+	afterRestart,
+	afterSweep,
+	opensCycle,
+	pageVerdict,
+	readStep,
+	resumeState
+} from './read.kernel.ts';
+import { outdated, reconcileRow } from './reconcile.kernel.ts';
 
 type Obj = { readonly [k: string]: Json };
 /** Rows a single SQL act commits at most; larger returns flush in `PAGE_ROWS` chunks. */
@@ -287,7 +296,7 @@ export function makeRead(e: SyncEngine) {
 			'sys_sync',
 			`INSERT INTO sys_sync (id, sync, instance, partition, cursor, cycle, phase, health, digest, version, last_read_at, last_change_at)
 			SELECT uuidv7(), ${sync}, ${inst}, ${part}, ${c.p(next.cursor === null ? null : JSON.stringify(next.cursor))}::jsonb,
-				${c.p(next.cycle)}, ${c.p(next.phase)}, ${c.p(JSON.stringify(next.health))}::jsonb, ${c.p(next.digest)}, ${c.p(state.version + 1)},
+				${c.p(next.cycle)}, ${c.p(next.phase)}, ${c.p(JSON.stringify(next.health))}::jsonb, ${c.p(next.digest)}, ${c.p(next.version)},
 				${c.p(now)}::timestamptz, ${c.p(fx.changed ? now : null)}::timestamptz WHERE ${gate}
 			ON CONFLICT (sync, instance, partition) DO UPDATE SET cursor = excluded.cursor, cycle = excluded.cycle, phase = excluded.phase,
 				health = excluded.health, digest = excluded.digest, version = excluded.version, last_read_at = excluded.last_read_at,
@@ -378,7 +387,7 @@ export function makeRead(e: SyncEngine) {
 					`${x.s.name}: another run advanced ${x.inst.id}'s cursor`
 				)
 			);
-		return { ...next, version: state.version + 1 };
+		return next;
 	});
 	/** A page that writes rows: one act on the sync's model, its state pieces in the act's (last) statement. */
 	const write = Effect.fn('Syncs.write')(function* (
@@ -454,7 +463,7 @@ export function makeRead(e: SyncEngine) {
 					{ instance: x.inst.id, partition: '' },
 					{ cause: 'provider' }
 				);
-		return { ...next, version: state.version + 1 };
+		return next;
 	});
 	const rowRid = (key: readonly string[], row: Obj): string | undefined =>
 		typeof row['$id'] === 'string'
@@ -462,16 +471,10 @@ export function makeRead(e: SyncEngine) {
 			: key.length > 0 && key.every((k) => row[k] !== undefined && row[k] !== null)
 				? JSON.stringify(key.map((k) => text(row[k] ?? null)))
 				: undefined;
+	const versionOf = (row: Obj | undefined): string | null =>
+		typeof row?.['$version'] === 'string' ? row['$version'] : null;
 	const putRow = (map: Map<string, Obj>, rid: string, row: Obj) => {
-		const previous = map.get(rid),
-			currentVersion = row['$version'],
-			previousVersion = previous?.['$version'];
-		if (
-			typeof currentVersion === 'string' &&
-			typeof previousVersion === 'string' &&
-			!remoteVersionNewer(currentVersion, previousVersion)
-		)
-			return;
+		if (outdated(versionOf(row), versionOf(map.get(rid)))) return;
 		map.delete(rid);
 		map.set(rid, row);
 	};
@@ -481,20 +484,13 @@ export function makeRead(e: SyncEngine) {
 		state: State,
 		page: Page,
 		consumed: readonly string[],
-		options?: { readonly skipAutoCycle?: boolean; readonly retag?: readonly string[] }
+		/** Whether this commit begins a snapshot (`opensCycle`). */
+		opens: boolean,
+		retag: readonly string[] = []
 	) {
 		const s = x.s;
-		const retag = options?.retag ?? [];
 		const next: State = {
-			...state,
-			cursor: page.cursor,
-			cycle:
-				options?.skipAutoCycle === true
-					? state.cycle
-					: page.snapshot === 'begin' || state.cursor === null
-						? state.cycle + 1
-						: state.cycle,
-			phase: page.snapshot === 'end' ? 'reconcile' : 'read',
+			...afterPage(state, { cursor: page.cursor, snapshot: page.snapshot, opens }),
 			health: page.health ?? READY
 		};
 		// a row is its `$id`, else its model key's values; the last of a page wins
@@ -565,35 +561,20 @@ export function makeRead(e: SyncEngine) {
 			gone: string[] = [];
 		for (const [rid, row] of last) {
 			const known = mapped.get(rid);
-			const live = known?.exists === true ? known.record : undefined;
-			const record = live ?? adopted.get(rid);
-			const id = record ?? known?.record ?? stableId('sync', s.name, x.inst.id, rid);
-			const version = typeof row['$version'] === 'string' ? row['$version'] : null,
-				prior = known?.remote_version ?? null;
-			const stale = prior !== null && version !== null && !remoteVersionNewer(version, prior);
-			if (row['$deleted'] === true) {
-				if (stale) {
-					marks.push({ rid, record: id, version: prior });
-					continue;
-				}
-				const nextVersion = version ?? prior;
-				if (record !== undefined) {
-					if (nextVersion !== null) marks.push({ rid, record: id, version: nextVersion });
-					else gone.push(rid);
-					deletes.push(record);
-					continue;
-				}
-				// no live local row: keep a versioned tombstone to block stale resurrects; never create or retain an unversioned orphan
-				if (nextVersion !== null) marks.push({ rid, record: id, version: nextVersion });
-				else if (known !== undefined) gone.push(rid);
-				continue;
-			}
-			marks.push({ rid, record: id, version: stale ? prior : (version ?? prior) });
-			if (stale) continue;
-			upserts.push({
-				...Object.fromEntries(Object.entries(row).filter(([k]) => !k.startsWith('$'))),
-				id
-			});
+			const { id, act, map } = reconcileRow(
+				{ version: versionOf(row), deleted: row['$deleted'] === true },
+				known && { record: known.record, version: known.remote_version, live: known.exists },
+				adopted.get(rid),
+				() => stableId('sync', s.name, x.inst.id, rid)
+			);
+			if (map.kind === 'mark') marks.push({ rid, record: id, version: map.version });
+			else if (map.kind === 'release') gone.push(rid);
+			if (act === 'delete') deletes.push(id);
+			else if (act === 'upsert')
+				upserts.push({
+					...Object.fromEntries(Object.entries(row).filter(([k]) => !k.startsWith('$'))),
+					id
+				});
 		}
 		const fx: Effects = {
 			...NONE,
@@ -615,7 +596,9 @@ export function makeRead(e: SyncEngine) {
 	const reconcile = Effect.fn('Syncs.reconcile')(function* (
 		x: Session,
 		partition: string,
-		state: State
+		state: State,
+		/** The closed snapshot's cycle: only a row last seen before it goes. */
+		below: number
 	) {
 		const observed = fingerprinting(db);
 		const rows = yield* observed.db.rows(
@@ -625,10 +608,10 @@ export function makeRead(e: SyncEngine) {
 			LEFT JOIN LATERAL (SELECT t.id FROM ${q(x.s.model)} t WHERE t.id = r.record::${keyType(x.s.model)} OFFSET 0) t ON true
 			WHERE r.sync = $1 AND r.instance = $2 AND r.partition = $3 AND r.remote_id IS NOT NULL
 			AND r.cycle < $4 ORDER BY r.remote_id LIMIT ${PAGE_ROWS}`,
-				params: [x.s.name, x.inst.id, partition, state.cycle]
+				params: [x.s.name, x.inst.id, partition, below]
 			}
 		);
-		const next: State = { ...state, phase: rows.length === PAGE_ROWS ? 'reconcile' : 'read' };
+		const next = afterSweep(state, rows.length, PAGE_ROWS);
 		const live = rows.flatMap((r) => (r.id === null ? [] : [r.id]));
 		const fx: Effects = { ...NONE, gone: rows.map((r) => r.remote_id), changed: live.length > 0 };
 		const reads: ReadGuards = {
@@ -766,20 +749,19 @@ export function makeRead(e: SyncEngine) {
 					buf.delete(rid);
 					if (chunk.length === PAGE_ROWS) break;
 				}
-				const openCycle = !cycleStarted && (snapshotBeginSeen || liveState.cursor === null);
-				if (openCycle) cycleStarted = true;
+				const opens = opensCycle({
+					opened: cycleStarted,
+					snapshot: snapshotBeginSeen ? 'begin' : undefined,
+					fromStart: liveState.cursor === null
+				});
+				if (opens) cycleStarted = true;
 				liveState = yield* commitChunk(
 					x,
 					partition,
 					liveState,
-					{
-						rows: chunk,
-						cursor: liveState.cursor,
-						more: true,
-						...(openCycle ? { snapshot: 'begin' as const } : {})
-					},
+					{ rows: chunk, cursor: liveState.cursor, more: true },
 					[],
-					{ skipAutoCycle: !openCycle }
+					opens
 				);
 				flushedChunks++;
 				for (const rid of chunkRids) flushedRids.add(rid);
@@ -800,15 +782,7 @@ export function makeRead(e: SyncEngine) {
 							`${s.name}: a row has no $id, and ${s.model} has no key to match it by`
 						)
 					);
-				const prev = buf.get(rid);
-				const curVer = row['$version'];
-				const prevVer = prev?.row['$version'];
-				if (
-					typeof curVer === 'string' &&
-					typeof prevVer === 'string' &&
-					!remoteVersionNewer(curVer, prevVer)
-				)
-					continue;
+				if (outdated(versionOf(row), versionOf(buf.get(rid)?.row))) continue;
 				buf.delete(rid);
 				buf.set(rid, { row, seq });
 				if (buf.size >= (keepTail ? PAGE_ROWS + 1 : PAGE_ROWS)) yield* flushFull(keepTail);
@@ -871,26 +845,20 @@ export function makeRead(e: SyncEngine) {
 			yield* bufferRows(page.rows, batchSeq, true);
 			const remaining = [...buf.values()].map((entry) => entry.row);
 			buf.clear();
-			const openCycle = !cycleStarted && (snapshotBeginSeen || liveState.cursor === null);
-			if (openCycle) cycleStarted = true;
+			const opens = opensCycle({
+				opened: cycleStarted,
+				snapshot: finalPage.snapshot,
+				fromStart: liveState.cursor === null
+			});
+			if (opens) cycleStarted = true;
 			liveState = yield* commitChunk(
 				x,
 				partition,
 				liveState,
-				{
-					rows: remaining,
-					cursor: finalCursor,
-					more: finalPage.more,
-					...(finalPage.snapshot !== undefined
-						? { snapshot: finalPage.snapshot }
-						: openCycle
-							? { snapshot: 'begin' as const }
-							: {}),
-					...(finalPage.retained === undefined ? {} : { retained: finalPage.retained }),
-					...(finalPage.health === undefined ? {} : { health: finalPage.health })
-				},
+				{ ...finalPage, rows: remaining, cursor: finalCursor },
 				finalConsumed,
-				{ skipAutoCycle: !openCycle, retag }
+				opens,
+				retag
 			);
 			return { state: liveState, chunks: flushedChunks + 1 };
 		});
@@ -898,7 +866,6 @@ export function makeRead(e: SyncEngine) {
 			page,
 			resultCursor: result.cursor,
 			consumed: inbox.ids,
-			hasBuffered: buf.size > 0 || flushedChunks > 0,
 			liveState: () => liveState,
 			commitStream
 		};
@@ -921,17 +888,7 @@ export function makeRead(e: SyncEngine) {
 		const at = yield* e.live.v,
 			queried = new Set(unchanged ? before?.models : []);
 		queries.delete(key);
-		let state: State =
-			stored !== undefined && stored.digest === digest
-				? stored
-				: {
-						cursor: null,
-						cycle: stored?.cycle ?? 0,
-						phase: 'read',
-						version: stored?.version ?? 0,
-						health: stored?.health ?? null,
-						digest
-					};
+		let state: State = { ...resumeState(stored, digest), health: stored?.health ?? null };
 		let pages = 0,
 			wrote = 0,
 			done = false;
@@ -961,12 +918,13 @@ export function makeRead(e: SyncEngine) {
 				)
 			);
 		for (;;) {
-			if (state.phase !== 'reconcile' && done) return finished();
+			const step = readStep(state, { done, pages, most });
+			if (step.kind === 'finished') return finished();
 			// a continuation run resumes this instance and partition, never an in-process loop past the cap
-			if (pages >= most) return yield* continued();
+			if (step.kind === 'hand_over') return yield* continued();
 			pages++;
-			if (state.phase === 'reconcile') {
-				state = yield* reconcile(x, partition, state);
+			if (step.kind === 'sweep') {
+				state = yield* reconcile(x, partition, state, step.below);
 				wrote++;
 				continue;
 			}
@@ -978,39 +936,43 @@ export function makeRead(e: SyncEngine) {
 			// only the first page learns it: the next one follows this page's own commit
 			unchanged = false;
 			const finalCursor = r.resultCursor !== undefined ? r.resultCursor : page.cursor;
-			// nothing arrived and nothing moved: no write, so a quiet source leaves the database asleep
-			if (
-				stored?.digest === digest &&
-				!r.hasBuffered &&
-				page.rows.length === 0 &&
-				consumed.length === 0 &&
-				!page.more &&
-				page.snapshot === undefined &&
-				page.retained === undefined &&
-				canonical(finalCursor) === canonical(state.cursor) &&
-				canonical(page.health ?? READY) === canonical(state.health)
-			)
-				return finished();
-			if (page.retained === false) {
-				if (outerCursor === null)
-					return yield* Effect.fail(
-						FuselageError.make(
-							'no_progress',
-							'commit',
-							`${s.name}: the source lost its history even from no cursor`
-						)
-					);
+			const verdict = pageVerdict(
+				{
+					rows: page.rows.length,
+					consumed: consumed.length,
+					more: page.more,
+					snapshot: page.snapshot,
+					retained: page.retained
+				},
+				{
+					cursor: canonical(finalCursor) !== canonical(state.cursor),
+					health: canonical(page.health ?? READY) !== canonical(state.health),
+					declaration: stored?.digest !== digest
+				},
+				outerCursor === null
+			);
+			// no write, so a quiet source leaves the database asleep
+			if (verdict === 'quiet') return finished();
+			if (verdict === 'lost_history')
+				return yield* Effect.fail(
+					FuselageError.make(
+						'no_progress',
+						'commit',
+						`${s.name}: the source lost its history even from no cursor`
+					)
+				);
+			if (verdict === 'restart') {
 				state = yield* advance(
 					x,
 					partition,
 					state,
-					{ ...state, cursor: null, phase: 'read', health: page.health ?? READY },
+					{ ...afterRestart(state), health: page.health ?? READY },
 					{ ...NONE, consumed }
 				);
 				wrote++;
 				continue;
 			}
-			if (page.more && canonical(finalCursor) === canonical(state.cursor))
+			if (verdict === 'no_progress')
 				return yield* Effect.fail(
 					FuselageError.make(
 						'no_progress',
@@ -1635,11 +1597,18 @@ export function makeRead(e: SyncEngine) {
 				state,
 				{ rows: chunk, cursor: state.cursor, more: false },
 				[],
-				{ skipAutoCycle: i > 0 }
+				opensCycle({ opened: i > 0, snapshot: undefined, fromStart: state.cursor === null })
 			);
 		}
 		if (decoded.rows.length === 0)
-			yield* commitChunk(x, partition, state, { rows: [], cursor: state.cursor, more: false }, []);
+			yield* commitChunk(
+				x,
+				partition,
+				state,
+				{ rows: [], cursor: state.cursor, more: false },
+				[],
+				state.cursor === null
+			);
 	});
 	return {
 		run,

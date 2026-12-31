@@ -17,6 +17,7 @@ import {
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { act_reply, route_fixture } from './support/route-fixture.ts';
 import { teams_sql } from './support/teams.ts';
+import { required } from './support/required.ts';
 
 const TEAMS = { ops: { policies: ['ops'] } };
 const manifest = Result.getOrThrow(
@@ -124,10 +125,6 @@ const source = `import { Effect } from 'effect'; export default { automation: {
 } };`;
 
 const guest = program(source);
-const required = <T>(value: T | undefined): T => {
-	if (value === undefined) throw new Error('fixture value missing');
-	return value;
-};
 const sql = (t: Kit, text: string, params: Json[] = []) =>
 	t.db.rows(Schema.Record(Schema.String, Schema.Json), { text, params });
 // one workspace per file: each test sets the web port's answer and filters runs by its own ids

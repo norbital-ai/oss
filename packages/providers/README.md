@@ -24,7 +24,7 @@ Entries:
 
 Each integration instance pairs with its own account and seals its credentials on the host; the
 package reads no host environment. `@whiskeysockets/baileys` is an optional dependency of the
-WhatsApp Web provider, and each chat platform's own SDK is an optional peer, loaded on first use.
+WhatsApp Web provider, loaded on first use.
 
 ## MCP servers
 

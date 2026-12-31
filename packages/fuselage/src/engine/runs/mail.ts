@@ -14,6 +14,7 @@ import {
 } from '../../protocol/notice-format.ts';
 import { notice_url } from '../../protocol/wire.ts';
 import { renderNoticeForLocale } from '../notifications/i18n.ts';
+import { WorkspaceNotices } from '../notifications/workspace.ts';
 import { retryOnly } from './queue.ts';
 
 const Input = Schema.Struct({
@@ -26,7 +27,8 @@ const NoticeRow = Schema.Struct({
 	body: Schema.NullOr(Schema.String),
 	link: Schema.NullOr(NoticeLink),
 	i18n: Schema.NullOr(NoticeI18n),
-	email: Schema.String,
+	name: Schema.String,
+	email: Schema.NullOr(Schema.String),
 	locale: Schema.NullOr(Schema.String)
 });
 const WorkspaceRow = Schema.Struct({ name: Schema.NullOr(Schema.String) });
@@ -146,14 +148,16 @@ ${renderedBody === null ? '' : `<tr><td style="padding:4px 24px 12px;font-family
 };
 
 /**
- * Emails each inbox notification whose notice asked for email (`via: ['email']`) via the host's transactional mail port;
- * its retry emails only the notices whose send failed transiently.
+ * Emails each inbox notification of a member with email switched on, via the host's transactional mail port; its retry
+ * emails only the notices whose send failed transiently. A member without an address mail reaches, or a send the port
+ * refuses for good, is told to administrators (`WorkspaceNotices.undelivered`): nothing goes out elsewhere instead.
  */
 export const notice_mail = Effect.gen(function* () {
 	const db = yield* TenantDb,
 		transport = yield* Transport,
 		activation = yield* Activation,
-		manifest = yield* Manifest;
+		manifest = yield* Manifest,
+		notices = yield* WorkspaceNotices;
 	const run: RunHandler = (input, attempt) =>
 		Effect.gen(function* () {
 			const body = yield* Schema.decodeUnknownEffect(Input)(input).pipe(
@@ -164,9 +168,9 @@ export const notice_mail = Effect.gen(function* () {
 			if (body.ids.length === 0) return body.settled ?? { sent: 0, failed: 0 };
 			const [rows, workspaces] = yield* Effect.all([
 				db.rows(NoticeRow, {
-					text: `SELECT n.id, n.title, n.body, n.link, n.recipient->'i18n' AS i18n, u.email, u.preferences->>'locale' AS locale
+					text: `SELECT n.id, n.title, n.body, n.link, n.recipient->'i18n' AS i18n, coalesce(nullif(u.name, ''), u.id) AS name, u.email, u.preferences->>'locale' AS locale
 FROM sys_notification n
-JOIN sys_user u ON u.id = n.member AND u.active AND u.email IS NOT NULL AND u.email <> ''
+JOIN sys_user u ON u.id = n.member AND u.active
 WHERE n.id = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))
 ORDER BY u.id, n.id`,
 					params: [JSON.stringify(body.ids)]
@@ -179,8 +183,13 @@ ORDER BY u.id, n.id`,
 				transient = 0;
 			let retry: FacilityFailure | undefined;
 			const owed: string[] = [];
+			let undelivered: string | undefined;
 			for (const row of rows) {
-				if (!isDeliverableEmail(row.email)) continue;
+				if (row.email === null || !isDeliverableEmail(row.email)) {
+					failed++;
+					undelivered ??= `'${row.title}' was not emailed to ${row.name}: they have no email address that can receive mail.`;
+					continue;
+				}
 				const link = notice_url(activation.public_url, row.link);
 				const localized = renderNoticeForLocale(
 					manifest,
@@ -217,7 +226,7 @@ ORDER BY u.id, n.id`,
 						transient++;
 						retry ??= error;
 						owed.push(row.id);
-					}
+					} else undelivered ??= `'${row.title}' was not emailed to ${row.name}: ${error.message}`;
 					yield* Effect.logWarning('Inbox email delivery failed', {
 						notice: row.id,
 						kind: error._tag === 'Unavailable' ? 'unavailable' : error.kind,
@@ -228,6 +237,7 @@ ORDER BY u.id, n.id`,
 					});
 				}
 			}
+			if (undelivered !== undefined) yield* notices.undelivered('Email', undelivered);
 			if (retry !== undefined) {
 				yield* retryOnly(db, attempt.id, owed, { sent, failed: failed - transient });
 				return yield* FuselageError.make(

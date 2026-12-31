@@ -1,7 +1,6 @@
 // Lazy dry-run retention preview (`GET /__fuselage/shell/settings/retention-preview`): pre-bucketed
 // counts matching `engine/runs/prune.ts`'s exact predicates across `sys_run` (excluding retained
-// sync backfills), completed `sys_outbox`, channel-only `sys_notification` (`member IS NULL`),
-// and read/unread member `sys_notification` rows, plus `last_pass_day`.
+// sync backfills), completed `sys_outbox`, and read/unread `sys_notification` rows, plus `last_pass_day`.
 import { Effect, Schema } from 'effect';
 import { FuselageError } from '../../protocol/errors.ts';
 import { RetentionPreview } from '../../protocol/shell-schemas.ts';
@@ -78,19 +77,14 @@ export const retentionPreview = Effect.fn('shell.retentionPreview')(function* (
 
 	const notifStats = c.cte(
 		'notif_stats',
-		`SELECT count(*) FILTER (WHERE member IS NOT NULL AND read_at IS NOT NULL)::int AS total_read,
-			count(*) FILTER (WHERE member IS NOT NULL AND read_at IS NULL)::int AS total_unread,
+		`SELECT count(*) FILTER (WHERE read_at IS NOT NULL)::int AS total_read,
+			count(*) FILTER (WHERE read_at IS NULL)::int AS total_unread,
 			${bucketObject(
 				c,
 				notifBuckets,
 				(d) =>
-					`member IS NOT NULL AND read_at IS NOT NULL AND read_at < $1::timestamptz - make_interval(days => ${d}::int)`
-			)} AS older_than,
-			${bucketObject(
-				c,
-				runBuckets,
-				(d) => `member IS NULL AND at < $1::timestamptz - make_interval(days => ${d}::int)`
-			)} AS channel_notices_older_than
+					`read_at IS NOT NULL AND read_at < $1::timestamptz - make_interval(days => ${d}::int)`
+			)} AS older_than
 		FROM sys_notification`
 	);
 
@@ -100,8 +94,7 @@ export const retentionPreview = Effect.fn('shell.retentionPreview')(function* (
 			'runs', jsonb_build_object(
 				'total_finished', (SELECT total_finished FROM ${runStats}),
 				'older_than', (SELECT older_than FROM ${runStats}),
-				'outbox_older_than', (SELECT outbox_older_than FROM ${outboxStats}),
-				'channel_notices_older_than', (SELECT channel_notices_older_than FROM ${notifStats})
+				'outbox_older_than', (SELECT outbox_older_than FROM ${outboxStats})
 			),
 			'notifications', jsonb_build_object(
 				'total_read', (SELECT total_read FROM ${notifStats}),

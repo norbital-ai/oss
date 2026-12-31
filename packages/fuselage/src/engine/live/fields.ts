@@ -96,8 +96,13 @@ export const viewReads = Effect.fn('Live.viewReads')(function* (
 	return out;
 });
 
-/** The columns an update's images disagree on (an image lacking a column the other holds included). */
-export const changedColumns = (c: Captured): ReadonlySet<string> => diffImageColumns(c.old, c.new);
+const diffed = new WeakMap<Captured, ReadonlySet<string>>();
+/** The columns an update's images disagree on (an image lacking a column the other holds included): told once a capture. */
+export const changedColumns = (c: Captured): ReadonlySet<string> => {
+	let columns = diffed.get(c);
+	if (columns === undefined) diffed.set(c, (columns = diffImageColumns(c.old, c.new)));
+	return columns;
+};
 
 /**
  * Whether `c` may change what `columns` read of its model: a create or a delete always; an update when it changes one of

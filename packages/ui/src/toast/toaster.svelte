@@ -3,9 +3,29 @@
 The page's toasts, above a record sheet’s actions, otherwise at the bottom. Mount one, in the shell.
 -->
 <script lang="ts">
+	import ReadonlyMarkdown from '../editors/readonly-markdown.svelte';
 	import Icon from '../primitives/icon/iconify.svelte';
 	import { cn, ui_text } from '../primitives/utils.js';
 	import { dismiss, pause, resume, toasts, type ToastTone } from './toast.svelte.js';
+
+	const TOAST_MD_CLASS =
+		'text-muted-foreground mt-0.5 max-h-48 overflow-y-auto text-xs leading-relaxed [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_h1]:my-1 [&_h1]:text-xs [&_h1]:font-semibold [&_h2]:my-1 [&_h2]:text-xs [&_h2]:font-semibold [&_h3]:my-1 [&_h3]:text-xs [&_h3]:font-semibold [&_h4]:my-1 [&_h4]:text-xs [&_h4]:font-semibold [&_p]:my-1 [&_ul]:my-1 [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:pl-4 [&_li]:my-0.5 [&_table]:my-1.5 [&_table]:rounded [&_table]:border [&_table]:border-border/70 [&_table]:text-[11px] [&_table]:leading-4 [&_thead]:bg-muted/60 [&_th]:px-1.5 [&_th]:py-1 [&_th]:font-medium [&_th]:text-muted-foreground [&_th]:whitespace-nowrap [&_td]:px-1.5 [&_td]:py-1 [&_td]:align-top [&_tr]:border-b [&_tr]:border-border/50 [&_tbody_tr:last-child]:border-b-0 [&_:not(pre)>code]:inline-block [&_:not(pre)>code]:rounded-full [&_:not(pre)>code]:border [&_:not(pre)>code]:border-border [&_:not(pre)>code]:bg-muted [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0 [&_:not(pre)>code]:font-sans [&_:not(pre)>code]:text-[10px] [&_:not(pre)>code]:leading-4 [&_:not(pre)>code]:font-medium [&_:not(pre)>code]:text-foreground [&_a]:break-all [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-2';
+
+	function onDescriptionClick(event: MouseEvent): void {
+		const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
+		if (!(anchor instanceof HTMLAnchorElement)) return;
+		const href = anchor.getAttribute('href');
+		if (!href || href === '#') return;
+		try {
+			const parsed = new URL(href, location.origin);
+			if (parsed.origin !== location.origin) {
+				event.preventDefault();
+				window.open(parsed.href, '_blank', 'noopener,noreferrer');
+			}
+		} catch {
+			// fuselage-check:allow empty-catch -- malformed URL falls through to default browser link handling
+		}
+	}
 
 	const t = ui_text();
 	const ICON: { readonly [k in ToastTone]: string | null } = {
@@ -30,7 +50,7 @@ The page's toasts, above a record sheet’s actions, otherwise at the bottom. Mo
 	data-toaster
 >
 	<ol
-		class="flex w-full max-w-sm flex-col gap-2"
+		class="flex w-full max-w-sm flex-col gap-2 sm:max-w-md"
 		aria-live="polite"
 		onpointerenter={() => pause()}
 		onpointerleave={() => resume()}
@@ -50,13 +70,18 @@ The page's toasts, above a record sheet’s actions, otherwise at the bottom. Mo
 				{#if icon}<Icon {icon} class="mt-0.5 size-4 shrink-0" aria-hidden="true" />{/if}
 				<div class="min-w-0 flex-1">
 					<p class="max-h-32 overflow-y-auto font-medium break-words">{item.text}</p>
-					<!-- a report keeps its lines and scrolls inside the toast, never past it -->
-					{#if item.description}<p
-							class="text-muted-foreground mt-0.5 max-h-48 overflow-y-auto break-words whitespace-pre-line"
-							data-toast-description
-						>
-							{item.description}
-						</p>{/if}
+					<!-- a report keeps its lines, renders Markdown cleanly, and scrolls inside the toast -->
+					{#if item.description}
+						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+						<div onclick={onDescriptionClick}>
+							<ReadonlyMarkdown
+								value={item.description}
+								breaks
+								class={TOAST_MD_CLASS}
+								data-toast-description
+							/>
+						</div>
+					{/if}
 					{#if item.action}
 						<button
 							type="button"

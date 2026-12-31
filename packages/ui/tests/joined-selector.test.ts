@@ -1,20 +1,15 @@
 import './dom.ts';
-import { flushSync, mount, tick, unmount, type ComponentProps } from 'svelte';
+import { type ComponentProps, mount, unmount } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { coarsePointer } from '../src/primitives/utils.ts';
 import { element } from './elements.ts';
 import Joined from './joined-selector-harness.svelte';
+import { flush as settle } from './settle.ts';
 
 const mounted: (() => Promise<void>)[] = [];
 afterEach(async () => {
 	for (const dispose of mounted.splice(0)) await dispose();
 });
-const settle = async () => {
-	for (let i = 0; i < 3; i++) {
-		await tick();
-		flushSync();
-	}
-};
 async function show(props: ComponentProps<typeof Joined> = {}) {
 	const target = document.body.appendChild(document.createElement('div'));
 	const view = mount(Joined, { target, props });

@@ -191,7 +191,8 @@ const history = async (m: EngineManifest): Promise<string> => {
 	);
 	if (
 		existsSync(join(at, 'migrations', 'snapshot.json')) &&
-		existsSync(join(at, 'migrations', 'migrations.lock.json'))
+		existsSync(join(at, 'migrations', 'migrations.lock.json')) &&
+		existsSync(join(at, 'physical.json'))
 	)
 		return at;
 	if (existsSync(at)) rmSync(at, { recursive: true, force: true });
@@ -202,6 +203,7 @@ const history = async (m: EngineManifest): Promise<string> => {
 	// written whole, then renamed: a parallel process never reads half a history
 	const temporary = `${at}.${randomUUID()}`;
 	cpSync(join(scratch, 'migrations'), join(temporary, 'migrations'), { recursive: true });
+	cpSync(join(scratch, '.norbital', 'cache', 'physical.json'), join(temporary, 'physical.json'));
 	rmSync(scratch, { recursive: true, force: true });
 	try {
 		renameSync(temporary, at);
@@ -214,9 +216,9 @@ const history = async (m: EngineManifest): Promise<string> => {
 const built = async (at: string, m: EngineManifest, migrations?: string): Promise<Artifact> => {
 	const manifestText = JSON.stringify(m);
 	// admission reads the release's committed history, exactly as it would for a built workspace
-	cpSync(join(migrations ?? (await history(m)), 'migrations'), join(at, 'migrations'), {
-		recursive: true
-	});
+	const from = migrations ?? (await history(m));
+	cpSync(join(from, 'migrations'), join(at, 'migrations'), { recursive: true });
+	cpSync(join(from, 'physical.json'), join(at, 'physical.json'));
 	const compiled = await compiledSlice;
 	writeFileSync(join(at, 'manifest.json'), manifestText);
 	writeFileSync(join(at, 'guest.mjs'), compiled.source);

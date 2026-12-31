@@ -79,6 +79,17 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		watch,
 		type GridCell
 	} from '../behaviors/index.js';
+	import {
+		noStaged,
+		pastePlan,
+		pasteText,
+		saved,
+		stage,
+		undoStaged,
+		type Copied,
+		type Staged,
+		type Verdict
+	} from '../behaviors/sheet.kernel.js';
 	import { pendingUnload } from '../form/unload.js';
 	import { Button } from '../primitives/button/index.js';
 	import Glyph from '../primitives/icon/Glyph.svelte';
@@ -108,10 +119,10 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	/** The day the phone shows; until one is picked, today's when it is here. */
 	let mobileDay = $state<string | null>(null);
 	let dragMode = $state<DragMode>('none');
-	let staged = $state<ReadonlyMap<string, string>>(new Map());
-	let undoStack = $state<readonly ReadonlyMap<string, string>[]>([]);
-	let cellErrors = $state<ReadonlyMap<string, string>>(new Map());
-	let lastCopied: { readonly text: string; readonly osWritten: boolean } | null = null;
+	let sheet = $state<Staged<string>>(noStaged());
+	const staged = $derived(sheet.edits);
+	const cellErrors = $derived(sheet.errors);
+	let lastCopied: Copied | null = null;
 
 	const canWrite = $derived(grant === 'allow' || grant === 'conditional');
 	const isConditional = $derived(grant === 'conditional');
@@ -191,39 +202,29 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		done?: 'matrixFilled' | 'matrixPasted'
 	): { readonly applied: number; readonly skipped: number; readonly invalid: number } {
 		if (!canWrite || edits.length === 0) return { applied: 0, skipped: edits.length, invalid: 0 };
-		const next = new Map(staged);
-		const nextErrors = new Map(cellErrors);
-		let applied = 0;
-		let skipped = 0;
-		let invalid = 0;
-		let firstErr: string | null = null;
+		const verdicts: Verdict<string>[] = [];
 		for (const e of edits) {
 			const row = rows[e.row];
 			const col = columns[e.col];
 			if (row === undefined || col === undefined) continue;
 			if (lockReasonAt(e.row, e.col) !== null) {
-				skipped++;
+				verdicts.push({ kind: 'skip' });
 				continue;
 			}
-			const k = keyOf(row.id, col.id);
+			const key = keyOf(row.id, col.id);
 			const trimmed = e.raw.trim();
-			const err = validate?.(row.id, col.id, trimmed) ?? null;
-			if (err !== null) {
-				nextErrors.set(k, err);
-				invalid++;
-				if (firstErr === null) firstErr = err;
-				continue;
-			}
-			nextErrors.delete(k);
-			if (trimmed === value(row.id, col.id)) next.delete(k);
-			else next.set(k, trimmed);
-			applied++;
+			const reason = validate?.(row.id, col.id, trimmed) ?? null;
+			verdicts.push(
+				reason !== null
+					? { kind: 'invalid', key, reason }
+					: trimmed === value(row.id, col.id)
+						? { kind: 'same', key }
+						: { kind: 'set', key, value: trimmed }
+			);
 		}
-		cellErrors = nextErrors;
-		if (applied > 0) {
-			undoStack = [...undoStack.slice(-29), staged];
-			staged = next;
-		}
+		const step = stage(sheet, verdicts);
+		sheet = step.state;
+		const { applied, skipped, invalid, refusal: firstErr } = step;
 		if (applied === 0 && firstErr !== null) {
 			toast.error(firstErr);
 		} else if (done !== undefined && applied > 0) {
@@ -269,16 +270,11 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 
 	function discardAll() {
 		if (stagedCount === 0 && errorCount === 0) return;
-		staged = new Map();
-		undoStack = [];
-		cellErrors = new Map();
+		sheet = noStaged();
 		toast.success(t('matrixDiscarded'));
 	}
 	function undoLast() {
-		const prev = undoStack.at(-1);
-		if (prev === undefined) return;
-		staged = prev;
-		undoStack = undoStack.slice(0, -1);
+		sheet = undoStaged(sheet);
 	}
 
 	const saveAction = async_action<readonly DateMatrixChange[], readonly DateMatrixChange[], Error>(
@@ -309,13 +305,11 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		() => saveAction.phase,
 		(phase) => {
 			if (phase.status === 'succeeded') {
-				const remaining = new Map(staged);
-				for (const ch of phase.value) {
-					const k = keyOf(ch.row, ch.column);
-					if (remaining.get(k) === ch.value) remaining.delete(k);
-				}
-				staged = remaining;
-				if (remaining.size === 0) undoStack = [];
+				sheet = saved(
+					sheet,
+					phase.value.map((ch) => ({ key: keyOf(ch.row, ch.column), value: ch.value })),
+					(a, b) => a === b
+				);
 				saveAction.reset();
 			} else if (phase.status === 'failed') {
 				toast.error(failureText(phase.error));
@@ -436,29 +430,18 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 				? { row: cellRange.bounds.top, col: cellRange.bounds.left }
 				: activeCell;
 		if (origin === null || !canWrite || raw === '') return;
-		const matrix = text_to_cells(raw);
-		const mRows = matrix.length;
-		const mCols = matrix.reduce((acc, rowVals) => Math.max(acc, rowVals.length), 0);
-		if (mRows === 0 || mCols === 0) return;
 		const b = cellRange.bounds;
-		const selRows = b !== null ? b.bottom - b.top + 1 : 1;
-		const selCols = b !== null ? b.right - b.left + 1 : 1;
-		const tile =
-			(mRows === 1 && mCols === 1) ||
-			(selRows >= mRows && selCols >= mCols && (selRows > 1 || selCols > 1));
-		const maxRows = Math.min(tile ? selRows : mRows, rows.length - origin.row);
-		const maxCols = Math.min(tile ? selCols : mCols, columns.length - origin.col);
-		const edits: { row: number; col: number; raw: string }[] = [];
-		for (let dr = 0; dr < maxRows; dr++) {
-			const srcRow = matrix[dr % mRows];
-			if (srcRow === undefined || srcRow.length === 0) continue;
-			for (let dc = 0; dc < maxCols; dc++) {
-				const cellRaw = srcRow[dc % srcRow.length];
-				if (cellRaw !== undefined)
-					edits.push({ row: origin.row + dr, col: origin.col + dc, raw: cellRaw });
-			}
-		}
-		const res = stageBatch(edits, 'matrixPasted');
+		const {
+			entries,
+			rows: maxRows,
+			cols: maxCols
+		} = pastePlan(
+			text_to_cells(raw),
+			origin,
+			b !== null ? { rows: b.bottom - b.top + 1, cols: b.right - b.left + 1 } : { rows: 1, cols: 1 },
+			{ rows: rows.length, cols: columns.length }
+		);
+		const res = stageBatch(entries, 'matrixPasted');
 		if (res.applied > 0 && maxRows > 0 && maxCols > 0) {
 			cellRange.start(origin);
 			cellRange.extend({ row: origin.row + maxRows - 1, col: origin.col + maxCols - 1 });
@@ -468,12 +451,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	function handlePaste(e: ClipboardEvent) {
 		if (inlineEdit.editing !== null) return;
 		const osRaw = e.clipboardData?.getData('text/plain') ?? '';
-		const raw =
-			lastCopied !== null && !lastCopied.osWritten
-				? lastCopied.text
-				: osRaw !== ''
-					? osRaw
-					: (lastCopied?.text ?? '');
+		const raw = pasteText(lastCopied, osRaw);
 		if (raw === '') return;
 		e.preventDefault();
 		applyPasteText(raw);
@@ -586,7 +564,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 				(e.metaKey || e.ctrlKey) &&
 				e.key.toLowerCase() === 'z' &&
 				!e.shiftKey &&
-				undoStack.length > 0
+				sheet.undo.length > 0
 			) {
 				e.preventDefault();
 				undoLast();
@@ -997,7 +975,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 						{fill(t('matrixUnsaved'), { n: stagedCount })}
 					</span>
 				{/if}
-				{#if undoStack.length > 0}
+				{#if sheet.undo.length > 0}
 					<Button variant="ghost" class="h-6 px-1.5 text-xs" data-dirty-undo onclick={undoLast}
 						>{t('undo')}</Button
 					>

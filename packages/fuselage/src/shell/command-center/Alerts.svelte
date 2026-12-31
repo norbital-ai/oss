@@ -1,4 +1,4 @@
-<!-- Which system notifications the workspace sends, in the bell and by each member's chosen email or SMS channel. -->
+<!-- Which system notifications the workspace sends, in the bell and on the channels switched on for each member. -->
 <script lang="ts">
 	import { Effect } from 'effect';
 	import { Badge, Button, Input, Spinner, TableSkeleton, toast } from '@norbital-ai/ui';
@@ -32,7 +32,6 @@
 	let maintenance = $state(true);
 	let deployments = $state(true);
 	let bulletinAdmin = $state(true);
-	let bulletinEmail = $state(true);
 
 	watch(
 		() => alerts.current?.settings,
@@ -46,7 +45,6 @@
 			maintenance = settings.maintenance;
 			deployments = settings.deployments;
 			bulletinAdmin = settings.bulletin_admin;
-			bulletinEmail = settings.bulletin_email;
 		}
 	);
 
@@ -62,8 +60,7 @@
 					storage_nearly_full: storageNearlyFull,
 					maintenance,
 					deployments,
-					bulletin_admin: bulletinAdmin,
-					bulletin_email: bulletinEmail
+					bulletin_admin: bulletinAdmin
 				})
 				.pipe(
 					Effect.andThen(alerts.refetch()),
@@ -97,7 +94,7 @@
 					<h2 class="text-sm font-semibold">{t('System notifications')}</h2>
 					<p class="text-meta">
 						{t(
-							'Choose which system-level notifications this workspace sends. Personal email or SMS opt-in is managed in each member’s account Notifications menu.'
+							'Choose which system-level notifications this workspace sends. Each one lands in the app; a member’s other channels are switched on in their Notifications settings or in People.'
 						)}
 					</p>
 				</div>
@@ -213,19 +210,6 @@
 							<span class="text-meta">
 								{t(
 									'Notify administrators about new tickets, merge requests, Norbius questions, and stalled Auto-fix queues.'
-								)}
-							</span>
-						</span>
-					</label>
-					<label class="flex items-start gap-2.5">
-						<input type="checkbox" class="mt-0.5" bind:checked={bulletinEmail} />
-						<span>
-							<strong class="block font-medium text-foreground"
-								>{t('Bulletin email & SMS notifications')}</strong
-							>
-							<span class="text-meta">
-								{t(
-									'Send email or SMS for Bulletin comments, @mentions and status updates by default. Turning this off keeps Bulletin updates in-app only across this workspace.'
 								)}
 							</span>
 						</span>

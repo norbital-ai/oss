@@ -162,11 +162,9 @@ A value an open request changed, or a proposal would, stands beside the one it r
 			: translation(form.row['$i18n'], name, fuselage.locale)
 	);
 	const held = use_held_changes();
-	/** The stored record this form shows; none for a new one, or a past version of it. */
+	/** The stored record this form shows (including approval checkpoints and history revisions); none for a new one. */
 	const stored = $derived(
-		form?.spec.target.of === 'model' &&
-			form.spec.target.mode === 'update' &&
-			recordScope?.historical !== true
+		form?.spec.target.of === 'model' && form.spec.target.mode === 'update'
 			? form.spec.target
 			: undefined
 	);

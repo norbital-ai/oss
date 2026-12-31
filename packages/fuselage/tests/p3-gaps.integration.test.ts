@@ -20,6 +20,7 @@ import {
 } from '../../fuselage-cli/src/test/index.ts';
 import { act_reply, json, route_fixture } from './support/route-fixture.ts';
 import { one_act } from './support/act-one.ts';
+import { required } from './support/required.ts';
 
 const manifest = Result.getOrThrow(
 	decode_projected_manifest({
@@ -55,10 +56,6 @@ const manifest = Result.getOrThrow(
 		agent: { skills: {} }
 	})
 );
-const required = <T>(value: T | undefined): T => {
-	if (value === undefined) throw new Error('fixture value missing');
-	return value;
-};
 const created = (outcome: Outcome) => {
 	if (outcome.kind !== 'committed') throw new Error(JSON.stringify(outcome));
 	return required(outcome.records[0]).id;

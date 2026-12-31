@@ -17,6 +17,7 @@ import {
 	type WorkspaceServices
 } from '../../fuselage-cli/src/test/index.ts';
 import { teams_sql } from './support/teams.ts';
+import { required } from './support/required.ts';
 
 const TEAMS = { rep: { policies: ['rep'] } };
 
@@ -191,10 +192,6 @@ const setup = () =>
 const output = (o: Outcome) => {
 	if (o.kind !== 'committed') throw new Error(JSON.stringify(o));
 	return Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(o.output);
-};
-const required = <T>(value: T | undefined): T => {
-	if (value === undefined) throw new Error('fixture value missing');
-	return value;
 };
 const NoticeEvent = Schema.fromJsonString(
 	Schema.Struct({
@@ -383,7 +380,7 @@ layer(workspace, { excludeTestServices: true })('p4 gaps', (it) => {
 					).toBe(400);
 					// with no device subscribed, a notice queues no push run
 					yield* t.db.write({
-						text: `INSERT INTO sys_notification (id, recipient, title, at) VALUES ('n0', '{"user":"eve"}', 'Early', now())`,
+						text: `INSERT INTO sys_notification (id, recipient, member, title, at) VALUES ('n0', '{"user":"eve"}', 'eve', 'Early', now())`,
 						params: []
 					});
 					const pushRuns = t.db.value(Schema.Number, {

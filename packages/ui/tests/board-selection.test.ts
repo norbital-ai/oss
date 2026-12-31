@@ -24,6 +24,7 @@ import {
 	type ReadOptions,
 	type ViewScript
 } from './view-fixture.ts';
+import { settle } from './settle.ts';
 
 const { createRawSnippet, flushSync, mount, tick, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
@@ -47,14 +48,6 @@ const rows = [
 	{ id: 'c', revision: 1, title: 'In scope C', group: 'mine', status: 'done' }
 ];
 const mounted: (() => Promise<void>)[] = [];
-const settle = async () => {
-	for (let i = 0; i < 3; i++) {
-		flushSync();
-		await tick();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-	}
-	flushSync();
-};
 afterEach(async () => {
 	for (const close of mounted.splice(0).reverse()) await close();
 	document.body.replaceChildren();

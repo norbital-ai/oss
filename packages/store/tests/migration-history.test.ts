@@ -17,7 +17,6 @@ import {
 	physical_definitions_of,
 	read_lock,
 	read_physical_definitions,
-	read_snapshot,
 	schema_snapshot,
 	snapshot_of,
 	verify,
@@ -54,12 +53,12 @@ const failure = <A>(effect: Effect.Effect<A, StoreError>) =>
 	Effect.map(Effect.exit(effect), (exit) => (Exit.isFailure(exit) ? String(exit.cause) : 'ok'));
 const fixture = Effect.fn('migrationHistoryFixture')(function* () {
 	const oldReceipt = yield* verify_squash(
-		originals.slice(0, 2),
+		applied(originals.slice(0, 2)),
 		first,
 		prefix2,
 		[...prefix2].reverse()
 	);
-	const newReceipt = yield* verify_squash(originals.slice(0, 3), second, prefix3, prefix3);
+	const newReceipt = yield* verify_squash(applied(originals.slice(0, 3)), second, prefix3, prefix3);
 	const lock = yield* read_lock(
 		lock_of('snapshot', originals, {
 			squashes: [oldReceipt, newReceipt],
@@ -91,43 +90,53 @@ describe('immutable squash branches', () => {
 			})
 	);
 
-	it.effect('finishes originals for every partially or fully applied original prefix', () =>
-		Effect.gen(function* () {
-			const { lock, squashes } = yield* fixture();
-			for (let count = 1; count <= originals.length; count++)
-				expect(
-					yield* pending(originals, lock, applied(originals.slice(0, count)), 'snapshot', squashes)
-				).toEqual(originals.slice(count));
-		})
-	);
-
 	it.effect(
-		'continues an older applied receipt with originals even after a longer squash is committed',
+		'accepts any ledger at or past the newest cutoff with the retired SQL gone, and refuses one short of it by name',
 		() =>
 			Effect.gen(function* () {
-				const { lock, squashes } = yield* fixture();
-				expect(yield* pending(originals, lock, applied([first]), 'snapshot', squashes)).toEqual(
-					originals.slice(2)
-				);
+				const { lock } = yield* fixture();
+				const left = originals.slice(3);
+				const run = (ledger: readonly MigrationFile[]) =>
+					pending(left, lock, applied(ledger), 'snapshot', [second]);
+				expect(yield* run([])).toEqual([second, ...left]);
+				for (const at of [originals.slice(0, 3), [first, ...originals.slice(2, 3)], [second]]) {
+					expect(yield* run(at)).toEqual(left);
+					expect(yield* run([...at, ...left])).toEqual([]);
+				}
+				for (const [ledger, needed] of [
+					[originals.slice(0, 1), '0002_label.sql'],
+					[originals.slice(0, 2), '0003_label_index.sql'],
+					[[first], '0003_label_index.sql']
+				] as const)
+					expect(yield* Effect.flip(run(ledger))).toMatchObject({
+						code: 'migration_changed',
+						message: expect.stringContaining(`has not applied ${needed}`)
+					});
 				expect(
-					yield* pending(
-						originals,
-						lock,
-						applied([first, ...originals.slice(2, 3)]),
-						'snapshot',
-						squashes
-					)
-				).toEqual(originals.slice(3));
-				expect(
-					yield* pending(
-						originals,
-						lock,
-						applied([first, ...originals.slice(2)]),
-						'snapshot',
-						squashes
-					)
-				).toEqual([]);
+					yield* failure(pending([], lock, applied(originals.slice(0, 3)), 'snapshot', [second]))
+				).toContain('0004_count.sql is gone');
 			})
+	);
+
+	it.effect('holds derived definitions to the prefixes a database can be at under the lock', () =>
+		Effect.gen(function* () {
+			const { lock } = yield* fixture();
+			const definitions = {
+				'': [],
+				[second.name]: prefix3,
+				'0003_label_index.sql': prefix3,
+				'0004_count.sql': prefix4
+			};
+			const read = (held: Readonly<Record<string, readonly string[]>>) =>
+				read_physical_definitions(physical_definitions_of(held), lock);
+			expect(yield* read(definitions)).toEqual(definitions);
+			expect(yield* failure(read({ ...definitions, '0002_label.sql': prefix2 }))).toContain(
+				'does not cover exactly'
+			);
+			expect(yield* failure(read({ ...definitions, '0004_count.sql': prefix3 }))).toContain(
+				'differ from the verified lock'
+			);
+		})
 	);
 
 	it.effect(
@@ -270,14 +279,18 @@ describe('replay proofs and planning status', () => {
 		'proves the exact archive and edited baseline, rejecting a missing column or changed trigger',
 		() =>
 			Effect.gen(function* () {
-				expect(archive_of(originals.slice(0, 2))).not.toBe(archive_of(originals.slice(0, 1)));
+				expect(archive_of(applied(originals.slice(0, 2)))).not.toBe(
+					archive_of(applied(originals.slice(0, 1)))
+				);
 				expect(
-					yield* failure(verify_squash(originals.slice(0, 2), first, prefix2, prefix2.slice(0, 2)))
+					yield* failure(
+						verify_squash(applied(originals.slice(0, 2)), first, prefix2, prefix2.slice(0, 2))
+					)
 				).toContain('does not reproduce');
 				expect(
 					yield* failure(
 						verify_squash(
-							originals.slice(0, 2),
+							applied(originals.slice(0, 2)),
 							first,
 							[...prefix2, 'trigger entry.audit BEFORE UPDATE'],
 							[...prefix2, 'trigger entry.audit AFTER UPDATE']
@@ -287,7 +300,7 @@ describe('replay proofs and planning status', () => {
 				expect(
 					yield* failure(
 						verify_squash(
-							originals.slice(0, 2),
+							applied(originals.slice(0, 2)),
 							{ ...first, name: '0001_squash_wrong.sql' },
 							prefix2,
 							prefix2
@@ -340,15 +353,15 @@ describe('replay proofs and planning status', () => {
 					strategy: 'squash',
 					physical: 'prefix'
 				});
-				const partial = yield* migration_status(originals, lock, applied([first]), {
+				const partial = yield* migration_status(originals, lock, applied([second]), {
 					squashes,
-					physical: prefix2
+					physical: prefix3
 				});
 				expect(partial).toMatchObject({
 					ledger: 'prefix',
-					covered: 2,
+					covered: 3,
 					physical: 'prefix',
-					expectedPhysical: physical_hash(prefix2)
+					expectedPhysical: physical_hash(prefix3)
 				});
 				const current = yield* migration_status(
 					originals,
@@ -366,7 +379,7 @@ describe('replay proofs and planning status', () => {
 					(yield* migration_status(originals, lock, [], { squashes, physical: prefix2 })).physical
 				).toBe('drift');
 				expect(
-					(yield* migration_status(originals, lock, applied([first]), { squashes })).physical
+					(yield* migration_status(originals, lock, applied([second]), { squashes })).physical
 				).toBe('unchecked');
 				const unproved = yield* read_lock(lock_of('snapshot', originals));
 				expect(
@@ -387,96 +400,27 @@ describe('safe baseline authoring', () => {
 				})
 			});
 			const checksums = applied(originals.slice(0, 2));
-			const generated = yield* generate_squash(originals.slice(0, 2), declaration, {
+			const generated = yield* generate_squash(checksums, declaration, {
 				name: 'release'
 			});
 			expect(generated.file.name).toMatch(/^0002_squash_release_[a-f0-9]{12}\.sql$/);
 			expect(generated.file.sql).toContain('create table');
 			expect(generated.replaces).toEqual(checksums);
-			expect(generated.archive).toBe(archive_of(originals.slice(0, 2)));
-			expect(applied(originals.slice(0, 2))).toEqual(checksums);
+			expect(generated.archive).toBe(archive_of(checksums));
 		})
 	);
 
-	it.effect(
-		'refuses row transformations and arbitrary executed bodies even when schema lines happen to agree',
-		() =>
-			Effect.gen(function* () {
-				for (const sql of [
-					"insert into entry values ('a')",
-					"update entry set value = 'changed'",
-					'delete from entry',
-					'truncate entry',
-					'with changed as (delete from entry returning *) select * from changed',
-					"do $$ begin execute 'delete from entry'; end $$",
-					'select mutate_records()',
-					'create table copy as select * from entry',
-					'create table copy as values (1)',
-					'create table copy as with source as (select 1) select * from source',
-					'create table copy as table entry',
-					'create table copy as execute seeded_rows',
-					'create sequence entry_sequence start with 100',
-					'alter sequence entry_sequence restart with 100',
-					'alter table entry alter column id restart with 100',
-					'create table entry (id bigint generated always as identity (start with 100))',
-					'-- step transform (data)\n-- unresolved row transformation'
-				]) {
-					const data = [{ name: '0001_data.sql', sql }];
-					expect(yield* failure(check_squash_sources(data))).not.toBe('ok');
-				}
-				const changed = {
-					...first,
-					sql: `${first.sql}\ninsert into entry (value) values ('seed')`
-				};
-				expect(
-					yield* failure(verify_squash(originals.slice(0, 2), changed, prefix2, prefix2))
-				).toContain('data-affecting');
-			})
-	);
-
-	it.effect(
-		'understands generated validation and stored trigger definitions without treating them as writes',
-		() =>
-			Effect.gen(function* () {
-				const before = schema({
-					entry: table({ audit: true, fields: { value: { kind: 'text' } } })
-				});
-				const after = schema({
-					entry: table({
-						audit: true,
-						unique: [{ fields: ['value'] }],
-						fields: { value: { kind: 'text' } }
-					})
-				});
-				const initial = yield* generate(null, before, { number: 1, name: 'initial' });
-				const unique = yield* generate(yield* read_snapshot(initial.snapshot), after, {
-					number: 2,
-					name: 'unique'
-				});
-				expect(yield* check_squash_sources([initial.file, unique.file])).toEqual([
-					initial.file,
-					unique.file
-				]);
-			})
-	);
-
-	it.effect('admits only the supported extension DDL emitted by Store', () =>
+	it.effect('retires a data step with the history it belongs to, whole and from its start', () =>
 		Effect.gen(function* () {
-			for (const extension of ['vector', 'btree_gist']) {
-				const file = {
-					name: '0001_extension.sql',
-					sql: `create extension if not exists ${extension};`
-				};
-				expect(yield* check_squash_sources([file])).toEqual([file]);
-			}
-			for (const sql of [
-				'create extension custom',
-				"create extension if not exists vector version '1'",
-				'create extension if not exists vector schema other'
-			])
-				expect(
-					(yield* Effect.flip(check_squash_sources([{ name: '0001_extension.sql', sql }]))).code
-				).toBe('migration_invalid');
+			const data = {
+				name: '0003_backfill.sql',
+				sql: "-- step fill (data)\nupdate entry set label = 'none' where label is null;"
+			};
+			const replaces = applied([...originals.slice(0, 2), data]);
+			const receipt = yield* verify_squash(replaces, second, prefix3, prefix3);
+			expect(receipt).toMatchObject({ file: second.name, replaces });
+			expect(yield* failure(check_squash_sources([]))).toContain('nonempty');
+			expect(yield* failure(check_squash_sources(replaces.slice(1)))).toContain('without gaps');
 		})
 	);
 

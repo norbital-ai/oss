@@ -1137,16 +1137,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	if (first && x.runs.length > 0) enqueue(c, x.runs, { when: GATED, conflict: 'replace' });
 	queueWrittenTexts(m, c, x.now, written);
 	if ((x.notices?.length ?? 0) > 0)
-		noticeInsert(
-			c,
-			'notices',
-			x.notices ?? [],
-			x.now,
-			GATED,
-			x.teams,
-			m.workspace.signup?.policies,
-			m.workspace
-		);
+		noticeInsert(c, 'notices', x.notices ?? [], x.now, GATED, x.teams, m.workspace);
 	if (last)
 		x.pieces?.(
 			c,

@@ -165,7 +165,7 @@ export default {
   return 'ack';
  } },
  digest: { body: function* (_input, ctx) {
-  yield* ctx.notify({ title: 'Digest', to: [{ policy: 'restricted' }], via: ['email'] });
+  yield* ctx.notify({ title: 'Digest', to: [{ policy: 'restricted' }] });
  } } }
 };`)
 			})
@@ -436,6 +436,53 @@ describe('notifications from durable model effects', () => {
 			)
 	);
 
+	it.live('a connection delivery that fails for good is told to administrators', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const f = yield* setup(
+					`function* (_changes, ctx) {
+ yield* ctx.notify({ title: 'Report', to: [{ user: '${recipient}' }],
+  attachments: [{ document: { html: '<p>Report</p>' }, to: 'pdf', name: 'Report.pdf' }] });
+}`,
+					{
+						targets: ['pdf'],
+						convert: () =>
+							Effect.fail(
+								new FacilityFailure({ kind: 'invalid', message: 'The document is broken.' })
+							)
+					}
+				);
+				yield* f.t.db.write({
+					text: `INSERT INTO sys_integration(id,integration,name,owner,active,notifies,status) VALUES ('wa-main','whatsapp','WhatsApp',NULL,true,true,'{"state":"connected"}')`,
+					params: []
+				});
+				yield* f.t.db.write({
+					text: `INSERT INTO fus_notification_preferences(member,channel) VALUES ($1,'wa-main')`,
+					params: [recipient]
+				});
+				yield* f.writes.acts(one_act(f.request('broken-attachment')));
+				expect(yield* Effect.flip(f.t.run_due())).toMatchObject({
+					_tag: 'RunsFailed',
+					runs: [{ automation: 'notifications.deliver' }]
+				});
+				expect(
+					yield* f.t.db.rows(
+						Schema.Struct({ title: Schema.String, body: Schema.NullOr(Schema.String) }),
+						{
+							text: 'SELECT title,body FROM sys_notification WHERE member = $1',
+							params: [administrator]
+						}
+					)
+				).toEqual([
+					{
+						title: 'Notification not delivered: Connections',
+						body: expect.stringContaining('The document is broken.')
+					}
+				]);
+			})
+		)
+	);
+
 	it.live(
 		'retries durable push after full device fanout, retaining each notice id across accepted repeats',
 		() =>
@@ -590,7 +637,7 @@ describe('notifications from durable model effects', () => {
 			)
 	);
 
-	it.effect('refuses ambiguous recipients or non-conversation channels', () =>
+	it.effect('refuses ambiguous recipients, and a channel named by the call', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const f = yield* setup('function* () {}');
@@ -676,7 +723,7 @@ describe('notifications from durable model effects', () => {
 		);
 
 	it.live(
-		"emails only the notices whose call names 'email', with a direct record link, skips RFC 2606 placeholders, and retries only the transient mail failures",
+		'emails a notice to the members with email switched on and no other, with a direct record link, counts an address mail cannot reach as failed, and retries only the transient mail failures',
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
@@ -700,16 +747,16 @@ describe('notifications from durable model effects', () => {
 					const placeholder = '0199a000-0000-7000-8000-000000000011';
 					const transient = '0199a000-0000-7000-8000-000000000012';
 					const invalid = '0199a000-0000-7000-8000-000000000013';
+					const quiet = '0199a000-0000-7000-8000-000000000014';
 					const f = yield* setup(
 						`function* (changes, ctx) {
  const row = changes[0].after;
- yield* ctx.notify([{
+ yield* ctx.notify({
   title: 'Order ready',
   description: 'Check ' + row.title,
-  to: [{ user: '${recipient}' }, { user: '${placeholder}' }, { user: '${transient}' }, { user: '${invalid}' }],
-  link: { model: 'orders', id: row.id },
-  via: ['email']
- }, { title: 'Inbox only', to: [{ user: '${recipient}' }] }]);
+  to: [{ user: '${recipient}' }, { user: '${placeholder}' }, { user: '${transient}' }, { user: '${invalid}' }, { user: '${quiet}' }],
+  link: { model: 'orders', id: row.id }
+ });
 }`,
 						undefined,
 						transport
@@ -722,8 +769,14 @@ describe('notifications from durable model effects', () => {
 						text: `INSERT INTO sys_user(id,name,email,kind,team,admin,preferences) VALUES
 				($1,'Placeholder','mock@example.invalid','staff','reviewers',false,'{}'::jsonb),
 				($2,'Transient','transient@acme.io','staff','reviewers',false,'{}'::jsonb),
-				($3,'Invalid','invalid@acme.io','staff','reviewers',false,'{}'::jsonb)`,
-						params: [placeholder, transient, invalid]
+				($3,'Invalid','invalid@acme.io','staff','reviewers',false,'{}'::jsonb),
+				($4,'Quiet','quiet@acme.io','staff','reviewers',false,'{}'::jsonb)`,
+						params: [placeholder, transient, invalid, quiet]
+					});
+					// everyone but Quiet has email switched on
+					yield* f.t.db.write({
+						text: `INSERT INTO fus_notification_preferences(member,channel) SELECT id, 'email' FROM sys_user WHERE id IN ($1,$2,$3,$4)`,
+						params: [recipient, placeholder, transient, invalid]
 					});
 					const outcome = (yield* f.writes.acts(one_act(f.request('email-order')))).outcome;
 					if (outcome.kind !== 'committed') throw new Error(JSON.stringify(outcome));
@@ -736,7 +789,7 @@ describe('notifications from durable model effects', () => {
 						'transient@acme.io',
 						'invalid@acme.io'
 					]);
-					// the notice that named no 'email' stays in the inbox
+					// Quiet switched nothing on: the notice stays in their inbox
 					expect(sent.every((m) => m.subject.includes('Order ready'))).toBe(true);
 					const delivered = sent[0];
 					expect(delivered).toMatchObject({
@@ -768,7 +821,7 @@ describe('notifications from durable model effects', () => {
 						'transient@acme.io'
 					]);
 					expect(yield* runs()).toMatchObject([
-						{ state: 'succeeded', attempts: 2, output: { sent: 2, failed: 1 } }
+						{ state: 'succeeded', attempts: 2, output: { sent: 2, failed: 2 } }
 					]);
 				})
 			)
@@ -880,21 +933,27 @@ describe('notifications from durable model effects', () => {
 						params: [recipient]
 					});
 					yield* ws.db.write({
-						text: `INSERT INTO sys_integration(id,integration,name,owner,active) VALUES ('wa-main','whatsapp','WhatsApp',NULL,true)`,
+						text: `INSERT INTO sys_integration(id,integration,name,owner,active,notifies,status) VALUES ('wa-main','whatsapp','WhatsApp',NULL,true,true,'{"state":"connected"}')`,
 						params: []
+					});
+					// the reviewer switched WhatsApp on: their notices go out there, to their mobile number
+					yield* ws.db.write({
+						text: `INSERT INTO fus_notification_preferences(member,channel) VALUES ($1,'wa-main')`,
+						params: [recipient]
 					});
 					yield* ws.db.write({
 						text: `INSERT INTO sys_notification(id,recipient,member,title,body,link,once,attachments,at) VALUES
-				('n-path','{"channel":"wa-main","recipients":[{"user":"${recipient}"}]}'::jsonb,NULL,'Kingdee mismatch','Review invoice 17774','{"path":"/app/kingdee/17774","label":"Review invoice"}'::jsonb,'n-path','[]'::jsonb,'2026-10-24T08:00:00.000Z'),
-				('n-inline','{"channel":"wa-main","recipients":[{"user":"${recipient}"}]}'::jsonb,NULL,'Already linked','Open https://acme.norbital.ai/app/kingdee/99 now','{"path":"/app/kingdee/99"}'::jsonb,'n-inline','[]'::jsonb,'2026-10-24T08:00:00.000Z')`,
-						params: []
+				('n-1-path','{"channel":"inbox","recipients":[{"user":"${recipient}"}]}'::jsonb,$1,'Kingdee mismatch','Review invoice 17774','{"path":"/app/kingdee/17774","label":"Review invoice"}'::jsonb,'n-path','[]'::jsonb,'2026-10-24T08:00:00.000Z'),
+				('n-2-inline','{"channel":"inbox","recipients":[{"user":"${recipient}"}]}'::jsonb,$1,'Already linked','Open https://acme.norbital.ai/app/kingdee/99 now','{"path":"/app/kingdee/99"}'::jsonb,'n-inline','[]'::jsonb,'2026-10-24T08:00:00.000Z')`,
+						params: [recipient]
 					});
-					const { sends } = yield* notice_sends(
+					const { sends, unreachable } = yield* notice_sends(
 						chatManifest,
 						ws.db,
-						['n-path', 'n-inline'],
+						['n-1-path', 'n-2-inline'],
 						'https://acme.norbital.ai'
 					);
+					expect(unreachable).toEqual([]);
 					expect(sends).toHaveLength(2);
 					expect(sends[0]?.message).toMatchObject({
 						to: '6591234567@s.whatsapp.net',
@@ -909,7 +968,7 @@ describe('notifications from durable model effects', () => {
 	);
 
 	it.live(
-		'notifies subscribed approvers via their preferred transactional channel (email or SMS) with direct links',
+		'an approval request also reaches each approver on the channels switched on for them, with direct links, and nobody else outside the app',
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
@@ -935,9 +994,8 @@ describe('notifications from durable model effects', () => {
 						params: [smsReviewer, unsubscribedReviewer]
 					});
 					yield* f.t.db.write({
-						text: `INSERT INTO fus_notification_preferences(member,channel,approvals) VALUES
-				($1,'email',true),($2,'sms',true),($3,'email',false)`,
-						params: [recipient, smsReviewer, unsubscribedReviewer]
+						text: `INSERT INTO fus_notification_preferences(member,channel) VALUES ($1,'email'),($2,'sms')`,
+						params: [recipient, smsReviewer]
 					});
 					const saved = (yield* f.writes.acts(one_act(f.request('approval-alert-order', author))))
 						.outcome;
@@ -966,7 +1024,7 @@ describe('notifications from durable model effects', () => {
 	);
 
 	it.live(
-		'alerts approvers who never set their preferences in the inbox and by email; one who turned alerts off is not',
+		'approvers with no channel switched on hear of the request in their inbox alone',
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
@@ -987,25 +1045,21 @@ describe('notifications from durable model effects', () => {
 						text: `INSERT INTO sys_user(id,name,email,kind,team,admin) VALUES ($1,'Quiet Reviewer','quiet@acme.io','staff','reviewers',false)`,
 						params: [quiet]
 					});
-					yield* f.t.db.write({
-						text: `INSERT INTO fus_notification_preferences(member,channel,approvals) VALUES ($1,'email',false)`,
-						params: [quiet]
-					});
 					const saved = (yield* f.writes.acts(one_act(f.request('default-alert-order', author))))
 						.outcome;
 					if (saved.kind !== 'pending_approval') throw new Error(JSON.stringify(saved));
 					yield* f.t.run_due();
 
-					expect(yield* f.notes()).toEqual([
-						{ title: 'Approval needed · default-alert-order', member: recipient }
-					]);
-					expect(sent).toHaveLength(1);
-					expect(sent[0]).toMatchObject({
-						_tag: 'Mail',
-						to: 'default-approver@acme.io',
-						subject: expect.stringContaining('Approval needed'),
-						link: expect.stringContaining('/personal/approvals?record=orders/')
-					});
+					const notes = yield* f.notes();
+					expect(notes).toHaveLength(2);
+					expect(notes).toEqual(
+						expect.arrayContaining([
+							{ title: 'Approval needed · default-alert-order', member: recipient },
+							{ title: 'Approval needed · default-alert-order', member: quiet }
+						])
+					);
+					// each has an address mail reaches, and neither switched email on
+					expect(sent).toEqual([]);
 				})
 			)
 	);
@@ -1015,7 +1069,7 @@ describe('notifications from durable model effects', () => {
 		['reject', 'Rejected'],
 		['request_changes', 'Changes requested']
 	] as const)
-		it.live(`emails whoever asked when someone else decides their request: ${decision}`, () =>
+		it.live(`tells whoever asked, on the channels switched on for them, when someone else decides their request: ${decision}`, () =>
 			Effect.scoped(
 				Effect.gen(function* () {
 					const sent: TransportMessage[] = [];
@@ -1030,11 +1084,15 @@ describe('notifications from durable model effects', () => {
 						text: `UPDATE sys_user SET email = 'asker@acme.io' WHERE id = $1`,
 						params: [requester]
 					});
+					yield* f.t.db.write({
+						text: `INSERT INTO fus_notification_preferences(member,channel) VALUES ($1,'email')`,
+						params: [requester]
+					});
 					const saved = (yield* f.writes.acts(one_act(f.request(`asked-${decision}`, author))))
 						.outcome;
 					if (saved.kind !== 'pending_approval') throw new Error(JSON.stringify(saved));
 					yield* f.t.run_due();
-					// the approver has no address here: nothing is mailed until the decision
+					// the approver switched nothing on: nothing is mailed until the decision
 					expect(sent).toEqual([]);
 					expect(
 						yield* Context.get(f.context, Approvals).decide({
@@ -1056,7 +1114,7 @@ describe('notifications from durable model effects', () => {
 			)
 		);
 
-	it.live('alerts an approver who saved only a channel', () =>
+	it.live('emails an approver who has email switched on', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const sent: TransportMessage[] = [];
@@ -1090,7 +1148,7 @@ describe('notifications from durable model effects', () => {
 	);
 
 	it.live(
-		'texts an approver who never set their preferences and has only a mobile number, as their account menu shows',
+		'texts an approver who has SMS switched on',
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
@@ -1105,6 +1163,10 @@ describe('notifications from durable model effects', () => {
 					const f = yield* setup('function* () {}', undefined, transport);
 					yield* f.t.db.write({
 						text: `UPDATE sys_user SET phone = '+6591234569' WHERE id = $1`,
+						params: [recipient]
+					});
+					yield* f.t.db.write({
+						text: `INSERT INTO fus_notification_preferences(member,channel) VALUES ($1,'sms')`,
 						params: [recipient]
 					});
 					const saved = (yield* f.writes.acts(one_act(f.request('phone-alert-order', author))))
@@ -1138,6 +1200,11 @@ describe('a notice leaves out the member who raised it', () => {
 			text: `INSERT INTO sys_user(id,name,email,phone,kind,team,admin) VALUES ($1,'Colleague','colleague@acme.io','+6591234571','staff','restricted',false)`,
 			params: [colleague]
 		});
+		// both switched email on, so what reaches their inbox is also what is mailed
+		yield* f.t.db.write({
+			text: `INSERT INTO fus_notification_preferences(member,channel) VALUES ($1,'email'),($2,'email')`,
+			params: [scoped_writer, colleague]
+		});
 	});
 	const recording = () => {
 		const sent: TransportMessage[] = [];
@@ -1164,8 +1231,8 @@ describe('a notice leaves out the member who raised it', () => {
 					const f = yield* setup(
 						`function* (_changes, ctx) {
  yield* ctx.notify([
-  { title: 'Order filed', to: [{ policy: 'restricted' }, { team: 'restricted' }], via: ['email'] },
-  { title: 'You filed an order', to: [{ user: ctx.actor.id }], via: ['email'] }
+  { title: 'Order filed', to: [{ policy: 'restricted' }, { team: 'restricted' }] },
+  { title: 'You filed an order', to: [{ user: ctx.actor.id }] }
  ]);
 }`,
 						undefined,
@@ -1250,7 +1317,7 @@ describe('a notice leaves out the member who raised it', () => {
 	);
 
 	it.live(
-		'a channel delivery of a team notice skips the member who raised it; a user recipient still reaches them',
+		'a connection delivery sends what each inbox holds: a team notice skips the member who raised it, a user recipient still reaches them',
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
@@ -1269,13 +1336,17 @@ describe('a notice leaves out the member who raised it', () => {
 						params: [scoped_writer, colleague]
 					});
 					yield* ws.db.write({
-						text: `INSERT INTO sys_integration(id,integration,name,owner,active) VALUES ('wa-main','whatsapp','WhatsApp',NULL,true)`,
+						text: `INSERT INTO sys_integration(id,integration,name,owner,active,notifies,status) VALUES ('wa-main','whatsapp','WhatsApp',NULL,true,true,'{"state":"connected"}')`,
 						params: []
+					});
+					yield* ws.db.write({
+						text: `INSERT INTO fus_notification_preferences(member,channel) VALUES ($1,'wa-main'),($2,'wa-main')`,
+						params: [scoped_writer, colleague]
 					});
 					const rows = yield* noticeRows(
 						[
-							{ title: 'Order filed', to: [{ team: 'restricted' }], via: ['wa-main'] },
-							{ title: 'You filed an order', to: [{ user: scoped_writer }], via: ['wa-main'] }
+							{ title: 'Order filed', to: [{ team: 'restricted' }] },
+							{ title: 'You filed an order', to: [{ user: scoped_writer }] }
 						],
 						{ manifest: chatManifest, id: 'raised', skip: scoped_writer }
 					).pipe(Effect.provideService(TenantDb, ws.db));
@@ -1288,7 +1359,6 @@ describe('a notice leaves out the member who raised it', () => {
 						ws.clock.now(),
 						undefined,
 						teamPolicies(yield* teamGraph(ws.db)),
-						[],
 						chatManifest.workspace
 					);
 					yield* nativeCommit(
@@ -1297,14 +1367,14 @@ describe('a notice leaves out the member who raised it', () => {
 						chain,
 						CapturedResult
 					);
-					const channels = yield* ws.db.rows(Schema.Struct({ id: Schema.String }), {
-						text: 'SELECT id FROM sys_notification WHERE member IS NULL ORDER BY id',
+					const inbox = yield* ws.db.rows(Schema.Struct({ id: Schema.String }), {
+						text: 'SELECT id FROM sys_notification ORDER BY id',
 						params: []
 					});
 					const { sends } = yield* notice_sends(
 						chatManifest,
 						ws.db,
-						channels.map((row) => row.id)
+						inbox.map((row) => row.id)
 					);
 					expect(
 						sends
@@ -1355,8 +1425,13 @@ describe('a notice leaves out the member who raised it', () => {
 					params: [scoped_writer, colleague]
 				});
 				yield* ws.db.write({
-					text: `INSERT INTO sys_integration(id,integration,name,owner,active) VALUES ('wa-main','whatsapp','WhatsApp',NULL,true)`,
+					text: `INSERT INTO sys_integration(id,integration,name,owner,active,notifies,status) VALUES ('wa-main','whatsapp','WhatsApp',NULL,true,true,'{"state":"connected"}')`,
 					params: []
+				});
+				// both switched email and the WhatsApp account on
+				yield* ws.db.write({
+					text: `INSERT INTO fus_notification_preferences(member,channel) SELECT u.id, c FROM sys_user u, unnest(ARRAY['email','wa-main']) c WHERE u.id IN ($1,$2)`,
+					params: [scoped_writer, colleague]
 				});
 				const rows = yield* noticeRows(
 					[
@@ -1364,8 +1439,7 @@ describe('a notice leaves out the member who raised it', () => {
 							title: 'notice.sync.title',
 							description: { key: 'notice.sync.body', values: { name: 'CN-01', hours: 4 } },
 							link: { url: 'https://example.com/ledgers/cn-01', label: 'notice.sync.open' },
-							to: [{ user: scoped_writer }, { user: colleague }],
-							via: ['email', 'wa-main']
+							to: [{ user: scoped_writer }, { user: colleague }]
 						}
 					],
 					{ manifest: localizedManifest, id: 'sync-i18n' }
@@ -1379,7 +1453,6 @@ describe('a notice leaves out the member who raised it', () => {
 					ws.clock.now(),
 					undefined,
 					teamPolicies(yield* teamGraph(ws.db)),
-					[],
 					localizedManifest.workspace
 				);
 				yield* nativeCommit(ws.db.write, Context.get(context, Live).publish, chain, CapturedResult);
@@ -1405,14 +1478,14 @@ describe('a notice leaves out the member who raised it', () => {
 						)
 					}
 				]);
-				const channels = yield* ws.db.rows(Schema.Struct({ id: Schema.String }), {
-					text: 'SELECT id FROM sys_notification WHERE member IS NULL ORDER BY id',
+				const inbox = yield* ws.db.rows(Schema.Struct({ id: Schema.String }), {
+					text: 'SELECT id FROM sys_notification ORDER BY id',
 					params: []
 				});
 				const { sends } = yield* notice_sends(
 					localizedManifest,
 					ws.db,
-					channels.map((row) => row.id)
+					inbox.map((row) => row.id)
 				);
 				expect(
 					sends.map((s) => `${String(s.message['to'])} ${String(s.message['text'])}`).toSorted()

@@ -1,9 +1,18 @@
+import { addIcon, getIcon } from '@iconify/svelte/dist/functions';
+import { Layer, ManagedRuntime } from 'effect';
+import { mount_edge } from '@norbital-ai/ui/effect';
 import { expect, it, vi } from 'vitest';
 import { mount, unmount } from 'svelte';
 import { page } from 'vitest/browser';
 import Sounds from './support/sounds.svelte';
-import SoundSettings from '../src/shell/settings/Sounds.svelte';
+import ChannelList from '../src/shell/notifications/ChannelList.svelte';
+import { driverIcon } from '../src/shell/integration/setup.ts';
+import type { NoticeChannel } from '../src/decl/workspace-client.ts';
+import { required } from './support/required.ts';
 import './support/filter-editor.css';
+
+for (const driver of ['whatsapp', 'wechat'])
+	addIcon(driverIcon(driver), required(getIcon('lucide:message-square')));
 
 it('enables native browser audio from Test sound and keeps the settings usable on desktop and mobile', async () => {
 	const oscillator = vi.spyOn(AudioContext.prototype, 'createOscillator');
@@ -46,56 +55,76 @@ it('enables native browser audio from Test sound and keeps the settings usable o
 	}
 });
 
-it('switches delivery channel between Email and SMS and toggles approval and workspace alerts', async () => {
-	const target = document.createElement('div');
-	document.body.append(target);
-	const changes: Array<{ channel?: 'email' | 'sms'; approvals?: boolean; alerts?: boolean }> = [];
-	const state: { channel: 'email' | 'sms'; approvals: boolean } = {
-		channel: 'email',
-		approvals: false
-	};
-	const app = mount(SoundSettings, {
-		target,
-		props: {
-			enabled: true,
-			status: 'ready',
-			on_change: () => {},
-			on_test: () => {},
-			t: (key: string) => key,
-			notifications: {
-				get channel() {
-					return state.channel;
+it('lists a member\'s notification channels: one switch each, none where they have no address, and a code to link a chat account', async () => {
+	// a waiting code reads the channels again on the edge's runtime
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	try {
+		for (const width of [1200, 390]) {
+			await page.viewport(width, 900);
+			const target = document.createElement('div');
+			document.body.append(target);
+			const toggled: Array<[string, boolean]> = [],
+				linked: string[] = [];
+			const off = { on: false, address: null, linkable: false, offered: true };
+			const channels: readonly NoticeChannel[] = [
+				{ ...off, channel: 'email', kind: 'email', address: 'ada@acme.io', on: true },
+				{ ...off, channel: 'sms', kind: 'sms' },
+				{
+					...off,
+					channel: 'wa',
+					kind: 'connection',
+					integration: 'whatsapp',
+					name: 'Field',
+					address: '6591234567@s.whatsapp.net'
 				},
-				get approvals() {
-					return state.approvals;
-				},
-				alerts: true,
-				email: 'ada@acme.io',
-				phone: '+6591234567',
-				sms_available: true,
-				on_channel: (channel: 'email' | 'sms') => {
-					state.channel = channel;
-					changes.push({ channel });
-				},
-				on_approvals: (approvals: boolean) => {
-					state.approvals = approvals;
-					changes.push({ approvals });
-				},
-				on_alerts: (alerts: boolean) => {
-					changes.push({ alerts });
+				{
+					...off,
+					channel: 'wx',
+					kind: 'connection',
+					integration: 'wechat',
+					name: 'Official account with a very long name that must not push the switch away',
+					linkable: true
 				}
+			];
+			const app = mount(ChannelList, {
+				target,
+				props: {
+					channels,
+					intro: 'Every notification arrives in the app. Switch on where else it should reach you.',
+					on_toggle: (id: string, on: boolean) => toggled.push([id, on]),
+					on_link: (id: string) => linked.push(id),
+					link: { channel: 'wx', code: 'ABCDEFGHJKLM', expires_at: '2026-12-31T00:10:00.000Z' },
+					t: (key: string) => key
+				}
+			});
+			try {
+				await expect.element(page.getByText('ada@acme.io')).toBeVisible();
+				await expect
+					.element(page.getByRole('switch', { name: 'Notify on Email' }))
+					.toHaveAttribute('aria-checked', 'true');
+				// no mobile number: SMS says so and cannot be switched on
+				await expect.element(page.getByText('No mobile number')).toBeVisible();
+				await expect.element(page.getByRole('switch', { name: 'Notify on SMS' })).toBeDisabled();
+				await page.getByRole('switch', { name: 'Notify on Email' }).click();
+				await page.getByRole('switch', { name: 'Notify on WhatsApp · Field' }).click();
+				expect(toggled).toEqual([
+					['email', false],
+					['wa', true]
+				]);
+				// a chat account with no address yet is linked by the member, with the code shown under its row
+				await expect.element(page.getByText('Not linked yet')).toBeVisible();
+				await expect.element(page.getByText('ABCDEFGHJKLM')).toBeVisible();
+				await page.getByRole('button', { name: 'Link account' }).click();
+				expect(linked).toEqual(['wx']);
+				expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+				await page.screenshot({ path: `../../../.vitest/notification-channels-${width}.png` });
+			} finally {
+				await unmount(app);
+				target.remove();
 			}
 		}
-	});
-	try {
-		await expect.element(page.getByText('ada@acme.io')).toBeVisible();
-		await expect.element(page.getByText('+6591234567')).toBeVisible();
-		await page.getByRole('radio', { name: /SMS/ }).click();
-		await page.getByRole('switch', { name: 'Notify when approval is needed' }).click();
-		await page.getByRole('switch', { name: 'Notify when the workspace needs attention' }).click();
-		expect(changes).toEqual([{ channel: 'sms' }, { approvals: true }, { alerts: false }]);
 	} finally {
-		await unmount(app);
-		target.remove();
+		await dispose();
+		await page.viewport(1200, 900);
 	}
 });

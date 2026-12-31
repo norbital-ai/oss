@@ -183,7 +183,8 @@ export function selectOwnQueries(
 }
 
 /**
- * Cycle-safe transitive closure of policy `extends` (same-audience only).
+ * Cycle-safe transitive closure of policy `extends`: a parent shares its child's audience, and a
+ * `system` policy may also extend `member` policies (never the reverse).
  * Returns each held policy followed by all transitively inherited ancestors in deterministic order.
  */
 export function resolvePolicyExtends(
@@ -194,11 +195,16 @@ export function resolvePolicyExtends(
 ): readonly string[] {
 	const out: string[] = [];
 	const seen = new Set<string>();
-	const visit = (name: string, expectedAudience?: string) => {
+	const visit = (name: string, child?: string) => {
 		if (seen.has(name)) return;
 		const spec = Object.hasOwn(policies, name) ? policies[name] : undefined;
 		if (spec === undefined) return;
-		if (expectedAudience !== undefined && spec.audience !== expectedAudience) return;
+		if (
+			child !== undefined &&
+			spec.audience !== child &&
+			!(child === 'system' && spec.audience === 'member')
+		)
+			return;
 		seen.add(name);
 		out.push(name);
 		for (const parent of spec.extends ?? []) visit(parent, spec.audience);

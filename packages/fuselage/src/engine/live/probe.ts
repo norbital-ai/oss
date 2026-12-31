@@ -30,13 +30,8 @@ export type Ask = {
 	readonly sync: SyncState | undefined;
 	readonly columns: Columns | undefined;
 };
-/** The judgments, by reader, leaf and state; an image the probe could not judge is absent. */
-export type Probed = (
-	authority: Authority,
-	key: string,
-	image: RowData,
-	sync?: SyncState
-) => boolean | undefined;
+/** The judgments, by leaf and state; an image the probe could not judge is absent. */
+export type Probed = (plan: Ask['plan'], image: RowData, sync?: SyncState) => boolean | undefined;
 
 /** Where the compiled predicate reads its model's rows: each layer of images in turn. */
 const IMAGES = q('$images');
@@ -49,30 +44,30 @@ export const probe = Effect.fn('Live.probe')(function* (
 	bindings: Bindings,
 	asks: readonly Ask[]
 ): Effect.fn.Return<Probed> {
-	const keyOf = (authority: Authority, key: string, sync: SyncState | undefined) =>
-		`${authority.key}\u0000${key}${sync === undefined ? '' : `\u0000${JSON.stringify(Object.entries(sync).sort())}`}`;
-	// each (reader, leaf) compiles once; readers whose statements compile alike share a group
+	const stateOf = (sync: SyncState | undefined) =>
+		sync === undefined ? '' : JSON.stringify(Object.entries(sync).sort());
+	// each leaf compiles once for each state it is judged under; leaves whose statements compile alike share a group
 	const groups = new Map<
 		string,
 		{ readonly model: string; readonly text: string; readonly params: readonly Json[] }
 	>();
-	const groupOf = new Map<string, string | undefined>();
+	const groupOf = new Map<Ask['plan'], Map<string, string | undefined>>();
 	// each model's images in layers holding an id at most once: a layer is one relation the predicate reads as its table
 	const layers = new Map<string, Map<string, RowData>[]>();
 	const placed = new Map<RowData, number>();
 	// only the columns some predicate reads cross to the database (every one, where one is not known)
 	const read = new Map<string, Set<string> | 'all'>();
 	for (const { plan, authority, image, sync, columns } of asks) {
-		const held = read.get(plan.model);
-		if (held !== 'all')
-			read.set(
-				plan.model,
-				columns === undefined || columns === 'all'
-					? 'all'
-					: new Set([...(held ?? []), 'id', ...columns])
-			);
-		const asked = keyOf(authority, plan.key, sync);
-		if (!groupOf.has(asked)) {
+		if (columns === undefined || columns === 'all') read.set(plan.model, 'all');
+		else {
+			const held = read.get(plan.model) ?? new Set(['id']);
+			read.set(plan.model, held);
+			if (held !== 'all') for (const column of columns) held.add(column);
+		}
+		const state = stateOf(sync),
+			asked = groupOf.get(plan) ?? new Map<string, string | undefined>();
+		groupOf.set(plan, asked);
+		if (!asked.has(state)) {
 			const { source } = plan;
 			const query =
 				source.kind === 'read' || source.kind === 'get' || source.kind === 'aggregate'
@@ -108,7 +103,7 @@ export const probe = Effect.fn('Live.probe')(function* (
 					: `${plan.model}\u0000${compiled.text}\u0000${JSON.stringify(compiled.params)}`;
 			if (compiled !== undefined && group !== undefined && !groups.has(group))
 				groups.set(group, { model: plan.model, text: compiled.text, params: compiled.params });
-			groupOf.set(asked, group);
+			asked.set(state, group);
 		}
 		const id = image['id'];
 		if (placed.has(image) || typeof id !== 'string') continue;
@@ -170,8 +165,8 @@ export const probe = Effect.fn('Live.probe')(function* (
 		for (const { g, k, id } of matched) answers.add(`${g}\u0000${k}\u0000${id}`);
 	}
 	const index = new Map(listed.map((group, g) => [group, g]));
-	return (authority, key, image, sync) => {
-		const group = groupOf.get(keyOf(authority, key, sync));
+	return (plan, image, sync) => {
+		const group = groupOf.get(plan)?.get(stateOf(sync));
 		const at = group === undefined ? undefined : groups.get(group);
 		const g = at === undefined ? undefined : index.get(at),
 			k = placed.get(image);

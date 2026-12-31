@@ -2,7 +2,7 @@
 import './dom.ts';
 import { resetLocalTimeZone } from '@internationalized/date';
 import { Layer, ManagedRuntime } from 'effect';
-import { flushSync, mount, tick, unmount } from 'svelte';
+import { flushSync, mount, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount_edge } from '../src/effect/index.ts';
@@ -17,6 +17,7 @@ import { bare_ctx } from './bare-ctx.ts';
 import { committed, single_act } from './act-envelope.ts';
 import { element } from './elements.ts';
 import { viewFixture, type ReadOptions } from './view-fixture.ts';
+import { settle } from './settle.ts';
 
 const workspace = { locale: 'en-US', zone: 'Asia/Singapore' };
 const ctx = bare_ctx(workspace);
@@ -37,14 +38,6 @@ afterEach(async () => {
 });
 /** 07:30 on 1 July in Singapore, 16:30 on 30 June in Los Angeles. */
 const onJuly1 = () => vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-30T23:30:00Z') });
-const settle = async () => {
-	for (let i = 0; i < 4; i++) {
-		flushSync();
-		await tick();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-	}
-	flushSync();
-};
 function calendar(props: EventCalendarProps) {
 	const target = document.body.appendChild(document.createElement('div'));
 	const view = mount(EventCalendar, { target, props });

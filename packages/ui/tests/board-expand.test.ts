@@ -9,8 +9,9 @@ import { fromWhere } from '../src/filter/where.ts';
 import { matches } from '../src/filter/local.ts';
 import { element } from './elements.ts';
 import { browser, required, viewFixture, type ReadOptions } from './view-fixture.ts';
+import { settle } from './settle.ts';
 
-const { flushSync, mount, tick, unmount } = await import('svelte');
+const { mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: Board } = await import('../src/board/Board.svelte');
 
@@ -35,14 +36,6 @@ const rows: readonly Row[] = [
 	{ id: 'x1', revision: 1, title: 'Hidden alpha', group: 'theirs', status: 'done' }
 ];
 const mounted: (() => Promise<void>)[] = [];
-const settle = async () => {
-	for (let i = 0; i < 3; i++) {
-		flushSync();
-		await tick();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-	}
-	flushSync();
-};
 afterEach(async () => {
 	for (const close of mounted.splice(0).reverse()) await close();
 	document.body.replaceChildren();

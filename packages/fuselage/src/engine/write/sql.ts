@@ -15,17 +15,16 @@ import { composable } from '../query/reader.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { refusalOf, type RuleMeta } from '../schema/refusal.ts';
 import { noticePiece } from '../notifications/queue.ts';
+import { afterRollback, KEY_LIFE_MS, reopens, storedAnswer } from './idempotency.kernel.ts';
 
 /** The idempotency gate's condition: every data-modifying piece reads its rows through it. */
 export const GATED = 'EXISTS (SELECT 1 FROM idem)';
 
 /**
- * One in-app notice per active staff recipient (marked `email` when the notice asked for it), plus one external delivery
- * row per `via` connection. `rows` are
- * `noticeRows`' (engine/notifications/notify.ts): `to` is the expanded recipient list, `attachments` the notice's files.
- * A team or policy recipient never reaches a row's `skip`, the member whose action raised it; a `{ user }` one does. Each
- * connection row keeps `skip` beside its recipients, for its delivery (`notice_sends`); email, SMS and push send each
- * member's inbox row, so they reach only whom the inbox reached.
+ * One in-app notice per active staff recipient. `rows` are `noticeRows`' (engine/notifications/notify.ts): `to` is the
+ * expanded recipient list, `attachments` the notice's files. A team or policy recipient never reaches a row's `skip`,
+ * the member whose action raised it; a `{ user }` one does. Push, and each channel a member switched on, send that
+ * member's inbox row (`noticePiece`), so they reach only whom the inbox reached.
  */
 export const noticeInsert = (
 	c: Chain,
@@ -34,7 +33,6 @@ export const noticeInsert = (
 	now: string,
 	when: string = GATED,
 	teams: TeamPolicies = {},
-	signup: readonly string[] = [],
 	workspace?: EngineManifest['workspace']
 ): string => {
 	const policies = c.p(teams);
@@ -46,34 +44,26 @@ export const noticeInsert = (
 		c.cte(
 			`${name}_source`,
 			`SELECT * FROM jsonb_to_recordset(${c.p(rows)}::jsonb)
-		AS v(id text, source text, "to" jsonb, via jsonb, email boolean, sms boolean, title text, body text, link jsonb, i18n jsonb, once text, attachments jsonb, skip text)`
+		AS v(id text, source text, "to" jsonb, title text, body text, link jsonb, i18n jsonb, once text, attachments jsonb, skip text)`
 		),
 		c.cte(
 			`${name}_to`,
 			`SELECT v.id || ':' || mem.id AS id, v.source, v.id AS notice,
 		jsonb_build_object('channel', 'inbox', 'recipients', v."to")
-			|| CASE WHEN v.email THEN '{"email":true}'::jsonb ELSE '{}'::jsonb END
-			|| CASE WHEN coalesce(v.sms, false) THEN '{"sms":true}'::jsonb ELSE '{}'::jsonb END
 			|| CASE WHEN v.i18n IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('i18n', v.i18n) END AS "to", mem.id AS member,
 		v.title, v.body, v.link, v.once || ':' || mem.id AS once, v.attachments
 	FROM ${name}_source v LEFT JOIN LATERAL (SELECT u.id FROM sys_user u
 		WHERE u.active AND u.kind = 'staff' AND EXISTS (SELECT 1 FROM jsonb_array_elements(v."to") r
 			WHERE r->>'user' = u.id OR (u.id IS DISTINCT FROM v.skip AND ((r->>'team' = ANY(${direct}) AND ${policies}::jsonb ? (r->>'team'))
 				OR EXISTS (SELECT 1 FROM jsonb_each(${policies}::jsonb) s
-					WHERE s.key = ANY(${direct}) AND s.value ? (r->>'policy'))
-				OR (u.signup AND ${c.p(signup)}::jsonb ? (r->>'policy')))))) mem ON true
-	UNION ALL SELECT v.id || ':' || ch, v.source, v.id, jsonb_build_object('channel', ch, 'recipients', v."to")
-			|| CASE WHEN v.skip IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('skip', v.skip) END
-			|| CASE WHEN v.i18n IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('i18n', v.i18n) END, NULL::text,
-		v.title, v.body, v.link, v.once || ':' || ch, v.attachments
-	FROM ${name}_source v CROSS JOIN LATERAL jsonb_array_elements_text(v.via) ch`
+					WHERE s.key = ANY(${direct}) AND s.value ? (r->>'policy')))))) mem ON true`
 		),
 		noticePiece(
 			c,
 			name,
 			`INSERT INTO sys_notification (id, source, recipient, member, title, body, link, once, attachments, at)
 	SELECT id, coalesce(source, 'app'), "to", member, title, body, link, once, attachments, ${c.shared('now', now)}::timestamptz FROM ${name}_to
-	WHERE (member IS NOT NULL OR "to"->>'channel' <> 'inbox') AND (${when}) ON CONFLICT (once) DO NOTHING`
+	WHERE member IS NOT NULL AND (${when}) ON CONFLICT (once) DO NOTHING`
 		)
 	);
 };
@@ -140,6 +130,23 @@ export class Chain {
 }
 
 /**
+ * What a kernel decides, as SQL: `facts` are the conditions only the statement itself can read, each by its name, and
+ * `decide` answers SQL text for the ones that hold. Every combination is asked here, so the `CASE` decides as the kernel
+ * does; a fact that changes no answer is left out, and one that is NULL does not hold.
+ */
+export const caseSql = <F extends string>(
+	facts: readonly (readonly [fact: F, sql: string])[],
+	decide: (held: ReadonlySet<F>) => string,
+	held: ReadonlySet<F> = new Set()
+): string => {
+	const [first, ...rest] = facts;
+	if (first === undefined) return decide(held);
+	const yes = caseSql(rest, decide, new Set([...held, first[0]])),
+		no = caseSql(rest, decide, held);
+	return yes === no ? no : `CASE WHEN ${first[1]} THEN ${yes} ELSE ${no} END`;
+};
+
+/**
  * The gate piece. `context` (a write statement's) is set before any gated row is written: `store.write`
  * stamps the row trigger reads, and `fuselage.write`, this statement's own marker, so the raw-SQL audit trigger leaves its
  * rows to the statement's history. A commit split into statements (`part`) opens its first statement's gate and marks
@@ -161,21 +168,35 @@ export function gate(
 			'idem',
 			`SELECT g.key FROM (SELECT current_setting('fuselage.gate', true) AS key, ${set}) g WHERE g.key = ${c.shared('key', key)}`
 		);
+		// its snapshot is younger than the gate its transaction holds: no other statement took the key since
+		c.cte('reopened', 'SELECT 1 WHERE false');
 		return;
 	}
+	const issued = `${c.p(issuedAt)}::timestamptz`;
 	c.cte(
 		'idem',
-		`INSERT INTO fus_idem (key, digest, issued_at) SELECT ${c.shared('key', key)}, ${c.shared('digest', digest)}, ${c.p(issuedAt)}::timestamptz${context === undefined ? '' : ` FROM (SELECT ${set}) context`}
+		`INSERT INTO fus_idem (key, digest, issued_at) SELECT ${c.shared('key', key)}, ${c.shared('digest', digest)}, ${issued}${context === undefined ? '' : ` FROM (SELECT ${set}) context`}
 	ON CONFLICT (key) DO UPDATE SET digest = excluded.digest, issued_at = excluded.issued_at
-	WHERE ${reopens('fus_idem', 'excluded.issued_at')} RETURNING key${context?.part === 'first' ? ", set_config('fuselage.gate', key, true) AS part" : ''}`
+	WHERE ${reopensSql('fus_idem', 'excluded.issued_at')} RETURNING key${context?.part === 'first' ? ", set_config('fuselage.gate', key, true) AS part" : ''}`
+	);
+	// read only where the gate stayed shut (`answer`): the use this statement sees is then not the one that shut it
+	c.cte(
+		'reopened',
+		`SELECT 1 FROM fus_idem i WHERE i.key = ${c.shared('key', key)} AND ${reopensSql('i', issued)}`
 	);
 }
-/** A used key opens its gate again: a day past its issue, with no audit receipt still unacknowledged. */
-const reopens = (
-	idem: string,
-	issuedAt: string
-) => `${idem}.issued_at < ${issuedAt} - interval '24 hours'
-	AND NOT EXISTS (SELECT 1 FROM fus_audit_receipt a WHERE a.outcome_key=${idem}.key AND a.acknowledged_at IS NULL AND a.expired_at IS NULL)`;
+/** SQL: whether the used key `idem` opens its gate again for a request issued at `issuedAt` (`reopens`). */
+const reopensSql = (idem: string, issuedAt: string): string =>
+	caseSql(
+		[
+			['lapsed', `${idem}.issued_at < ${issuedAt} - interval '${KEY_LIFE_MS} milliseconds'`],
+			[
+				'owed',
+				`EXISTS (SELECT 1 FROM fus_audit_receipt a WHERE a.outcome_key=${idem}.key AND a.acknowledged_at IS NULL AND a.expired_at IS NULL)`
+			]
+		],
+		(use) => String(reopens(use))
+	);
 /**
  * The re-digests as statements of their own, ahead of the act's statements in its locked transaction: a read's
  * rows are held only while its own digest is taken, never beside the other reads and the writes. Each answers no row,
@@ -190,30 +211,42 @@ export function fingerprintChecks(
 		const ok = unchanged(c, f);
 		return {
 			text: `SELECT fus_assert(false, 'fingerprint', NULL) WHERE NOT EXISTS (SELECT 1 FROM fus_idem i WHERE i.key = ${c.p(x.key)}
-	AND NOT (${reopens('i', `${c.p(x.issuedAt)}::timestamptz`)})) AND NOT coalesce((${ok}), false)`,
+	AND NOT (${reopensSql('i', `${c.p(x.issuedAt)}::timestamptz`)})) AND NOT coalesce((${ok}), false)`,
 			params: c.params
 		};
 	});
 }
-/** The statement's answer: the new outcome, or the stored one when the digest matches, else `key_reuse`. */
+/**
+ * The statement's answer: the new outcome, or the stored one when the digest matches, else `key_reuse`; NULL where only a
+ * statement of its own can tell (`storedOutcome` again).
+ */
 export function answer(c: Chain, key: string, digest: string, expr: string): string {
 	c.cte(
 		'out',
 		`INSERT INTO fus_idem_outcome (key, outcome) SELECT key, ${expr} FROM idem
 	ON CONFLICT (key) DO UPDATE SET outcome = excluded.outcome RETURNING outcome`
 	);
-	return `coalesce((SELECT outcome FROM out), ${storedOutcome(c.shared('key', key), c.shared('digest', digest))}) AS outcome`;
+	return `coalesce((SELECT outcome FROM out), ${storedOutcome(c.shared('key', key), c.shared('digest', digest), 'EXISTS (SELECT 1 FROM reopened)')}) AS outcome`;
 }
 export const KEY_REUSE: Outcome = {
 	kind: 'refused',
 	code: 'key_reuse',
 	message: 'This key was used for a different request.'
 };
-export const storedOutcome = (
-	key: string,
-	digest: string
-): string => `(SELECT CASE WHEN i.digest = ${digest} THEN o.outcome
-	ELSE '${JSON.stringify(KEY_REUSE)}'::jsonb END FROM fus_idem i JOIN fus_idem_outcome o USING (key) WHERE i.key = ${key})`;
+const STORED: Readonly<Record<ReturnType<typeof storedAnswer>, string>> = {
+	stored: 'o.outcome',
+	key_reuse: `'${JSON.stringify(KEY_REUSE)}'::jsonb`,
+	ask_again: 'NULL'
+};
+/** SQL: what the used `key` answers a request of `digest` (`storedAnswer`); `reopened` (SQL): its use here was replaced. */
+export const storedOutcome = (key: string, digest: string, reopened = 'false'): string =>
+	`(SELECT ${caseSql(
+		[
+			['reopens', reopened],
+			['same_request', `i.digest = ${digest}`]
+		],
+		(use) => STORED[storedAnswer(use)]
+	)} FROM fus_idem i JOIN fus_idem_outcome o USING (key) WHERE i.key = ${key})`;
 
 /** A rate increment gated on the idempotency gate, re-checked against its limit. */
 export function rate(
@@ -250,18 +283,16 @@ export function decided(e: unknown, constraints: ReadonlyMap<string, RuleMeta>):
 		if (code === 'conflict')
 			return {
 				outcome: { kind: 'conflict', records: conflictRecords(detail) },
-				record: false,
-				replay: false
+				...afterRollback('conflict')
 			};
 		// a transform read moved between the read and the commit: replayed once, then `conflict`
 		if (code === 'fingerprint')
-			return { outcome: { kind: 'conflict', records: [] }, record: false, replay: true };
+			return { outcome: { kind: 'conflict', records: [] }, ...afterRollback('moved') };
 		// a recorded `rate_limited` would answer the client's resend after `retryAfter` for 24 h
 		if (code === 'rate_limited')
 			return {
 				outcome: { kind: 'refused', code, message: RATE_LIMITED },
-				record: false,
-				replay: false
+				...afterRollback('rate_limited')
 			};
 		// the approval lock (lock.ts): `<request id> <why>`, or for `held_by` who may change the record, a name a line
 		if (code === 'under_approval' || code === 'held_by') {
@@ -279,8 +310,7 @@ export function decided(e: unknown, constraints: ReadonlyMap<string, RuleMeta>):
 					...(who === '' ? {} : { values: { who } }),
 					data: { request_id: detail.slice(0, at) }
 				},
-				record: true,
-				replay: false
+				...afterRollback('refused')
 			};
 		}
 		if (code === 'source_changed')
@@ -290,29 +320,26 @@ export function decided(e: unknown, constraints: ReadonlyMap<string, RuleMeta>):
 					code,
 					message: 'The integration configuration changed before this write could commit.'
 				},
-				record: true,
-				replay: false
+				...afterRollback('refused')
 			};
 		// a write whose effects would run past the chain depth (runs/queue.ts `refuseDeep`)
 		if (code === 'depth')
 			return {
 				outcome: { kind: 'refused', code: 'refused', message: detail },
-				record: true,
-				replay: false
+				...afterRollback('refused')
 			};
 		if (code === 'last_admin' || code === 'email_taken')
 			return {
 				outcome: { kind: 'refused', code: 'check', message: detail },
-				record: true,
-				replay: false
+				...afterRollback('refused')
 			};
 		throw FuselageError.make('bug', 'commit', `unexpected statement assert ${code}: ${detail}`, e);
 	}
 	const r = refusalOf(e, constraints);
 	if (r instanceof FuselageError) throw r;
 	return r === 'conflict'
-		? { outcome: { kind: 'conflict', records: [] }, record: false, replay: true }
-		: { outcome: r, record: true, replay: false };
+		? { outcome: { kind: 'conflict', records: [] }, ...afterRollback('moved') }
+		: { outcome: r, ...afterRollback('refused') };
 }
 /** The native Effect boundary for SQL decisions, retaining typed Fuselage failures and the original bug context. */
 export const decideError = (error: unknown, constraints: ReadonlyMap<string, RuleMeta>) =>

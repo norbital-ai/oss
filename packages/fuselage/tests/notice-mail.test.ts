@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
 import {
+	cleanNoticeMarkdown,
 	noticePlainText,
 	parseNoticeBlocks,
 	parseNoticeInline,
@@ -100,5 +101,25 @@ describe('notice-format and HTML mail rendering', () => {
 		expect(mail.html).toContain('TR-1');
 		expect(mail.html).not.toContain('Can be fulfilled again');
 		expect(mail.text).not.toContain('Can be fulfilled again');
+
+		const cleaned = cleanNoticeMarkdown(digest);
+		expect(cleaned).toContain('### Can no longer be fulfilled');
+		expect(cleaned).toContain('| TR-1 | -10 MT |');
+		expect(cleaned).not.toContain('Can be fulfilled again');
+	});
+
+	it('cleanNoticeMarkdown preserves standard Markdown constructs and fenced blocks', () => {
+		const md = [
+			'See [order TR-1](https://example.test/orders/1) and *notes*:',
+			'',
+			'1. First item',
+			'2. Second item',
+			'',
+			'```md',
+			'| Empty | InsideFence |',
+			'| --- | --- |',
+			'```'
+		].join('\n');
+		expect(cleanNoticeMarkdown(md)).toBe(md);
 	});
 });

@@ -19,29 +19,17 @@ import {
 } from 'effect';
 import { actor_ref } from '../access/actor.ts';
 import { membershipModels } from '../identity/teams.ts';
-import {
-	grantedArms,
-	historyArms,
-	operand_value,
-	readPredicates,
-	viewQuery
-} from '../access/authority.ts';
+import { grantedArms, operand_value, readPredicates, viewQuery } from '../access/authority.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { bindingsAt } from '../query/reader.ts';
-import { readTargets } from '../query/engine.ts';
+import { collectPredVars, readTargets, scopeArms, type ScopeArms } from '../query/engine.ts';
 import { Live, Manifest, Reads, type LiveView, type RowJudge } from '../services.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import type { Json } from '../../decl/values.ts';
-import {
-	argument_list,
-	DEFAULT_QUERY,
-	type Catalog,
-	type Pred,
-	type SelectIR
-} from '@norbital-ai/store';
+import { DEFAULT_QUERY, type Catalog, type Pred, type SelectIR } from '@norbital-ai/store';
 import { canonical, sha256_hex } from '@norbital-ai/store/hash';
 import { wire_error, type Frame, type LiveErrorCode, type PatchOp } from '../../protocol/wire.ts';
-import { PatchOps } from '../../protocol/schema.ts';
+import { DELTA, PatchOps } from '../../protocol/schema.ts';
 import { JUDGED_ROWS, answered_rows, ids_by_root } from '../../protocol/record-contracts.ts';
 import type { Authority, Bindings, Captured } from '../contracts.ts';
 import type { ReadIR } from '../../protocol/reads.ts';
@@ -51,14 +39,20 @@ import { storedCaptures } from '../db/stored.ts';
 import { ReadSnapshots, type ReadSnapshot } from '../query/snapshot.ts';
 import {
 	ViewCompiler,
-	same,
 	sourceKeys,
 	type ReadView,
 	type ViewPlan,
 	type ViewRow
 } from '../query/view.ts';
 import * as patch from './patch.ts';
-import { decidePatchStrategy, decideViewPut, selectWireDelivery } from './patch.kernel.ts';
+import {
+	changedSince,
+	decidePatchStrategy,
+	decideViewPut,
+	jsonEqual,
+	rereadsWhole,
+	selectWireDelivery
+} from './patch.kernel.ts';
 import {
 	appendCommitLog,
 	createCommitLog,
@@ -93,62 +87,168 @@ export const LiveHubDeltaHook = Context.Reference<
 	((captured: readonly Captured[]) => void) | undefined
 >('fuselage/LiveHubDeltaHook', { defaultValue: () => undefined });
 
-/** A view's rows being judged: each row as it stood when last judged, and the queue waking its fiber. */
-type Judging = RowJudge & {
-	readonly judged: Map<string, Json>;
-	readonly wake: Queue.Queue<void>;
+const bytesOf = (text: string) => Buffer.byteLength(text);
+const jsonBytes = (value: unknown) => bytesOf(JSON.stringify(value));
+const add = <K, V>(map: Map<K, Set<V>>, key: K, value: V) => {
+	const held = map.get(key);
+	if (held === undefined) map.set(key, new Set([value]));
+	else held.add(value);
 };
-type View = Omit<LiveView, 'known' | 'since_v' | 'epoch' | 'permissions'> & {
-	id: string;
-	known?: string | undefined;
-	plan: ViewPlan;
-	/** What each statement leaf reads (`fields.ts`), by plan key. */
-	reads: ReadonlyMap<string, LeafReads>;
-	/** The columns its statements read, by model, across them (`reach`): what routes an update to it. */
-	columns: ReadonlyMap<string, Columns>;
-	snapshots: patch.Snapshots;
-	readVersion: number;
-	bytes: number;
-	valueBytes: number;
-	value: Json | undefined;
-	arrivalsAfter: number | undefined;
-	permissions: Judging | undefined;
-	conservative?: true;
-};
-type Conn = {
-	id: string;
-	authority: Authority;
-	/** Queues the frame; `taken` runs once the connection's stream takes it, on its way to the client. */
-	send(frame: Frame, taken?: () => void): Effect.Effect<void>;
-	end(discard: boolean): void;
-	/** The lane position its client last heard. */
-	told: number;
-	views: Map<string, View>;
-	scope: Scope.Closeable;
+const remove = <K, V>(map: Map<K, Set<V>> | undefined, key: K, value: V) => {
+	const held = map?.get(key);
+	if (held?.delete(value) === true && held.size === 0) map?.delete(key);
 };
 
-type ReadAnswer = { ok: Json; snapshots: patch.Snapshots };
-type Answer = ReadAnswer | { err: unknown };
-type SharedAnswer = Answer | { readonly retry: true };
+/** What an answer's statements saw, and the length of that with their keys. */
+type Seen = { readonly at: patch.Snapshots; readonly bytes: number };
+const seen = (at: patch.Snapshots): Seen => {
+	let bytes = 0;
+	for (const [key, snapshot] of at) bytes += bytesOf(key) + snapshot.bytes;
+	return { at, bytes };
+};
+/**
+ * One answer, kept once: the snapshot cache, every view of its subject and the frames that carry it hold this. Its JSON
+ * is written once for its length, and once more where a registration names the image it holds; a patched answer's length
+ * is counted from the one it was made of (`size`).
+ */
+class Held {
+	readonly value: Json;
+	seen: Seen;
+	private size: number | undefined;
+	private digest: string | undefined;
+	constructor(value: Json, seen: Seen, size?: number) {
+		this.value = value;
+		this.seen = seen;
+		this.size = size;
+	}
+	/** The length of its JSON. */
+	get valueBytes(): number {
+		return (this.size ??= jsonBytes(this.value));
+	}
+	/** Its length with what its statements saw: what a view or the cache holding it counts. */
+	get bytes(): number {
+		return this.valueBytes + this.seen.bytes;
+	}
+	/** The SHA-256 of its JSON, as a registration names it (`known`). */
+	get hash(): string {
+		return (this.digest ??= sha256_hex(JSON.stringify(this.value)));
+	}
+}
+type Row = ReturnType<typeof answered_rows>[number];
+/** A view's rows being judged, and the queue waking its fiber. */
+type Judging = RowJudge & {
+	/** Each row as it stood when last judged: the answer's own list of them (`rowsOf`) once all are. */
+	judged: ReadonlyMap<string, Row>;
+	readonly wake: Queue.Queue<void>;
+};
+const UNJUDGED: ReadonlyMap<string, Row> = new Map();
 /** What a read depends on: the models it reads (`targets`), and those every answer may carry (`models`). */
 type Depends = {
 	readonly targets: ReadonlySet<string>;
 	readonly models: ReadonlySet<string>;
 };
+/** A read to make, by the key everyone asking for it in the same scope shares its answer under. */
+type Want = {
+	readonly read: ReadIR;
+	readonly key: string;
+	readonly depends: Depends;
+	/** Whether its answer stands until a commit it depends on: no clock decides it, and another view may open with it. */
+	readonly cacheable: boolean;
+};
+/**
+ * One read in one scope, kept once for every view of it: a commit is told against it once, however many connections
+ * watch. Two readers share it exactly where every answer to them is the same (`scopeKey`).
+ */
+type Subject = Want & {
+	readonly scope: string;
+	/** One of its readers. */
+	readonly authority: Authority;
+	readonly plan: ViewPlan;
+	/** What each statement leaf reads (`fields.ts`), by plan key. */
+	readonly reads: ReadonlyMap<string, LeafReads>;
+	/** The columns its statements read, by model, across them (`reach`): what routes an update to it. */
+	readonly columns: ReadonlyMap<string, Columns>;
+	/** The length of its statements' keys, which each view of it counts. */
+	readonly keyBytes: number;
+	/** Whether a commit may bring its views arrivals. */
+	readonly arrives: boolean;
+	/** Whether its filter tests `$sync`. */
+	readonly syncs: boolean;
+	readonly views: Map<View, Conn>;
+};
+type View = {
+	readonly id: string;
+	readonly subject: Subject;
+	known: string | undefined;
+	held: Held | undefined;
+	readVersion: number;
+	/** What it counts against the budgets. */
+	bytes: number;
+	arrivalsAfter: number | undefined;
+	readonly permissions: Judging | undefined;
+	conservative?: true;
+};
+type Conn = {
+	readonly id: string;
+	authority: Authority;
+	/**
+	 * Queues the frame, `bytes` long; `taken` runs once the connection's stream takes it, on its way to the client. `false`:
+	 * its queue is full. A skipped delta would invalidate every later one, so the connection must end (`sent`).
+	 */
+	readonly send: (frame: Frame, bytes: number, taken?: () => void) => boolean;
+	end(discard: boolean): void;
+	/** The lane position its client last heard. */
+	told: number;
+	readonly views: Map<string, View>;
+	readonly scope: Scope.Closeable;
+};
+
+type Answer = Held | { readonly err: unknown };
+type SharedAnswer = Answer | { readonly retry: true };
 type InflightEntry = Depends & {
 	readonly deferred: Deferred.Deferred<SharedAnswer>;
 };
 type SharedMap = Map<string, InflightEntry>;
 type SnapshotEntry = Depends & {
 	readonly v: number;
-	readonly answer: ReadAnswer;
+	answer: Held;
 	readonly bytes: number;
 	readonly today: string;
 };
+/** Ops as every frame of one delta carries them, and the length of their JSON. */
+type Ops = { readonly list: readonly PatchOp[]; readonly bytes: number };
+const NO_OPS: Ops = { list: [], bytes: 2 };
+/** Where a change's row is read again, and the row in that answer. */
+type Refetch = { readonly want: Want; readonly row: (answer: Held) => ViewRow | null | undefined };
+/** What a batch makes of an answer: nothing it shows, another (by `ops`, or whole), or one only a read tells. */
+type Outcome =
+	| { readonly _tag: 'Same' }
+	| { readonly _tag: 'Moved'; readonly held: Held; readonly ops: Ops | undefined }
+	| { readonly _tag: 'Reread' };
+type Patch = {
+	readonly _tag: 'Patch';
+	readonly held: Held;
+	readonly rows: readonly patch.Resolved[];
+	/** By change: where its row is read again; `null`: its images tell it; `undefined`: it cannot be. */
+	readonly refetches: readonly (Refetch | null | undefined)[];
+	outcome: Outcome | undefined;
+};
+/** What a batch asks of an answer: nothing, a read of the whole, or the patch the commits themselves tell. */
+type Told = { readonly _tag: 'Nothing' } | { readonly _tag: 'Reread' } | Patch;
+const NONE_EARLIER: patch.Known['earlier'] = new Map();
+const NOTHING: Told = { _tag: 'Nothing' },
+	REREAD = { _tag: 'Reread' } as const;
 
-const utf8 = new TextEncoder();
-const bytesOf = (text: string) => utf8.encode(text).byteLength;
-const carried = Schema.is(PatchOps);
+const valid = Schema.is(PatchOps);
+/** Ops one delta may carry; `undefined`: the answer goes whole. */
+const carried = (list: readonly PatchOp[] | undefined): Ops | undefined =>
+	list === undefined || list.length > DELTA.ops || !valid(list)
+		? undefined
+		: { list, bytes: jsonBytes(list) };
+/** What a frame's JSON adds to its view and version, and to what it carries. */
+const DELTA_FRAME = bytesOf('"t":"delta",,"ops":'),
+	ANSWER_FRAME = bytesOf('"t":"answer",,"value":'),
+	ARRIVALS = bytesOf(',"arrivals":');
 /** The longest one of its statements waits for the reads in flight. */
 const JUDGE_WAIT = '100 millis';
 /** A few turns of the event loop: the frame a pass follows is written to its connection before the pass starts. */
@@ -178,7 +278,9 @@ const touches = (on: Depends, c: Captured): boolean => {
 	if (!on.models.has(c.model)) return false;
 	if (on.targets.has(c.model)) return true;
 	if (c.model === 'sys_user')
-		return !same(c.old?.['name'], c.new?.['name']) || !same(c.old?.['email'], c.new?.['email']);
+		return (
+			!jsonEqual(c.old?.['name'], c.new?.['name']) || !jsonEqual(c.old?.['email'], c.new?.['email'])
+		);
 	if (c.model === 'fus_approvals') {
 		const held = heldModels(c);
 		return held === 'all' || [...held].some((model) => on.targets.has(model));
@@ -191,11 +293,7 @@ const reach = (
 	reads: ReadonlyMap<string, LeafReads>
 ): ReadonlyMap<string, Columns> => {
 	const out = new Map<string, Columns>();
-	const walk = (leaf: ViewPlan): void => {
-		if (leaf.kind === 'request') {
-			for (const root of leaf.roots) walk(root.plan);
-			return;
-		}
+	for (const leaf of patch.leaves(plan)) {
 		const proved = reads.get(leaf.key);
 		for (const model of leaf.models) {
 			const held = out.get(model),
@@ -206,8 +304,7 @@ const reach = (
 				columns === undefined || columns === 'all' ? 'all' : new Set([...(held ?? []), ...columns])
 			);
 		}
-	};
-	walk(plan);
+	}
 	return out;
 };
 /** Whether the reader's scope may hide a row of a layer (`orders.lines`): an arm short of `true` filters it. */
@@ -275,27 +372,6 @@ const hasClockPred = (
 	if ('where' in item && predHasAge(item.where)) return true;
 	if ('select' in item && selectHasAge(item.select)) return true;
 	return false;
-};
-const collectPredVars = (p: Pred | undefined, out: Set<string>): void => {
-	if (p === undefined) return;
-	if (p.t === 'and' || p.t === 'or') {
-		for (const part of p.of) collectPredVars(part, out);
-	} else if (p.t === 'not') {
-		collectPredVars(p.of, out);
-	} else if (p.t === 'one' || p.t === 'many' || p.t === 'arm' || p.t === 'each') {
-		collectPredVars(p.pred, out);
-	} else if (p.t === 'cmp') {
-		if (p.arg._tag === 'Var') out.add(p.arg.text);
-	} else if (p.t === 'in') {
-		if (!argument_list(p.args) && p.args._tag === 'Var') out.add(p.args.text);
-	} else if (p.t === 'period') {
-		if (p.op === 'contains') {
-			if (p.arg._tag === 'Var') out.add(p.arg.text);
-		} else {
-			if (p.lo._tag === 'Var') out.add(p.lo.text);
-			if (p.hi._tag === 'Var') out.add(p.hi.text);
-		}
-	}
 };
 const collectSelectVars = (s: SelectIR | undefined, out: Set<string>): void => {
 	if (s === undefined) return;
@@ -389,65 +465,28 @@ export function scopeKey(
 	for (const m of targets) {
 		for (const target of catalog.models.get(m)?.label_link?.targets ?? []) labelTargets.add(target);
 	}
-	const readPathsOf = (m: string, name: string) => {
-		const paths = authority.models[m]?.read[name];
-		if (paths === undefined) return null;
-		return Object.fromEntries(
-			Object.entries(paths)
-				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-				.map(([path, arms]) => {
-					const preds = arms.map((arm) => {
-						collectPredVars(arm.where, vars);
-						return arm.where;
-					});
-					return [path, preds];
-				})
-		);
+	const parts: string[] = [];
+	const hold = (part: string, arms: ScopeArms) => {
+		parts.push(`${part}=${arms.digest}`);
+		for (const name of arms.vars) vars.add(name);
 	};
-	const allQueriesOf = (m: string) => {
-		const queries = authority.models[m]?.read;
-		if (queries === undefined) return null;
-		return Object.fromEntries(
-			Object.entries(queries)
-				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-				.map(([name, paths]) => [
-					name,
-					Object.fromEntries(
-						Object.entries(paths)
-							.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-							.map(([path, arms]) => {
-								const preds = arms.map((arm) => {
-									collectPredVars(arm.where, vars);
-									return arm.where;
-								});
-								return [path, preds];
-							})
-					)
-				])
-		);
-	};
-	const scopeEntries: { [k: string]: unknown } = {};
 	for (const r of roots) {
 		if (!('model' in r)) continue;
 		if (r.kind === 'history') {
 			const name = r.query ?? historyQueryOf(catalog, authority, r.model, manifest);
-			const arms = historyArms(authority, r.model, name);
-			scopeEntries[`hist:${r.model}:${name}`] = arms.map((arm) => {
-				collectPredVars(arm.where, vars);
-				return arm.where;
-			});
+			hold(`hist:${r.model}:${name}`, scopeArms(authority, 'history', r.model, name));
 		} else {
 			const name = 'query' in r && r.query !== undefined ? r.query : DEFAULT_QUERY;
-			scopeEntries[`root:${r.model}:${name}`] = readPathsOf(r.model, name);
+			hold(`root:${r.model}:${name}`, scopeArms(authority, 'query', r.model, name));
 		}
 	}
 	for (const m of [...targets].sort()) {
-		if (labelTargets.has(m)) scopeEntries[`all:${m}`] = allQueriesOf(m);
-		else scopeEntries[`def:${m}`] = readPathsOf(m, DEFAULT_QUERY);
+		if (labelTargets.has(m)) hold(`all:${m}`, scopeArms(authority, 'every', m));
+		else hold(`def:${m}`, scopeArms(authority, 'query', m));
 	}
 	const resolved = resolveVarValues(authority, vars);
 	if (!resolved.ok) return `private\u0000${authority.key}`;
-	return `scoped\u0000${canonical({ scope: scopeEntries, vars: resolved.values })}`;
+	return `scoped\u0000${parts.join(',')}\u0000${canonical(resolved.values)}`;
 }
 
 export const liveHub = (
@@ -473,12 +512,17 @@ export const liveHub = (
 				| { readonly _tag: 'Reached'; readonly actor: string }
 			>();
 			const conns = new Map<string, Conn>();
-			// every view by each model it reads; those whose statements name a model's columns by them too, the rest as `wide`
-			const byModel = new Map<string, Map<View, Conn>>();
-			const byColumn = new Map<string, Map<string, Map<View, Conn>>>();
-			const wide = new Map<string, Map<View, Conn>>();
+			// the connections of each actor, and those whose grants stand for one workspace day, by it
+			const byActor = new Map<string, Set<Conn>>();
+			const byDay = new Map<string, Set<Conn>>();
+			// every read open in a scope, by its key; by each model it reads; those whose statements name a model's columns by
+			// them too, the rest as `wide`
+			const subjects = new Map<string, Subject>();
+			const byModel = new Map<string, Set<Subject>>();
+			const byColumn = new Map<string, Map<string, Set<Subject>>>();
+			const wide = new Map<string, Set<Subject>>();
 			// the views whose rows are edited through a parent, by it
-			const byParent = new Map<string, Map<View, Conn>>();
+			const byParent = new Map<string, Set<View>>();
 			const parentOf = (view: View) => {
 				const parent = view.permissions?.parent;
 				return parent === undefined ? undefined : `${parent.model}\u0000${parent.id}`;
@@ -501,61 +545,104 @@ export const liveHub = (
 							if (--reading === 0) quiet.openUnsafe();
 						})
 				);
-			const add = <K>(map: Map<K, Map<View, Conn>>, key: K, view: View, conn: Conn) => {
-				const views = map.get(key) ?? new Map<View, Conn>();
-				views.set(view, conn);
-				map.set(key, views);
+			const enlist = (conn: Conn) => {
+				const { actor, membershipDay } = conn.authority;
+				add(byActor, actor_ref(actor), conn);
+				if (membershipDay !== undefined) add(byDay, membershipDay, conn);
 			};
-			const remove = <K>(map: Map<K, Map<View, Conn>> | undefined, key: K, view: View) => {
-				const views = map?.get(key);
-				views?.delete(view);
-				if (views?.size === 0) map?.delete(key);
+			const delist = (conn: Conn) => {
+				const { actor, membershipDay } = conn.authority;
+				remove(byActor, actor_ref(actor), conn);
+				if (membershipDay !== undefined) remove(byDay, membershipDay, conn);
 			};
-			const index = (conn: Conn, view: View) => {
-				for (const model of view.plan.models) {
-					add(byModel, model, view, conn);
-					const columns = view.columns.get(model);
-					if (columns === undefined || columns === 'all') add(wide, model, view, conn);
+			const index = (subject: Subject) => {
+				subjects.set(subject.key, subject);
+				for (const model of subject.plan.models) {
+					add(byModel, model, subject);
+					const columns = subject.columns.get(model);
+					if (columns === undefined || columns === 'all') add(wide, model, subject);
 					else {
-						const at = byColumn.get(model) ?? new Map<string, Map<View, Conn>>();
+						const at = byColumn.get(model) ?? new Map<string, Set<Subject>>();
 						byColumn.set(model, at);
-						for (const column of columns) add(at, column, view, conn);
+						for (const column of columns) add(at, column, subject);
 					}
 				}
-				const parent = parentOf(view);
-				if (parent !== undefined) add(byParent, parent, view, conn);
 			};
-			const unindex = (view: View) => {
-				for (const model of view.plan.models) {
-					remove(byModel, model, view);
-					const columns = view.columns.get(model);
-					if (columns === undefined || columns === 'all') remove(wide, model, view);
+			const unindex = (subject: Subject) => {
+				subjects.delete(subject.key);
+				for (const model of subject.plan.models) {
+					remove(byModel, model, subject);
+					const columns = subject.columns.get(model);
+					if (columns === undefined || columns === 'all') remove(wide, model, subject);
 					else {
 						const at = byColumn.get(model);
-						for (const column of columns) remove(at, column, view);
+						for (const column of columns) remove(at, column, subject);
 						if (at?.size === 0) byColumn.delete(model);
 					}
 				}
+				// what was judged of `$sync` serves the views that test it: a later one reads after all of it
+				if (subject.syncs && ![...subjects.values()].some(({ syncs }) => syncs)) judgedAt.clear();
+			};
+			const hold = (conn: Conn, view: View) => {
+				const { subject } = view;
+				if (subject.views.size === 0) index(subject);
+				subject.views.set(view, conn);
+				conn.views.set(view.id, view);
+				const parent = parentOf(view);
+				if (parent !== undefined) add(byParent, parent, view);
+			};
+			const release = (view: View) => {
+				const { subject } = view;
+				subject.views.delete(view);
+				if (subject.views.size === 0) unindex(subject);
 				const parent = parentOf(view);
 				if (parent !== undefined) remove(byParent, parent, view);
 			};
+			/** A read's subject in a reader's scope: the open one, else one `hold` opens. */
+			const subjectOf = Effect.fnUntraced(function* (
+				read: ReadIR,
+				authority: Authority,
+				b: Bindings
+			): Effect.fn.Return<Subject, FuselageError> {
+				const plan = yield* compiler.compile(read, authority);
+				const scope = scopeKey(catalog, authority, read, plan.models, manifest),
+					key = `${scope}\u0000${canonical(read)}`;
+				const open = subjects.get(key);
+				if (open !== undefined) return open;
+				const reads = yield* viewReads(catalog, read, authority, b);
+				const leaves = patch.leaves(plan);
+				return {
+					read,
+					scope,
+					key,
+					authority,
+					plan,
+					reads,
+					columns: reach(plan, reads),
+					depends: { targets: readTargets(catalog, read, authority), models: plan.models },
+					cacheable: !hasClockPred(read, authority, plan.models),
+					keyBytes: patch.keys(plan).reduce((sum, name) => sum + bytesOf(name), 0),
+					arrives: leaves.some((leaf) => leaf.kind === 'read' && leaf.arrivals !== undefined),
+					syncs: leaves.some(
+						(leaf) => (leaf.kind === 'read' || leaf.kind === 'count') && leaf.syncs.length > 0
+					),
+					views: new Map()
+				};
+			});
 			/**
-			 * The views a capture may change: every view of its model for a create, a delete, or images lacking a column some
-			 * view reads; for an update, those reading a column it changes and those whose columns are not known.
+			 * The subjects a capture may change: every one of its model for a create, a delete, or images lacking a column some
+			 * of them reads; for an update, those reading a column it changes and those whose columns are not known.
 			 */
-			const reaching = (
-				c: Captured,
-				changed: (c: Captured) => ReadonlySet<string>
-			): Iterable<readonly [View, Conn]> => {
+			const reaching = (c: Captured): Iterable<Subject> => {
 				const all = byModel.get(c.model);
 				const columns = byColumn.get(c.model);
 				if (all === undefined) return [];
 				if (c.old === null || c.new === null || columns === undefined) return all;
 				for (const column of columns.keys())
 					if (!Object.hasOwn(c.old, column) || !Object.hasOwn(c.new, column)) return all;
-				const out = new Map(wide.get(c.model));
-				for (const column of changed(c))
-					for (const [view, conn] of columns.get(column) ?? []) out.set(view, conn);
+				const out = new Set(wide.get(c.model));
+				for (const column of changedColumns(c))
+					for (const subject of columns.get(column) ?? []) out.add(subject);
 				return out;
 			};
 			let v = 0,
@@ -570,6 +657,8 @@ export const liveHub = (
 			// the records a flush judged a `$sync` of, each with its statement's snapshot (`deliveries.ts`)
 			const judgedAt: Judged = new Map();
 			const snapshotCache = new Map<string, SnapshotEntry>();
+			// the cache's keys by each model an answer depends on: a commit asks only those of its models
+			const cachedBy = new Map<string, Set<string>>();
 			let snapshotCacheBytes = 0;
 			let lastToday: string | undefined;
 			const hubEpoch = crypto.randomUUID();
@@ -579,10 +668,12 @@ export const liveHub = (
 				const entry = snapshotCache.get(key);
 				if (entry === undefined) return;
 				snapshotCache.delete(key);
+				for (const model of entry.models) remove(cachedBy, model, key);
 				snapshotCacheBytes -= entry.bytes;
 			};
 			const cacheClear = () => {
 				snapshotCache.clear();
+				cachedBy.clear();
 				snapshotCacheBytes = 0;
 			};
 			const syncToday = (today: string) => {
@@ -620,215 +711,219 @@ export const liveHub = (
 					cacheDelete(oldest.value);
 				}
 				snapshotCache.set(key, entry);
+				for (const model of entry.models) add(cachedBy, model, key);
 				snapshotCacheBytes += entry.bytes;
 			};
-			const answerBytes = (entry: ReadAnswer): number =>
-				bytesOf(JSON.stringify(entry.ok)) +
-				[...entry.snapshots].reduce(
-					(sum, [key, snapshot]) => sum + bytesOf(key) + snapshot.bytes,
-					0
-				);
 			const queue = () => {
 				if (queued) return;
 				queued = true;
 				Queue.offerUnsafe(lane, { _tag: 'Flush' });
 			};
 
-			const put = Effect.fn('Live.put')(function* (
+			const dropView = (conn: Conn, id: string) => {
+				const view = conn.views.get(id);
+				if (view === undefined) return;
+				release(view);
+				retained -= view.bytes;
+				conn.views.delete(id);
+				if (view.permissions !== undefined) Queue.shutdownUnsafe(view.permissions.wake);
+			};
+			const disconnect = Effect.fn('Live.disconnect')(function* (id: string, discard = false) {
+				const conn = conns.get(id);
+				if (conn === undefined) return;
+				for (const view of conn.views.keys()) dropView(conn, view);
+				conns.delete(id);
+				delist(conn);
+				conn.end(discard);
+				yield* Scope.close(conn.scope, Exit.void);
+			});
+			/** Ends a connection whose queue was full: it reconnects for a new snapshot. */
+			const sent = (conn: Conn, queued: boolean) =>
+				queued ? Effect.void : disconnect(conn.id, true);
+			const say = (conn: Conn, frame: Frame) => conn.send(frame, jsonBytes(frame));
+
+			/**
+			 * An answer as a view of its subject already holds it, where one holds the same: one copy for them all. A read saw
+			 * every commit the lane has routed (`fresh`), so the copy goes on from what it saw. A patched answer did not see the
+			 * commits patched into it: the copy keeps its own.
+			 */
+			const kept = (subject: Subject, answer: Held, fresh: boolean): Held => {
+				let told: Held | undefined;
+				for (const { held } of subject.views.keys()) {
+					if (held === answer) return answer;
+					if (held === undefined || held === told) continue;
+					told = held;
+					if (held.valueBytes !== answer.valueBytes || !jsonEqual(held.value, answer.value))
+						continue;
+					if (fresh) held.seen = answer.seen;
+					return held;
+				}
+				return answer;
+			};
+			// the ops from one answer to the re-read one after it, told once for every view that moves from it
+			const imaged = new WeakMap<Held, { readonly to: Held; readonly ops: Ops | undefined }>();
+			const imageOf = (from: Held, to: Held): Ops | undefined => {
+				const known = imaged.get(from);
+				if (known?.to === to) return known.ops;
+				const ops = carried(patch.imageOps(from.value, to.value));
+				imaged.set(from, { to, ops });
+				return ops;
+			};
+			/**
+			 * Moves a view to an answer and queues the frame saying so: a read's, or what a patch made of the one it holds, with
+			 * its ops where one delta carries them. `false`: its connection's queue is full.
+			 */
+			const put = (
 				conn: Conn,
 				view: View,
-				answer: {
-					value: Json;
-					expected: number;
-					delta?: { readonly ops: readonly PatchOp[]; readonly bytes: number } | undefined;
-					arrivals?: readonly Json[] | undefined;
-					snapshots?: patch.Snapshots;
-				}
-			) {
-				if (conn.views.get(view.id) !== view || view.readVersion !== answer.expected) return;
-				const { value, delta, arrivals } = answer;
-				const snapshots =
-					delta === undefined
-						? (answer.snapshots ?? new Map<string, ReadSnapshot>())
-						: view.snapshots;
-				const text = delta === undefined ? JSON.stringify(value) : null;
-				const reusable =
-					text !== null &&
-					view.value === undefined &&
-					!arrivals?.length &&
-					view.known !== undefined &&
-					view.known === sha256_hex(text);
-				const unchanged =
-					delta === undefined &&
-					!arrivals?.length &&
-					view.value !== undefined &&
-					same(view.value, value);
-				const bytes =
-					text === null
-						? view.bytes + (delta?.bytes ?? 0)
-						: bytesOf(text) +
-							patch.keys(view.plan).reduce((sum, key) => sum + bytesOf(key), 0) +
-							[...snapshots].reduce(
-								(sum, [key, snapshot]) => sum + bytesOf(key) + snapshot.bytes,
-								0
-							);
-				const putDecision = decideViewPut({
-					sameView: conn.views.get(view.id) === view,
+				answer:
+					| { readonly _tag: 'Read'; readonly held: Held }
+					| { readonly _tag: 'Moved'; readonly held: Held; readonly ops: Ops | undefined },
+				expected: number,
+				arrivals: readonly Json[] | undefined
+			): boolean => {
+				if (conn.views.get(view.id) !== view || view.readVersion !== expected) return true;
+				const { subject, known, permissions, held: previous } = view;
+				const ops = answer._tag === 'Moved' ? answer.ops : undefined,
+					held = kept(subject, answer.held, answer._tag === 'Read');
+				const cached = snapshotCache.get(subject.key);
+				if (cached?.answer === answer.held) cached.answer = held;
+				const arrived = arrivals !== undefined && arrivals.length > 0 ? { arrivals } : undefined;
+				const same =
+					previous === undefined &&
+					arrived === undefined &&
+					known !== undefined &&
+					known === held.hash;
+				const bytes = held.bytes + subject.keyBytes;
+				const decision = decideViewPut({
+					sameView: true,
 					currentVersion: view.readVersion,
-					expectedVersion: answer.expected,
+					expectedVersion: expected,
 					nextBytes: bytes,
 					currentViewBytes: view.bytes,
 					totalRetainedBytes: retained,
 					maxSubscriptionBytes: LIVE.subscriptionBytes,
 					maxCellBytes: LIVE.cellBytes
 				});
-				if (putDecision.kind === 'stale') return;
-				if (putDecision.kind === 'drop_error') {
-					const message =
-						putDecision.code === 'subscription_too_large'
-							? `the answer is ${bytes} bytes; a live view holds at most ${LIVE.subscriptionBytes}`
-							: `the cell retains at most ${LIVE.cellBytes} bytes of live answers`;
-					yield* drop(conn, view.id);
-					yield* conn.send({ t: 'error', view: view.id, code: putDecision.code, message });
-					return;
+				if (decision.kind === 'stale') return true;
+				if (decision.kind === 'drop_error') {
+					dropView(conn, view.id);
+					return say(conn, {
+						t: 'error',
+						view: view.id,
+						code: decision.code,
+						message:
+							decision.code === 'subscription_too_large'
+								? `the answer is ${bytes} bytes; a live view holds at most ${LIVE.subscriptionBytes}`
+								: `the cell retains at most ${LIVE.cellBytes} bytes of live answers`
+					});
 				}
-				retained = putDecision.nextRetainedBytes;
-				const previous = view.value;
+				retained = decision.nextRetainedBytes;
 				view.bytes = bytes;
-				view.valueBytes =
-					text === null ? Math.max(0, view.valueBytes + (delta?.bytes ?? 0)) : bytesOf(text);
-				view.value = value;
-				view.snapshots = snapshots;
-				view.readVersion = putDecision.nextVersion;
-				const known = view.known;
+				view.held = held;
+				view.readVersion = decision.nextVersion;
 				view.known = undefined;
 				// the rows go first: their permissions are judged once their frame is on its way
-				const { permissions } = view;
-				const send = (frame: Frame) =>
-					conn.send(
-						frame,
-						permissions === undefined
-							? undefined
-							: () => void Queue.offerUnsafe(permissions.wake, undefined)
-					);
-				const deltaFrame =
-					delta === undefined
+				const taken =
+					permissions === undefined
 						? undefined
-						: {
-								t: 'delta' as const,
-								view: view.id,
-								v: routed,
-								ops: delta.ops,
-								...(arrivals?.length ? { arrivals } : {})
-							};
-				const answerBound = view.valueBytes + bytesOf(view.id) + 40;
-				const ops =
-					!unchanged && !reusable && text !== null && previous !== undefined
-						? patch.imageOps(previous, value)
-						: undefined;
-				const imageOpsCarried = ops !== undefined && carried(ops);
+						: () => void Queue.offerUnsafe(permissions.wake, undefined);
+				const unchanged = ops === undefined && previous === held && arrived === undefined;
+				const image =
+					ops !== undefined || unchanged || previous === undefined
+						? undefined
+						: imageOf(previous, held);
+				// the answer's own length, or its ops', and the little that is this view's: no frame is written to be measured
+				const at = { view: view.id, v: routed };
+				const own =
+					jsonBytes(at) + (arrived === undefined ? 0 : ARRIVALS + jsonBytes(arrived.arrivals));
+				const delta = ({ list, bytes }: Ops) =>
+					conn.send({ t: 'delta', ...at, ops: list, ...arrived }, own + DELTA_FRAME + bytes, taken);
 				const delivery = selectWireDelivery({
-					isDelta: delta !== undefined,
+					isDelta: ops !== undefined,
 					hasPreviousValue: previous !== undefined,
 					unchanged,
-					reusableKnownHash: reusable && known !== undefined,
-					hasArrivals: Boolean(arrivals?.length),
-					deltaFrameBytes:
-						deltaFrame === undefined ? undefined : bytesOf(JSON.stringify(deltaFrame)),
-					answerBoundBytes: answerBound,
-					imageOpsCarried,
-					imageOpsBytes: imageOpsCarried ? bytesOf(JSON.stringify(ops)) : undefined,
-					fullTextBytes: text === null ? undefined : bytesOf(text)
+					reusableKnownHash: same,
+					hasArrivals: arrived !== undefined,
+					deltaFrameBytes: ops === undefined ? undefined : own + DELTA_FRAME + ops.bytes,
+					answerBoundBytes: held.valueBytes + bytesOf(view.id) + 40,
+					imageOpsCarried: image !== undefined,
+					imageOpsBytes: image?.bytes,
+					fullTextBytes: held.valueBytes
 				});
-				if (delivery === 'skip') return;
+				if (delivery === 'skip') return true;
 				if (delivery === 'same' && known !== undefined) {
-					yield* send({ t: 'same', view: view.id, v: routed, known });
-					return;
+					const frame: Frame = { t: 'same', ...at, known };
+					return conn.send(frame, jsonBytes(frame), taken);
 				}
-				if (delivery === 'delta' && deltaFrame !== undefined) {
-					yield* send(deltaFrame);
-					return;
-				}
-				if (delivery === 'image_delta' && ops !== undefined) {
-					yield* send({
-						t: 'delta',
-						view: view.id,
-						v: routed,
-						ops,
-						...(arrivals?.length ? { arrivals } : {})
-					});
-					return;
-				}
-				yield* send({
-					t: 'answer',
-					view: view.id,
-					v: routed,
-					value,
-					...(arrivals?.length ? { arrivals } : {})
-				});
-			});
-			const failed = (conn: Conn, view: View, err: unknown, expected: number) =>
-				Effect.suspend(() =>
-					conn.views.get(view.id) !== view || view.readVersion !== expected
-						? Effect.void
-						: drop(conn, view.id).pipe(
-								Effect.andThen(
-									conn.send({
-										t: 'error',
-										view: view.id,
-										code: err instanceof FuselageError ? err.code : 'internal',
-										message: err instanceof Error ? err.message : String(err)
-									})
-								)
-							)
+				if (delivery === 'delta' && ops !== undefined) return delta(ops);
+				if (delivery === 'image_delta' && image !== undefined) return delta(image);
+				return conn.send(
+					{ t: 'answer', ...at, value: held.value, ...arrived },
+					own + ANSWER_FRAME + held.valueBytes,
+					taken
 				);
+			};
+			/** Moves a view to what its read answered, or drops it with the error it gave. */
+			const answered = (
+				conn: Conn,
+				view: View,
+				answer: Answer | undefined,
+				expected: number | undefined,
+				arrivals: readonly Json[] | undefined
+			): boolean => {
+				if (answer === undefined || expected === undefined) return true;
+				if (answer instanceof Held)
+					return put(conn, view, { _tag: 'Read', held: answer }, expected, arrivals);
+				if (conn.views.get(view.id) !== view || view.readVersion !== expected) return true;
+				dropView(conn, view.id);
+				const { err } = answer;
+				return say(conn, {
+					t: 'error',
+					view: view.id,
+					code: err instanceof FuselageError ? err.code : 'internal',
+					message: err instanceof Error ? err.message : String(err)
+				});
+			};
 
 			const readAll = Effect.fn('Live.readAll')(function* (
 				conn: Conn,
-				batch: readonly ReadIR[],
+				batch: readonly Want[],
 				b: Bindings,
 				shared?: SharedMap,
 				prefix?: string,
-				batchModels?: readonly (ReadonlySet<string> | undefined)[],
 				cacheAtVersion?: number
 			): Effect.fn.Return<readonly Answer[]> {
 				if (batch.length === 0) return [];
-				const own: ReadIR[] = [],
+				const own: Want[] = [],
 					mine: {
 						readonly key: string;
-						readonly cacheKey: string;
-						readonly depends: Depends;
-						readonly cacheable: boolean;
+						readonly want: Want;
 						readonly made: Deferred.Deferred<SharedAnswer>;
 					}[] = [];
-				const slots = batch.map((item, idx) => {
+				const slots = batch.map((want) => {
 					if (shared === undefined) return undefined;
-					const targets = readTargets(catalog, item, conn.authority);
-					const models = batchModels?.[idx] ?? new Set([...targets, 'fus_approvals', 'sys_user']);
-					const cacheKey = `${scopeKey(catalog, conn.authority, item, models, manifest)}\u0000${canonical(item)}`;
-					const key = `${prefix ?? ''}${cacheKey}`;
+					const key = prefix === undefined ? want.key : `${prefix}${want.key}`;
 					const held = shared.get(key);
 					if (held !== undefined) return held.deferred;
 					const made = Deferred.makeUnsafe<SharedAnswer>();
-					shared.set(key, { deferred: made, targets, models });
-					own.push(item);
-					mine.push({
-						key,
-						cacheKey,
-						depends: { targets, models },
-						cacheable: !hasClockPred(item, conn.authority, models),
-						made
-					});
+					shared.set(key, { ...want.depends, deferred: made });
+					own.push(want);
+					mine.push({ key, want, made });
 					return made;
 				});
 				if (shared === undefined) own.push(...batch);
 				reads += own.length;
-				const read = Effect.fn('Live.read')(function* (items: readonly ReadIR[]) {
+				const read = Effect.fn('Live.read')(function* (wants: readonly Want[]) {
 					const snapshots = new Map<string, ReadSnapshot>();
 					const values = yield* reader
-						.run(items, { as: 'caller', authority: conn.authority, i18n: true }, b)
+						.run(
+							wants.map((want) => want.read),
+							{ as: 'caller', authority: conn.authority, i18n: true },
+							b
+						)
 						.pipe(Effect.provideService(ReadSnapshots, snapshots), read_first);
-					if (values.length !== items.length)
+					if (values.length !== wants.length)
 						return yield* Effect.fail(
 							FuselageError.make(
 								'internal',
@@ -836,18 +931,19 @@ export const liveHub = (
 								'The live read returned the wrong number of answers.'
 							)
 						);
-					const answers: ReadAnswer[] = [];
-					for (const [index, item] of items.entries()) {
+					const answers: Held[] = [];
+					for (const [index, want] of wants.entries()) {
 						const ok = values[index];
 						if (ok === undefined)
 							return yield* Effect.fail(
 								FuselageError.make('internal', 'decode', 'The live read returned no answer.')
 							);
-						const requested = new Set(sourceKeys(item));
-						answers.push({
-							ok,
-							snapshots: new Map([...snapshots].filter(([key]) => requested.has(key)))
-						});
+						const at = new Map<string, ReadSnapshot>();
+						for (const key of sourceKeys(want.read)) {
+							const snapshot = snapshots.get(key);
+							if (snapshot !== undefined) at.set(key, snapshot);
+						}
+						answers.push(new Held(ok, seen(at)));
 					}
 					return answers;
 				});
@@ -861,8 +957,8 @@ export const liveHub = (
 					Effect.catch(() =>
 						Effect.forEach(
 							own,
-							(item) =>
-								read([item]).pipe(
+							(want) =>
+								read([want]).pipe(
 									Effect.match({
 										onSuccess: (values): Answer =>
 											values[0] ?? {
@@ -892,18 +988,16 @@ export const liveHub = (
 									err: FuselageError.make('internal', 'decode', 'The live read returned no answer.')
 								};
 						if (Exit.isSuccess(exit) && cacheAtVersion !== undefined && v === cacheAtVersion) {
-							for (const [index, entry] of mine.entries()) {
-								if (!entry.cacheable) continue;
-								const result = exit.value[index];
-								if (result !== undefined && 'ok' in result) {
-									cacheSet(entry.cacheKey, {
-										...entry.depends,
+							for (const [index, { want }] of mine.entries()) {
+								const answer = exit.value[index];
+								if (want.cacheable && answer instanceof Held)
+									cacheSet(want.key, {
+										...want.depends,
 										v: cacheAtVersion,
-										answer: result,
-										bytes: answerBytes(result),
+										answer,
+										bytes: answer.bytes,
 										today: b.today
 									});
-								}
 							}
 						}
 						return Effect.forEach(
@@ -925,14 +1019,14 @@ export const liveHub = (
 						: Deferred.await(slot)
 				);
 				const retryAt: number[] = [];
-				const retryItems: ReadIR[] = [];
+				const retried: Want[] = [];
 				const out: Answer[] = [];
 				for (const [index, entry] of resolved.entries()) {
 					if ('retry' in entry) {
-						const item = batch[index];
-						if (item !== undefined) {
+						const want = batch[index];
+						if (want !== undefined) {
 							retryAt.push(index);
-							retryItems.push(item);
+							retried.push(want);
 						}
 						out.push({
 							err: FuselageError.make('internal', 'decode', 'The live read returned no answer.')
@@ -941,10 +1035,10 @@ export const liveHub = (
 						out.push(entry);
 					}
 				}
-				if (retryItems.length > 0) {
-					const retried = yield* readAll(conn, retryItems, b);
+				if (retried.length > 0) {
+					const again = yield* readAll(conn, retried, b);
 					for (const [i, target] of retryAt.entries()) {
-						const entry = retried[i];
+						const entry = again[i];
 						if (entry !== undefined) out[target] = entry;
 					}
 				}
@@ -953,65 +1047,54 @@ export const liveHub = (
 			const answer = Effect.fn('Live.answer')(function* (
 				conn: Conn,
 				views: readonly View[],
-				arrivals?: (view: View) => readonly Json[] | undefined,
-				shared?: SharedMap,
-				b?: Bindings,
-				prefix?: string,
-				cacheAtVersion?: number
+				b: Bindings,
+				shared: SharedMap,
+				options: {
+					readonly arrivals?: (view: View) => readonly Json[] | undefined;
+					readonly prefix?: string;
+					readonly cacheAtVersion?: number | undefined;
+				} = {}
 			) {
 				if (views.length === 0) return;
-				const tickets = new Map(views.map((view) => [view, ++view.readVersion]));
-				const resolved = b ?? (yield* bindings);
+				const tickets = views.map((view) => ++view.readVersion);
 				const values = yield* readAll(
 					conn,
-					views.map((view) => view.read),
-					resolved,
+					views.map((view) => view.subject),
+					b,
 					shared,
-					prefix,
-					views.map((view) => view.plan.models),
-					cacheAtVersion
+					options.prefix,
+					options.cacheAtVersion
 				);
-				for (const [i, view] of views.entries()) {
-					if (conn.views.get(view.id) !== view) continue;
-					const expected = tickets.get(view);
-					if (expected === undefined || view.readVersion !== expected) continue;
-					const result = values[i];
-					if (result === undefined) continue;
-					if ('ok' in result)
-						yield* put(conn, view, {
-							value: result.ok,
-							expected,
-							snapshots: result.snapshots,
-							...(arrivals === undefined ? {} : { arrivals: arrivals(view) })
-						});
-					else yield* failed(conn, view, result.err, expected);
-				}
+				for (const [i, view] of views.entries())
+					yield* sent(conn, answered(conn, view, values[i], tickets[i], options.arrivals?.(view)));
 			});
-			const drop = (conn: Conn, id: string) =>
-				Effect.sync(() => {
-					const view = conn.views.get(id);
-					if (view === undefined) return;
-					unindex(view);
-					retained -= view.bytes;
-					conn.views.delete(id);
-					if (view.permissions !== undefined) Queue.shutdownUnsafe(view.permissions.wake);
-				});
+			// an answer's rows by key, one list for every view judged by it
+			const listed = new WeakMap<Held, ReadonlyMap<string, Row>>();
+			const rowsOf = ({ held, subject: { read } }: View): ReadonlyMap<string, Row> => {
+				if (held === undefined) return UNJUDGED;
+				let rows = listed.get(held);
+				if (rows === undefined) {
+					const root =
+						read.kind === 'request' && read.one === true ? read.roots[0]?.root : undefined;
+					rows = new Map(answered_rows(held.value, root).map((row) => [row.key, row]));
+					listed.set(held, rows);
+				}
+				return rows;
+			};
 			/** Judges the view's rows that changed since they were judged, and sends what each pass answers. */
 			const judgeRows = Effect.fn('Live.judge')(function* (conn: Conn, id: string) {
 				const view = conn.views.get(id);
 				const asked = view?.permissions;
 				if (view === undefined || asked === undefined) return;
-				const { read } = view;
-				const rows = answered_rows(
-					view.value,
-					read.kind === 'request' && read.one === true ? read.roots[0]?.root : undefined
-				);
-				const present = new Set(rows.map(({ key }) => key));
-				for (const key of asked.judged.keys()) if (!present.has(key)) asked.judged.delete(key);
-				const changed = rows.filter(({ key, row }) => {
+				const rows = rowsOf(view);
+				const changed: Row[] = [];
+				let standing = new Map<string, Row>();
+				for (const [key, at] of rows) {
 					const before = asked.judged.get(key);
-					return before === undefined || (before !== row && !same(before, row));
-				});
+					if (before !== undefined && jsonEqual(before.row, at.row)) standing.set(key, at);
+					else changed.push(at);
+				}
+				asked.judged = standing;
 				for (const pass of Arr.chunksOf(changed, JUDGED_ROWS)) {
 					const judged = yield* judging.withPermit(
 						Effect.result(asked.judge(ids_by_root(pass), conn.authority, give_way))
@@ -1023,34 +1106,26 @@ export const liveHub = (
 							'A view’s record permissions could not be judged.',
 							judged.failure
 						);
-						yield* conn.send({ t: 'unjudged', view: id, ...wire_error(judged.failure).body.error });
+						yield* sent(
+							conn,
+							say(conn, { t: 'unjudged', view: id, ...wire_error(judged.failure).body.error })
+						);
 						return;
 					}
-					for (const { key, row } of pass) asked.judged.set(key, row);
-					yield* conn.send({ t: 'permissions', view: id, rows: judged.success });
+					// the parent they are edited through changed meanwhile: what stood before is judged again
+					if (asked.judged !== standing) asked.judged = standing = new Map();
+					for (const at of pass) standing.set(at.key, at);
+					yield* sent(conn, say(conn, { t: 'permissions', view: id, rows: judged.success }));
 				}
-			});
-			const disconnect = Effect.fn('Live.disconnect')(function* (id: string, discard = false) {
-				const conn = conns.get(id);
-				if (conn === undefined) return;
-				for (const view of conn.views.values()) {
-					unindex(view);
-					retained -= view.bytes;
-					if (view.permissions !== undefined) Queue.shutdownUnsafe(view.permissions.wake);
-				}
-				conn.views.clear();
-				conns.delete(id);
-				conn.end(discard);
-				yield* Scope.close(conn.scope, Exit.void);
+				if (asked.judged === standing && standing.size === rows.size) asked.judged = rows;
 			});
 
 			/** Tells a connection the lane's position, unless it has heard it. */
-			const hear = (conn: Conn) =>
-				Effect.suspend(() => {
-					if (conn.told === routed) return Effect.void;
-					conn.told = routed;
-					return conn.send({ t: 'v', v: routed });
-				});
+			const hear = (conn: Conn, position: Frame, bytes: number): boolean => {
+				if (conn.told === routed) return true;
+				conn.told = routed;
+				return conn.send(position, bytes);
+			};
 			const flush = Effect.fn('Live.flush')(function* () {
 				queued = false;
 				routed = v;
@@ -1084,65 +1159,59 @@ export const liveHub = (
 										: []
 					)
 				);
-				for (const conn of [...conns.values()]) {
-					const day = conn.authority.membershipDay;
-					if (
-						changed.has(actor_ref(conn.authority.actor)) ||
-						(day !== undefined && (roleChange || day !== b.today))
-					)
-						yield* disconnect(conn.id);
-				}
-				type Work = { view: View; captured: typeof batch };
-				const interested = new Map<Conn, Map<View, Work>>();
-				const work = (conn: Conn, view: View): Work => {
-					const views = interested.get(conn) ?? new Map<View, Work>();
-					interested.set(conn, views);
-					const current: Work = views.get(view) ?? { view, captured: [] };
-					views.set(view, current);
-					return current;
-				};
-				const changes = new Map<Captured, ReadonlySet<string>>();
-				const changedOf = (c: Captured): ReadonlySet<string> => {
-					let columns = changes.get(c);
-					if (columns === undefined) changes.set(c, (columns = changedColumns(c)));
-					return columns;
-				};
-				for (const entry of batch)
-					for (const [view, conn] of reaching(entry.captured, changedOf))
-						work(conn, view).captured.push(entry);
-				for (const { captured } of batch)
-					for (const { permissions } of byParent
-						.get(`${captured.model}\u0000${captured.id}`)
-						?.keys() ?? [])
+				const revoked = new Set<Conn>();
+				for (const [day, dated] of byDay)
+					if (roleChange || day !== b.today) for (const conn of dated) revoked.add(conn);
+				for (const actor of changed) for (const conn of byActor.get(actor) ?? []) revoked.add(conn);
+				for (const conn of revoked) yield* disconnect(conn.id);
+
+				// each open read the batch reaches with its captures, and every connection watching one
+				const captures = batch.map(({ captured }) => captured);
+				const reached = new Map<Subject, Captured[]>();
+				for (const c of captures)
+					for (const subject of reaching(c)) {
+						const own = reached.get(subject);
+						if (own === undefined) reached.set(subject, [c]);
+						else own.push(c);
+					}
+				const interested = new Map<Conn, View[]>();
+				for (const { views } of reached.keys())
+					for (const [view, conn] of views) {
+						const own = interested.get(conn);
+						if (own === undefined) interested.set(conn, [view]);
+						else own.push(view);
+					}
+				for (const { model, id } of captures)
+					for (const { permissions } of byParent.get(`${model}\u0000${id}`) ?? [])
 						if (permissions !== undefined) {
-							permissions.judged.clear();
+							permissions.judged = UNJUDGED;
 							Queue.offerUnsafe(permissions.wake, undefined);
 						}
-				const arrivals = (view: View): readonly Json[] | undefined => {
-					const after = view.arrivalsAfter;
-					return after === undefined
+				const arrivals = ({ arrivalsAfter: after, subject }: View): readonly Json[] | undefined =>
+					after === undefined || !subject.arrives
 						? undefined
 						: batch.flatMap(({ captured, version }) =>
-								version > after ? patch.arrivals(view.plan, captured) : []
+								version > after ? patch.arrivals(subject.plan, captured) : []
 							);
-				};
+				// by read, each capture whose record an earlier one changed: a batch rarely holds a record twice
+				const again = (own: readonly Captured[]): patch.Known['earlier'] =>
+					changedSince(own, patch.recordKey, (c) =>
+						c.old === null || c.new === null ? 'all' : changedColumns(c)
+					);
+				const twice = again(captures).size > 0;
+				const earlier = new Map<Subject, patch.Known['earlier']>();
+				if (twice) for (const [subject, own] of reached) earlier.set(subject, again(own));
+				const earlierOf = (subject: Subject) => earlier.get(subject) ?? NONE_EARLIER;
 				// the `$sync` of each record a delivery concerns, or a row change may move, in a view whose filter tests it: one
 				// statement for the flush (a view it cannot tell is read again)
-				const concerns = [...interested.values()].flatMap((views) =>
-					[...views.values()].map(({ view, captured }) => ({
-						plan: view.plan,
-						reads: view.reads,
-						captured: captured.map(({ captured: c }) => c)
-					}))
-				);
 				const synced = yield* read_first(
 					syncAt(
 						db,
 						manifest,
 						catalog,
-						batch.map(({ captured: c }) => c),
-						concerns,
-						changedOf,
+						captures,
+						[...reached].map(([{ plan, reads }, captured]) => ({ plan, reads, captured })),
+						changedColumns,
 						judgedAt
 					)
 				).pipe(
@@ -1156,33 +1225,18 @@ export const liveHub = (
 				const sync = (c: Captured) => synced?.get(c);
 				// what no view's JavaScript can judge of the commit's images, judged together in one statement
 				const asks: Ask[] = [];
-				for (const [conn, views] of interested)
-					for (const { view, captured } of views.values()) {
-						const earlier = new Set<string>(),
-							found: {
-								readonly plan: Ask['plan'];
-								readonly image: Ask['image'];
-								readonly sync: Ask['sync'];
-							}[] = [];
-						for (const { captured: c } of captured) {
-							patch.unjudged(
-								view.plan,
-								c,
-								b,
-								{ reads: view.reads, changed: changedOf, earlier, sync },
-								found
-							);
-							earlier.add(patch.recordKey(c));
-						}
-						for (const { plan, image, sync } of found)
-							asks.push({
-								plan,
-								image,
-								sync,
-								authority: conn.authority,
-								columns: view.reads.get(plan.key)?.filter.get(plan.model)
-							});
-					}
+				for (const [subject, own] of reached) {
+					const { plan, reads, authority } = subject;
+					const found: Pick<Ask, 'plan' | 'image' | 'sync'>[] = [];
+					const known = { reads, changed: changedColumns, earlier: earlierOf(subject), sync };
+					for (const c of own) patch.unjudged(plan, c, b, known, found);
+					for (const ask of found)
+						asks.push({
+							...ask,
+							authority,
+							columns: reads.get(ask.plan.key)?.filter.get(ask.plan.model)
+						});
+				}
 				const probed =
 					asks.length === 0 ? undefined : yield* read_first(probe(db, catalog, b, asks));
 				let hit = 0,
@@ -1190,212 +1244,225 @@ export const liveHub = (
 				const fallback = new Set<View>();
 				reads = (synced === undefined ? 0 : 1) + (asks.length === 0 ? 0 : 1);
 				const shared: SharedMap = new Map();
-				yield* Effect.forEach(
-					[...interested],
-					([conn, views]) =>
-						Effect.gen(function* () {
-							const full: View[] = [],
-								deltas: {
-									view: View;
-									rows: patch.Resolved[];
-									ids: ReadonlyMap<ReadView, ReadonlySet<string>>;
-								}[] = [];
-							for (const { view, captured } of views.values()) {
-								if (conn.views.get(view.id) !== view) continue;
-								const rows: patch.Resolved[] = [],
-									value = view.value,
-									earlier = new Set<string>();
-								const known: patch.Known = {
-									cat: catalog,
-									reads: view.reads,
-									changed: changedOf,
-									probed: (key, image, state) => probed?.(conn.authority, key, image, state),
-									sync,
-									scoped: (path, query) => layerScoped(conn.authority, path, query),
-									earlier
-								};
-								let unsure = value === undefined;
-								if (!unsure && value !== undefined)
-									for (const { captured: c } of captured) {
-										const result = Result.try(() =>
-											patch.resolve(view.plan, value, c, b, view.snapshots, known)
-										);
-										if (Result.isFailure(result) || result.success === undefined) {
-											unsure = true;
-											break;
-										}
-										rows.push(...result.success);
-										earlier.add(patch.recordKey(c));
-									}
-								// the rows each page reads again by id, in one statement (`fetchAll`): a page is read whole past as many rows as
-								// it holds, or past an eighth of it (four at least) where each row is read alone
-								const ids = new Map<ReadView, Set<string>>();
-								for (const change of rows)
-									if ('fetch' in change && change.plan.kind === 'read') {
-										const held = ids.get(change.plan) ?? new Set<string>();
-										ids.set(change.plan, held.add(change.id));
-									}
-								const strategy = decidePatchStrategy({
-									hasValue: value !== undefined,
-									resolveFailed: unsure,
-									changeCount: rows.length,
-									pageRefetchCounts: [...ids].map(([plan, held]) => ({
-										count: held.size,
-										limit: plan.limit,
-										hasFetchAll: plan.fetchAll !== undefined
-									}))
-								});
-								if (strategy === 'noop') continue;
-								hit++;
-								if (strategy === 'refetch') full.push(view);
-								else deltas.push({ view, rows, ids });
+
+				/** What the batch asks of an answer to a read it reaches. */
+				const resolve = (subject: Subject, held: Held): Told => {
+					const { plan, reads, authority, depends, scope } = subject;
+					const ids = new Map<ReadView, Set<string>>();
+					const known: patch.Known = {
+						cat: catalog,
+						reads,
+						changed: changedColumns,
+						probed: (leaf, image, state) => probed?.(leaf, image, state),
+						sync,
+						scoped: (path, query) => layerScoped(authority, path, query),
+						earlier: earlierOf(subject),
+						fetched: (leaf, id) => ids.get(leaf)?.has(id) === true
+					};
+					const load = (leaf: ReadView, count: number) => ({
+						count,
+						limit: leaf.limit,
+						hasFetchAll: leaf.fetchAll !== undefined
+					});
+					const rows: patch.Resolved[] = [];
+					for (const c of reached.get(subject) ?? []) {
+						const changes = patch.resolve(plan, held.value, c, b, held.seen.at, known);
+						if (changes === undefined) return REREAD;
+						for (const change of changes) {
+							rows.push(change);
+							if (!('fetch' in change) || change.plan.kind !== 'read') continue;
+							const own = ids.get(change.plan) ?? new Set<string>();
+							ids.set(change.plan, own.add(change.id));
+							// past what the page is worth, the rest of the batch need not be told
+							if (rereadsWhole(load(change.plan, own.size))) return REREAD;
+						}
+					}
+					const strategy = decidePatchStrategy({
+						hasValue: true,
+						resolveFailed: false,
+						changeCount: rows.length,
+						pageRefetchCounts: [...ids].map(([leaf, own]) => load(leaf, own.size))
+					});
+					if (strategy === 'noop') return NOTHING;
+					if (strategy === 'refetch') return REREAD;
+					// where each change's row is read again: with its page's other rows in one statement (`fetchAll`), else alone
+					const want = (read: ReadIR): Want => ({
+						read,
+						key: `${scope}\u0000${canonical(read)}`,
+						depends,
+						cacheable: false
+					});
+					const pages = new Map<ReadView, (id: string) => Refetch>();
+					for (const [leaf, own] of ids) {
+						const all = leaf.fetchAll?.([...own]);
+						if (all === undefined) continue;
+						const page = want(all.read);
+						// the page's one answer, decoded once for all its rows
+						let told: Held | undefined, byId: ReadonlyMap<string, ViewRow> | undefined;
+						pages.set(leaf, (id) => ({
+							want: page,
+							row: (answer) => {
+								if (answer !== told) [told, byId] = [answer, all.rows(answer.value)];
+								return byId === undefined ? undefined : (byId.get(id) ?? null);
 							}
-							const gets = new Map<string, number>(),
-								fetches: ReadIR[] = [];
-							const slot = (read: ReadIR) => {
-								const key = canonical(read);
-								let at = gets.get(key);
-								if (at === undefined) gets.set(key, (at = full.length + fetches.push(read) - 1));
-								return at;
+						}));
+					}
+					return {
+						_tag: 'Patch',
+						held,
+						rows,
+						refetches: rows.map((change): Refetch | null | undefined => {
+							if (!('fetch' in change)) return null;
+							const page = change.plan.kind === 'read' ? pages.get(change.plan) : undefined;
+							if (page !== undefined) return page(change.id);
+							const one = change.plan.fetch?.(change.id);
+							return one === undefined
+								? undefined
+								: { want: want(one.read), row: (answer) => one.row(answer.value) };
+						}),
+						outcome: undefined
+					};
+				};
+				// told once for each answer, however many views hold it
+				const asked = new Map<Held, Told>();
+				const tell = ({ subject, held }: View): Told => {
+					if (held === undefined) return REREAD;
+					let known = asked.get(held);
+					if (known === undefined) {
+						const result = Result.try(() => resolve(subject, held));
+						asked.set(held, (known = Result.isFailure(result) ? REREAD : result.success));
+					}
+					return known;
+				};
+				const outcomeOf = (
+					{ held, rows, refetches }: Patch,
+					answers: ReadonlyMap<string, Answer | undefined>
+				): Outcome => {
+					const work = patch.patching(held.value);
+					for (const [i, change] of rows.entries()) {
+						const refetch = refetches[i];
+						let row = 'row' in change ? change.row : undefined;
+						if ('fetch' in change) {
+							const answer = refetch == null ? undefined : answers.get(refetch.want.key);
+							if (refetch == null || !(answer instanceof Held)) return REREAD;
+							row = refetch.row(answer);
+						}
+						if (!patch.apply(work, change, row, held.seen.at)) return REREAD;
+					}
+					patch.settle(work);
+					const { value, ops, bytes, whole } = work;
+					if ((ops.length === 0 && !whole) || jsonEqual(held.value, value)) return { _tag: 'Same' };
+					// a count changed: no op carries it, so the answer goes whole
+					return whole
+						? { _tag: 'Moved', held: new Held(value, held.seen), ops: undefined }
+						: {
+								_tag: 'Moved',
+								held: new Held(value, held.seen, held.valueBytes + bytes),
+								ops: carried(patch.coalesceOps(ops, patch.holds(held.value)))
 							};
-							// where each change's row is read again: with its page's other rows in one statement (`fetchAll`), else alone
-							type Refetch = {
-								readonly slot: number;
-								readonly row: (answer: Json) => ViewRow | null | undefined;
-							};
-							const refetches = deltas.map(({ rows, ids }) => {
-								const pages = new Map<
-									ReadView,
-									{
-										readonly slot: number;
-										readonly row: (answer: Json, id: string) => ViewRow | null | undefined;
-									}
-								>();
-								for (const [plan, held] of ids) {
-									const all = plan.fetchAll?.([...held]);
-									if (all === undefined) continue;
-									// the page's one answer, decoded once for all its rows
-									let answered: Json | undefined, byId: ReadonlyMap<string, ViewRow> | undefined;
-									pages.set(plan, {
-										slot: slot(all.read),
-										row: (answer, id) => {
-											if (answer !== answered) [answered, byId] = [answer, all.rows(answer)];
-											return byId === undefined ? undefined : (byId.get(id) ?? null);
-										}
-									});
-								}
-								return rows.map((change): Refetch | null | undefined => {
-									if (!('fetch' in change)) return null;
-									const page = change.plan.kind === 'read' ? pages.get(change.plan) : undefined;
-									if (page !== undefined)
-										return { slot: page.slot, row: (answer) => page.row(answer, change.id) };
-									const one = change.plan.fetch?.(change.id);
-									return one === undefined ? undefined : { slot: slot(one.read), row: one.row };
-								});
-							});
-							const tickets = new Map(full.map((view) => [view, ++view.readVersion]));
+				};
+				/** Moves a view by the patch its answer takes; `undefined`: it takes none, and is read again whole. */
+				const move = (
+					conn: Conn,
+					view: View,
+					by: Patch,
+					answers: ReadonlyMap<string, Answer | undefined>
+				): boolean | undefined => {
+					if (view.held !== by.held) return undefined;
+					if (by.outcome === undefined) {
+						const result = Result.try(() => outcomeOf(by, answers));
+						by.outcome = Result.isFailure(result) ? REREAD : result.success;
+					}
+					const outcome = by.outcome;
+					if (outcome._tag === 'Reread') return undefined;
+					const incoming = arrivals(view);
+					if (outcome._tag === 'Same' && !incoming?.length) return true;
+					patched++;
+					return put(
+						conn,
+						view,
+						outcome._tag === 'Same' ? { _tag: 'Moved', held: by.held, ops: NO_OPS } : outcome,
+						view.readVersion,
+						incoming
+					);
+				};
+				// a connection whose views the commits themselves patch is served here; one with a read to wait for, beside the rest
+				const waiting: {
+					readonly conn: Conn;
+					readonly full: View[];
+					readonly deltas: readonly { readonly view: View; readonly by: Patch }[];
+				}[] = [];
+				const none = new Map<string, Answer>();
+				for (const [conn, views] of interested) {
+					const full: View[] = [],
+						deltas: { readonly view: View; readonly by: Patch }[] = [];
+					let fetching = false;
+					for (const view of views) {
+						if (conn.views.get(view.id) !== view) continue;
+						const by = tell(view);
+						if (by._tag === 'Nothing') continue;
+						hit++;
+						if (by._tag === 'Reread') full.push(view);
+						else {
+							deltas.push({ view, by });
+							if (by.refetches.some((at) => at !== null)) {
+								fetching = true;
+								fallback.add(view);
+							}
+						}
+					}
+					if (fetching || full.length > 0) {
+						waiting.push({ conn, full, deltas });
+						continue;
+					}
+					for (const { view, by } of deltas) {
+						const moved = move(conn, view, by, none);
+						if (moved === undefined) full.push(view);
+						else yield* sent(conn, moved);
+					}
+					if (full.length > 0) waiting.push({ conn, full, deltas: [] });
+				}
+				yield* Effect.forEach(
+					waiting,
+					({ conn, full, deltas }) =>
+						Effect.gen(function* () {
+							const wants = new Map<string, Want>();
+							for (const { by } of deltas)
+								for (const at of by.refetches) if (at != null) wants.set(at.want.key, at.want);
+							const tickets = full.map((view) => ++view.readVersion);
 							const values = yield* readAll(
 								conn,
-								[...full.map((view) => view.read), ...fetches],
+								[...full.map((view) => view.subject), ...wants.values()],
 								b,
 								shared,
 								undefined,
-								[...full.map((view) => view.plan.models), ...fetches.map(() => undefined)],
 								flushV
 							);
 							for (const [i, view] of full.entries()) {
-								const result = values[i],
-									expected = tickets.get(view);
-								if (
-									result === undefined ||
-									expected === undefined ||
-									conn.views.get(view.id) !== view ||
-									view.readVersion !== expected
-								)
-									continue;
-								if ('ok' in result)
-									yield* put(conn, view, {
-										value: result.ok,
-										expected,
-										snapshots: result.snapshots,
-										arrivals: arrivals(view)
-									});
-								else yield* failed(conn, view, result.err, expected);
+								fallback.add(view);
+								yield* sent(conn, answered(conn, view, values[i], tickets[i], arrivals(view)));
 							}
-							const again: View[] = [];
-							for (const [d, { view, rows }] of deltas.entries()) {
-								const refetch = refetches[d] ?? [];
+							const answers = new Map(
+								[...wants.keys()].map((key, i) => [key, values[full.length + i]])
+							);
+							const whole: View[] = [];
+							for (const { view, by } of deltas) {
 								if (conn.views.get(view.id) !== view) continue;
-								if (refetch.some((at) => at !== null)) fallback.add(view);
-								if (view.value === undefined) {
-									again.push(view);
-									continue;
-								}
-								const work: patch.PatchWork = {
-									value: view.value,
-									ops: [],
-									bytes: 0,
-									whole: false
-								};
-								const expected = view.readVersion;
-								let exact = true;
-								for (const [i, change] of rows.entries()) {
-									const at = refetch[i],
-										answer = at === null || at === undefined ? undefined : values[at.slot];
-									if ('fetch' in change && (answer === undefined || 'err' in answer)) {
-										exact = false;
-										break;
-									}
-									const result = Result.try(() => {
-										const row =
-											'row' in change
-												? change.row
-												: at !== null && at !== undefined && answer !== undefined && 'ok' in answer
-													? at.row(answer.ok)
-													: undefined;
-										return patch.apply(work, change, row, view.snapshots);
-									});
-									if (Result.isFailure(result) || !result.success) {
-										exact = false;
-										break;
-									}
-								}
-								if (!exact) {
-									again.push(view);
-									continue;
-								}
-								const { value, ops, bytes, whole } = work,
-									incoming = arrivals(view);
-								const effectiveOps =
-									ops.length > 0 && same(view.value, value) ? [] : patch.coalesceOps(ops);
-								// a count changed: no op carries it, so the answer goes whole
-								const counted = whole && !same(view.value, value);
-								if (effectiveOps.length === 0 && !incoming?.length && !counted) continue;
-								patched++;
-								yield* put(
-									conn,
-									view,
-									carried(effectiveOps) && !counted
-										? {
-												value: effectiveOps.length === 0 ? view.value : value,
-												expected,
-												delta: { ops: effectiveOps, bytes: effectiveOps.length === 0 ? 0 : bytes },
-												arrivals: incoming
-											}
-										: { value, expected, snapshots: view.snapshots, arrivals: incoming }
-								);
+								const moved = move(conn, view, by, answers);
+								if (moved === undefined) whole.push(view);
+								else yield* sent(conn, moved);
 							}
-							for (const view of [...full, ...again]) fallback.add(view);
-							yield* answer(conn, again, arrivals, shared, b, undefined, flushV);
+							for (const view of whole) fallback.add(view);
+							yield* answer(conn, whole, b, shared, { arrivals, cacheAtVersion: flushV });
 						}),
 					{ concurrency: 'unbounded', discard: true }
 				);
 				// Only the connections these models' views are on hear of the version, so an idle one sleeps; whoever wrote hears
 				// of it by `reached`.
-				yield* Effect.forEach(interested.keys(), hear, {
-					concurrency: 'unbounded',
-					discard: true
-				});
+				const position: Frame = { t: 'v', v: routed },
+					positionBytes = jsonBytes(position);
+				for (const conn of interested.keys())
+					yield* sent(conn, hear(conn, position, positionBytes));
 				for (const view of fallback) view.conservative = true;
 				conservative += fallback.size;
 				yield* Effect.logDebug(
@@ -1407,13 +1474,12 @@ export const liveHub = (
 				while (true) {
 					const work = yield* Queue.take(lane);
 					if (work._tag === 'Barrier') yield* Deferred.succeed(work.done, undefined);
-					else if (work._tag === 'Reached')
-						yield* Effect.forEach(
-							[...conns.values()].filter((conn) => actor_ref(conn.authority.actor) === work.actor),
-							hear,
-							{ concurrency: 'unbounded', discard: true }
-						);
-					else
+					else if (work._tag === 'Reached') {
+						const position: Frame = { t: 'v', v: routed },
+							bytes = jsonBytes(position);
+						for (const conn of [...(byActor.get(work.actor) ?? [])])
+							yield* sent(conn, hear(conn, position, bytes));
+					} else
 						yield* flush().pipe(
 							Effect.catchDefect((defect) =>
 								Effect.logError('Live routing failed. Clients will reconnect.', defect).pipe(
@@ -1481,8 +1547,8 @@ export const liveHub = (
 						const changed = changedColumns(row);
 						if (
 							row.model === 'sys_user' &&
-							(!same(row.old?.['name'], row.new?.['name']) ||
-								!same(row.old?.['email'], row.new?.['email']))
+							(!jsonEqual(row.old?.['name'], row.new?.['name']) ||
+								!jsonEqual(row.old?.['email'], row.new?.['email']))
 						) {
 							// Any view may render user display names or emails; fail-closed by invalidating commit log.
 							allInvalidated = true;
@@ -1516,11 +1582,13 @@ export const liveHub = (
 						commitLog = appendCommitLog(commitLog, v, logCaptures);
 					}
 				}
-				const rows = Map.groupBy(stored, (row) => row.model);
-				const stale = (on: Depends) =>
-					[...on.models].some((model) => rows.get(model)?.some((row) => touches(on, row)) === true);
-				for (const [key, entry] of snapshotCache) if (stale(entry)) cacheDelete(key);
-				for (const [key, entry] of inflight) if (stale(entry)) inflight.delete(key);
+				for (const [model, rows] of Map.groupBy(stored, (row) => row.model)) {
+					const stale = (on: Depends | undefined) =>
+						on !== undefined && rows.some((row) => touches(on, row));
+					for (const key of cachedBy.get(model) ?? [])
+						if (stale(snapshotCache.get(key))) cacheDelete(key);
+					for (const [key, entry] of inflight) if (stale(entry)) inflight.delete(key);
+				}
 				pending.push(...stored.map((row) => ({ captured: row, version: v })));
 				queue();
 				return v;
@@ -1545,18 +1613,15 @@ export const liveHub = (
 								told: routed,
 								views: new Map(),
 								scope,
-								send: (frame, taken) =>
-									Effect.suspend(() => {
-										const bytes = bytesOf(JSON.stringify(frame));
-										if (
-											queuedBytes + bytes > LIVE.connectionQueueBytes ||
-											!Queue.offerUnsafe(frames, { frame, bytes, taken })
-										)
-											// A skipped delta would invalidate every later one. Reconnect for a new snapshot.
-											return disconnect(id, true);
-										queuedBytes += bytes;
-										return Effect.void;
-									}),
+								send: (frame, bytes, taken) => {
+									if (
+										queuedBytes + bytes > LIVE.connectionQueueBytes ||
+										!Queue.offerUnsafe(frames, { frame, bytes, taken })
+									)
+										return false;
+									queuedBytes += bytes;
+									return true;
+								},
 								end: (discard) => {
 									Queue.endUnsafe(frames);
 									if (discard) Queue.shutdownUnsafe(frames);
@@ -1567,7 +1632,8 @@ export const liveHub = (
 								if (oldest !== undefined) yield* disconnect(oldest, true);
 							}
 							conns.set(id, conn);
-							yield* conn.send({ t: 'hello', conn: id, v: routed, epoch: hubEpoch });
+							enlist(conn);
+							yield* sent(conn, say(conn, { t: 'hello', conn: id, v: routed, epoch: hubEpoch }));
 							yield* Effect.addFinalizer(() => disconnect(id));
 							return Stream.fromQueue(frames).pipe(
 								Stream.map(({ frame, bytes, taken }) => {
@@ -1598,9 +1664,18 @@ export const liveHub = (
 							FuselageError.make('not_found', 'admission', 'the live connection is gone')
 						);
 					}
-					const plan = yield* compiler.compile(view.read, conn.authority);
 					const b = yield* bindings;
-					const reads = yield* viewReads(catalog, view.read, conn.authority, b);
+					const made = yield* subjectOf(view.read, conn.authority, b);
+					const asked = view.permissions;
+					const permissions: Judging | undefined =
+						asked === undefined
+							? undefined
+							: { ...asked, judged: UNJUDGED, wake: yield* Queue.sliding<void>(1) };
+					// it may have ended while its read was compiled: a view held for it would never be released
+					if (conns.get(connId) !== conn)
+						return yield* Effect.fail(
+							FuselageError.make('not_found', 'admission', 'the live connection is gone')
+						);
 					if (!conn.views.has(id) && conn.views.size >= LIVE.perConnection)
 						return yield* Effect.fail(
 							FuselageError.make(
@@ -1609,33 +1684,19 @@ export const liveHub = (
 								`a connection holds at most ${LIVE.perConnection} live views`
 							)
 						);
-					yield* drop(conn, id);
-					const asked = view.permissions;
+					dropView(conn, id);
+					const subject = subjects.get(made.key) ?? made;
 					const state: View = {
-						read: view.read,
-						known: view.known,
-						permissions:
-							asked === undefined
-								? undefined
-								: {
-										...asked,
-										judged: new Map<string, Json>(),
-										wake: yield* Queue.sliding<void>(1)
-									},
 						id,
-						plan,
-						reads,
-						columns: reach(plan, reads),
-						snapshots: new Map<string, ReadSnapshot>(),
+						subject,
+						known: view.known,
+						held: undefined,
 						readVersion: 0,
 						bytes: 0,
-						valueBytes: 0,
-						value: undefined,
-						arrivalsAfter: undefined
+						arrivalsAfter: undefined,
+						permissions
 					};
-					conn.views.set(id, state);
-					index(conn, state);
-					const { permissions } = state;
+					hold(conn, state);
 					if (permissions !== undefined)
 						yield* Stream.fromQueue(permissions.wake).pipe(
 							Stream.runForEach(() => Effect.andThen(written, judgeRows(conn, id))),
@@ -1644,17 +1705,12 @@ export const liveHub = (
 					const at = v;
 					syncToday(b.today);
 					// a registration naming the image it holds is answered from the cache too: `put` says `same` when it still is
-					const cacheable = !hasClockPred(view.read, conn.authority, plan.models);
+					const { cacheable } = subject;
 					if (cacheable) {
-						const sKey = scopeKey(catalog, conn.authority, view.read, plan.models, manifest);
-						const cached = cacheGet(`${sKey}\u0000${canonical(view.read)}`, b.today);
+						const cached = cacheGet(subject.key, b.today);
 						if (cached !== undefined) {
-							const expected = ++state.readVersion;
-							yield* put(conn, state, {
-								value: cached.answer.ok,
-								expected,
-								snapshots: cached.answer.snapshots
-							});
+							const read = { _tag: 'Read', held: cached.answer } as const;
+							yield* sent(conn, put(conn, state, read, ++state.readVersion, undefined));
 							state.arrivalsAfter = v;
 							return;
 						}
@@ -1669,30 +1725,36 @@ export const liveHub = (
 								sinceV: view.since_v,
 								today: b.today,
 								identityEpoch,
-								models: plan.models,
-								columns: state.columns
+								models: subject.plan.models,
+								columns: subject.columns
 							});
 							if (catchUp.kind === 'unchanged') {
 								state.known = undefined;
-								yield* conn.send({
-									t: 'same',
-									view: state.id,
-									v: Math.max(routed, at),
-									known: view.known
-								});
+								yield* sent(
+									conn,
+									say(conn, {
+										t: 'same',
+										view: state.id,
+										v: Math.max(routed, at),
+										known: view.known
+									})
+								);
 								state.arrivalsAfter = v;
 								return;
 							}
 						}
 					}
-					const prefix = cacheable ? `${at}\u0000${b.today}\u0000` : `${at}\u0000${b.now}\u0000`;
-					yield* answer(conn, [state], undefined, inflight, b, prefix, cacheable ? at : undefined);
+					yield* answer(conn, [state], b, inflight, {
+						prefix: `${at}\u0000${cacheable ? b.today : b.now}\u0000`,
+						cacheAtVersion: cacheable ? at : undefined
+					});
 					state.arrivalsAfter = v;
 				}),
-				drop: (connId, id) => {
-					const conn = conns.get(connId);
-					return conn === undefined ? Effect.void : drop(conn, id);
-				},
+				drop: (connId, id) =>
+					Effect.sync(() => {
+						const conn = conns.get(connId);
+						if (conn !== undefined) dropView(conn, id);
+					}),
 
 				publish(captured: readonly Captured[]): number {
 					if (captured.length === 0) return v;
@@ -1726,38 +1788,36 @@ export const liveHub = (
 					const conn = conns.get(connId);
 					if (conn === undefined) return;
 					commitLog = invalidateCommitLog(commitLog);
+					delist(conn);
 					conn.authority = authority;
+					enlist(conn);
 					const views: View[] = [];
 					const b = yield* bindings;
 					for (const previous of [...conn.views.values()]) {
-						const plan = yield* compiler.compile(previous.read, authority);
-						const reads = yield* viewReads(catalog, previous.read, authority, b);
-						unindex(previous);
+						const made = yield* subjectOf(previous.subject.read, authority, b);
+						if (conn.views.get(previous.id) !== previous) continue;
+						release(previous);
 						const view: View = {
 							...previous,
-							reads,
-							columns: reach(plan, reads),
+							subject: subjects.get(made.key) ?? made,
 							permissions:
 								previous.permissions === undefined
 									? undefined
-									: { ...previous.permissions, judged: new Map<string, Json>() },
-							value: undefined,
-							known: undefined,
-							snapshots: new Map<string, ReadSnapshot>(),
-							plan
+									: { ...previous.permissions, judged: UNJUDGED },
+							held: undefined,
+							known: undefined
 						};
-						conn.views.set(view.id, view);
-						index(conn, view);
+						hold(conn, view);
 						views.push(view);
 					}
-					yield* answer(conn, views, undefined, new Map());
+					yield* answer(conn, views, b, new Map());
 				}),
 				close: Effect.fn('Live.close')(function* (release: string) {
 					cacheClear();
 					inflight.clear();
 					commitLog = invalidateCommitLog(commitLog, { epoch: `closed:${release}` });
 					for (const conn of [...conns.values()]) {
-						yield* conn.send({ t: 'close', release });
+						yield* sent(conn, say(conn, { t: 'close', release }));
 						yield* disconnect(conn.id);
 					}
 				})

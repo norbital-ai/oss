@@ -9,20 +9,13 @@ import { UI_ZH } from '../src/i18n-zh.ts';
 import type { DateMatrixProps } from '../src/date-matrix/DateMatrix.svelte';
 import { element } from './elements.ts';
 import { browser } from './view-fixture.ts';
+import { settle } from './settle.ts';
 
-const { flushSync, mount, tick, unmount } = await import('svelte');
+const { mount, unmount } = await import('svelte');
 const { default: DateMatrix } = await import('../src/date-matrix/DateMatrix.svelte');
 const { toasts } = await import('../src/toast/toast.svelte.ts');
 
 const mounted: (() => Promise<void>)[] = [];
-const settle = async () => {
-	for (let i = 0; i < 4; i++) {
-		flushSync();
-		await tick();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-	}
-	flushSync();
-};
 // a toast another file's test left outlives it in a shared worker
 beforeEach(() => void toasts.splice(0));
 afterEach(async () => {

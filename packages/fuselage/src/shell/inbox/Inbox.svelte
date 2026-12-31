@@ -275,7 +275,8 @@
 		of={ongoing}
 		key="approvals"
 		toolbar={{ title: t('Ongoing'), export: true }}
-		on_open={(r) => (r.named === null ? open_record(r.model, r.record) : on_request(r.id))}
+		on_open={(r) =>
+			r.named === null ? open_record(r.model, r.record, { approval: r.id }) : on_request(r.id)}
 		columns={[
 			{ field: 'record', label: t('Record'), cell: record_ },
 			{ field: 'of', label: t('Record type') },
@@ -303,7 +304,8 @@
 		of={completed}
 		key="approvals_completed"
 		toolbar={{ title: t('Completed'), export: true }}
-		on_open={(r) => (r.named === null ? open_record(r.model, r.record) : on_request(r.id))}
+		on_open={(r) =>
+			r.named === null ? open_record(r.model, r.record, { approval: r.id }) : on_request(r.id)}
 		columns={[
 			{ field: 'record', label: t('Record'), cell: record_ },
 			{ field: 'of', label: t('Record type') },

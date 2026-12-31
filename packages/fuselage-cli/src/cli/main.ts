@@ -105,7 +105,8 @@ const watching = (dir: string) =>
 /**
  * `fuselage build`: the release, built once in the template's CI and run unchanged in every environment.
  *
- * Writes `.norbital/bundle/` (manifest, guest, client and server pages, assets, migrations: what a host runs),
+ * Writes `.norbital/bundle/` (manifest, guest, client and server pages, assets, migrations and the `physical.json`
+ * derived from them: what a host runs),
  * `.norbital/source/` (the authored tree, which Studio uses to verify customer changes), `.norbital/seed/<pack>/`
  * (`base` from `seed/public/`, which a release carries) and, last,
  * `.norbital/release.json` naming each part's SHA-256 digest (over its file tree, `*.map` excluded), so a reader that
@@ -113,13 +114,19 @@ const watching = (dir: string) =>
  * packs; unchanged public page graphs reuse `.norbital/cache/pages`. No type check (`fuselage check` owns it).
  *
  * Schema: when the declared schema changed it generates the next editable SQL migration under `migrations/`, then
- * replays the whole history on a fresh database and compares the physical schema with the declaration. Commit the SQL,
- * `snapshot.json`, `migrations.lock.json` and `physical.json` together. A destructive step needs its acceptance line; a
+ * replays the history on a fresh database and compares the physical schema with the declaration. Commit the SQL,
+ * `snapshot.json` and `migrations.lock.json` together. A destructive step needs its acceptance line; a
  * build that would generate an unaccepted one writes nothing (`FUSELAGE_ACCEPT_DESTRUCTIVE=1` generates it accepted). Hand
  * edits to generated SQL are kept as long as replay still equals the declaration; a `-- check: <name>` line followed
  * by one `SELECT` is a post-condition that fails the file (SQLSTATE `BM005`) when it returns a row. Each file runs in
  * one transaction under the host's lock (5 s) and statement (15 s) timeouts; `CONCURRENTLY` is refused, and a backfill
  * past that budget must be reshaped.
+ *
+ * `--squash=<name>` replaces every migration the lock holds, data steps included, with one baseline of its snapshot's
+ * schema under `migrations/squashes/`, once both leave a fresh database with the same definitions and the replaced files
+ * leave no rows. Their SQL is deleted; the lock keeps every file's name and checksum, so a database that ran them all is
+ * accepted as it is, and one still missing any is refused, naming the file: release them to every database first. A
+ * migration this build generates follows the baseline as its own file.
  *
  * Exit 0 ok, 1 author errors, 2 tool failure.
  */
@@ -131,7 +138,7 @@ const buildCommand = Command.make(
 		squash: Flag.String('squash').pipe(
 			Flag.optional,
 			Flag.withDescription(
-				'verify a fresh-database schema prefix baseline (name: lowercase letters, digits, _), archiving the originals under migrations/archive/ and retaining any procedural/data or checked suffix; commit migrations/archive/, migrations/squashes/ and the lock'
+				'replace every migration with one verified baseline (name: lowercase letters, digits, _), once every database has run them all: their SQL is deleted and the lock keeps their checksums; commit migrations/ whole'
 			)
 		),
 		platform: Flag.String('platform').pipe(

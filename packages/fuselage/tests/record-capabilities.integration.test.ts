@@ -25,6 +25,7 @@ import { exposure } from '../src/engine/access/exposure.ts';
 import type { RecordParentContext } from '../src/protocol/record-contracts.ts';
 import { act_one } from './support/act-one.ts';
 import { with_each } from './support/guest-each.ts';
+import { required } from './support/required.ts';
 
 const bindings = { now: NOW, today: TODAY, tz: 'UTC' };
 const FALSE = { t: 'const', value: false } as const;
@@ -40,10 +41,6 @@ const checks = (verdict: () => Json, calls: Invocation[] = []): Partial<WriteEng
 			})
 	})
 });
-const required = <T>(value: T | undefined): T => {
-	if (value === undefined) throw new Error('fixture value missing');
-	return value;
-};
 /** A pooled database for the capability reads. */
 const setup = () =>
 	Effect.flatMap(TestDb.open(manifest), (pg) => withDb(TenantDb.typed(PgliteDb.make(pg))));

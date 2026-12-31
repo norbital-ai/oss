@@ -1,7 +1,8 @@
 import './dom.ts';
-import { createRawSnippet, flushSync, mount, tick, unmount } from 'svelte';
+import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { AccessFrame } from '../src/brand/index.ts';
+import { flush as settle } from './settle.ts';
 
 const card = createRawSnippet(() => ({
 	render: () => '<p>Sign in card</p>'
@@ -12,11 +13,6 @@ const labels = {
 	lightMode: 'Switch to light mode',
 	darkMode: 'Switch to dark mode',
 	secureAccess: 'Secure access'
-};
-
-const settle = async () => {
-	await tick();
-	flushSync();
 };
 
 describe('AccessFrame language picker', () => {

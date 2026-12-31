@@ -104,6 +104,7 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 		announce: engine.announce,
 		now,
 		kick: begin,
+		manifest: engine.manifest,
 		sms: transport?.sms !== false
 	});
 	const queue = yield* messageQueue({ db, commit, now, start: begin });

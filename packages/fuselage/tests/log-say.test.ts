@@ -156,6 +156,17 @@ it('says what a connection did, in counts a person reads, and what became of wha
 		record: { model: 'orders', id: 'o1' }
 	});
 	expect(
+		line(
+			'connection.notice_undelivered',
+			{ ...KIS, error: "'Daily report' was not sent to Ana: this connection is paused." },
+			'error'
+		)
+	).toEqual([
+		'Accounts',
+		'A notification was not delivered',
+		"'Daily report' was not sent to Ana: this connection is paused."
+	]);
+	expect(
 		line('connection.changed', {
 			...KIS,
 			by: 'person',

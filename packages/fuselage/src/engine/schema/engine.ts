@@ -69,6 +69,13 @@ const PLATFORM_DATA: readonly {
 		table: 'sys_notification',
 		column: 'source',
 		sql: `update "sys_notification" set "source" = 'workspace' where "id" like 'event:%' or "id" like 'alert:%'`
+	},
+	// A connection a notice already went out on keeps carrying notices; the per-connection delivery rows it left
+	// (no member) go, since each member's own notice now holds its deliveries.
+	{
+		table: 'sys_integration',
+		column: 'notifies',
+		sql: `with carried as (delete from "sys_notification" where "member" is null returning "recipient" ->> 'channel' as channel) update "sys_integration" set "notifies" = true where "id" in (select channel from carried)`
 	}
 ];
 export const platform_data_objects = (tables: SchemaSpec['tables']): readonly SchemaObject[] =>
@@ -230,19 +237,46 @@ const REGISTRY = (): readonly Private[] => [
 	{
 		name: 'fus_notification_preferences',
 		rank: 'table',
-		why: "a member's transactional notification channel (email or SMS) and whether approval requests, workspace alerts, and bulletin ticket updates reach them there",
+		why: "the channels switched on for a member's notices beyond the inbox (email, SMS, a workspace connection): one row each, set by the member or an administrator",
 		sql: [
-			`create table if not exists fus_notification_preferences (member text primary key references sys_user(id) on delete cascade, channel text not null default 'email' check (channel in ('email', 'sms')), approvals boolean not null default true, alerts boolean not null default true, bulletin boolean not null default true, updated_at timestamptz not null default now())`,
-			`alter table fus_notification_preferences add column if not exists bulletin boolean not null default true`,
-			`alter table fus_notification_preferences alter column bulletin set default true`
+			`create table if not exists fus_notification_preferences (member text not null references sys_user(id) on delete cascade, channel text not null, connection text generated always as (nullif(nullif(channel, 'email'), 'sms')) stored references sys_integration(id) on delete cascade, primary key (member, channel))`,
+			// one row per member with one channel and three switches by kind, before 0.0.159: a choice with a kind still on
+			// keeps its channel. A table from before a kind existed has no column for it, and nothing was on there.
+			`do $$ begin
+	if exists (select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'fus_notification_preferences' and column_name = 'approvals') then
+		alter table fus_notification_preferences
+			add column if not exists alerts boolean not null default false,
+			add column if not exists bulletin boolean not null default false;
+		delete from fus_notification_preferences where not (approvals or alerts or bulletin);
+		alter table fus_notification_preferences
+			drop constraint fus_notification_preferences_pkey,
+			drop constraint if exists fus_notification_preferences_channel_check,
+			alter column channel drop default,
+			drop column approvals, drop column alerts, drop column bulletin,
+			add column connection text generated always as (nullif(nullif(channel, 'email'), 'sms')) stored references sys_integration(id) on delete cascade,
+			add primary key (member, channel);
+	end if;
+end $$`,
+			'alter table fus_notification_preferences drop column if exists updated_at'
 		]
+	},
+	{
+		name: 'fus_channel_link',
+		rank: 'table',
+		why: "a member's own account on a workspace chat connection, linked by sending its code there: the platform's id for them, which no person types",
+		sql: [
+			'create table if not exists fus_channel_link (member text not null references sys_user(id) on delete cascade, integration text not null references sys_integration(id) on delete cascade, handle text not null, linked_at timestamptz not null default now(), primary key (member, integration), unique (integration, handle))',
+			'create table if not exists fus_channel_link_code (code text primary key, member text not null references sys_user(id) on delete cascade, integration text not null references sys_integration(id) on delete cascade, expires_at timestamptz not null, unique (member, integration))'
+		],
+		tables: ['fus_channel_link', 'fus_channel_link_code']
 	},
 	{
 		name: 'fus_conversation_notify',
 		rank: 'table',
 		why: 'per-run Norbius completion/confirmation notification subscriptions, consumed once when the running turn settles',
 		sql: [
-			`create table if not exists fus_conversation_notify (conversation text not null references sys_conversation(id) on delete cascade, member text not null references sys_user(id) on delete cascade, channel text not null check (channel in ('email', 'sms')), created_at timestamptz not null default now(), primary key (conversation, member))`
+			`create table if not exists fus_conversation_notify (conversation text not null references sys_conversation(id) on delete cascade, member text not null references sys_user(id) on delete cascade, created_at timestamptz not null default now(), primary key (conversation, member))`,
+			'alter table fus_conversation_notify drop column if exists channel'
 		]
 	},
 	{

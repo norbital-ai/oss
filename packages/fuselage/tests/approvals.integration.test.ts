@@ -18,6 +18,7 @@ import { inbox } from '../src/shell/inbox/data.ts';
 import { inboxRequests, inboxSql } from '../src/engine/approvals/inbox.ts';
 import { one_act } from './support/act-one.ts';
 import { teams_sql } from './support/teams.ts';
+import { required } from './support/required.ts';
 
 const TEAMS = {
 	requesters: { policies: ['requester'] },
@@ -26,10 +27,6 @@ const TEAMS = {
 	auditors: { policies: ['bystander'] }
 };
 
-const required = <A>(value: A | undefined): A => {
-	if (value === undefined) throw new Error('Missing approval fixture value.');
-	return value;
-};
 const ApprovalSearch = Schema.Struct({
 	rows: Schema.Array(
 		Schema.StructWithRest(

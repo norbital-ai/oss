@@ -11,6 +11,7 @@ import { program } from '../../fuselage-cli/src/test/guest.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import type { Json } from '../src/decl/values.ts';
 import { manifest as base } from './write-fixture.ts';
+import { required } from './support/required.ts';
 
 const manifest: EngineManifest = {
 	...base,
@@ -98,10 +99,6 @@ const Conflict = Schema.Struct({
 	kind: Schema.Literal('conflict'),
 	records: Schema.Array(Schema.Json)
 });
-const required = <A>(value: A | undefined): A => {
-	if (value === undefined) throw new Error('Missing fingerprint fixture row');
-	return value;
-};
 const fixture = () =>
 	Effect.gen(function* () {
 		let armed = false,

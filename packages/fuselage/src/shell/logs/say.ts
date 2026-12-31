@@ -169,6 +169,8 @@ export function say(
 					),
 					detail: text('error') || null
 				};
+			case 'connection.notice_undelivered':
+				return { text: t('A notification was not delivered'), detail: text('error') || null };
 			case 'connection.webhook':
 				return { text: t('The other side sent an update') };
 			case 'connection.webhook_failed':

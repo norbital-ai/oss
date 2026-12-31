@@ -23,11 +23,7 @@ const decodeRestart = Schema.decodeUnknownEffect(RestartChat);
 const decodeNotify = Schema.decodeUnknownOption(
 	Schema.Union([
 		Schema.Struct({ subscribed: Schema.Literal(false) }),
-		Schema.Struct({
-			subscribed: Schema.Literal(true),
-			channel: Schema.Literals(['email', 'sms']),
-			destination: Schema.String
-		})
+		Schema.Struct({ subscribed: Schema.Literal(true), channels: Schema.Array(Schema.String) })
 	])
 );
 
@@ -458,12 +454,15 @@ export class Chat {
 							toast.info(t('Completion notification cancelled.'));
 							return;
 						}
-						const { channel, destination } = told.value;
-						const words =
-							channel === 'sms'
-								? t('We’ll text {destination} when Norbius finishes or needs you.')
-								: t('We’ll email {destination} when Norbius finishes or needs you.');
-						toast.success(words.replace('{destination}', destination));
+						// the channels switched on in their Notifications settings; the bell turns none on
+						const channels = told.value.channels.map((channel) => t(channel)).join(', ');
+						toast.success(
+							channels === ''
+								? t('We’ll notify you here when Norbius finishes or needs you.')
+								: t(
+										'We’ll notify you here and on {channels} when Norbius finishes or needs you.'
+									).replace('{channels}', channels)
+						);
 					}
 				}),
 				Effect.ensuring(

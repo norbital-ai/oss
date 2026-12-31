@@ -9,7 +9,10 @@ import { Effect, FileSystem, Schema } from 'effect';
 import { scratchPath } from '../../../scripts/lib/scratch.ts';
 import { prepare_migrations } from '../src/compiler/migrations.ts';
 import { TestDb } from '../src/test/database.ts';
-import { apply_migrations, read_migrations } from '../../fuselage/src/engine/schema/migrations.ts';
+import {
+	apply_migrations,
+	read_migrations as read_history
+} from '../../fuselage/src/engine/schema/migrations.ts';
 import { PgliteDb } from '@norbital-ai/host-api/node';
 import { TenantDb, type TenantDbShape } from '../../fuselage/src/engine/db/tenant-db.ts';
 import type { EngineManifest } from '../../fuselage/src/engine/manifest.ts';
@@ -45,6 +48,9 @@ const after: EngineManifest = {
 		}
 	}
 };
+/** A source's history with the definitions its last proof derived, as a release carries both. */
+const read_migrations = (source: string) =>
+	read_history(source, join(source, '..', '.norbital', 'cache', 'physical.json'));
 const Names = Schema.Struct({ name: Schema.String });
 const Count = Schema.Struct({ n: Schema.Number });
 

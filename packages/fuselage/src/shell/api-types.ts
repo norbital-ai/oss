@@ -63,6 +63,8 @@ import {
 	EngineActorSchema,
 	InstanceMessage,
 	NoticeRow,
+	NotificationChannels,
+	type NotificationLinkCode,
 	RunTriggerViewSchema
 } from '../protocol/schema.ts';
 import { ApprovalViewSchema } from '../protocol/approval-view.ts';
@@ -381,17 +383,8 @@ export const ShellBootAnswer: Schema.Decoder<ShellBoot> = Schema.Struct({
 	personal_connections: Schema.optionalKey(Strings),
 	browser_sign_ins: Optional,
 	push: NullableString,
-	notifications: Schema.optionalKey(
-		Schema.Struct({
-			channel: Schema.Literals(['email', 'sms']),
-			approvals: Schema.Boolean,
-			alerts: Schema.optionalKey(Schema.Boolean),
-			bulletin: Schema.Boolean,
-			email: NullableString,
-			phone: NullableString,
-			sms_available: Schema.Boolean
-		})
-	),
+	/** A staff member's notification channels (`NotificationChannels`); nobody else has any. */
+	notifications: Schema.optionalKey(NotificationChannels),
 	visitor: Schema.NullOr(Schema.Struct({ app: Schema.String, site_key: Optional })),
 	catalog: Schema.Record(Schema.String, ModelExposureSchema),
 	read_catalog: ReadCatalog,
@@ -525,12 +518,7 @@ export const SettingsNowAnswer: Schema.Decoder<SettingsNow> = Schema.Struct({
 	),
 	disabled_automations: Schema.Array(Schema.String)
 });
-export const NoticeChoiceAnswer: Schema.Decoder<NoticeChoice> = Schema.Struct({
-	channel: Schema.Literals(['email', 'sms']),
-	approvals: Schema.Boolean,
-	alerts: Schema.Boolean,
-	bulletin: Schema.Boolean
-});
+export const NoticeChoiceAnswer: Schema.Decoder<NoticeChoice> = NotificationChannels;
 export const SignInMethodsAnswer: Schema.Decoder<SignInMethods> = Schema.Struct({
 	email: Schema.Boolean,
 	phone: Schema.Boolean,
@@ -711,6 +699,10 @@ export type ShellApi = {
 	/** Which failures administrators hear of, and the month's AI spend (admin only). */
 	alerts(): Call<WorkspaceAlertsState>;
 	save_alerts(settings: WorkspaceAlerts): Call<WorkspaceAlerts>;
+	/** A staff member's notification channels: the caller's own, or `member`'s for an administrator (People). */
+	notification_channels(member?: string): Call<NoticeChoice>;
+	/** The code the caller sends to notifying connection `channel` from their own chat app, to link their account there. */
+	link_channel(channel: string): Call<NotificationLinkCode>;
 	/** An integration instance's host verbs (`/__fuselage/integrations/<instance>/…`). */
 	integration(instance: string): ReturnType<typeof integration_client>;
 	/** Every definition with the providers this host offers for it: the envoys' channels. */

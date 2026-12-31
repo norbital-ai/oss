@@ -3,17 +3,12 @@ import assert from 'node:assert/strict';
 import { it } from '@effect/vitest';
 import { Deferred, Effect, Layer, ManagedRuntime, Stream } from 'effect';
 import { browser, streamSource } from './view-fixture.ts';
+import { settle } from './settle.ts';
 const { mount_edge, running_fibers } = await import('../src/effect/index.ts');
-const { flushSync, mount, tick, unmount } = await import('svelte');
+const { mount, unmount } = await import('svelte');
 const { default: QueryHarness } = await import('./query-harness.svelte');
 const { default: LiveHarness } = await import('./query-live-harness.svelte');
 const { reactive } = await import('./kit-state.svelte.js');
-const settle = async () => {
-	flushSync();
-	await tick();
-	await new Promise<void>((resolve) => setTimeout(resolve, 0));
-	flushSync();
-};
 const edge = () =>
 	Effect.acquireRelease(
 		Effect.sync(() => mount_edge(ManagedRuntime.make(Layer.empty))),

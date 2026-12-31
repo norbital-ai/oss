@@ -10,7 +10,8 @@ import { it, afterEach, vi } from '@effect/vitest';
 import { viewFixture, jsonArray, jsonRecord, browser, type ViewScript } from './view-fixture.ts';
 import type { Json } from '@norbital-ai/store';
 import type { KindsHost } from '../src/kinds/context.ts';
-const { flushSync, mount, tick, unmount } = await import('svelte');
+import { settle } from './settle.ts';
+const { flushSync, mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./section-harness.svelte');
 const { default: RecordHarness } = await import('./view-harness.svelte');
 const { default: RecordShell } = await import('../src/record/RecordShell.svelte');
@@ -50,14 +51,6 @@ const catalog = {
 		}
 	}
 } satisfies NonNullable<KindsHost['catalog']>;
-const settle = async () => {
-	for (let i = 0; i < 5; i++) {
-		flushSync();
-		await tick();
-		await new Promise((r) => setTimeout(r, 0));
-	}
-	flushSync();
-};
 const mounted: (() => Promise<void>)[] = [];
 afterEach(async () => {
 	for (const close of mounted.splice(0).reverse()) await close();

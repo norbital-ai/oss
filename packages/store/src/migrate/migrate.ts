@@ -9,6 +9,9 @@
 //
 // Verify makes an edited file safe: replay every file on a scratch database, build the schema itself on another, and
 // compare what the two hold (`introspect`); and the snapshot must be the schema the code declares.
+//
+// A squash retires files: one baseline's SQL stands for them, and the lock keeps each one's name and checksum, so a
+// database that ran them is still known by its ledger and never asked to run anything again.
 import { Effect, Predicate, Result, Schema } from 'effect';
 import { q as ident, literal as lit } from '../sql.ts';
 import * as Base64 from 'effect/encoding/Base64';
@@ -25,11 +28,13 @@ import {
 	classifyPhysicalState,
 	parseMigrationBlocks,
 	parseMigrationNumber,
+	provedPrefixes,
 	resolveAppliedPrefix,
 	validateLockDigests,
 	validateMigrationSequence,
 	validateStepBlocks,
-	type MigrationBlock
+	type MigrationBlock,
+	type SquashBaselineEntry
 } from './migrate.kernel.ts';
 
 type Fx<A> = Effect.Effect<A, StoreError>;
@@ -46,7 +51,11 @@ export const AppliedRow = /*#__PURE__*/ Schema.Struct({
 	name: Schema.String,
 	checksum: Schema.String
 });
-/** A verified alternative for one exact, immutable prefix. Originals remain available for databases partway through it. */
+/**
+ * One squash: `file` is the baseline whose SQL stands for `replaces`, the whole history up to it, retired by name and
+ * checksum. `archive` is the digest of that list, and `proof` the definitions both replays made. A lock lists its
+ * receipts oldest first; only the last one's SQL, and the files after it, are still needed.
+ */
 export const SquashReceipt = /*#__PURE__*/ (() =>
 	Schema.Struct({
 		file: Schema.String,
@@ -56,7 +65,10 @@ export const SquashReceipt = /*#__PURE__*/ (() =>
 		proof: Schema.String
 	}))();
 export type SquashReceipt = typeof SquashReceipt.Type;
-/** `migrations.lock.json`: each file's checksum as last generated or verified, and the snapshot's. */
+/**
+ * `migrations.lock.json`: the snapshot's checksum, and each file's as last generated or verified, retired ones included;
+ * `physical` is the hash of the definitions each prefix leaves, by the name its ledger ends at.
+ */
 export const MigrationLock = /*#__PURE__*/ (() =>
 	Schema.Struct({
 		snapshot: Schema.String,
@@ -244,20 +256,21 @@ export const read_lock = (text: string): Fx<MigrationLock> =>
 		)
 	);
 export type MigrationProofs = Pick<MigrationLock, 'squashes' | 'physical'>;
-export const lock_of = (
-	snapshot: string,
-	files: readonly MigrationFile[],
-	proofs: MigrationProofs = {}
-): string =>
+const lockText = (snapshot: string, history: readonly Applied[], proofs: MigrationProofs): string =>
 	`${JSON.stringify(
 		{
 			snapshot: sha256_hex(snapshot),
-			files: Object.fromEntries(files.map((f) => [f.name, checksum_of(f)])),
+			files: Object.fromEntries(history.map(({ name, checksum }) => [name, checksum])),
 			...proofs
 		},
 		null,
 		'\t'
 	)}\n`;
+export const lock_of = (
+	snapshot: string,
+	files: readonly MigrationFile[],
+	proofs: MigrationProofs = {}
+): string => lockText(snapshot, appliedOf(files), proofs);
 
 type Block = MigrationBlock;
 /** A file's steps as its markers say, each with whether it carries its accept line. */
@@ -654,51 +667,42 @@ export const check_file_with = /*#__PURE__*/ (() =>
 /** A file a database may run: named in order, and every destructive step accepted. */
 export const check_file = (file: MigrationFile) => check_file_with(file);
 
-const orderedFiles = /*#__PURE__*/ (() =>
-	Effect.fn('Store.orderedMigrations')(function* (
-		files: readonly MigrationFile[],
-		options?: { readonly allowSecurityDefiner?: boolean }
-	) {
-		const seq = validateMigrationSequence(files.map((f) => f.name));
-		const byName = new Map(files.map((f) => [f.name, f]));
-		if (!seq.ok) {
-			if (seq.reason === 'invalid_name')
-				return yield* refuse(
-					'migration_invalid',
-					`'${seq.name}' is not NNNN_<name>.sql starting at 0001`
-				);
-			const ordered = [...files].sort((a, b) => number(a.name) - number(b.name));
-			for (const [i, file] of ordered.entries()) {
-				yield* check_file_with(file, options);
-				if (number(file.name) !== i + 1)
-					return yield* refuse(
-						'migration_invalid',
-						`migrations are numbered from 0001 without gaps; ${file.name} is not ${i + 1}`
-					);
-			}
-			return yield* refuse(
-				'migration_invalid',
-				`migrations are numbered from 0001 without gaps; ${seq.name} is not ${seq.expected}`
-			);
-		}
-		const ordered: MigrationFile[] = [];
-		for (const name of seq.ordered) {
-			const file = byName.get(name);
-			if (file === undefined) continue;
-			yield* check_file_with(file, options);
-			ordered.push(file);
-		}
-		return ordered;
-	}))();
-
 const appliedOf = (files: readonly MigrationFile[]): Applied[] =>
 	files.map((file) => ({ name: file.name, checksum: checksum_of(file) }));
-/** Identifies the exact original prefix, including its order, filenames and immutable SQL checksums. */
-export const archive_of = (files: readonly MigrationFile[]): string =>
-	sha256_hex(canonical(appliedOf(files)));
+/** The whole history in order: the files whose SQL is here, checked, and those `retired` stands in for. */
+const orderedHistory = /*#__PURE__*/ (() =>
+	Effect.fn('Store.orderedMigrations')(function* (
+		files: readonly MigrationFile[],
+		retired: readonly Applied[],
+		options?: { readonly allowSecurityDefiner?: boolean }
+	) {
+		for (const file of files) yield* check_file_with(file, options);
+		const held = new Set(files.map(({ name }) => name));
+		const history = [...retired.filter(({ name }) => !held.has(name)), ...appliedOf(files)];
+		const seq = validateMigrationSequence(history.map(({ name }) => name));
+		if (!seq.ok)
+			return yield* refuse(
+				'migration_invalid',
+				seq.reason === 'invalid_name'
+					? `'${seq.name}' is not NNNN_<name>.sql starting at 0001`
+					: `migrations are numbered from 0001 without gaps; ${seq.name} is not ${seq.expected}`
+			);
+		const byName = new Map(history.map((entry) => [entry.name, entry]));
+		return seq.ordered.flatMap((name) => byName.get(name) ?? []);
+	}))();
+
+/** Identifies the exact files a squash replaces, including their order, filenames and immutable SQL checksums. */
+export const archive_of = (replaces: readonly Applied[]): string => sha256_hex(canonical(replaces));
 /** A physical proof ignores introspection row order, but includes every distinct schema definition. */
 export const physical_hash = (lines: readonly string[]): string =>
 	sha256_hex(canonical([...new Set(lines)].sort()));
+
+const baselinesOf = (receipts: readonly SquashReceipt[]): readonly SquashBaselineEntry[] =>
+	receipts.map(({ file, checksum, replaces }) => ({
+		file,
+		checksum,
+		replacesCount: replaces.length
+	}));
 
 export type PhysicalDefinitions = Readonly<Record<string, readonly string[]>>;
 const IndexedDefinitions = /*#__PURE__*/ (() =>
@@ -748,8 +752,14 @@ export function physical_definitions_of(definitions: PhysicalDefinitions): strin
 	return `${JSON.stringify({ format, lines: packed, prefixes }, null, '\t')}\n`;
 }
 
-/** Decode committed proofs; hashes still cover the expanded definitions. */
-export const read_physical_definitions = (text: string): Fx<PhysicalDefinitions> =>
+/**
+ * Decode derived definitions; hashes still cover the expanded ones. Given their `lock`, they are refused unless they
+ * hold exactly the prefixes a database it accepts can be at, each as the lock proves it.
+ */
+export const read_physical_definitions = (
+	text: string,
+	lock?: MigrationLock
+): Fx<PhysicalDefinitions> =>
 	Effect.gen(function* () {
 		const file = yield* decodeDefinitions(text).pipe(
 			Effect.mapError((cause) => StoreError.of('migration_changed', 'decode', cause.message))
@@ -780,224 +790,66 @@ export const read_physical_definitions = (text: string): Fx<PhysicalDefinitions>
 			}
 			definitions[name] = lines;
 		}
+		if (lock === undefined) return definitions;
+		const proved = provedPrefixes({
+			ordered: Object.keys(lock.files).sort(),
+			baselines: baselinesOf(lock.squashes ?? [])
+		});
+		if (canonical([...proved].sort()) !== canonical(Object.keys(definitions).sort()))
+			return yield* refuse(
+				'migration_changed',
+				'physical.json does not cover exactly the verified migration prefixes'
+			);
+		for (const [name, lines] of Object.entries(definitions))
+			if (physical_hash(lines) !== lock.physical?.[name])
+				return yield* refuse(
+					'migration_changed',
+					`${name || 'empty history'}: physical definitions differ from the verified lock`
+				);
 		return definitions;
 	});
 
-const isToken = (token: SqlToken | undefined, kind: SqlToken['kind'], text?: string): boolean =>
-	token !== undefined && token.kind === kind && (text === undefined || token.text === text);
-
-const HISTORY_CURRENT_PREFIX: readonly (readonly [SqlToken['kind'], string])[] = [
-	['word', 'update'],
-	['word', 'fus_history_current'],
-	['word', 'set'],
-	['word', 'active'],
-	['symbol', '='],
-	['word', 'false'],
-	['word', 'where'],
-	['word', 'active'],
-	['word', 'and'],
-	['word', 'not'],
-	['symbol', '('],
-	['word', 'model'],
-	['symbol', '='],
-	['word', 'any'],
-	['symbol', '('],
-	['word', 'array'],
-	['symbol', '[']
-];
-
-const HISTORY_CURRENT_SUFFIX: readonly (readonly [SqlToken['kind'], string])[] = [
-	['symbol', ']'],
-	['symbol', ':'],
-	['symbol', ':'],
-	['word', 'text'],
-	['symbol', '['],
-	['symbol', ']'],
-	['symbol', ')'],
-	['symbol', ')']
-];
-
-/** Exact token matcher for engine-generated `fus_history_register` and `fus_history_current` schema metadata steps. */
-function isGeneratedHistorySchemaStatement(statement: readonly SqlToken[]): boolean {
-	// `select fus_history_register('<model>','<json>'::jsonb)`
-	if (
-		statement.length === 10 &&
-		isToken(statement[0], 'word', 'select') &&
-		isToken(statement[1], 'word', 'fus_history_register') &&
-		isToken(statement[2], 'symbol', '(') &&
-		isToken(statement[3], 'literal') &&
-		isToken(statement[4], 'symbol', ',') &&
-		isToken(statement[5], 'literal') &&
-		isToken(statement[6], 'symbol', ':') &&
-		isToken(statement[7], 'symbol', ':') &&
-		isToken(statement[8], 'word', 'jsonb') &&
-		isToken(statement[9], 'symbol', ')')
-	)
-		return true;
-
-	// `update fus_history_current set active=false where active and not (model=any(array[...]::text[]))`
-	const minLen = HISTORY_CURRENT_PREFIX.length + HISTORY_CURRENT_SUFFIX.length;
-	if (statement.length < minLen) return false;
-	for (let i = 0; i < HISTORY_CURRENT_PREFIX.length; i++) {
-		const expected = HISTORY_CURRENT_PREFIX[i];
-		if (expected === undefined || !isToken(statement[i], expected[0], expected[1])) return false;
-	}
-	const suffixStart = statement.length - HISTORY_CURRENT_SUFFIX.length;
-	for (let i = 0; i < HISTORY_CURRENT_SUFFIX.length; i++) {
-		const expected = HISTORY_CURRENT_SUFFIX[i];
-		if (expected === undefined || !isToken(statement[suffixStart + i], expected[0], expected[1]))
-			return false;
-	}
-	const items = statement.slice(HISTORY_CURRENT_PREFIX.length, suffixStart);
-	if (items.length === 0) return true;
-	if (items.length % 2 === 0) return false;
-	for (let i = 0; i < items.length; i++) {
-		if (i % 2 === 0 ? !isToken(items[i], 'literal') : !isToken(items[i], 'symbol', ','))
-			return false;
-	}
-	return true;
-}
-
-/** A baseline may omit DDL history, never row transformations or arbitrary executed SQL. */
+/** What a squash replaces: the whole history from `0001`, in order and without a gap. */
 export const check_squash_sources = /*#__PURE__*/ (() =>
-	Effect.fn('Store.check_squash_sources')(function* (files: readonly MigrationFile[]) {
-		const ordered = yield* orderedFiles(files);
+	Effect.fn('Store.check_squash_sources')(function* (replaces: readonly Applied[]) {
+		const ordered = yield* orderedHistory([], replaces);
 		if (ordered.length === 0)
-			return yield* refuse('migration_invalid', 'a squash needs a nonempty original prefix');
-		for (const file of ordered) {
-			if (blocksOf(file).some((block) => block.klass === 'data'))
-				return yield* refuse(
-					'migration_invalid',
-					`${file.name}: a data step cannot be replaced by a schema baseline`
-				);
-			for (const statement of sqlStatements(file.sql)) {
-				const words = statement.filter((token) => token.kind === 'word').map((token) => token.text);
-				const head = words[0];
-				if (head === 'create' && words[1] === 'extension') {
-					if (
-						statement.some((token) => token.kind !== 'word') ||
-						words.length !== 6 ||
-						words.slice(0, 5).join(' ') !== 'create extension if not exists' ||
-						!['vector', 'btree_gist'].includes(words[5] ?? '')
-					)
-						return yield* refuse(
-							'migration_invalid',
-							`${file.name}: only generated vector/btree_gist extension creation can be replaced by a schema baseline`
-						);
-					continue;
-				}
-				// Generated history schema registry metadata (`history_schema_objects` in fuselage):
-				// `select fus_history_register('<model>','<json>'::jsonb)` and
-				// `update fus_history_current set active=false where active and not (model=any(array[...]::text[]))`
-				if (isGeneratedHistorySchemaStatement(statement)) continue;
-				if (head === 'do') {
-					const body = statement.find((token) => token.kind === 'body')?.text.trim();
-					// Only the generated, read-only row-count validation block is understood. Other DO bodies can hide DML.
-					const validation =
-						body === undefined
-							? null
-							: /^declare n bigint; begin\s+execute '((?:[^']|'')*)' into n;\s+if n > 0 then raise exception '(?:[^']|'')*', n; end if;\s+end$/.exec(
-									body
-								);
-					const query = validation?.[1]?.replaceAll("''", "'");
-					const queryTokens = query === undefined ? [] : sqlTokens(query);
-					const queryWords = queryTokens
-						.filter((token) => token.kind === 'word')
-						.map((token) => token.text);
-					if (
-						query === undefined ||
-						!/^select\s+(?:count\(\*\)|coalesce\(sum\((?:d\.)?n - 1\), 0\))/i.test(query) ||
-						queryWords.some((word) =>
-							['insert', 'update', 'delete', 'merge', 'copy', 'truncate', 'call'].includes(word)
-						) ||
-						queryTokens.some((token) => token.kind === 'symbol' && token.text === ';')
-					)
-						return yield* refuse(
-							'migration_invalid',
-							`${file.name}: an executed DO body cannot be replaced by a schema baseline`
-						);
-					continue;
-				}
-				const storedDefinition =
-					head === 'create' &&
-					(words.includes('function') || words.includes('procedure') || words.includes('trigger'));
-				const allowed =
-					head === 'alter' ||
-					head === 'drop' ||
-					head === 'comment' ||
-					(head === 'create' &&
-						[
-							'table',
-							'index',
-							'unique',
-							'function',
-							'procedure',
-							'or',
-							'trigger',
-							'sequence',
-							'type',
-							'extension'
-						].includes(words[1] ?? ''));
-				const data = words.some(
-					(word, i) =>
-						['insert', 'merge', 'copy', 'truncate', 'call'].includes(word) ||
-						((word === 'update' || word === 'delete') &&
-							words[i - 1] !== 'on' &&
-							words[i - 1] !== 'before' &&
-							words[i - 1] !== 'after') ||
-						(word === 'as' &&
-							['select', 'with', 'values', 'table', 'execute'].includes(words[i + 1] ?? '')) ||
-						word === 'sequence' ||
-						word === 'restart' ||
-						(words.includes('identity') &&
-							['start', 'increment', 'minvalue', 'maxvalue', 'cache', 'cycle'].includes(word))
-				);
-				if (!allowed || (!storedDefinition && data))
-					return yield* refuse(
-						'migration_invalid',
-						`${file.name}: data-affecting or unclassified SQL cannot be replaced by a schema baseline`
-					);
-			}
-		}
+			return yield* refuse('migration_invalid', 'a squash needs a nonempty history to replace');
 		return ordered;
 	}))();
 
-/** Bind an edited baseline only after the host replayed the exact archive and baseline on separate empty databases. */
+/**
+ * The receipt of a baseline, once the host has replayed the history it replaces and the baseline on separate empty
+ * databases: `archived` and `baseline` are what each left. A data step in that history may retire with it, since a
+ * database that holds rows has already run it; that replaying it leaves no rows is the host's to check.
+ */
 export const verify_squash = /*#__PURE__*/ (() =>
 	Effect.fn('Store.verify_squash')(function* (
-		originals: readonly MigrationFile[],
+		replaces: readonly Applied[],
 		file: MigrationFile,
 		archived: readonly string[],
 		baseline: readonly string[]
 	) {
-		const ordered = yield* check_squash_sources(originals);
+		const ordered = yield* check_squash_sources(replaces);
 		yield* check_file(file);
-		yield* checkSquashBaseline(file);
-		if (
-			number(file.name) !== ordered.length ||
-			ordered.some((original) => original.name === file.name)
-		)
+		if (number(file.name) !== ordered.length || ordered.some(({ name }) => name === file.name))
 			return yield* refuse(
 				'migration_invalid',
-				'a squash needs a distinct filename numbered at the end of its original prefix'
+				'a squash needs a distinct filename numbered at the end of the history it replaces'
 			);
 		if (physical_hash(archived) !== physical_hash(baseline))
 			return yield* refuse(
 				'migration_invalid',
-				'the squash baseline does not reproduce the archived schema'
+				'the squash baseline does not reproduce the schema of the history it replaces'
 			);
 		return {
 			file: file.name,
 			checksum: checksum_of(file),
 			archive: archive_of(ordered),
-			replaces: appliedOf(ordered),
+			replaces: ordered,
 			proof: physical_hash(baseline)
 		};
 	}))();
-
-// Baselines are numbered at their cutoff, so their single-file check does not require numbering from 0001.
-const checkSquashBaseline = (file: MigrationFile) =>
-	check_squash_sources([{ ...file, name: '0001_baseline.sql' }]);
 
 const migrationHistory = /*#__PURE__*/ (() =>
 	Effect.fn('Store.migrationHistory')(function* (
@@ -1008,11 +860,13 @@ const migrationHistory = /*#__PURE__*/ (() =>
 		squashes: readonly MigrationFile[],
 		options?: { readonly allowSecurityDefiner?: boolean }
 	) {
-		const ordered = yield* orderedFiles(files, options);
+		const receipts = lock.squashes ?? [];
+		const newest = receipts.at(-1);
+		const ordered = yield* orderedHistory(files, newest?.replaces ?? [], options);
 		const lockCheck = validateLockDigests({
 			snapshotHash: snapshot === undefined ? undefined : sha256_hex(snapshot),
 			lockSnapshot: lock.snapshot,
-			files: appliedOf(ordered),
+			files: ordered,
 			lockFiles: lock.files
 		});
 		if (!lockCheck.ok) {
@@ -1028,64 +882,62 @@ const migrationHistory = /*#__PURE__*/ (() =>
 				);
 			return yield* refuse('migration_changed', `the verified migration ${lockCheck.name} is gone`);
 		}
-		const known = new Map(ordered.map((f) => [f.name, f]));
-		const baselines = new Map<string, { file: MigrationFile; receipt: SquashReceipt }>();
-		const loaded = new Map<string, MigrationFile>();
+		const held = new Map(files.map((file) => [file.name, file]));
 		for (const file of squashes) {
-			if (loaded.has(file.name))
-				return yield* refuse('migration_invalid', `duplicate squash file ${file.name}`);
-			loaded.set(file.name, file);
+			if (held.has(file.name))
+				return yield* refuse('migration_invalid', `duplicate migration identity ${file.name}`);
+			if (!receipts.some((receipt) => receipt.file === file.name))
+				return yield* refuse('migration_changed', `${file.name} has no verified squash receipt`);
+			held.set(file.name, file);
 		}
-		for (const receipt of lock.squashes ?? []) {
-			if (baselines.has(receipt.file) || known.has(receipt.file))
+		const identities = new Set(ordered.map(({ name }) => name));
+		for (const receipt of receipts) {
+			if (identities.has(receipt.file))
 				return yield* refuse('migration_invalid', `duplicate migration identity ${receipt.file}`);
-			const file = loaded.get(receipt.file);
-			if (file === undefined)
-				return yield* refuse('migration_changed', `the verified squash ${receipt.file} is gone`);
-			yield* check_file(file);
-			yield* checkSquashBaseline(file);
+			identities.add(receipt.file);
 			const prefix = ordered.slice(0, receipt.replaces.length);
+			const last = prefix.at(-1);
 			if (
-				receipt.replaces.length === 0 ||
+				last === undefined ||
 				number(receipt.file) !== receipt.replaces.length ||
-				canonical(receipt.replaces) !== canonical(appliedOf(prefix)) ||
+				canonical(receipt.replaces) !== canonical(prefix) ||
 				receipt.archive !== archive_of(prefix)
 			)
 				return yield* refuse(
 					'migration_invalid',
 					`${receipt.file} does not replace an exact original prefix`
 				);
-			yield* check_squash_sources(prefix);
-			if (receipt.checksum !== checksum_of(file))
-				return yield* refuse(
-					'migration_changed',
-					`${receipt.file} changed since its baseline was verified`
-				);
+			const file = held.get(receipt.file);
+			if (file === undefined) {
+				if (receipt === newest)
+					return yield* refuse('migration_changed', `the verified squash ${receipt.file} is gone`);
+			} else {
+				yield* check_file(file);
+				if (receipt.checksum !== checksum_of(file))
+					return yield* refuse(
+						'migration_changed',
+						`${receipt.file} changed since its baseline was verified`
+					);
+			}
 			if (
 				!/^[a-f0-9]{64}$/.test(receipt.proof) ||
-				(lock.physical?.[receipt.file] !== undefined &&
-					lock.physical[receipt.file] !== receipt.proof)
+				[receipt.file, last.name].some(
+					(name) => (lock.physical?.[name] ?? receipt.proof) !== receipt.proof
+				)
 			)
 				return yield* refuse(
 					'migration_invalid',
 					`${receipt.file} has no consistent physical replay proof`
 				);
-			baselines.set(receipt.file, { file, receipt });
 		}
-		for (const file of squashes)
-			if (!baselines.has(file.name))
-				return yield* refuse('migration_changed', `${file.name} has no verified squash receipt`);
-		const resolved = resolveAppliedPrefix({
-			ordered: appliedOf(ordered),
-			baselines: [...baselines.values()].map(({ file, receipt }) => ({
-				file: file.name,
-				checksum: receipt.checksum,
-				replacesCount: receipt.replaces.length
-			})),
-			applied
-		});
+		const resolved = resolveAppliedPrefix({ ordered, baselines: baselinesOf(receipts), applied });
 		if (!resolved.ok) {
 			switch (resolved.reason) {
+				case 'baseline_order':
+					return yield* refuse(
+						'migration_invalid',
+						`${resolved.name} replaces fewer files than the squash before it`
+					);
 				case 'multiple_baselines':
 					return yield* refuse(
 						'migration_invalid',
@@ -1106,12 +958,19 @@ const migrationHistory = /*#__PURE__*/ (() =>
 						'migration_invalid',
 						`the database migration history is not a prefix of the committed files at ${resolved.name}`
 					);
+				case 'retired':
+					return yield* refuse(
+						'migration_changed',
+						`the database has not applied ${resolved.name}, whose SQL this release has retired; migrate it first with an earlier release that still carries that file`
+					);
 			}
 		}
 		const pendingFiles: MigrationFile[] = [];
 		for (const name of resolved.pendingNames) {
-			const file = known.get(name) ?? baselines.get(name)?.file;
-			if (file !== undefined) pendingFiles.push(file);
+			const file = held.get(name);
+			if (file === undefined)
+				return yield* refuse('migration_changed', `${name} is still to run and its SQL is gone`);
+			pendingFiles.push(file);
 		}
 		return {
 			ordered,
@@ -1122,8 +981,9 @@ const migrationHistory = /*#__PURE__*/ (() =>
 	}))();
 
 /**
- * SQL still to execute. Originals are the full immutable chain, reconstructed by the host from archives and the
- * current directory. Only an empty ledger selects a baseline; a partially applied prefix always finishes originals.
+ * SQL still to execute, given the newest baseline's (`squashes`) and that of every file after it. Only an empty ledger
+ * runs a baseline. A ledger at or past the newest one's cutoff runs the files it lacks; one short of it is refused,
+ * naming the first retired file it needs.
  */
 export const pending = /*#__PURE__*/ (() =>
 	Effect.fn('Store.pending')(function* (
@@ -1225,7 +1085,8 @@ export const IntrospectRow = /*#__PURE__*/ (() =>
 	}))();
 /**
  * Verify: the lines a replay of every file left (`replayed`), against the lines the schema built directly left
- * (`declared`). Any difference is an error naming it; the lock to write when they agree.
+ * (`declared`). Any difference is an error naming it; the lock to write when they agree, which holds the files the
+ * last squash in `proofs` retired beside `files`.
  */
 export const verify = /*#__PURE__*/ (() =>
 	Effect.fn('Store.verify')(function* (
@@ -1237,7 +1098,7 @@ export const verify = /*#__PURE__*/ (() =>
 		proofs: MigrationProofs = {}
 	) {
 		yield* current((yield* read_snapshot(snapshot)).schema, schema);
-		const ordered = yield* orderedFiles(files);
+		const ordered = yield* orderedHistory(files, proofs.squashes?.at(-1)?.replaces ?? []);
 		const [a, b] = [new Set(replayed), new Set(declared)];
 		const missing = declared.filter((l) => !a.has(l));
 		const extra = replayed.filter((l) => !b.has(l));
@@ -1256,5 +1117,5 @@ export const verify = /*#__PURE__*/ (() =>
 				'migration_invalid',
 				'the final prefix proof differs from the verified replay'
 			);
-		return lock_of(snapshot, ordered, proofs);
+		return lockText(snapshot, ordered, proofs);
 	}))();

@@ -246,7 +246,7 @@ describe('retention preview, access clamping, endAllSessions, configWrites and S
 							('0199a000-0000-7000-8000-000000000104', 'orders.sync.mail', 'i1', 'orders', 'r4', 'create', 1, 'k-pending', 'queued', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z', NULL)`,
 						params: []
 					});
-					// Member read notices (3d, 10d, 20d, 40d, 100d), unread member notice (200d), channel-only notices (member IS NULL, 10d & 60d).
+					// Read notices (3d, 10d, 20d, 40d, 100d) and an unread one (200d).
 					yield* t.db.write({
 						text: `INSERT INTO sys_notification (id, recipient, title, member, at, read_at) VALUES
 							('n-read-3d', '{}', 'N', 'u-admin', '2026-09-20T00:00:00Z', '2026-09-22T10:00:00Z'),
@@ -254,9 +254,7 @@ describe('retention preview, access clamping, endAllSessions, configWrites and S
 							('n-read-20d', '{}', 'N', 'u-admin', '2026-09-01T00:00:00Z', '2026-09-05T00:00:00Z'),
 							('n-read-40d', '{}', 'N', 'u-admin', '2026-08-01T00:00:00Z', '2026-08-16T00:00:00Z'),
 							('n-read-100d', '{}', 'N', 'u-admin', '2026-06-01T00:00:00Z', '2026-06-17T00:00:00Z'),
-							('n-unread-200d', '{}', 'N', 'u-admin', '2026-03-09T00:00:00Z', NULL),
-							('n-chan-10d', '{}', 'N', NULL, '2026-09-15T10:00:00Z', NULL),
-							('n-chan-60d', '{}', 'N', NULL, '2026-07-27T00:00:00Z', NULL)`,
+							('n-unread-200d', '{}', 'N', 'u-admin', '2026-03-09T00:00:00Z', NULL)`,
 						params: []
 					});
 
@@ -269,8 +267,7 @@ describe('retention preview, access clamping, endAllSessions, configWrites and S
 						runs: {
 							total_finished: 6,
 							older_than: { '30': 5, '45': 4, '90': 3, '180': 2, '365': 1 },
-							outbox_older_than: { '30': 2, '45': 1, '90': 1, '180': 0, '365': 0 },
-							channel_notices_older_than: { '30': 1, '45': 1, '90': 0, '180': 0, '365': 0 }
+							outbox_older_than: { '30': 2, '45': 1, '90': 1, '180': 0, '365': 0 }
 						},
 						notifications: {
 							total_read: 5,
@@ -300,11 +297,8 @@ describe('retention preview, access clamping, endAllSessions, configWrites and S
 					const outboxBefore = yield* count(
 						"SELECT count(*)::int FROM sys_outbox WHERE status IN ('acked','failed','skipped')"
 					);
-					const chanBefore = yield* count(
-						'SELECT count(*)::int FROM sys_notification WHERE member IS NULL'
-					);
 					const readBefore = yield* count(
-						'SELECT count(*)::int FROM sys_notification WHERE member IS NOT NULL AND read_at IS NOT NULL'
+						'SELECT count(*)::int FROM sys_notification WHERE read_at IS NOT NULL'
 					);
 
 					yield* pruner.prune(Date.parse(NOW));
@@ -322,20 +316,12 @@ describe('retention preview, access clamping, endAllSessions, configWrites and S
 							))
 					).toBe(preview.runs.outbox_older_than['45']);
 					expect(
-						chanBefore -
-							(yield* count('SELECT count(*)::int FROM sys_notification WHERE member IS NULL'))
-					).toBe(preview.runs.channel_notices_older_than['45']);
-					expect(
 						readBefore -
-							(yield* count(
-								'SELECT count(*)::int FROM sys_notification WHERE member IS NOT NULL AND read_at IS NOT NULL'
-							))
+							(yield* count('SELECT count(*)::int FROM sys_notification WHERE read_at IS NOT NULL'))
 					).toBe(preview.notifications.older_than['14']);
-					// Unread member notice is untouched.
+					// The unread notice is untouched.
 					expect(
-						yield* count(
-							'SELECT count(*)::int FROM sys_notification WHERE member IS NOT NULL AND read_at IS NULL'
-						)
+						yield* count('SELECT count(*)::int FROM sys_notification WHERE read_at IS NULL')
 					).toBe(1);
 				})
 			)

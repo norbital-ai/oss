@@ -20,6 +20,6 @@ No file holds the workspace's names: `fuselage check` and Norbius have them from
 
 ## Migrations
 
-- Manifest is the schema; `fuselage build` generates editable SQL under `migrations/` and verifies full replay. Commit SQL, `snapshot.json`, `migrations.lock.json` and `physical.json` together. Never hand-create or edit applied migrations/proofs or live DBs.
+- Manifest is the schema; `fuselage build` generates editable SQL under `migrations/` and verifies full replay. Commit SQL, `snapshot.json` and `migrations.lock.json` together. Never hand-create or edit applied migrations/proofs or live DBs.
 - Apply runs one transaction per file under an advisory lock (5s lock wait, 15s statement, 20s call). Destructive steps need `-- accept: <step>`; `was` preserves renames; `-- check: <name>` + violation `SELECT` fails apply if any row returns; make data steps idempotent.
-- `fuselage build --squash=<name>` (or `workspace_preview` `squash`) baselines prefix and archives originals under `migrations/archive/`.
+- `fuselage build --squash=<name>` (or `workspace_preview` `squash`) replaces the whole locked history with one baseline under `migrations/squashes/` and deletes the replaced SQL; `migrations.lock.json` keeps every checksum. Merge every migration to live first: a database that has not run one the squash replaced is refused.

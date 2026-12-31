@@ -58,13 +58,13 @@ export type HandleKind = (typeof HANDLE_KINDS)[number];
  * A driver's contract: `read`, what it supplies a sync's `read` (`cursor`: the sync pages itself; `deliveries`: inbound
  * messages and delivery reports; `items`: what it pushes); `request`, what `ctx.request` takes (`http` ops or `database`
  * statements); `credential`, the definition declares the secret the host seals at pairing; `conversation`, the messages
- * it carries, the member handle a sender is matched by (`null`: none, so a private envoy admits nobody) and the
- * `address` a member's handle is sent to (`{}` stands for the handle: `'@{}'`; the handle itself by default); `items`,
- * what it pushes; `oauth`, the host may run an OAuth grant with the definition's `oauth` client; `personal`, a member's
- * own account syncs (never sends a message, never an envoy; a sync `write` may write back to it); `call`, what
- * `ctx.request` takes through a pushing driver's standing link (its provider's own API under its sign-in); `tools`,
- * whose tools its instances lend the agent and, as `{ tool, input }`, `ctx.request` (an MCP server's): every workspace
- * offers such a connection.
+ * it carries, the member handle a sender is matched by (`null`: none, so a member is known there only by the account
+ * they linked by code) and the `address` a member's handle is sent to (`{}` stands for the handle: `'@{}'`; the handle
+ * itself by default); `items`, what it pushes; `oauth`, the host may run an OAuth grant with the definition's `oauth`
+ * client; `personal`, a member's own account syncs (never sends a message, never an envoy; a sync `write` may write
+ * back to it); `call`, what `ctx.request` takes through a pushing driver's standing link (its provider's own API under
+ * its sign-in); `tools`, whose tools its instances lend the agent and, as `{ tool, input }`, `ctx.request` (an MCP
+ * server's): every workspace offers such a connection.
  */
 export const DriverContract = Schema.Struct({
 	read: Schema.Literals(['cursor', 'deliveries', 'items']),

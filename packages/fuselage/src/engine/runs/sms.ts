@@ -8,6 +8,7 @@ import { FuselageError } from '../../protocol/errors.ts';
 import { NoticeI18n, NoticeLink } from '../../protocol/schema.ts';
 import { notice_url } from '../../protocol/wire.ts';
 import { renderNoticeForLocale } from '../notifications/i18n.ts';
+import { WorkspaceNotices } from '../notifications/workspace.ts';
 import { retryOnly } from './queue.ts';
 
 const Input = Schema.Struct({ ids: Schema.Array(Schema.String) });
@@ -17,7 +18,8 @@ const NoticeRow = Schema.Struct({
 	body: Schema.NullOr(Schema.String),
 	link: Schema.NullOr(NoticeLink),
 	i18n: Schema.NullOr(NoticeI18n),
-	phone: Schema.String,
+	name: Schema.String,
+	phone: Schema.NullOr(Schema.String),
 	locale: Schema.NullOr(Schema.String)
 });
 const WorkspaceRow = Schema.Struct({ name: Schema.NullOr(Schema.String) });
@@ -60,14 +62,16 @@ const renderNoticeSms = (
 };
 
 /**
- * Sends each subscribed inbox notification that asked for SMS via the host's transactional SMS port; its retry texts
- * only the notices whose send failed transiently.
+ * Texts each inbox notification of a member with SMS switched on, via the host's transactional SMS port; its retry
+ * texts only the notices whose send failed transiently. A member without a mobile number a text reaches, or a send the
+ * port refuses for good, is told to administrators (`WorkspaceNotices.undelivered`): nothing goes out elsewhere instead.
  */
 export const notice_sms = Effect.gen(function* () {
 	const db = yield* TenantDb,
 		transport = yield* Transport,
 		activation = yield* Activation,
-		manifest = yield* Manifest;
+		manifest = yield* Manifest,
+		notices = yield* WorkspaceNotices;
 	const run: RunHandler = (input, attempt) =>
 		Effect.gen(function* () {
 			const body = yield* Schema.decodeUnknownEffect(Input)(input).pipe(
@@ -78,9 +82,9 @@ export const notice_sms = Effect.gen(function* () {
 			if (body.ids.length === 0) return { sent: 0, failed: 0 };
 			const [rows, workspaces] = yield* Effect.all([
 				db.rows(NoticeRow, {
-					text: `SELECT n.id, n.title, n.body, n.link, n.recipient->'i18n' AS i18n, u.phone, u.preferences->>'locale' AS locale
+					text: `SELECT n.id, n.title, n.body, n.link, n.recipient->'i18n' AS i18n, coalesce(nullif(u.name, ''), u.id) AS name, u.phone, u.preferences->>'locale' AS locale
 FROM sys_notification n
-JOIN sys_user u ON u.id = n.member AND u.active AND u.phone IS NOT NULL AND u.phone <> ''
+JOIN sys_user u ON u.id = n.member AND u.active
 WHERE n.id = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))
 ORDER BY u.id, n.id`,
 					params: [JSON.stringify(body.ids)]
@@ -93,9 +97,14 @@ ORDER BY u.id, n.id`,
 				transient = 0;
 			let retry: FacilityFailure | undefined;
 			const owed: string[] = [];
+			let undelivered: string | undefined;
 			for (const row of rows) {
-				const phone = row.phone.trim();
-				if (!isDeliverablePhone(phone)) continue;
+				const phone = row.phone?.trim() ?? '';
+				if (!isDeliverablePhone(phone)) {
+					failed++;
+					undelivered ??= `'${row.title}' was not texted to ${row.name}: they have no mobile number that can receive texts.`;
+					continue;
+				}
 				const link = notice_url(activation.public_url, row.link);
 				const localized = renderNoticeForLocale(
 					manifest,
@@ -118,7 +127,7 @@ ORDER BY u.id, n.id`,
 						transient++;
 						retry ??= error;
 						owed.push(row.id);
-					}
+					} else undelivered ??= `'${row.title}' was not texted to ${row.name}: ${error.message}`;
 					yield* Effect.logWarning('Inbox SMS delivery failed', {
 						notice: row.id,
 						kind: error._tag === 'Unavailable' ? 'unavailable' : error.kind,
@@ -129,6 +138,7 @@ ORDER BY u.id, n.id`,
 					});
 				}
 			}
+			if (undelivered !== undefined) yield* notices.undelivered('SMS', undelivered);
 			if (retry !== undefined) {
 				yield* retryOnly(db, attempt.id, owed);
 				return yield* FuselageError.make(

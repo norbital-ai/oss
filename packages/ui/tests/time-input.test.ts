@@ -5,17 +5,11 @@ import type { Component } from 'svelte';
 import type { Value } from '@norbital-ai/store/kind';
 import { element } from './elements.ts';
 import { bare_ctx } from './bare-ctx.ts';
-const { mount, unmount, flushSync, tick } = await import('svelte');
+import { settle } from './settle.ts';
+const { mount, unmount, tick } = await import('svelte');
 const { default: TimeInput } = await import('../src/kinds/time-input.svelte');
 const { default: TimeRangeInput } = await import('../src/kinds/time-range-input.svelte');
 const mounted: (() => Promise<void>)[] = [];
-const settle = async () => {
-	for (let i = 0; i < 4; i++) {
-		flushSync();
-		await tick();
-		await new Promise((r) => setTimeout(r, 0));
-	}
-};
 afterEach(async () => {
 	for (const dispose of mounted.splice(0)) await dispose();
 	document.body.replaceChildren();

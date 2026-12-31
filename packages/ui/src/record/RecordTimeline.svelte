@@ -30,7 +30,7 @@ representation, or as its captured data where its schema or values no longer fit
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import Timeline from '../timeline/Timeline.svelte';
 	import { revisionAction, type TimelineEntry } from '../timeline/timeline.js';
-	import { checkpoints, type Checkpoint } from './history.js';
+	import { checkpoints, type Checkpoint, type FieldChange } from './history.js';
 	import { by_id, first_of, page_of, READ_LIMIT, request_json } from '../read/request.js';
 	import { label, msg, catalogText } from '../text/messages.js';
 	import { label_read } from '../relations/select.js';
@@ -44,6 +44,7 @@ representation, or as its captured data where its schema or values no longer fit
 		config = {},
 		approvals = [],
 		pending_approval = false,
+		can_scrub = true,
 		held,
 		row,
 		shown = $bindable('closed'),
@@ -55,6 +56,8 @@ representation, or as its captured data where its schema or values no longer fit
 		approvals?: readonly ApprovalView[];
 		/** Whether an open approval request is awaiting action on this record. */
 		pending_approval?: boolean;
+		/** Whether the viewer may scrub to other history revisions; `false` in fixated approval mode. */
+		can_scrub?: boolean;
 		/** What the open request changed on this record. */
 		held: HeldChanges;
 		/** The live record. */
@@ -70,9 +73,13 @@ representation, or as its captured data where its schema or values no longer fit
 		/** The revisions' details, read on first opening (`onload`); `null` until then. */
 		history: Effect.Effect<readonly Checkpoint[], Error> | null;
 		onload: () => void;
-		/** A revision to show and the instant it was written (`null` while history is unloaded); `null` (or `latest`)
+		/** A revision to show, the instant it was written, and its field changes; `null` (or `latest`)
 		 * returns to the live record. */
-		onpick: (revision: number | null, at: string | null) => void;
+		onpick: (
+			revision: number | null,
+			at: string | null,
+			changes?: readonly FieldChange[]
+		) => void;
 	} = $props();
 	const fuselage = $derived(fuselage_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
@@ -493,9 +500,9 @@ representation, or as its captured data where its schema or values no longer fit
 					{refOf}
 					row={checkpoint.values}
 				/>{/if}
-			{#if unfolds.own && !isCurrent(unfolds) && checkpoint.revision !== viewing}<Button
+			{#if can_scrub && unfolds.own && !isCurrent(unfolds) && checkpoint.revision !== viewing}<Button
 					variant="outline"
-					onclick={() => onpick(checkpoint.revision, checkpoint.at)}
+					onclick={() => onpick(checkpoint.revision, checkpoint.at, checkpoint.changes)}
 					data-show-version>{msg(fuselage, 'record.showVersion')}</Button
 				>{/if}
 		</div>
@@ -527,7 +534,7 @@ representation, or as its captured data where its schema or values no longer fit
 	>
 		<div class="flex items-center justify-between gap-2 border-b px-3 py-2">
 			<p class="text-sm font-medium">{msg(fuselage, 'record.history')}</p>
-			{#if viewing !== null}<button
+			{#if can_scrub && viewing !== null}<button
 					type="button"
 					class="text-brand-text hover:bg-brand/10 focus-visible:ring-ring/40 rounded-md px-2 py-1 text-xs font-medium focus-visible:ring-2 focus-visible:outline-none"
 					data-record-history-current

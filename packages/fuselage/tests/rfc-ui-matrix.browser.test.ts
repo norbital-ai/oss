@@ -117,8 +117,7 @@ const makeApi = () => ({
 			runs: {
 				total_finished: 42,
 				older_than: { '30': 20, '90': 5, '180': 0, '365': 0 },
-				outbox_older_than: { '30': 4, '90': 1, '180': 0, '365': 0 },
-				channel_notices_older_than: { '30': 2, '90': 0, '180': 0, '365': 0 }
+				outbox_older_than: { '30': 4, '90': 1, '180': 0, '365': 0 }
 			},
 			notifications: {
 				total_read: 60,

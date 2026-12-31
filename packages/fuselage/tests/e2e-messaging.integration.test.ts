@@ -29,9 +29,14 @@ const present = <A>(value: A | null | undefined): A => {
 };
 
 const runtime_accounts = [
-	{ id: 'field_wa', integration: 'whatsapp', status: { state: 'connected' } },
+	{ id: 'field_wa', integration: 'whatsapp', status: { state: 'connected' }, notifies: true },
 	{ id: 'sales_tg', integration: 'telegram', status: { state: 'connected' } },
-	{ id: 'customer_mail', integration: 'customer_notices', status: { state: 'connected' } }
+	{
+		id: 'customer_mail',
+		integration: 'customer_notices',
+		status: { state: 'connected' },
+		notifies: true
+	}
 ] as const;
 
 const manifest = {
@@ -178,10 +183,9 @@ const guest = program(`export default {
 			}
 		} } } },
 		tickets: { bodies: { effect: { create: function* (_changes, ctx) {
-			yield* ctx.notify([
-				{title:'New ticket',description:'A ticket was opened.',to:[{team:'t-con'},...(ctx.actor.kind==='member'?[{user:ctx.actor.id}]:[])],via:['customer_mail']},
-				{title:'New ticket',to:[{team:'t-con'}],via:['field_wa']}
-			]);
+			yield* ctx.notify(
+				{title:'New ticket',description:'A ticket was opened.',to:[{team:'t-con'},...(ctx.actor.kind==='member'?[{user:ctx.actor.id}]:[])]}
+			);
 		} } } }
 	},
 	policy: { sales: { grants: { orders: { create: { verdict: function*(_rows,ctx){return ctx.approve({ steps: [{ name: 'Finance', teams: ['t-fin'] }] });} } } } } }
@@ -294,13 +298,20 @@ const setup = Effect.runSync(
 
 describe('connections through the engine entry', () => {
 	it.live(
-		"a notification callback is queued by the writing statement and reaches each named member's inbox and conversation handle",
+		"a notification callback is queued by the writing statement and reaches each named member's inbox, and the connections switched on for them",
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
 					const { t, route, sent, ok } = yield* setup;
+					const ada = yield* t.as(t.member(['staff'], { id: ADA }));
+					// Ada switched the mailbox on; Cal the mailbox and the WhatsApp account
+					yield* t.db.write({
+						text: `INSERT INTO fus_notification_preferences (member, channel) VALUES
+			('${ADA}', 'customer_mail'), ('${CAL}', 'customer_mail'), ('${CAL}', 'field_wa')`,
+						params: []
+					});
 					ok(
-						(yield* act_reply(route, (yield* t.as(t.member(['staff'], { id: ADA }))).authority, {
+						(yield* act_reply(route, ada.authority, {
 							acts: { 'tickets.create': [{ title: 'Leak' }] },
 							issued_at: t.clock.now()
 						})).outcome
@@ -313,26 +324,14 @@ describe('connections through the engine entry', () => {
 					]);
 					expect(callbacks?.rows).toEqual([{ n: 1 }]);
 					yield* t.run_due();
-					const [queued] = yield* t.db.read([
-						{
-							text: `SELECT n.recipient->>'channel' AS channel, (SELECT count(*)::int FROM sys_run r WHERE r.automation = 'notifications.deliver') AS runs
-			FROM sys_notification n WHERE n.member IS NULL ORDER BY 1`,
-							params: []
-						}
-					]);
-					expect(present(queued).rows).toEqual([
-						{ channel: 'customer_mail', runs: 1 },
-						{ channel: 'field_wa', runs: 1 }
-					]);
 					const [inbox] = yield* t.db.read([
 						{
-							text: `SELECT member,title FROM sys_notification WHERE member IS NOT NULL AND title = 'New ticket' ORDER BY member,title`,
+							text: `SELECT member,title FROM sys_notification WHERE title = 'New ticket' ORDER BY member,title`,
 							params: []
 						}
 					]);
 					expect(inbox?.rows).toEqual([
 						{ member: ADA, title: 'New ticket' },
-						{ member: CAL, title: 'New ticket' },
 						{ member: CAL, title: 'New ticket' }
 					]);
 					yield* t.run_due();
@@ -342,8 +341,9 @@ describe('connections through the engine entry', () => {
 							params: []
 						}
 					]);
+					// one delivery run for the notice: a message per connection each of them switched on
 					expect(present(admitted).rows).toEqual([
-						{ state: 'succeeded', output: { queued: 3, skipped: 0 } }
+						{ state: 'succeeded', output: { queued: 3, unreachable: 0 } }
 					]);
 					expect(
 						sent('customer_mail')
@@ -351,10 +351,10 @@ describe('connections through the engine entry', () => {
 							.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
 					).toMatchObject([
 						{ to: ['ada@ws.example'], subject: 'New ticket', text: 'A ticket was opened.' },
-						{ to: ['cal@ws.example'], subject: 'New ticket' }
+						{ to: ['cal@ws.example'], subject: 'New ticket', text: 'A ticket was opened.' }
 					]);
 					expect(sent('field_wa').map((s) => s.message)).toMatchObject([
-						{ to: '6598765432@s.whatsapp.net', text: 'New ticket' }
+						{ to: '6598765432@s.whatsapp.net', text: 'New ticket\nA ticket was opened.' }
 					]);
 					yield* t.run_due(); // a re-run of the same notices sends nothing twice
 					expect(sent('customer_mail')).toHaveLength(2);

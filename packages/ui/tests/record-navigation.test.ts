@@ -89,3 +89,13 @@ test("a create's prefill survives a reload of its history entry; the next opened
 	open_record('contacts', 'new');
 	expect(remembered_create('contacts')).toEqual({});
 });
+
+test('open_record encodes approval mode in ?record= and isolates carried contexts by approval id', () => {
+	history.replaceState({}, '', '/personal/approvals/completed');
+	const key = Symbol('scope');
+	open_record('orders', 'o1', { approval: 'req-42', contexts: new Map([[key, 'approvals']]) });
+	expect(new URL(location.href).searchParams.getAll('record')).toEqual(['orders/o1@approval:req-42']);
+	expect(carried_contexts('orders', 'o1')).toBeUndefined();
+	expect(carried_contexts('orders', 'o1', 'req-42')?.get(key)).toBe('approvals');
+	expect(carried_contexts('orders', 'o1', 'req-42')).toBeUndefined();
+});

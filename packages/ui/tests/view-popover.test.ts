@@ -34,6 +34,7 @@ import { nodeText, sortText } from '../src/filter/text.ts';
 import { orderKeys, orderOf, orderText, parseOrder, sortable } from '../src/filter/order.ts';
 import { likePattern } from '../src/kinds/kind.ts';
 import { listRequest, MANY_SHOWN, unref } from '../src/relations/select.ts';
+import { settle } from './settle.ts';
 const { flushSync, mount, tick, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: Board } = await import('../src/board/Board.svelte');
@@ -708,13 +709,6 @@ async function show(fixture: ViewHarnessProps, url = '/') {
 		}
 	};
 }
-const settle = async () => {
-	for (let i = 0; i < 3; i++) {
-		await tick();
-		await new Promise((r) => setTimeout(r, 0));
-		flushSync();
-	}
-};
 
 it.live('filter metadata loads on opening, retries a failure on reopening, then is reused', () =>
 	Effect.gen(function* () {

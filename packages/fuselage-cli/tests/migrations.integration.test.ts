@@ -22,13 +22,13 @@ import { migrationFileRules, prepare_migrations } from '../src/compiler/migratio
 import {
 	apply_migrations,
 	migration_lines,
-	read_migrations,
+	read_migrations as read_history,
 	migration_objects,
 	migration_schema
 } from '../../fuselage/src/engine/schema/migrations.ts';
 import { source_objects } from '../../fuselage/src/engine/schema/engine.ts';
 import { audit_triggers } from '../../fuselage/src/engine/schema/audit.ts';
-import { schema_slice } from '../../fuselage/src/engine/schema/plan.ts';
+import { schema_slice, type SchemaSlice } from '../../fuselage/src/engine/schema/plan.ts';
 import { history_schema_objects } from '../../fuselage/src/engine/schema/history.ts';
 import { PgliteDb } from '@norbital-ai/host-api/node';
 import { TenantDb, type TenantDbShape } from '../../fuselage/src/engine/db/tenant-db.ts';
@@ -72,6 +72,9 @@ const root = Effect.gen(function* () {
 		fs.remove(directory, { recursive: true, force: true }).pipe(Effect.orDie)
 	);
 });
+/** A source's history with the definitions its last proof derived, as a release carries both. */
+const read_migrations = (source: string) =>
+	read_history(source, join(source, '..', '.norbital', 'cache', 'physical.json'));
 const ID = '11111111-1111-1111-1111-111111111111';
 const Rows = Schema.Struct({ name: Schema.String });
 const Count = Schema.Struct({ n: Schema.Number });
@@ -630,7 +633,7 @@ create index "entry__ix__retired" on "entry" ("status");
 					const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open()));
 					yield* db.write({ text: executable(first), params: [] });
 					yield* db.write({
-						text: "insert into sys_notification(id,recipient,title,at) values ('event:1:ana','{}','Update tonight',now()), ('n1','{}','Order approved',now())",
+						text: "insert into sys_notification(id,recipient,member,title,at) values ('event:1:ana','{}','ana','Update tonight',now()), ('n1','{}','ana','Order approved',now())",
 						params: []
 					});
 					yield* prepare_migrations(directory, initial, { kind: 'generate' });
@@ -667,6 +670,72 @@ create index "entry__ix__retired" on "entry" ("status");
 						migration_objects
 					);
 					expect(fresh.file.sql).not.toContain('update "sys_notification"');
+				})
+			).pipe(Effect.provide(BunServices.layer))
+	);
+	it.live(
+		'a notice left with no member by a connection goes before every notice needs one, and that connection notifies',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const directory = yield* root;
+					const source = join(directory, 'migrations');
+					const now = schema_slice(initial);
+					const { sys_integration, sys_notification } = now.tables;
+					if (sys_integration === undefined || sys_notification === undefined)
+						return yield* Effect.die('the platform holds no connections or no notices');
+					const { notifies: added, ...fields } = sys_integration.fields;
+					expect(added).toBeDefined();
+					// the release before: a notice sent on a connection left a row of its own, with no member
+					const before: SchemaSlice = {
+						...now,
+						tables: {
+							...now.tables,
+							sys_integration: { ...sys_integration, fields },
+							sys_notification: {
+								...sys_notification,
+								fields: { ...sys_notification.fields, member: { kind: 'text', optional: true } },
+								indexes: [{ on: ['member', 'at'], where: { member: { is_null: false } } }]
+							}
+						}
+					};
+					yield* prepare_migrations(directory, before, { kind: 'generate' });
+					const [first] = (yield* read_migrations(source)).files;
+					if (first === undefined) return yield* Effect.die('initial migration missing');
+					const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open()));
+					yield* db.write({ text: executable(first), params: [] });
+					yield* db.write({
+						text: "insert into sys_integration(id,integration,name) values ('desk','whatsapp','Desk'), ('bot','telegram','Bot')",
+						params: []
+					});
+					yield* db.write({
+						text: `insert into sys_notification(id,recipient,member,title,at) values ('n1:ana','{"channel":"inbox"}','ana','Order approved',now()), ('n1:desk','{"channel":"desk"}',null,'Order approved',now())`,
+						params: []
+					});
+					yield* prepare_migrations(directory, initial, { kind: 'generate' });
+					const { files } = yield* read_migrations(source);
+					const next = files[1];
+					if (files.length !== 2 || next === undefined)
+						return yield* Effect.die('one migration was due');
+					expect(next.sql).toContain(
+						'alter table "sys_notification" alter column "member" set not null'
+					);
+					yield* db.write({ text: executable(next), params: [] });
+					expect(
+						yield* db.rows(Schema.Struct({ id: Schema.String, member: Schema.String }), {
+							text: 'select id, member from sys_notification',
+							params: []
+						})
+					).toEqual([{ id: 'n1:ana', member: 'ana' }]);
+					expect(
+						yield* db.rows(Schema.Struct({ id: Schema.String, notifies: Schema.Boolean }), {
+							text: 'select id, notifies from sys_integration order by id',
+							params: []
+						})
+					).toEqual([
+						{ id: 'bot', notifies: false },
+						{ id: 'desk', notifies: true }
+					]);
 				})
 			).pipe(Effect.provide(BunServices.layer))
 	);
@@ -869,15 +938,13 @@ select id from entry where given is null or given = '' or family is null or fami
 				// Scratch replay has no entries; this collision occurs only against the live database's existing row.
 				const edited = `${file.sql}\nupdate entry set name = 'Changed';\ninsert into entry (id, name) select id, 'Duplicate' from entry;\n`;
 				const lock = join(source, 'migrations.lock.json'),
-					physical = join(source, 'physical.json'),
-					stale = [yield* fs.readFileString(lock), yield* fs.readFileString(physical)] as const;
+					stale = yield* fs.readFileString(lock);
 				yield* fs.writeFileString(join(source, file.name), edited);
 				yield* prepare_migrations(directory, extended, { kind: 'generate' });
 				expect(yield* fs.readFileString(join(source, file.name))).toBe(edited);
 				// a build whose proof went elsewhere leaves the same inputs here: the lock still gets its proof
 				const proved = yield* fs.readFileString(lock);
-				yield* fs.writeFileString(lock, stale[0]);
-				yield* fs.writeFileString(physical, stale[1]);
+				yield* fs.writeFileString(lock, stale);
 				yield* prepare_migrations(directory, extended, { kind: 'generate' });
 				expect(yield* fs.readFileString(lock)).toBe(proved);
 				expect(
@@ -889,6 +956,105 @@ select id from entry where given is null or given = '' or family is null or fami
 				expect(yield* receipts(db)).toEqual([{ n: 1 }]);
 			})
 		).pipe(Effect.provide(BunServices.layer))
+	);
+
+	it.live(
+		'a squash to head deletes the SQL it replaces; databases at head carry on, one short of it is refused',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const fs = yield* FileSystem.FileSystem;
+					const database = Effect.map(TestDb.open(), (pg) => TenantDb.typed(PgliteDb.make(pg)));
+					const directory = yield* root;
+					const source = join(directory, 'migrations');
+					const squash = (m: EngineManifest, name: string) =>
+						prepare_migrations(directory, m, { kind: 'generate', squash: name });
+					const ledger = (db: TenantDbShape) => db.rows(AppliedRow, { text: APPLIED, params: [] });
+					const [ran, behind] = [yield* database, yield* database];
+					yield* prepare_migrations(directory, initial, { kind: 'generate' });
+					const first = yield* read_migrations(source);
+					yield* apply_migrations(ran, initial, first);
+					yield* apply_migrations(behind, initial, first);
+					yield* ran.write({
+						text: 'insert into entry (id, name) values ($1, $2)',
+						params: [ID, 'Kept']
+					});
+					yield* prepare_migrations(directory, extended, { kind: 'generate' });
+					const second = (yield* read_migrations(source)).files[1];
+					if (second === undefined) return yield* Effect.die('second migration missing');
+					yield* fs.writeFileString(
+						join(source, second.name),
+						`${second.sql}\n-- step fill (data)\nupdate entry set note = name;\n`
+					);
+					// no database can have run what the lock does not hold yet
+					expect((yield* Effect.flip(squash(extended, 'head'))).message).toContain(
+						'the lock already holds'
+					);
+					yield* prepare_migrations(directory, extended, { kind: 'generate' });
+					yield* apply_migrations(ran, extended, yield* read_migrations(source));
+
+					// the same build may change the models: its migration follows the baseline, for every database to run
+					const next: EngineManifest = {
+						...initial,
+						models: {
+							entry: {
+								description: 'An entry',
+								record_label: 'record.name',
+								fields: {
+									name: { kind: 'text' },
+									note: { kind: 'text', optional: true },
+									code: { kind: 'text', optional: true }
+								}
+							}
+						}
+					};
+					yield* squash(next, 'head');
+					const kept = ['migrations.lock.json', 'snapshot.json', 'squashes'];
+					expect((yield* fs.readDirectory(source)).toSorted()).toEqual([
+						'0003_schema.sql',
+						...kept
+					]);
+					yield* prepare_migrations(directory, next, { kind: 'verify' });
+					const squashed = yield* read_migrations(source);
+					expect(squashed.squashes.map((file) => file.name)).toEqual([
+						expect.stringMatching(/^0002_squash_head_[a-f0-9]{12}\.sql$/)
+					]);
+					const fresh = yield* database;
+					for (const db of [ran, fresh]) yield* apply_migrations(db, next, squashed);
+					expect(yield* Effect.flip(apply_migrations(behind, next, squashed))).toMatchObject({
+						code: 'migration_changed',
+						message: expect.stringContaining(`has not applied ${second.name}`)
+					});
+					expect(yield* receipts(behind)).toEqual([{ n: 1 }]);
+
+					// what an earlier release committed beside them is not read, and goes with the next squash
+					yield* fs.makeDirectory(join(source, 'archive', 'retained'), { recursive: true });
+					yield* fs.writeFileString(join(source, 'physical.json'), '{}');
+					yield* prepare_migrations(directory, next, { kind: 'verify' });
+					yield* squash(next, 'again');
+					expect((yield* fs.readDirectory(source)).toSorted()).toEqual(kept);
+					expect(yield* fs.readDirectory(join(source, 'squashes'))).toHaveLength(1);
+					const last = yield* read_migrations(source);
+					expect(last.files).toEqual([]);
+					for (const db of [ran, fresh]) yield* apply_migrations(db, next, last);
+					expect((yield* ledger(ran)).map((row) => row.name)).toEqual([
+						'0001_initial.sql',
+						'0002_schema.sql',
+						'0003_schema.sql'
+					]);
+					expect((yield* ledger(fresh)).map((row) => row.name)).toEqual([
+						squashed.squashes[0]?.name,
+						'0003_schema.sql'
+					]);
+					expect(
+						yield* ran.rows(
+							Schema.Struct({ name: Schema.String, note: Schema.NullOr(Schema.String) }),
+							{ text: 'select name, note from entry', params: [] }
+						)
+					).toEqual([{ name: 'Kept', note: 'Kept' }]);
+					expect((yield* Effect.flip(squash(next, 'more'))).message).toContain('nothing to squash');
+				})
+			).pipe(Effect.provide(BunServices.layer))
 	);
 
 	it.live('an unaccepted destructive step writes nothing; accepting it then generates', () =>

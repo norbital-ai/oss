@@ -45,6 +45,7 @@ is<
 			readonly owner?: Id<'sys_user'> | null;
 			readonly listen?: Json;
 			readonly classifier?: Json;
+			readonly notifies?: boolean;
 			readonly configuration?: Json;
 		}
 	>
@@ -58,6 +59,7 @@ is<
 			readonly active?: boolean;
 			readonly listen?: Json;
 			readonly classifier?: Json;
+			readonly notifies?: boolean;
 			readonly configuration?: Json;
 			readonly import_start?: Json;
 		}

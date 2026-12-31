@@ -9,6 +9,7 @@ import { TestDb } from '../../fuselage-cli/src/test/database.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { manifest as base } from './write-fixture.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
+import { required } from './support/required.ts';
 
 const ACCOUNT = '0199a000-0000-7000-8000-000000000001';
 const input = {
@@ -178,10 +179,6 @@ const LedgerRow = Schema.Struct({
 	balance_before: Schema.Number,
 	balance_after: Schema.Number
 });
-const required = <A>(value: A | undefined): A => {
-	if (value === undefined) throw new Error('Missing prior-read fixture row');
-	return value;
-};
 /** `mode`: both runs read before either writes; the balance moves and comes back; or `edit` runs right after the read. */
 const fixture = (mode: 'concurrent' | 'aba' | { readonly edit: string }) =>
 	Effect.gen(function* () {

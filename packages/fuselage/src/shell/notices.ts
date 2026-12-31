@@ -1,6 +1,47 @@
 // What the bell does with a member's notices: everything one speaker says about one record reads as one line, and each
 // line names its speaker, the workspace's apps (business) or the platform running it (system).
-import type { NoticeLink, NoticeRow } from '../protocol/schema.ts';
+import type { LocalizedMessagePayload, NoticeLink, NoticeRow } from '../protocol/schema.ts';
+import { fill_message } from './i18n.ts';
+
+const renderLocalizedPayload = (
+	fallback: string,
+	t: (key: string) => string,
+	payload?: LocalizedMessagePayload
+): string => {
+	if (payload === undefined) return fallback;
+	const template = t(payload.key);
+	const keySet = payload.keys === undefined ? undefined : new Set(payload.keys);
+	const translatedValue =
+		payload.values !== undefined &&
+		keySet !== undefined &&
+		Object.entries(payload.values).some(
+			([name, val]) => typeof val === 'string' && keySet.has(name) && t(val) !== val
+		);
+	if (template === payload.key && !translatedValue) return fallback;
+	const values =
+		payload.values === undefined || keySet === undefined
+			? payload.values
+			: Object.fromEntries(
+					Object.entries(payload.values).map(([name, val]) => [
+						name,
+						typeof val === 'string' && keySet.has(name) ? t(val) : val
+					])
+				);
+	return fill_message(template, values);
+};
+
+/** Resolves a notice row's localized title, body, and link label against the active locale translator. */
+export const localizeNotice = (row: NoticeRow, t: (key: string) => string): NoticeRow => {
+	const i18n = row.i18n;
+	if (i18n === undefined || i18n === null) return row;
+	const title = renderLocalizedPayload(row.title, t, i18n.title);
+	const body = row.body === null ? null : renderLocalizedPayload(row.body, t, i18n.body);
+	const link =
+		row.link === null || row.link.label === undefined || i18n.label === undefined
+			? row.link
+			: { ...row.link, label: renderLocalizedPayload(row.link.label, t, i18n.label) };
+	return { ...row, title, body, link };
+};
 
 export type NoticeGroup = {
 	readonly key: string;

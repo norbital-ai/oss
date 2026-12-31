@@ -9,20 +9,13 @@ import type { ToolbarItem } from '../src/model/ViewToolbar.svelte';
 import { browser, required, textOf, viewFixture, type ViewScript } from './view-fixture.ts';
 import { confirmDialog, element } from './elements.ts';
 import type { ReadReply } from './scripted-fuselage.ts';
+import { settle } from './settle.ts';
 
-const { flushSync, mount, tick, unmount } = await import('svelte');
+const { flushSync, mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: Table } = await import('../src/table/Table.svelte');
 const { toasts } = await import('../src/toast/toast.svelte.ts');
 const mounted: (() => Promise<void>)[] = [];
-const settle = async () => {
-	for (let i = 0; i < 3; i++) {
-		flushSync();
-		await tick();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-	}
-	flushSync();
-};
 afterEach(async () => {
 	for (const close of mounted.splice(0).reverse()) await close();
 	document.body.replaceChildren();

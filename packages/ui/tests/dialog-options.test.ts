@@ -1,17 +1,12 @@
 import './dom.ts';
 import assert from 'node:assert/strict';
 import { it } from '@effect/vitest';
-import { flushSync, mount, tick, unmount, type ComponentProps } from 'svelte';
+import { type ComponentProps, flushSync, mount, unmount } from 'svelte';
 import Harness from './dialog-options-harness.svelte';
 import { reactive } from './kit-state.svelte.js';
 import { element } from './elements.ts';
+import { flush as settle } from './settle.ts';
 
-const settle = async () => {
-	for (let i = 0; i < 3; i++) {
-		flushSync();
-		await tick();
-	}
-};
 const outsideClick = (outside: HTMLElement) => {
 	outside.dispatchEvent(
 		new PointerEvent('pointerdown', {

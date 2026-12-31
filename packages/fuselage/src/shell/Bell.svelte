@@ -9,21 +9,42 @@
 	import { attach, observe, fork } from '@norbital-ai/ui/effect';
 	import { Effect, Queue, Schema } from 'effect';
 	import { getContext, tick } from 'svelte';
-	import { create_roving_focus, watch } from '@norbital-ai/ui/behaviors';
+	import {
+		create_roving_focus,
+		DISCLOSURE_DURATION,
+		DISCLOSURE_EASING,
+		disclosure_slide,
+		motion_duration,
+		watch
+	} from '@norbital-ai/ui/behaviors';
 	import { SOUNDS, noticeArrivals, type Sounds } from './sounds.ts';
-	import { Badge, Button, Icon, Popover, SegmentedControl, Spinner, cn } from '@norbital-ai/ui';
+	import {
+		Badge,
+		Button,
+		Icon,
+		Popover,
+		ReadonlyMarkdown,
+		SegmentedControl,
+		Spinner,
+		cn
+	} from '@norbital-ai/ui';
 	import { Imposter, Inline, Scroll, Stack } from '@norbital-ai/ui/layout';
 	import { notice_target } from '../protocol/wire.ts';
 	import {
+		cleanNoticeMarkdown,
 		noticePlainText,
-		parseNoticeBlocks,
 		parseNoticeInline,
 		stripInlineMarkup
 	} from '../protocol/notice-format.ts';
-	import { groupNotices, hasNoticeUrl, noticeAge, type NoticeGroup } from './notices.ts';
-	import type { LocalizedMessagePayload, NoticeRow } from '../protocol/schema.ts';
+	import {
+		groupNotices,
+		hasNoticeUrl,
+		localizeNotice,
+		noticeAge,
+		type NoticeGroup
+	} from './notices.ts';
+	import type { NoticeRow } from '../protocol/schema.ts';
 	import { INBOX_READ, InboxReadAnswer, type ShellApi } from './api-types.ts';
-	import { fill_message } from './i18n.ts';
 	import type { ShellFuselage } from './runtime.ts';
 
 	let {
@@ -53,40 +74,9 @@
 		shown = $state<'all' | NoticeGroup['source']>('all'),
 		status = $state<'unread' | 'read'>('unread');
 	let scrollEl = $state<HTMLElement | null>(null);
-	const renderMsg = (fallback: string, payload?: LocalizedMessagePayload): string => {
-		if (payload === undefined) return fallback;
-		const template = t(payload.key);
-		const keySet = payload.keys === undefined ? undefined : new Set(payload.keys);
-		const translatedValue =
-			payload.values !== undefined &&
-			keySet !== undefined &&
-			Object.entries(payload.values).some(
-				([name, val]) => typeof val === 'string' && keySet.has(name) && t(val) !== val
-			);
-		if (template === payload.key && !translatedValue) return fallback;
-		const values =
-			payload.values === undefined || keySet === undefined
-				? payload.values
-				: Object.fromEntries(
-						Object.entries(payload.values).map(([name, val]) => [
-							name,
-							typeof val === 'string' && keySet.has(name) ? t(val) : val
-						])
-					);
-		return fill_message(template, values);
-	};
-	const localizeRow = (row: NoticeRow): NoticeRow => {
-		const i18n = row.i18n;
-		if (i18n === undefined || i18n === null) return row;
-		const title = renderMsg(row.title, i18n.title);
-		const body = row.body === null ? null : renderMsg(row.body, i18n.body);
-		const link =
-			row.link === null || row.link.label === undefined || i18n.label === undefined
-				? row.link
-				: { ...row.link, label: renderMsg(row.link.label, i18n.label) };
-		return { ...row, title, body, link };
-	};
-	const allGroups = $derived(groupNotices(($notices?.rows ?? []).map(localizeRow)));
+	const allGroups = $derived(
+		groupNotices(($notices?.rows ?? []).map((row) => localizeNotice(row, t)))
+	);
 	const groups = $derived(allGroups.filter((group) => shown === 'all' || group.source === shown));
 	const countOf = (source: NoticeGroup['source']) => {
 		const rows = $notices?.rows ?? [];
@@ -173,12 +163,63 @@
 			)
 		);
 	};
+	const bodyNodes = new Map<string, HTMLElement>();
+	const titleNodes = new Map<string, HTMLElement>();
+	const activeAnims = new WeakMap<HTMLElement, Animation>();
+	const registerNode = (map: Map<string, HTMLElement>, key: string) => (node: HTMLElement) => {
+		map.set(key, node);
+		return () => {
+			if (map.get(key) === node) map.delete(key);
+		};
+	};
+	function animateResize(node: HTMLElement | undefined, fromHeight: number): void {
+		if (node === undefined) return;
+		const toHeight = node.getBoundingClientRect().height;
+		if (Math.abs(toHeight - fromHeight) < 1) return;
+		const duration = motion_duration(DISCLOSURE_DURATION);
+		if (duration <= 0 || typeof node.animate !== 'function' || document.hidden) return;
+		const anim = node.animate(
+			[
+				{ height: `${fromHeight}px`, maxHeight: 'none', overflow: 'clip' },
+				{ height: `${toHeight}px`, maxHeight: 'none', overflow: 'clip' }
+			],
+			{ duration, easing: DISCLOSURE_EASING }
+		);
+		activeAnims.set(node, anim);
+		const finish = () => {
+			if (activeAnims.get(node) === anim) activeAnims.delete(node);
+		};
+		void anim.finished.then(finish, finish);
+	}
 	function toggleExpand(rowKey: string, group: NoticeGroup): void {
 		mark_read(group.unread);
+		const bodyEl = bodyNodes.get(rowKey);
+		const titleEl = titleNodes.get(rowKey);
+		const fromBody = bodyEl?.getBoundingClientRect().height;
+		const fromTitle = titleEl?.getBoundingClientRect().height;
+		if (bodyEl !== undefined) activeAnims.get(bodyEl)?.cancel();
+		if (titleEl !== undefined) activeAnims.get(titleEl)?.cancel();
 		const next = new Set(expanded_groups);
 		if (next.has(rowKey)) next.delete(rowKey);
 		else next.add(rowKey);
 		expanded_groups = next;
+		void tick().then(() => {
+			if (fromBody !== undefined) animateResize(bodyEl, fromBody);
+			if (fromTitle !== undefined) animateResize(titleEl, fromTitle);
+		});
+	}
+	function handleRowClick(
+		event: MouseEvent,
+		rowKey: string,
+		group: NoticeGroup,
+		newest: NoticeRow,
+		expandable: boolean,
+		isExpanded: boolean
+	): void {
+		if (isExpanded) return;
+		if (event.target instanceof Element && event.target.closest('a[href], button')) return;
+		if (window.getSelection()?.toString()) return;
+		openGroup(rowKey, group, newest, expandable);
 	}
 	function followTarget(target: NonNullable<ReturnType<typeof notice_target>>): void {
 		open = false;
@@ -197,21 +238,31 @@
 		}
 		window.open(target.href, '_blank', 'noopener,noreferrer');
 	}
-	function followInlineUrl(event: MouseEvent, href: string, group: NoticeGroup): void {
-		mark_read(group.unread);
-		try {
-			const parsed = new URL(href);
-			if (parsed.origin === location.origin) {
-				event.preventDefault();
-				open = false;
-				on_navigate(`${parsed.pathname}${parsed.search}${parsed.hash}`);
-				return;
+	function handleMarkdownClick(event: MouseEvent, group: NoticeGroup): void {
+		const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
+		if (anchor instanceof HTMLAnchorElement) {
+			const href = anchor.getAttribute('href');
+			if (href && href !== '#') {
+				mark_read(group.unread);
+				try {
+					const parsed = new URL(href, location.origin);
+					event.preventDefault();
+					open = false;
+					if (parsed.origin === location.origin) {
+						on_navigate(`${parsed.pathname}${parsed.search}${parsed.hash}`);
+					} else {
+						window.open(parsed.href, '_blank', 'noopener,noreferrer');
+					}
+					return;
+				} catch {
+					// fuselage-check:allow empty-catch -- malformed URL falls through to default anchor navigation
+				}
 			}
-		} catch {
-			// fuselage-check:allow empty-catch -- malformed URL falls through to default external anchor navigation
+			open = false;
 		}
-		open = false;
 	}
+	const NOTICE_MD_CLASS =
+		'text-tiny leading-4.5 text-foreground/90 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_h1]:mt-2 [&_h1]:mb-1 [&_h1]:text-xs [&_h1]:font-semibold [&_h2]:mt-2 [&_h2]:mb-1 [&_h2]:text-xs [&_h2]:font-semibold [&_h3]:mt-1.5 [&_h3]:mb-1 [&_h3]:text-tiny [&_h3]:font-semibold [&_h4]:mt-1.5 [&_h4]:mb-0.5 [&_h4]:text-tiny [&_h4]:font-semibold [&_p]:my-1 [&_ul]:my-1 [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:pl-4 [&_li]:my-0.5 [&_table]:my-1.5 [&_table]:rounded [&_table]:border [&_table]:border-border/70 [&_table]:text-[11px] [&_table]:leading-4 [&_thead]:bg-muted/60 [&_th]:px-2 [&_th]:py-1 [&_th]:font-medium [&_th]:text-muted-foreground [&_th]:whitespace-nowrap [&_td]:px-2 [&_td]:py-1 [&_td]:align-top [&_tr]:border-b [&_tr]:border-border/50 [&_tbody_tr:last-child]:border-b-0 [&_:not(pre)>code]:inline-block [&_:not(pre)>code]:rounded-full [&_:not(pre)>code]:border [&_:not(pre)>code]:border-border [&_:not(pre)>code]:bg-muted [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0 [&_:not(pre)>code]:font-sans [&_:not(pre)>code]:text-[10px] [&_:not(pre)>code]:leading-4 [&_:not(pre)>code]:font-medium [&_:not(pre)>code]:text-foreground [&_a]:break-all [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-2 [&_a:hover]:opacity-80';
 	function openGroup(
 		rowKey: string,
 		group: NoticeGroup,
@@ -315,7 +366,7 @@
 				target="_blank"
 				rel="noopener noreferrer"
 				class="break-all text-primary underline underline-offset-2 hover:opacity-80"
-				onclick={(event) => followInlineUrl(event, seg.href, group)}
+				onclick={(event) => handleMarkdownClick(event, group)}
 			>
 				{seg.text}
 			</a>{:else if seg.kind === 'badge'}<span
@@ -329,64 +380,13 @@
 {/snippet}
 
 {#snippet formattedBody(text: string, group: NoticeGroup)}
-	<div class="space-y-1.5 text-foreground/90">
-		{#each parseNoticeBlocks(text) as block, index (index)}
-			{#if block.kind === 'heading'}
-				<p class="pt-1 text-tiny font-semibold text-foreground">
-					{@render inlineMarkup(block.text, group)}
-				</p>
-			{:else if block.kind === 'table'}
-				<div class="overflow-x-auto rounded border border-border/70">
-					<table class="w-full border-collapse text-left text-[11px] leading-4">
-						<thead>
-							<tr class="border-b border-border/70 bg-muted/60">
-								{#each block.headers as header, col (col)}
-									<th
-										class={cn(
-											'px-2 py-1 font-medium text-muted-foreground',
-											block.alignments[col] === 'right' && 'text-right',
-											block.alignments[col] === 'center' && 'text-center'
-										)}
-									>
-										{@render inlineMarkup(header, group)}
-									</th>
-								{/each}
-							</tr>
-						</thead>
-						<tbody class="divide-y divide-border/50">
-							{#each block.rows as row, rowIndex (rowIndex)}
-								<tr>
-									{#each row as cell, col (col)}
-										<td
-											class={cn(
-												'px-2 py-1 align-top break-words',
-												block.alignments[col] === 'right' &&
-													'text-right tabular-nums whitespace-nowrap',
-												block.alignments[col] === 'center' && 'text-center'
-											)}
-										>
-											{@render inlineMarkup(cell, group)}
-										</td>
-									{/each}
-								</tr>
-							{/each}
-						</tbody>
-					</table>
-				</div>
-			{:else if block.kind === 'list'}
-				<ul class="list-disc space-y-0.5 pl-4">
-					{#each block.items as item, itemIndex (itemIndex)}
-						<li class="break-words">{@render inlineMarkup(item, group)}</li>
-					{/each}
-				</ul>
-			{:else}
-				<p class="whitespace-pre-wrap break-words">
-					{#each block.lines as line, lineIndex (lineIndex)}{#if lineIndex > 0}<br
-							/>{/if}{@render inlineMarkup(line, group)}{/each}
-				</p>
-			{/if}
-		{/each}
-	</div>
+	{@const cleaned = cleanNoticeMarkdown(text)}
+	{#if cleaned !== ''}
+		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+		<div onclick={(event) => handleMarkdownClick(event, group)}>
+			<ReadonlyMarkdown value={cleaned} breaks class={NOTICE_MD_CLASS} />
+		</div>
+	{/if}
 {/snippet}
 
 {#snippet section(groups: readonly NoticeGroup[], prefix: string)}
@@ -403,16 +403,22 @@
 						? t('{count} updates').replace('{count}', String(group.rows.length))
 						: null}
 				{@const plainTitle = stripInlineMarkup(newest.title)}
-				{@const plainBody = newest.body ? noticePlainText(newest.body) : null}
-				{@const detail = [updates, plainBody].filter(Boolean).join(' · ')}
+				{@const cleanBody = newest.body ? cleanNoticeMarkdown(newest.body) : ''}
+				{@const plainBody = cleanBody !== '' ? noticePlainText(cleanBody) : null}
 				{@const isExpanded = expanded_groups.has(rowKey)}
+				{@const bodyClipped = (plainBody?.length ?? 0) > 90 || cleanBody.includes('\n')}
 				{@const expandable =
-					detail.length > 90 ||
-					(newest.body?.includes('\n') ?? false) ||
-					plainTitle.length > 50 ||
-					group.rows.length > 1 ||
-					hasNoticeUrl(detail)}
-				<li class="min-h-11" data-notice-expanded={isExpanded ? 'true' : undefined}>
+					bodyClipped || plainTitle.length > 50 || group.rows.length > 1 || hasNoticeUrl(cleanBody)}
+				{@const hasFooter = isExpanded || expandable || target?.label !== undefined}
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+				<li
+					class={cn(
+						'min-h-11 transition-colors duration-100 hover:bg-accent has-[:focus-visible]:bg-accent',
+						!isExpanded && 'cursor-pointer'
+					)}
+					data-notice-expanded={isExpanded ? 'true' : undefined}
+					onclick={(event) => handleRowClick(event, rowKey, group, newest, expandable, isExpanded)}
+				>
 					<button
 						type="button"
 						tabindex={rov.tabindex}
@@ -423,8 +429,8 @@
 						data-read={!fresh}
 						onclick={() => openGroup(rowKey, group, newest, expandable)}
 						class={cn(
-							'block w-full px-3 pt-2 text-left outline-none hover:bg-accent focus-visible:bg-accent',
-							isExpanded ? 'pb-0.5' : expandable || target?.label !== undefined ? 'pb-1' : 'pb-2'
+							'block w-full cursor-pointer px-3 pt-2 text-left outline-none',
+							cleanBody !== '' || hasFooter ? 'pb-1' : 'pb-2'
 						)}
 					>
 						<Inline as="span" gap="xs" align="start">
@@ -434,6 +440,7 @@
 							></span>
 							<span
 								title={plainTitle}
+								{@attach registerNode(titleNodes, rowKey)}
 								class={cn(
 									'min-w-0 flex-1 text-xs font-medium break-words',
 									!isExpanded && 'line-clamp-2',
@@ -455,80 +462,64 @@
 								{noticeAge(newest.at, now, t)}
 							</time>
 						</Inline>
-						{#if !isExpanded && detail !== ''}<span
-								title={detail}
-								class="mt-0.5 line-clamp-3 pl-2.5 text-tiny break-words text-muted-foreground"
-							>
-								{detail}
-							</span>{/if}
 					</button>
-					{#if isExpanded}
-						<div class="space-y-2 px-3 pb-2 pl-5.5 text-tiny" data-notice-detail>
-							{#if newest.body}
-								{@render formattedBody(newest.body, group)}
-							{/if}
-							{#if group.rows.length > 1}
-								<ul class="space-y-1.5 border-t border-border/60 pt-2">
-									{#each group.rows.slice(1) as older (older.id)}
-										<li class="space-y-0.5 text-muted-foreground">
-											<div class="flex items-baseline justify-between gap-2">
-												<span class="font-medium text-foreground/80 break-words">
-													{@render inlineMarkup(older.title, group)}
-												</span>
-												<time class="shrink-0 tabular-nums" datetime={older.at}>
-													{noticeAge(older.at, now, t)}
-												</time>
-											</div>
-											{#if older.body}
-												{@render formattedBody(older.body, group)}
-											{/if}
-										</li>
-									{/each}
-								</ul>
-							{/if}
-							<div class="flex items-center justify-between gap-2 pt-0.5">
-								{#if target !== null}
-									<button
-										type="button"
-										data-notice-cta
-										class="inline-flex cursor-pointer items-center gap-1 font-medium text-primary hover:underline"
-										onclick={() => {
-											mark_read(group.unread);
-											followTarget(target);
-										}}
-									>
-										<span>{target.label ?? t('Open')}</span>
-										<Icon
-											name={target.kind === 'url' ? 'lucide:external-link' : 'lucide:arrow-right'}
-											class="size-3 shrink-0"
-										/>
-									</button>
-								{:else}
-									<span></span>
-								{/if}
-								<button
-									type="button"
-									data-notice-expand
-									class="cursor-pointer text-muted-foreground hover:text-foreground hover:underline"
-									onclick={() => toggleExpand(rowKey, group)}
-								>
-									{t('Show less')}
-								</button>
-							</div>
+					{#if cleanBody !== ''}
+						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+						<div
+							data-notice-preview={!isExpanded ? '' : undefined}
+							data-notice-detail={isExpanded ? '' : undefined}
+							{@attach registerNode(bodyNodes, rowKey)}
+							onclick={(event) => handleMarkdownClick(event, group)}
+							class={cn(
+								'px-3 pl-5.5 text-tiny',
+								hasFooter ? 'pb-1' : 'pb-2',
+								!isExpanded &&
+									bodyClipped &&
+									'max-h-24 overflow-hidden [mask-image:linear-gradient(to_bottom,black_68%,transparent)]'
+							)}
+						>
+							<ReadonlyMarkdown value={cleanBody} breaks class={NOTICE_MD_CLASS} />
 						</div>
-					{:else if expandable || target?.label !== undefined}
-						<div class="flex items-center justify-between gap-2 px-3 pb-2 pl-5.5 text-tiny">
-							{#if target !== null && target.label !== undefined}
+					{/if}
+					{#if isExpanded && group.rows.length > 1}
+						<div
+							transition:disclosure_slide
+							class="overflow-clip px-3 pl-5.5 text-tiny"
+							data-notice-detail={cleanBody === '' ? '' : undefined}
+							data-notice-updates
+						>
+							<ul class="mt-1 space-y-1.5 border-t border-border/60 pt-2 pb-1">
+								{#each group.rows.slice(1) as older (older.id)}
+									<li class="space-y-0.5 text-muted-foreground">
+										<div class="flex items-baseline justify-between gap-2">
+											<span class="font-medium text-foreground/80 break-words">
+												{@render inlineMarkup(older.title, group)}
+											</span>
+											<time class="shrink-0 tabular-nums" datetime={older.at}>
+												{noticeAge(older.at, now, t)}
+											</time>
+										</div>
+										{#if older.body}
+											{@render formattedBody(older.body, group)}
+										{/if}
+									</li>
+								{/each}
+							</ul>
+						</div>
+					{/if}
+					{#if hasFooter}
+						<div class="flex items-center justify-between gap-2 px-3 pt-0.5 pb-2 pl-5.5 text-tiny">
+							{#if target !== null && (isExpanded || target.label !== undefined)}
 								<button
 									type="button"
 									data-notice-cta
-									class="inline-flex cursor-pointer items-center gap-1 font-medium text-primary hover:underline"
+									class="inline-flex cursor-pointer items-center gap-1 rounded-xs font-medium text-primary hover:underline focus-visible:underline focus-visible:outline-none"
 									onclick={() => {
 										mark_read(group.unread);
 										followTarget(target);
 									}}
 								>
-									<span>{target.label}</span>
+									<span>{target.label ?? t('Open')}</span>
 									<Icon
 										name={target.kind === 'url' ? 'lucide:external-link' : 'lucide:arrow-right'}
 										class="size-3 shrink-0"
@@ -538,14 +529,20 @@
 								<span></span>
 							{/if}
 							{#if expandable}
-								<button
-									type="button"
-									data-notice-expand
-									class="cursor-pointer text-muted-foreground hover:text-foreground hover:underline"
-									onclick={() => toggleExpand(rowKey, group)}
-								>
-									{t('Show more')}
-								</button>
+								<span class="inline-flex items-center gap-2">
+									{#if !isExpanded && updates}
+										<span class="text-muted-foreground/80 tabular-nums">{updates}</span>
+									{/if}
+									<button
+										type="button"
+										data-notice-expand
+										aria-expanded={isExpanded}
+										class="cursor-pointer rounded-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
+										onclick={() => toggleExpand(rowKey, group)}
+									>
+										{isExpanded ? t('Show less') : t('Show more')}
+									</button>
+								</span>
 							{/if}
 						</div>
 					{/if}
@@ -594,7 +591,7 @@
 		align={header || expanded ? 'end' : 'start'}
 		side_offset={8}
 		collision_padding={8}
-		class="flex h-[min(28rem,calc(100dvh-6rem))] w-[28rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0"
+		class="flex h-[min(28rem,calc(100dvh-6rem))] w-[32rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0"
 		on_open_auto_focus={(event) => {
 			const first = rowKeys[0];
 			if (first === undefined) return;

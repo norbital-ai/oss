@@ -125,7 +125,7 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 	 * only to a public envoy), or `null`. One lookup for every distinct sender, one authority per distinct member.
 	 */
 	const subjects = Effect.fn('Envoys.subjects')(function* (batch: EnvoyBatch) {
-		const named = yield* membersByHandle(db, batch.handle, [
+		const named = yield* membersByHandle(db, batch.instance, batch.handle, [
 			...new Set(batch.rows.flatMap((row) => (row.proven ? [row.sender] : [])))
 		]);
 		const active = new Set<string>();

@@ -506,8 +506,7 @@ it('Retention: lazy preview fetches once, preset switching is instant, and short
 					runs: {
 						total_finished: 40,
 						older_than: { '30': 25, '90': 10, '180': 2, '365': 0 },
-						outbox_older_than: { '30': 8, '90': 1, '180': 0, '365': 0 },
-						channel_notices_older_than: { '30': 3, '90': 0, '180': 0, '365': 0 }
+						outbox_older_than: { '30': 8, '90': 1, '180': 0, '365': 0 }
 					},
 					notifications: {
 						total_read: 50,

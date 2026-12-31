@@ -7,12 +7,14 @@ const CREATE_VALUES = Symbol('norbital.ui.create_values');
 const CREATE_DRAFT = Symbol('norbital.ui.create_draft');
 const ON_CREATED = Symbol('norbital.ui.on_created');
 
-/** Options passed as the third argument to `open_record` to prefill create sheets, reopen a saved draft, hook creation, or carry extra Svelte contexts. */
+/** Options passed as the third argument to `open_record` to prefill create sheets, reopen a saved draft, pin an approval request, hook creation, or carry extra Svelte contexts. */
 export type OpenRecordOptions = {
 	/** Initial field values for a create sheet, read via `create_values()`. */
 	readonly values?: Readonly<Record<string, unknown>>;
 	/** Local create draft id to reopen into the creation form, read via `create_draft_id()`. */
 	readonly draft?: string;
+	/** Approval request id to open in fixated approval mode (its checkpoint, outcome badge and locked history). */
+	readonly approval?: string | undefined;
 	/** Callback invoked with the newly created record's id, read via `on_created_callback()`. */
 	readonly on_created?: (id: string) => void;
 	/** Additional opener contexts (e.g. `getAllContexts()`) merged alongside `values`, `draft`, and `on_created`. */
@@ -56,11 +58,18 @@ export function open_record(
 	id: string | 'new',
 	carry?: ReadonlyMap<unknown, unknown> | OpenRecordOptions
 ): void {
+	const approval =
+		carry !== undefined &&
+		!isContextMap(carry) &&
+		typeof carry.approval === 'string' &&
+		carry.approval !== ''
+			? carry.approval
+			: undefined;
+	const key = approval === undefined ? `${model}/${id}` : `${model}/${id}@approval:${approval}`;
 	const contexts = resolveCarry(carry);
-	carried = contexts === null ? null : { record: `${model}/${id}`, contexts };
+	carried = contexts === null ? null : { record: key, contexts };
 	if (!canMutateHistory()) return;
-	const url = new URL(location.href),
-		key = `${model}/${id}`;
+	const url = new URL(location.href);
 	// the record-sheet stack: a record opened from an open sheet stacks on it; one already open becomes the top
 	// a record just created replaces its own create sheet, never stacks on it
 	const all = url.searchParams.getAll('record');
@@ -160,9 +169,11 @@ export function on_page_contexts(listener: () => void): () => void {
  * `RecordShell`; an opening that carried none (a reload, a link) takes the page's own (`page_contexts`). */
 export function carried_contexts(
 	model: string,
-	id: string
+	id: string,
+	approval?: string
 ): ReadonlyMap<unknown, unknown> | undefined {
-	const c = carried?.record === `${model}/${id}` ? carried.contexts : undefined;
+	const key = approval === undefined ? `${model}/${id}` : `${model}/${id}@approval:${approval}`;
+	const c = carried?.record === key ? carried.contexts : undefined;
 	if (c !== undefined) carried = null;
 	return c;
 }

@@ -28,6 +28,8 @@
 	import type { Act } from '../Acts.svelte';
 	import Acts from '../Acts.svelte';
 	import DetailSheet from '../DetailSheet.svelte';
+	import ChannelList from '../notifications/ChannelList.svelte';
+	import type { NoticeChannel } from '../../decl/workspace-client.ts';
 	import type { SystemUiIntent } from '../../protocol/system-ui.ts';
 
 	let {
@@ -41,7 +43,10 @@
 		configuration = null
 	}: {
 		ctx: UiContext;
-		api: Pick<ShellApi, 'settings' | 'settings_op' | 'preview'>;
+		api: Pick<
+			ShellApi,
+			'settings' | 'settings_op' | 'preview' | 'notification_channels' | 'workspace_settings'
+		>;
 		fuselage: ShellFuselage;
 		t: (key: string) => string;
 		locale: string;
@@ -305,6 +310,59 @@
 		open = { kind: 'invitation', id };
 		on_navigate?.(`/workspace/command-center/people/invitations/${encodeURIComponent(id)}`);
 	};
+	// ── a member's notification channels: an administrator switches them as the member does in their own settings ──
+	let memberChannels = $state<{
+		readonly member: string;
+		readonly channels: readonly NoticeChannel[];
+	} | null>(null);
+	let savingChannel = $state<string | null>(null);
+	const sheetMember = $derived(open?.kind === 'member' ? members.find((x) => x.id === open?.id) : undefined);
+	// read when a staff member's sheet opens, and again once their addresses are saved (their revision moves)
+	watch(
+		() =>
+			sheetMember !== undefined && sheetMember.active && sheetMember.kind_value === 'staff'
+				? `${sheetMember.id}:${sheetMember.revision}`
+				: null,
+		(key) => {
+			if (key === null || sheetMember === undefined) {
+				memberChannels = null;
+				return;
+			}
+			const member = sheetMember.id;
+			fork(
+				api.notification_channels(member).pipe(
+					Effect.tap(({ channels }) =>
+						Effect.sync(() => {
+							if (open?.kind === 'member' && open.id === member) memberChannels = { member, channels };
+						})
+					)
+				),
+				(error) => {
+					mutationError = error.message;
+				}
+			);
+		}
+	);
+	const toggleChannel = (member: string, channel: string, on: boolean) => {
+		if (savingChannel !== null) return;
+		savingChannel = channel;
+		fork(
+			api.workspace_settings.notifications({ member, channel, on }).pipe(
+				Effect.tap(({ channels }) =>
+					Effect.sync(() => {
+						memberChannels = { member, channels };
+					})
+				),
+				Effect.ensuring(
+					Effect.sync(() => {
+						savingChannel = null;
+					})
+				)
+			),
+			(error) => toast.error(t(error.message))
+		);
+	};
+
 	const closeDetail = () => {
 		const targetTab = open?.kind === 'invitation' ? 'invitations' : 'members';
 		open = null;
@@ -743,6 +801,20 @@
 							</div>
 						{/if}
 					</div>
+					{#if memberChannels !== null && memberChannels.member === u.id}
+						<div class="flex flex-col gap-2 border-t pt-3 text-xs" data-member-notifications>
+							<span class="text-sm font-medium">{t('Notification channels')}</span>
+							<ChannelList
+								channels={memberChannels.channels}
+								intro={t(
+									'Every notification reaches this member in the app. Switch on where else it should reach them.'
+								)}
+								busy={savingChannel}
+								on_toggle={(channel, on) => toggleChannel(u.id, channel, on)}
+								{t}
+							/>
+						</div>
+					{/if}
 				{:else}
 					{@const editDraft = memberSheet.mode.draft}
 					<div class="flex flex-col gap-3 border-t pt-3 text-sm" data-member-edit>

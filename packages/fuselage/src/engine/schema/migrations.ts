@@ -64,7 +64,10 @@ import { reconcileTimers } from '../runs/timers.ts';
 import { iso } from '../runs/time.ts';
 
 const MigrationFileSchema = Schema.Struct({ name: Schema.String, sql: Schema.String });
-/** Schema of a workspace's committed `migrations/` folder as one bundle: SQL files, squashes, snapshot, lock and physical definitions. */
+/**
+ * Schema of a verified history as one bundle: the newest baseline (`squashes`, empty without one), the SQL files after it,
+ * the snapshot, the lock and the physical definitions derived from them.
+ */
 export const MigrationBundleSchema = Schema.Struct({
 	files: Schema.Array(MigrationFileSchema),
 	squashes: Schema.Array(MigrationFileSchema),
@@ -73,7 +76,7 @@ export const MigrationBundleSchema = Schema.Struct({
 	lock: MigrationLock,
 	physical: Schema.Record(Schema.String, Schema.Array(Schema.String))
 });
-/** A verified `migrations/` folder, as `read_migrations` returns it. */
+/** A verified history, as `read_migrations` returns it. */
 export type MigrationBundle = typeof MigrationBundleSchema.Type;
 const invalidMigration = (message: string) =>
 	FuselageError.make('migration_invalid', 'admission', message);
@@ -132,70 +135,43 @@ export const migration_lines = (
 		)
 		.map((row) => row.line);
 
-/** Reassemble the original chain without changing the bytes retained by any verified archive. */
+/**
+ * The SQL a history still runs: the newest baseline (`squashes`, empty without one) and the files after it. The files it
+ * retired are known by the lock alone; one an interrupted squash left behind is not read.
+ */
 export const read_migration_sources = /*#__PURE__*/ (() =>
 	Effect.fn('Fuselage.readMigrationSources')(function* (directory: string, lock?: MigrationLock) {
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
-		const originals = new Map<string, MigrationFile>();
-		const add = Effect.fn('Fuselage.readMigrationSource')(function* (file: MigrationFile) {
-			const existing = originals.get(file.name);
-			if (existing !== undefined && existing.sql !== file.sql)
-				return yield* changedMigration(
-					`${file.name} differs from its retained archive; archived SQL never changes`
-				);
-			originals.set(file.name, file);
-		});
+		const receipt = lock?.squashes?.at(-1);
+		const retired = new Set(receipt?.replaces.map(({ name }) => name));
+		const files: MigrationFile[] = [];
 		if (yield* fs.exists(directory))
 			for (const name of (yield* fs.readDirectory(directory)).sort())
-				if (name.endsWith('.sql'))
-					yield* add({ name, sql: yield* fs.readFileString(path.join(directory, name)) });
+				if (name.endsWith('.sql') && !retired.has(name))
+					files.push({ name, sql: yield* fs.readFileString(path.join(directory, name)) });
 		const squashes: MigrationFile[] = [];
-		for (const receipt of lock?.squashes ?? []) {
-			if (!/^[a-f0-9]{64}$/.test(receipt.archive) || !/^\d{4}_[a-z0-9_]+\.sql$/.test(receipt.file))
-				return yield* invalidMigration('a squash receipt has an invalid archive or filename');
-			const archive = path.join(directory, 'archive', receipt.archive);
-			const names = (yield* fs.readDirectory(archive))
-				.filter((name) => name.endsWith('.sql'))
-				.sort();
-			if (
-				names.join('\n') !==
-				receipt.replaces
-					.map((file) => file.name)
-					.sort()
-					.join('\n')
-			)
-				return yield* changedMigration(
-					`${receipt.file}: the retained archive is incomplete or contains unknown SQL`
-				);
-			for (const saved of receipt.replaces) {
-				if (!/^\d{4}_[a-z0-9_]+\.sql$/.test(saved.name))
-					return yield* invalidMigration('an archive receipt has an invalid filename');
-				const file = {
-					name: saved.name,
-					sql: yield* fs.readFileString(path.join(archive, saved.name))
-				};
-				if (checksum_of(file) !== saved.checksum)
-					return yield* changedMigration(`${saved.name}: archived SQL changed`);
-				yield* add(file);
-			}
-			squashes.push({
-				name: receipt.file,
-				sql: yield* fs.readFileString(path.join(directory, 'squashes', receipt.file))
-			});
+		if (receipt !== undefined) {
+			if (!/^\d{4}_[a-z0-9_]+\.sql$/.test(receipt.file))
+				return yield* invalidMigration('a squash receipt has an invalid filename');
+			const at = path.join(directory, 'squashes', receipt.file);
+			if (!(yield* fs.exists(at)))
+				return yield* changedMigration(`the verified squash ${receipt.file} is gone`);
+			const file = { name: receipt.file, sql: yield* fs.readFileString(at) };
+			if (checksum_of(file) !== receipt.checksum)
+				return yield* changedMigration(`${receipt.file} changed since its baseline was verified`);
+			squashes.push(file);
 		}
-		return {
-			files: [...originals.values()].sort((a, b) => a.name.localeCompare(b.name)),
-			squashes
-		};
+		return { files, squashes };
 	}))();
 
 /**
- * Reads and verifies a `migrations/` folder against its lock: SQL history, archived squashes, snapshot digest and
- * physical definitions. Any missing or changed file fails `migration_invalid` or `migration_changed`.
+ * Reads and verifies a `migrations/` folder against its lock: the SQL it still runs, the receipts of what it retired,
+ * the snapshot digest and the definitions at `definitions` (a release's `physical.json`, beside its `migrations/`). Any
+ * missing or changed file fails `migration_invalid` or `migration_changed`.
  */
 export const read_migrations = /*#__PURE__*/ (() =>
-	Effect.fn('Fuselage.read_migrations')(function* (directory: string) {
+	Effect.fn('Fuselage.read_migrations')(function* (directory: string, definitions: string) {
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
 		if (!(yield* fs.exists(directory)))
@@ -205,7 +181,7 @@ export const read_migrations = /*#__PURE__*/ (() =>
 			yield* fs.readFileString(path.join(directory, 'migrations.lock.json'))
 		).pipe(Effect.mapError(from_store));
 		const { files, squashes } = yield* read_migration_sources(directory, lock);
-		if (files.length === 0)
+		if (files.length + squashes.length === 0)
 			return yield* invalidMigration('migrations/ holds no SQL history; run fuselage build');
 		if (lock.snapshot !== sha256_hex(snapshotText))
 			return yield* changedMigration(
@@ -213,28 +189,14 @@ export const read_migrations = /*#__PURE__*/ (() =>
 			);
 		const snapshot = (yield* read_snapshot(snapshotText).pipe(Effect.mapError(from_store))).schema;
 		yield* pending(files, lock, [], snapshotText, squashes).pipe(Effect.mapError(from_store));
-		const physicalFile = path.join(directory, 'physical.json');
-		if (!(yield* fs.exists(physicalFile)))
+		if (!(yield* fs.exists(definitions)))
 			return yield* changedMigration(
-				'migrations/physical.json is missing; run fuselage build to derive verified definitions'
+				'physical.json is missing; run fuselage build to derive verified definitions'
 			);
-		const physical = yield* read_physical_definitions(yield* fs.readFileString(physicalFile)).pipe(
-			Effect.mapError(from_store)
-		);
-		if (
-			Object.keys(physical).sort().join('\n') !==
-			Object.keys(lock.physical ?? {})
-				.sort()
-				.join('\n')
-		)
-			return yield* changedMigration(
-				'physical.json does not cover exactly the verified migration prefixes'
-			);
-		for (const [name, lines] of Object.entries(physical))
-			if (physical_hash(lines) !== lock.physical?.[name])
-				return yield* changedMigration(
-					`${name || 'empty history'}: physical definitions differ from the verified lock`
-				);
+		const physical = yield* read_physical_definitions(
+			yield* fs.readFileString(definitions),
+			lock
+		).pipe(Effect.mapError(from_store));
 		return { files, squashes, snapshotText, snapshot, lock, physical } satisfies MigrationBundle;
 	}))();
 

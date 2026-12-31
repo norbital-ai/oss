@@ -98,6 +98,18 @@ describe('record-sheet stack', () => {
 		expect(closed.searchParams.get('tab')).toBe('1');
 		expect(with_records(url, 0).searchParams.has('record')).toBe(false);
 	});
+
+	it('parses and preserves @approval:<id> markers without breaking email-like ids', () => {
+		const url = new URL(
+			'https://x.example/personal/approvals/completed?record=orders/o1@approval:req-9&record=contacts/ada@example.com'
+		);
+		expect(records_of(url)).toEqual([
+			{ model: 'orders', id: 'o1', approval: 'req-9' },
+			{ model: 'contacts', id: 'ada@example.com' }
+		]);
+		const popped = with_records(url, 1);
+		expect(popped.searchParams.getAll('record')).toEqual(['orders/o1@approval:req-9']);
+	});
 });
 
 describe('finder', () => {

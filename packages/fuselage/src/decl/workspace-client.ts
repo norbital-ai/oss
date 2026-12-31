@@ -139,13 +139,25 @@ export type Invitee = {
 	readonly team?: Given<Id<'sys_team'>> | null;
 	readonly external?: boolean;
 };
-/** Which notices reach the reader away from the workspace, and where. */
-export type NoticeChoice = {
-	readonly channel: 'email' | 'sms';
-	readonly approvals: boolean;
-	readonly alerts: boolean;
-	readonly bulletin: boolean;
+/**
+ * One channel a staff member's notices may go out on beyond their inbox: `'email'`, `'sms'`, or a workspace
+ * conversation connection that carries notifications (`channel` is its id, and it says its name and integration).
+ * `address` is where it reaches them, null when they have none there, so it cannot be switched on; `linkable` says they
+ * give it themself by sending a code.
+ */
+export type NoticeChannel = (
+	| { readonly kind: 'email' }
+	| { readonly kind: 'sms' }
+	| { readonly kind: 'connection'; readonly name: string; readonly integration: string }
+) & {
+	readonly channel: string;
+	readonly on: boolean;
+	readonly address: string | null;
+	readonly linkable: boolean;
+	readonly offered: boolean;
 };
+/** Where a member's notices go away from the workspace: every notice is in their inbox, and on each channel that is on. */
+export type NoticeChoice = { readonly channels: readonly NoticeChannel[] };
 /**
  * The workspace's settings, an administrator's, but `notifications`, each member's own. A `set_*` takes the keys it changes
  * and answers the whole as it now stands. Members, teams, invitations and connections are records: `ctx.query.sys_user`.
@@ -178,7 +190,12 @@ export interface Settings {
 	resendInvitation(input: {
 		readonly id: Given<Id<'sys_invitation'>>;
 	}): Call<{ readonly id: Id<'sys_invitation'> }>;
-	notifications(change: Partial<NoticeChoice>): Call<NoticeChoice>;
+	/** Switches one channel on or off for the reader's notices, or for `member`'s when an administrator asks. */
+	notifications(change: {
+		readonly member?: string;
+		readonly channel: string;
+		readonly on: boolean;
+	}): Call<NoticeChoice>;
 }
 
 /** The workspace's own ledgers and settings, for a member. The log, the audit trail and the settings are an administrator's. */

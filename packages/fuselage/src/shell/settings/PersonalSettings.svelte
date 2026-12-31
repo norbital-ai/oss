@@ -1,6 +1,6 @@
 <!--
 	Personal settings at `/personal/settings/{preferences,notifications,memory[/<id>],browser}`:
-	language, appearance and browser audio chimes; delivery channel and alerts; personal Norbius memory;
+	language, appearance and browser audio chimes; the channels notices also go out on; personal Norbius memory;
 	and host-served browser sign-ins.
 -->
 <script lang="ts">
@@ -15,7 +15,9 @@
 	import { base, based, type PersonalSettingsSubRoute, type ShellBoot } from '../nav.ts';
 	import type { SoundStatus } from '../sounds.ts';
 	import { THEMES, type Theme } from '../theme.ts';
+	import type { NotificationLinkCode } from '../../protocol/schema.ts';
 	import Memory from '../agent/Memory.svelte';
+	import ChannelList from '../notifications/ChannelList.svelte';
 	import SystemPage from '../SystemPage.svelte';
 	import Sounds from './Sounds.svelte';
 	import organizationBanner from '../assets/banners/organization.jpg';
@@ -52,13 +54,14 @@
 		sound_status: SoundStatus;
 		on_chimes: (enabled: boolean) => void;
 		on_test_sound: () => void;
+		/** A staff member's notification channels and what changes them; nobody else has the tab. */
 		notifications?:
 			| (NonNullable<ShellBoot['notifications']> & {
-					readonly saving?: boolean;
-					readonly on_channel: (channel: 'email' | 'sms') => void;
-					readonly on_approvals: (approvals: boolean) => void;
-					readonly on_alerts: (alerts: boolean) => void;
-					readonly on_bulletin: (bulletin: boolean) => void;
+					readonly busy: string | null;
+					readonly link: (NotificationLinkCode & { readonly channel: string }) | null;
+					readonly on_toggle: (channel: string, on: boolean) => void;
+					readonly on_link: (channel: string) => void;
+					readonly on_refresh: () => void;
 			  })
 			| undefined;
 		has_memory: boolean;
@@ -223,7 +226,6 @@
 
 			<div class="border-t border-border/60 pt-4">
 				<Sounds
-					section="preferences"
 					enabled={chimes}
 					status={sound_status}
 					on_change={on_chimes}
@@ -322,15 +324,20 @@
 {#snippet notificationsTab()}
 	<Scroll name="personal-notifications" size="fill">
 		<div class="w-full pb-4 text-xs">
-			<Sounds
-				section="notifications"
-				enabled={chimes}
-				status={sound_status}
-				on_change={on_chimes}
-				on_test={on_test_sound}
-				{notifications}
-				{t}
-			/>
+			{#if notifications !== undefined}
+				<ChannelList
+					channels={notifications.channels}
+					intro={t(
+						'Every notification arrives in the app. Switch on where else it should reach you.'
+					)}
+					busy={notifications.busy}
+					on_toggle={notifications.on_toggle}
+					on_link={notifications.on_link}
+					link={notifications.link}
+					on_refresh={notifications.on_refresh}
+					{t}
+				/>
+			{/if}
 		</div>
 	</Scroll>
 {/snippet}

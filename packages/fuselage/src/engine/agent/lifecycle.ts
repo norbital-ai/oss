@@ -8,7 +8,7 @@ import type { NoticeI18n } from '../../protocol/schema.ts';
 import { capturePiece } from '../db/captured.ts';
 import { sql } from '../db/sql.ts';
 import type { EngineError } from '../errors.ts';
-import { noticePiece } from '../notifications/queue.ts';
+import { noticePiece, OWN_RECIPIENT } from '../notifications/queue.ts';
 import { Chain } from '../write/sql.ts';
 import { makeCommit } from './commit.ts';
 import type { AgentConfig } from './config.ts';
@@ -141,7 +141,6 @@ const LAST_ANSWER = `role = 'assistant' AND meta->>'tag' IN ('reply', 'failed') 
 
 const Subscribed = Schema.Struct({
 	member: Schema.String,
-	channel: Schema.Literals(['email', 'sms']),
 	title: Schema.NullOr(Schema.String)
 });
 const EndedRun = Schema.Struct({
@@ -249,8 +248,9 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 	/**
 	 * When an in-app Norbius turn settles (reply, question, confirmation card, held approval, or failure) and nothing it
 	 * started still works (a job's record, a run it started or one those scheduled to start at once), consumes any
-	 * subscription on `fus_conversation_notify` and queues the member's transactional email and/or SMS + inbox
-	 * notification with a direct `/?agent=<id>` deep link. Work still going keeps it: the turn its end wakes sends it.
+	 * subscription on `fus_conversation_notify` and sends the member a notice with a direct `/?agent=<id>` deep link, like
+	 * any other: in their inbox, and on each channel switched on for them. Work still going keeps it: the turn its end
+	 * wakes sends it.
 	 */
 	const notifyDone = Effect.fn('Agents.notifyDone')(function* (
 		conversation: string,
@@ -277,7 +277,7 @@ WHERE n.conversation = c.id
 		)
 		SELECT 1 FROM up WHERE up.trigger->'agent'->>'conversation' = c.id
 	)
-RETURNING n.member, n.channel, c.title`,
+RETURNING n.member, c.title`,
 				conversation,
 				now
 			)
@@ -293,19 +293,17 @@ RETURNING n.member, n.channel, c.title`,
 			label: 'Open conversation'
 		};
 		const chain = new Chain();
-		const recipients = consumed.map(({ member, channel }) => {
-			const once = `agent-done:${conversation}:${latest?.id ?? now}:${member}`;
-			return { id: once, member, channel, once };
-		});
+		const recipients = consumed.map(({ member }) => ({
+			id: member,
+			once: `agent-done:${conversation}:${latest?.id ?? now}:${member}`
+		}));
 		noticePiece(
 			chain,
 			'agent_done',
 			`INSERT INTO sys_notification (id, recipient, member, title, body, link, once, attachments, at)
-SELECT r.id,
-	jsonb_build_object('channel', 'inbox', 'recipients', jsonb_build_array(jsonb_build_object('user', r.member)),
-		'email', r.channel = 'email', 'sms', r.channel = 'sms', 'i18n', ${chain.p(i18n)}::jsonb),
-	r.member, ${chain.p(title)}, ${chain.p(body)}, ${chain.p(link)}::jsonb, r.once, '[]'::jsonb, ${chain.p(now)}::timestamptz
-FROM jsonb_to_recordset(${chain.p(recipients)}::jsonb) AS r(id text, member text, channel text, once text)
+SELECT u.once, ${OWN_RECIPIENT} || jsonb_build_object('i18n', ${chain.p(i18n)}::jsonb),
+	u.id, ${chain.p(title)}, ${chain.p(body)}, ${chain.p(link)}::jsonb, u.once, '[]'::jsonb, ${chain.p(now)}::timestamptz
+FROM jsonb_to_recordset(${chain.p(recipients)}::jsonb) AS u(id text, once text)
 ON CONFLICT (once) DO NOTHING`
 		);
 		capturePiece(

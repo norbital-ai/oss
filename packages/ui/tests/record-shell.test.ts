@@ -27,7 +27,8 @@ import type { RecordFooterHarnessProps } from './record-footer-harness.svelte';
 import type { Outcome as WireOutcome } from '../../fuselage/build/protocol/schema.js';
 import { it, afterEach } from '@effect/vitest';
 import { vi } from 'vitest';
-const { flushSync, mount, tick, unmount } = await import('svelte');
+import { settle } from './settle.ts';
+const { flushSync, mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: RecordShell } = await import('../src/record/RecordShell.svelte');
 const { default: FooterHarness } = await import('./record-footer-harness.svelte');
@@ -194,13 +195,6 @@ async function fake(
 	});
 	return { ...fixture, calls };
 }
-const settle = async () => {
-	flushSync();
-	for (let i = 0; i < 5; i++) {
-		await tick();
-		await new Promise((r) => setTimeout(r, 0));
-	}
-};
 /** The in-app discard question (never `window.confirm`, which WebViews suppress): asked exactly once, then declined. */
 const declineDiscard = async () => {
 	const asking = () => [
@@ -1596,7 +1590,7 @@ it.live(
 					]
 				}
 			]);
-			fixture.script.history = (_model, _id, options) => {
+			fixture.script.history = (_model, _id, options): Json => {
 				if (options?.view === true) {
 					return {
 						model: 'jobs',
@@ -2534,4 +2528,320 @@ it.live(
 				toastSuccess.mockRestore();
 			}
 		})
+);
+
+it.live(
+	'scrubbing to a history checkpoint renders in-place field diffs inside the representation',
+	() =>
+		Effect.gen(function* () {
+			const v = yield* browser(() => show(LIVE));
+			yield* browser(() => v.openHistory());
+			yield* browser(() => pickHistory(2));
+			const titleField = element<HTMLElement>(v.target, '[data-field=title]');
+			assert.equal(textOf(element<HTMLElement>(titleField, '[data-before]')).trim(), 'Paint');
+			assert.equal(textOf(element<HTMLElement>(titleField, '[data-after]')).trim(), 'Paint v2');
+			assert.equal(
+				v.target.querySelector('[data-field=crew] [data-before]'),
+				null,
+				'unchanged fields stay plain'
+			);
+			yield* browser(backToCurrent);
+			assert.equal(v.target.querySelector('[data-before]'), null);
+		})
+);
+
+it.live(
+	'archived approval mode hoists the outcome badge into the header, renders the exact approved checkpoint with in-place diffs, and locks history scrubbing',
+	() =>
+		browser(async () => {
+			const fixture = await fake(
+				LIVE,
+				[
+					{
+						id: 'approved-rev2',
+						action: 'update',
+						status: 'Approved',
+						label: 'Paint v2',
+						records: [{ model: 'jobs', id: 'j1', op: 'update' }],
+						log: [
+							{
+								move: 'request',
+								by: { ref: 'member:ada', name: 'Ada' },
+								at: '2026-09-02T00:00:00Z',
+								from: null,
+								to: 'Pending',
+								step: 0,
+								reason: null
+							},
+							{
+								move: 'approve',
+								by: { ref: 'member:sam', name: 'Sam' },
+								at: '2026-09-02T01:00:00Z',
+								from: 'Pending',
+								to: 'Approved',
+								step: 0,
+								reason: 'Looks good'
+							}
+						]
+					}
+				],
+				catalog
+			);
+			fixture.script.history = (_model, _id, options): Json => {
+				if (options?.view === true) {
+					const rev =
+						typeof options.at === 'object' &&
+						options.at !== null &&
+						'revision' in options.at &&
+						typeof options.at.revision === 'number'
+							? options.at.revision
+							: 2;
+					return {
+						model: 'jobs',
+						record: 'j1',
+						revision: rev,
+						at: '2026-09-02T00:00:00Z',
+						schema_version: 'v1',
+						fields: catalog.jobs.fields,
+						values: { id: 'j1', revision: rev, title: 'Paint v2', crew: 'A' },
+						compatible: { id: 'j1', revision: rev, title: 'Paint v2', crew: 'A' },
+						incompatible: []
+					};
+				}
+				return [
+					{
+						revision: 1,
+						at: '2026-09-01T00:00:00Z',
+						actor: { kind: 'member', id: 'ada' },
+						cause: 'direct',
+						restored_from: null,
+						approval: null,
+						changed: { title: 'Paint', crew: 'A' },
+						schema_version: 'v1',
+						incompatible: [],
+						valid: true
+					},
+					{
+						revision: 2,
+						at: '2026-09-02T00:00:00Z',
+						actor: { kind: 'member', id: 'ada' },
+						cause: 'direct',
+						restored_from: null,
+						approval: { request: 'approved-rev2', status: 'Approved' },
+						changed: { title: 'Paint v2' },
+						schema_version: 'v1',
+						incompatible: [],
+						valid: true
+					},
+					{
+						revision: 3,
+						at: '2026-09-03T00:00:00Z',
+						actor: { kind: 'member', id: 'ada' },
+						cause: 'direct',
+						restored_from: null,
+						approval: null,
+						changed: { title: 'Paint v3', crew: 'B' },
+						schema_version: 'v1',
+						incompatible: [],
+						valid: true
+					}
+				];
+			};
+			const { fuselage } = fixture;
+			const target = document.body.appendChild(document.createElement('div'));
+			const app = mount(Harness, {
+				target,
+				props: {
+					fuselage,
+					catalog,
+					part: 'record',
+					view: RecordShell,
+					props: { of: 'jobs', id: 'j1', approval: 'approved-rev2' }
+				}
+			});
+			mounted.push(async () => {
+				await unmount(app);
+				target.remove();
+			});
+			await settle();
+
+			// Outcome badge is hoisted into the header, never placed as a body banner.
+			const badge = element<HTMLElement>(
+				target,
+				'[data-record-head] [data-view=approval-outcome][data-status=Approved]'
+			);
+			assert.match(textOf(badge), /Approved · Sam/);
+			assert.equal(target.querySelector('[data-record-main] [data-view=approval-outcome]'), null);
+			assert.equal(target.querySelector('[data-record-past]'), null);
+			assert.equal(target.querySelector('[data-record-foot]'), null);
+
+			// Form shows revision 2 (what was approved, NOT live revision 3) with in-place diffs.
+			const titleField = element<HTMLElement>(target, '[data-field=title]');
+			assert.equal(textOf(element<HTMLElement>(titleField, '[data-before]')).trim(), 'Paint');
+			assert.equal(textOf(element<HTMLElement>(titleField, '[data-after]')).trim(), 'Paint v2');
+			assert.match(textOf(element<HTMLElement>(target, '[data-field=crew]')), /A/);
+			assert.doesNotMatch(textOf(element<HTMLElement>(target, '[data-field=crew]')), /B/);
+
+			// History popover opens read-only: user cannot tap into other history timelines.
+			element<HTMLButtonElement>(target, '[data-timeline-trigger]').click();
+			await settle();
+			element<HTMLElement>(
+				document,
+				'[data-record-timeline] [data-history-revision="1"] [data-toggle]'
+			).click();
+			await settle();
+			assert.equal(document.querySelector('[data-record-timeline] [data-show-version]'), null);
+			assert.equal(
+				document.querySelector('[data-record-timeline] [data-record-history-current]'),
+				null
+			);
+		})
+);
+
+it.live(
+	'archived approval falls back to the existing historical schema-mismatch view when schema drifted',
+	() =>
+		browser(async () => {
+			const fixture = await fake(
+				LIVE,
+				[
+					{
+						id: 'approved-drifted',
+						action: 'update',
+						status: 'Approved',
+						label: 'Old job',
+						records: [{ model: 'jobs', id: 'j1', op: 'update' }],
+						log: [
+							{
+								move: 'approve',
+								by: { ref: 'member:sam', name: 'Sam' },
+								at: '2026-09-02T01:00:00Z',
+								from: 'Pending',
+								to: 'Approved',
+								step: 0,
+								reason: null
+							}
+						]
+					}
+				],
+				catalog
+			);
+			fixture.script.history = (_model, _id, options): Json => {
+				if (options?.view === true) {
+					return {
+						model: 'jobs',
+						record: 'j1',
+						revision: 2,
+						at: '2026-09-02T00:00:00Z',
+						schema_version: 'v0',
+						fields: {
+							old_title: { kind: 'text', label: 'Legacy title' },
+							retired: { kind: 'text', label: 'Retired field' }
+						},
+						values: { old_title: 'Legacy paint', retired: 'Archived value' },
+						compatible: { title: 'Legacy paint' },
+						incompatible: ['retired']
+					};
+				}
+				return [
+					{
+						revision: 1,
+						at: '2026-09-01T00:00:00Z',
+						actor: { kind: 'member', id: 'ada' },
+						cause: 'direct',
+						restored_from: null,
+						approval: null,
+						changed: { old_title: 'Init' },
+						schema_version: 'v0',
+						incompatible: ['retired'],
+						valid: false
+					},
+					{
+						revision: 2,
+						at: '2026-09-02T00:00:00Z',
+						actor: { kind: 'member', id: 'ada' },
+						cause: 'direct',
+						restored_from: null,
+						approval: { request: 'approved-drifted', status: 'Approved' },
+						changed: { old_title: 'Legacy paint', retired: 'Archived value' },
+						schema_version: 'v0',
+						incompatible: ['retired'],
+						valid: false
+					}
+				];
+			};
+			const { fuselage } = fixture;
+			const target = document.body.appendChild(document.createElement('div'));
+			const app = mount(Harness, {
+				target,
+				props: {
+					fuselage,
+					catalog,
+					part: 'record',
+					view: RecordShell,
+					props: { of: 'jobs', id: 'j1', approval: 'approved-drifted' }
+				}
+			});
+			mounted.push(async () => {
+				await unmount(app);
+				target.remove();
+			});
+			await settle();
+
+			assert.ok(target.querySelector('[data-record-head] [data-view=approval-outcome]'));
+			assert.ok(target.querySelector('[data-history-invalid]'));
+			assert.match(textOf(element<HTMLElement>(target, '[data-history-field=retired]')), /Archived value/);
+			assert.equal(target.querySelector('[data-field=title]'), null);
+		})
+);
+
+it.live('fixated open approval mode disables history scrubbing while keeping decision controls', () =>
+	browser(async () => {
+		const { fuselage } = await fake(LIVE, [
+			{
+				id: 'open-pinned',
+				action: 'update',
+				status: 'Pending',
+				records: [
+					{
+						model: 'jobs',
+						id: 'j1',
+						op: 'update',
+						changes: [{ field: 'crew', before: 'A', after: 'B' }]
+					}
+				],
+				moves: [{ decision: 'approve', reason: 'optional' }]
+			}
+		]);
+		const target = document.body.appendChild(document.createElement('div'));
+		const app = mount(Harness, {
+			target,
+			props: {
+				fuselage,
+				catalog,
+				part: 'record',
+				view: RecordShell,
+				props: { of: 'jobs', id: 'j1', approval: 'open-pinned' }
+			}
+		});
+		mounted.push(async () => {
+			await unmount(app);
+			target.remove();
+		});
+		await settle();
+
+		assert.equal(
+			textOf(element<HTMLElement>(target, '[data-field=crew] [data-before]')).trim(),
+			'A'
+		);
+		assert.ok(target.querySelector('button[data-decision=approve]'));
+		element<HTMLButtonElement>(target, '[data-timeline-trigger]').click();
+		await settle();
+		element<HTMLElement>(
+			document,
+			'[data-record-timeline] [data-history-revision="2"] [data-toggle]'
+		).click();
+		await settle();
+		assert.equal(document.querySelector('[data-record-timeline] [data-show-version]'), null);
+	})
 );

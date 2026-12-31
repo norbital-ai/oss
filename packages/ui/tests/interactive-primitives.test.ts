@@ -9,8 +9,9 @@ import { mount_edge } from '../src/effect/index.ts';
 import { element } from './elements.ts';
 import { bare_ctx } from './bare-ctx.ts';
 import { browser, required, textOf, viewFixture } from './view-fixture.ts';
+import { settle } from './settle.ts';
 
-const { flushSync, mount, tick, unmount } = await import('svelte');
+const { flushSync, mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: Table } = await import('../src/table/Table.svelte');
 const { default: Board } = await import('../src/board/Board.svelte');
@@ -20,14 +21,6 @@ const { default: Timeline } = await import('../src/timeline/Timeline.svelte');
 const { toasts } = await import('../src/toast/toast.svelte.ts');
 
 const mounted: (() => Promise<void>)[] = [];
-const settle = async () => {
-	for (let i = 0; i < 3; i++) {
-		flushSync();
-		await tick();
-		await new Promise((r) => setTimeout(r, 0));
-	}
-	flushSync();
-};
 
 afterEach(async () => {
 	for (const close of mounted.splice(0).reverse()) await close();

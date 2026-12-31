@@ -40,11 +40,8 @@ import {
 } from './write-fixture.ts';
 import { act_one, acts_on, type OneAct } from './support/act-one.ts';
 import { with_each } from './support/guest-each.ts';
+import { required } from './support/required.ts';
 
-const required = <A>(value: A | undefined): A => {
-	if (value === undefined) throw new Error('Missing write fixture value.');
-	return value;
-};
 let pg: PGlite, db: TenantDb;
 const count = { reads: 0, writes: 0 };
 const native = { active: 0, batches: 0, streams: 0 };
@@ -746,8 +743,6 @@ describe('engine/write: locks and queued pieces', () => {
 					{
 						id: 'n1',
 						to: [{ user: 'u' }],
-						via: ['mail'],
-						email: false,
 						title: 'Hi',
 						body: null,
 						link: null,
@@ -756,16 +751,24 @@ describe('engine/write: locks and queued pieces', () => {
 					}
 				]
 			};
+			// the notice's member has email switched on: their notice also goes out there
+			yield* db.write({
+				text: `WITH member AS (INSERT INTO sys_user (id, email, name) VALUES ('u', 'u@acme.co', 'U') RETURNING id)
+				INSERT INTO fus_notification_preferences (member, channel) SELECT id, 'email' FROM member`,
+				params: []
+			});
 			yield* executeCommit(db, manifest, catalog_of(manifest), x);
 			yield* executeCommit(db, manifest, catalog_of(manifest), {
 				...x,
 				runs: [{ ...required(x.runs[0]), id: 'r2' }]
 			});
-			// the mail notice queues its own delivery run, once, like the rest
+			// the notice queues its own mail run, once, like the rest, and none for a channel nobody switched on
 			expect(
-				yield* one(`select (select count(*)::int from sys_run where automation = 'remind') r, (select count(*)::int from sys_run where automation = 'notifications.deliver') d,
+				yield* one(`select (select count(*)::int from sys_run where automation = 'remind') r, (select count(*)::int from sys_run where automation = 'fuselage.mail') d,
+			(select count(*)::int from sys_run where automation in ('fuselage.sms', 'notifications.deliver')) other,
 			(select count(*)::int from sys_notification) n`)
-			).toEqual({ r: 1, d: 1, n: 1 });
+			).toEqual({ r: 1, d: 1, other: 0, n: 1 });
+			yield* db.write({ text: "DELETE FROM sys_user WHERE id = 'u'", params: [] });
 		}).pipe(Effect.provide(fixture))
 	);
 });

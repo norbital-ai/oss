@@ -9,19 +9,13 @@ import type { ApprovalView, Outcome } from '../src/client/contract.ts';
 import { format } from '../src/kinds/kind.ts';
 import { element } from './elements.ts';
 import { browser, required, textOf, viewFixture, type ViewScript } from './view-fixture.ts';
+import { settle } from './settle.ts';
 
-const { flushSync, mount, tick, unmount } = await import('svelte');
+const { mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: ApprovalPanel } = await import('../src/approval/ApprovalPanel.svelte');
 const { default: Table } = await import('../src/table/Table.svelte');
 const { heldRows, requestTitle } = await import('../src/approval/row.ts');
-const settle = async () => {
-	flushSync();
-	for (let i = 0; i < 5; i++) {
-		await tick();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-	}
-};
 const mounted: (() => Promise<void>)[] = [];
 afterEach(async () => {
 	for (const close of mounted.splice(0).reverse()) await close();
@@ -993,3 +987,154 @@ it.live(
 			);
 		})
 );
+
+it('resolveApprovalCheckpoint picks resubmitted revisions, ignores rollbacks and later edits, and resolves pre-delete checkpoints', async () => {
+	const { checkpoints, resolveApprovalCheckpoint, resolveCheckpointDiff } = await import(
+		'../src/record/history.ts'
+	);
+	const history = checkpoints([
+		{
+			revision: 1,
+			at: '2026-09-01T00:00:00Z',
+			actor: { kind: 'member', id: 'ada' },
+			cause: 'direct',
+			restored_from: null,
+			approval: null,
+			changed: { title: 'Order 1', total: 100, note: 'orig' },
+			schema_version: 'v1',
+			incompatible: [],
+			valid: true
+		},
+		{
+			revision: 2,
+			at: '2026-09-02T00:00:00Z',
+			actor: { kind: 'member', id: 'ada' },
+			cause: 'direct',
+			restored_from: null,
+			approval: { request: 'req-upd', status: 'Approved' },
+			changed: { total: 200, note: 'draft' },
+			schema_version: 'v1',
+			incompatible: [],
+			valid: true
+		},
+		{
+			revision: 3,
+			at: '2026-09-02T01:00:00Z',
+			actor: { kind: 'member', id: 'ada' },
+			cause: 'direct',
+			restored_from: null,
+			approval: { request: 'req-upd', status: 'Approved' },
+			changed: { total: 180, note: 'orig' },
+			schema_version: 'v1',
+			incompatible: [],
+			valid: true
+		},
+		{
+			revision: 4,
+			at: '2026-09-03T00:00:00Z',
+			actor: { kind: 'member', id: 'ada' },
+			cause: 'direct',
+			restored_from: null,
+			approval: null,
+			changed: { total: 999 },
+			schema_version: 'v1',
+			incompatible: [],
+			valid: true
+		},
+		{
+			revision: 5,
+			at: '2026-09-04T00:00:00Z',
+			actor: { kind: 'member', id: 'ada' },
+			cause: 'direct',
+			restored_from: null,
+			approval: { request: 'req-rej', status: 'Rejected' },
+			changed: { total: 500 },
+			schema_version: 'v1',
+			incompatible: [],
+			valid: true
+		},
+		{
+			revision: 6,
+			at: '2026-09-04T01:00:00Z',
+			actor: { kind: 'member', id: 'sam' },
+			cause: 'restored',
+			restored_from: 4,
+			approval: { request: 'req-rej', status: 'Rejected' },
+			changed: { total: 999 },
+			schema_version: 'v1',
+			incompatible: [],
+			valid: true
+		},
+		{
+			revision: 7,
+			at: '2026-09-05T00:00:00Z',
+			actor: { kind: 'member', id: 'sam' },
+			cause: 'direct',
+			restored_from: null,
+			approval: { request: 'req-del', status: 'Approved' },
+			changed: {},
+			schema_version: 'v1',
+			incompatible: [],
+			valid: true
+		}
+	]);
+
+	// Resubmitted approved update: picks revision 3 (not later rev 4) and nets out reverted `note`.
+	const upd = resolveApprovalCheckpoint(
+		{
+			...request,
+			id: 'req-upd',
+			model: 'orders',
+			record: 'o1',
+			action: 'update',
+			status: 'Approved',
+			records: [{ model: 'orders', id: 'o1', op: 'update' }]
+		},
+		history
+	);
+	assert.deepEqual(upd, {
+		revision: 3,
+		op: 'update',
+		changes: [{ field: 'total', before: 100, after: 180 }]
+	});
+
+	// Rejected update: picks revision 5 (ignoring rollback revision 6) with diff from rev 4.
+	const rej = resolveApprovalCheckpoint(
+		{
+			...request,
+			id: 'req-rej',
+			model: 'orders',
+			record: 'o1',
+			action: 'update',
+			status: 'Rejected',
+			records: [{ model: 'orders', id: 'o1', op: 'update' }]
+		},
+		history
+	);
+	assert.deepEqual(rej, {
+		revision: 5,
+		op: 'update',
+		changes: [{ field: 'total', before: 999, after: 500 }]
+	});
+
+	// Approved delete: picks revision 6 (immediately before empty delete revision 7).
+	const del = resolveApprovalCheckpoint(
+		{
+			...request,
+			id: 'req-del',
+			model: 'orders',
+			record: 'o1',
+			action: 'delete',
+			status: 'Approved',
+			records: [{ model: 'orders', id: 'o1', op: 'delete' }]
+		},
+		history
+	);
+	assert.deepEqual(del, { revision: 6, op: 'delete', changes: [] });
+
+	// Single checkpoint diff excludes creation rev 1 and unchanged values.
+	assert.deepEqual(resolveCheckpointDiff(1, history[0]?.changes ?? []), []);
+	assert.deepEqual(resolveCheckpointDiff(4, history[3]?.changes ?? []), [
+		{ field: 'total', before: 180, after: 999 }
+	]);
+});

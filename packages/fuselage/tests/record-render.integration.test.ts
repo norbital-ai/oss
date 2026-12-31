@@ -53,8 +53,8 @@ export default { automation: {
 		const id = (yield* ctx.create.orders([{ title: 'Daily report' }])).records[0].id;
 		const pdf = yield* ctx.convert.record('orders', id, { to: 'pdf' });
 		const sent = yield* ctx.send('desk', { to: '6591234567@s.whatsapp.net', text: 'Your report', attachments: [pdf] });
-		const { messages } = yield* ctx.notify({ title: 'Daily report', to: [{ user: to }], via: ['desk'], attachments: [pdf] });
-		return { id, name: pdf.name, mime: pdf.mime, size: pdf.bytes.byteLength, sent, messages };
+		yield* ctx.notify({ title: 'Daily report', to: [{ user: to }], attachments: [pdf] });
+		return { id, name: pdf.name, mime: pdf.mime, size: pdf.bytes.byteLength, sent };
 	} },
 	blind: { body: function* ({ id }, ctx) {
 		return yield* ctx.convert.record('orders', id, { to: 'pdf' }).pipe(Effect.map(() => ({ kind: 'printed' })), Effect.catch(failed));
@@ -89,7 +89,7 @@ const workspace = Effect.gen(function* () {
 				ports: render,
 				now: '2026-11-13T08:00:00.000Z'
 			}),
-			[{ id: 'desk', integration: 'whatsapp', status: { state: 'connected' } }]
+			[{ id: 'desk', integration: 'whatsapp', status: { state: 'connected' }, notifies: true }]
 		)
 	);
 	const t = Context.get(context, TestWorkspace),
@@ -139,6 +139,11 @@ it.live(
 				const { t, grants, printed, start, outbound } = yield* workspace;
 				const reader = t.member(['reporter'], { phone: '6591234567' });
 				yield* t.as(reader);
+				// the reader switched the desk's WhatsApp on: their notices also go out there
+				yield* t.db.write({
+					text: `INSERT INTO fus_notification_preferences (member, channel) VALUES ($1, 'desk')`,
+					params: [reader.id]
+				});
 				const run = yield* start('print', { to: reader.id });
 				expect(run).toMatchObject({ state: 'succeeded' });
 				const output = yield* Schema.decodeUnknownEffect(
@@ -147,8 +152,7 @@ it.live(
 						name: Schema.String,
 						mime: Schema.String,
 						size: Schema.Number,
-						sent: Schema.String,
-						messages: Schema.Array(Schema.String)
+						sent: Schema.String
 					})
 				)(run?.output);
 				expect(output).toMatchObject({
@@ -171,10 +175,9 @@ it.live(
 						params: []
 					})
 				).toEqual([{ title: 'Daily report' }]);
-				// the send and the notice's WhatsApp delivery each carry the printed bytes; notify answered the latter's id
+				// the send and the notice's WhatsApp delivery each carry the printed bytes
 				yield* t.run_due();
 				yield* outbound.deliver;
-				expect(output.messages).toHaveLength(1);
 				const sent = t.fakes.links.sent;
 				expect(sent).toHaveLength(2);
 				for (const message of sent) {
@@ -186,9 +189,8 @@ it.live(
 					text: "SELECT id FROM sys_message WHERE direction = 'outbound' ORDER BY id",
 					params: []
 				});
-				expect(outbound_ids.map((row) => row.id).sort()).toEqual(
-					[output.sent, ...output.messages].sort()
-				);
+				expect(outbound_ids).toHaveLength(2);
+				expect(outbound_ids.map((row) => row.id)).toContain(output.sent);
 				// no record and no run owns the bytes: only the deliveries' own files hold them
 				const owners = yield* t.db.rows(Schema.Struct({ field: Schema.String }), {
 					text: "SELECT coalesce(field, '') AS field FROM sys_file ORDER BY field",

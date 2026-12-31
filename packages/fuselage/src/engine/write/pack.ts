@@ -68,7 +68,7 @@ const IDENTITY_COLUMNS = {
 		'discord',
 		'time_zone'
 	],
-	sys_integration: ['id', 'integration', 'name', 'owner', 'active', 'configuration']
+	sys_integration: ['id', 'integration', 'name', 'owner', 'active', 'configuration', 'notifies']
 } satisfies Record<(typeof IDENTITY)[number], readonly string[]>;
 /**
  * A pack's teams are its workspace's starting teams: each holds declared policies and sits under a team of the same pack,

@@ -8,8 +8,9 @@ import type { KindsHost } from '../src/kinds/context.ts';
 import type { FormSpec } from '../src/form/draft.ts';
 import type { FormState as Form } from '../src/form/form-state.svelte.ts';
 import { browser, required, viewFixture } from './view-fixture.ts';
+import { settle } from './settle.ts';
 
-const { flushSync, mount, tick, unmount } = await import('svelte');
+const { mount, unmount } = await import('svelte');
 const d = await import('../src/form/draft.ts');
 const { FormState } = await import('../src/form/form-state.svelte.ts');
 const { default: Harness } = await import('./form-derive-harness.svelte');
@@ -42,14 +43,6 @@ afterEach(async () => {
 	for (const close of mounted.splice(0).reverse()) await close();
 	localStorage.clear();
 });
-
-const settle = async () => {
-	flushSync();
-	for (let i = 0; i < 5; i++) {
-		await tick();
-		await new Promise((r) => setTimeout(r, 0));
-	}
-};
 
 it.live(
 	'FormState derive tracks fn() on create, locks on user set(), persists override back to base, and reattaches',

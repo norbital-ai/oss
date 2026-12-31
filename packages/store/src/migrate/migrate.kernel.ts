@@ -141,9 +141,11 @@ export function validateLockDigests(input: {
 }
 
 /**
- * Validates applied ledger history against committed originals and verified squash baselines,
- * computing the exact covered prefix, execution strategy, and pending file names.
- * Only an empty ledger selects a squash baseline; partially applied databases always finish originals.
+ * Resolves a database's applied ledger against the whole history (`ordered`: every file there ever was, by name and
+ * checksum) and the squash baselines in the order they were taken. The newest baseline's SQL stands for the files it
+ * replaces, whose own SQL is retired: an empty ledger runs that baseline and the files after it; a ledger at or past
+ * its cutoff, whether it ran the files or an older baseline, runs the files it still lacks; a ledger short of the
+ * cutoff is refused by the first retired file it needs.
  */
 export function resolveAppliedPrefix(input: {
 	readonly ordered: readonly ChecksummedMigration[];
@@ -156,10 +158,18 @@ export function resolveAppliedPrefix(input: {
 			readonly strategy: 'original' | 'squash';
 			readonly pendingNames: readonly string[];
 	  }
+	| { readonly ok: false; readonly reason: 'baseline_order'; readonly name: string }
 	| { readonly ok: false; readonly reason: 'multiple_baselines' }
 	| { readonly ok: false; readonly reason: 'applied_missing'; readonly name: string }
 	| { readonly ok: false; readonly reason: 'applied_checksum_mismatch'; readonly name: string }
-	| { readonly ok: false; readonly reason: 'prefix_mismatch'; readonly name: string } {
+	| { readonly ok: false; readonly reason: 'prefix_mismatch'; readonly name: string }
+	| { readonly ok: false; readonly reason: 'retired'; readonly name: string } {
+	let cutoff = 0;
+	for (const entry of input.baselines) {
+		if (entry.replacesCount < Math.max(cutoff, 1) || entry.replacesCount > input.ordered.length)
+			return { ok: false, reason: 'baseline_order', name: entry.file };
+		cutoff = entry.replacesCount;
+	}
 	const known = new Map(input.ordered.map((f) => [f.name, f.checksum]));
 	const baselineByName = new Map(input.baselines.map((b) => [b.file, b]));
 	const history = input.applied.toSorted((a, b) => {
@@ -173,7 +183,7 @@ export function resolveAppliedPrefix(input: {
 	}
 	const baseline =
 		usedBaselines[0] === undefined ? undefined : baselineByName.get(usedBaselines[0].name);
-	const cutoff = baseline?.replacesCount ?? 0;
+	const replaced = baseline?.replacesCount ?? 0;
 	const originals = history.filter((entry) => !baselineByName.has(entry.name));
 	for (const entry of history) {
 		const expectedChecksum = known.get(entry.name) ?? baselineByName.get(entry.name)?.checksum;
@@ -187,32 +197,23 @@ export function resolveAppliedPrefix(input: {
 	for (let i = 0; i < originals.length; i++) {
 		const entry = originals[i];
 		if (entry === undefined) continue;
-		if (input.ordered[cutoff + i]?.name !== entry.name) {
+		if (input.ordered[replaced + i]?.name !== entry.name) {
 			return { ok: false, reason: 'prefix_mismatch', name: entry.name };
 		}
 	}
-	const covered = cutoff + originals.length;
-	if (history.length === 0 && input.baselines.length > 0) {
-		const longest = input.baselines.toSorted((a, b) =>
-			b.replacesCount !== a.replacesCount
-				? b.replacesCount - a.replacesCount
-				: a.file < b.file
-					? -1
-					: a.file > b.file
-						? 1
-						: 0
-		)[0];
-		if (longest !== undefined) {
-			return {
-				ok: true,
-				covered,
-				strategy: 'squash',
-				pendingNames: [
-					longest.file,
-					...input.ordered.slice(longest.replacesCount).map((f) => f.name)
-				]
-			};
-		}
+	const covered = replaced + originals.length;
+	const newest = input.baselines.at(-1);
+	if (history.length === 0 && newest !== undefined) {
+		return {
+			ok: true,
+			covered,
+			strategy: 'squash',
+			pendingNames: [newest.file, ...input.ordered.slice(cutoff).map((f) => f.name)]
+		};
+	}
+	const next = input.ordered[covered];
+	if (next !== undefined && covered < cutoff) {
+		return { ok: false, reason: 'retired', name: next.name };
 	}
 	return {
 		ok: true,
@@ -220,6 +221,22 @@ export function resolveAppliedPrefix(input: {
 		strategy: baseline === undefined ? 'original' : 'squash',
 		pendingNames: input.ordered.slice(covered).map((f) => f.name)
 	};
+}
+
+/**
+ * Every name an accepted ledger can end at (`''` when it is empty), so every prefix whose physical definitions a release
+ * carries: the newest baseline's cutoff, under the last file replaced and each baseline taken there, and every file after it.
+ */
+export function provedPrefixes(input: {
+	readonly ordered: readonly string[];
+	readonly baselines: readonly SquashBaselineEntry[];
+}): readonly string[] {
+	const cutoff = input.baselines.at(-1)?.replacesCount ?? 0;
+	return [
+		'',
+		...input.ordered.slice(Math.max(cutoff - 1, 0)),
+		...input.baselines.filter((b) => b.replacesCount === cutoff).map((b) => b.file)
+	];
 }
 
 /** Classifies observed physical database schema digest against the expected proof for the applied prefix. */

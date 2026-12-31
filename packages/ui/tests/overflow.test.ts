@@ -2,15 +2,10 @@ import './dom.ts';
 import assert from 'node:assert/strict';
 import { it } from '@effect/vitest';
 import { browser, required } from './view-fixture.ts';
-const { flushSync, mount, tick, unmount } = await import('svelte');
+import { flush as settle } from './settle.ts';
+const { mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./overflow-harness.svelte');
 const TEXT = 'STOPPAGE_EMPLOYER: wages are paid while the employer stops production';
-const settle = async () => {
-	for (let i = 0; i < 3; i++) {
-		flushSync();
-		await tick();
-	}
-};
 
 it.live('a cell wider than its box opens the full text in a bounded popover', () =>
 	browser(async () => {

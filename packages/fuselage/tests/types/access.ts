@@ -142,6 +142,20 @@ policy({
 	description: 'Bad extends',
 	grants: {}
 });
+// A system policy may extend member policies, and no other audience
+policy({
+	audience: 'system',
+	extends: ['sales_rep'],
+	description: 'Files for the sales team',
+	grants: {}
+});
+policy({
+	audience: 'system',
+	// @ts-expect-error a system policy extends system or member policies only
+	extends: ['portal_visitor'],
+	description: 'Bad system extends',
+	grants: {}
+});
 // Rate limits per policy are the workspace's.
 workspace({
 	tz: 'Asia/Singapore',

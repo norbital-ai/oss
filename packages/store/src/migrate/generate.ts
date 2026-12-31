@@ -6,8 +6,8 @@ import { canonical } from '../hash.ts';
 import {
 	archive_of,
 	check_squash_sources,
-	checksum_of,
 	snapshot_of,
+	type Applied,
 	type MigrationFile
 } from './migrate.ts';
 import type { SchemaSnapshot } from '../schema/snapshot.ts';
@@ -234,15 +234,18 @@ export const generate = Effect.fn('Store.generate')(function* <E = never>(
 	return { file: migration, plan: p, snapshot: snapshot_of(next) };
 });
 
-/** An editable fresh-database baseline. The host must replay it and its exact archive before recording a receipt. */
+/**
+ * The baseline a squash writes: the SQL an empty database runs in place of `replaces`, the whole history up to `schema`.
+ * The host must replay both before recording a receipt (`verify_squash`).
+ */
 export const generate_squash = Effect.fn('Store.generate_squash')(function* <E = never>(
-	originals: readonly MigrationFile[],
+	replaces: readonly Applied[],
 	schema: SchemaSpec,
 	options: { readonly name?: string } = {},
 	extra: (schema: SchemaSpec) => Effect.Effect<readonly SchemaObject[], E> = () =>
 		Effect.succeed([])
 ) {
-	const ordered = yield* check_squash_sources(originals);
+	const ordered = yield* check_squash_sources(replaces);
 	const archive = archive_of(ordered);
 	const baseline = yield* generate(
 		null,
@@ -253,15 +256,5 @@ export const generate_squash = Effect.fn('Store.generate_squash')(function* <E =
 		},
 		extra
 	);
-	if (ordered.some((file) => file.name === baseline.file.name))
-		return yield* refuse(
-			'migration_invalid',
-			'the squash filename must differ from every original migration'
-		);
-	return {
-		file: baseline.file,
-		replaces: ordered.map((file) => ({ name: file.name, checksum: checksum_of(file) })),
-		archive,
-		snapshot: baseline.snapshot
-	};
+	return { file: baseline.file, replaces: ordered, archive, snapshot: baseline.snapshot };
 });

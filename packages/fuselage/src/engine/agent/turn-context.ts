@@ -399,7 +399,7 @@ export const buildToolContext = Effect.fn('Agents.context')(function* (
 		ask: (question) => state.ask(question),
 		...transcriptReads(attended, authority),
 		heard: agent.queue.heard(id),
-		notify: (member, via) => store.subscribe(id, member, via),
+		notify: (member) => store.subscribe(id, member),
 		preferences: store.preferences,
 		aiModels: modelListings(config.ai),
 		subagent: delegation(attended, served)

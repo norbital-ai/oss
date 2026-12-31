@@ -395,6 +395,7 @@ const EXPECTED: { [table: string]: Shape } = {
 			active: 'boolean not null default true',
 			listen: 'jsonb',
 			classifier: 'jsonb',
+			notifies: 'boolean not null default false',
 			configuration: 'jsonb not null default {}',
 			import_start: 'jsonb',
 			status: 'jsonb',
@@ -556,7 +557,7 @@ const EXPECTED: { [table: string]: Shape } = {
 			attachments: 'jsonb not null default []',
 			once: 'text',
 			at: 'timestamptz not null',
-			member: 'text',
+			member: 'text not null',
 			read_at: 'timestamptz',
 			fus_record_label:
 				'text generated always as (fus_record_label_sys_notification_HASH(title)) stored',
@@ -564,7 +565,7 @@ const EXPECTED: { [table: string]: Shape } = {
 				"tsvector generated always as (fus_search_document(coalesce(fus_record_label_sys_notification_HASH(title), ''))) stored"
 		},
 		unique: ['(once)'],
-		indexes: ['(member, at) where (member is not null)', 'using gin (fus_search)'],
+		indexes: ['(member, at)', 'using gin (fus_search)'],
 		checks: [
 			"((attachments is null or store_json_valid(attachments, '{default:[],kind:json}'::jsonb) is true))",
 			"((link is null or store_json_valid(link, '{kind:json,optional:true}'::jsonb) is true))",

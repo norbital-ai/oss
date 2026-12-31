@@ -7,17 +7,10 @@ import {
 	computeVisibleCount,
 	countHiddenActive
 } from '../src/behaviors/overflow.kernel.ts';
+import { settle } from './settle.ts';
 
-const { flushSync, mount, tick, unmount } = await import('svelte');
+const { mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./scope-bar-harness.svelte');
-
-const settle = async () => {
-	for (let i = 0; i < 4; i++) {
-		flushSync();
-		await tick();
-		await new Promise((r) => setTimeout(r, 0));
-	}
-};
 
 it('overflow kernel fits maximal prefix, counts hidden active filters, and avoids collapse oscillation', () => {
 	assert.equal(computeVisibleCount(400, [100, 120, 90], 40, 8), 3);

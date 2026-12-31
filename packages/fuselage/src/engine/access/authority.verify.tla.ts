@@ -205,11 +205,24 @@ export function probeExtendsMatchAndPreview(realAdmin: boolean, previewLogistics
 		sales: { audience: 'member', extends: noExtends },
 		manager: { audience: 'member', extends: ['sales', 'sys_leak'] },
 		sys_leak: { audience: 'system', extends: noExtends },
+		filing: { audience: 'system', extends: ['manager'] },
+		portal: { audience: 'external', extends: ['sales'] },
 		cyc_a: { audience: 'member', extends: ['cyc_b'] },
 		cyc_b: { audience: 'member', extends: ['cyc_a'] }
 	};
 	const effMgr = resolvePolicyExtends(['manager'], graph);
 	if (!effMgr.includes('manager') || !effMgr.includes('sales') || effMgr.includes('sys_leak')) {
+		extendsOrMatchBroken = true;
+	}
+	// A system policy takes its member parents' grants; what a member may not reach stays out, and no
+	// other audience crosses.
+	const effFiling = resolvePolicyExtends(['filing'], graph);
+	if (
+		!effFiling.includes('manager') ||
+		!effFiling.includes('sales') ||
+		effFiling.includes('sys_leak') ||
+		resolvePolicyExtends(['portal'], graph).includes('sales')
+	) {
 		extendsOrMatchBroken = true;
 	}
 	const effCyc = resolvePolicyExtends(['cyc_a'], graph);

@@ -48,11 +48,7 @@ import { preview } from '../src/engine/conversations/store.ts';
 import { respond_system_1 } from '../../fuselage-cli/src/test/effect.ts';
 import { clock_probe } from './support/clock-probe.ts';
 import { guests } from './support/guests.ts';
-
-const required = <A>(value: A | null | undefined): A => {
-	if (value === null || value === undefined) throw new Error('Missing fixture value');
-	return value;
-};
+import { required } from './support/required.ts';
 
 const promptSchema = (content: unknown) => {
 	const prompt = Schema.decodeUnknownSync(Schema.String)(content);

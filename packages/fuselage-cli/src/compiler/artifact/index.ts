@@ -1,9 +1,10 @@
 /// <reference types="node" />
 // `fuselage build` writes the release into `.norbital/`: the BUNDLE a host runs (`bundle/`: `artifact.json`, `manifest.json`
 // (pure data), `schema.sql`, `guest.mjs` (tenant code only) with its `guest-assets/<sha256>`, `client/**`,
-// `server/**`, `assets/**`, `skills/**`, `migrations/**` and `workspace/**`, the agent's `workspace_grep` source and a
-// host language tool's type setup), the SOURCE Studio edits (`source/`) and the SEED packs (`seed/<pack>/`), each with
-// its own digest in `release.json`. Every host activates the bundle through `read_artifact`.
+// `server/**`, `assets/**`, `skills/**`, `migrations/**` with the `physical.json` derived from them, and `workspace/**`,
+// the agent's `workspace_grep` source and a host language tool's type setup), the SOURCE Studio edits (`source/`) and the
+// SEED packs (`seed/<pack>/`), each with its own digest in `release.json`. Every host activates the bundle through
+// `read_artifact`.
 import { Effect, FileSystem, Option, Path, Schema } from 'effect';
 import { type EngineManifest, plan } from '@norbital-ai/fuselage/engine';
 import { templateMetadata } from '../template.ts';
@@ -30,6 +31,7 @@ import { statements } from '@norbital-ai/store';
 import { FUSELAGE_PACKAGE } from '../fuselage.ts';
 import { LOCKFILE_NAMES } from '../../cli/toolchain.kernel.ts';
 import type { Discovered } from '../discover.ts';
+import { derive_definitions } from '../migrations.ts';
 import { buildClient, BuildError, type Graphs } from './client.ts';
 import { buildServerPages } from './server.ts';
 import { layerLines, PLATFORM, type PreparedLayer } from './platform.ts';
@@ -329,6 +331,12 @@ export const writeArtifact = Effect.fn('fuselage.writeArtifact')(function* (
 	}
 	yield* fs.writeFileString(join(out, 'schema.sql'), yield* schemaSql(c.manifest));
 	yield* cloneTree(join(root, 'migrations'), join(out, 'migrations'));
+	// beside `migrations/`, never in it: a host commits what a build leaves there, and this is derived
+	if (yield* fs.exists(join(root, 'migrations')))
+		yield* fs.copyFile(
+			yield* derive_definitions(root).pipe(Effect.mapError((cause) => new BuildError({ cause }))),
+			join(out, 'physical.json')
+		);
 	const pages: Record<string, ArtifactJson['pages'][string]> = {};
 	let client: ArtifactJson['client'];
 	if (previous !== undefined) {

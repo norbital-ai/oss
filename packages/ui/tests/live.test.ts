@@ -4,15 +4,10 @@ import { it } from '@effect/vitest';
 import { Effect, Stream } from 'effect';
 import type { Live, LiveError } from '../src/client/contract.ts';
 import { browser, streamSource } from './view-fixture.ts';
-const { flushSync, mount, tick, unmount } = await import('svelte');
+import { settle } from './settle.ts';
+const { mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./live-harness.svelte');
 const { reactive } = await import('./kit-state.svelte.js');
-const settle = async () => {
-	flushSync();
-	await tick();
-	await new Promise<void>((resolve) => setTimeout(resolve, 0));
-	flushSync();
-};
 
 it.live('live adapter follows scope, clears stale values/errors and releases subscriptions', () =>
 	Effect.gen(function* () {

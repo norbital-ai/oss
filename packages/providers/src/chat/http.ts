@@ -1,5 +1,5 @@
 import { Effect, Schema } from 'effect';
-import type { ChatHost, IncomingFile } from './adapter.ts';
+import type { ChatHost } from './adapter.ts';
 import { PlatformError } from './adapter.ts';
 import { retry_after_ms } from '../errors.ts';
 
@@ -61,27 +61,3 @@ export const download = async (
 	url: string,
 	headers: Readonly<Record<string, string>> = {}
 ) => new Uint8Array(await (await request(fetch, url, { headers })).arrayBuffer());
-
-const IMAGES: Readonly<Record<string, string>> = {
-	jpg: 'image/jpeg',
-	jpeg: 'image/jpeg',
-	png: 'image/png',
-	gif: 'image/gif',
-	heic: 'image/heic',
-	webp: 'image/webp'
-};
-
-/** A media URL, including the inline data URLs Sendblue delivers. */
-export const fileOf = (url: string, fetch: ChatHost['fetch']): IncomingFile => {
-	const inline = /^data:([^;,]+)/.exec(url)?.[1];
-	const name = inline === undefined ? (url.split(/[?#]/)[0]?.split('/').pop() ?? '') : '';
-	return {
-		name: name || 'attachment',
-		mime:
-			inline ?? IMAGES[name.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream',
-		fetch: async () =>
-			inline === undefined
-				? download(fetch, url)
-				: new Uint8Array(Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'))
-	};
-};

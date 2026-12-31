@@ -252,12 +252,12 @@ for (const anywhere of [true, false])
 						faults.push(`row menu ${named(value)}: ${Math.round(box(menu).width)}px wide`);
 					faults.push(...misrendered(menu).map((fault) => `row menu ${named(value)}: ${fault}`));
 					faults.push(...partFaults(target, value));
-					// a toast stays within its place however long its text
+					// a toast stays within its place however long its text: 24rem, 28rem from 40rem up
 					const toaster = required(target.querySelector<HTMLElement>('[data-toaster]'));
 					faults.push(...misrendered(toaster).map((fault) => `toast ${named(value)}: ${fault}`));
 					faults.push(
 						...oversize(target, value, '[data-toast]', {
-							width: Math.min(384, width + 40),
+							width: Math.min(width >= 640 ? 448 : 384, width + 40),
 							height: 420
 						})
 					);

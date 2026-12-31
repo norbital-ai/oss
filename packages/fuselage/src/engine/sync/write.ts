@@ -500,7 +500,6 @@ export function makeDeliver(e: SyncEngine) {
 				{
 					id: `sync:${r.id}`,
 					to: [{ user: r.writer }],
-					via: [],
 					// a refusal is about the writer's own record; a change that never got there is the platform's trouble
 					source: refused ? 'app' : 'workspace',
 					title,
@@ -681,7 +680,6 @@ export function makeDeliver(e: SyncEngine) {
 									{
 										id: `sync:${r.id}`,
 										to: [{ user: r.writer }],
-										via: [],
 										title: REFUSED,
 										body: message,
 										link: { model: r.model, id: r.record },

@@ -11,6 +11,8 @@ export const DISABLED_ERROR = {
 	code: 'disabled',
 	message: 'Automation turned off by administrator.'
 } as const;
+/** SQL: the error of a run its turned-off automation stopped. */
+export const DISABLED_ERROR_SQL = `'${JSON.stringify(DISABLED_ERROR)}'::jsonb`;
 
 /** SQL boolean expression: true when `automationExpr` (SQL text expression) is currently disabled. */
 export const isDisabledSql = (automationExpr: string): string =>

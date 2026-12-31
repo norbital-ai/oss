@@ -6,14 +6,9 @@ import { browser, required, textOf } from './view-fixture.ts';
 import { element } from './elements.ts';
 import type { ComponentProps } from 'svelte';
 import type { Value, Kind } from '../src/kinds/kind.ts';
+import { flush as settle } from './settle.ts';
 const { mount, flushSync, tick, unmount } = await import('svelte');
 const { default: Harness } = await import('./json-schema-harness.svelte');
-const settle = async () => {
-	for (let i = 0; i < 3; i++) {
-		flushSync();
-		await tick();
-	}
-};
 const mounted: (() => Promise<void>)[] = [];
 afterEach(async () => {
 	for (const done of mounted.splice(0).reverse()) await done();

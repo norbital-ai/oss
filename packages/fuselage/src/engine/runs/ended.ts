@@ -5,6 +5,7 @@ import { Effect, Schema } from 'effect';
 import type { GuestOutcome } from '../contracts.ts';
 import { madeBy, originOfRun } from '../log.ts';
 import type { EngineManifest } from '../manifest.ts';
+import { NOTICE_DELIVER, NOTICE_MAIL, NOTICE_SMS } from '../notifications/queue.ts';
 import { WorkspaceNotices } from '../notifications/workspace.ts';
 import { Logs } from '../ports.ts';
 import { Manifest } from '../services.ts';
@@ -19,6 +20,13 @@ export const FailedRun = Schema.Struct({
 	message: Schema.NullOr(Schema.String)
 });
 export type FailedRun = typeof FailedRun.Type;
+
+/** What a notice's delivery run sends on, as people read it; one run carries its notices on every connection switched on. */
+const CHANNELS = new Map<string, string>([
+	[NOTICE_MAIL, 'Email'],
+	[NOTICE_SMS, 'SMS'],
+	[NOTICE_DELIVER, 'Connections']
+]);
 
 /** Whether the workspace wrote what runs (an automation, a model's effect), and not the platform. */
 export const authored = (m: EngineManifest, automation: string): boolean =>
@@ -46,9 +54,11 @@ export const makeRunsEnded = Effect.gen(function* () {
 			return notices.failed(
 				sync_fault({ definition }, id, `${own.has(name) ? `${name}: ` : ''}${message ?? ''}`)
 			);
-		return authored(m, name)
-			? notices.failed({ kind: 'automation', name, run: id, error: message ?? '' })
-			: Effect.void;
+		if (authored(m, name))
+			return notices.failed({ kind: 'automation', name, run: id, error: message ?? '' });
+		// a member's channel that stayed unreachable through every retry: said, and nothing sent elsewhere
+		const channel = CHANNELS.get(name);
+		return channel === undefined ? Effect.void : notices.undelivered(channel, message ?? '');
 	};
 	return {
 		/** A job the pace guard holds back (`LIMITS.wakeSpin`), the one brake on a job that continues itself: administrators hear of it. */

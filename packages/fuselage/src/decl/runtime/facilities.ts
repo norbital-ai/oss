@@ -23,12 +23,11 @@ import type {
 	Columns,
 	HostToolName,
 	InstanceId,
-	IntegrationName,
 	Is,
 	IsUnion,
 	PolicyName
 } from '../names.ts';
-import type { ExternalPolicyName, MemberPolicyName, ReadableModels } from '../policy-types.ts';
+import type { MemberPolicyName, ReadableModels } from '../policy-types.ts';
 import type {
 	brand,
 	CheckGrain,
@@ -209,9 +208,8 @@ export interface Unschedule {
 }
 
 // ── notices: one shape for `ctx.notify` ──
-type NotifiablePolicy = [MemberPolicyName | ExternalPolicyName] extends [never]
-	? PolicyName
-	: MemberPolicyName | ExternalPolicyName;
+/** Notices are for staff: a policy recipient is a `member` policy. */
+type NotifiablePolicy = [MemberPolicyName] extends [never] ? PolicyName : MemberPolicyName;
 
 /**
  * Whom a notice goes to: a team's members, one member, or a policy's holders. A model effect's team or policy notice
@@ -224,14 +222,11 @@ export type Recipient<P extends PolicyName = NotifiablePolicy> =
 /**
  * A file a notice carries: a stored file, bytes the run holds (`ctx.convert.record`'s answer, kept by the delivery until
  * sent), or a document converted at delivery (after the commit, retried with the delivery) from Markdown or HTML to a
- * target `+workspace.ts` declares under `convert.to`. Delivered to the in-app inbox and `via` channels (not
- * transactional notification emails).
+ * target `+workspace.ts` declares under `convert.to`. Delivered to the in-app inbox and on conversation accounts (not
+ * in the host's transactional notification emails or texts).
  */
 export type NoticeAttachment =
 	FileRef | TransientFile | { document: ConvertSource; to: ConvertTarget; name: string };
-type ConversationDefinition = {
-	[D in IntegrationName]: [ConversationOf<D>] extends [never] ? never : D;
-}[IntegrationName];
 /**
  * Where a notice points: a record sheet (`{ model, id }`), a workspace path (`{ path: '/app/...' }`),
  * or an external `http(s)://` URL (`{ url }`). Optional `label` customizes the CTA text in the inbox and email;
@@ -256,49 +251,38 @@ export type NoticeLinkFor<P> = (
  * One notice passed to `ctx.notify`.
  *
  * Every notice lands in each recipient's in-app inbox (`sys_notification`), live stream and web/APNs push
- * (`fuselage.push`). The call decides every other channel in `via`:
- *
- * - `'email'`: transactional email (`fuselage.mail`) through the host's configured `mail` port to each active member with a
- *   deliverable non-placeholder `sys_user.email` (a direct link to `link`, no attachments, zero workspace configuration).
- * - an active workspace-owned conversation integration (`sys_integration` with `owner: null`, including envoy-paired
- *   accounts such as WhatsApp). Each resolves the recipient's handle on `sys_user` (`whatsapp` → `phone`, `telegram` →
- *   `telegram`, `slack` → `slack`, `discord` → `discord`, `email` → `email`); members without that handle are skipped
- *   on that channel, and replies on an envoy-paired channel continue on that envoy thread. Channels without auto-handles (such as
- * `wechat`) or external/group recipients use `ctx.send`. Host transactional SMS is reserved for sign-in and invitation
- * codes, not `ctx.notify`; send SMS notifications via an SMS `chat` integration or an `http` integration.
+ * (`fuselage.push`). Nothing else is sent unless a channel is switched on for the recipient: each staff member (or an
+ * administrator for them, in People) switches on email, SMS where the host sends texts, and the workspace conversation
+ * accounts an administrator offers for notifications (`sys_integration.notifies`), and every notice to them goes out on
+ * each of those too. A notice names no channel. A message that must go out on one given connection, to a customer, a
+ * group, or someone without an account, is `ctx.send`.
  *
  * Code decides wording, grouping and which events notify, and each recipient reads the notice in their own language.
  * Approvers already hear of approvals, and administrators of a failed automation, model effect, sync or connection.
  * @example
  * { title: 'notifications.review_job.title', description: msg('notifications.review_job.description', { name }),
  *   to: [{ team: project.review_team }],
- *   link: { model: 'projects', id: project.id }, via: ['email', hotline.id],
+ *   link: { model: 'projects', id: project.id },
  *   attachments: [{ document: { html }, to: 'pdf', name: 'Brief.pdf' }], once: `review:${project.id}` }
  */
 export type Notice<P extends NotifiablePolicy = NotifiablePolicy> = {
 	/** Notice heading (plain key or `msg(key, values)` in multi-language workspaces; string or `msg(...)` in single-language). */
 	title: NoticeMsg;
-	/** Optional notice body (plain key or `msg(key, values)` in multi-language workspaces), shown in inbox, push, email and `via` channels. */
+	/** Optional notice body (plain key or `msg(key, values)` in multi-language workspaces), shown in the inbox, the push and every channel the notice goes out on. */
 	description?: NoticeMsg;
 	/** Target recipients: `{ user }`, `{ team }`, `{ policy }`. A model effect's team or policy notice leaves out the writer (`Recipient`). */
 	to: readonly Recipient<P>[];
-	/**
-	 * The channels beyond the inbox and push: `'email'` (the host's transactional mail) and active workspace-owned
-	 * conversation instances (the `id` of a `sys_integration` row read by its `integration`, `owner: null`) that send
-	 * the notice to each staff recipient's matching `sys_user` handle.
-	 */
-	via?: readonly ('email' | InstanceId<ConversationDefinition>)[];
-	/** Optional files or render-at-delivery documents attached to the inbox notice and `via` channel sends. */
+	/** Optional files or render-at-delivery documents attached to the inbox notice and to its sends on conversation accounts. */
 	attachments?: readonly NoticeAttachment[];
 	/** Target opened in the workspace or browser (record sheet, workspace path, or external URL). */
 	link?: NoticeLinkFor<P>;
-	/** Deduplication key (scoped per recipient for inbox/email/push), so retried business work does not repeat notices. */
+	/** Deduplication key (scoped per recipient), so retried business work does not repeat notices. */
 	once?: string;
 };
-/** Sends one or more post-commit notifications to members, teams, or policy holders (`ctx.notify`). */
+/** Sends one or more post-commit notifications to staff members, teams, or member-policy holders (`ctx.notify`). */
 export type Notify = <const P extends NotifiablePolicy = never>(
 	notice: Notice<P> | readonly Notice<P>[]
-) => Eff<{ readonly messages: readonly Id<'sys_message'>[] }>;
+) => Eff<void>;
 
 // ── facility errors ──
 /** What a facility call fails with. */

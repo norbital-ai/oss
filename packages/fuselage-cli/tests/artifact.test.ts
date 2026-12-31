@@ -109,6 +109,14 @@ afterAll(() => {
 	for (const migrations of Object.values(prepared))
 		rmSync(dirname(migrations), { recursive: true, force: true });
 });
+/** A bundle's history as a build leaves it: `migrations/`, and beside it the definitions derived from them. */
+const carryHistory = (migrations: string, bundle: string) => {
+	cpSync(migrations, join(bundle, 'migrations'), { recursive: true });
+	cpSync(
+		join(dirname(migrations), '.norbital', 'cache', 'physical.json'),
+		join(bundle, 'physical.json')
+	);
+};
 const publicFixture = Effect.fnUntraced(function* () {
 	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
@@ -124,7 +132,7 @@ const publicFixture = Effect.fnUntraced(function* () {
 	yield* fs.makeDirectory(path.join(dir, 'server', 'app', 'site'), { recursive: true });
 	yield* fs.writeFileString(path.join(dir, 'manifest.json'), text);
 	yield* fs.writeFileString(path.join(dir, 'guest.mjs'), source);
-	cpSync(prepared.public, path.join(dir, 'migrations'), { recursive: true });
+	carryHistory(prepared.public, dir);
 	yield* fs.writeFileString(path.join(dir, 'client', 'assets', 'site.js'), '/* public client */');
 	yield* fs.writeFileString(path.join(dir, 'client', 'assets', 'site.css'), 'h1{color:orange}');
 	yield* fs.writeFileString(
@@ -348,7 +356,7 @@ it.live('reads lazily, decodes artifact files once and refuses a changed digest'
 		const source = 'export default {};';
 		yield* fs.writeFileString(path.join(dir, 'manifest.json'), text);
 		yield* fs.writeFileString(path.join(dir, 'guest.mjs'), source);
-		cpSync(prepared.plain, path.join(dir, 'migrations'), { recursive: true });
+		carryHistory(prepared.plain, dir);
 		const body: Omit<ArtifactJson, 'hash'> = {
 			format: 1,
 			contract: CONTRACT,
@@ -388,7 +396,7 @@ it.live('refuses a different contract and validates the current contract schema'
 			source = 'export default {};';
 		yield* fs.writeFileString(path.join(dir, 'manifest.json'), text);
 		yield* fs.writeFileString(path.join(dir, 'guest.mjs'), source);
-		cpSync(prepared.plain, path.join(dir, 'migrations'), { recursive: true });
+		carryHistory(prepared.plain, dir);
 		const write = (contract: string) =>
 			Effect.gen(function* () {
 				const body: Omit<ArtifactJson, 'hash'> = {

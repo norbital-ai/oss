@@ -478,7 +478,8 @@ describe('delivery status', () => {
 						filesReady: () => Effect.void,
 						logs: Context.get(f.context, Logs),
 						clock: Effect.sync(() => f.t.clock.now()),
-						outbound: f.outbound
+						outbound: f.outbound,
+						undelivered: () => Effect.void
 					});
 					const event = {
 						kind: 'messages' as const,

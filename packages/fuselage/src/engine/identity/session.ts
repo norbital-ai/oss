@@ -57,6 +57,7 @@ import {
 	type Address
 } from './address.ts';
 import { ACCESS_CONFIG, ACCESS_KEY, StoredAccessSettings, accessSettings } from './settings.ts';
+import { guessable, guessed, sentCode, type Challenge } from './sign-in-code.kernel.ts';
 /**
  * Self sign-up (the workspace's `signup`): who may join without an invitation, by which proof, holding which policies, and
  * the record that is them — the row of `party.model` whose `party.match[kind]` field holds the proven address.
@@ -131,7 +132,6 @@ const HOUR = 3600000,
 /** An anonymous user's session (its `via`) and how long it lives unused: the visitor cookie's lifetime, the prune's horizon. */
 const ANONYMOUS = 'anonymous',
 	ANONYMOUS_MS = 30 * DAY;
-const ATTEMPTS = 3;
 /** Texts to numbers that are not yet members, per workspace per hour: what open sign-up can cost at most. */
 export const SIGNUP_TEXTS = 50;
 /** What one address may spend of them, so no single caller can close sign-up for the hour. */
@@ -337,14 +337,15 @@ export const send_code = Effect.fn('Fuselage.send_code')(function* (
 		}
 	}
 	const code = h.dev_sink === true ? '123456' : six_digits();
+	const challenge = sentCode(codeMac(keys, a, code), now.getTime(), SIGN_IN_CODE_MS);
 	const s = new IdentityStatement();
 	const rate = ratePiece(s, charges, now.getTime());
 	s.cte(
 		'ch',
 		`INSERT INTO sys_challenge (address_mac, code_mac, attempts, expires_at)
-	SELECT ${s.p(macKey(keys.ipMac, addressKey(a)))}, ${s.p(codeMac(keys, a, code))}, 0, ${s.p(new Date(now.getTime() + SIGN_IN_CODE_MS).toISOString())}::timestamptz
+	SELECT ${s.p(macKey(keys.ipMac, addressKey(a)))}, ${s.p(challenge.code_mac)}, ${s.p(challenge.attempts)}::int, ${s.p(new Date(challenge.expires_at).toISOString())}::timestamptz
 	WHERE ${rate}
-	ON CONFLICT (address_mac) DO UPDATE SET code_mac = excluded.code_mac, attempts = 0, expires_at = excluded.expires_at RETURNING 1`
+	ON CONFLICT (address_mac) DO UPDATE SET code_mac = excluded.code_mac, attempts = excluded.attempts, expires_at = excluded.expires_at RETURNING 1`
 	);
 	const saved = yield* nativeCommit(
 		h.db.write,
@@ -552,7 +553,7 @@ export const partyRow = (signup: Signup | undefined, a: Address) => {
 	};
 };
 /**
- * 3 attempts per code, compared in constant time, single use. Success mints a session for the member; for
+ * `ATTEMPTS` guesses per code, compared in constant time, single use. Success mints a session for the member; for
  * an address with no member yet, it creates one in the same statement: accepting the open invitation to it, or, where
  * the workspace lets newcomers sign up by that means, as an external member holding `signup.policies` and bound to the
  * record that is them (a guest becomes a registered member). A member who signed up before their record existed is
@@ -605,12 +606,22 @@ export const verify_code = Effect.fn('Fuselage.verify_code')(function* (
 		),
 		challenges.rows[0]
 	);
-	if (ch === undefined || ch.attempts >= ATTEMPTS || Date.parse(ch.expires_at) <= now.getTime())
+	if (
+		ch === undefined ||
+		!guessable({ attempts: ch.attempts, expires_at: Date.parse(ch.expires_at) }, now.getTime())
+	)
 		return yield* Effect.fail(refuse('invalid_code', 'The code is wrong or has expired.'));
 	const s = new IdentityStatement();
 	const rate = ratePiece(s, charges, now.getTime());
-	// A resend replaces the challenge: an older check may neither consume it nor spend its attempts.
-	const challenge = `address_mac = ${s.p(address)} AND code_mac = ${s.p(ch.code_mac)} AND expires_at = ${s.p(ch.expires_at)}::timestamptz`;
+	/** SQL: this address's challenge, while its `unchanged` columns are what this guess read (`guessed`). */
+	const challenge = (unchanged: readonly (keyof Challenge)[]) =>
+		[
+			`address_mac = ${s.p(address)}`,
+			...unchanged.map(
+				(column) =>
+					`${column} = ${s.p(ch[column])}${column === 'expires_at' ? '::timestamptz' : ''}`
+			)
+		].join(' AND ');
 	// a number's code is the verifier's, checked there; an email's is ours, compared in constant time
 	const checked =
 		a.kind === 'email'
@@ -623,12 +634,13 @@ export const verify_code = Effect.fn('Fuselage.verify_code')(function* (
 		return yield* Effect.fail(
 			portRefusal(checked.failure, 'The code could not be checked. Try again.')
 		);
-	if (checked === false || (typeof checked !== 'boolean' && checked.success === false)) {
-		// every wrong guess counts, parallel ones too: the increment is the row's own, never the value read above; a spent
-		// code stays until a new one replaces it, refused by its count
+	const guess = guessed(typeof checked === 'boolean' ? checked : checked.success);
+	if (guess.write === 'spend') {
+		// the increment is the row's own, never the value read above, so parallel wrong guesses all count; a spent code
+		// stays until a new one replaces it, refused by its count
 		s.cte(
 			'bump',
-			`UPDATE sys_challenge SET attempts = attempts + 1 WHERE ${challenge} RETURNING 1`
+			`UPDATE sys_challenge SET attempts = attempts + 1 WHERE ${challenge(guess.unchanged)} RETURNING 1`
 		);
 		yield* nativeCommit(h.db.write, h.publication, s, CapturedResult);
 		return yield* Effect.fail(refuse('invalid_code', 'The code is wrong or has expired.'));
@@ -716,7 +728,7 @@ export const verify_code = Effect.fn('Fuselage.verify_code')(function* (
 	gate(s, outcomeKey, digest, now.toISOString());
 	s.cte(
 		'used',
-		`DELETE FROM sys_challenge WHERE ${challenge} AND attempts = ${s.p(ch.attempts)} AND ${rate} AND ${GATED} RETURNING 1`
+		`DELETE FROM sys_challenge WHERE ${challenge(guess.unchanged)} AND ${rate} AND ${GATED} RETURNING 1`
 	);
 	const email = a.kind === 'email' ? a.value : (inv?.email ?? null),
 		phone = a.kind === 'phone' ? a.value : (inv?.phone ?? null);

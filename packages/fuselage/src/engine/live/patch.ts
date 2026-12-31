@@ -5,7 +5,6 @@ import type { PatchOp } from '../../protocol/wire.ts';
 import type { Bindings, Captured, RowData } from '../contracts.ts';
 import {
 	passes,
-	same,
 	type CountView,
 	type GetView,
 	type Metadata,
@@ -16,6 +15,16 @@ import {
 } from '../query/view.ts';
 import { visibleIn, type ReadSnapshot } from '../query/snapshot.ts';
 import { touches, type Reads } from './fields.ts';
+import {
+	countAfter,
+	countMoved,
+	diffRow,
+	jsonEqual,
+	nextAfter,
+	ownChange,
+	turnPage,
+	turnRecord
+} from './patch.kernel.ts';
 
 type Leaf = GetView | ReadView;
 /** What a change does to each of its page's counters (`total`, a count's `count`): judged from the commit's images. */
@@ -61,34 +70,58 @@ export type Known = {
 	/** The columns a capture's images disagree on (`changedColumns`). */
 	readonly changed: (c: Captured) => ReadonlySet<string>;
 	/** Whether a leaf's filter and scope hold of an image its `matches` cannot judge (given `sync`), as the flush's probe judged it. */
-	readonly probed: (key: string, image: RowData, sync?: SyncState) => boolean | undefined;
+	readonly probed: (
+		plan: Leaf | CountView,
+		image: RowData,
+		sync?: SyncState
+	) => boolean | undefined;
 	/** A record's `$sync` at a capture, for a leaf whose filter tests it (`undefined`: not told, the view is read again). */
 	readonly sync: (c: Captured) => SyncAt | undefined;
 	/** Whether the reader's scope may hide a row of a layer (`orders.lines`) of a query: a hidden row reads as `null`. */
 	readonly scoped: (path: string, query: string) => boolean;
-	/** The records (`model\u0000id`) an earlier capture of this flush already changed for this view. */
-	readonly earlier: ReadonlySet<string>;
+	/** By each capture whose record an earlier one of this flush already changed for this view: every column changed since. */
+	readonly earlier: ReadonlyMap<Captured, ReadonlySet<string> | 'all'>;
+	/** Whether an earlier capture of this flush has a page's row read again by id. */
+	readonly fetched: (plan: ReadView, id: string) => boolean;
 };
 export const recordKey = (c: Captured) => `${c.model}\u0000${c.id}`;
 export type Snapshots = ReadonlyMap<string, ReadSnapshot>;
 /** A view's answer as changes patch it; `whole`: a count changed, which no op carries (the answer goes whole). */
-export type PatchWork = { value: Json; readonly ops: PatchOp[]; bytes: number; whole: boolean };
-type Patched = { value: Json; ops: PatchOp[]; bytes: number };
-const utf8 = new TextEncoder();
-const size = (value: Json): number => utf8.encode(JSON.stringify(value)).byteLength;
+export type PatchWork = {
+	value: Json;
+	readonly ops: PatchOp[];
+	/** What the ops add to the length of the answer's JSON. */
+	bytes: number;
+	whole: boolean;
+	/** The pages whose count of every row moved: whether rows still follow them is told once all changes are in. */
+	readonly counted: Map<ReadView, readonly string[]>;
+};
+export const patching = (value: Json): PatchWork => ({
+	value,
+	ops: [],
+	bytes: 0,
+	whole: false,
+	counted: new Map()
+});
+type Patched = { readonly value: Json; readonly ops: readonly PatchOp[]; readonly bytes: number };
+const size = (value: Json): number => Buffer.byteLength(JSON.stringify(value));
 type Page = { readonly [key: string]: Json; readonly rows: readonly ViewRow[] };
 const object = (value: Json | undefined): value is { readonly [key: string]: Json } =>
 	Predicate.isObject(value) && !Array.isArray(value);
 const list = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
+/** The pages already told to be some: an answer is asked about by every change to it, and never altered. */
+const pages = new WeakSet<object>();
 const isPage = (value: Json | undefined): value is Page => {
 	if (!object(value)) return false;
+	if (pages.has(value)) return true;
 	const rows = value['rows'],
 		next = value['next'];
-	return (
+	const page =
 		list(rows) &&
 		rows.every(object) &&
-		(next === undefined || next === null || typeof next === 'string')
-	);
+		(next === undefined || next === null || typeof next === 'string');
+	if (page) pages.add(value);
+	return page;
 };
 const at = (value: Json, path: readonly string[]): Json | undefined => {
 	let current: Json | undefined = value;
@@ -126,29 +159,12 @@ const delivers = (plan: Leaf | CountView, c: Captured): boolean =>
 	c.model === 'sys_outbox' &&
 	[c.old, c.new].some((image) => image !== null && image['model'] === plan.model);
 
-/** Computes minimal field-level diff between `previous` and `next` row objects (`diffRow`). */
-export function diffRow(
-	previous: ViewRow,
-	next: ViewRow
-): { readonly set: { readonly [key: string]: Json }; readonly unset: readonly string[] } {
-	const set: Record<string, Json> = {};
-	const unset: string[] = [];
-	for (const key of Object.keys(next)) {
-		const val = next[key];
-		if (val !== undefined && (!Object.hasOwn(previous, key) || !same(previous[key], val)))
-			set[key] = val;
-	}
-	for (const key of Object.keys(previous)) {
-		if (!Object.hasOwn(next, key) || next[key] === undefined) unset.push(key);
-	}
-	return { set, unset };
-}
-
 /** A page's ops from one image to the next: its keys beside `rows`, then its rows by id (`undefined`: ids not unique). */
 function pageOps(before: Page, after: Page, path: readonly string[]): PatchOp[] | undefined {
 	const ops: PatchOp[] = [];
 	for (const [key, value] of Object.entries(after))
-		if (key !== 'rows' && !same(before[key], value)) ops.push({ op: 'meta', path, key, value });
+		if (key !== 'rows' && !jsonEqual(before[key], value))
+			ops.push({ op: 'meta', path, key, value });
 	for (const key of Object.keys(before))
 		if (key !== 'rows' && !Object.hasOwn(after, key)) ops.push({ op: 'unset', path, key });
 	const unique = (rows: readonly ViewRow[]) => {
@@ -172,7 +188,7 @@ function pageOps(before: Page, after: Page, path: readonly string[]): PatchOp[] 
 		const id = String(row['id']),
 			current = rows[index];
 		if (current?.['id'] === id) {
-			if (!same(current, row)) {
+			if (!jsonEqual(current, row)) {
 				const { set, unset } = diffRow(current, row);
 				ops.push({ op: 'patch', path, id, set, ...(unset.length > 0 ? { unset } : {}) });
 			}
@@ -194,7 +210,7 @@ export function imageOps(
 	after: Json,
 	path: readonly string[] = []
 ): PatchOp[] | undefined {
-	if (same(before, after)) return [];
+	if (jsonEqual(before, after)) return [];
 	if (isPage(before) && isPage(after)) return pageOps(before, after, path);
 	if (!object(before) || !object(after) || isPage(before) || isPage(after)) return undefined;
 	const keys = Object.keys(after);
@@ -211,11 +227,18 @@ export function imageOps(
 	return ops;
 }
 
-export { coalesceOps } from './patch.kernel.ts';
+export { coalesceOps, diffRow } from './patch.kernel.ts';
 
 /** The selection of a leaf's read. */
 const selectOf = (plan: Leaf): SelectIR | undefined =>
 	plan.source.kind === 'read' || plan.source.kind === 'get' ? plan.source.select : undefined;
+/** Whether a leaf shows its own model in a layer too, told once for each. */
+const nested = new WeakMap<Leaf, boolean>();
+const showsItself = (plan: Leaf, select: SelectIR): boolean => {
+	let shows = nested.get(plan);
+	if (shows === undefined) nested.set(plan, (shows = layered(select, plan.model)));
+	return shows;
+};
 /** Whether a selection reads `model` in a layer. */
 const layered = (s: SelectIR, model: string): boolean =>
 	Object.values(s.relations).some(
@@ -231,8 +254,7 @@ const judged = (
 	bindings: Bindings,
 	known: Known,
 	sync?: SyncState
-): boolean | undefined =>
-	plan.matches(image, bindings, sync) ?? known.probed(plan.key, image, sync);
+): boolean | undefined => plan.matches(image, bindings, sync) ?? known.probed(plan, image, sync);
 /** The `$sync` a leaf whose filter tests it judges an own capture by: its record's state there (`undefined`: not told). */
 const stateAt = (
 	plan: Leaf | CountView,
@@ -277,7 +299,7 @@ export function unjudged(
 	if (
 		reads !== undefined &&
 		!touches(c, changed, reads.filter.get(c.model)) &&
-		!known.earlier.has(recordKey(c))
+		!known.earlier.has(c)
 	)
 		return;
 	const sync = stateAt(plan, c, known);
@@ -385,6 +407,7 @@ export function resolve(
 		for (const root of plan.roots) {
 			const child = plan.one === true ? value : value[root.key];
 			if (child === undefined) return undefined;
+			if (!root.plan.models.has(c.model)) continue;
 			const changes = resolve(
 				root.plan,
 				child,
@@ -416,7 +439,7 @@ export function resolve(
 		if (
 			reads !== undefined &&
 			!touches(c, changed, reads.filter.get(c.model)) &&
-			!known.earlier.has(recordKey(c))
+			!known.earlier.has(c)
 		)
 			return [];
 		if (snapshots.get(plan.key) === undefined) return undefined;
@@ -424,8 +447,7 @@ export function resolve(
 		if (plan.syncs.length > 0 && sync === undefined) return undefined;
 		const was = c.old === null ? false : judged(plan, c.old, bindings, known, sync),
 			is = c.new === null ? false : judged(plan, c.new, bindings, known, sync);
-		if (was === undefined || is === undefined) return undefined;
-		return counted(plan, path, c, Number(is) - Number(was));
+		return counted(plan, path, c, countMoved(was, is));
 	}
 	if (c.model !== plan.model) {
 		if (plan.kind === 'read') {
@@ -443,83 +465,10 @@ export function resolve(
 				: related
 		);
 	}
-	const own = ((): readonly Resolved[] | undefined => {
-		if (plan.kind === 'get' && c.id !== plan.id) return [];
-		const retained =
-			plan.kind === 'get'
-				? object(value)
-					? value
-					: undefined
-				: isPage(value)
-					? value.rows.find((row) => row['id'] === c.id)
-					: undefined;
-		// the columns an update changed, beside which the row keeps its layers as the page holds them; a create or a delete
-		// changes the row whole
-		const columns = c.old === null || c.new === null ? undefined : changed;
-		// nothing that decides whether or where the row is read changed: the counts stay, a row the view lacks stays out, and
-		// one it holds still matches
-		if (
-			reads !== undefined &&
-			!touches(c, changed, reads.filter.get(c.model)) &&
-			!known.earlier.has(recordKey(c))
-		) {
-			if (retained === undefined || c.old === null || c.new === null) return [];
-			const row = plan.project(c.new, bindings, retained, columns);
-			if (row === undefined)
-				return plan.fetch === undefined
-					? undefined
-					: [{ plan, path, c, id: c.id, fetch: true, counts: [] }];
-			return [
-				{
-					plan,
-					path,
-					c,
-					id: c.id,
-					row,
-					before: plan.project(c.old, bindings, retained, columns),
-					counts: []
-				}
-			];
-		}
-		const counters = plan.kind === 'read' ? plan.counters : [];
-		if (counters.length > 0 && snapshots.get(plan.key) === undefined) return undefined;
-		const sync = stateAt(plan, c, known);
-		if (plan.syncs.length > 0 && sync === undefined) return undefined;
-		const counts: { key: string; by: number }[] = [];
-		for (const counter of counters) {
-			// the page's own count (`total`) counts what it matches, which the probe judges where JavaScript cannot
-			const includes = (image: RowData | null) =>
-				image === null
-					? false
-					: counter.includes === plan.matches
-						? judged(plan, image, bindings, known, sync)
-						: counter.includes(image, bindings, sync);
-			const was = includes(c.old),
-				is = includes(c.new);
-			if (was === undefined || is === undefined) return undefined;
-			counts.push({ key: counter.key, by: Number(is) - Number(was) });
-		}
-		const project = (image: RowData | null): ViewRow | null | undefined => {
-			if (image === null) return null;
-			const matches = judged(plan, image, bindings, known, sync);
-			return matches === false
-				? null
-				: matches === undefined
-					? undefined
-					: plan.project(image, bindings, retained, columns);
-		};
-		const before = project(c.old),
-			row = project(c.new);
-		if (before === null && row === null && counts.every(({ by }) => by === 0)) return [];
-		if (row === undefined)
-			return plan.fetch === undefined
-				? undefined
-				: [{ plan, path, c, id: c.id, fetch: true, counts }];
-		return [{ plan, path, c, id: c.id, row, before, counts }];
-	})();
+	const own = ownRow(plan, value, c, bindings, snapshots, known, path);
 	// a row shown in a layer of its own model changes there too: the rows holding it are read again
 	const select = selectOf(plan);
-	if (own === undefined || select === undefined || !layered(select, plan.model)) return own;
+	if (own === undefined || select === undefined || !showsItself(plan, select)) return own;
 	const held = again(
 		plan,
 		path,
@@ -528,14 +477,110 @@ export function resolve(
 	);
 	return held === undefined ? undefined : [...own, ...held];
 }
-/** A count's change: `by` rows more (or fewer) matched. */
+/** A commit to a row of a leaf's own model: the row as its images tell it, or read again by id where they do not. */
+function ownRow(
+	plan: Leaf,
+	value: Json,
+	c: Captured,
+	bindings: Bindings,
+	snapshots: Snapshots,
+	known: Known,
+	path: readonly string[]
+): readonly Resolved[] | undefined {
+	if (plan.kind === 'get' && c.id !== plan.id) return [];
+	const reads = known.reads.get(plan.key),
+		changed = known.changed(c),
+		since = known.earlier.get(c);
+	// a commit that changed nothing deciding whether or where the row is read leaves the counts, and a row the view lacks
+	// out of it
+	const moves =
+		reads === undefined || since !== undefined || touches(c, changed, reads.filter.get(c.model));
+	const counters = moves && plan.kind === 'read' ? plan.counters : [];
+	if (counters.length > 0 && snapshots.get(plan.key) === undefined) return undefined;
+	const sync = moves ? stateAt(plan, c, known) : undefined;
+	if (moves && plan.syncs.length > 0 && sync === undefined) return undefined;
+	// a row just created is none the view holds
+	const retained =
+		c.old === null
+			? undefined
+			: plan.kind === 'get'
+				? object(value)
+					? value
+					: undefined
+				: isPage(value)
+					? value.rows.find((row) => row['id'] === c.id)
+					: undefined;
+	// the columns changed since the page was read, beside which the row keeps its layers as the page holds them; a create
+	// or a delete changes the row whole
+	const columns =
+		c.old === null || c.new === null || since === 'all' ? undefined : (since ?? changed);
+	const holds = (image: RowData | null) =>
+		image === null ? false : judged(plan, image, bindings, known, sync);
+	const was = moves && holds(c.old),
+		is = moves && holds(c.new);
+	const change = ownChange<Counts>({
+		moves,
+		held: retained !== undefined,
+		updated: c.old !== null && c.new !== null,
+		fetched: plan.kind === 'read' && known.fetched(plan, c.id),
+		counts: () => {
+			const counts: { key: string; by: number }[] = [];
+			for (const { key, includes } of counters) {
+				// the page's own count (`total`) counts what it matches, which the probe judges where JavaScript cannot
+				const own = includes === plan.matches;
+				const by = countMoved(
+					own ? was : c.old !== null && includes(c.old, bindings, sync),
+					own ? is : c.new !== null && includes(c.new, bindings, sync)
+				);
+				if (by === undefined) return undefined;
+				counts.push({ key, by });
+			}
+			return counts;
+		},
+		shown: (which) => {
+			const image = c[which],
+				matches = which === 'old' ? was : is;
+			if (image === null || (moves && matches === false)) return null;
+			return moves && matches === undefined
+				? undefined
+				: plan.project(image, bindings, retained, columns);
+		}
+	});
+	switch (change.kind) {
+		case 'none':
+			return [];
+		case 'reread':
+			return undefined;
+		case 'fetch':
+			return plan.fetch === undefined
+				? undefined
+				: [{ plan, path, c, id: c.id, fetch: true, counts: change.counts ?? [] }];
+		case 'image':
+			return [
+				{
+					plan,
+					path,
+					c,
+					id: c.id,
+					row: change.row,
+					before: change.before,
+					counts: change.counts ?? []
+				}
+			];
+	}
+}
+/** A count's change: `by` rows more (or fewer) matched; `undefined`: not told. */
 const counted = (
 	plan: CountView,
 	path: readonly string[],
 	c: Captured,
-	by: number
-): readonly Resolved[] =>
-	by === 0 ? [] : [{ plan, path, c, counts: plan.counters.map(({ key }) => ({ key, by })) }];
+	by: number | undefined
+): readonly Resolved[] | undefined =>
+	by === undefined
+		? undefined
+		: by === 0
+			? []
+			: [{ plan, path, c, counts: plan.counters.map(({ key }) => ({ key, by })) }];
 /**
  * A delivery of a record of a leaf whose filter tests its `$sync`: one that leaves the state its filter tests as it was
  * moves no row (a held row shows its state again, by id); one that changes it moves the record in or out as its row
@@ -567,8 +612,8 @@ function delivery(
 		return plan.kind === 'read' && held ? again(plan, path, c, [at.record]) : [];
 	const was = at.row === null ? false : judged(plan, at.row, bindings, known, at.before),
 		is = at.row === null ? false : judged(plan, at.row, bindings, known, at.after);
-	if (was === undefined || is === undefined) return undefined;
-	const by = Number(is) - Number(was);
+	const by = countMoved(was, is);
+	if (by === undefined) return undefined;
 	if (plan.kind === 'count') return counted(plan, path, c, by);
 	if (by === 0) return held ? again(plan, path, c, [at.record]) : [];
 	// the record's own change, as its row stood: its order and cursor place it, never a related record's
@@ -613,8 +658,8 @@ function metadata(
 	for (const key of field.keys) {
 		const previous = answer[key],
 			next = after[key];
-		if (same(previous, next)) continue;
-		if (!same(previous, before[key])) return undefined;
+		if (jsonEqual(previous, next)) continue;
+		if (!jsonEqual(previous, before[key])) return undefined;
 		if (next !== undefined) {
 			bytes +=
 				previous === undefined
@@ -632,153 +677,111 @@ function metadata(
 	return { value: answer, ops, bytes };
 }
 
-function rows(
-	plan: Leaf,
-	value: Json,
-	path: readonly string[],
-	id: string,
-	c: Captured,
-	row: ViewRow | null,
-	before: ViewRow | null | undefined,
-	counts: Counts
-): Patched | undefined {
-	if (plan.kind === 'get') {
-		if (same(value, row)) return { value, ops: [], bytes: 0 };
-		if (before !== undefined && !same(value, before)) return undefined;
-		if (row === null) {
-			return { value: null, ops: [{ op: 'remove', path, id }], bytes: size(null) - size(value) };
-		}
-		if (object(value) && value['id'] === id) {
-			const { set, unset } = diffRow(value, row);
-			return {
-				value: row,
-				ops: [{ op: 'patch', path, id, set, ...(unset.length > 0 ? { unset } : {}) }],
-				bytes: size(row) - size(value)
-			};
-		}
-		return {
-			value: row,
-			ops: [{ op: 'upsert', path, index: 0, row }],
-			bytes: size(row) - size(value)
-		};
+/** What changed fields add to the length of a row's JSON. */
+const grown = (row: ViewRow, op: Extract<PatchOp, { readonly op: 'patch' }>): number => {
+	let bytes = 0;
+	for (const [key, value] of Object.entries(op.set)) {
+		const previous = row[key];
+		bytes += size(value) + (previous === undefined ? size(key) + 2 : -size(previous));
 	}
+	for (const key of op.unset ?? []) {
+		const previous = row[key];
+		if (previous !== undefined) bytes -= size(key) + 2 + size(previous);
+	}
+	return bytes;
+};
+/** A list's commas. */
+const commas = (rows: readonly ViewRow[]) => Math.max(0, rows.length - 1);
+
+/** A record's view after a change to it (`row`; `null`: gone). */
+function record(
+	value: Json,
+	change: Extract<Resolved, Change>,
+	row: ViewRow | null
+): Patched | undefined {
+	const before = 'before' in change ? change.before : undefined;
+	const ops = turnRecord(value, { id: change.id, row, before }, change.path);
+	if (ops === undefined) return undefined;
+	const [op] = ops;
+	const bytes =
+		op === undefined
+			? 0
+			: op.op === 'patch' && object(value)
+				? grown(value, op)
+				: size(row) - size(value);
+	return { value: op === undefined ? value : row, ops, bytes };
+}
+
+/** A page after a change to one of its rows (`row` as it is now; `null`: out of the read), its counts moved with it. */
+function paged(
+	plan: ReadView,
+	value: Json,
+	change: Extract<Resolved, Change>,
+	row: ViewRow | null
+): Patched | undefined {
 	if (!isPage(value)) return undefined;
-	const items = [...value.rows],
-		i = items.findIndex((item) => item['id'] === id),
-		previous = items[i];
-	// another record (of any model) changes what a row's layers show, never whether or where the row is read
-	const related = c.model !== plan.model || c.id !== id;
-	if (
-		previous !== undefined &&
-		row !== null &&
-		same(previous, row) &&
-		counts.every(({ by }) => by === 0) &&
-		(related || plan.kept(previous, row, c))
-	)
-		return { value, ops: [], bytes: 0 };
-	if (
-		previous !== undefined &&
-		before !== undefined &&
-		!same(previous, row) &&
-		(before === null || !same(previous, before))
-	)
-		return undefined;
-	if (related && previous === undefined && row !== null) return undefined;
-	let answer = value,
+	const { c, id, path } = change;
+	let answer: Page = value,
 		bytes = 0;
 	const ops: PatchOp[] = [];
-	const insert = (at: number, added: ViewRow) => {
-		bytes += size(added) + (items.length > 0 ? 1 : 0);
-		items.splice(at, 0, added);
-	};
-	const remove = (gone: ViewRow, at: number) => {
-		items.splice(at, 1);
-		bytes -= size(gone) + (items.length > 0 ? 1 : 0);
-	};
-	for (const { key, by } of counts) {
-		const current = answer[key];
-		if (typeof current !== 'number') return undefined;
-		const count = current + by;
-		if (count < 0) return undefined;
-		if (count !== current) {
-			bytes += size(count) - size(current);
-			answer = { ...answer, [key]: count };
-			ops.push({ op: 'meta', path, key, value: count });
-		}
+	for (const { key, by } of change.counts) {
+		const current = answer[key],
+			count = countAfter(current, by);
+		if (count === undefined || current === undefined) return undefined;
+		if (count === current) continue;
+		bytes += size(count) - size(current);
+		answer = { ...answer, [key]: count };
+		ops.push({ op: 'meta', path, key, value: count });
 	}
-	const more = value['next'] != null || (plan.bounded && items.length >= plan.limit);
-	answer = { ...answer, rows: items };
-	if (row === null) {
-		if (previous === undefined) return { value: answer, ops, bytes };
-		if (more) return undefined;
-		remove(previous, i);
-		return { value: answer, ops: [...ops, { op: 'remove', path, id }], bytes };
+	const next = value['next'];
+	const { after } = plan;
+	const turn = turnPage(
+		{ rows: value.rows, next, limit: plan.limit, bounded: plan.bounded, cursor: plan.cursor },
+		{
+			id,
+			row,
+			before: 'before' in change ? change.before : undefined,
+			// another record (of any model) changes what a row's layers show, never whether or where the row is read
+			related: c.model !== plan.model || c.id !== id,
+			kept: (held) => row !== null && plan.kept(held, row, c),
+			sorts: (other) => {
+				const place = row === null ? undefined : plan.place([other], row);
+				return place === undefined ? undefined : place === 0;
+			},
+			follows:
+				after === undefined
+					? undefined
+					: () => (c.model === plan.model && c.new !== null ? after(c.new) : undefined)
+		},
+		path
+	);
+	if (turn === undefined) return undefined;
+	const [op] = turn.ops,
+		[held] = turn.went;
+	if (op?.op === 'patch' && held !== undefined) bytes += grown(held, op);
+	else {
+		bytes += commas(turn.rows) - commas(value.rows);
+		if (turn.came !== undefined) bytes += size(turn.came);
+		for (const gone of turn.went) bytes -= size(gone);
 	}
-	if (previous !== undefined && (related || plan.kept(previous, row, c))) {
-		if (!same(previous, row)) {
-			items[i] = row;
-			bytes += size(row) - size(previous);
-			const { set, unset } = diffRow(previous, row);
-			ops.push({ op: 'patch', path, id, set, ...(unset.length > 0 ? { unset } : {}) });
-		}
-		return { value: answer, ops, bytes };
+	if (turn.rows !== value.rows) answer = { ...answer, rows: turn.rows };
+	if (turn.next !== undefined && turn.next !== next) {
+		bytes += size(turn.next) - (next === undefined ? -size('next') - 2 : size(next));
+		answer = { ...answer, next: turn.next };
 	}
-	if (plan.bounded && more && i >= 0) return undefined;
-	const last = items.at(-1)?.['id'];
-	if (previous !== undefined) remove(previous, i);
-	const index = plan.place(items, row);
-	if (index === undefined) return undefined;
-	// before a cursor page's first row: on this page only if it sorts after the cursor, else an earlier page's
-	if (index === 0 && plan.after !== undefined) {
-		const later = c.model === plan.model && c.new !== null ? plan.after(c.new) : undefined;
-		if (later === undefined) return undefined;
-		if (!later) {
-			if (previous === undefined) return { value: answer, ops, bytes };
-			if (more) return undefined;
-			return { value: answer, ops: [...ops, { op: 'remove', path, id }], bytes };
-		}
-	}
-	const identicalAtSameIndex = previous !== undefined && index === i && same(previous, row);
-	if (plan.bounded) {
-		/** The page as it stands where rows follow its last one, its `next` from there. */
-		const followed = (): Patched | undefined => {
-			const end = items.at(-1);
-			if (plan.cursor === undefined || end === undefined) return { value: answer, ops, bytes };
-			const next = plan.cursor(end);
-			if (next === undefined) return undefined;
-			if (next !== value['next']) {
-				bytes += size(next) - size(value['next'] ?? null);
-				answer = { ...answer, next };
-				ops.push({ op: 'meta', path, key: 'next', value: next });
-			}
-			return { value: answer, ops, bytes };
-		};
-		if (index >= plan.limit) return followed();
-		insert(index, identicalAtSameIndex ? previous : row);
-		if (!identicalAtSameIndex) ops.push({ op: 'upsert', path, index, row });
-		const overflow = items.length > plan.limit ? items.at(-1) : undefined;
-		if (overflow !== undefined) {
-			const removed = overflow['id'];
-			if (typeof removed !== 'string') return undefined;
-			remove(overflow, items.length - 1);
-			ops.push({ op: 'remove', path, id: removed });
-		}
-		return overflow === undefined && !more ? { value: answer, ops, bytes } : followed();
-	}
-	if (more) {
-		if (index === items.length) return i < 0 ? { value: answer, ops, bytes } : undefined;
-		if (i < 0) return undefined;
-		insert(index, identicalAtSameIndex ? previous : row);
-		if (items.at(-1)?.['id'] !== last) return undefined;
-		if (!identicalAtSameIndex) ops.push({ op: 'upsert', path, index, row });
-		return { value: answer, ops, bytes };
-	}
-	if (items.length + 1 > plan.limit) return undefined;
-	insert(index, identicalAtSameIndex ? previous : row);
-	if (!identicalAtSameIndex) ops.push({ op: 'upsert', path, index, row });
+	ops.push(...turn.ops);
+	pages.add(answer);
 	return { value: answer, ops, bytes };
 }
 
+/** Puts a leaf's answer where the view holds it. */
+const put = (work: PatchWork, path: readonly string[], answer: Json): boolean => {
+	const next = replace(work.value, path, 0, answer);
+	if (next === undefined) return false;
+	work.value = next;
+	return true;
+};
+/** Takes a resolved change into the work (`row`: read again, where it was); `false`: the view is read again whole. */
 export function apply(
 	work: PatchWork,
 	change: Resolved,
@@ -792,39 +795,59 @@ export function apply(
 		// a count's answer (`{ count }`) changes whole: no op carries it
 		let answer = value;
 		for (const { key, by } of change.counts) {
-			const count = object(answer) ? answer[key] : undefined;
-			if (typeof count !== 'number' || count + by < 0) return false;
-			answer = { ...(object(answer) ? answer : {}), [key]: count + by };
+			const count = object(answer) ? countAfter(answer[key], by) : undefined;
+			if (count === undefined || !object(answer)) return false;
+			answer = { ...answer, [key]: count };
 		}
-		const next = replace(work.value, change.path, 0, answer);
-		if (next === undefined) return false;
-		work.value = next;
 		work.whole = true;
-		return true;
+		return put(work, change.path, answer);
 	}
 	const patched =
 		'metadata' in change
 			? metadata(value, change.path, change.c, change.metadata)
 			: row === undefined
 				? undefined
-				: rows(
-						change.plan,
-						value,
-						change.path,
-						change.id,
-						change.c,
-						row,
-						'before' in change ? change.before : undefined,
-						change.counts
-					);
+				: change.plan.kind === 'get'
+					? record(value, change, row)
+					: paged(change.plan, value, change, row);
 	if (patched === undefined) return false;
 	if (patched.ops.length === 0) return true;
-	const next = replace(work.value, change.path, 0, patched.value);
-	if (next === undefined) return false;
-	work.value = next;
+	if (
+		'id' in change &&
+		change.plan.kind === 'read' &&
+		change.plan.after === undefined &&
+		change.counts.some(({ key, by }) => key === 'total' && by !== 0)
+	)
+		work.counted.set(change.plan, change.path);
 	work.ops.push(...patched.ops);
 	work.bytes += patched.bytes;
-	return true;
+	return put(work, change.path, patched.value);
+}
+/** Once every change of a flush is in: a page now holding every row its read counts names none after it. */
+export function settle(work: PatchWork): void {
+	for (const path of work.counted.values()) {
+		const value = at(work.value, path);
+		if (!isPage(value)) continue;
+		const next = value['next'],
+			after = nextAfter(next, value['total'], value.rows.length);
+		if (after === next || after === undefined || next === undefined) continue;
+		if (!put(work, path, { ...value, next: after })) continue;
+		work.ops.push({ op: 'meta', path, key: 'next', value: after });
+		work.bytes += size(after) - size(next);
+	}
+}
+/** Whether a view's answer holds a row, by the path to its page (or record) and its id. */
+export const holds =
+	(value: Json) =>
+	(path: readonly string[], id: string): boolean => {
+		const leaf = at(value, path);
+		return isPage(leaf)
+			? leaf.rows.some((row) => row['id'] === id)
+			: object(leaf) && leaf['id'] === id;
+	};
+/** A plan's statement leaves: a request's roots, or itself. */
+export function leaves(plan: ViewPlan): readonly Exclude<ViewPlan, { readonly kind: 'request' }>[] {
+	return plan.kind === 'request' ? plan.roots.flatMap((root) => leaves(root.plan)) : [plan];
 }
 export function arrivals(plan: ViewPlan, c: Captured): readonly Json[] {
 	if (!plan.models.has(c.model) || c.op !== 'create' || c.new === null) return [];

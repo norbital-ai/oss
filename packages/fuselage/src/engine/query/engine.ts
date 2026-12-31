@@ -15,7 +15,7 @@ import {
 import { SecureRandom } from 'effect/crypto';
 import { DbError, type Rows, type Sql, uuidv7 } from '@norbital-ai/host-api';
 import { madeByCaller } from '../log.ts';
-import type { Authority, Bindings, CrossAnswer, Reader, RowData } from '../contracts.ts';
+import type { Arm, Authority, Bindings, CrossAnswer, Reader, RowData } from '../contracts.ts';
 import type { Order, Pred, RelSelectIR, SelectIR } from '@norbital-ai/store';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import { decodeRead, type ReadIR } from '../../protocol/reads.ts';
@@ -69,8 +69,9 @@ import {
 	type Probe,
 	type RebindInput
 } from '@norbital-ai/store';
+import { sha256_hex } from '@norbital-ai/store/hash';
 import { catalog_of } from '../access/pred.ts';
-import { grantedArms, queriesOf, recordQueries } from '../access/authority.ts';
+import { grantedArms, historyArms, queriesOf, recordQueries } from '../access/authority.ts';
 import { actor_ref } from '../access/actor.ts';
 import {
 	composable,
@@ -443,6 +444,69 @@ function selectShape(s: SelectIR, ctx: ShapeExtract): unknown {
 		)
 	};
 }
+/** The `actor.*` and `today` values a predicate names. */
+export const collectPredVars = (p: Pred | undefined, out: Set<string>): void => {
+	if (p === undefined) return;
+	if (p.t === 'and' || p.t === 'or') {
+		for (const part of p.of) collectPredVars(part, out);
+	} else if (p.t === 'not') {
+		collectPredVars(p.of, out);
+	} else if (p.t === 'one' || p.t === 'many' || p.t === 'arm' || p.t === 'each') {
+		collectPredVars(p.pred, out);
+	} else if (p.t === 'cmp') {
+		if (p.arg._tag === 'Var') out.add(p.arg.text);
+	} else if (p.t === 'in') {
+		if (!argument_list(p.args) && p.args._tag === 'Var') out.add(p.args.text);
+	} else if (p.t === 'period') {
+		if (p.op === 'contains') {
+			if (p.arg._tag === 'Var') out.add(p.arg.text);
+		} else {
+			if (p.lo._tag === 'Var') out.add(p.lo.text);
+			if (p.hi._tag === 'Var') out.add(p.hi.text);
+		}
+	}
+};
+/** Read arms as a scope key holds them: a digest equal wherever their predicates are, and the values those name. */
+export type ScopeArms = { readonly digest: string; readonly vars: ReadonlySet<string> };
+const scopes = new WeakMap<Authority['models'], Map<string, ScopeArms>>();
+/**
+ * A caller's read arms of a model, for a scope key: those of one query, those of it that reach history, or every
+ * query's. Told once for each grant: an authority's grants are compiled once and never altered.
+ */
+export function scopeArms(
+	authority: Authority,
+	of: 'query' | 'history' | 'every',
+	model: string,
+	query: string = DEFAULT_QUERY
+): ScopeArms {
+	let held = scopes.get(authority.models);
+	if (held === undefined) scopes.set(authority.models, (held = new Map()));
+	const name = of === 'every' ? `every:${model}` : `${of}:${model}:${query}`;
+	const known = held.get(name);
+	if (known !== undefined) return known;
+	const read = authority.models[model]?.read,
+		vars = new Set<string>();
+	const where = (arms: readonly Arm[]) =>
+		arms.map((arm) => {
+			collectPredVars(arm.where, vars);
+			return arm.where;
+		});
+	const paths = (granted: { readonly [path: string]: readonly Arm[] } | undefined) =>
+		granted === undefined
+			? null
+			: Object.fromEntries(Object.entries(granted).map(([path, arms]) => [path, where(arms)]));
+	const all =
+		of === 'history'
+			? where(historyArms(authority, model, query))
+			: of === 'query'
+				? paths(read?.[query])
+				: read === undefined
+					? null
+					: Object.fromEntries(Object.entries(read).map(([own, granted]) => [own, paths(granted)]));
+	const told: ScopeArms = { digest: all === null ? 'none' : sha256_hex(canonical(all)), vars };
+	held.set(name, told);
+	return told;
+}
 function scopeSignature(
 	cat: Catalog,
 	model: string,
@@ -458,40 +522,13 @@ function scopeSignature(
 	for (const m of targets) {
 		for (const target of cat.models.get(m)?.label_link?.targets ?? []) labelTargets.add(target);
 	}
-	const rootPaths = (m: string, name: string) => {
-		const paths = auth.models[m]?.read[name];
-		if (paths === undefined) return null;
-		return Object.fromEntries(
-			Object.entries(paths)
-				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-				.map(([path, arms]) => [path, arms.map((arm) => arm.where)])
-		);
-	};
-	const allQueries = (m: string) => {
-		const queries = auth.models[m]?.read;
-		if (queries === undefined) return null;
-		return Object.fromEntries(
-			Object.entries(queries)
-				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-				.map(([name, paths]) => [
-					name,
-					Object.fromEntries(
-						Object.entries(paths)
-							.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-							.map(([path, arms]) => [path, arms.map((arm) => arm.where)])
-					)
-				])
-		);
-	};
-	const entries: { [key: string]: unknown } = {
-		[`root:${model}:${query}`]: rootPaths(model, query)
-	};
+	let signature = `scoped:root:${model}:${query}=${scopeArms(auth, 'query', model, query).digest}`;
 	for (const m of [...targets].sort()) {
-		if (labelTargets.has(m)) entries[`all:${m}`] = allQueries(m);
+		if (labelTargets.has(m)) signature += `,all:${m}=${scopeArms(auth, 'every', m).digest}`;
 		else if (m !== model || query !== DEFAULT_QUERY)
-			entries[`def:${m}`] = rootPaths(m, DEFAULT_QUERY);
+			signature += `,def:${m}=${scopeArms(auth, 'query', m).digest}`;
 	}
-	return `scoped:${canonical(entries)}`;
+	return signature;
 }
 export function read_engine(config: ReadEngineConfig): ReadEngine & {
 	catalog: Catalog;

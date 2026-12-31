@@ -7,7 +7,8 @@ import { Effect } from 'effect';
 import { viewFixture, browser } from './view-fixture.ts';
 import { element } from './elements.ts';
 import type { KindsHost } from '../src/kinds/context.ts';
-const { flushSync, mount, tick, unmount } = await import('svelte');
+import { settle } from './settle.ts';
+const { mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./required-harness.svelte');
 
 const catalog = {
@@ -47,14 +48,6 @@ const catalog = {
 	customers: { record_label: 'record.name', label: ['name'], fields: { name: { kind: 'text' } } },
 	owners: { record_label: 'record.name', label: ['name'], fields: { name: { kind: 'text' } } }
 } satisfies NonNullable<KindsHost['catalog']>;
-const settle = async () => {
-	for (let i = 0; i < 5; i++) {
-		flushSync();
-		await tick();
-		await new Promise((r) => setTimeout(r, 0));
-	}
-	flushSync();
-};
 const mounted: (() => Promise<void>)[] = [];
 afterEach(async () => {
 	for (const close of mounted.splice(0).reverse()) await close();

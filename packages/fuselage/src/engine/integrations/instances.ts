@@ -216,6 +216,12 @@ export function instanceTransform(
 			if ('problem' in checked) return refuse(c.path, 'classifier', checked.problem);
 			normalizedClassifier = checked.value;
 		}
+		if (values['notifies'] === true && (owner !== null || !conversational(def)))
+			return refuse(
+				c.path,
+				'notifies',
+				`Only a workspace conversation account carries notifications; '${name}' is not one.`
+			);
 		const hasConfig = !(values['configuration'] === undefined && pre !== undefined);
 		let normalizedConfig: Json | undefined;
 		if (hasConfig) {
@@ -604,7 +610,7 @@ export const connectionChanges = (captured: readonly Captured[]) =>
 			op === 'update'
 				? [
 						...moved(old ?? undefined, now ?? undefined).filter((key) =>
-							['name', 'active', 'listen', 'classifier', 'import_start'].includes(key)
+							['name', 'active', 'listen', 'classifier', 'notifies', 'import_start'].includes(key)
 						),
 						...moved(old?.['configuration'], now?.['configuration'])
 					]

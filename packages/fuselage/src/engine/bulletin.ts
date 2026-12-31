@@ -360,7 +360,6 @@ export function workspaceBulletin(
 					at: row.updated_at,
 					title,
 					to: 'admins',
-					alert: true,
 					category: 'bulletin_admin',
 					link: { path: cardPath(row.id), label: 'Open ticket' },
 					i18n: { title: { key: title }, label: { key: 'Open ticket' } }
@@ -385,7 +384,6 @@ export function workspaceBulletin(
 					title: titleFor(member),
 					...(body === undefined ? {} : { body }),
 					to: { member },
-					bulletin: true as const,
 					link: { path: linkPath ?? cardPath(row.id), label: 'Open ticket' }
 				}))
 			)

@@ -153,8 +153,8 @@ const workspace = Layer.effectContext(
 			params: []
 		});
 		yield* t.db.write({
-			text: `INSERT INTO fus_notification_preferences (member, channel, alerts) VALUES
-				('quiet', 'email', false), ('texter', 'sms', true)`,
+			text: `INSERT INTO fus_notification_preferences (member, channel)
+				SELECT id, 'email' FROM sys_user WHERE email = 'boss@acme.com' UNION ALL SELECT 'texter', 'sms'`,
 			params: []
 		});
 		return context;
@@ -231,7 +231,7 @@ const ADMINS = ['boss@acme.com', 'quiet@acme.com', 'texter@acme.com'];
 const note = (
 	id: string,
 	title: string,
-	rest: Pick<WorkspaceNote, 'to' | 'alert' | 'bulletin' | 'category' | 'link'>
+	rest: Pick<WorkspaceNote, 'to' | 'category' | 'link'>
 ): WorkspaceNote => ({
 	id,
 	at: NIGHT,
@@ -260,7 +260,13 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 			expect((yield* told('A fix is ready')).every((row) => row.source === 'workspace')).toBe(true);
 			expect((yield* told('A fix is ready'))[0]?.link).toEqual(link);
 			yield* t.run_due();
-			expect(sent).toEqual([]);
+			// outside the app only where a hearer switched a channel on: the two notes each of them heard
+			expect(addressees()).toEqual([
+				'Mail:boss@acme.com',
+				'Mail:boss@acme.com',
+				'Sms:+6591234567',
+				'Sms:+6591234567'
+			]);
 		})
 	);
 
@@ -296,12 +302,13 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 	});
 
 	it.effect(
-		'an alert also reaches each hearer by the channel they chose, unless they turned alerts off',
+		'a note also reaches each hearer on the channels switched on for them, and nobody else outside the app',
 		() =>
 			Effect.gen(function* () {
 				const t = yield* TestWorkspace,
 					notices = yield* WorkspaceNotices;
-				yield* notices.tell([note('merge', 'A fix waits on you', { to: 'admins', alert: true })]);
+				sent.length = 0;
+				yield* notices.tell([note('merge', 'A fix waits on you', { to: 'admins' })]);
 				yield* t.run_due();
 				expect(yield* hearers('A fix waits on you')).toEqual(ADMINS);
 				expect(addressees()).toEqual(['Mail:boss@acme.com', 'Sms:+6591234567']);
@@ -454,8 +461,7 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 				storage_nearly_full: true,
 				maintenance: true,
 				deployments: true,
-				bulletin_admin: true,
-				bulletin_email: true
+				bulletin_admin: true
 			};
 			expect((yield* admin.alerts()).settings).toEqual(settings);
 			expect((yield* Effect.flip(staff.alerts())).status).toBe(403);
@@ -481,8 +487,7 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 				storage_nearly_full: true,
 				maintenance: true,
 				deployments: true,
-				bulletin_admin: true,
-				bulletin_email: true
+				bulletin_admin: true
 			});
 			// the host hears of it all the same
 			faults.length = 0;
@@ -537,110 +542,98 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 		})
 	);
 
-	it.effect('an administrator’s account alone offers the alerts preference, and it holds', () =>
-		Effect.gen(function* () {
-			const admin = yield* signedIn('boss@acme.com'),
-				staff = yield* signedIn('rep@acme.com');
-			expect((yield* staff.boot()).notifications).toEqual({
-				channel: 'email',
-				approvals: true,
-				bulletin: true,
-				email: 'rep@acme.com',
-				phone: null,
-				sms_available: true
-			});
-			expect((yield* admin.boot()).notifications?.alerts).toBe(true);
-			expect(yield* admin.workspace_settings.notifications({ alerts: false })).toEqual({
-				channel: 'email',
-				approvals: true,
-				alerts: false,
-				bulletin: true
-			});
-			expect((yield* admin.boot()).notifications?.alerts).toBe(false);
-			const t = yield* TestWorkspace,
-				notices = yield* WorkspaceNotices;
-			yield* t.run_due();
-			sent.length = 0;
-			yield* notices.tell([
-				note('merge-2', 'Another fix waits on you', { to: 'admins', alert: true })
-			]);
-			yield* t.run_due();
-			expect(yield* hearers('Another fix waits on you')).toEqual(ADMINS);
-			expect(addressees()).toEqual(['Sms:+6591234567']);
+	it.effect(
+		'a member switches their own channels, an administrator anyone’s, and nothing leaves the app until one is on',
+		() =>
+			Effect.gen(function* () {
+				const admin = yield* signedIn('boss@acme.com'),
+					staff = yield* signedIn('rep@acme.com');
+				const channels = (email: boolean) => ({
+					channels: [
+						{
+							channel: 'email',
+							kind: 'email',
+							on: email,
+							address: 'rep@acme.com',
+							linkable: false,
+							offered: true
+						},
+						{
+							channel: 'sms',
+							kind: 'sms',
+							on: false,
+							address: null,
+							linkable: false,
+							offered: true
+						}
+					]
+				});
+				expect((yield* staff.boot()).notifications).toEqual(channels(false));
+				const t = yield* TestWorkspace,
+					notices = yield* WorkspaceNotices;
+				yield* t.run_due();
+				// in the app only: the bell has it, nothing is sent
+				sent.length = 0;
+				yield* notices.tell([note('bul-1', 'Boss commented on #1', { to: { member: 'rep' } })]);
+				yield* t.run_due();
+				expect(yield* hearers('Boss commented on #1')).toEqual(['rep@acme.com']);
+				expect(addressees()).toEqual([]);
 
-			// Bulletin updates: email/SMS auto opted in by default; workspace layer or member can opt out
-			sent.length = 0;
-			yield* notices.tell([
-				note('bul-1', 'Boss commented on #1', { to: { member: 'rep' }, bulletin: true })
-			]);
-			yield* t.run_due();
-			expect(yield* hearers('Boss commented on #1')).toEqual(['rep@acme.com']);
-			expect(addressees()).toEqual(['Mail:rep@acme.com']);
+				// they switch email on: every notice to them goes there too
+				expect(
+					yield* staff.workspace_settings.notifications({ channel: 'email', on: true })
+				).toEqual(channels(true));
+				expect((yield* staff.boot()).notifications).toEqual(channels(true));
+				yield* notices.tell([note('bul-2', 'Boss mentioned you on #1', { to: { member: 'rep' } })]);
+				yield* t.run_due();
+				expect(addressees()).toEqual(['Mail:rep@acme.com']);
+				// a channel they have no address on cannot be switched on
+				expect(
+					yield* Effect.flip(staff.workspace_settings.notifications({ channel: 'sms', on: true }))
+				).toMatchObject({
+					message: 'Add a mobile number to the account before using SMS notifications.'
+				});
 
-			// Workspace-layer opt-out keeps Bulletin updates in-app only for every member
-			yield* admin.save_alerts({
-				automation_failed: true,
-				integration_failed: true,
-				ai_spend_threshold_pct: 80,
-				storage_nearly_full: true,
-				maintenance: true,
-				deployments: true,
-				bulletin_admin: true,
-				bulletin_email: false
-			});
-			sent.length = 0;
-			yield* notices.tell([
-				note('bul-ws-off', 'Boss updated #1', { to: { member: 'rep' }, bulletin: true })
-			]);
-			yield* t.run_due();
-			expect(yield* hearers('Boss updated #1')).toEqual(['rep@acme.com']);
-			expect(addressees()).toEqual([]);
+				// an administrator reads and switches any member's channels; a member only their own
+				expect(yield* admin.notification_channels('rep')).toEqual(channels(true));
+				expect(
+					yield* admin.workspace_settings.notifications({ member: 'rep', channel: 'email', on: false })
+				).toEqual(channels(false));
+				expect(yield* Effect.flip(staff.notification_channels('quiet'))).toMatchObject({
+					message: "Only an administrator changes another member's notification channels."
+				});
+				expect(
+					yield* Effect.flip(
+						staff.workspace_settings.notifications({ member: 'quiet', channel: 'email', on: false })
+					)
+				).toMatchObject({
+					message: "Only an administrator changes another member's notification channels."
+				});
+				sent.length = 0;
+				yield* notices.tell([note('bul-3', 'Boss updated #1', { to: { member: 'rep' } })]);
+				yield* t.run_due();
+				expect(yield* hearers('Boss updated #1')).toEqual(['rep@acme.com']);
+				expect(addressees()).toEqual([]);
 
-			// Re-enable at workspace layer, then member opts out individually
-			yield* admin.save_alerts({
-				automation_failed: true,
-				integration_failed: true,
-				ai_spend_threshold_pct: 80,
-				storage_nearly_full: true,
-				maintenance: true,
-				deployments: true,
-				bulletin_admin: true,
-				bulletin_email: true
-			});
-			expect(yield* staff.workspace_settings.notifications({ bulletin: false })).toEqual({
-				channel: 'email',
-				approvals: true,
-				alerts: true,
-				bulletin: false
-			});
-			sent.length = 0;
-			yield* notices.tell([
-				note('bul-2', 'Boss mentioned you on #1', { to: { member: 'rep' }, bulletin: true })
-			]);
-			yield* t.run_due();
-			expect(yield* hearers('Boss mentioned you on #1')).toEqual(['rep@acme.com']);
-			expect(addressees()).toEqual([]);
-
-			// Configurable system notification categories in Settings
-			yield* admin.save_alerts({
-				automation_failed: true,
-				integration_failed: true,
-				ai_spend_threshold_pct: 80,
-				storage_nearly_full: true,
-				maintenance: false,
-				deployments: false,
-				bulletin_admin: true,
-				bulletin_email: true
-			});
-			yield* notices.tell([
-				note('dep-off', 'Merged change', { to: 'admins', category: 'deployments' }),
-				note('maint-off', 'Scheduled downtime', { to: 'everyone', category: 'maintenance' }),
-				note('store-on', 'Storage warning', { to: 'admins', alert: true, category: 'storage' })
-			]);
-			expect(yield* hearers('Merged change')).toEqual([]);
-			expect(yield* hearers('Scheduled downtime')).toEqual([]);
-			expect(yield* hearers('Storage warning')).toEqual(ADMINS);
-		})
+				// Configurable system notification categories in Settings
+				yield* admin.save_alerts({
+					automation_failed: true,
+					integration_failed: true,
+					ai_spend_threshold_pct: 80,
+					storage_nearly_full: true,
+					maintenance: false,
+					deployments: false,
+					bulletin_admin: true
+				});
+				yield* notices.tell([
+					note('dep-off', 'Merged change', { to: 'admins', category: 'deployments' }),
+					note('maint-off', 'Scheduled downtime', { to: 'everyone', category: 'maintenance' }),
+					note('store-on', 'Storage warning', { to: 'admins', category: 'storage' })
+				]);
+				expect(yield* hearers('Merged change')).toEqual([]);
+				expect(yield* hearers('Scheduled downtime')).toEqual([]);
+				expect(yield* hearers('Storage warning')).toEqual(ADMINS);
+			})
 	);
 	it.effect(
 		'a host without Studio supports private tickets, unified comments with @mentions/links, subscriptions and manual resolution',

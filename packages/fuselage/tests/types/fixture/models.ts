@@ -149,7 +149,6 @@ export const orders = model('orders', {
 					title: `New order ${after.number}`,
 					description: buyers.rows.find((c) => c.id === after.customer)?.name ?? '',
 					to: [{ team: finance }],
-					via: [whatsapp_account],
 					attachments: [
 						{ document: { html: `<h1>${after.number}</h1>` }, to: 'pdf', name: 'order.pdf' }
 					],

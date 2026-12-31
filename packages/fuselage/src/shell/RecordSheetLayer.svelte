@@ -24,6 +24,7 @@
 		ctx,
 		model,
 		id,
+		approval,
 		layer_key,
 		active,
 		direction,
@@ -33,6 +34,7 @@
 		ctx: ShellPageContext;
 		model: string;
 		id: string;
+		approval?: string | undefined;
 		layer_key: string;
 		active: boolean;
 		/** Transition hint when this layer becomes active: `1` pushed deeper, `-1` returned via back, `0` initial open. */
@@ -63,7 +65,7 @@
 
 	// the opener's contexts; else the page's (a reload or a link), which may mount after this layer: it remounts once then
 	// svelte-ignore state_referenced_locally
-	const carried = carried_contexts(model, id);
+	const carried = carried_contexts(model, id, approval);
 	// svelte-ignore state_referenced_locally
 	let page = $state(carried === undefined ? page_contexts(model) : undefined);
 	onDestroy(
@@ -108,6 +110,7 @@
 					{ctx}
 					of={model}
 					{id}
+					{approval}
 				/>{/if}
 		</Carry>
 	{/key}

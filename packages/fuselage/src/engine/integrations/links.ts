@@ -70,6 +70,22 @@ import type { Credentials, InstanceRow } from './credentials.ts';
 import { oauth_client_of } from './driver.ts';
 import { LINK_DOWN, linkCalls, linkFailure, type LinkCalls } from './abi.ts';
 import { conversational, definitionOf, integrationChoices, writeStatus } from './instances.ts';
+import {
+	importVerdict,
+	keepsCredentials,
+	movedLife,
+	openedLife,
+	pairsInPlace,
+	reconciles,
+	reconcilingLife,
+	replacedLife,
+	reportedLife,
+	resumedLife,
+	retiredLife,
+	writeEpoch,
+	writtenLife,
+	type LinkLife
+} from './links.kernel.ts';
 import { WorkspaceNotices } from '../notifications/workspace.ts';
 import { Syncs, syncs_of } from '../sync/index.ts';
 import { cappedBody, Replays, UNSTAMPED, verifiedWebhook } from './webhook.ts';
@@ -175,6 +191,12 @@ const isDurable = (
 const REPLACED =
 	'Another host opened this account, so this link stopped. Pair it again here to take it back.';
 const fenced = (instance: string) => new Fenced({ instance, message: REPLACED });
+const sourceChanged = () =>
+	FuselageError.make(
+		'source_changed',
+		'admission',
+		'The import start changed; reopen the link before importing.'
+	);
 const EXPIRED = 'This sign-in is unknown or has expired; start it again.';
 const TEST_TEXT = 'Norbital test message: this integration is connected.';
 const DAY = 86_400_000;
@@ -204,6 +226,7 @@ type Row = {
 	stored: boolean;
 	import_start: ImportStart | null;
 };
+/** One link, open or opening. There is one of it: what an event changes, every callback the provider holds reads. */
 type Held = {
 	instance: string;
 	integration: string;
@@ -212,25 +235,17 @@ type Held = {
 	import_start: ImportStart | null;
 	provider: Provider;
 	request: boolean;
-	epoch: string | null;
+	life: LinkLife;
+	/** One credential write at a time: the next goes out under the epoch this one leaves. */
+	readonly writes: Semaphore.Semaphore;
 	values: Map<string, Json>;
 	calls: LinkCalls;
 	status: LinkStatus;
 	since: string;
 	pairing: Pairing | null;
 	written: string | null;
-	replaced: boolean;
-	/** Shared with the opened copy: set when a new import start retires this link, so its late imports are refused. */
-	boundary: { changed: boolean };
-	/** Shared with the opened copy so a quiet reconcile has nothing to ask until another message moves. */
-	flow: {
-		/** Open from each connect until a reconcile takes it. */
-		readonly connects: Latch.Latch;
-		/** The host kept this line connected (`Link.resumed`) and it has reported nothing yet: its first `connected` is no connect. */
-		kept: boolean;
-		/** The last reconcile found no recent thread and no message moved since: the next has nothing to ask. */
-		idle: boolean;
-	};
+	/** Open from each connect until a reconcile takes it. */
+	readonly connects: Latch.Latch;
 	stop?: Effect.Effect<void, PortFailure> | undefined;
 };
 type HeldState = Omit<Held, 'calls'>;
@@ -455,8 +470,9 @@ export const integration_links = (
 			);
 		const replace = (held: HeldState) =>
 			Effect.gen(function* () {
-				if (held.replaced) return;
-				held.replaced = true;
+				const life = replacedLife(held.life);
+				if (life === undefined) return;
+				held.life = life;
 				held.status = { state: 'error', code: 'replaced', error: REPLACED };
 				held.pairing = null;
 				held.since = new Date(yield* Clock.currentTimeMillis).toISOString();
@@ -465,9 +481,10 @@ export const integration_links = (
 			});
 		const persist = (held: HeldState, changes: ReadonlyMap<string, Json | null>) =>
 			Effect.gen(function* () {
-				if (held.replaced) return yield* Effect.fail(fenced(held.instance));
+				const sent = writeEpoch(held.life);
+				if (sent.kind === 'fenced') return yield* Effect.fail(fenced(held.instance));
 				const epoch = yield* h.credentials
-					.write(held.instance, held.epoch, changes, held.request)
+					.write(held.instance, sent.epoch, changes, held.request)
 					.pipe(
 						Effect.tapError((error) =>
 							error._tag === 'Fenced' || (error._tag === 'FuselageError' && error.code === 'fenced')
@@ -488,11 +505,11 @@ export const integration_links = (
 								)
 						})
 					);
-				held.epoch = epoch;
+				held.life = writtenLife(held.life, sent.epoch, epoch);
 				for (const [key, value] of changes)
 					if (value === null) held.values.delete(key);
 					else held.values.set(key, value);
-			}).pipe(Effect.uninterruptible);
+			}).pipe(held.writes.withPermit, Effect.uninterruptible);
 		/** Durable queued rows become due on each connection, including the first pairing and a restored host. */
 		const resumeSends = (held: HeldState) =>
 			Effect.suspend(() =>
@@ -504,15 +521,17 @@ export const integration_links = (
 			);
 		const report = (held: HeldState, patch: LinkStatus) =>
 			Effect.gen(function* () {
-				if (held.replaced) return;
+				if (held.life.state === 'replaced') return;
 				const decoded = yield* Schema.decodeUnknownEffect(LinkStatusSchema)(patch).pipe(
 					Effect.mapError(() =>
 						FuselageError.make('bad_answer', 'facility', 'the link reported an invalid status')
 					)
 				);
-				const connected =
-					decoded.state === 'connected' && held.status.state !== 'connected' && !held.flow.kept;
-				held.flow.kept = false;
+				const { life, connect } = reportedLife(held.life, {
+					was: held.status.state === 'connected',
+					now: decoded.state === 'connected'
+				});
+				held.life = life;
 				if (decoded.state !== held.status.state)
 					held.since = new Date(yield* Clock.currentTimeMillis).toISOString();
 				held.status = decoded;
@@ -547,8 +566,8 @@ export const integration_links = (
 							)
 						);
 				}
-				if (connected) {
-					yield* held.flow.connects.open;
+				if (connect) {
+					yield* held.connects.open;
 					yield* resumeSends(held);
 				}
 			});
@@ -559,11 +578,10 @@ export const integration_links = (
 		 */
 		const reconcilePass = (held: Held) =>
 			Effect.gen(function* () {
-				const up = () =>
-					!held.replaced && !held.boundary.changed && held.status.state === 'connected';
-				if (held.flow.idle || !up()) return;
-				// before the read: a message that lands during it clears this
-				held.flow.idle = true;
+				const up = () => reconciles(held.life, held.status.state === 'connected');
+				const life = reconcilingLife(held.life, held.status.state === 'connected');
+				if (life === undefined) return;
+				held.life = life;
 				const { since, threads } = yield* h.enter(
 					Effect.gen(function* () {
 						yield* (yield* TenantDb).write({
@@ -576,7 +594,7 @@ export const integration_links = (
 						return yield* (yield* Conversations).recent(held.instance);
 					})
 				);
-				if (threads.length > 0) held.flow.idle = false;
+				if (threads.length > 0) held.life = movedLife(held.life);
 				for (const thread of threads) {
 					if (!up()) return;
 					yield* held.calls.reconcile(thread, since).pipe(
@@ -627,18 +645,18 @@ export const integration_links = (
 			Effect.gen(function* () {
 				yield* resumed
 					? Effect.raceFirst(
-							held.flow.connects.await,
+							held.connects.await,
 							Effect.flatMap(untilDaily(held.instance), Effect.sleep)
 						)
-					: held.flow.connects.await;
+					: held.connects.await;
 				yield* Effect.forever(
 					Effect.gen(function* () {
-						yield* held.flow.connects.close;
+						yield* held.connects.close;
 						yield* logged(reconcilePass(held));
 						yield* Effect.sleep(RECONCILE_GAP_MS);
 						const now = yield* Clock.currentTimeMillis;
 						yield* Effect.raceFirst(
-							held.flow.connects.await,
+							held.connects.await,
 							Effect.sleep((((reconcileAt - now) % DAY) + DAY) % DAY)
 						);
 					})
@@ -774,7 +792,7 @@ export const integration_links = (
 					);
 				const held = live.get(instance);
 				if (held !== undefined && canonical(held.import_start) !== canonical(start)) {
-					held.boundary.changed = true;
+					held.life = retiredLife(held.life);
 					yield* port.changed(instance);
 				}
 				yield* publish(instance);
@@ -807,7 +825,7 @@ export const integration_links = (
 				const signal = yield* Effect.abortSignal.pipe(
 					Effect.provideService(Scope.Scope, signalScope)
 				);
-				let held: HeldState = {
+				const held: HeldState = {
 					instance,
 					integration: o.row.integration,
 					definition: o.definition,
@@ -815,15 +833,14 @@ export const integration_links = (
 					import_start,
 					provider,
 					request: isRequest(o.definition),
-					epoch: o.epoch,
+					life: openedLife(o.epoch),
+					writes: yield* Semaphore.make(1),
 					values: new Map(o.values),
 					status: { state: 'connecting' },
 					since: new Date(yield* Clock.currentTimeMillis).toISOString(),
 					pairing: null,
 					written: null,
-					replaced: false,
-					boundary: { changed: false },
-					flow: { connects: yield* Latch.make(), kept: false, idle: false },
+					connects: yield* Latch.make(),
 					stop: abort
 				};
 				const value = yield* Port.attempt('link', () =>
@@ -847,7 +864,7 @@ export const integration_links = (
 						oauth_client: (vendor) =>
 							Promise.resolve(oauth_client_of(o.definition, h.secrets, h.oauth, vendor)),
 						fetch: (input, init) =>
-							held.replaced
+							held.life.state === 'replaced'
 								? Promise.reject(fenced(instance))
 								: f(input, {
 										...init,
@@ -855,7 +872,7 @@ export const integration_links = (
 									}),
 						tcp: {
 							connect: (endpoint, connecting) =>
-								held.replaced
+								held.life.state === 'replaced'
 									? Promise.reject(fenced(instance))
 									: h.tcp.connect(endpoint, AbortSignal.any([signal, connecting]))
 						},
@@ -863,7 +880,7 @@ export const integration_links = (
 							load: () =>
 								Promise.resolve(new Map([...held.values].filter(([key]) => key !== PROVIDER))),
 							write: (changes) =>
-								held.replaced
+								held.life.state === 'replaced'
 									? Promise.reject(fenced(instance))
 									: run(
 											changes.has(PROVIDER)
@@ -879,33 +896,29 @@ export const integration_links = (
 											{ uninterruptible: true }
 										).then(() => {})
 						},
-						emit: (event) =>
-							held.replaced
-								? Promise.reject(fenced(instance))
-								: held.boundary.changed
-									? Promise.reject(
-											FuselageError.make(
-												'source_changed',
-												'admission',
-												'The import start changed; reopen the link before importing.'
+						emit: (event) => {
+							const verdict = importVerdict(held.life);
+							if (verdict !== 'import')
+								return Promise.reject(verdict === 'fenced' ? fenced(instance) : sourceChanged());
+							return run(
+								h.enter(
+									event.kind === 'invalidate'
+										? Effect.flatMap(Syncs, (syncs) =>
+												syncs.invalidate(instance, event.sync, event.partition)
 											)
-										)
-									: run(
-											h.enter(
-												event.kind === 'invalidate'
-													? Effect.flatMap(Syncs, (syncs) =>
-															syncs.invalidate(instance, event.sync, event.partition)
-														)
-													: Effect.flatMap(Conversations, (conversations) => {
-															held.flow.idle = false;
-															return conversations.receive(instance, event, import_start);
-														})
-											)
-										).then(() => {}),
+										: Effect.flatMap(Conversations, (conversations) => {
+												held.life = movedLife(held.life);
+												return conversations.receive(instance, event, import_start);
+											})
+								)
+							).then(() => {});
+						},
 						status: (patch) =>
-							held.replaced ? Promise.resolve() : run(report(held, patch)).then(() => {}),
+							held.life.state === 'replaced'
+								? Promise.resolve()
+								: run(report(held, patch)).then(() => {}),
 						pairing: (pairing) => {
-							if (!held.replaced) {
+							if (held.life.state !== 'replaced') {
 								held.pairing = pairing;
 								launch(logged(moved(held)));
 							}
@@ -913,13 +926,14 @@ export const integration_links = (
 					})
 				);
 				const resumed = value.resumed === true;
-				// a report made while it opened came before this answer, and is that same line's
-				if (resumed && held.status.state === 'connected') yield* held.flow.connects.close;
-				else held.flow.kept = resumed;
+				if (resumed) {
+					// a report made while it opened came before this answer, and is that same line's
+					if (held.status.state === 'connected') yield* held.connects.close;
+					held.life = resumedLife(held.life);
+				}
 				const calls = linkCalls(value, run, instance);
 				const closeProvider = yield* Effect.cached(abort.pipe(Effect.andThen(calls.close)));
-				const opened: Held = {
-					...held,
+				const opened: Held = Object.assign(held, {
 					calls,
 					stop: Effect.gen(function* () {
 						yield* abort;
@@ -930,12 +944,11 @@ export const integration_links = (
 							logged(lease === undefined ? closeProvider : Scope.close(lease, Exit.void))
 						);
 					})
-				};
-				held = opened;
+				});
 				yield* Effect.addFinalizer(() =>
 					closeProvider.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
 				);
-				if (opened.replaced) return yield* Effect.fail(fenced(instance));
+				if (opened.life.state === 'replaced') return yield* Effect.fail(fenced(instance));
 				if (value.renew !== undefined)
 					yield* Effect.forkIn(
 						Effect.gen(function* () {
@@ -947,7 +960,7 @@ export const integration_links = (
 									)
 								)
 							);
-							if (at === null || opened.replaced) return false;
+							if (at === null || opened.life.state === 'replaced') return false;
 							const now = yield* Clock.currentTimeMillis;
 							yield* Effect.sleep(Math.max(0, Date.parse(at) - now));
 							return true;
@@ -1025,7 +1038,7 @@ export const integration_links = (
 				const held = live.get(instance);
 				return held === undefined
 					? Effect.fail(unavailable(`'${instance}' is not connected`))
-					: held.replaced
+					: held.life.state === 'replaced'
 						? Effect.fail(fenced(instance))
 						: Effect.succeed(held);
 			});
@@ -1048,9 +1061,9 @@ export const integration_links = (
 		const sending = (instance: string) =>
 			Effect.gen(function* () {
 				const held = live.get(instance);
-				if (held?.replaced !== true) {
+				if (held?.life.state !== 'replaced') {
 					if (held?.status.state === 'connected') {
-						held.flow.idle = false;
+						held.life = movedLife(held.life);
 						return held;
 					}
 					const current = yield* row(instance);
@@ -1097,7 +1110,7 @@ export const integration_links = (
 					instance,
 					Effect.gen(function* () {
 						const held = live.get(instance);
-						if (held?.request === true || held?.replaced === true) return;
+						if (held?.request === true || held?.life.state === 'replaced') return;
 						yield* shut(instance);
 						yield* restore(instance);
 					})
@@ -1181,7 +1194,7 @@ export const integration_links = (
 		const webhook = (instance: string, request: Request) => {
 			const held = live.get(instance);
 			return (
-				held !== undefined && !held.replaced
+				held !== undefined && held.life.state !== 'replaced'
 					? held.calls
 							.webhook(request)
 							.pipe(Effect.catchTag('Unavailable', () => custom(instance, request)))
@@ -1349,20 +1362,24 @@ export const integration_links = (
 							const { provider: _, import_start: _start, ...rest } = body;
 							const current = live.get(instance);
 							if (
-								!isDatabase(x.definition) &&
 								current !== undefined &&
-								current.provider.id === provider.id &&
-								!current.replaced
+								pairsInPlace(
+									{ life: current.life, provider: current.provider.id },
+									{ provider: provider.id, database: isDatabase(x.definition) }
+								)
 							) {
 								yield* current.calls.pair(rest).pipe(Effect.ensuring(logged(publish(instance))));
 								return;
 							}
 							yield* shut(instance);
 							const loaded = yield* h.credentials.open(instance);
-							const fresh =
-								loaded.values.get(PROVIDER) !== provider.id || current?.replaced === true;
+							const keeps = keepsCredentials(
+								current?.life,
+								loaded.values.get(PROVIDER),
+								provider.id
+							);
 							const epoch =
-								fresh && loaded.values.size > 0
+								!keeps && loaded.values.size > 0
 									? yield* h.credentials.write(
 											instance,
 											loaded.epoch,
@@ -1375,7 +1392,7 @@ export const integration_links = (
 								opened: {
 									epoch,
 									row: loaded.row,
-									values: fresh ? new Map() : loaded.values,
+									values: keeps ? loaded.values : new Map(),
 									definition: x.definition
 								}
 							});
@@ -1422,7 +1439,7 @@ export const integration_links = (
 							(existing !== undefined &&
 								(existing.stored || (Option.isSome(stored) && stored.value.state === 'connected')));
 						// the provider forgets this host first (a linked device logs out, a grant is revoked) …
-						if (held !== undefined && !held.replaced)
+						if (held !== undefined && held.life.state !== 'replaced')
 							yield* held.calls.unpair.pipe(Effect.ensuring(shut(instance)));
 						else yield* shut(instance);
 						// … then every stored credential goes, after the link closed: a close that flushes keys cannot rewrite them
@@ -1678,7 +1695,7 @@ export const integration_links = (
 				}
 				const dot = stripped.indexOf('.');
 				const held = dot < 0 ? undefined : live.get(stripped.slice(dot + 1));
-				return held === undefined || held.replaced
+				return held === undefined || held.life.state === 'replaced'
 					? Effect.succeed(new Response(EXPIRED, { status: 400 }))
 					: webhook(held.instance, request);
 			}

@@ -182,10 +182,9 @@ export const walkthroughTool = defineTool('walkthrough', {
 export const notifyMeTool = defineTool('notify_me', {
 	caller: 'direct',
 	policy: { audiences: ['staff'], child: false },
-	description: 'Notify on completion or required input. Defaults to the preferred channel.',
-	parameters: Schema.Struct({
-		via: Schema.optionalKey(Schema.Literals(['email', 'sms']))
-	})
+	description:
+		'Notify on completion or required input: in the app, and on the channels switched on in their Notifications settings.',
+	parameters: Schema.Struct({})
 });
 
 export const syncTool = defineTool('sync', {

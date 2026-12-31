@@ -2,6 +2,8 @@
 // Models competing sync delivery workers claiming leases, handling superseding acks & destination drift,
 // bounded transient retry backoff, refusal rollback rules, uncertain batch holds, ambiguous GET receipt
 // rejection, and duplicate/unknown batch ack deduplication.
+// Two transitions are production SQL, modelled here as it is written: the claim (`claimSql`, under its row lock) and the
+// guard that settles only the attempt that holds it (`settleBatch`). Every verdict between them is the kernel's.
 import {
 	SYNC_BACKOFF_MS,
 	SYNC_MAX_ATTEMPTS,
@@ -34,7 +36,7 @@ let supersededOrDriftedSent = false;
 let badAckMatched = false;
 
 export function claimByWorker(worker: 1 | 2, nowMs: 1_000 | 400_000) {
-	const leaseFree = status === 'queued' || (status === 'sending' && nowMs >= leaseExpiresAt);
+	const leaseFree = status === 'queued' || (status === 'sending' && nowMs > leaseExpiresAt);
 	if (!leaseFree || attempts >= 2) return;
 	status = 'sending';
 	owner = worker;

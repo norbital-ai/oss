@@ -50,9 +50,12 @@ import {
 	scopeNeedsDirectory
 } from '../integrations/scope.ts';
 import type { HandleKind } from '../../decl/runtime/integration.ts';
+import { SHELL_ZH } from '../../shell/i18n-zh.ts';
 import { directoryMatchesForHandles, unknownSenders } from '../envoys/senders.ts';
 import { notice_sends, prepareNoticeFiles } from '../notifications/notify.ts';
+import { consumeLinkCode, isLinkCode } from '../notifications/preferences.ts';
 import { NOTICE_DELIVER } from '../notifications/queue.ts';
+import { WorkspaceNotices } from '../notifications/workspace.ts';
 import { inboxPiece } from '../sync/hint.ts';
 import { canonical } from '@norbital-ai/store';
 import { Chain } from '../write/sql.ts';
@@ -87,6 +90,8 @@ type ConversationsConfig = {
 	outbound: Pick<OutboundShape, 'deliver' | 'delivered' | 'reference'>;
 	/** Public workspace URL used to resolve notice links into clickable URLs in chat/email deliveries. */
 	publicUrl?: string;
+	/** Tells administrators of a notice that did not go out on a channel switched on for its member (`WorkspaceNotices.undelivered`). */
+	undelivered: (channel: string, reason: string) => Effect.Effect<void>;
 };
 /** The instance a message arrived on: its definition, the kind of messages it carries and its owner (personal: sync only). */
 type Instance = {
@@ -362,6 +367,31 @@ export function conversations(cfg: ConversationsConfig) {
 		});
 		if (Option.isSome(fuselageEcho)) return null;
 
+		// A member linking their own account to this workspace connection: the code their Notifications settings showed
+		// them, sent from that account. It is consumed here, before any envoy or automation, and is never a message.
+		const code = normalized.text.trim();
+		if (
+			inst.owner === null &&
+			inst.kind === 'chat' &&
+			normalized.direction === 'inbound' &&
+			!normalized.group &&
+			!normalized.deleted &&
+			!history &&
+			isLinkCode(code)
+		) {
+			const linked = yield* consumeLinkCode(db, inst.id, normalized.sender, code, now);
+			if (linked !== null) {
+				const said = 'Linked. Notifications switched on for this account now arrive here.',
+					definition = definitionOf(m, inst.integration),
+					address = (definition === undefined ? undefined : conversationOf(definition))?.address;
+				yield* send(inst.id, {
+					to: (address ?? '{}').replace('{}', normalized.sender),
+					text: linked.locale?.toLowerCase().startsWith('zh') ? (SHELL_ZH[said] ?? said) : said
+				});
+				return null;
+			}
+		}
+
 		let linkedOpen = false;
 		if (inst.kind === 'email' && !normalized.deleted && normalized.references.length > 0) {
 			// Provider ids are registered before sending; a fast reply may precede its acknowledgement.
@@ -420,6 +450,7 @@ export function conversations(cfg: ConversationsConfig) {
 				? 'false'
 				: unknownSenders(
 						c,
+						inst.id,
 						inst.handle,
 						inst.kind === 'email' && inbound.email?.['authenticated'] !== true
 							? []
@@ -443,7 +474,14 @@ export function conversations(cfg: ConversationsConfig) {
 					: [inbound.sender];
 			const directory =
 				!inbound.group && scopeNeedsDirectory(inst.listen)
-					? yield* directoryMatchesForHandles(db, m.workspace, inst.handle, peerHandles, now)
+					? yield* directoryMatchesForHandles(
+							db,
+							m.workspace,
+							inst.id,
+							inst.handle,
+							peerHandles,
+							now
+						)
 					: { members: [], teams: [] };
 			const allowed = matchesListeningScope(inst.listen, {
 				group: inbound.group,
@@ -942,11 +980,22 @@ export function conversations(cfg: ConversationsConfig) {
 	const notify = Effect.fn('Agents.notify')(function* (input: Json) {
 		const ids =
 			Predicate.isObject(input) && Array.isArray(input['ids']) ? input['ids'].map(String) : [];
-		if (ids.length === 0) return { queued: 0, skipped: 0 };
+		if (ids.length === 0) return { queued: 0, unreachable: 0 };
 		yield* cfg.filesReady(ids);
-		const { sends, skipped } = yield* notice_sends(m, db, ids, cfg.publicUrl);
+		const { sends, unreachable } = yield* notice_sends(m, db, ids, cfg.publicUrl);
 		for (const s of sends) yield* send(s.slot, s.message, { id: s.id });
-		return { queued: sends.length, skipped };
+		// a channel switched on that cannot carry the notice: said in its own log and to administrators, never sent elsewhere
+		for (const missed of unreachable) {
+			yield* cfg.logs
+				.write({
+					severity: 'error',
+					event: 'connection.notice_undelivered',
+					attributes: { error: missed.reason }
+				})
+				.pipe(madeByConnection({ id: missed.connection, name: missed.name, owner: null }));
+			yield* cfg.undelivered(missed.name, missed.reason);
+		}
+		return { queued: sends.length, unreachable: unreachable.length };
 	});
 	return {
 		receive,
@@ -969,7 +1018,8 @@ export const ConversationsLive = Layer.effect(
 			files = yield* Files,
 			outbound = yield* OutboundTag,
 			wake = yield* Wake,
-			handlers = yield* RunHandlers;
+			handlers = yield* RunHandlers,
+			notices = yield* WorkspaceNotices;
 		const fileContext =
 			yield* Effect.context<Effect.Services<ReturnType<typeof prepareNoticeFiles>>>();
 		const api = conversations({
@@ -984,7 +1034,8 @@ export const ConversationsLive = Layer.effect(
 			logs: yield* Logs,
 			outbound,
 			announce: wake.at,
-			publicUrl: activation.public_url
+			publicUrl: activation.public_url,
+			undelivered: notices.undelivered
 		});
 		yield* handlers.register(api.handlers);
 		return api;

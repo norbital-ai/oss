@@ -5848,7 +5848,7 @@ describe('system agent tasks', () => {
 	);
 
 	it.live(
-		'per-run Norbius notify sends transactional email or SMS once on turn completion with a direct conversation link, and stop cancels it',
+		'per-run Norbius notify sends its notice once on turn completion, on the channels switched on for the member, with a direct conversation link, and stop cancels it',
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
@@ -5862,10 +5862,15 @@ describe('system agent tasks', () => {
 						params: [ann]
 					});
 					const c = yield* agent.start({ owner: ann, title: 'Kingdee check' });
+					// nothing is switched on yet: the notice would be in the app alone
+					expect(yield* agent.set_notify(c, ann, true)).toEqual({ subscribed: true, channels: [] });
+					yield* t.db.write({
+						text: `INSERT INTO fus_notification_preferences(member, channel) VALUES ($1, 'email')`,
+						params: [ann]
+					});
 					expect(yield* agent.set_notify(c, ann, true)).toEqual({
 						subscribed: true,
-						channel: 'email',
-						destination: 'ann@acme.io'
+						channels: ['Email']
 					});
 					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Run reconciliation' });
 					expect((yield* agent.drain(c)).reply?.text).toBe(
@@ -5896,16 +5901,23 @@ describe('system agent tasks', () => {
 						t.fakes.sent.filter((m) => m._tag === 'Mail' && m.to === 'ann@acme.io')
 					).toHaveLength(1);
 
-					// Switching preference to SMS delivers via SMS on the next subscribed run, and stop cancels it.
+					// with SMS switched on too, the bell names both; stop cancels it
 					yield* t.db.write({
-						text: `INSERT INTO fus_notification_preferences(member, channel, approvals) VALUES ($1, 'sms', false)
-ON CONFLICT (member) DO UPDATE SET channel = 'sms'`,
+						text: `INSERT INTO fus_notification_preferences(member, channel) VALUES ($1, 'sms')`,
 						params: [ann]
 					});
 					expect(yield* agent.set_notify(c, ann, true)).toEqual({
 						subscribed: true,
-						channel: 'sms',
-						destination: '+6591234567'
+						channels: ['Email', 'SMS']
+					});
+					// SMS is still on, but there is no number to text: the bell promises only what can arrive
+					yield* t.db.write({
+						text: 'UPDATE sys_user SET phone = NULL WHERE id = $1',
+						params: [ann]
+					});
+					expect(yield* agent.set_notify(c, ann, true)).toEqual({
+						subscribed: true,
+						channels: ['Email']
 					});
 					yield* agent.stop(c);
 					const remaining = yield* t.db.rows(Schema.Struct({ member: Schema.String }), {
@@ -5918,7 +5930,7 @@ ON CONFLICT (member) DO UPDATE SET channel = 'sms'`,
 	);
 
 	it.live(
-		'a completion notice waits while work the conversation started still runs, then goes by email and text alike',
+		'a completion notice waits while work the conversation started still runs, then goes out on the channel switched on',
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
@@ -5933,15 +5945,19 @@ ON CONFLICT (member) DO UPDATE SET channel = 'sms'`,
 					});
 					const c = yield* agent.start({ owner: bea, title: 'Sheet import' });
 					const subscribed = () =>
-						t.db.rows(Schema.Struct({ channel: Schema.String }), {
-							text: 'SELECT channel FROM fus_conversation_notify WHERE conversation = $1',
+						t.db.rows(Schema.Struct({ member: Schema.String }), {
+							text: 'SELECT member FROM fus_conversation_notify WHERE conversation = $1',
 							params: [c]
 						});
 					const sent = (tag: 'Mail' | 'Sms', to: string) =>
 						t.fakes.sent.filter((m) => m._tag === tag && m.to === to).length;
-					// a text message, as notify_me turns it on
+					// she has SMS switched on, and asked to be told, as notify_me does
 					yield* t.db.write({
-						text: `INSERT INTO fus_conversation_notify (conversation, member, channel) VALUES ($1, $2, 'sms')`,
+						text: `INSERT INTO fus_notification_preferences(member, channel) VALUES ($1, 'sms')`,
+						params: [bea]
+					});
+					yield* t.db.write({
+						text: `INSERT INTO fus_conversation_notify (conversation, member) VALUES ($1, $2)`,
 						params: [c, bea]
 					});
 					// a job the conversation started still runs: its durable record stands
@@ -5956,7 +5972,7 @@ VALUES (uuidv7()::text, 'system', $1::jsonb, 'job', 'job', 'job', 'agent', '{"ta
 					t.clock.advance('5s');
 					yield* t.run_due();
 					expect(sent('Mail', 'bea@acme.io')).toBe(0);
-					expect(yield* subscribed()).toEqual([{ channel: 'sms' }]);
+					expect(yield* subscribed()).toEqual([{ member: bea }]);
 
 					// the job ended: the turn after it sends the notice, once
 					yield* t.db.write({

@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // `fuselage check`'s build rules over a manifest: model/label, model/instant-date, model/default, model/range,
-// sync/*, kiosk/embed, app/embed, notify/via, automation/cron, automation/write, and the source rules check/*. The full compile pipeline is not run
+// sync/*, kiosk/embed, app/embed, automation/cron, automation/write, and the source rules check/*. The full compile pipeline is not run
 // here: templates' `fuselage check` gate runs it.
 import { Effect, Result } from 'effect';
 import * as BunServices from '@effect/platform-bun/BunServices';
@@ -2650,6 +2650,12 @@ describe('fuselage check', () => {
 					description: 'Cross audience',
 					grants: {}
 				},
+				files_for_staff: {
+					audience: 'system',
+					extends: ['staff'],
+					description: 'System over member',
+					grants: {}
+				},
 				cycle_a: { audience: 'member', extends: ['cycle_b'], description: 'Cycle A', grants: {} },
 				cycle_b: { audience: 'member', extends: ['cycle_a'], description: 'Cycle B', grants: {} }
 			},
@@ -2711,5 +2717,6 @@ describe('fuselage check', () => {
 				'access/signup workspace:'
 			])
 		);
+		expect(findings).not.toContain('access/policy-extends policy:files_for_staff');
 	});
 });

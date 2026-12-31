@@ -23,6 +23,8 @@ export type NoticeInline =
 
 const TABLE_SEP_CELL = /^:?-{2,}:?$/;
 const HEADING_LINE = /^#{2,3}\s+(.+)$/;
+const ANY_HEADING_LINE = /^#{1,6}\s+(.+)$/;
+const FENCE_LINE = /^`{3,}|^~{3,}/;
 const BULLET_LINE = /^(?:[-–•])\s+(.+)$/;
 
 const splitTableRow = (line: string): readonly string[] | null => {
@@ -167,6 +169,59 @@ export const stripInlineMarkup = (text: string): string =>
 	parseNoticeInline(text)
 		.map((part) => part.text)
 		.join('');
+
+/**
+ * Prepares notification Markdown for `ReadonlyMarkdown`: drops empty-row GFM pipe tables (e.g. empty alert digest
+ * categories) and any heading that owned only that table, while keeping every other Markdown feature intact.
+ */
+export function cleanNoticeMarkdown(text: string): string {
+	const rawLines = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
+	const kept: string[] = [];
+	let i = 0;
+	let inFence = false;
+	while (i < rawLines.length) {
+		const line = rawLines[i] ?? '';
+		const trimmed = line.trim();
+		if (FENCE_LINE.test(trimmed)) {
+			inFence = !inFence;
+			kept.push(line);
+			i++;
+			continue;
+		}
+		if (!inFence) {
+			const headerCells = splitTableRow(line);
+			const nextLine = rawLines[i + 1];
+			const alignments =
+				headerCells !== null && nextLine !== undefined
+					? parseTableSeparator(nextLine, headerCells.length)
+					: null;
+			if (headerCells !== null && alignments !== null) {
+				let rowEnd = i + 2;
+				let dataRows = 0;
+				while (rowEnd < rawLines.length) {
+					const rowLine = rawLines[rowEnd] ?? '';
+					if (rowLine.trim() === '') break;
+					if (splitTableRow(rowLine) === null) break;
+					dataRows++;
+					rowEnd++;
+				}
+				if (dataRows === 0) {
+					// Pop blank lines and any immediately preceding heading that owned only this empty table.
+					while (kept.length > 0 && (kept.at(-1) ?? '').trim() === '') kept.pop();
+					if (kept.length > 0 && ANY_HEADING_LINE.test((kept.at(-1) ?? '').trim())) kept.pop();
+					i = rowEnd;
+					continue;
+				}
+				for (let k = i; k < rowEnd; k++) kept.push(rawLines[k] ?? '');
+				i = rowEnd;
+				continue;
+			}
+		}
+		kept.push(line);
+		i++;
+	}
+	return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
 
 /** Converts structured notification text into clean plain text (tables become readable lines, no raw pipes). */
 export function noticePlainText(text: string): string {

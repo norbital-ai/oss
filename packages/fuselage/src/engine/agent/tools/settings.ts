@@ -212,7 +212,7 @@ export function bindSettings(x: ToolContext, add: AddTool): void {
 				SetNotificationPreferences,
 				CLOSED
 			)(input).pipe(Effect.mapError((error) => invalid(error.message)));
-			return ok(yield* x.preferences(member, preferences));
+			return ok(yield* x.preferences({ id: member, admin: a.admin }, preferences));
 		}
 		if (!a.admin || identity === undefined)
 			return err('Only a workspace administrator reads or changes workspace settings.');

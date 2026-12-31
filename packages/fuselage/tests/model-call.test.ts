@@ -21,7 +21,8 @@ const notices = Layer.succeed(WorkspaceNotices, {
 	tell: () => Effect.void,
 	failed: () => Effect.void,
 	paced: () => Effect.void,
-	spending: Effect.void
+	spending: Effect.void,
+	undelivered: () => Effect.void
 });
 const request = { model: 'default', system: '', messages: [] };
 const atWall = (events: readonly AiEvent[]) =>

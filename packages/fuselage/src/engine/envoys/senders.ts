@@ -1,7 +1,8 @@
-// Who an envoy sender is: the active member whose registered handle is the sender's, by the handle the
-// definition's conversation carries — `sys_user.email` for `email`, `sys_user.phone` for `phone` (WhatsApp, a custom chat
-// that names phones), `sys_user.telegram`, `.slack` and `.discord` for theirs. An administrator sets them (the command center's
-// People). A conversation with no handle (WeChat, a custom chat) names no member: every sender is unknown.
+// Who an envoy sender is: the active member who linked that account on the connection themself, by sending it their
+// code (`fus_channel_link`), else the one whose registered handle is the sender's, by the handle the definition's
+// conversation carries — `sys_user.email` for `email`, `sys_user.phone` for `phone` (WhatsApp, a custom chat that names
+// phones), `sys_user.telegram`, `.slack` and `.discord` for theirs. An administrator sets those (the command center's
+// People). On a conversation with no handle (WeChat, a custom chat) only a linked account names a member.
 import { Effect, Schema } from 'effect';
 import { sql } from '../db/sql.ts';
 import type { HandleKind } from '../../decl/runtime/integration.ts';
@@ -25,46 +26,74 @@ const CANONICAL: {
 	slack: `lower(trim(split_part(ltrim(u.slack, '@'), '@', 1)))`,
 	discord: `lower(trim(split_part(ltrim(u.discord, '@'), '@', 1)))`
 };
+/** SQL: the active members who linked one of the accounts `handles` (a JSON array parameter) on connection `instance`. */
+const linkedTo = (instance: string, handles: string): string =>
+	`fus_channel_link l JOIN sys_user u ON u.id = l.member AND u.active
+	WHERE l.integration = ${instance} AND l.handle = ANY(ARRAY(SELECT jsonb_array_elements_text(${handles}::jsonb)))`;
+/** The canonical forms of `handles` a member column is compared with; none for a conversation that carries no handle. */
+const canonicalsOf = (kind: HandleKind | null, handles: readonly string[]): readonly string[] =>
+	kind === null
+		? []
+		: [...new Set(handles.map((handle) => canonicalHandle(kind, handle)).filter((key) => key !== ''))];
+
 /**
- * The active member each of `handles` names, keyed by the handle as given; one unknown, ambiguous or unidentifiable names
- * none. One statement for them all.
+ * The active member each of `handles` names on connection `instance`, keyed by the handle as given: the one who linked
+ * that account there, else the one whose registered handle it is; one unknown, ambiguous or unidentifiable names none.
+ * One statement for them all.
  */
 export const membersByHandle = Effect.fn('Agents.membersByHandle')(function* (
 	db: TenantDb,
+	instance: string,
 	kind: HandleKind | null,
 	handles: readonly string[]
 ) {
 	const named = new Map<string, string>();
-	if (kind === null) return named;
-	const keys = new Map(handles.map((handle) => [handle, canonicalHandle(kind, handle)]));
-	const canonicals = [...new Set([...keys.values()].filter((key) => key !== ''))];
-	if (canonicals.length === 0) return named;
+	if (handles.length === 0) return named;
+	const canonicals = canonicalsOf(kind, handles);
 	const rows = yield* db.rows(
-		Schema.Struct({ id: Schema.String, key: Schema.String }),
+		Schema.Struct({ id: Schema.String, key: Schema.String, linked: Schema.Boolean }),
 		sql(
-			`SELECT u.id, ${CANONICAL[kind]} AS key FROM sys_user u
-			WHERE u.active AND ${CANONICAL[kind]} = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))`,
-			JSON.stringify(canonicals)
+			`SELECT l.member AS id, l.handle AS key, true AS linked FROM ${linkedTo('$1', '$2')}${
+				kind === null || canonicals.length === 0
+					? ''
+					: ` UNION ALL SELECT u.id, ${CANONICAL[kind]}, false FROM sys_user u
+			WHERE u.active AND ${CANONICAL[kind]} = ANY(ARRAY(SELECT jsonb_array_elements_text($3::jsonb)))`
+			}`,
+			instance,
+			JSON.stringify(handles),
+			...(kind === null || canonicals.length === 0 ? [] : [JSON.stringify(canonicals)])
 		)
 	);
-	const members = Map.groupBy(rows, (row) => row.key);
-	for (const [handle, key] of keys) {
-		const [only, ...others] = members.get(key) ?? [];
-		if (only !== undefined && others.length === 0) named.set(handle, only.id);
+	const links = new Map(rows.filter((row) => row.linked).map((row) => [row.key, row.id]));
+	const members = Map.groupBy(
+		rows.filter((row) => !row.linked),
+		(row) => row.key
+	);
+	for (const handle of handles) {
+		const [only, ...others] =
+			kind === null ? [] : (members.get(canonicalHandle(kind, handle)) ?? []);
+		const member = links.get(handle) ?? (others.length === 0 ? only?.id : undefined);
+		if (member !== undefined) named.set(handle, member);
 	}
 	return named;
 });
 
-/** SQL: no active member has any of these handles, so what they sent is from people not signed in here. */
+/**
+ * SQL: no active member linked any of these accounts on connection `instance` or has any of them as a handle, so what
+ * they sent is from people not signed in here.
+ */
 export const unknownSenders = (
 	c: Chain,
+	instance: string,
 	kind: HandleKind | null,
 	handles: readonly string[]
 ): string =>
-	kind === null
-		? 'true'
-		: `NOT EXISTS (SELECT 1 FROM sys_user u WHERE u.active
-			AND ${CANONICAL[kind]} = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(handles.map((handle) => canonicalHandle(kind, handle)))}::jsonb))))`;
+	`NOT EXISTS (SELECT 1 FROM ${linkedTo(c.p(instance), c.p([...handles]))})${
+		kind === null
+			? ''
+			: ` AND NOT EXISTS (SELECT 1 FROM sys_user u WHERE u.active
+			AND ${CANONICAL[kind]} = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p([...canonicalsOf(kind, handles)])}::jsonb))))`
+	}`;
 
 export type DirectoryMatches = {
 	readonly members: readonly string[];
@@ -76,33 +105,24 @@ const EMPTY_DIRECTORY_MATCHES: DirectoryMatches = { members: [], teams: [] };
 export const directoryMatchesForHandles = Effect.fn('Agents.directoryMatchesForHandles')(function* (
 	db: TenantDb,
 	workspace: Pick<EngineManifest['workspace'], 'memberships' | 'tz'>,
+	instance: string,
 	kind: HandleKind | null,
 	handles: readonly string[],
 	now: string
 ) {
-	if (kind === null || handles.length === 0) return EMPTY_DIRECTORY_MATCHES;
-	const canonicals = [
-		...new Set(handles.map((h) => canonicalHandle(kind, h)).filter((h) => h !== ''))
-	];
-	if (canonicals.length === 0) return EMPTY_DIRECTORY_MATCHES;
-	const rows = yield* db.rows(
-		Schema.Struct({
-			id: Schema.String,
-			key: Schema.String,
-			teams: Schema.Array(Schema.String)
-		}),
+	if (handles.length === 0) return EMPTY_DIRECTORY_MATCHES;
+	const named = yield* membersByHandle(db, instance, kind, handles);
+	const ids = [...new Set(named.values())];
+	if (ids.length === 0) return EMPTY_DIRECTORY_MATCHES;
+	const matched = yield* db.rows(
+		Schema.Struct({ id: Schema.String, teams: Schema.Array(Schema.String) }),
 		sql(
-			`SELECT u.id, ${CANONICAL[kind]} AS key, ${memberTeams(workspace, '$2')} AS teams
-			 FROM sys_user u
-			 WHERE u.active AND ${CANONICAL[kind]} IN (SELECT jsonb_array_elements_text($1::jsonb))`,
-			JSON.stringify(canonicals),
+			`SELECT u.id, ${memberTeams(workspace, '$2')} AS teams FROM sys_user u
+			 WHERE u.id IN (SELECT jsonb_array_elements_text($1::jsonb))`,
+			JSON.stringify(ids),
 			...(workspace.memberships === undefined ? [] : [now])
 		)
 	);
-	// Ambiguous handles (2+ active members sharing one handle) match nobody, matching `membersByHandle`.
-	const counts = new Map<string, number>();
-	for (const row of rows) counts.set(row.key, (counts.get(row.key) ?? 0) + 1);
-	const matched = rows.filter((row) => counts.get(row.key) === 1);
 	if (matched.length === 0) return EMPTY_DIRECTORY_MATCHES;
 	const graph = yield* teamGraph(db);
 	const members = [...new Set(matched.map((row) => row.id))];

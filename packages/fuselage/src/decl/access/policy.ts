@@ -304,9 +304,9 @@ type AudienceOf<P> = P extends { readonly audience: infer A extends PolicyAudien
 type ExtendsOf<P> = P extends { readonly extends: readonly (infer E extends PolicyName)[] }
 	? readonly E[]
 	: readonly [];
-type SameAudienceParents<A extends PolicyAudience> = [PolicyName] extends [never]
+type Parents<A extends PolicyAudience> = [PolicyName] extends [never]
 	? readonly PolicyName[]
-	: readonly PoliciesOfAudience<A>[];
+	: readonly PoliciesOfAudience<A extends 'system' ? 'system' | 'member' : A>[];
 
 interface PolicyFor<
 	C extends Grantable,
@@ -316,8 +316,11 @@ interface PolicyFor<
 > {
 	/** Principal audience this policy belongs to (`member`, `external`, `visitor`, `kiosk`, or `system`). */
 	audience: A;
-	/** Acyclic parent policies of the same audience whose grants this policy inherits. */
-	extends?: SameAudienceParents<A>;
+	/**
+	 * Acyclic parent policies whose grants this policy inherits: of the same audience, and for a
+	 * `system` policy also `member` ones, so an automation holds what the members who start it hold.
+	 */
+	extends?: Parents<A>;
 	description: string;
 	grants: {
 		[K in C]?: K extends Identity
@@ -335,7 +338,7 @@ interface PolicyFor<
 type PolicyBase = {
 	/** Principal audience this policy belongs to (`member`, `external`, `visitor`, `kiosk`, or `system`). */
 	audience: PolicyAudience;
-	/** Optional parent policies of the same audience whose grants this policy inherits (acyclic DAG). */
+	/** Optional parent policies whose grants this policy inherits (acyclic; same audience, or `member` under `system`). */
 	extends?: readonly string[];
 	/** What holding the policy is for, for people and the agent. */
 	description: string;

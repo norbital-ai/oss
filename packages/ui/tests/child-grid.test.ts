@@ -14,17 +14,11 @@ import type {
 import type { KindsHost, ChildInput } from '../src/kinds/context.ts';
 import type { ApprovalView } from '../src/client/contract.ts';
 import { it } from '@effect/vitest';
-const { flushSync, mount, tick, unmount } = await import('svelte');
+import { settle } from './settle.ts';
+const { mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: ChildGrid } = await import('../src/relations/ChildGrid.svelte');
 const { default: RecordShell } = await import('../src/record/RecordShell.svelte');
-const settle = async () => {
-	flushSync();
-	for (let i = 0; i < 5; i++) {
-		await tick();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-	}
-};
 /** Discarding a dirty grid asks in-app; the test agrees through the real dialog. */
 const agree = async () => {
 	await settle();

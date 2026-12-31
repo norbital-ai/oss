@@ -1,6 +1,6 @@
-// A notice: one row per inbox member it reaches, or one per notice on another channel. `once`
-// dedupes (an `on conflict` arbiter). Its native writer queues delivery and push jobs in the same captured statement.
-// A member's inbox; effects and automations write notices through `ctx.notify`.
+// A notice: one row per member it reaches, in their inbox. Push, and each channel switched on for them, send that row.
+// `once` dedupes (an `on conflict` arbiter). Its native writer queues delivery and push jobs in the same captured
+// statement. Effects and automations write notices through `ctx.notify`.
 // The built-in retention pass (`engine/runs/retention.ts`) deletes inbox rows read past their retention; unread ones stay.
 import { bind_system_model } from '../../../../decl/model.ts';
 
@@ -19,7 +19,7 @@ export default bind_system_model('sys_notification')({
 		attachments: { kind: 'json', default: [] },
 		once: { kind: 'text', optional: true },
 		at: { kind: 'instant' },
-		member: { kind: 'text', optional: true },
+		member: { kind: 'text' },
 		read_at: { kind: 'instant', optional: true }
 	},
 	constraints: { once: { unique: ['once'] } },
@@ -27,5 +27,5 @@ export default bind_system_model('sys_notification')({
 		primary: 'text'
 	},
 	queries: { default: { fields: 'all' } },
-	indexes: { by_member_at: { on: ['member', 'at'], where: { member: { is_null: false } } } }
+	indexes: { by_member_at: { on: ['member', 'at'] } }
 });

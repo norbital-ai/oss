@@ -12,6 +12,7 @@ import type { ManifestItem } from './finder/manifest.ts';
 import type { ReadCatalog } from '../protocol/read-answer.ts';
 import type { OperationOutputs } from '../protocol/output-contract.ts';
 import type { WorkspaceThemeDataType } from '../decl/theme.ts';
+import type { NoticeChoice } from '../decl/workspace-client.ts';
 import type { HostSurface, ShellNotice } from '@norbital-ai/host-api';
 
 type AppSpec = EngineManifest['apps'][string];
@@ -266,16 +267,8 @@ export type ShellBoot = {
 	/** The host's page where this member signs in to sites by hand for Norbius (`ShellPorts.browser_sign_ins`). */
 	browser_sign_ins?: string;
 	push: string | null;
-	notifications?: {
-		readonly channel: 'email' | 'sms';
-		readonly approvals: boolean;
-		readonly alerts?: boolean;
-		/** Opt-in: whether Bulletin ticket comments, @mentions and status updates reach them by email/SMS. */
-		readonly bulletin: boolean;
-		readonly email: string | null;
-		readonly phone: string | null;
-		readonly sms_available: boolean;
-	};
+	/** A staff member's notification channels: every notice is in their inbox, and on each channel that is on. */
+	notifications?: NoticeChoice;
 	visitor: { app: string; site_key?: string } | null;
 	catalog: { readonly [model: string]: ModelExposure };
 	read_catalog: ReadCatalog;
@@ -352,11 +345,16 @@ export function frame_policy(m: ShellManifest, path: string): string {
 export const holds_public = (auth: Authority, app: string): boolean =>
 	auth.actor.kind === 'member' && !auth.admin && auth.capabilities.apps.includes(app);
 
-export function href(app: string, page?: string, record?: { model: string; id: string }): string {
+export function href(
+	app: string,
+	page?: string,
+	record?: { model: string; id: string; approval?: string }
+): string {
 	const path = `${APP_PREFIX}${app}${page === undefined || page === leafOf(app) ? '' : `/${page}`}`;
-	return record === undefined
-		? path
-		: `${path}?record=${encodeURIComponent(record.model)}/${encodeURIComponent(record.id)}`;
+	if (record === undefined) return path;
+	const suffix =
+		record.approval === undefined ? '' : `@approval:${encodeURIComponent(record.approval)}`;
+	return `${path}?record=${encodeURIComponent(record.model)}/${encodeURIComponent(record.id)}${suffix}`;
 }
 const leafOf = (app: string) => app.split('/').at(-1);
 export function kiosk_href(kiosk: string, page?: string): string {
@@ -640,7 +638,11 @@ export type Route =
 			readonly kind: 'page';
 			readonly app: string;
 			readonly page: string;
-			readonly record?: { readonly model: string; readonly id: string };
+			readonly record?: {
+				readonly model: string;
+				readonly id: string;
+				readonly approval?: string;
+			};
 	  }
 	| { readonly kind: 'kiosk'; readonly kiosk: string; readonly page: string }
 	| { readonly kind: 'workspace'; readonly route: WorkspaceRoute }
@@ -1046,20 +1048,29 @@ export function route(m: ShellManifest, url: URL, hostSurfaces?: readonly HostSu
 	return { kind: 'not_found' };
 }
 
-function recordOf(url: URL): { model: string; id: string } | null {
+function recordOf(url: URL): { model: string; id: string; approval?: string } | null {
 	return records_of(url).at(-1) ?? null;
 }
-export function records_of(url: URL): { model: string; id: string }[] {
+export function records_of(url: URL): { model: string; id: string; approval?: string }[] {
 	return url.searchParams.getAll('record').flatMap((v) => {
-		const [, model, id] = /^([a-z][a-z0-9_]*)\/(.+)$/.exec(v) ?? [];
-		return model === undefined || id === undefined ? [] : [{ model, id }];
+		const [, model, rest] = /^([a-z][a-z0-9_]*)\/(.+)$/.exec(v) ?? [];
+		if (model === undefined || rest === undefined) return [];
+		const split = rest.lastIndexOf('@approval:');
+		const id = split < 0 ? rest : rest.slice(0, split);
+		const approval = split < 0 ? undefined : rest.slice(split + '@approval:'.length);
+		if (id === '' || (split >= 0 && approval === '')) return [];
+		return [approval === undefined ? { model, id } : { model, id, approval }];
 	});
 }
 export function with_records(url: URL, depth: number): URL {
 	const next = new URL(url),
 		kept = records_of(url).slice(0, depth);
 	next.searchParams.delete('record');
-	for (const r of kept) next.searchParams.append('record', `${r.model}/${r.id}`);
+	for (const r of kept)
+		next.searchParams.append(
+			'record',
+			r.approval === undefined ? `${r.model}/${r.id}` : `${r.model}/${r.id}@approval:${r.approval}`
+		);
 	return next;
 }
 

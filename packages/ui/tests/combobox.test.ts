@@ -8,16 +8,13 @@ import Grouped from './combobox-group-harness.svelte';
 import Multiple from './combobox-harness.svelte';
 import Search from './combobox-search-harness.svelte';
 import Single from './combobox-single-harness.svelte';
+import { flush as settle } from './settle.ts';
 
 const options = [
 	{ value: 'a', label: 'Alice' },
 	{ value: 'b', label: 'Bob' },
 	{ value: 'c', label: 'Carol' }
 ];
-const settle = async () => {
-	await tick();
-	flushSync();
-};
 const option = (value: string) => {
 	const button = document.querySelector<HTMLButtonElement>(`[data-value="${value}"] button`);
 	if (button === null) throw new Error(`no option ${value}`);

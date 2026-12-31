@@ -11,18 +11,11 @@ import type { AgentSelection } from '../src/client/contract.ts';
 import type { Value } from '@norbital-ai/store/kind';
 import type { KindsHost } from '../src/kinds/context.ts';
 import { active_shortcut_scopes } from '../src/behaviors/shortcuts.svelte.ts';
-const { createRawSnippet, flushSync, mount, tick, unmount } = await import('svelte');
+import { settle } from './settle.ts';
+const { createRawSnippet, mount, tick, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: Table } = await import('../src/table/Table.svelte');
 const mounted: (() => Promise<void>)[] = [];
-const settle = async () => {
-	for (let i = 0; i < 3; i++) {
-		flushSync();
-		await tick();
-		await new Promise((r) => setTimeout(r, 0));
-	}
-	flushSync();
-};
 afterEach(async () => {
 	for (const close of mounted.splice(0).reverse()) await close();
 	document.body.replaceChildren();

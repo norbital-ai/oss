@@ -16,7 +16,8 @@ import type { KindsHost } from '../src/kinds/context.ts';
 import type { DefaultsPart } from './defaults-harness.svelte';
 import { everyRow, viewFixture, type ReadOptions, type ViewScript } from './view-fixture.ts';
 import { element } from './elements.ts';
-const { flushSync, mount, tick, unmount } = await import('svelte');
+import { settle } from './settle.ts';
+const { mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./defaults-harness.svelte');
 
 // ── pure ──
@@ -242,14 +243,6 @@ async function fake(
 	});
 	return { fuselage: client.fuselage, reads };
 }
-const settle = async () => {
-	for (let i = 0; i < 5; i++) {
-		flushSync();
-		await tick();
-		await new Promise((r) => setTimeout(r, 0));
-	}
-	flushSync();
-};
 const mounted: (() => Promise<void>)[] = [];
 afterEach(async () => {
 	while (mounted.length > 0) await mounted.pop()?.();

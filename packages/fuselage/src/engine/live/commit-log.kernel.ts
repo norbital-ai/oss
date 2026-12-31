@@ -2,7 +2,6 @@
 // Lets re-registering live views skip full Postgres re-queries (`{ t: 'same' }`) when their retained image comes from
 // the same generation epoch, identity epoch, and calendar day, and no commit since `sinceV` touched any watched column.
 import type { Json } from '../../decl/values.ts';
-import { captureTouchesColumns } from './patch.kernel.ts';
 
 /** Maximum number of commits retained in one generation's delta ring buffer. */
 export const COMMIT_LOG_MAX = 256;
@@ -14,9 +13,17 @@ export type CommitLogCapture = {
 	readonly changed: ReadonlySet<string>;
 };
 
+/**
+ * What one commit may have changed of one model: `'all'` where a row came or went, else the columns its updates changed
+ * and those every one of their images carried (a column outside them may have changed unseen). Never the rows themselves:
+ * the log would hold the last commits' records whole.
+ */
+export type CommitLogChange =
+	'all' | { readonly changed: ReadonlySet<string>; readonly carried: ReadonlySet<string> };
+
 export type CommitLogEntry = {
 	readonly v: number;
-	readonly captures: readonly CommitLogCapture[];
+	readonly models: ReadonlyMap<string, CommitLogChange>;
 };
 
 export type CommitLogState = {
@@ -49,6 +56,62 @@ export function createCommitLog(epoch: string, today: string, identityEpoch = 0)
 	};
 }
 
+const sameNames = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => {
+	if (a.size !== b.size) return false;
+	for (const name of a) if (!b.has(name)) return false;
+	return true;
+};
+
+/** One commit's changes by model, sharing with the commits logged before it the columns a model's images all carry. */
+export function logCommit(
+	captures: readonly CommitLogCapture[],
+	logged: readonly CommitLogEntry[]
+): ReadonlyMap<string, CommitLogChange> {
+	const models = new Map<string, 'all' | { changed: Set<string>; carried: Set<string> }>();
+	for (const { model, old, new: next, changed } of captures) {
+		const held = models.get(model);
+		if (held === 'all') continue;
+		if (old === null || next === null) {
+			models.set(model, 'all');
+			continue;
+		}
+		if (held === undefined) {
+			const carried = new Set<string>();
+			for (const column of Object.keys(next)) if (Object.hasOwn(old, column)) carried.add(column);
+			models.set(model, { changed: new Set(changed), carried });
+			continue;
+		}
+		for (const column of changed) held.changed.add(column);
+		for (const column of held.carried)
+			if (!Object.hasOwn(next, column) || !Object.hasOwn(old, column)) held.carried.delete(column);
+	}
+	const out = new Map<string, CommitLogChange>();
+	for (const [model, change] of models) {
+		const last = logged.findLast((entry) => entry.models.has(model))?.models.get(model);
+		out.set(
+			model,
+			change !== 'all' &&
+				last !== undefined &&
+				last !== 'all' &&
+				sameNames(last.carried, change.carried)
+				? { changed: change.changed, carried: last.carried }
+				: change
+		);
+	}
+	return out;
+}
+
+/** Whether a logged change may affect a statement reading `columns` of its model, as its captures would tell it. */
+export function changeTouchesColumns(
+	change: CommitLogChange,
+	columns: ReadonlySet<string> | 'all' | undefined
+): boolean {
+	if (change === 'all' || columns === undefined || columns === 'all') return true;
+	for (const column of columns)
+		if (change.changed.has(column) || !change.carried.has(column)) return true;
+	return false;
+}
+
 /** Appends one commit to the ring buffer, advancing `baseV` whenever an older entry is evicted past `maxCommits`. */
 export function appendCommitLog(
 	state: CommitLogState,
@@ -56,7 +119,10 @@ export function appendCommitLog(
 	captures: readonly CommitLogCapture[],
 	maxCommits: number = COMMIT_LOG_MAX
 ): CommitLogState {
-	const nextEntries = [...state.entries, { v: commitV, captures }];
+	const nextEntries = [
+		...state.entries,
+		{ v: commitV, models: logCommit(captures, state.entries) }
+	];
 	let nextBase = state.baseV;
 	while (nextEntries.length > maxCommits) {
 		const evicted = nextEntries.shift();
@@ -131,18 +197,9 @@ export function planDeltaCatchUp(
 	}
 	for (const entry of state.entries) {
 		if (entry.v <= request.sinceV) continue;
-		for (const capture of entry.captures) {
-			if (!request.models.has(capture.model)) continue;
-			if (
-				captureTouchesColumns(
-					capture.old,
-					capture.new,
-					capture.changed,
-					request.columns.get(capture.model)
-				)
-			) {
+		for (const [model, change] of entry.models) {
+			if (request.models.has(model) && changeTouchesColumns(change, request.columns.get(model)))
 				return { kind: 'full_snapshot', reason: 'changed' };
-			}
 		}
 	}
 	return { kind: 'unchanged' };

@@ -280,6 +280,44 @@ it('expands long messages in place, linkifies inline URLs, and navigates via CTA
 		}
 	));
 
+it('renders Markdown headings, tables, badges, and links in the notification center (collapsed and expanded)', () =>
+	opened(
+		[
+			notice('md1', 'Orders affected: 2. Please review.', {
+				body: [
+					'Stock changed.',
+					'',
+					'### Can no longer be fulfilled',
+					'| Order | Tags | Detail |',
+					'| --- | --- | --- |',
+					'| **TR-1** | `SO` `Sales` | [Open order](/app/sales/orders?record=orders%2F1) |',
+					'',
+					'### Can be fulfilled again',
+					'| Order | Tags | Detail |',
+					'| --- | --- | --- |'
+				].join('\n')
+			})
+		],
+		async (seen) => {
+			// Collapsed preview renders Markdown directly (no raw pipes or orphan empty headings).
+			const preview = document.querySelector<HTMLElement>('[data-notice-preview]');
+			if (preview === null) throw new Error('Missing collapsed Markdown preview');
+			await expect.poll(() => preview.querySelector('h3')?.textContent?.trim()).toBe('Can no longer be fulfilled');
+			await expect.poll(() => preview.querySelector('table') !== null).toBe(true);
+			expect(preview.textContent ?? '').not.toContain('Can be fulfilled again');
+			expect(preview.textContent ?? '').not.toContain('| --- |');
+
+			// Expand to view full Markdown detail and navigate via same-origin Markdown link.
+			await page.getByRole('button', { name: 'Show more', exact: true }).click();
+			const detail = document.querySelector<HTMLElement>('[data-notice-detail]');
+			if (detail === null) throw new Error('Missing expanded Markdown detail');
+			await expect.poll(() => detail.querySelector('table') !== null).toBe(true);
+			expect([...detail.querySelectorAll('code')].map((el) => el.textContent)).toEqual(['SO', 'Sales']);
+			await page.getByRole('link', { name: 'Open order' }).click();
+			expect(seen.to).toEqual(['/app/sales/orders?record=orders%2F1']);
+		}
+	));
+
 it('keeps the source picker and read actions in reach on a phone', () =>
 	opened(
 		[notice('1', 'Order approved'), notice('2', 'Workspace deployed', { source: 'workspace' })],
@@ -296,4 +334,66 @@ it('keeps the source picker and read actions in reach on a phone', () =>
 		},
 		320,
 		true
+	));
+
+it('widens the popover, hovers the entire row across CTA and Show more, and animates Show more like Accordion', () =>
+	opened(
+		[
+			notice('g2', 'Integration failed: kingdee', {
+				source: 'workspace',
+				body: 'the workspace ran out of memory, and this was its largest call',
+				link: { path: '/workspace/bulletin', label: 'Open in the Bulletin' }
+			}),
+			notice('g1', 'Integration failed: kingdee', {
+				source: 'workspace',
+				body: 'earlier memory spike',
+				link: { path: '/workspace/bulletin', label: 'Open in the Bulletin' },
+				at: new Date(Date.now() - 4 * 3_600_000).toISOString()
+			})
+		],
+		async (seen) => {
+			await expect.element(page.getByText('Integration failed: kingdee')).toBeVisible();
+			await Promise.all(document.getAnimations().map((animation) => animation.finished));
+			const popover = document.querySelector<HTMLElement>('[data-slot="popover-content"]');
+			if (popover === null) throw new Error('Missing popover');
+			// Widened to 32rem (512px) on desktop.
+			expect(popover.getBoundingClientRect().width).toBeGreaterThanOrEqual(500);
+
+			const item = document.querySelector<HTMLLIElement>('li:has([data-notice])');
+			if (item === null) throw new Error('Missing notification item');
+			const restBg = getComputedStyle(item).backgroundColor;
+
+			// Hovering the CTA or Show more highlights the entire <li> uniformly.
+			await userEvent.hover(page.getByRole('button', { name: 'Open in the Bulletin' }));
+			await Promise.all(item.getAnimations().map((animation) => animation.finished));
+			const hoveredBg = getComputedStyle(item).backgroundColor;
+			expect(hoveredBg).not.toBe(restBg);
+			const titleBtn = item.querySelector<HTMLElement>('[data-notice]');
+			if (titleBtn === null) throw new Error('Missing notice button');
+			expect(getComputedStyle(titleBtn).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+
+			await userEvent.hover(page.getByRole('button', { name: 'Show more', exact: true }));
+			await Promise.all(item.getAnimations().map((animation) => animation.finished));
+			expect(getComputedStyle(item).backgroundColor).toBe(hoveredBg);
+
+			// Clicking Show more animates the older updates disclosure with the accordion curve and toggles aria-expanded.
+			const expandBtn = page.getByRole('button', { name: 'Show more', exact: true });
+			await expect.element(expandBtn).toHaveAttribute('aria-expanded', 'false');
+			await expandBtn.click();
+			const updatesPanel = document.querySelector<HTMLElement>('[data-notice-updates]');
+			if (updatesPanel === null) throw new Error('Missing expanded updates panel');
+			expect(updatesPanel.getAnimations().length).toBeGreaterThan(0);
+			await Promise.all(updatesPanel.getAnimations().map((animation) => animation.finished));
+			await expect.element(page.getByText('earlier memory spike')).toBeVisible();
+			const collapseBtn = page.getByRole('button', { name: 'Show less', exact: true });
+			await expect.element(collapseBtn).toHaveAttribute('aria-expanded', 'true');
+			await collapseBtn.click();
+			await expect
+				.element(page.getByRole('button', { name: 'Show more', exact: true }))
+				.toBeVisible();
+
+			// Clicking the CTA still navigates as expected.
+			await page.getByRole('button', { name: 'Open in the Bulletin' }).click();
+			expect(seen.to).toEqual(['/workspace/bulletin']);
+		}
 	));

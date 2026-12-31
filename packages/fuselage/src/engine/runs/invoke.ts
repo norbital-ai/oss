@@ -59,7 +59,7 @@ import { type CallFacts, factsOf } from '../facility-facts.ts';
 import { makeParking } from '../parking.ts';
 import { instanceRequest } from '../integrations/instances.ts';
 import type { EngineManifest } from '../manifest.ts';
-import { notice_sends, noticeRows } from '../notifications/notify.ts';
+import { noticeRows } from '../notifications/notify.ts';
 import { NOTICE_DELIVER } from '../notifications/queue.ts';
 import { DELIVER } from '../integrations/outbound.ts';
 import { RenderGrants, render_record } from '../render.ts';
@@ -1092,28 +1092,17 @@ export const AutomationsLive = Layer.effect(
 										const c = new Chain();
 										c.cte('idem', 'SELECT 1 AS active');
 										if (timer) c.assert(timerCurrent(c, timer), 'fingerprint');
-										noticeInsert(
-											c,
-											'n',
-											chunk,
-											b.now,
-											undefined,
-											teams,
-											m.workspace.signup?.policies,
-											m.workspace
-										);
+										noticeInsert(c, 'n', chunk, b.now, undefined, teams, m.workspace);
 										return c;
 									}),
 									Schema.Struct({
 										...CapturedResult.fields,
 										unaddressed: Schema.Array(Schema.String),
-										channels: Schema.Array(Schema.String),
 										next_due: Schema.NullOr(Schema.String)
 									}),
 									(
 										c
-									) => `(SELECT coalesce(jsonb_agg(title), '[]'::jsonb) FROM n_to WHERE member IS NULL AND coalesce("to"->>'channel', 'inbox') = 'inbox') AS unaddressed,
-									(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM n_to WHERE member IS NULL AND "to"->>'channel' <> 'inbox') AS channels,
+									) => `(SELECT coalesce(jsonb_agg(title), '[]'::jsonb) FROM n_to WHERE member IS NULL) AS unaddressed,
 									(${next_due(c)})::text AS next_due`
 								);
 								yield* Effect.forEach(
@@ -1123,13 +1112,7 @@ export const AutomationsLive = Layer.effect(
 								);
 								for (const title of answers.flatMap((answer) => answer.unaddressed))
 									job?.warnings.push(`notify: '${title}' reached no member`);
-								// the messages its channel deliveries will queue, by the ids that delivery gives them
-								const channels = answers.flatMap((answer) => answer.channels);
-								const { sends } =
-									channels.length > 0
-										? yield* notice_sends(m, db, channels, activation.public_url)
-										: { sends: [] };
-								return { ok: true, value: { messages: sends.map((sent) => sent.id) } };
+								return { ok: true, value: null };
 							}
 							case 'send': {
 								if (call.to === null)

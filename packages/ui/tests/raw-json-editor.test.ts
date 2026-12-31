@@ -8,13 +8,9 @@ import { EditorView } from '@codemirror/view';
 import { StateEffect } from '@codemirror/state';
 import type { Value } from '../src/kinds/kind.ts';
 import { readViewUrl } from '../src/filter/view-state.svelte.ts';
-const { mount, flushSync, tick, unmount } = await import('svelte');
+import { flush as settle } from './settle.ts';
+const { mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./json-schema-harness.svelte');
-const settle = async () => {
-	flushSync();
-	await tick();
-	flushSync();
-};
 
 async function editor(changed: (value: Value) => void) {
 	const target = document.createElement('div');

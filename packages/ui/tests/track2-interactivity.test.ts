@@ -11,6 +11,7 @@ import { active_shortcut_scopes } from '../src/behaviors/shortcuts.svelte.ts';
 import { element } from './elements.ts';
 import { gl, reset } from './maplibre.ts';
 import { browser, viewFixture } from './view-fixture.ts';
+import { settle } from './settle.ts';
 
 const { flushSync, mount, tick, unmount } = await import('svelte');
 const { default: EventCalendar } = await import('../src/event-calendar/event-calendar.svelte');
@@ -18,14 +19,6 @@ const { default: MapView } = await import('../src/map/Map.svelte');
 const { toasts } = await import('../src/toast/toast.svelte.ts');
 
 const mounted: (() => Promise<void>)[] = [];
-const settle = async () => {
-	for (let i = 0; i < 4; i++) {
-		flushSync();
-		await tick();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-	}
-	flushSync();
-};
 
 beforeEach(() => {
 	gl.zoom = 16;

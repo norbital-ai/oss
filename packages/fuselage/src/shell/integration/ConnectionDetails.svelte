@@ -280,6 +280,17 @@
 					<Field {ctx} name="listen" label={t('Listening scope')} editor={listenEditor} />
 					<Field {ctx} name="classifier" label={t('What gets through')} editor={classifierEditor} />
 				{/if}
+				{#if conversation && scope === 'workspace'}
+					<!-- offers the account to members as a notification channel; each switches it on for themself -->
+					<Field
+						{ctx}
+						name="notifies"
+						label={t('Use for notifications')}
+						help={t(
+							'Members may have their notifications sent on this account. Each member, or an administrator for them, switches it on.'
+						)}
+					/>
+				{/if}
 			</Stack>
 		</Form>
 	</div>

@@ -17,12 +17,49 @@ it('a multi-line description renders as separate lines inside its own scroll', a
 		});
 		flushSync();
 		const description = element<HTMLElement>(target, '[data-toast-description]');
-		assert.deepEqual((description.textContent ?? '').split('\n'), [
-			'Row 2: name is required',
-			'Row 5: amount is not a number'
-		]);
-		for (const kept of ['whitespace-pre-line', 'max-h-48', 'overflow-y-auto'])
+		for (const kept of ['max-h-48', 'overflow-y-auto'])
 			assert.ok(description.classList.contains(kept), kept);
+		await vi.waitFor(() => assert.equal(description.getAttribute('aria-busy'), null));
+		assert.ok(description.querySelector('br') !== null, 'keeps explicit line breaks');
+		assert.ok((description.textContent ?? '').includes('Row 2: name is required'));
+		assert.ok((description.textContent ?? '').includes('Row 5: amount is not a number'));
+	} finally {
+		toasts.splice(0);
+		await unmount(app);
+		target.remove();
+	}
+});
+
+it('renders Markdown headings, tables, badges, links, and escapes raw HTML in toast descriptions', async () => {
+	const target = document.body.appendChild(document.createElement('div'));
+	const app = mount(Toaster, { target });
+	try {
+		toast.info('Orders affected: 2', {
+			description: [
+				'Stock changed.',
+				'',
+				'### Can no longer be fulfilled',
+				'| Order | Tags | Detail |',
+				'| --- | --- | --- |',
+				'| **TR-1** | `SO` `Sales` | [View](https://example.test/orders/1) <script>alert(1)</script> |'
+			].join('\n')
+		});
+		flushSync();
+		const description = element<HTMLElement>(target, '[data-toast-description]');
+		await vi.waitFor(() => assert.equal(description.getAttribute('aria-busy'), null));
+		assert.equal(description.querySelector('h3')?.textContent?.trim(), 'Can no longer be fulfilled');
+		assert.ok(description.querySelector('table') !== null, 'renders GFM table');
+		assert.equal(description.querySelector('strong')?.textContent, 'TR-1');
+		assert.deepEqual(
+			[...description.querySelectorAll('code')].map((el) => el.textContent),
+			['SO', 'Sales']
+		);
+		assert.equal(
+			description.querySelector('a')?.getAttribute('href'),
+			'https://example.test/orders/1'
+		);
+		assert.equal(description.querySelector('script'), null);
+		assert.ok((description.textContent ?? '').includes('<script>alert(1)</script>'));
 	} finally {
 		toasts.splice(0);
 		await unmount(app);

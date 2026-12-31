@@ -4,13 +4,9 @@ import { Effect } from 'effect';
 import './dom.ts';
 import assert from 'node:assert/strict';
 import { it } from '@effect/vitest';
-const { flushSync, mount, tick, unmount } = await import('svelte');
+import { flush as settle } from './settle.ts';
+const { mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./local-table-edit-harness.svelte');
-const settle = async () => {
-	flushSync();
-	await tick();
-	flushSync();
-};
 
 for (const [name, params, shown] of [
 	['sorted', new URLSearchParams({ 'local-edit.order': 'name:asc' }), 'Alpha'],

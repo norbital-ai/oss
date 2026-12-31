@@ -1,20 +1,17 @@
 import './dom.ts';
-import { flushSync, mount, tick, unmount } from 'svelte';
+import { flushSync, mount, unmount } from 'svelte';
 import { expect, it, vi } from 'vitest';
 import { reset_hover_group } from '../src/behaviors/hover-intent.svelte.js';
 import Button from '../src/primitives/button/button.svelte';
 import { noHover } from '../src/primitives/utils.ts';
 import TooltipHarness from './tooltip-harness.svelte';
+import { flush as settle } from './settle.ts';
 
 const bubble = () => document.querySelector('[data-slot="popover-content"]');
 const tips = () => [...document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]')];
 const must = <T>(value: T | null | undefined, label: string): T => {
 	if (value === null || value === undefined) throw new Error(`Expected ${label}`);
 	return value;
-};
-const settle = async () => {
-	await tick();
-	flushSync();
 };
 
 it('an enabled trigger keeps its action and opens its hint on a tap where nothing hovers', async () => {

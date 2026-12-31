@@ -8,7 +8,6 @@ import { Array as EffectArray, Effect, Layer, Option, Predicate, Result, Schema 
 import { audited, auditContext } from '../audit-operation.ts';
 import { Audit } from '../audit.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
-import { Transport } from '../ports.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import { storedRow } from '../db/stored.ts';
 import type { Lock } from '@norbital-ai/host-api';
@@ -998,13 +997,12 @@ export const CallablesLive = Layer.effect(
 			links = yield* Links,
 			limits = yield* RateLimits,
 			telemetry = yield* Telemetry,
-			transport = Option.getOrUndefined(yield* Effect.serviceOption(Transport)),
 			identity = Option.getOrUndefined(yield* Effect.serviceOption(HostIdentity));
 		const native: WriteEngine & { read: ReadsShape['run'] } = {
 			manifest,
 			db,
 			guest,
-			approval: approval_hook(manifest, db, live.publish, transport?.sms !== false),
+			approval: approval_hook(manifest, db, live.publish),
 			bridge: (invocation, over = db) => transformBridge(manifest, over, invocation),
 			read: reader.run
 		};

@@ -11,8 +11,9 @@ import type { Row } from '../src/model/types.ts';
 import { active_shortcut_scopes } from '../src/behaviors/shortcuts.svelte.ts';
 import { element } from './elements.ts';
 import { browser, required, textOf, viewFixture, type ViewScript } from './view-fixture.ts';
+import { settle } from './settle.ts';
 
-const { flushSync, mount, tick, unmount } = await import('svelte');
+const { mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: Table } = await import('../src/table/Table.svelte');
 // The filter panel loads with its popover (or its trigger's hover or focus); loaded here, an open renders it within `settle`.
@@ -20,14 +21,6 @@ await import('../src/filter/FilterPanel.svelte');
 const { toasts } = await import('../src/toast/toast.svelte.ts');
 
 const mounted: (() => Promise<void>)[] = [];
-const settle = async () => {
-	for (let i = 0; i < 3; i++) {
-		flushSync();
-		await tick();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-	}
-	flushSync();
-};
 
 afterEach(async () => {
 	for (const close of mounted.splice(0).reverse()) await close();

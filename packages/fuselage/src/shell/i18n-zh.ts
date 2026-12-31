@@ -478,10 +478,9 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Attempts: '尝试次数',
 	Audit: '审计',
 	Alerts: '告警',
-	'Workspace alerts': '工作区告警',
 	'System notifications': '系统通知',
-	'Choose which system-level notifications this workspace sends. Personal email or SMS opt-in is managed in each member’s account Notifications menu.':
-		'选择此工作区发送哪些系统级通知。个人邮件或短信订阅请在账号的“通知”菜单中设置。',
+	'Choose which system-level notifications this workspace sends. Each one lands in the app; a member’s other channels are switched on in their Notifications settings or in People.':
+		'选择此工作区发送哪些系统级通知。每条通知都会出现在应用内；成员的其他通知渠道可在其“通知”设置或“成员”中开启。',
 	'Reliability & usage': '可靠性与用量',
 	'Storage capacity warnings': '存储空间告警',
 	'Alert administrators when the workspace database approaches its storage limit.':
@@ -496,9 +495,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Bulletin & Norbius escalations': '公告板与 Norbius 待处理提醒',
 	'Notify administrators about new tickets, merge requests, Norbius questions, and stalled Auto-fix queues.':
 		'有新工单、合并请求、Norbius 提问或自动修复队列暂停时通知管理员。',
-	'Bulletin email & SMS notifications': '公告板邮件与短信通知',
-	'Send email or SMS for Bulletin comments, @mentions and status updates by default. Turning this off keeps Bulletin updates in-app only across this workspace.':
-		'默认通过邮件或短信发送公告板评论、@ 提及与状态更新。关闭后，本工作区的公告板更新仅在应用内显示。',
 	Metrics: '指标',
 	Activity: '活动',
 	'Metrics, activity, logs, audit, runs, AI transcripts, people and alerts across the workspace.':
@@ -1603,30 +1599,31 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Reading history…': '正在读取历史…',
 	'Show more': '展开全文',
 	'Show less': '收起',
-	'Delivery channel': '通知渠道',
 	SMS: '短信',
 	'No deliverable email': '未设置可用邮箱',
 	'SMS not enabled on this host': '当前主机未启用短信通知',
 	'No mobile number': '未设置手机号',
-	'Where your approval requests, alerts and Norbius runs reach you outside the app.':
-		'应用之外接收审批请求、告警和 Norbius 运行通知的渠道。',
-	'Notify when approval is needed': '需要审批时通知我',
-	'Approval alerts': '审批提醒',
-	'Send an email or SMS when a workspace approval request needs your decision.':
-		'当工作区审批请求需要您处理时发送邮件或短信。',
-	'Notify when the workspace needs attention': '工作区需要处理时通知我',
-	'Send an email or SMS when the workspace needs an administrator. The bell always shows it.':
-		'当工作区需要管理员处理时发送邮件或短信。通知铃铛中始终会显示。',
-	'Notify by email or SMS for Bulletin updates': '通过邮件或短信接收公告板更新通知',
-	'Bulletin updates': '公告板更新',
-	'Send an email or SMS for Bulletin comments, @mentions and ticket status changes. The in-app bell always shows them.':
-		'有公告板评论、@ 提及或工单状态变更时发送邮件或短信。应用内通知铃铛始终会显示。',
+	'Every notification arrives in the app. Switch on where else it should reach you.':
+		'每条通知都会出现在应用内。在此开启希望同时接收通知的其他渠道。',
+	'Every notification reaches this member in the app. Switch on where else it should reach them.':
+		'每条通知都会在应用内送达该成员。在此开启还应通知到该成员的其他渠道。',
+	'Notify on {channel}': '通过 {channel} 通知',
+	'Not linked yet': '尚未关联',
+	'No address on this account': '此账号在该渠道没有地址',
+	'No longer used for notifications': '已不再用于通知',
+	'Link account': '关联账号',
+	'Send this code to {name} from your own account there, within ten minutes. Your account is linked when it arrives.':
+		'请在十分钟内，用您自己在该平台的账号将此代码发送给 {name}。代码送达后，您的账号即完成关联。',
+	'Notification channels': '通知渠道',
+	'Use for notifications': '用于通知',
+	'Members may have their notifications sent on this account. Each member, or an administrator for them, switches it on.':
+		'成员可以通过此账号接收通知。由每位成员自己开启，或由管理员代为开启。',
 	'Notify me when done': '完成时通知我',
 	'Cancel completion notification': '取消完成通知',
-	'We’ll email {destination} when Norbius finishes or needs you.':
-		'Norbius 完成或需要您处理时，我们将发送邮件至 {destination}。',
-	'We’ll text {destination} when Norbius finishes or needs you.':
-		'Norbius 完成或需要您处理时，我们将发送短信至 {destination}。',
+	'We’ll notify you here when Norbius finishes or needs you.':
+		'Norbius 完成或需要您处理时，我们会在应用内通知您。',
+	'We’ll notify you here and on {channels} when Norbius finishes or needs you.':
+		'Norbius 完成或需要您处理时，我们会在应用内并通过 {channels} 通知您。',
 	'Completion notification cancelled.': '已取消完成通知。',
 	Branding: '品牌',
 	Collapse: '收起',
@@ -1767,8 +1764,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 		'以只读方式为您同步个人邮箱，绝不代发消息。',
 	'Connect a Discord bot to server channels and direct messages.':
 		'连接 Discord 机器人以接入服务器频道和私信。',
-	'Connect Teams, Messenger, LINE, or another chat platform.':
-		'连接 Teams、Messenger、LINE 或其他聊天平台。',
+	'Connect WeCom or a personal WeChat account.': '连接企业微信或个人微信账号。',
 	'Sync your personal WhatsApp chats read-only for your own use.':
 		'以只读方式为您同步个人 WhatsApp 聊天，绝不代发消息。',
 
@@ -1885,6 +1881,10 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Integration failed: {name}': '集成运行失败：{name}',
 	'Automation slowed: {name}': '自动化运行已放缓：{name}',
 	'Open integrations': '查看集成',
+	'Notification not delivered: {channel}': '通知未送达：{channel}',
+	'Linked. Notifications switched on for this account now arrive here.':
+		'已关联。为此账号开启的通知将发送到这里。',
+	'Open People': '查看成员',
 	'Open the run': '查看运行记录',
 	'Open in the Bulletin': '在改进看板中打开',
 	'Open the Bulletin': '打开改进看板',
@@ -1958,6 +1958,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'A message did not go through yet': '一条消息尚未送达',
 	'A message may not have been sent': '一条消息可能未发出',
 	'A message was not sent': '一条消息未发送',
+	'A notification was not delivered': '一条通知未送达',
 	'The other side sent an update': '对方发来更新',
 	'An update from the other side could not be taken in': '无法处理对方发来的更新',
 	'The connection failed': '连接失败',
@@ -2142,8 +2143,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Allow newcomers to join this workspace without an invitation.':
 		'允许新成员无需邀请即可加入此工作区。',
 	'Allowed policies': '允许的策略',
-	'Also removes {outbox} completed sync receipts and {channel} channel-only notices.':
-		'同时移除 {outbox} 条已完成同步回执和 {channel} 条仅渠道通知。',
+	'Also removes {outbox} completed sync receipts.': '同时移除 {outbox} 条已完成同步回执。',
 	'Always on': '始终开启',
 	'An invitation sent now expires on {date}.': '现在发出的邀请将于 {date} 过期。',
 	'Applies once a workspace monthly cap is set.': '设置工作区月度上限后生效。',
@@ -2277,8 +2277,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'In group chats': '群聊中',
 	'In-app Norbius burst batching': '应用内 Norbius 连发消息合并',
 	Inbound: '入站',
-	'Includes completed sync outbox receipts and channel-only notices. Active sync cursors and unresolved sync errors are always kept.':
-		'包含已完成的同步发件回执和仅渠道通知。活跃同步游标和未解决的同步错误始终保留。',
+	'Includes completed sync outbox receipts. Active sync cursors and unresolved sync errors are always kept.':
+		'包含已完成的同步发件回执。活跃同步游标和未解决的同步错误始终保留。',
 	'Input schema': '输入结构',
 	'Inspect what each policy grants, where it is used, and its effective rate limits.':
 		'查看各策略授予的权限、使用位置以及生效的速率限制。',
@@ -2521,7 +2521,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	scoped: '限定范围',
 	'{active} of {total} active': '{active}/{total} 已启用',
 	'{configured} of {total} configured': '{configured}/{total} 已配置',
-	'{count} channel-only notices older than {date}': '{count} 条早于 {date} 的仅渠道通知',
 	'{count} completed sync receipts older than {date}': '{count} 条早于 {date} 的已完成同步回执',
 	'{count} finished runs older than {date}': '{count} 条早于 {date} 的已结束运行',
 	'{count} read notifications older than {date}': '{count} 条早于 {date} 的已读通知',

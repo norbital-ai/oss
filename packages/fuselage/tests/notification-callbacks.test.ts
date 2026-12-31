@@ -201,8 +201,6 @@ yield* ctx.request('mail', {}).pipe(Effect.catchTag('Unavailable', () =>
 				{
 					id: 'notice:0',
 					to: [{ user: 'member' }],
-					via: [],
-					email: false,
 					title: 'Changed',
 					body: 'Desk',
 					link: null,
@@ -210,10 +208,10 @@ yield* ctx.request('mail', {}).pipe(Effect.catchTag('Unavailable', () =>
 					attachments: []
 				}
 			]);
-			// 'email' is the host's mail, not a connection: it marks the notice and leaves no channel row
-			expect(yield* noticeRows({ ...notice, via: ['email', 'email'] }, ctx)).toMatchObject([
-				{ via: [], email: true }
-			]);
+			// a notice names no channel: where it goes beyond the inbox is each member's own setting
+			expect(
+				yield* Effect.flip(noticeRows({ ...notice, via: ['email'] }, ctx))
+			).toMatchObject({ code: 'invalid_input' });
 			expect(yield* noticeRows([], ctx)).toEqual([]);
 			expect(
 				yield* Effect.flip(

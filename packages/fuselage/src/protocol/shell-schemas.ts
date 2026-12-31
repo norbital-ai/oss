@@ -20,8 +20,7 @@ export const WorkspaceAlerts = Schema.Struct({
 	storage_nearly_full: defaultOn,
 	maintenance: defaultOn,
 	deployments: defaultOn,
-	bulletin_admin: defaultOn,
-	bulletin_email: defaultOn
+	bulletin_admin: defaultOn
 });
 export type WorkspaceAlerts = typeof WorkspaceAlerts.Type;
 
@@ -32,8 +31,7 @@ export const DEFAULT_WORKSPACE_ALERTS: WorkspaceAlerts = {
 	storage_nearly_full: true,
 	maintenance: true,
 	deployments: true,
-	bulletin_admin: true,
-	bulletin_email: true
+	bulletin_admin: true
 };
 
 export const WorkspaceAlertsState = Schema.Struct({
@@ -129,8 +127,7 @@ export const RetentionPreview = Schema.Struct({
 	runs: Schema.Struct({
 		total_finished: Schema.Int,
 		older_than: Schema.Record(Schema.String, Schema.Int),
-		outbox_older_than: Schema.Record(Schema.String, Schema.Int),
-		channel_notices_older_than: Schema.Record(Schema.String, Schema.Int)
+		outbox_older_than: Schema.Record(Schema.String, Schema.Int)
 	}),
 	notifications: Schema.Struct({
 		total_read: Schema.Int,

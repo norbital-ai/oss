@@ -54,6 +54,7 @@
 		SubscriptionRef
 	} from 'effect';
 	import { updating } from '../protocol/client.ts';
+	import type { NotificationLinkCode } from '../protocol/schema.ts';
 	import { flushSync, onMount, setContext, tick, type Component } from 'svelte';
 	import {
 		create_shortcuts,
@@ -417,42 +418,66 @@
 	);
 	let chimes = $state(true);
 	let notificationPrefs = $state<NonNullable<ShellBoot['notifications']> | null>(null);
-	let savingNotificationPrefs = $state(false);
+	/** The channel whose switch is being saved. */
+	let savingChannel = $state<string | null>(null);
+	/** The code the member is sending to a connection to link their account there. */
+	let channelLink = $state<(NotificationLinkCode & { readonly channel: string }) | null>(null);
 	watch(
 		() => boot?.notifications,
 		(next) => {
 			notificationPrefs = next === undefined ? null : { ...next };
 		}
 	);
-	const saveNotificationPreferences = (change: {
-		readonly channel?: 'email' | 'sms';
-		readonly approvals?: boolean;
-		readonly alerts?: boolean;
-		readonly bulletin?: boolean;
-	}) => {
-		if (notificationPrefs === null || savingNotificationPrefs) return;
-		savingNotificationPrefs = true;
+	const toggleChannel = (channel: string, on: boolean) => {
+		if (notificationPrefs === null || savingChannel !== null) return;
+		savingChannel = channel;
 		fork(
-			api.workspace_settings.notifications(change).pipe(
-				Effect.tap(({ alerts, ...now }) =>
+			api.workspace_settings.notifications({ channel, on }).pipe(
+				Effect.tap((now) =>
 					Effect.sync(() => {
-						if (notificationPrefs !== null)
-							notificationPrefs = {
-								...notificationPrefs,
-								...now,
-								...(notificationPrefs.alerts === undefined ? {} : { alerts })
-							};
+						notificationPrefs = now;
 					})
 				),
 				Effect.ensuring(
 					Effect.sync(() => {
-						savingNotificationPrefs = false;
+						savingChannel = null;
 					})
 				)
 			),
 			(error) => toast.error(t(error.message))
 		);
 	};
+	const linkChannel = (channel: string) =>
+		fork(
+			api.link_channel(channel).pipe(
+				Effect.tap((code) =>
+					Effect.sync(() => {
+						channelLink = { ...code, channel };
+					})
+				)
+			),
+			(error) => toast.error(t(error.message))
+		);
+	/** While a code waits to be sent: the account is linked once the channel has an address, and the code goes. */
+	const refreshChannels = () =>
+		fork(
+			api.notification_channels().pipe(
+				Effect.tap((now) =>
+					Effect.sync(() => {
+						notificationPrefs = now;
+						const waiting = channelLink;
+						if (waiting === null) return;
+						const linked = now.channels.find((c) => c.channel === waiting.channel);
+						if (linked?.address != null || Date.parse(waiting.expires_at) <= Date.now())
+							channelLink = null;
+					})
+				)
+			),
+			(error) => {
+				channelLink = null;
+				toast.error(t(error.message));
+			}
+		);
 	const feedbackSurface = $derived(
 		(refreshed?.host_surfaces ?? boot?.host_surfaces)?.find((hs) => hs.feedback === true) ?? null
 	);
@@ -1736,11 +1761,11 @@
 					? undefined
 					: {
 							...notificationPrefs,
-							saving: savingNotificationPrefs,
-							on_channel: (channel) => saveNotificationPreferences({ channel }),
-							on_approvals: (approvals) => saveNotificationPreferences({ approvals }),
-							on_alerts: (alerts) => saveNotificationPreferences({ alerts }),
-							on_bulletin: (bulletin) => saveNotificationPreferences({ bulletin })
+							busy: savingChannel,
+							link: channelLink,
+							on_toggle: toggleChannel,
+							on_link: linkChannel,
+							on_refresh: refreshChannels
 						}}
 				has_memory={boot.actor?.kind === 'member' &&
 					!boot.actor.external &&

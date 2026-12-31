@@ -86,6 +86,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		of: PolicyRecordModelOf<C, PolicyOf<Ctx>>;
 		/** The stored row; absent with `mode="create"`. */
 		id?: FormProps<C>['id'];
+		/** Optional approval request id to view in fixated approval mode (its checkpoint, header outcome badge and locked history). */
+		approval?: string | undefined;
 		/** `view` (default) reads with an Edit button; `edit` opens in edit mode; `create` drafts a new record. */
 		mode?: 'view' | 'edit' | 'create';
 		/** Create mode: the pre-filled values (a page's scope). */
@@ -222,7 +224,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import {
 		HeldChanges,
 		provide_held_changes,
-		use_held_changes
+		use_held_changes,
+		type Held
 	} from '../approval/changed.svelte.js';
 	import { approvalOf, approvalStatus, lockText, moveText } from '../approval/row.js';
 	import { matchesLock } from './lock.js';
@@ -244,8 +247,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		checkpoints,
 		historicalFields,
 		historicalValue,
+		resolveApprovalCheckpoint,
+		resolveCheckpointDiff,
 		skipText,
-		type Checkpoint
+		type Checkpoint,
+		type FieldChange
 	} from './history.js';
 	import { label, lowerLead, singular, msg } from '../text/messages.js';
 	import { listRequest, refLabel, refOf, unref, type Refs } from '../relations/select.js';
@@ -259,6 +265,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		ctx,
 		of,
 		id,
+		approval,
 		mode = 'view',
 		values,
 		proposal,
@@ -348,6 +355,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				readonly permission: RecordReading['permission'];
 				readonly permission_error: RecordReading['permission_error'];
 				readonly approvals: Approvals;
+				readonly approval: string | undefined;
+				readonly open_history?: () => void;
 				readonly proposing: boolean;
 				readonly auto_save?: AutoSaveState;
 				scrub?: Scrub;
@@ -400,7 +409,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const scrub: Scrub | undefined = owner
 		? {
 				get past() {
-					return past ?? goneProjection;
+					return past ?? approvalProjection;
 				}
 			}
 		: untrack(() => sameRecord)
@@ -444,6 +453,14 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		get approvals() {
 			return requests;
 		},
+		get approval() {
+			return effectiveApproval;
+		},
+		open_history: owner
+			? () => (historyView = viewMode.kind === 'approval_open' ? 'request' : 'open')
+			: untrack(() => sameRecord)
+				? parent?.open_history
+				: undefined,
 		proposing,
 		get auto_save() {
 			return autoSaveState;
@@ -504,6 +521,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				readonly revision: number;
 				readonly snapshot: HistorySnapshot;
 				readonly projection: StoredRecord | null;
+				readonly changes: readonly FieldChange[];
 				readonly restoreError: string | null;
 		  }
 		| { readonly kind: 'error'; readonly revision: number | null; readonly message: string };
@@ -523,7 +541,12 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				: null
 	);
 	const latest = $derived(typeof live?.['revision'] === 'number' ? live['revision'] : 0);
-	function pick(r: number | null) {
+	function pick(
+		r: number | null,
+		_at?: string | null,
+		changes: readonly FieldChange[] = []
+	) {
+		if (!canScrub) return;
 		const request = ++asked;
 		if (r === null || (latest > 0 && r >= latest) || id === undefined) {
 			scrubState = { kind: 'live' };
@@ -544,6 +567,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 								snapshot: value,
 								// an invalid revision's captured data is shown, never projected into the representation
 								projection: value.incompatible.length === 0 ? value.projection : null,
+								changes,
 								restoreError: null
 							};
 						}
@@ -635,6 +659,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const submittedId = $derived(
 		submitted?.model === of && submitted.record === id ? submitted.request_id : null
 	);
+	const effectiveApproval = $derived(
+		approval ?? (sameRecord ? parent?.approval : undefined)
+	);
 	// the row's `$approval` is live: a decision that moves or closes its request refetches the panel and the badge
 	const held = $derived(approvalOf(live));
 	// a same-record representation's shell reads its owner's requests: one source for the header badge and the panel
@@ -649,10 +676,24 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			return fuselage.approvals
 				.get(submittedId)
 				.pipe(Effect.map((request) => (request === null ? [] : [request])));
-		if (mode !== 'create' && loaded.kind !== 'ready') return null;
-		return readId === undefined
-			? Effect.succeed([])
-			: fuselage.approvals.list({ model: readOf, records: [readId], all: true });
+		if (
+			mode !== 'create' &&
+			effectiveApproval === undefined &&
+			loaded.kind !== 'ready' &&
+			loaded.kind !== 'noAccess'
+		)
+			return null;
+		if (readId === undefined) return Effect.succeed([]);
+		const list = fuselage.approvals.list({ model: readOf, records: [readId], all: true });
+		const targetApproval = effectiveApproval;
+		if (targetApproval === undefined) return list;
+		return Effect.flatMap(list, (items) =>
+			items.some((request) => request.id === targetApproval)
+				? Effect.succeed(items)
+				: fuselage.approvals
+						.get(targetApproval)
+						.pipe(Effect.map((exact) => (exact === null ? items : [exact, ...items])))
+		);
 	});
 	// a reload (after a decision, a new revision) keeps this record's last answer on screen: the panel, its error and
 	// its form stay mounted until the next answer replaces them
@@ -675,12 +716,55 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		},
 		refetch: () => fetched.refetch()
 	};
+	const isOpenStatus = (status: ApprovalView['status']) =>
+		status === 'Pending' || status === 'ChangesRequested';
 	const openRequest = $derived(
-		(requests.current ?? []).find(
-			(request) => request.status === 'Pending' || request.status === 'ChangesRequested'
-		) ?? null
+		(requests.current ?? []).find((request) => isOpenStatus(request.status)) ?? null
 	);
-	const approvalId = $derived(submittedId ?? openRequest?.id ?? requests.current?.[0]?.id ?? null);
+	// A pinned approval (opened from Approvals ongoing/completed) or a removed record's request (`live === null`).
+	const requestedApproval = $derived(
+		effectiveApproval !== undefined
+			? ((requests.current ?? []).find((request) => request.id === effectiveApproval) ?? null)
+			: mode !== 'create' && (loaded.kind === 'ready' || loaded.kind === 'noAccess') && live === null
+				? ((requests.current ?? []).find(
+						(request) => request.model === of && request.record === id
+					) ?? null)
+				: null
+	);
+	const closedApproval = $derived(
+		requestedApproval !== null && !isOpenStatus(requestedApproval.status) ? requestedApproval : null
+	);
+	const approvalLoading = $derived(
+		mode !== 'create' && effectiveApproval !== undefined && requests.current === undefined
+	);
+	const approvalId = $derived(
+		submittedId ?? requestedApproval?.id ?? openRequest?.id ?? requests.current?.[0]?.id ?? null
+	);
+	// Explicit, mutually exclusive representation view states:
+	// - `create`: drafting a new record
+	// - `approval_closed`: archived/decided approval fixated on its approved checkpoint (read-only, hoisted header badge, in-place diffs, no history scrubbing)
+	// - `approval_open`: explicitly opened approval (`approval` prop) while Pending/ChangesRequested (live provisional record, in-place diffs, approval controls, no history scrubbing)
+	// - `checkpoint`: user-scrubbed past revision on a live record (read-only, `pastPill`, in-place diffs, scrubbing/restore enabled)
+	// - `live`: normal live record (editable if permitted, scrubbing enabled; shows in-place diffs & approval controls when `openRequest !== null`)
+	type RepresentationMode =
+		| { readonly kind: 'create' }
+		| { readonly kind: 'approval_open'; readonly request: ApprovalView | null }
+		| { readonly kind: 'approval_closed'; readonly request: ApprovalView }
+		| { readonly kind: 'checkpoint'; readonly revision: number }
+		| { readonly kind: 'live' };
+	const viewMode = $derived.by<RepresentationMode>(() => {
+		if (mode === 'create') return { kind: 'create' };
+		if (closedApproval !== null) return { kind: 'approval_closed', request: closedApproval };
+		if (
+			effectiveApproval !== undefined &&
+			(requestedApproval !== null || requests.current === undefined)
+		)
+			return { kind: 'approval_open', request: requestedApproval };
+		if (viewing !== null) return { kind: 'checkpoint', revision: viewing };
+		return { kind: 'live' };
+	});
+	// Fixated approval mode locks the view to this approval: History opens read-only with no scrubbing to other revisions.
+	const canScrub = $derived(viewMode.kind === 'live' || viewMode.kind === 'checkpoint');
 	// a decision ends the reviewer's task on this record: the sheet showing it closes, saying what was decided; a record
 	// nested in another's view leaves that record's sheet open
 	const closeSheet = getContext<(() => void) | undefined>(Symbol.for('ui.sheet.close'));
@@ -690,25 +774,18 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		notify(fuselage, outcome, moveText(fuselage, decision));
 		closeSheet();
 	}
-	const pending_approval = $derived(openRequest !== null);
+	const pending_approval = $derived(closedApproval === null && openRequest !== null);
 	// the badge: the requests once they are read (a decision refetches them), the row's `$approval` only until then
 	const openState = $derived(
-		requests.current === undefined
-			? (held?.status ?? null)
-			: openRequest === null
-				? null
-				: openRequest.status === 'ChangesRequested'
-					? 'ChangesRequested'
-					: 'Pending'
-	);
-	// A held delete, or a create rolled back by rejection or withdrawal, has no live row; its request and history stay
-	// readable inside this same shell (never a separate approval UI).
-	const goneRequest = $derived(
-		mode !== 'create' && (loaded.kind === 'ready' || loaded.kind === 'noAccess') && live === null
-			? ((requests.current ?? []).find(
-					(request) => request.model === of && request.record === id
-				) ?? null)
-			: null
+		closedApproval !== null
+			? null
+			: requests.current === undefined
+				? (held?.status ?? null)
+				: openRequest === null
+					? null
+					: openRequest.status === 'ChangesRequested'
+						? 'ChangesRequested'
+						: 'Pending'
 	);
 	const DECISIVE_MOVE = new Set<ApprovalView['log'][number]['move']>([
 		'approve',
@@ -717,58 +794,119 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		'supersede',
 		'withdraw'
 	]);
-	const goneDecision = $derived(
-		goneRequest === null
+	const approvalDecision = $derived(
+		closedApproval === null
 			? null
-			: ([...goneRequest.log].reverse().find((e) => DECISIVE_MOVE.has(e.move)) ?? null)
+			: ([...closedApproval.log].reverse().find((e) => DECISIVE_MOVE.has(e.move)) ?? null)
 	);
-	const goneHistory = observe_once(() => {
-		if (!owner || goneRequest === null || readId === undefined) return null;
+	const approvalHistory = observe_once(() => {
+		if (!owner || closedApproval === null || readId === undefined) return null;
 		return fuselage.history(readOf, readId).pipe(Effect.map(checkpoints));
 	});
-	const goneRevision = $derived(
-		[...(goneHistory.current ?? [])]
-			.reverse()
-			.find((c) => c.restored_from !== 0 && (c.changes.length > 0 || c.revision === 1))?.revision ??
-			null
+	const approvalCheckpoint = $derived(
+		closedApproval === null || approvalHistory.current === undefined
+			? null
+			: resolveApprovalCheckpoint(closedApproval, approvalHistory.current, of, id)
 	);
-	const goneSnapshot = observe_once(() => {
-		if (!owner || goneRequest === null || id === undefined || goneRevision === null) return null;
-		return fuselage.history(of, id, { at: { revision: goneRevision }, view: true });
+	const approvalRevision = $derived(approvalCheckpoint?.revision ?? null);
+	const approvalSnapshot = observe_once(() => {
+		if (!owner || closedApproval === null || id === undefined || approvalRevision === null)
+			return null;
+		return fuselage.history(of, id, { at: { revision: approvalRevision }, view: true });
 	});
-	const goneProjection = $derived<StoredRecord | null>(
-		goneSnapshot.current != null && goneSnapshot.current.incompatible.length === 0
-			? goneSnapshot.current.projection
+	const approvalProjection = $derived<StoredRecord | null>(
+		approvalSnapshot.current != null && approvalSnapshot.current.incompatible.length === 0
+			? approvalSnapshot.current.projection
 			: null
 	);
-	const shownPast = $derived(owner ? (past ?? goneProjection) : (scrub?.past ?? null));
-	// what the open request changed on this record and its lines, told by the fields and lines themselves; a
-	// request that makes the record is the record itself, and a past revision is shown as it was
-	const requestedChanges = $derived.by(() => {
-		const held = shownPast === null ? (openRequest?.records ?? []) : [];
-		if (held.some((r) => r.model === of && r.id === id && r.op === 'create')) return [];
-		const lines = new Set(
-			Object.values(kinds.catalog?.[of]?.children ?? {}).map((child) => child.model)
-		);
-		return held.filter((r) =>
-			r.model === of ? r.id === id && r.op === 'update' : lines.has(r.model)
-		);
+	const shownPast = $derived(
+		owner
+			? viewMode.kind === 'approval_closed'
+				? approvalProjection
+				: viewMode.kind === 'checkpoint'
+					? past
+					: null
+			: (scrub?.past ?? null)
+	);
+	const activeRevision = $derived(
+		viewMode.kind === 'approval_closed'
+			? approvalRevision
+			: viewMode.kind === 'checkpoint'
+				? viewing
+				: null
+	);
+	const isHistorical = $derived(
+		shownPast !== null ||
+			viewMode.kind === 'checkpoint' ||
+			viewMode.kind === 'approval_closed' ||
+			approvalLoading
+	);
+	// In-place diffs shown directly on the representation's fields and sections:
+	// active approvals show their held changes; archived approvals show the net changes of their checkpoint;
+	// scrubbed history checkpoints show the changes introduced by that revision.
+	const activeDiffs = $derived.by((): readonly Held[] => {
+		if (id === undefined) return [];
+		if (viewMode.kind === 'approval_open' || (viewMode.kind === 'live' && openRequest !== null)) {
+			const activeOpen = viewMode.kind === 'approval_open' ? viewMode.request : openRequest;
+			const heldRecords = activeOpen?.records ?? [];
+			if (heldRecords.some((r) => r.model === of && r.id === id && r.op === 'create')) return [];
+			const lines = new Set(
+				Object.values(kinds.catalog?.[of]?.children ?? {}).map((child) => child.model)
+			);
+			return heldRecords.filter((r) =>
+				r.model === of ? r.id === id && r.op === 'update' : lines.has(r.model)
+			);
+		}
+		if (viewMode.kind === 'approval_closed') {
+			if (approvalCheckpoint === null || approvalCheckpoint.op !== 'update') return [];
+			const diffs = approvalCheckpoint.changes.flatMap((c) =>
+				c.before === undefined ? [] : [{ field: c.field, before: c.before, after: c.after }]
+			);
+			return diffs.length === 0 ? [] : [{ model: of, id, op: 'update', changes: diffs }];
+		}
+		if (viewMode.kind === 'checkpoint') {
+			if (scrubState.kind !== 'snapshot') return [];
+			const diffs = resolveCheckpointDiff(scrubState.revision, scrubState.changes).flatMap((c) =>
+				c.before === undefined ? [] : [{ field: c.field, before: c.before, after: c.after }]
+			);
+			return diffs.length === 0 ? [] : [{ model: of, id, op: 'update', changes: diffs }];
+		}
+		return [];
 	});
 	let historyView = $state<HistoryView>('closed');
+	const openApprovalHistory = () => {
+		if (owner)
+			historyView =
+				viewMode.kind === 'approval_open' || (viewMode.kind === 'live' && openRequest !== null)
+					? 'request'
+					: 'open';
+		else parent?.open_history?.();
+	};
 	const aroundChanges = untrack(() => sameRecord) ? use_held_changes() : undefined;
 	const requested =
 		aroundChanges ??
 		provide_held_changes(
 			new HeldChanges(
 				() => ctx,
-				() => requestedChanges,
-				owner ? () => (historyView = 'request') : undefined
+				() => activeDiffs,
+				owner
+					? () =>
+							(historyView =
+								viewMode.kind === 'approval_open' ||
+								(viewMode.kind === 'live' && openRequest !== null)
+									? 'request'
+									: 'open')
+					: undefined
 			)
 		);
 	// a field draws its change as it mounts, so what is left once the view stands is what it does not show; a request over
 	// several of these records may hold another's lines, which are not this view's to tell
 	const untold = new Debounced(() => {
-		const alone = openRequest?.records.every((r) => r.model !== of || r.id === id) === true;
+		const activeRequest =
+			viewMode.kind === 'approval_open' || viewMode.kind === 'approval_closed'
+				? viewMode.request
+				: openRequest;
+		const alone = activeRequest?.records.every((r) => r.model !== of || r.id === id) === true;
 		return requested.undrawn((r) => alone || r.model === of);
 	}, 150);
 	// a valid past revision projects into the representation; an invalid one renders only its captured data
@@ -947,7 +1085,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			return controller;
 		},
 		get historical() {
-			return shownPast !== null || viewing !== null;
+			return isHistorical;
 		},
 		get auto_save() {
 			return autoSaveState.active;
@@ -1074,8 +1212,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		!sharedController &&
 			autoSaveDelay !== null &&
 			live !== null &&
-			shownPast === null &&
-			viewing === null &&
+			!isHistorical &&
 			!modelLocked &&
 			!under_approval &&
 			lock === undefined &&
@@ -1114,8 +1251,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			!sharedController &&
 			autoSaveDelay !== null &&
 			live !== null &&
-			shownPast === null &&
-			viewing === null &&
+			!isHistorical &&
 			!modelLocked &&
 			!under_approval &&
 			lock === undefined &&
@@ -1294,8 +1430,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			mode === 'create' ||
 			id === undefined ||
 			live === null ||
-			shownPast !== null ||
-			viewing !== null ||
+			isHistorical ||
 			openState !== null ||
 			lock !== undefined ||
 			modelLocked ||
@@ -1461,7 +1596,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		execute();
 	}
 	const recordActionGroups = $derived.by(() => {
-		if (openState !== null || shownPast !== null || viewing !== null) return [];
+		if (openState !== null || isHistorical) return [];
 		type MenuEntry = { readonly key: string; readonly action: RecordAction };
 		const buckets: Record<'actions' | 'documents' | 'danger', MenuEntry[]> = {
 			actions: [],
@@ -1600,15 +1735,17 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			(mode !== 'create'
 				? naming
 					? ''
-					: row !== null && typeof row['$label'] === 'string' && row['$label'].trim() !== ''
-						? row['$label']
-						: exposure?.record_label !== undefined && row !== null
-							? recordText(exposure, { ...row, ...related?.current })
-							: shownAs(exposure?.label ?? []) ||
-								row?.id ||
-								// a removed record its request never named reads as its model, never as its id
-								(goneRequest === null ? id : (goneRequest.label ?? singular(fuselage, of))) ||
-								''
+					: closedApproval !== null && closedApproval.label !== null
+						? closedApproval.label
+						: row !== null && typeof row['$label'] === 'string' && row['$label'].trim() !== ''
+							? row['$label']
+							: exposure?.record_label !== undefined && row !== null
+								? recordText(exposure, { ...row, ...related?.current })
+								: shownAs(exposure?.label ?? []) ||
+									row?.id ||
+									// a removed record its request never named reads as its model, never as its id
+									(closedApproval === null ? id : (closedApproval.label ?? singular(fuselage, of))) ||
+									''
 				: '')
 	);
 	const subline = $derived(
@@ -1659,8 +1796,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 						? creates !== false && !creates.disabled && !creates.pending
 						: controller !== null &&
 							(controller.mode === 'edit' || controller.mode === 'create') &&
-							shownPast === null &&
-							viewing === null &&
+							!isHistorical &&
 							controller.can_save &&
 							(controller.mode === 'create' || controller.dirty),
 				handler: () => {
@@ -1748,9 +1884,54 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	{/if}
 {/snippet}
 
+<!-- hoisted header badge for archived/decided approvals (zero layout shift; clicking opens read-only History) -->
+{#snippet outcomeBadge()}
+	{#if closedApproval !== null}
+		{@const status = approvalStatus(fuselage, closedApproval.status)}
+		{@const by = approvalDecision === null ? null : goneActor(approvalDecision.by)}
+		{@const labelText = by === null ? status : `${status} · ${by}`}
+		{@const reason = approvalDecision?.reason ?? null}
+		{@const tone =
+			closedApproval.status === 'Approved' || closedApproval.status === 'Superseded'
+				? 'border-tone-success-border bg-tone-success-bg text-tone-success-text'
+				: closedApproval.status === 'Rejected'
+					? 'border-tone-destructive-border bg-tone-destructive-bg text-tone-destructive-text'
+					: 'border-tone-neutral-border bg-tone-neutral-bg text-tone-neutral-text'}
+		{@const iconName =
+			closedApproval.status === 'Approved' || closedApproval.status === 'Superseded'
+				? 'lucide:circle-check'
+				: closedApproval.status === 'Rejected'
+					? 'lucide:circle-x'
+					: 'lucide:undo-2'}
+		{@const tooltipText = reason ? `${labelText} — “${reason}”` : labelText}
+		<Tooltip text={tooltipText}>
+			{#snippet trigger({ props })}
+				<button
+					{...props}
+					type="button"
+					onclick={openApprovalHistory}
+					class="focus-visible:ring-ring/40 inline-flex min-w-0 max-w-60 shrink-0 cursor-pointer rounded-badge outline-none focus-visible:ring-2 pointer-coarse:min-h-9 pointer-coarse:items-center"
+					data-view="approval-outcome"
+					data-status={closedApproval.status}
+					data-action={approvalDecision?.move}
+				>
+					<Badge variant="outline" class={`max-w-full gap-1 ${tone}`}>
+						<Icon icon={iconName} class="size-3 shrink-0" />
+						<span class="truncate">{labelText}</span>
+						{#if reason}<span class="sr-only" data-reason> — “{reason}”</span>{/if}
+						{#if untold.current > 0}<span class="shrink-0 tabular-nums" data-untold
+								>+{untold.current}</span
+							>{/if}
+					</Badge>
+				</button>
+			{/snippet}
+		</Tooltip>
+	{/if}
+{/snippet}
+
 <!-- badge shown when this record or create form holds an explicitly saved local draft -->
 {#snippet localDraftBadge()}
-	{#if shownPast === null && controller?.has_saved_draft === true}
+	{#if !isHistorical && controller?.has_saved_draft === true}
 		<Badge
 			variant="outline"
 			class="border-tone-info-border bg-tone-info-bg text-tone-info-text shrink-0 gap-1"
@@ -1768,6 +1949,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			<div class="mr-auto flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
 				{@render headerSnippet()}
 				{@render requestBadge()}
+				{@render outcomeBadge()}
 				{@render localDraftBadge()}
 				{#if trailing}{@render trailing()}{/if}
 			</div>
@@ -1802,6 +1984,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 								</span>
 							</Badge>{/if}
 						{@render requestBadge()}
+						{@render outcomeBadge()}
 						{@render localDraftBadge()}
 						{#if trailing}{@render trailing()}{/if}
 					</div>
@@ -1855,8 +2038,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	{@const target = draft?.spec.target.of === 'model' ? draft.spec.target : undefined}
 	{@const matches = target !== undefined && target.model === of && target.id === id}
 	{@const current =
-		shownPast === null &&
-		viewing === null &&
+		!isHistorical &&
 		live !== null &&
 		exposure?.update !== undefined &&
 		matches &&
@@ -1883,8 +2065,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		!draft.spec.readonly &&
 		(formEntries.length === 0 || formEntries.some((entry) => entry.writable))}
 	{@const lockedHere =
-		shownPast === null &&
-		viewing === null &&
+		!isHistorical &&
 		live !== null &&
 		!inEdit &&
 		!canEdit &&
@@ -1958,7 +2139,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				{msg(fuselage, 'record.edit')}
 			</Button>
 		{/if}
-	{:else if shownPast === null && viewing === null && live !== null && !inEdit && !creating && !deciding && exposure?.grants?.update === 'denied'}
+	{:else if !isHistorical && live !== null && !inEdit && !creating && !deciding && exposure?.grants?.update === 'denied'}
 		<Tooltip text={msg(fuselage, 'view.grantDeniedEdit')}>
 			{#snippet trigger({ props })}
 				<span {...props} class="inline-flex">
@@ -2107,7 +2288,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	<!-- the form fills the body; a child grid follows below it, where the body scrolls -->
 	{#if mode === 'create'}
 		{@render recordForm({ mode: 'create', values })}
-	{:else if typedShown !== null && editing && id !== undefined && shownPast === null}
+	{:else if typedShown !== null && editing && id !== undefined && !isHistorical}
 		{@render recordForm({ mode: 'update', id, record: typedShown })}
 	{:else if typedShown !== null}
 		<div class="contents" data-view="record-generated">
@@ -2157,30 +2338,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	</div>
 {/snippet}
 
-{#snippet goneOutcome()}
-	{#if goneRequest !== null}
-		{@const status = approvalStatus(fuselage, goneRequest.status)}
-		{@const by = goneDecision === null ? null : goneActor(goneDecision.by)}
-		<div
-			class="border-border bg-muted/40 mb-4 flex flex-none flex-col gap-0.5 rounded-control border px-3 py-2.5 text-sm"
-			role="status"
-			data-view="approval-outcome"
-			data-status={goneRequest.status}
-			data-action={goneDecision?.move}
-		>
-			<p class="font-medium">{by === null ? status : `${status} · ${by}`}</p>
-			{#if goneDecision?.reason}<p
-					class="text-caption whitespace-pre-wrap wrap-anywhere"
-					data-reason
-				>
-					“{goneDecision.reason}”
-				</p>{/if}
-		</div>
-	{/if}
-{/snippet}
-
 {#snippet tools()}
-	{@const hasHistory = (live !== null && latest >= 1) || goneRequest !== null}
+	{@const hasHistory =
+		(live !== null && latest >= 1) ||
+		viewMode.kind === 'approval_closed' ||
+		viewMode.kind === 'approval_open'}
 	<!-- single-record actions (`zap`) directly left of history scrubber, beside full screen and close -->
 	{#if showRecordActions || hasHistory}
 		<div class="flex items-center gap-0.5" data-record-tools>
@@ -2282,11 +2444,12 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					{ctx}
 					{of}
 					{latest}
-					{viewing}
+					viewing={activeRevision}
 					{history}
 					config={historyConfig}
 					approvals={requests.current ?? []}
 					{pending_approval}
+					can_scrub={canScrub}
 					onload={() => (wanted = true)}
 					onpick={pick}
 				/>
@@ -2526,17 +2689,19 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 {/snippet}
 
 {#snippet content()}
-	{#if goneRequest !== null && (goneHistory.loading || goneSnapshot.loading)}
+	{#if approvalLoading}
 		{@render skeleton()}
-	{:else if goneRequest !== null && goneSnapshot.current != null && (goneSnapshot.current.incompatible.length > 0 || goneSnapshot.current.projection === null)}
-		{@render historicalRecord(goneSnapshot.current)}
-	{:else if goneRequest !== null && shownPast === null}
+	{:else if closedApproval !== null && (approvalHistory.loading || approvalSnapshot.loading)}
+		{@render skeleton()}
+	{:else if closedApproval !== null && approvalSnapshot.current != null && (approvalSnapshot.current.incompatible.length > 0 || approvalSnapshot.current.projection === null)}
+		{@render historicalRecord(approvalSnapshot.current)}
+	{:else if closedApproval !== null && shownPast === null}
 		<EmptyState icon="lock" read="not_found" title={msg(fuselage, 'record.not_found')} />
 	{:else if mode !== 'create' && live === null && requests.loading}
 		{@render skeleton()}
 	{:else if shownPast === null && controller?.capabilities === null && fuselage.permitted_query !== undefined}
 		<EmptyState icon="lock" read="not_found" title={msg(fuselage, 'record.not_found')} />
-	{:else if (mode === 'create' || live !== null) && controller === null && exposure !== undefined}
+	{:else if (mode === 'create' || live !== null) && controller === null && exposure !== undefined && shownPast === null}
 		{@render skeleton()}
 	{:else if Representation && view}
 		<!-- a representation chunk that fails to load says which model's view and why -->
@@ -2580,6 +2745,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			!sheetCreate && '@container'
 		]}
 		data-view="record"
+		data-record-state={viewMode.kind}
 		use:contentMotion
 		data-model={of}
 		data-held={approvalId ?? undefined}
@@ -2596,7 +2762,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					</div>
 				</header>{/if}
 		{:else if toSheet === undefined}<header class="shrink-0">{@render frameHead()}</header>{/if}
-		{#if owner && (scrubState.kind === 'loading' || scrubState.kind === 'snapshot')}<div
+		{#if owner && viewMode.kind === 'checkpoint' && (scrubState.kind === 'loading' || scrubState.kind === 'snapshot')}<div
 				class="shrink-0"
 			>
 				{@render pastPill(scrubState)}
@@ -2606,7 +2772,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			</Alert>{/if}
 		<!-- Disable historical record actions while keeping approval decisions in the footer independent. -->
 		<fieldset
-			disabled={viewing !== null || shownPast !== null}
+			disabled={viewMode.kind === 'checkpoint' || viewMode.kind === 'approval_closed'}
 			class={[
 				'm-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto border-0 p-0',
 				sheetCreate && '@container'
@@ -2614,23 +2780,20 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			data-record-main
 		>
 			{#if permissionError}<Alert variant="destructive" role="alert">{permissionError}</Alert>{/if}
-			{#if owner && goneRequest !== null}{@render goneOutcome()}{/if}
-			{#if owner && scrubState.kind === 'loading'}{@render skeleton()}
-			{:else if owner && scrubState.kind === 'snapshot' && (scrubState.snapshot.incompatible.length > 0 || scrubState.projection === null)}{@render historicalRecord(
+			{#if owner && viewMode.kind === 'checkpoint' && scrubState.kind === 'loading'}{@render skeleton()}
+			{:else if owner && viewMode.kind === 'checkpoint' && scrubState.kind === 'snapshot' && (scrubState.snapshot.incompatible.length > 0 || scrubState.projection === null)}{@render historicalRecord(
 					scrubState.snapshot
 				)}
 			{:else}{@render content()}{/if}
 		</fieldset>
-		{#if !proposing}<footer
+		{#if !proposing && closedApproval === null}<footer
 				class="sheet-bleed flex min-h-11 shrink-0 flex-nowrap items-center justify-end gap-2 border-t pt-1 md:min-h-12 md:pt-3"
 				data-record-foot
 			>
-				<fieldset disabled={viewing !== null || shownPast !== null} class="contents">
-					{#if goneRequest === null && (mode === 'create' || live !== null)}{@render (
-							decoration?.foot ?? foot
-						)()}{/if}
+				<fieldset disabled={viewMode.kind === 'checkpoint'} class="contents">
+					{#if mode === 'create' || live !== null}{@render (decoration?.foot ?? foot)()}{/if}
 				</fieldset>
-				{#if goneRequest === null && live !== null && openRequest !== null}
+				{#if live !== null && openRequest !== null}
 					<ApprovalControls {ctx} request={openRequest} inline on_outcome={decided} />
 				{/if}
 			</footer>{/if}

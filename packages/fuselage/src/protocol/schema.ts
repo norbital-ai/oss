@@ -916,22 +916,59 @@ const Options = Schema.Struct({
 	model: Schema.String,
 	fields: Schema.optionalKey(Schema.Array(LocalFilterField))
 });
-/** Transactional channel choices for member notification subscriptions. */
-const NotificationChannel = Schema.Literals(['email', 'sms']);
+const notificationChannelFields = {
+	channel: Schema.String,
+	on: Schema.Boolean,
+	/** The member's address there; null when they have none, so it cannot be switched on. */
+	address: Schema.NullOr(Schema.String),
+	/** Whether the member gives this connection their address themself, by sending it a code (`sys_notification.link`). */
+	linkable: Schema.Boolean,
+	/** False once the workspace no longer offers it; it stays listed while still on, so it can be switched off. */
+	offered: Schema.Boolean
+};
+/**
+ * One channel a staff member's notices may go out on beyond their inbox, and whether it is switched on for them.
+ * `channel` is `'email'` or `'sms'` (the host's own senders) or the id of a workspace conversation connection that
+ * carries notifications (`sys_integration.notifies`).
+ */
+export const NotificationChannel = Schema.Union([
+	Schema.Struct({ ...notificationChannelFields, kind: Schema.Literal('email') }),
+	Schema.Struct({ ...notificationChannelFields, kind: Schema.Literal('sms') }),
+	Schema.Struct({
+		...notificationChannelFields,
+		kind: Schema.Literal('connection'),
+		name: Schema.String,
+		integration: Schema.String
+	})
+]);
+export type NotificationChannel = typeof NotificationChannel.Type;
+export const NotificationChannels = Schema.Struct({ channels: Schema.Array(NotificationChannel) });
+export type NotificationChannels = typeof NotificationChannels.Type;
 const MarkNotices = Schema.Union([
 	Schema.Struct({ all: Schema.Literal(true) }),
 	Schema.Struct({ ids: Schema.Array(Schema.String) })
 ]);
 /**
- * A staff member's own notice preferences, each key left out unchanged: the channel, and whether approval requests and
- * an administrator's workspace alerts reach them there.
+ * Switches one channel on or off for a staff member's notices: their own, or `member`'s when an administrator asks.
+ * Their inbox holds every notice either way.
  */
 export const SetNotificationPreferences = Schema.Struct({
-	channel: Schema.optionalKey(NotificationChannel),
-	approvals: Schema.optionalKey(Schema.Boolean),
-	alerts: Schema.optionalKey(Schema.Boolean),
-	bulletin: Schema.optionalKey(Schema.Boolean)
+	member: Schema.optionalKey(Schema.NonEmptyString),
+	channel: Schema.NonEmptyString,
+	on: Schema.Boolean
 });
+/** Whose channels to read (`sys_notification.preferences`): the caller's own, or `member`'s for an administrator. */
+export const ReadNotificationPreferences = Schema.Struct({
+	member: Schema.optionalKey(Schema.NonEmptyString)
+});
+/** The workspace connection a member links their own chat account to (`sys_notification.link`). */
+export const LinkNotificationChannel = Schema.Struct({ channel: Schema.NonEmptyString });
+/** The code a member sends to the connection's account from their own chat app, and until when it holds. */
+export const NotificationLinkCode = Schema.Struct({
+	code: Schema.String,
+	expires_at: Schema.String
+});
+export type NotificationLinkCode = typeof NotificationLinkCode.Type;
 /** A per-record restore's target: one live record and the past revision whose own fields it takes back. */
 const RestoreTarget = Schema.Struct({
 	model: Schema.String,
@@ -947,6 +984,8 @@ export const OwnCall = Schema.Union([
 	own('filter.options', Options),
 	own('sys_notification.mark_read', MarkNotices),
 	own('sys_notification.set_preferences', SetNotificationPreferences),
+	own('sys_notification.preferences', ReadNotificationPreferences),
+	own('sys_notification.link', LinkNotificationChannel),
 	own('history.preview', RestoreTarget),
 	own('history.restore', RestoreTarget)
 ]);

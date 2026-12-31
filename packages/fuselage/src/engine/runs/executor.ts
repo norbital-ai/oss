@@ -49,11 +49,12 @@ import {
 	type RunHandler
 } from '../services.ts';
 import { retryDelay } from '../queue.ts';
-import { Chain } from '../write/sql.ts';
+import { caseSql, Chain } from '../write/sql.ts';
 import type { RunAttempt, RunError } from './attempt.ts';
 import { authored, type makeRunsEnded } from './ended.ts';
 import { effectImages, EffectInput } from './input.ts';
-import { DISABLED_ERROR, isDisabledSql } from './disabled.ts';
+import { DISABLED_ERROR_SQL, isDisabledSql } from './disabled.ts';
+import { ATTEMPT, continuedRun, goesOn, HEARTBEAT_MS, settledRun, TAKES } from './leases.kernel.ts';
 import { QUEUED, type Ledger } from './ledger.ts';
 import { PRUNE, type makePruner } from './prune.ts';
 import { effectOf } from './queue.ts';
@@ -65,9 +66,10 @@ import {
 	scheduleConflict,
 	staleSchedule
 } from './schedules.ts';
-import { runPiece, type Row } from './rows.ts';
+import { inState, runPiece, type Row } from './rows.ts';
 import { duration, due_at, iso, self_schedule_due_at } from './time.ts';
 import { LIMITS } from '../contracts.ts';
+export { RUN_LEASE_MS } from './leases.kernel.ts';
 
 /**
  * A run retries a transient failure, a write that lost a race and a read that changed under its attempt. The guest
@@ -143,14 +145,20 @@ function writerInput(
 		after: change.after === null ? null : shown(change.after)
 	}));
 }
-/** Row `s` is one of `rows` at the attempt this generation runs: each by its key, never a scan of the run table. */
-const attemptOf = (c: Chain, rows: readonly Row[]): string => {
-	const attempts = c.p(Object.fromEntries(rows.map((row) => [row.id, row.attempts])));
-	return `s.id = ANY(ARRAY(SELECT jsonb_object_keys(${attempts}::jsonb))) AND s.attempts = (${attempts}::jsonb->>s.id)::int`;
+/** Row `s` is one of `rows`, held by the attempt this generation runs: each by its key, never a scan of the run table. */
+const heldBy = (c: Chain, rows: readonly Row[]): string => {
+	const held = c.p(
+		Object.fromEntries(rows.map((row) => [row.id, ATTEMPT.map((column) => row[column])]))
+	);
+	return [
+		inState(TAKES.held, 's.'),
+		`s.id = ANY(ARRAY(SELECT jsonb_object_keys(${held}::jsonb)))`,
+		...ATTEMPT.map((column, at) => `s.${column} = (${held}::jsonb->s.id->>${at})::int`)
+	].join(' AND ');
 };
-/** How long a running attempt holds its row (`started_at` is its stamp), and how often it renews it while it runs. */
-export const RUN_LEASE_MS = 30 * 60_000;
-const HEARTBEAT_MS = RUN_LEASE_MS / 3;
+/** SQL over a held row `s`: what `decide` answers for its automation turned on or off. */
+const byOff = (decide: (off: boolean) => string): string =>
+	caseSql([['off', isDisabledSql('s.automation')]], (held) => decide(held.has('off')));
 /**
  * The runs that write or send a person their answer: none waits for the host's memory (`RunUnits`). A system agent's
  * turn does, once its conversation is known (`makeTurnRunner`).
@@ -195,17 +203,20 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 	) {
 		if (!ledger.written()) yield* ledger.record;
 		const at = iso(yield* Clock.currentTimeMillis);
-		const c = new Chain();
-		const disabled = isDisabledSql('s.automation');
+		const c = new Chain(),
+			atIso = `${c.p(at)}::timestamptz`,
+			error = `${c.p({ code: 'interrupted', message })}::jsonb`;
+		const set = (column: (state: 'running' | 'stopped') => string) =>
+			byOff((off) => column(goesOn('running', off)));
 		runPiece(
 			c,
 			'interrupted',
 			`UPDATE sys_run s SET
-				state = CASE WHEN ${disabled} THEN 'stopped' ELSE s.state END,
-				key = CASE WHEN ${disabled} THEN NULL ELSE s.key END,
-				finished_at = CASE WHEN ${disabled} THEN ${c.p(at)}::timestamptz ELSE s.finished_at END,
-				error = CASE WHEN ${disabled} THEN ${c.p(DISABLED_ERROR)}::jsonb ELSE ${c.p({ code: 'interrupted', message })}::jsonb END
-				WHERE s.state = 'running' AND ${attemptOf(c, rows)}`,
+				state = ${set((state) => `'${state}'`)},
+				key = ${set((state) => (state === 'stopped' ? 'NULL' : 's.key'))},
+				finished_at = ${set((state) => (state === 'stopped' ? atIso : 's.finished_at'))},
+				error = ${set((state) => (state === 'stopped' ? DISABLED_ERROR_SQL : error))}
+				WHERE ${heldBy(c, rows)}`,
 			{ returning: 's.id, s.state' }
 		);
 		const answer = yield* nativeCommit(
@@ -229,7 +240,7 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 						const c = new Chain();
 						yield* db
 							.write({
-								text: `UPDATE sys_run s SET started_at = ${c.p(iso(yield* Clock.currentTimeMillis))}::timestamptz WHERE s.state = 'running' AND ${attemptOf(c, rows)}`,
+								text: `UPDATE sys_run s SET started_at = ${c.p(iso(yield* Clock.currentTimeMillis))}::timestamptz WHERE ${heldBy(c, rows)}`,
 								params: c.params
 							})
 							.pipe(
@@ -251,13 +262,15 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 	) {
 		const platformRetry = yield* registry.retry(head.automation),
 			policy = spec?.retry ?? Option.getOrUndefined(platformRetry);
-		const retry = retriable(outcome) && head.attempts < (policy?.attempts ?? 1);
+		const end = outcome.kind === 'ok' ? 'ok' : retriable(outcome) ? 'transient' : 'failed';
+		const settles = (off: boolean) => settledRun(end, head.attempts, policy?.attempts ?? 1, off);
+		const state = settles(false),
+			retry = state === 'queued';
 		const at = yield* Clock.currentTimeMillis,
 			jitter = 0.5 + (yield* Random.next);
 		const backoffMs = yield* Effect.fromResult(duration(policy?.backoff ?? '10s'));
 		const wait = retryDelay(head.attempts, backoffMs, 3_600_000, jitter),
 			due = retry ? due_at(at, at + wait) : null;
-		const state = retry ? 'queued' : outcome.kind === 'ok' ? 'succeeded' : 'failed';
 		const error: RunError | null =
 			outcome.kind === 'ok'
 				? null
@@ -303,33 +316,17 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 						...(error === null ? {} : { error })
 					};
 		const c = new Chain();
-		// only this attempt settles its row: a stopped run, or one its lease handed to a later attempt, stays as it is;
-		// a retry whose automation was turned off while running settles directly to `'stopped'` instead of re-queueing.
-		const disabledRetry = retry ? isDisabledSql('s.automation') : null;
-		const stateExpr =
-			disabledRetry === null
-				? c.p(state)
-				: `CASE WHEN ${disabledRetry} THEN 'stopped' ELSE 'queued' END`;
-		const errorExpr =
-			disabledRetry === null
-				? `${c.p(error)}::jsonb`
-				: `CASE WHEN ${disabledRetry} THEN ${c.p(DISABLED_ERROR)}::jsonb ELSE ${c.p(error)}::jsonb END`;
-		const finishedExpr =
-			disabledRetry === null
-				? state === 'queued'
-					? 'NULL'
-					: `${c.p(iso(at))}::timestamptz`
-				: `CASE WHEN ${disabledRetry} THEN ${c.p(iso(at))}::timestamptz ELSE NULL END`;
-		const keyExpr =
-			disabledRetry === null ? 's.key' : `CASE WHEN ${disabledRetry} THEN NULL ELSE s.key END`;
-		const dueExpr =
-			disabledRetry === null
-				? `coalesce(${c.p(due === null ? null : iso(due))}::timestamptz, s.due_at)`
-				: `CASE WHEN ${disabledRetry} THEN s.due_at ELSE coalesce(${c.p(due === null ? null : iso(due))}::timestamptz, s.due_at) END`;
+		// only this attempt settles its row: a stopped run, or one its lease handed to a later attempt, stays as it is
+		const stateSql = c.p(state),
+			errorSql = `${c.p(error)}::jsonb`,
+			finishedSql = `${c.p(iso(at))}::timestamptz`,
+			dueSql = `coalesce(${c.p(due === null ? null : iso(due))}::timestamptz, s.due_at)`;
+		const set = (column: (state: ReturnType<typeof settledRun>) => string) =>
+			byOff((off) => column(settles(off)));
 		runPiece(
 			c,
 			'done',
-			`UPDATE sys_run s SET state = ${stateExpr}, key = ${keyExpr}, output = ${c.p(outcome.kind === 'ok' ? JSON.stringify(outcome.output) : null)}::jsonb, error = ${errorExpr}, finished_at = ${finishedExpr}, due_at = ${dueExpr}, results = s.results || jsonb_build_array(${c.p(result)}::jsonb) WHERE s.state = 'running' AND ${attemptOf(c, rows)}`,
+			`UPDATE sys_run s SET state = ${set((next) => (next === 'stopped' ? `'stopped'` : stateSql))}, key = ${set((next) => (next === 'stopped' ? 'NULL' : 's.key'))}, output = ${c.p(outcome.kind === 'ok' ? JSON.stringify(outcome.output) : null)}::jsonb, error = ${set((next) => (next === 'stopped' ? DISABLED_ERROR_SQL : errorSql))}, finished_at = ${set((next) => (next === 'queued' ? 'NULL' : finishedSql))}, due_at = ${set((next) => (next === 'stopped' ? 's.due_at' : dueSql))}, results = s.results || jsonb_build_array(${c.p(result)}::jsonb) WHERE ${heldBy(c, rows)}`,
 			{ returning: 's.id, s.state, s.due_at' }
 		);
 		let spinClamped = false;
@@ -457,21 +454,22 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		rows: readonly Row[]
 	) {
 		const at = yield* Clock.currentTimeMillis;
-		const c = new Chain();
-		const disabled = isDisabledSql('s.automation');
-		const atIso = c.p(iso(at));
+		const c = new Chain(),
+			atIso = `${c.p(iso(at))}::timestamptz`;
+		const set = (column: (next: ReturnType<typeof continuedRun>) => string) =>
+			byOff((off) => column(continuedRun(off)));
 		runPiece(
 			c,
 			'continued',
 			`UPDATE sys_run s SET
-				state = CASE WHEN ${disabled} THEN 'stopped' ELSE 'queued' END,
-				key = CASE WHEN ${disabled} THEN NULL ELSE s.key END,
-				attempts = CASE WHEN ${disabled} THEN s.attempts ELSE 0 END,
-				started_at = CASE WHEN ${disabled} THEN s.started_at ELSE NULL END,
-				finished_at = CASE WHEN ${disabled} THEN ${atIso}::timestamptz ELSE NULL END,
-				error = CASE WHEN ${disabled} THEN ${c.p(DISABLED_ERROR)}::jsonb ELSE s.error END,
-				due_at = CASE WHEN ${disabled} THEN s.due_at ELSE ${atIso}::timestamptz END
-			WHERE s.state = 'running' AND ${attemptOf(c, rows)}`,
+				state = ${set((next) => `'${next.state}'`)},
+				key = ${set((next) => (next.state === 'stopped' ? 'NULL' : 's.key'))},
+				attempts = ${set((next) => (next.attempts === 'kept' ? 's.attempts' : String(next.attempts)))},
+				started_at = ${set((next) => (next.state === 'stopped' ? 's.started_at' : 'NULL'))},
+				finished_at = ${set((next) => (next.state === 'stopped' ? atIso : 'NULL'))},
+				error = ${set((next) => (next.state === 'stopped' ? DISABLED_ERROR_SQL : 's.error'))},
+				due_at = ${set((next) => (next.state === 'stopped' ? 's.due_at' : atIso))}
+			WHERE ${heldBy(c, rows)}`,
 			{ returning: 's.id, s.state' }
 		);
 		const answer = yield* nativeCommit(
@@ -518,7 +516,7 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 						'skipped',
 						`UPDATE sys_run s SET state='skipped',
 						finished_at=${c.p(iso(yield* Clock.currentTimeMillis))}::timestamptz
-						WHERE state='running' AND ${attemptOf(c, rows)}`
+						WHERE ${heldBy(c, rows)}`
 					);
 					const skipped = yield* nativeCommit(db.write, live.publish, c, CapturedResult);
 					if (skipped.captured.length) yield* PubSub.publish(ends, [first.id]);

@@ -12,7 +12,11 @@ import {
 	type WorkspacePort
 } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
-import type { AgentQuestion, SetNotificationPreferences } from '../../../protocol/schema.ts';
+import type {
+	AgentQuestion,
+	NotificationChannels,
+	SetNotificationPreferences
+} from '../../../protocol/schema.ts';
 import { MemoryScope, MemoryText } from '../../../protocol/shell-schemas.ts';
 import { SETTINGS_OPS } from '../../../protocol/workspace-client.ts';
 import type { Authority, Bindings } from '../../contracts.ts';
@@ -21,7 +25,8 @@ import type { SkillSpec } from '../../manifest.ts';
 import type { LogsShape } from '../../ports.ts';
 import { NamedReadSchema } from '../../../protocol/read-request.ts';
 import type { ToolAnswer } from '../ai.ts';
-import type { NotifyChannel, NotifySubscription } from '../completion-notice.ts';
+import type { NotifySubscription } from '../completion-notice.ts';
+import type { PreferencesActor } from '../../notifications/preferences.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import type { McpConnections, McpTool } from '../mcp.ts';
 import type { ModelListing } from '../models.ts';
@@ -169,24 +174,13 @@ export type ToolContext = {
 	history(query: string, scope: 'this' | 'mine', limit: number): Effect.Effect<Json, EngineError>;
 	/** Ends once input waits for this conversation: a `wait` gives way to it, so the step ends and the next takes it. */
 	heard: Effect.Effect<void, EngineError>;
-	/** Turns on `member`'s completion notice of this conversation (`notify_me`) on `via`. */
-	notify(
-		member: string,
-		via: NotifyChannel | undefined
-	): Effect.Effect<NotifySubscription, EngineError>;
-	/** Sets `member`'s own notice preferences (`settings` op `notifications`); answers what is now set. */
+	/** Turns on `member`'s completion notice of this conversation (`notify_me`). */
+	notify(member: string): Effect.Effect<NotifySubscription, EngineError>;
+	/** Switches a notification channel for `actor` or another member they administer (`settings` op `notifications`); answers the member's channels. */
 	preferences(
-		member: string,
+		actor: PreferencesActor,
 		input: typeof SetNotificationPreferences.Type
-	): Effect.Effect<
-		{
-			readonly channel: NotifyChannel;
-			readonly approvals: boolean;
-			readonly alerts: boolean;
-			readonly bulletin: boolean;
-		},
-		EngineError
-	>;
+	): Effect.Effect<NotificationChannels, EngineError>;
 	/** The AI models the host lists: what an administrator's Assistant settings may pick (System 1's are `deciders`). */
 	aiModels: Effect.Effect<{ readonly models: ModelListing; readonly deciders: ModelListing }>;
 	subagent: {

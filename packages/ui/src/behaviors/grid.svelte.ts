@@ -4,6 +4,7 @@
 // - `create_inline_edit`: in-place cell/title editing (Enter/F2/type-to-edit, Escape revert, Tab advance)
 import type { Attachment } from 'svelte/attachments';
 import { announce } from './announce.svelte.js';
+import { sheetCells, sheetText } from './sheet.kernel.js';
 
 /** Zero-based `(row, col)` coordinate in a 2D grid. */
 export type GridCell = { readonly row: number; readonly col: number };
@@ -224,27 +225,17 @@ export function cell_bounds(range: CellRange): CellBounds {
 
 /** Serializes a 2D cell range to spreadsheet-compatible tab-separated text (TSV). */
 export function cells_to_text(bounds: CellBounds, read: (cell: GridCell) => string): string {
-	const lines: string[] = [];
+	const rows: string[][] = [];
 	for (let r = bounds.top; r <= bounds.bottom; r++) {
 		const cols: string[] = [];
-		for (let c = bounds.left; c <= bounds.right; c++) {
-			const value = read({ row: r, col: c });
-			cols.push(/[\t\n\r"]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
-		}
-		lines.push(cols.join('\t'));
+		for (let c = bounds.left; c <= bounds.right; c++) cols.push(read({ row: r, col: c }));
+		rows.push(cols);
 	}
-	return lines.join('\n');
+	return sheetText(rows);
 }
 
-/** Parses tab-separated clipboard text (TSV) into a 2D matrix of strings. */
-export function text_to_cells(text: string): string[][] {
-	const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-	if (normalized === '') return [];
-	const rows = normalized.endsWith('\n')
-		? normalized.slice(0, -1).split('\n')
-		: normalized.split('\n');
-	return rows.map((line) => line.split('\t'));
-}
+/** Parses tab-separated clipboard text (TSV) into a 2D matrix of strings, quoted cells as they were written. */
+export const text_to_cells = sheetCells;
 
 /** Options for `create_cell_range`. */
 export type CellRangeOptions = {

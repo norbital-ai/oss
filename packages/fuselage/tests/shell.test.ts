@@ -390,10 +390,26 @@ describe('exposure (the boot catalog ui reads)', () => {
 				const admin = (yield* exposure(em, { ...member([]), admin: true }))['sys_integration'];
 				expect(admin).toMatchObject({
 					create: {
-						columns: ['integration', 'name', 'owner', 'configuration', 'listen', 'classifier']
+						columns: [
+							'integration',
+							'name',
+							'owner',
+							'configuration',
+							'listen',
+							'classifier',
+							'notifies'
+						]
 					},
 					update: {
-						columns: ['name', 'active', 'configuration', 'import_start', 'listen', 'classifier']
+						columns: [
+							'name',
+							'active',
+							'configuration',
+							'import_start',
+							'listen',
+							'classifier',
+							'notifies'
+						]
 					},
 					relations: { owner: { targets: ['sys_user'], optional: true } }
 				});

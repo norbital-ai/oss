@@ -5,19 +5,14 @@ import { vi } from 'vitest';
 import type { ComponentProps } from 'svelte';
 import type { Value } from '../src/kinds/kind.ts';
 import { browser, required } from './view-fixture.ts';
-const { mount, flushSync, tick, unmount } = await import('svelte');
+import { flush as settle } from './settle.ts';
+const { mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./json-schema-harness.svelte');
 const { default: Renderer } = await import('./packaging-renderer.svelte');
 const disposals: (() => Promise<void>)[] = [];
 afterEach(async () => {
 	for (const dispose of disposals.splice(0).reverse()) await dispose();
 });
-const settle = async () => {
-	for (let i = 0; i < 3; i++) {
-		flushSync();
-		await tick();
-	}
-};
 async function show(props: Omit<ComponentProps<typeof Harness>, 'changed'>) {
 	const target = document.createElement('div');
 	document.body.append(target);

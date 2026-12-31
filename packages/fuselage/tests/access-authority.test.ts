@@ -20,11 +20,8 @@ import type { EngineActor } from '../src/engine/contracts.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { Authorities } from '../src/engine/identity/actor.ts';
 import { teamGraph } from '../src/engine/identity/graph.ts';
+import { required } from './support/required.ts';
 
-const required = <A>(value: A | undefined): A => {
-	if (value === undefined) throw new Error('Missing authority fixture value.');
-	return value;
-};
 const state = {
 	kind: 'state',
 	initial: 'draft',

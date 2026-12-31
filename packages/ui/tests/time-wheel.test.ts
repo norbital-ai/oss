@@ -15,7 +15,8 @@ import type { Component } from 'svelte';
 import type { Value } from '@norbital-ai/store/kind';
 import { element } from './elements.ts';
 import { bare_ctx } from './bare-ctx.ts';
-const { mount, unmount, flushSync, tick } = await import('svelte');
+import { settle } from './settle.ts';
+const { mount, unmount } = await import('svelte');
 const { default: TimeRangeInput } = await import('../src/kinds/time-range-input.svelte');
 const { follow, resting, withDay, withDays, withTime } =
 	await import('../src/kinds/period-input.svelte');
@@ -127,13 +128,6 @@ test('a wheel steps by key: up is later, page by a quarter or six hours, clamped
 });
 
 const mounted: (() => Promise<void>)[] = [];
-const settle = async () => {
-	for (let i = 0; i < 4; i++) {
-		flushSync();
-		await tick();
-		await new Promise((r) => setTimeout(r, 0));
-	}
-};
 beforeEach(() => setLocalTimeZone('Asia/Kuala_Lumpur'));
 afterEach(async () => {
 	for (const dispose of mounted.splice(0)) await dispose();

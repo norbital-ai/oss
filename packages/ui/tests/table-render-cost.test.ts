@@ -9,8 +9,9 @@ import type { TableProps } from '../src/table/Table.svelte';
 import type { Row } from '../src/model/types.ts';
 import { format } from '../src/kinds/kind.ts';
 import { browser, required, viewFixture } from './view-fixture.ts';
+import { flush as settle } from './settle.ts';
 
-const { flushSync, mount, tick, unmount } = await import('svelte');
+const { mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: Table } = await import('../src/table/Table.svelte');
 const { default: NestedHarness } = await import('./nested-table-harness.svelte');
@@ -21,12 +22,6 @@ afterEach(async () => {
 	localStorage.clear();
 	vi.restoreAllMocks();
 });
-const settle = async () => {
-	for (let i = 0; i < 3; i++) {
-		flushSync();
-		await tick();
-	}
-};
 
 const catalog: NonNullable<KindsHost['catalog']> = {
 	orders: {

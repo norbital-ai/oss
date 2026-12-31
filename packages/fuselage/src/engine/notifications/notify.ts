@@ -1,14 +1,11 @@
 // Effects and automations send notices through ctx.notify. Recipient expansion and attachment preparation
-// belong here; the captured notice writer queues each inbox push and connection delivery with its inserted row.
-import { memberTeams } from '../identity/teams.ts';
-import { Clock, Effect, Schema } from 'effect';
-import { CONVERT_TARGETS, DbError } from '@norbital-ai/host-api';
+// belong here; the captured notice writer queues each inbox push and each delivery on a channel its member switched on.
+import { Effect, Schema } from 'effect';
+import { CONVERT_TARGETS } from '@norbital-ai/host-api';
 import { LIMITS, type RowData } from '../contracts.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { teamGraph } from '../identity/graph.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
-import { sql } from '../db/sql.ts';
-import { decodeRows } from '../db/rows.ts';
 import { stableId } from '../conversations/store.ts';
 import { Captured, capturedFields } from '../db/captured.ts';
 import { Live } from '../services.ts';
@@ -18,6 +15,8 @@ import { is_safe_notice_path, is_safe_notice_url, notice_url } from '../../proto
 import { NoticeTextSchema, normalizeNoticeText, renderNoticeForLocale } from './i18n.ts';
 import { NOTICE_DELIVER } from './queue.ts';
 import { convertDocument } from '../facilities.ts';
+import { ConnectionState } from '../../decl/runtime/connection.ts';
+import type { HandleKind } from '../../decl/runtime/integration.ts';
 import { conversationOf, definitionOf } from '../integrations/instances.ts';
 
 const Recipient = Schema.Union([
@@ -54,7 +53,6 @@ const Notice = Schema.Struct({
 	title: NoticeTextSchema,
 	description: Schema.optionalKey(NoticeTextSchema),
 	to: Schema.Array(Recipient),
-	via: Schema.optionalKey(Schema.Array(Schema.String)),
 	attachments: Schema.optionalKey(Schema.Array(Schema.Union([FileLink, Document]))),
 	link: Schema.optionalKey(InputNoticeLink),
 	once: Schema.optionalKey(Schema.String)
@@ -70,11 +68,6 @@ type Addressee = { team: string } | { user: string } | { policy: string };
 export type NoticeInsert = {
 	id: string;
 	to: readonly Addressee[];
-	via: readonly string[];
-	/** Also email each member recipient through the host's mail port (`via: ['email']`). */
-	email: boolean;
-	/** Also SMS each member recipient through the host's SMS port (subscribed alerts). */
-	sms?: boolean;
 	title: string;
 	body: string | null;
 	link: NoticeLink | null;
@@ -103,31 +96,13 @@ export const noticeRows = Effect.fn('Fuselage.noticeRows')(function* (
 			FuselageError.make(
 				'invalid_input',
 				'guest',
-				`a notice is { title, description?, to: [recipient], via?, attachments?, link?, once? }: ${error.message}`,
+				`a notice is { title, description?, to: [recipient], attachments?, link?, once? }: ${error.message}`,
 				error
 			)
 		)
 	);
 	if (list.length > LIMITS.changesPerAct)
 		return yield* Effect.fail(FuselageError.make('too_large', 'guest', 'too many notices at once'));
-	const channelsOf = (notice: Notice) =>
-		(notice.via ?? []).filter((channel) => channel !== 'email');
-	const channels = [...new Set(list.flatMap(channelsOf))];
-	const accounts =
-		channels.length === 0
-			? []
-			: yield* (yield* TenantDb).rows(
-					Schema.Struct({
-						id: Schema.String,
-						integration: Schema.String,
-						owner: Schema.NullOr(Schema.String)
-					}),
-					{
-						text: 'SELECT id,integration,owner FROM sys_integration WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))',
-						params: [JSON.stringify(channels)]
-					}
-				);
-	const byId = new Map(accounts.map((account) => [account.id, account]));
 	const graph = yield* teamGraph(yield* TenantDb);
 	const rows: NoticeInsert[] = [];
 	for (const [index, notice] of list.entries()) {
@@ -149,24 +124,6 @@ export const noticeRows = Effect.fn('Fuselage.noticeRows')(function* (
 					`a notice names ${JSON.stringify(unknown)}: no such team or policy in this workspace`
 				)
 			);
-		for (const channel of channelsOf(notice)) {
-			const account = byId.get(channel);
-			const definition =
-				account === undefined ? undefined : definitionOf(ctx.manifest, account.integration);
-			if (
-				account === undefined ||
-				account.owner !== null ||
-				definition === undefined ||
-				conversationOf(definition) === undefined
-			)
-				return yield* Effect.fail(
-					FuselageError.make(
-						'invalid_input',
-						'guest',
-						`A notice channel '${channel}' must be 'email' or name a conversation connection.`
-					)
-				);
-		}
 		if (notice.link !== undefined) {
 			if ('path' in notice.link && !is_safe_notice_path(notice.link.path))
 				return yield* Effect.fail(
@@ -218,8 +175,6 @@ export const noticeRows = Effect.fn('Fuselage.noticeRows')(function* (
 		rows.push({
 			id,
 			to,
-			via: [...new Set(channelsOf(notice))],
-			email: notice.via?.includes('email') === true,
 			title: titlePart.text,
 			body: bodyPart?.text ?? null,
 			link: resolvedLink,
@@ -251,7 +206,7 @@ const attached = (attachment: Attachment) =>
 			)
 		: Effect.succeed(attachment);
 
-/** Converts queued document attachments at inbox or channel delivery; retries reuse persisted file references. */
+/** Converts queued document attachments at push or connection delivery; retries reuse persisted file references. */
 export const prepareNoticeFiles = Effect.fn('Fuselage.prepareNoticeFiles')(function* (
 	ids: readonly string[]
 ) {
@@ -287,24 +242,62 @@ export const prepareNoticeFiles = Effect.fn('Fuselage.prepareNoticeFiles')(funct
 	live.publish(captured);
 });
 
-const StoredAddressee = Schema.Union([
-	Schema.Struct({ team: Schema.NonEmptyString }),
-	Schema.Struct({ user: Schema.NonEmptyString }),
-	Schema.Struct({ policy: Schema.NonEmptyString })
-]);
-const StoredRecipient = Schema.Struct({
-	channel: Schema.String,
-	recipients: Schema.Array(StoredAddressee),
-	/** The member whose action raised the notice, whom its team and policy recipients do not include (`noticeInsert`). */
-	skip: Schema.optionalKey(Schema.String),
-	i18n: Schema.optionalKey(NoticeI18n)
-});
 const StoredAttachments = Schema.Array(Schema.Union([FileLink, Document]));
+const Delivery = Schema.Struct({
+	id: Schema.String,
+	member: Schema.String,
+	name: Schema.String,
+	title: Schema.String,
+	body: Schema.NullOr(Schema.String),
+	link: Schema.NullOr(NoticeLink),
+	i18n: Schema.NullOr(NoticeI18n),
+	attachments: StoredAttachments,
+	connection: Schema.String,
+	connection_name: Schema.String,
+	integration: Schema.String,
+	notifies: Schema.Boolean,
+	state: ConnectionState,
+	email: Schema.NullOr(Schema.String),
+	phone: Schema.NullOr(Schema.String),
+	telegram: Schema.NullOr(Schema.String),
+	slack: Schema.NullOr(Schema.String),
+	discord: Schema.NullOr(Schema.String),
+	linked: Schema.NullOr(Schema.String),
+	locale: Schema.NullOr(Schema.String)
+});
+/** A notice that cannot go out on a connection switched on for its member, and why. */
+export type Unreachable = {
+	readonly connection: string;
+	readonly name: string;
+	readonly reason: string;
+};
+/** Why it cannot, in the words the connection's log and the administrators' alert show. */
+const WHY = {
+	unused: 'this connection is not used for notifications',
+	paused: 'this connection is paused',
+	unpaired: 'this connection is not paired',
+	no_address: 'they have no address on this connection'
+} as const;
 
 /**
- * The messages channel notices send (`notifications.deliver`): one per recipient member with a handle on the channel's
- * conversation, each under a stable id, so `ctx.notify` answers them before delivery and a retried delivery queues none
- * twice. `ids` are channel notice rows (`member IS NULL`); an inbox row is skipped.
+ * A member's address on a conversation connection: the account they linked there by code (`fus_channel_link`), else
+ * their handle of the conversation's kind on their account (a phone as its digits), at the driver's `address`.
+ */
+export const addressOn = (
+	conv: { readonly handle: HandleKind | null; readonly address?: string | undefined },
+	member: { readonly [handle in HandleKind]: string | null } & { readonly linked: string | null }
+): string | null => {
+	const own = conv.handle === null ? null : member[conv.handle],
+		raw =
+			member.linked ?? (own === null ? '' : conv.handle === 'phone' ? own.replace(/\D/g, '') : own);
+	return raw === '' ? null : (conv.address ?? '{}').replace('{}', raw);
+};
+
+/**
+ * The messages inbox notices send on the connections switched on for their members (`notifications.deliver`), each
+ * under a stable id, so a retried delivery queues none twice. A connection that no longer carries notifications, is
+ * paused or not paired, or on which the member has no address, sends nothing and is told as `unreachable`: nothing goes
+ * out elsewhere instead. One in error, or whose link is coming back, keeps its messages queued until it is connected.
  */
 export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 	m: EngineManifest,
@@ -312,75 +305,45 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 	ids: readonly string[],
 	publicUrl?: string
 ) {
-	const graph = yield* teamGraph(db),
-		signupPolicies = m.workspace.signup?.policies ?? [];
-	const [notes, users] = yield* db.read([
-		sql(
-			`SELECT n.id,n.recipient,n.title,n.body,n.link,coalesce(n.attachments,'[]'::jsonb) AS attachments,i.integration,i.owner
-			FROM sys_notification n LEFT JOIN sys_integration i ON i.id=n.recipient->>'channel'
-			WHERE n.member IS NULL AND n.id IN (SELECT jsonb_array_elements_text($1::jsonb))`,
-			JSON.stringify(ids)
-		),
-		sql(
-			`SELECT u.id, u.email, u.phone, u.telegram, u.slack, u.discord, u.preferences->>'locale' AS locale, ${memberTeams(m.workspace, '$1')} AS teams, u.signup FROM sys_user u WHERE u.active AND u.kind IN ('staff', 'external')`,
-			...(m.workspace.memberships === undefined
-				? []
-				: [new Date(yield* Clock.currentTimeMillis).toISOString()])
-		)
-	]);
-	if (notes === undefined || users === undefined)
-		return yield* Effect.fail(
-			DbError.make('XX000', 'The database did not answer the notification delivery reads.')
-		);
-	const notices = yield* decodeRows(
-		Schema.Struct({
-			id: Schema.String,
-			recipient: StoredRecipient,
-			title: Schema.String,
-			body: Schema.NullOr(Schema.String),
-			link: Schema.NullOr(NoticeLink),
-			attachments: StoredAttachments,
-			integration: Schema.NullOr(Schema.String),
-			owner: Schema.NullOr(Schema.String)
-		}),
-		notes
-	);
-	const recipients = yield* decodeRows(
-		Schema.Struct({
-			id: Schema.String,
-			email: Schema.NullOr(Schema.String),
-			phone: Schema.NullOr(Schema.String),
-			telegram: Schema.NullOr(Schema.String),
-			slack: Schema.NullOr(Schema.String),
-			discord: Schema.NullOr(Schema.String),
-			locale: Schema.NullOr(Schema.String),
-			teams: Schema.Array(Schema.String),
-			signup: Schema.Boolean
-		}),
-		users
-	);
+	const rows = yield* db.rows(Delivery, {
+		text: `SELECT n.id, n.member, coalesce(nullif(u.name, ''), u.email, u.id) AS name, n.title, n.body, n.link, n.recipient->'i18n' AS i18n,
+	coalesce(n.attachments, '[]'::jsonb) AS attachments, i.id AS connection, i.name AS connection_name, i.integration, i.notifies, i.state,
+	u.email, u.phone, u.telegram, u.slack, u.discord, l.handle AS linked, u.preferences->>'locale' AS locale
+FROM sys_notification n
+JOIN sys_user u ON u.id = n.member AND u.active
+JOIN fus_notification_preferences p ON p.member = n.member AND p.connection IS NOT NULL
+JOIN sys_integration i ON i.id = p.connection
+LEFT JOIN fus_channel_link l ON l.member = n.member AND l.integration = i.id
+WHERE n.id IN (SELECT jsonb_array_elements_text($1::jsonb))
+ORDER BY n.id, i.id`,
+		params: [JSON.stringify(ids)]
+	});
 	const sends: { readonly slot: string; readonly message: RowData; readonly id: string }[] = [];
-	let skipped = 0;
-	for (const n of notices) {
-		const slot = n.recipient.channel,
-			list = n.recipient.recipients;
-		const def = n.integration === null ? undefined : definitionOf(m, n.integration);
+	const unreachable: Unreachable[] = [];
+	for (const n of rows) {
+		const def = definitionOf(m, n.integration);
 		const conv = def === undefined ? undefined : conversationOf(def);
-		if (n.owner !== null || def === undefined || conv === undefined) {
-			skipped++;
+		const missed = (why: keyof typeof WHY) => {
+			unreachable.push({
+				connection: n.connection,
+				name: n.connection_name,
+				reason: `'${n.title}' was not sent to ${n.name}: ${WHY[why]}.`
+			});
+		};
+		if (conv === undefined || !n.notifies) {
+			missed('unused');
 			continue;
 		}
-		const members = recipients.filter((u) =>
-			list.some((r) =>
-				'user' in r
-					? r.user === u.id
-					: u.id !== n.recipient.skip &&
-						('team' in r
-							? u.teams.includes(r.team)
-							: u.teams.some((team) => (graph.teams[team]?.policies ?? []).includes(r.policy)) ||
-								(u.signup && signupPolicies.includes(r.policy)))
-			)
-		);
+		// both wait for a person, who may take weeks: queued, the notice would go out long after it mattered
+		if (n.state === 'paused' || n.state === 'unpaired') {
+			missed(n.state);
+			continue;
+		}
+		const handle = addressOn(conv, n);
+		if (handle === null) {
+			missed('no_address');
+			continue;
+		}
 		const resolvedUrl =
 			n.link === null
 				? null
@@ -389,48 +352,34 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 					: publicUrl !== undefined && publicUrl !== ''
 						? notice_url(publicUrl, n.link)
 						: null;
-		for (const u of members) {
-			// the member's handle of the conversation's kind (a phone as its digits), at the driver's `address`
-			const own = conv.handle === null ? null : u[conv.handle],
-				raw = typeof own !== 'string' ? '' : conv.handle === 'phone' ? own.replace(/\D/g, '') : own;
-			const handle = raw === '' ? null : (conv.address ?? '{}').replace('{}', raw);
-			if (typeof handle !== 'string' || handle === '') {
-				skipped++;
-				continue;
-			}
-			const localized = renderNoticeForLocale(
-				m,
-				u.locale,
-				{ title: n.title, body: n.body, label: n.link?.label },
-				n.recipient.i18n
-			);
-			const title = localized.title,
-				bodyText = localized.body !== null && localized.body !== '' ? localized.body : title;
-			const linkLine =
-				resolvedUrl === null || bodyText.includes(resolvedUrl)
-					? null
-					: localized.label
-						? `${localized.label}: ${resolvedUrl}`
-						: resolvedUrl;
-			const text = linkLine === null ? bodyText : `${bodyText}\n\n${linkLine}`;
-			const chatText =
-				bodyText === title
-					? linkLine === null
-						? title
-						: `${title}\n\n${linkLine}`
-					: linkLine === null
-						? `${title}\n${bodyText}`
-						: `${title}\n${bodyText}\n\n${linkLine}`;
-			const message: RowData =
-				conv.kind === 'email'
-					? { to: [handle], subject: title, text, attachments: n.attachments }
-					: {
-							to: handle,
-							text: chatText,
-							attachments: n.attachments
-						};
-			sends.push({ slot, message, id: stableId('notice', n.id, u.id) });
-		}
+		const localized = renderNoticeForLocale(
+			m,
+			n.locale,
+			{ title: n.title, body: n.body, label: n.link?.label },
+			n.i18n
+		);
+		const title = localized.title,
+			bodyText = localized.body !== null && localized.body !== '' ? localized.body : title;
+		const linkLine =
+			resolvedUrl === null || bodyText.includes(resolvedUrl)
+				? null
+				: localized.label
+					? `${localized.label}: ${resolvedUrl}`
+					: resolvedUrl;
+		const text = linkLine === null ? bodyText : `${bodyText}\n\n${linkLine}`;
+		const chatText =
+			bodyText === title
+				? linkLine === null
+					? title
+					: `${title}\n\n${linkLine}`
+				: linkLine === null
+					? `${title}\n${bodyText}`
+					: `${title}\n${bodyText}\n\n${linkLine}`;
+		const message: RowData =
+			conv.kind === 'email'
+				? { to: [handle], subject: title, text, attachments: n.attachments }
+				: { to: handle, text: chatText, attachments: n.attachments };
+		sends.push({ slot: n.connection, message, id: stableId('notice', n.id, n.connection) });
 	}
-	return { sends, skipped };
+	return { sends, unreachable };
 });

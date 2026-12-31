@@ -5,7 +5,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { Effect, Schema } from 'effect';
 import { chatProvider, nothing, recent, type ChatPlatform } from '../../src/chat/adapter.ts';
 import { hmac } from '../../src/chat/verify.ts';
-import { line } from '../../src/chat/line/index.ts';
+import { whatsappCloud } from '../../src/chat/whatsapp-cloud/index.ts';
 import { required, host } from '../kit.ts';
 import { connected, json, platformApi, webhook } from './kit.ts';
 
@@ -48,26 +48,40 @@ describe('over a long life', () => {
 		'thousands of deliveries from different people leave the heap where it was',
 		() =>
 			Effect.gen(function* () {
-				yield* platformApi(() => json({ userId: 'bot', displayName: 'Bot' }));
-				const h = yield* connected(line, { channelAccessToken: 'token', channelSecret: 'secret' });
+				yield* platformApi(() => json({}));
+				const h = yield* connected(whatsappCloud, {
+					accessToken: 'token',
+					appSecret: 'secret',
+					verifyToken: 'verify',
+					phoneNumberId: '100'
+				});
 				const deliver = (n: number) =>
 					Effect.gen(function* () {
 						const body = JSON.stringify({
-							destination: 'bot',
-							events: [
+							entry: [
 								{
-									type: 'message',
-									mode: 'active',
-									timestamp: 1_790_000_000_000 + n,
-									webhookEventId: `e${n}`,
-									deliveryContext: { isRedelivery: false },
-									source: { type: 'user', userId: `U${n}` },
-									message: { id: `m${n}`, type: 'text', quoteToken: 'q', text: 'x'.repeat(500) }
+									changes: [
+										{
+											field: 'messages',
+											value: {
+												metadata: { phone_number_id: '100' },
+												messages: [
+													{
+														id: `m${n}`,
+														from: `U${n}`,
+														timestamp: String(1_790_000_000 + n),
+														type: 'text',
+														text: { body: 'x'.repeat(500) }
+													}
+												]
+											}
+										}
+									]
 								}
 							]
 						});
 						yield* required(h.link.webhook)(
-							webhook(body, { 'x-line-signature': hmac('secret', body, 'base64') })
+							webhook(body, { 'x-hub-signature-256': `sha256=${hmac('secret', body, 'hex')}` })
 						);
 						h.events.length = 0;
 					});

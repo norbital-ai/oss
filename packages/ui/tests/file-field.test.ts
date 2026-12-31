@@ -10,7 +10,8 @@ import type { KindsHost, KindView } from '../src/kinds/context.ts';
 import type { Row } from '../src/model/types.ts';
 import { jsonRecord } from './view-fixture.ts';
 import { it, afterEach } from '@effect/vitest';
-const { flushSync, mount, tick, unmount } = await import('svelte');
+import { settle } from './settle.ts';
+const { flushSync, mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./file-harness.svelte');
 
 const PDF = {
@@ -83,13 +84,6 @@ afterEach(async () => {
 	document.body.innerHTML = '';
 	reads.length = 0;
 });
-const settle = async () => {
-	flushSync();
-	for (let i = 0; i < 5; i++) {
-		await tick();
-		await new Promise((r) => setTimeout(r, 0));
-	}
-};
 async function field({
 	kind = PDF,
 	value = null,

@@ -8,19 +8,12 @@ import { MESSAGES } from '../src/text/messages.ts';
 import { confirm_action } from '../src/primitives/dialog/confirm.ts';
 import { element } from './elements.ts';
 import { browser, textOf } from './view-fixture.ts';
+import { settle } from './settle.ts';
 
-const { flushSync, mount, tick, unmount } = await import('svelte');
+const { mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./i18n-completeness-harness.svelte');
 
 const disposals: (() => Promise<void>)[] = [];
-const settle = async () => {
-	for (let i = 0; i < 4; i++) {
-		flushSync();
-		await tick();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-	}
-	flushSync();
-};
 
 afterEach(async () => {
 	for (const dispose of disposals.splice(0).reverse()) await dispose();

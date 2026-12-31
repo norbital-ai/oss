@@ -1,13 +1,12 @@
-// Editable committed SQL: replay originals, alternatives and the declared schema before issuing a release lock.
+// Editable committed SQL: replay the history and the declared schema before issuing a release lock, retire the files a
+// squash replaces, and derive the definitions a release carries.
 import { Effect, FileSystem, Path, Result, Schema } from 'effect';
 import {
 	INTROSPECT,
 	IntrospectRow,
-	archive_of,
 	build,
 	canonical,
 	check_file,
-	check_squash_sources,
 	checksum_of,
 	executable,
 	generate,
@@ -26,7 +25,6 @@ import {
 	verify_squash,
 	type MigrationLock,
 	type MigrationFile,
-	type PhysicalDefinitions,
 	type SchemaObject,
 	type SchemaSpec,
 	type SquashReceipt
@@ -177,7 +175,7 @@ const kindLines = (
 			)
 		].map(([name, defs]) => [name, canonical([...defs].sort())])
 	);
-/** Names whose declared definition neither the verified history (`physical.json` at its last file) nor this replay holds. */
+/** Names whose declared definition neither the verified history (what its last proved file leaves) nor this replay holds. */
 const changedNames = (
 	kind: 'function' | 'trigger' | 'column' | 'index',
 	held: readonly string[],
@@ -354,7 +352,171 @@ const SchemaName = Schema.Struct({ name: Schema.String });
 const OTHER_SCHEMAS = `select nspname as name from pg_namespace
 	where nspname not like 'pg\\_%' and nspname not in ('information_schema', current_schema())`;
 
-/** How `prepare_migrations` handles `migrations/`: `generate` writes the next migration (optionally squashing or accepting destructive steps) and proves the history; `verify` checks an already-locked history. */
+/**
+ * Replays `chain`, the files an empty database runs, from the longest prefix this process replayed before. Answers what
+ * each prefix leaves, the empty one first, and the database after the last file.
+ */
+const replayed = Effect.fn('Fuselage.replayMigrations')(function* (
+	chain: readonly MigrationFile[]
+) {
+	yield* Effect.forEach(chain, check_file).pipe(Effect.mapError(from_store));
+	const keys = prefixKeys(chain);
+	let start = 0,
+		remembered = 0;
+	for (; remembered < keys.length && prefixLines.has(keys[remembered] ?? ''); remembered++)
+		if (prefixImages.has(keys[remembered] ?? '')) start = remembered;
+	// a history whose every prefix is remembered needs no replay: its database opens only when something asks for it
+	const all = remembered === keys.length;
+	const rest = chain.slice(start);
+	const replay = yield* Effect.cached(
+		Effect.gen(function* () {
+			const pg = yield* PgliteDb.open(prefixImages.get(keys[start] ?? ''));
+			const db = TenantDb.typed(PgliteDb.make(pg));
+			if (all) for (const file of rest) yield* db.write({ text: executable(file), params: [] });
+			return { pg, db };
+		})
+	);
+	const inspect = { text: INTROSPECT, params: [] };
+	const prefixes: (readonly string[])[] = [];
+	const record = (lines: readonly string[]) => {
+		rememberLines(keys[prefixes.length] ?? '', lines);
+		prefixes.push(lines);
+	};
+	// read before recording: recording may clear the remembered definitions
+	const held = (all ? keys : keys.slice(0, start + 1)).map((key) => prefixLines.get(key));
+	for (const lines of held)
+		record(
+			lines ?? migration_lines(yield* (yield* replay).db.rows(IntrospectRow, inspect), true, true)
+		);
+	if (!all) {
+		const { pg, db } = yield* replay;
+		for (const file of rest) {
+			yield* db.write({ text: executable(file), params: [] });
+			record(migration_lines(yield* db.rows(IntrospectRow, inspect), true, true));
+		}
+		const schemas = yield* db.rows(SchemaName, { text: OTHER_SCHEMAS, params: [] });
+		if (schemas.length > 0)
+			return yield* FuselageError.make(
+				'migration_invalid',
+				'admission',
+				`a migration may not create a schema: ${schemas.map((row) => row.name).join(', ')}`
+			);
+		const last = keys.at(-1) ?? '';
+		prefixImages.delete(last);
+		if (prefixImages.size >= 4) prefixImages.delete(prefixImages.keys().next().value ?? '');
+		prefixImages.set(last, yield* PgliteDb.dump(pg));
+	}
+	return { prefixes, database: Effect.map(replay, ({ db }) => db) };
+});
+
+/**
+ * What a database at each prefix of `chain` holds, by the name its ledger ends at. At the newest baseline's cutoff that
+ * is the baseline, the last file it retired, or an older baseline taken there.
+ */
+const linesByName = (
+	chain: readonly MigrationFile[],
+	prefixes: readonly (readonly string[])[],
+	receipts: readonly SquashReceipt[]
+): Map<string, readonly string[]> => {
+	const lines = new Map<string, readonly string[]>([
+		['', prefixes[0] ?? []],
+		...chain.map((file, index) => [file.name, prefixes[index + 1] ?? []] as const)
+	]);
+	const newest = receipts.at(-1);
+	if (newest === undefined) return lines;
+	const made = lines.get(newest.file) ?? [];
+	for (const { file, replaces } of receipts)
+		if (replaces.length === newest.replaces.length)
+			for (const name of [file, replaces.at(-1)?.name ?? file]) lines.set(name, made);
+	return lines;
+};
+
+/**
+ * Derives a workspace's `physical.json`, which a release carries beside its `migrations/`: every definition a database
+ * may hold there, replayed from the history and held to its lock. Answers the file, `.norbital/cache/physical.json`,
+ * used again while it still proves the lock.
+ */
+export const derive_definitions = Effect.fn('Fuselage.deriveDefinitions')(function* (root: string) {
+	const fs = yield* FileSystem.FileSystem;
+	const path = yield* Path.Path;
+	const directory = path.join(root, 'migrations');
+	const derived = path.join(root, '.norbital', 'cache', 'physical.json');
+	const lock = yield* read_lock(
+		yield* fs.readFileString(path.join(directory, 'migrations.lock.json'))
+	).pipe(Effect.mapError(from_store));
+	if (
+		(yield* fs.exists(derived)) &&
+		Result.isSuccess(
+			yield* Effect.result(read_physical_definitions(yield* fs.readFileString(derived), lock))
+		)
+	)
+		return derived;
+	const { files, squashes } = yield* read_migration_sources(directory, lock);
+	const chain = [...squashes, ...files];
+	const { prefixes } = yield* Effect.scoped(replayed(chain)).pipe(Effect.provide(Pristine.layer));
+	const text = physical_definitions_of(
+		Object.fromEntries(linesByName(chain, prefixes, lock.squashes ?? []))
+	);
+	yield* read_physical_definitions(text, lock).pipe(Effect.mapError(from_store));
+	yield* fs.makeDirectory(path.dirname(derived), { recursive: true });
+	yield* fs.writeFileString(derived, text);
+	return derived;
+});
+
+const applied = (files: readonly MigrationFile[]) =>
+	files.map((file) => ({ name: file.name, checksum: checksum_of(file) }));
+
+/**
+ * Replaces the whole history `lock` proves with one baseline of its snapshot's schema, once both leave an empty
+ * database with the same definitions and the history leaves no rows. Answers the baseline and the lock with its receipt.
+ */
+const squash_history = Effect.fn('Fuselage.squashHistory')(function* (
+	name: string,
+	chain: readonly MigrationFile[],
+	lock: MigrationLock,
+	schema: SchemaSpec
+) {
+	const receipts = lock.squashes ?? [];
+	const replaces = [
+		...(receipts.at(-1)?.replaces ?? []),
+		...applied(receipts.length === 0 ? chain : chain.slice(1))
+	];
+	const { prefixes, database } = yield* replayed(chain);
+	const tables = Object.keys(schema.tables);
+	if (
+		tables.length > 0 &&
+		(yield* (yield* database).value(Schema.Boolean, {
+			text: `select ${tables.map((table) => `exists(select 1 from ${q(table)})`).join(' or ')}`,
+			params: []
+		}))
+	)
+		return yield* FuselageError.make(
+			'migration_invalid',
+			'admission',
+			'a squash cannot replace history that creates rows; schema equality does not prove data equivalence'
+		);
+	const { file } = yield* generate_squash(replaces, schema, { name }, migration_objects).pipe(
+		Effect.catchTag('StoreError', (e) => Effect.fail(from_store(e)))
+	);
+	const made = (yield* Effect.scoped(replayed([file]))).prefixes.at(-1) ?? [];
+	const receipt = yield* verify_squash(replaces, file, prefixes.at(-1) ?? [], made).pipe(
+		Effect.mapError(from_store)
+	);
+	return {
+		baseline: file,
+		lock: {
+			...lock,
+			squashes: [...receipts, receipt],
+			physical: { ...lock.physical, [file.name]: receipt.proof }
+		} satisfies MigrationLock
+	};
+});
+
+/**
+ * How `prepare_migrations` handles `migrations/`: `generate` writes the next migration (accepting destructive steps when
+ * told to) and proves the history, first replacing what the lock holds with one baseline when `squash` names it;
+ * `verify` checks an already-locked history.
+ */
 export type MigrationMode =
 	| {
 			readonly kind: 'generate';
@@ -363,7 +525,10 @@ export type MigrationMode =
 	  }
 	| { readonly kind: 'verify' };
 
-/** Generation writes its SQL, snapshot, proof and lock together, only once the whole history is proved and accepted. */
+/**
+ * Generation writes its SQL, snapshot and lock together, only once the whole history is proved and accepted. Either mode
+ * leaves the definitions the lock proves (`derive_definitions`).
+ */
 export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(function* (
 	root: string,
 	manifest: EngineManifest | SchemaSlice,
@@ -374,14 +539,10 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 	const directory = path.join(root, 'migrations');
 	if (mode.kind === 'verify' && !(yield* fs.exists(directory))) return;
 	const lockFile = path.join(directory, 'migrations.lock.json');
-	const physicalFile = path.join(directory, 'physical.json');
-	const physicalText = (yield* fs.exists(physicalFile))
-		? yield* fs.readFileString(physicalFile)
-		: undefined;
 	const oldLock: MigrationLock | undefined = (yield* fs.exists(lockFile))
 		? yield* read_lock(yield* fs.readFileString(lockFile)).pipe(Effect.mapError(from_store))
 		: undefined;
-	const { files, squashes } = yield* read_migration_sources(directory, oldLock);
+	const sources = yield* read_migration_sources(directory, oldLock);
 	const snapshotFile = path.join(directory, 'snapshot.json');
 	// generated files: written with the proof and lock, never before them
 	const generatedFiles: Array<readonly [string, string]> = [];
@@ -402,20 +563,57 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 		snapshotText === undefined
 			? null
 			: yield* read_snapshot(snapshotText).pipe(Effect.mapError(from_store));
+	let squashed: Effect.Success<ReturnType<typeof squash_history>> | undefined;
+	if (mode.kind === 'generate' && mode.squash !== undefined) {
+		if (
+			oldLock === undefined ||
+			previous === null ||
+			Result.isFailure(
+				yield* Effect.result(pending(sources.files, oldLock, [], snapshotText, sources.squashes))
+			)
+		)
+			return yield* FuselageError.make(
+				'migration_invalid',
+				'admission',
+				'a squash retires the migrations the lock already holds, and these differ from it; build without --squash, release that, then squash'
+			);
+		if (sources.files.length === 0)
+			return yield* FuselageError.make(
+				'migration_invalid',
+				'admission',
+				'there is nothing to squash: no migration follows the last baseline'
+			);
+		squashed = yield* Effect.scoped(
+			squash_history(mode.squash, [...sources.squashes, ...sources.files], oldLock, previous.schema)
+		).pipe(Effect.provide(Pristine.layer));
+	}
+	// what this build starts from: the committed history, or the baseline that now stands for it
+	const heldLock: MigrationLock | undefined = squashed?.lock ?? oldLock;
+	const files = squashed === undefined ? sources.files : [];
+	const squashes = squashed === undefined ? sources.squashes : [squashed.baseline];
+	const newest = heldLock?.squashes?.at(-1);
+	const retired = newest?.replaces ?? [];
+	const chain = () => [...squashes, ...files];
+	/**
+	 * What the verified history holds: what its last proved file leaves, unless an edit moved it from its proof. A rebased
+	 * history's own files have no proof yet.
+	 */
+	const heldLines = (prefixes: readonly (readonly string[])[]): readonly string[] | undefined => {
+		const names = ['', ...chain().map((file) => file.name)];
+		const at = names.findLastIndex((name) => heldLock?.physical?.[name] !== undefined);
+		const lines = prefixes[at];
+		return lines !== undefined && physical_hash(lines) === heldLock?.physical?.[names[at] ?? '']
+			? lines
+			: undefined;
+	};
 	const next = migration_schema(manifest);
 	const declared = yield* build(next).pipe(Effect.mapError(from_store));
 	const native = yield* migration_objects(next);
-	const held =
-		physicalText === undefined
-			? undefined
-			: yield* read_physical_definitions(physicalText).pipe(Effect.mapError(from_store));
-	// a rebased history's own files have no proof yet: its last proved prefix is what it holds
-	const heldLines = held?.[files.findLast((file) => held[file.name] !== undefined)?.name ?? ''];
 	if (
 		mode.kind === 'generate' &&
 		(previous === null || canonical(previous.original) !== canonical(next))
 	) {
-		if (previous === null && files.length > 0)
+		if (previous === null && chain().length > 0)
 			return yield* FuselageError.make(
 				'migration_invalid',
 				'admission',
@@ -425,8 +623,8 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 			previous,
 			next,
 			{
-				number: files.length + 1,
-				name: files.length === 0 ? 'initial' : 'schema',
+				number: retired.length + files.length + 1,
+				name: chain().length === 0 ? 'initial' : 'schema',
 				...(mode.accept !== undefined && mode.accept !== true ? { accept: mode.accept } : {})
 			},
 			migration_objects
@@ -439,9 +637,16 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 					.map((sql) => `${sql.trim().replace(/;$/, '')};`)
 					.join('\n')
 			).pipe(Effect.provide(Pristine.layer));
+			const held =
+				heldLock?.physical === undefined
+					? []
+					: (heldLines(
+							(yield* Effect.scoped(replayed(chain())).pipe(Effect.provide(Pristine.layer)))
+								.prefixes
+						) ?? []);
 			// The schema plan creates new functions before their columns; only runtime upgrades need a prologue.
 			prologue.push(
-				...runtimeFunctions(heldLines ?? [], heldLines ?? [], expected, [
+				...runtimeFunctions(held, held, expected, [
 					...declared,
 					...native.flatMap((object) => object.create)
 				]).filter((sql) => !generated.file.sql.includes(sql))
@@ -482,138 +687,83 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 			'migrations/snapshot.json is missing; run fuselage build'
 		);
 	const snapshot = snapshotText;
-	let heldPhysical: PhysicalDefinitions | undefined;
 	if (mode.kind === 'verify') {
-		if (oldLock === undefined || oldLock.physical === undefined || physicalText === undefined)
+		if (heldLock?.physical === undefined)
 			return yield* FuselageError.make(
 				'migration_changed',
 				'admission',
 				'migrations need physical replay verification; run fuselage build'
 			);
-		yield* pending(files, oldLock, [], snapshot, squashes).pipe(Effect.mapError(from_store));
-		heldPhysical = yield* read_physical_definitions(physicalText).pipe(Effect.mapError(from_store));
+		yield* pending(files, heldLock, [], snapshot, squashes).pipe(Effect.mapError(from_store));
 	}
-	const squash = mode.kind === 'generate' ? mode.squash : undefined;
 	const isFullManifest = (m: EngineManifest | SchemaSlice): m is EngineManifest =>
 		'exposures' in m && 'policies' in m;
 	const key = sha256_hex(
 		canonical({
-			proofVersion: 9,
+			proofVersion: 10,
 			snapshot,
 			files,
 			squashes,
 			next,
 			declared,
 			native,
-			lock: oldLock,
-			physicalText,
+			lock: heldLock,
 			...(isFullManifest(manifest)
 				? { exposures: manifest.exposures, policies: manifest.policies }
 				: {})
 		})
 	);
 	const cache = path.join(root, '.norbital', 'cache', 'migrations.sha256');
-	// the same inputs as the last verified proof (either mode): its replay would answer the same physical definitions
-	// and only over a lock that already holds this history: a build that wrote its proof elsewhere left this one stale
+	// the same inputs as the last verified proof (either mode): its replay would answer the same proofs, and only over a
+	// lock that already holds this history: a build that wrote its proof elsewhere left this one stale
 	const proved =
-		oldLock !== undefined &&
-		Result.isSuccess(yield* Effect.result(pending(files, oldLock, [], snapshot, squashes)));
+		heldLock !== undefined &&
+		Result.isSuccess(yield* Effect.result(pending(files, heldLock, [], snapshot, squashes)));
 	if (
-		squash === undefined &&
+		squashed === undefined &&
 		proved &&
 		(yield* fs.exists(cache)) &&
 		(yield* fs.readFileString(cache)) === key
 	)
 		return;
-	yield* Effect.forEach(files, check_file).pipe(Effect.mapError(from_store));
 	const proof = yield* Effect.scoped(
 		Effect.gen(function* () {
-			// resume from the longest replayed prefix of this history; every shorter prefix's definitions are remembered
-			const keys = prefixKeys(files);
-			let start = 0,
-				remembered = 0;
-			for (; remembered < keys.length && prefixLines.has(keys[remembered] ?? ''); remembered++)
-				if (prefixImages.has(keys[remembered] ?? '')) start = remembered;
-			// a history whose every prefix is remembered needs no replay: its database opens only for a write after it
-			const all = remembered === keys.length;
-			const history = files.slice(start);
-			const replay = yield* Effect.cached(
-				Effect.gen(function* () {
-					const pg = yield* PgliteDb.open(prefixImages.get(keys[start] ?? ''));
-					const db = TenantDb.typed(PgliteDb.make(pg));
-					if (all)
-						for (const file of history) yield* db.write({ text: executable(file), params: [] });
-					return { pg, db };
-				})
-			);
-			const inspect = { text: INTROSPECT, params: [] };
-			const physical: Record<string, string> = {};
-			const definitions: Record<string, readonly string[]> = {};
-			const prefixes = new Map<number, readonly string[]>();
-			const record = (index: number, lines: readonly string[]) => {
-				const name = index === 0 ? '' : (files[index - 1]?.name ?? '');
-				prefixes.set(index, lines);
-				physical[name] = physical_hash(lines);
-				definitions[name] = lines;
-				rememberLines(keys[index] ?? '', lines);
-			};
-			// read before recording: recording may clear the remembered definitions
-			const held = (all ? keys : keys.slice(0, start + 1)).map((key) => prefixLines.get(key));
-			for (const [index, lines] of held.entries())
-				record(
-					index,
-					lines ??
-						migration_lines(yield* (yield* replay).db.rows(IntrospectRow, inspect), true, true)
+			const { prefixes, database } = yield* replayed(chain());
+			const receipts = heldLock?.squashes ?? [];
+			const lines = linesByName(chain(), prefixes, receipts);
+			if (newest !== undefined && physical_hash(lines.get(newest.file) ?? []) !== newest.proof)
+				return yield* FuselageError.make(
+					'migration_changed',
+					'admission',
+					`${newest.file} no longer makes the schema its squash receipt proves`
 				);
-			if (!all) {
-				const { pg, db } = yield* replay;
-				for (const [index, file] of history.entries()) {
-					yield* db.write({ text: executable(file), params: [] });
-					record(
-						start + index + 1,
-						migration_lines(yield* db.rows(IntrospectRow, inspect), true, true)
-					);
-				}
-				const schemas = yield* db.rows(SchemaName, { text: OTHER_SCHEMAS, params: [] });
-				if (schemas.length > 0)
-					return yield* FuselageError.make(
-						'migration_invalid',
-						'admission',
-						`a migration may not create a schema: ${schemas.map((row) => row.name).join(', ')}`
-					);
-				const last = keys.at(-1) ?? '';
-				prefixImages.delete(last);
-				if (prefixImages.size >= 4) prefixImages.delete(prefixImages.keys().next().value ?? '');
-				prefixImages.set(last, yield* PgliteDb.dump(pg));
-			}
 			// One script, not one transaction per statement: the declared schema is hundreds of statements.
 			const expected = yield* definitionsOf(
 				[...declared, ...native.flatMap((object) => object.create)]
 					.map((text) => `${text.trim().replace(/;$/, '')};`)
 					.join('\n')
 			);
-			let actual = prefixes.get(files.length) ?? [];
+			let actual = prefixes.at(-1) ?? [];
+			const held = heldLines(prefixes);
 			const statements = [...declared, ...native.flatMap((object) => object.create)];
 			const bodies =
-				heldLines === undefined
-					? []
-					: [...runtimeFunctions(heldLines, actual, expected, statements)];
+				held === undefined ? [] : [...runtimeFunctions(held, actual, expected, statements)];
 			if (bodies.length > 0)
 				bodies.push(
 					...(yield* history_schema_objects(next.tables, next.currency)).flatMap(
 						(object) => object.create
 					)
 				);
-			if (heldLines !== undefined)
+			if (held !== undefined)
 				bodies.push(
 					...derivedColumns(
-						heldLines,
+						held,
 						actual,
 						expected,
 						next,
 						yield* schema_objects(next).pipe(Effect.mapError(from_store))
 					),
-					...runtimeTriggers(heldLines, actual, expected, statements)
+					...runtimeTriggers(held, actual, expected, statements)
 				);
 			// a check passing here would cache this proof, and the next build would skip generating what the runtime needs
 			if (mode.kind === 'verify' && bodies.length > 0)
@@ -623,7 +773,7 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 					'this Fuselage release changed runtime functions, triggers or derived columns the migrations do not hold yet; run fuselage build to generate the next migration'
 				);
 			if (bodies.length > 0) {
-				const name = `${String(files.length + 1).padStart(4, '0')}_runtime_functions.sql`;
+				const name = `${String(retired.length + files.length + 1).padStart(4, '0')}_runtime_functions.sql`;
 				if (yield* fs.exists(path.join(directory, name)))
 					return yield* FuselageError.make(
 						'migration_changed',
@@ -637,108 +787,33 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 				yield* check_file(file).pipe(Effect.mapError(from_store));
 				generatedFiles.push([path.join(directory, name), file.sql]);
 				files.push(file);
-				const { db } = yield* replay;
+				const db = yield* database;
 				yield* db.write({ text: file.sql, params: [] });
-				actual = migration_lines(yield* db.rows(IntrospectRow, inspect), true, true);
-				prefixes.set(files.length, actual);
-				physical[name] = physical_hash(actual);
-				definitions[name] = actual;
+				actual = migration_lines(
+					yield* db.rows(IntrospectRow, { text: INTROSPECT, params: [] }),
+					true,
+					true
+				);
+				lines.set(name, actual);
+				rememberLines(prefixKeys(chain()).at(-1) ?? '', actual);
 			}
-			const receipts: SquashReceipt[] = [];
-			for (const receipt of oldLock?.squashes ?? []) {
-				const file = squashes.find((file) => file.name === receipt.file);
-				if (file === undefined)
-					return yield* FuselageError.make(
-						'migration_changed',
-						'admission',
-						`${receipt.file} is missing`
-					);
-				const lines = yield* definitionsOf(file.sql);
-				const verified = yield* verify_squash(
-					files.slice(0, receipt.replaces.length),
-					file,
-					prefixes.get(receipt.replaces.length) ?? [],
-					lines
-				).pipe(Effect.mapError(from_store));
-				if (canonical(verified) !== canonical(receipt))
-					return yield* FuselageError.make(
-						'migration_changed',
-						'admission',
-						`${receipt.file}: a retained squash receipt changed; create a new squash instead`
-					);
-				receipts.push(verified);
-				physical[file.name] = verified.proof;
-				definitions[file.name] = lines;
-			}
-			let archived: SquashReceipt | undefined;
-			if (squash !== undefined) {
-				const prefix: MigrationFile[] = [];
-				for (const file of files) {
-					const checked = yield* Effect.result(check_squash_sources([...prefix, file]));
-					if (Result.isFailure(checked)) {
-						if (prefix.length === 0) return yield* from_store(checked.failure);
-						break;
-					}
-					prefix.push(file);
-				}
-				const complete = prefix.length === files.length;
-				const tables = Object.keys(next.tables);
-				if (
-					complete &&
-					tables.length > 0 &&
-					(yield* (yield* replay).db.value(Schema.Boolean, {
-						text: `select ${tables.map((table) => `exists(select 1 from ${q(table)})`).join(' or ')}`,
-						params: []
-					}))
-				)
-					return yield* FuselageError.make(
-						'migration_invalid',
-						'admission',
-						'a squash cannot replace history that creates rows; schema equality does not prove data equivalence'
-					);
-				const slug = `squash_${squash}_${archive_of(prefix).slice(0, 12)}`
-					.replace(/[^a-z0-9]+/gi, '_')
-					.replace(/^_+|_+$/g, '')
-					.toLowerCase();
-				// A procedural/data suffix stays byte-for-byte. Replay the DDL prefix to preserve its historical definitions.
-				const proposed: MigrationFile = complete
-					? (yield* generate_squash(prefix, next, { name: squash }, migration_objects).pipe(
-							Effect.catchTag('StoreError', (e) => Effect.fail(from_store(e)))
-						)).file
-					: {
-							name: `${String(prefix.length).padStart(4, '0')}_${slug}.sql`,
-							sql: `-- Verified replay of ${prefix.length} immutable schema migration files.\n\n${prefix.map((file) => file.sql).join('\n\n')}`
-						};
-				const destination = path.join(directory, 'squashes', proposed.name);
-				yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
-				const file = (yield* fs.exists(destination))
-					? { name: proposed.name, sql: yield* fs.readFileString(destination) }
-					: proposed;
-				if (!(yield* fs.exists(destination))) yield* fs.writeFileString(destination, file.sql);
-				const lines = yield* definitionsOf(file.sql);
-				archived = yield* verify_squash(
-					prefix,
-					file,
-					prefixes.get(prefix.length) ?? [],
-					lines
-				).pipe(Effect.mapError(from_store));
-				definitions[file.name] = lines;
-				const existing = receipts.find((receipt) => receipt.file === archived?.file);
-				if (existing !== undefined && canonical(existing) !== canonical(archived))
-					return yield* FuselageError.make(
-						'migration_changed',
-						'admission',
-						`${file.name}: a retained squash never changes`
-					);
-				if (existing === undefined) receipts.push(archived);
-				physical[file.name] = archived.proof;
+			// a retired file's SQL can prove nothing again: its hash stays as the last lock had it
+			const physical: Record<string, string> = {};
+			for (const name of [
+				'',
+				...[...retired, ...files].map((file) => file.name),
+				...receipts.map((receipt) => receipt.file)
+			]) {
+				const left = lines.get(name);
+				const hash = left === undefined ? heldLock?.physical?.[name] : physical_hash(left);
+				if (hash !== undefined) physical[name] = hash;
 			}
 			const lock = yield* verify(files, snapshot, next, actual, expected, {
 				physical,
 				...(receipts.length === 0 ? {} : { squashes: receipts })
 			}).pipe(Effect.mapError(from_store));
 			if (isFullManifest(manifest)) {
-				const proofErrors = yield* proveCompiledQueries((yield* replay).db, manifest);
+				const proofErrors = yield* proveCompiledQueries(yield* database, manifest);
 				if (proofErrors.length > 0)
 					return yield* FuselageError.make(
 						'schema',
@@ -746,61 +821,52 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 						proofErrors.map((e) => `${e.code} ${e.message}`).join('\n')
 					);
 			}
-			return { lock, archived, definitions };
+			return lock;
 		}).pipe(Effect.provide(Pristine.layer))
 	);
 	if (
 		mode.kind === 'verify' &&
-		canonical(yield* read_lock(proof.lock).pipe(Effect.mapError(from_store))) !== canonical(oldLock)
+		canonical(yield* read_lock(proof).pipe(Effect.mapError(from_store))) !== canonical(oldLock)
 	)
 		return yield* FuselageError.make(
 			'migration_changed',
 			'admission',
 			'migration replay proofs changed; run fuselage build and review migrations.lock.json'
 		);
-	if (mode.kind === 'verify') {
-		if (canonical(heldPhysical) !== canonical(proof.definitions))
-			return yield* FuselageError.make(
-				'migration_changed',
-				'admission',
-				'migration physical definitions changed; run fuselage build and review physical.json'
-			);
-	}
 	if (mode.kind === 'generate') {
-		if (proof.archived !== undefined) {
-			const archive = path.join(directory, 'archive', proof.archived.archive);
-			yield* fs.makeDirectory(archive, { recursive: true });
-			for (const file of files.slice(0, proof.archived.replaces.length)) {
-				const destination = path.join(archive, file.name);
-				if (yield* fs.exists(destination)) {
-					if (sha256_hex(yield* fs.readFileString(destination)) !== checksum_of(file))
-						return yield* FuselageError.make(
-							'migration_changed',
-							'admission',
-							`${file.name}: an existing archive never changes`
-						);
-				} else yield* fs.writeFileString(destination, file.sql);
-			}
-		}
 		yield* fs.makeDirectory(directory, { recursive: true });
 		for (const [file, text] of generatedFiles) yield* fs.writeFileString(file, text);
-		yield* fs.writeFileString(physicalFile, physical_definitions_of(proof.definitions));
-		yield* fs.writeFileString(lockFile, proof.lock);
-		// Only remove redundant source copies once immutable archived bytes and their verified receipt are durable.
-		if (proof.archived !== undefined)
-			for (const file of files.slice(0, proof.archived.replaces.length)) {
-				const source = path.join(directory, file.name);
-				if (yield* fs.exists(source)) {
-					if (sha256_hex(yield* fs.readFileString(source)) !== checksum_of(file))
-						return yield* FuselageError.make(
-							'migration_changed',
-							'admission',
-							`${file.name} changed during squash; its source copy was preserved`
-						);
-					yield* fs.remove(source);
-				}
+		const baselines = path.join(directory, 'squashes');
+		if (squashed !== undefined) {
+			yield* fs.makeDirectory(baselines, { recursive: true });
+			yield* fs.writeFileString(
+				path.join(baselines, squashed.baseline.name),
+				squashed.baseline.sql
+			);
+		}
+		yield* fs.writeFileString(lockFile, proof);
+		// Only once the baseline and its receipt are written does the SQL they retire go.
+		if (squashed !== undefined) {
+			for (const { name, checksum } of retired) {
+				const source = path.join(directory, name);
+				if (!(yield* fs.exists(source))) continue;
+				if (sha256_hex(yield* fs.readFileString(source)) !== checksum)
+					return yield* FuselageError.make(
+						'migration_changed',
+						'admission',
+						`${name} changed during squash; its source copy was preserved`
+					);
+				yield* fs.remove(source);
 			}
+			for (const name of yield* fs.readDirectory(baselines))
+				if (name !== squashed.baseline.name) yield* fs.remove(path.join(baselines, name));
+			yield* fs.remove(path.join(directory, 'archive'), { recursive: true, force: true });
+		}
+		// An earlier release committed the definitions here; a changed history leaves that copy stale, and nothing reads it.
+		if (generatedFiles.length > 0 || squashed !== undefined)
+			yield* fs.remove(path.join(directory, 'physical.json'), { force: true });
 	}
+	yield* derive_definitions(root);
 	yield* fs.makeDirectory(path.dirname(cache), { recursive: true });
 	yield* fs.writeFileString(cache, key);
 });

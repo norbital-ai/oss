@@ -15,6 +15,7 @@ import { service } from '../../../services/convert/src/server.ts';
 import { ConversionFailed } from '../../../services/convert/src/convert.ts';
 import type { Json } from '../src/decl/values.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
+import { required } from './support/required.ts';
 
 const manifest = Result.getOrThrow(
 	decode_projected_manifest({
@@ -63,10 +64,6 @@ export default { automation: { make: { body: function* ({ options }, ctx) {
 		: { kind: error.kind, message: error.message })));
 } } } };`);
 
-const required = <A>(value: A | null | undefined): A => {
-	if (value === null || value === undefined) throw new Error('Missing conversion fixture value');
-	return value;
-};
 type Call = Parameters<Convert['Service']['convert']>;
 const fake = (targets: Convert['Service']['targets'], calls: Call[] = []): Convert['Service'] => ({
 	targets,

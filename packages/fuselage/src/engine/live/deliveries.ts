@@ -166,7 +166,9 @@ export const syncAt = Effect.fn('Live.syncAt')(function* (
 		for (const key of of(c)) {
 			const [model, id] = key.split('\u0000');
 			if (model === undefined || id === undefined || wanted.get(model)?.has(id) !== true) continue;
-			concerning.set(key, [...(concerning.get(key) ?? []), c]);
+			const own = concerning.get(key);
+			if (own === undefined) concerning.set(key, [c]);
+			else own.push(c);
 		}
 	// one statement: the deliveries of the records (each connection of each sync, by its key), the rows the flush holds
 	// no image of, and its snapshot

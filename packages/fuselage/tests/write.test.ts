@@ -10,11 +10,8 @@ import type { Json } from '../src/decl/values.ts';
 import { minter } from '../src/engine/write/sql.ts';
 import { manifest, member, NOW, TODAY } from './write-fixture.ts';
 import * as q from './query.fixture.ts';
+import { required } from './support/required.ts';
 
-const required = <A>(value: A | undefined): A => {
-	if (value === undefined) throw new Error('Missing write fixture value.');
-	return value;
-};
 const cat = catalog_of(manifest);
 const create = layerSel(
 	manifest,

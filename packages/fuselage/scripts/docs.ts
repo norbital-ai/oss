@@ -109,6 +109,8 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 			'disclosure_slide',
 			'motion_duration',
 			'snappy_spring',
+			'DISCLOSURE_DURATION',
+			'DISCLOSURE_EASING',
 			'create_selection',
 			'create_roving_focus',
 			'create_focus_recovery',

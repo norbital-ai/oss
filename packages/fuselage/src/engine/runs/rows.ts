@@ -14,6 +14,10 @@ import { FuselageError } from '../../protocol/errors.ts';
 import { RunsRead, type ReadIR } from '../../protocol/reads.ts';
 import { RunAttempt, RunError } from './attempt.ts';
 
+/** SQL: whether a run is in one of `states` (`TAKES`); `alias` is its row's, with the dot. */
+export const inState = (states: readonly RunState[], alias = ''): string =>
+	`${alias}state IN (${states.map((state) => `'${state}'`).join(', ')})`;
+
 /** A queued or running run still owns work; only its eventual settlement completes a watcher. */
 export const runPending = (state: string): boolean => state === 'queued' || state === 'running';
 

@@ -50,7 +50,6 @@ import {
 import type { EngineManifest } from '../manifest.ts';
 import { Ai, Files, Images, Logs } from '../ports.ts';
 import { enqueue, next_due, queue_writes, triggers_of, visitorTrigger } from '../runs/queue.ts';
-import { runPiece } from '../runs/rows.ts';
 import {
 	ChannelTriage as ChannelTriageTag,
 	Envoys,
@@ -64,6 +63,7 @@ import {
 } from '../services.ts';
 import { Chain } from '../write/sql.ts';
 import { is_auto_reply } from './status.ts';
+import { burstAction, holdable, settlement } from './triage.kernel.ts';
 import {
 	CHANNEL_HOLD_MAX_MS,
 	CHANNEL_TRIAGE,
@@ -85,8 +85,6 @@ import {
 
 const BATCH_LIMIT = 50;
 const EXCHANGE_MS = 10 * 60_000;
-
-type Action = 'respond' | 'wait' | 'ignore';
 
 const ENVOY_RELEVANCE = {
 	answer:
@@ -164,6 +162,10 @@ const answerable = (r: typeof UnsettledRow.Type): boolean =>
 	r.direction === 'inbound' &&
 	!(r.headers !== null && is_auto_reply(r.headers, r.subject ?? ''));
 
+/** Whether a message calls on the Envoy by itself: it names it, or replies to it. */
+const calls = (r: typeof UnsettledRow.Type): boolean =>
+	r.invocation === 'mention' || r.invocation === 'reply';
+
 const WindowRow = Schema.Struct({
 	role: Schema.NullOr(Schema.String),
 	sender: Schema.NullOr(Schema.String),
@@ -207,6 +209,24 @@ const settledByWords = (
 	return { letIn: new Set(settled('in')), out: settled('out') };
 };
 
+/** The Envoy a conversation's messages go to, and how it is reached there. */
+type Addressee = {
+	readonly conv: typeof ConvRow.Type;
+	readonly thread: string;
+	readonly group: boolean;
+	readonly email: boolean;
+	readonly handle: NonNullable<ReturnType<typeof conversationOf>>['handle'];
+	readonly envoy: string;
+	readonly spec: EnvoySpec;
+};
+/** A message as it was decided: who takes it, and whether it addressed the Envoy that does. */
+type Decided = {
+	readonly row: typeof UnsettledRow.Type;
+	readonly envoy: boolean;
+	readonly workspace: boolean;
+	readonly addressed: boolean;
+};
+
 type TriageConfig = {
 	readonly engine: {
 		readonly manifest: EngineManifest;
@@ -220,9 +240,6 @@ type TriageConfig = {
 	readonly announce: (at: string) => Effect.Effect<void>;
 	readonly typing?: (conversation: string, on: boolean) => Effect.Effect<void, unknown>;
 };
-
-const queuedRunWhere = (convParam: string) =>
-	`automation = '${CHANNEL_TRIAGE}' AND state = 'queued' AND input->>'conversation' = ${convParam}::text`;
 
 export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: TriageConfig) {
 	const { manifest: m, db } = cfg.engine;
@@ -278,7 +295,7 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		const proven = !email || first.authenticated === 'true';
 		const directory =
 			!group && proven && sender !== ''
-				? yield* directoryMatchesForHandles(db, m.workspace, handle, [sender], now)
+				? yield* directoryMatchesForHandles(db, m.workspace, conv.integration, handle, [sender], now)
 				: { members: [], teams: [] };
 		const candidates: EnvoyBindingCandidate[] = [];
 		for (const row of bindings) {
@@ -344,114 +361,25 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 	const fromVisitors = (
 		chain: Chain,
 		rows: readonly (typeof UnsettledRow.Type)[],
-		spec: NonNullable<ReturnType<typeof conversationOf>>
+		spec: NonNullable<ReturnType<typeof conversationOf>>,
+		instance: string
 	): string =>
 		rows.some((row) => row.direction === 'outbound')
 			? 'false'
 			: unknownSenders(
 					chain,
+					instance,
 					spec.handle,
 					rows.flatMap(({ sender, authenticated }) =>
 						sender === null || (spec.kind === 'email' && authenticated !== 'true') ? [] : [sender]
 					)
 				);
 
-	const commitOutcome = Effect.fn('ChannelTriage.commitOutcome')(function* (o: {
-		readonly conversation: string;
-		readonly now: string;
-		readonly ignoredIds: readonly string[];
-		readonly workspaceOnlyIds: readonly string[];
-		readonly workspaceDispatchIds: readonly string[];
-		readonly moreBacklog: boolean;
-		readonly clearQueuedRun?: boolean;
-		/** The rows this settles and their channel, when it may start work: whose work that is. */
-		readonly from?: readonly [
-			readonly (typeof UnsettledRow.Type)[],
-			NonNullable<ReturnType<typeof conversationOf>>
-		];
-	}) {
-		if (
-			o.ignoredIds.length === 0 &&
-			o.workspaceOnlyIds.length === 0 &&
-			o.workspaceDispatchIds.length === 0 &&
-			!o.moreBacklog &&
-			!o.clearQueuedRun
-		)
-			return;
-		const chain = new Chain();
-		const visitor = () => (o.from === undefined ? 'false' : fromVisitors(chain, ...o.from));
-		if (o.clearQueuedRun)
-			runPiece(
-				chain,
-				'flush',
-				`DELETE FROM sys_run WHERE ${queuedRunWhere(chain.p(o.conversation))}`
-			);
-		if (o.ignoredIds.length > 0)
-			messagePiece(
-				chain,
-				`UPDATE sys_message m SET state = NULL, addressed = false
-				 WHERE m.conversation = ${chain.p(o.conversation)}
-				   AND m.id IN (SELECT jsonb_array_elements_text(${chain.p(o.ignoredIds)}::jsonb))
-				   AND m.role IS NULL AND m.deleted_at IS NULL`
-			);
-		if (o.workspaceOnlyIds.length > 0)
-			messagePiece(
-				chain,
-				`UPDATE sys_message m SET state = NULL, addressed = true
-				 WHERE m.conversation = ${chain.p(o.conversation)}
-				   AND m.id IN (SELECT jsonb_array_elements_text(${chain.p(o.workspaceOnlyIds)}::jsonb))
-				   AND m.role IS NULL AND m.deleted_at IS NULL`
-			);
-		if (o.workspaceDispatchIds.length > 0 && createListeners.length > 0)
-			queue_writes(
-				chain,
-				createListeners,
-				`${chain.p(o.now)}::timestamptz`,
-				`(SELECT 'sys_message'::text AS c, t.id, 'create'::text AS op, NULL::jsonb AS o, to_jsonb(m) AS n FROM jsonb_array_elements_text(${chain.p(o.workspaceDispatchIds)}::jsonb) AS t(id) LEFT JOIN sys_message m ON m.id = t.id)`,
-				0,
-				{ visitor: visitor() }
-			);
-		if (o.moreBacklog)
-			enqueue(
-				chain,
-				{
-					select: `SELECT '${CHANNEL_TRIAGE}'::text AS automation,
-					 jsonb_build_object('conversation', ${chain.p(o.conversation)}::text) AS input,
-					 ${chain.p(o.now)}::timestamptz AS due_at,
-					 ${chain.p(triageKey(o.conversation))}::text AS key,
-					 'schedule'::text AS cause, 0 AS depth, ${visitorTrigger(`${chain.p(o.now)}::text`, visitor())} AS trigger`
-				},
-				{ conflict: 'keep' }
-			);
-		const result = yield* nativeCommit(
-			db.write,
-			cfg.engine.live.publish,
-			chain,
-			SettledCommit,
-			`${next_due(chain)}::text AS due`
-		);
-		if (result.due !== null) yield* cfg.announce(result.due);
-	});
-
-	const dispatchEnvoy = Effect.fn('ChannelTriage.dispatchEnvoy')(function* (o: {
-		readonly conv: typeof ConvRow.Type;
-		readonly thread: string;
-		readonly group: boolean;
-		readonly email: boolean;
-		readonly handle: ReturnType<typeof conversationOf> extends infer C
-			? C extends { readonly handle: infer H }
-				? H
-				: never
-			: never;
-		readonly envoy: string;
-		readonly spec: EnvoySpec;
-		readonly rows: readonly {
-			readonly row: typeof UnsettledRow.Type;
-			readonly addressed: boolean;
-		}[];
-	}) {
-		if (o.rows.length === 0) return;
-		const batchRows: EnvoyBatchRow[] = o.rows.map(({ row, addressed }) => ({
+	const admitToEnvoy = Effect.fn('ChannelTriage.admitToEnvoy')(function* (
+		o: Addressee,
+		rows: readonly Decided[]
+	) {
+		const batchRows: EnvoyBatchRow[] = rows.map(({ row, addressed }) => ({
 			id: row.id,
 			sender: row.sender ?? '',
 			sender_name: row.sender_name,
@@ -473,6 +401,95 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 			rows: batchRows
 		});
 		if (result.queued) yield* startTurn(o.conv.id);
+	});
+
+	/** Messages the listeners were told of whose admission then failed: they still wait, and are told of no more. */
+	const told = new Set<string>();
+	/**
+	 * The one way messages leave triage. One commit settles those decided for the history or the listeners alone, tells the
+	 * listeners, and queues a run for what a full read did not reach; the Envoy's admission, which settles its own, follows.
+	 */
+	const settle = Effect.fn('ChannelTriage.settle')(function* (o: {
+		readonly conversation: string;
+		readonly now: string;
+		readonly rows: readonly Decided[];
+		/** Whether the read these came from was full, and how many of its messages settle later. */
+		readonly read: { readonly full: boolean; readonly left: number };
+		readonly to?: Addressee | undefined;
+		/** The rows that may start work, their channel and its instance: whose work that is. */
+		readonly from?: readonly [
+			readonly (typeof UnsettledRow.Type)[],
+			NonNullable<ReturnType<typeof conversationOf>>,
+			string
+		];
+	}) {
+		const plan = settlement(
+			o.rows.map(({ row, envoy, workspace }) => ({ id: row.id, envoy, workspace })),
+			told,
+			o.read
+		);
+		if (
+			plan.ignored.length > 0 ||
+			plan.workspace.length > 0 ||
+			plan.tells.length > 0 ||
+			plan.continues
+		) {
+			const chain = new Chain();
+			const visitor = () => (o.from === undefined ? 'false' : fromVisitors(chain, ...o.from));
+			if (plan.ignored.length > 0)
+				messagePiece(
+					chain,
+					`UPDATE sys_message m SET state = NULL, addressed = false
+					 WHERE m.conversation = ${chain.p(o.conversation)}
+					   AND m.id IN (SELECT jsonb_array_elements_text(${chain.p(plan.ignored)}::jsonb))
+					   AND m.role IS NULL AND m.deleted_at IS NULL`
+				);
+			if (plan.workspace.length > 0)
+				messagePiece(
+					chain,
+					`UPDATE sys_message m SET state = NULL, addressed = true
+					 WHERE m.conversation = ${chain.p(o.conversation)}
+					   AND m.id IN (SELECT jsonb_array_elements_text(${chain.p(plan.workspace)}::jsonb))
+					   AND m.role IS NULL AND m.deleted_at IS NULL`
+				);
+			if (plan.tells.length > 0)
+				queue_writes(
+					chain,
+					createListeners,
+					`${chain.p(o.now)}::timestamptz`,
+					`(SELECT 'sys_message'::text AS c, t.id, 'create'::text AS op, NULL::jsonb AS o, to_jsonb(m) AS n FROM jsonb_array_elements_text(${chain.p(plan.tells)}::jsonb) AS t(id) LEFT JOIN sys_message m ON m.id = t.id)`,
+					0,
+					{ visitor: visitor() }
+				);
+			if (plan.continues)
+				enqueue(
+					chain,
+					{
+						select: `SELECT '${CHANNEL_TRIAGE}'::text AS automation,
+						 jsonb_build_object('conversation', ${chain.p(o.conversation)}::text) AS input,
+						 ${chain.p(o.now)}::timestamptz AS due_at,
+						 ${chain.p(triageKey(o.conversation))}::text AS key,
+						 'schedule'::text AS cause, 0 AS depth, ${visitorTrigger(`${chain.p(o.now)}::text`, visitor())} AS trigger`
+					},
+					{ conflict: 'keep' }
+				);
+			const result = yield* nativeCommit(
+				db.write,
+				cfg.engine.live.publish,
+				chain,
+				SettledCommit,
+				`${next_due(chain)}::text AS due`
+			);
+			for (const id of [...plan.ignored, ...plan.workspace]) told.delete(id);
+			for (const id of plan.tells) if (plan.envoy.includes(id)) told.add(id);
+			if (result.due !== null) yield* cfg.announce(result.due);
+		}
+		if (o.to === undefined || plan.envoy.length === 0) return;
+		yield* admitToEnvoy(
+			o.to,
+			o.rows.filter(({ envoy }) => envoy)
+		);
+		for (const id of plan.envoy) told.delete(id);
 	});
 
 	const loadState = Effect.fn('ChannelTriage.loadState')(function* (conversation: string) {
@@ -571,10 +588,27 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		};
 	});
 
+	/** A message kept in the history: nobody takes it. */
+	const unheard = (row: typeof UnsettledRow.Type): Decided => ({
+		row,
+		envoy: false,
+		workspace: false,
+		addressed: false
+	});
+	/** Where a message goes without a decision: to the Envoy when it is addressed, and to the workspace's listeners. */
+	const byRule = (row: typeof UnsettledRow.Type, to: Addressee | undefined): Decided => ({
+		row,
+		envoy:
+			to !== undefined &&
+			answerable(row) &&
+			(!to.group || to.email || to.spec.group_messages === 'all' || calls(row)),
+		workspace: hasWorkspace,
+		addressed: true
+	});
+
 	/** Deterministic flush: settles every unsettled channel row without waiting on System 1. */
 	const flushDeterministic = Effect.fn('ChannelTriage.flushDeterministic')(function* (
-		conversation: string,
-		clearQueuedRun: boolean
+		conversation: string
 	) {
 		const now = yield* cfg.clock;
 		const [convs, unsettledRes, bindingRes] = yield* db.read([
@@ -619,30 +653,11 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		const conv = (yield* decode(ConvRow, convs?.rows ?? []))[0];
 		const allUnsettled = yield* decode(UnsettledRow, unsettledRes?.rows ?? []);
 		const bindings = yield* decode(BindingRow, bindingRes?.rows ?? []);
-		if (conv === undefined || conv.status === 'stopped' || allUnsettled.length === 0) {
-			if (clearQueuedRun)
-				yield* commitOutcome({
-					conversation,
-					now,
-					ignoredIds: [],
-					workspaceOnlyIds: [],
-					workspaceDispatchIds: [],
-					moreBacklog: false,
-					clearQueuedRun: true
-				});
-			return;
-		}
+		if (conv === undefined || conv.status === 'stopped' || allUnsettled.length === 0) return;
+		const read = { full: allUnsettled.length >= BATCH_LIMIT, left: 0 };
 		const classifier = yield* classifier_of(conv.classifier);
 		if (!classifier.enabled) {
-			yield* commitOutcome({
-				conversation,
-				now,
-				ignoredIds: allUnsettled.map((r) => r.id),
-				workspaceOnlyIds: [],
-				workspaceDispatchIds: [],
-				moreBacklog: false,
-				clearQueuedRun
-			});
+			yield* settle({ conversation, now, rows: allUnsettled.map(unheard), read });
 			return;
 		}
 		const { out } = settledByWords(classifier, allUnsettled, true),
@@ -652,83 +667,42 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		if (def === undefined || convSpec === undefined) return;
 		const group = conv.kind === 'group';
 		const email = convSpec.kind === 'email';
-		const liveInbound = unsettled.filter(answerable);
 		const matchedEnvoy = yield* resolveEnvoy(
 			conv,
 			bindings,
-			liveInbound,
+			unsettled.filter(answerable),
 			group,
 			email,
 			convSpec.handle,
 			now
 		);
-		const keptEnvoy: { readonly row: typeof UnsettledRow.Type; readonly addressed: boolean }[] = [];
-		const keptEnvoyIds = new Set<string>();
-		if (matchedEnvoy !== undefined && conv.thread !== null) {
-			for (const row of liveInbound) {
-				const trigger = row.invocation === 'mention' || row.invocation === 'reply';
-				const addressed = !group || email || matchedEnvoy.spec.group_messages === 'all' || trigger;
-				if (addressed) {
-					keptEnvoy.push({ row, addressed: true });
-					keptEnvoyIds.add(row.id);
-				}
-			}
-		}
-		const workspaceDispatchIds = hasWorkspace ? unsettled.map((r) => r.id) : [];
-		const workspaceOnlyIds = workspaceDispatchIds.filter((id) => !keptEnvoyIds.has(id));
-		const ignoredIds = [
-			...out,
-			...unsettled.filter((r) => !keptEnvoyIds.has(r.id) && !hasWorkspace).map((r) => r.id)
-		];
-		yield* commitOutcome({
+		const to: Addressee | undefined =
+			matchedEnvoy === undefined || conv.thread === null
+				? undefined
+				: { conv, thread: conv.thread, group, email, handle: convSpec.handle, ...matchedEnvoy };
+		yield* settle({
 			conversation,
 			now,
-			ignoredIds,
-			workspaceOnlyIds,
-			workspaceDispatchIds,
-			moreBacklog: allUnsettled.length >= BATCH_LIMIT,
-			clearQueuedRun,
-			from: [unsettled, convSpec]
+			rows: allUnsettled.map((r) => (out.includes(r.id) ? unheard(r) : byRule(r, to))),
+			read,
+			to,
+			from: [unsettled, convSpec, conv.integration]
 		});
-		if (keptEnvoy.length > 0 && matchedEnvoy !== undefined && conv.thread !== null)
-			yield* dispatchEnvoy({
-				conv,
-				thread: conv.thread,
-				group,
-				email,
-				handle: convSpec.handle,
-				envoy: matchedEnvoy.envoy,
-				spec: matchedEnvoy.spec,
-				rows: keptEnvoy
-			});
 	});
 
 	const decide = Effect.fn('ChannelTriage.decide')(function* (conversation: string, ran: boolean) {
 		const now = yield* cfg.clock;
 		const { conv, unsettled: arrived, windowed, bindings, last } = yield* loadState(conversation);
-		if (conv === undefined || conv.status === 'stopped' || arrived.length === 0) {
-			yield* commitOutcome({
-				conversation,
-				now,
-				ignoredIds: [],
-				workspaceOnlyIds: [],
-				workspaceDispatchIds: [],
-				moreBacklog: false,
-				clearQueuedRun: true
-			});
+		if (conv === undefined || conv.status === 'stopped' || arrived.length === 0)
 			return { pending: 0 };
-		}
-		const moreBacklog = arrived.length >= BATCH_LIMIT;
+		const full = arrived.length >= BATCH_LIMIT;
 		const classifier = yield* classifier_of(conv.classifier);
 		if (!classifier.enabled) {
-			yield* commitOutcome({
+			yield* settle({
 				conversation,
 				now,
-				ignoredIds: arrived.map((r) => r.id),
-				workspaceOnlyIds: [],
-				workspaceDispatchIds: [],
-				moreBacklog,
-				clearQueuedRun: true
+				rows: arrived.map(unheard),
+				read: { full, left: 0 }
 			});
 			return { action: 'disabled' };
 		}
@@ -745,13 +719,11 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		);
 		const allUnsettled = arrived.filter((r) => !out.includes(r.id));
 		if (out.length > 0)
-			yield* commitOutcome({
+			yield* settle({
 				conversation,
 				now,
-				ignoredIds: out,
-				workspaceOnlyIds: [],
-				workspaceDispatchIds: [],
-				moreBacklog: moreBacklog && allUnsettled.length === 0
+				rows: arrived.filter((r) => out.includes(r.id)).map(unheard),
+				read: { full, left: allUnsettled.length }
 			});
 		if (allUnsettled.length === 0) return { action: 'ignore', words: true };
 
@@ -766,100 +738,60 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 			now
 		);
 		if (!hasWorkspace && matchedEnvoy === undefined) {
-			yield* commitOutcome({
+			yield* settle({
 				conversation,
 				now,
-				ignoredIds: allUnsettled.map((r) => r.id),
-				workspaceOnlyIds: [],
-				workspaceDispatchIds: [],
-				moreBacklog,
-				clearQueuedRun: true
+				rows: allUnsettled.map(unheard),
+				read: { full, left: 0 }
 			});
 			return { action: 'ambient' };
 		}
+		const to: Addressee | undefined =
+			matchedEnvoy === undefined || conv.thread === null
+				? undefined
+				: { conv, thread: conv.thread, group, email, handle: convSpec.handle, ...matchedEnvoy };
 
 		// Active Envoy turn steering fast-path: live inbound DM or group mention/reply steers immediately with 0 hold.
 		let unsettled = allUnsettled;
-		if (conv.status === 'running' && matchedEnvoy !== undefined && !email && conv.thread !== null) {
+		if (conv.status === 'running' && to !== undefined && !email) {
 			const steering: (typeof UnsettledRow.Type)[] = [];
 			const rest: (typeof UnsettledRow.Type)[] = [];
 			for (const r of unsettled) {
-				const trigger = r.invocation === 'mention' || r.invocation === 'reply';
-				if (r.origin === 'live' && r.direction === 'inbound' && (!group || trigger))
+				if (r.origin === 'live' && r.direction === 'inbound' && (!group || calls(r)))
 					steering.push(r);
 				else rest.push(r);
 			}
 			if (steering.length > 0) {
-				if (hasWorkspace)
-					yield* commitOutcome({
-						conversation,
-						now,
-						ignoredIds: [],
-						workspaceOnlyIds: [],
-						workspaceDispatchIds: steering.map((r) => r.id),
-						moreBacklog: false,
-						from: [steering, convSpec]
-					});
-				yield* dispatchEnvoy({
-					conv,
-					thread: conv.thread,
-					group,
-					email,
-					handle: convSpec.handle,
-					envoy: matchedEnvoy.envoy,
-					spec: matchedEnvoy.spec,
-					rows: steering.map((row) => ({ row, addressed: true }))
+				yield* settle({
+					conversation,
+					now,
+					rows: steering.map((row) => ({
+						row,
+						envoy: true,
+						workspace: hasWorkspace,
+						addressed: true
+					})),
+					read: { full, left: rest.length },
+					to,
+					from: [steering, convSpec, conv.integration]
 				});
 				if (rest.length === 0) return { action: 'steer', count: steering.length };
 				unsettled = rest;
 			}
 		}
 
-		const isEnvoyCandidate = (r: typeof UnsettledRow.Type) =>
-			matchedEnvoy !== undefined && conv.thread !== null && answerable(r);
+		const isEnvoyCandidate = (r: typeof UnsettledRow.Type) => to !== undefined && answerable(r);
 
 		// Deterministic path when System 1 is not bound.
 		if (cfg.ai === undefined) {
-			const keptEnvoy: { readonly row: typeof UnsettledRow.Type; readonly addressed: boolean }[] =
-				[];
-			const keptEnvoyIds = new Set<string>();
-			if (matchedEnvoy !== undefined && conv.thread !== null) {
-				for (const r of unsettled) {
-					if (!isEnvoyCandidate(r)) continue;
-					const trigger = r.invocation === 'mention' || r.invocation === 'reply';
-					const addressed =
-						!group || email || matchedEnvoy.spec.group_messages === 'all' || trigger;
-					if (addressed) {
-						keptEnvoy.push({ row: r, addressed: true });
-						keptEnvoyIds.add(r.id);
-					}
-				}
-			}
-			const workspaceDispatchIds = hasWorkspace ? unsettled.map((r) => r.id) : [];
-			const workspaceOnlyIds = workspaceDispatchIds.filter((id) => !keptEnvoyIds.has(id));
-			const ignoredIds = unsettled
-				.filter((r) => !keptEnvoyIds.has(r.id) && !hasWorkspace)
-				.map((r) => r.id);
-			yield* commitOutcome({
+			yield* settle({
 				conversation,
 				now,
-				ignoredIds,
-				workspaceOnlyIds,
-				workspaceDispatchIds,
-				moreBacklog,
-				from: [unsettled, convSpec]
+				rows: unsettled.map((r) => byRule(r, to)),
+				read: { full, left: 0 },
+				to,
+				from: [unsettled, convSpec, conv.integration]
 			});
-			if (keptEnvoy.length > 0 && matchedEnvoy !== undefined && conv.thread !== null)
-				yield* dispatchEnvoy({
-					conv,
-					thread: conv.thread,
-					group,
-					email,
-					handle: convSpec.handle,
-					envoy: matchedEnvoy.envoy,
-					spec: matchedEnvoy.spec,
-					rows: keptEnvoy
-				});
 			return { action: 'respond', throttled: false };
 		}
 
@@ -878,22 +810,18 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		const continues = unsettled.map((r) =>
 			isEnvoyCandidate(r) ? (unbroken &&= r.sender === exchange?.partner) : false
 		);
-		const envoyTriggerAny = unsettled.some(
-			(r) => isEnvoyCandidate(r) && (r.invocation === 'mention' || r.invocation === 'reply')
-		);
+		const envoyTriggerAny = unsettled.some((r) => isEnvoyCandidate(r) && calls(r));
 		const envoyAddressed = unsettled.map((r, i) => {
 			if (!isEnvoyCandidate(r)) return false;
 			if (!group || email || matchedEnvoy?.spec.group_messages === 'all') return true;
 			return (
 				letIn.has(r.id) ||
-				r.invocation === 'mention' ||
-				r.invocation === 'reply' ||
+				calls(r) ||
 				(assistant !== undefined && names(r.text, assistant)) ||
 				continues[i] === true
 			);
 		});
-		const envoyCandidates = unsettled.filter(isEnvoyCandidate);
-		const hasEnvoyCandidates = envoyCandidates.length > 0;
+		const hasEnvoyCandidates = unsettled.some(isEnvoyCandidate);
 		/** Whether the guidance is asked about it, for the Envoy. */
 		const byGuidance = (r: typeof UnsettledRow.Type) =>
 			guidance !== undefined && isEnvoyCandidate(r) && !letIn.has(r.id);
@@ -902,37 +830,30 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 			hasEnvoyCandidates &&
 			(envoyTriggerAny || unsettled.every((r, i) => !isEnvoyCandidate(r) || envoyAddressed[i]));
 
+		/** With no listeners and nothing to ask, the Envoy takes all it may answer. */
+		const answerCandidates = settle({
+			conversation,
+			now,
+			rows: unsettled.map((row) => ({
+				row,
+				envoy: isEnvoyCandidate(row),
+				workspace: false,
+				addressed: true
+			})),
+			read: { full, left: 0 },
+			to,
+			from: [unsettled, convSpec, conv.integration]
+		});
+
 		// Direct group mention/name/exchange-continuity for Envoy with no workspace listeners: answer immediately (0 System 1 calls).
 		if (
 			group &&
 			hasEnvoyCandidates &&
 			!hasWorkspace &&
 			!envoyNeedsGuidance &&
-			allEnvoyNamedOrTriggered &&
-			matchedEnvoy !== undefined &&
-			conv.thread !== null
+			allEnvoyNamedOrTriggered
 		) {
-			const keptEnvoyIds = new Set(envoyCandidates.map((r) => r.id));
-			const ignoredIds = unsettled.filter((r) => !keptEnvoyIds.has(r.id)).map((r) => r.id);
-			yield* commitOutcome({
-				conversation,
-				now,
-				ignoredIds,
-				workspaceOnlyIds: [],
-				workspaceDispatchIds: [],
-				moreBacklog,
-				from: [unsettled, convSpec]
-			});
-			yield* dispatchEnvoy({
-				conv,
-				thread: conv.thread,
-				group,
-				email,
-				handle: convSpec.handle,
-				envoy: matchedEnvoy.envoy,
-				spec: matchedEnvoy.spec,
-				rows: envoyCandidates.map((row) => ({ row, addressed: true }))
-			});
+			yield* answerCandidates;
 			return { action: 'respond', named: true };
 		}
 
@@ -941,33 +862,16 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 			(email ||
 				(group && matchedEnvoy?.spec.group_messages !== 'all' && !allEnvoyNamedOrTriggered));
 		const workspaceNeedsFilter = hasWorkspace;
-		const holdable =
-			!ran && !email && conv.status !== 'running' && unsettled.some((r) => r.origin === 'live');
+		const mayHold = holdable({
+			held: ran,
+			email,
+			running: conv.status === 'running',
+			live: unsettled.some((r) => r.origin === 'live')
+		});
 
 		// Nothing left to ask System 1 (e.g. Envoy DM after hold is spent, or automatic mail with no workspace listeners).
-		if (!envoyNeedsFilter && !envoyNeedsGuidance && !workspaceNeedsFilter && !holdable) {
-			const keptEnvoyIds = new Set(envoyCandidates.map((r) => r.id));
-			const ignoredIds = unsettled.filter((r) => !keptEnvoyIds.has(r.id)).map((r) => r.id);
-			yield* commitOutcome({
-				conversation,
-				now,
-				ignoredIds,
-				workspaceOnlyIds: [],
-				workspaceDispatchIds: [],
-				moreBacklog,
-				from: [unsettled, convSpec]
-			});
-			if (hasEnvoyCandidates && matchedEnvoy !== undefined && conv.thread !== null)
-				yield* dispatchEnvoy({
-					conv,
-					thread: conv.thread,
-					group,
-					email,
-					handle: convSpec.handle,
-					envoy: matchedEnvoy.envoy,
-					spec: matchedEnvoy.spec,
-					rows: envoyCandidates.map((row) => ({ row, addressed: true }))
-				});
+		if (!envoyNeedsFilter && !envoyNeedsGuidance && !workspaceNeedsFilter && !mayHold) {
+			yield* answerCandidates;
 			return { action: 'respond', bound: true };
 		}
 
@@ -1046,7 +950,7 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 				};
 			}
 		}
-		if (holdable) {
+		if (mayHold) {
 			Object.assign(questions, completenessQuestions(HOLD_LEVELS));
 		}
 
@@ -1126,14 +1030,16 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		});
 		const anyKeep = unsettled.some((_, i) => envoyKeep[i] === true || workspaceKeep[i] === true);
 
-		const partial = holdable && anyKeep && isPartialDecision(d, bad);
-
-		const action: Action = partial ? 'wait' : anyKeep ? 'respond' : 'ignore';
+		const action = burstAction({
+			holdable: mayHold,
+			partial: isPartialDecision(d, bad),
+			taken: anyKeep
+		});
 		const event = {
 			...decisionEvent('triage', { ...req, state: textState }, d),
 			action,
 			verdicts: unsettled.map((_, i) =>
-				envoyKeep[i] || workspaceKeep[i] ? (partial ? 'delay' : 'yes') : 'no'
+				envoyKeep[i] || workspaceKeep[i] ? (action === 'wait' ? 'delay' : 'yes') : 'no'
 			),
 			pending: unsettled.length,
 			waits: ran ? 1 : 0
@@ -1154,7 +1060,7 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 					 jsonb_build_object('conversation', ${holdChain.p(conversation)}::text, 'held', true, 'first', to_jsonb(${holdChain.p(now)}::timestamptz)) AS input,
 					 ${holdChain.p(until)}::timestamptz AS due_at,
 					 ${holdChain.p(triageKey(conversation))}::text AS key,
-					 'schedule'::text AS cause, 0 AS depth, ${visitorTrigger(`${holdChain.p(until)}::text`, fromVisitors(holdChain, unsettled, convSpec))} AS trigger`
+					 'schedule'::text AS cause, 0 AS depth, ${visitorTrigger(`${holdChain.p(until)}::text`, fromVisitors(holdChain, unsettled, convSpec, conv.integration))} AS trigger`
 				},
 				{ conflict: 'replace' }
 			);
@@ -1169,54 +1075,25 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 			return event;
 		}
 
-		const keptEnvoy: { readonly row: typeof UnsettledRow.Type; readonly addressed: boolean }[] = [];
-		const keptEnvoyIds = new Set<string>();
-		const workspaceDispatchIds: string[] = [];
-		const workspaceOnlyIds: string[] = [];
-		const ignoredIds: string[] = [];
-
-		for (const [i, r] of unsettled.entries()) {
-			const forEnvoy = envoyKeep[i] === true;
-			const forWorkspace = workspaceKeep[i] === true;
-			if (forEnvoy) {
-				keptEnvoy.push({ row: r, addressed: envoyAddressed[i] === true });
-				keptEnvoyIds.add(r.id);
-			}
-			if (forWorkspace) {
-				workspaceDispatchIds.push(r.id);
-				if (!forEnvoy) workspaceOnlyIds.push(r.id);
-			}
-			if (!forEnvoy && !forWorkspace) ignoredIds.push(r.id);
-		}
-
-		yield* commitOutcome({
+		yield* settle({
 			conversation,
 			now,
-			ignoredIds,
-			workspaceOnlyIds,
-			workspaceDispatchIds,
-			moreBacklog,
-			from: [unsettled, convSpec]
+			rows: unsettled.map((row, i) => ({
+				row,
+				envoy: envoyKeep[i] === true,
+				workspace: workspaceKeep[i] === true,
+				addressed: envoyAddressed[i] === true
+			})),
+			read: { full, left: 0 },
+			to,
+			from: [unsettled, convSpec, conv.integration]
 		});
-
-		if (keptEnvoy.length > 0 && matchedEnvoy !== undefined && conv.thread !== null)
-			yield* dispatchEnvoy({
-				conv,
-				thread: conv.thread,
-				group,
-				email,
-				handle: convSpec.handle,
-				envoy: matchedEnvoy.envoy,
-				spec: matchedEnvoy.spec,
-				rows: keptEnvoy
-			});
-		else if (!anyKeep && matchedEnvoy !== undefined) yield* typing(conversation, false);
+		if (!anyKeep && matchedEnvoy !== undefined) yield* typing(conversation, false);
 
 		return event;
 	});
 
-	const release = (conversation: string) =>
-		serial(conversation)(flushDeterministic(conversation, true));
+	const release = (conversation: string) => serial(conversation)(flushDeterministic(conversation));
 
 	const run = Effect.fn('ChannelTriage.run')(function* (input: Json) {
 		const { conversation, held } = yield* Schema.decodeUnknownEffect(TriageInput)(input).pipe(
@@ -1228,7 +1105,7 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 			decide(conversation, held === true).pipe(
 				Effect.catch((error) =>
 					Effect.logWarning(error).pipe(
-						Effect.andThen(flushDeterministic(conversation, true)),
+						Effect.andThen(flushDeterministic(conversation)),
 						Effect.as({ action: 'respond', failed: true } satisfies Json)
 					)
 				)

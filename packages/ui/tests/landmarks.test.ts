@@ -1,7 +1,7 @@
 // A walkthrough's landmarks on the controls the kit draws: a view's, its New button's, its actions menu's, a tab strip's.
 import './dom.ts';
 import { Layer, ManagedRuntime } from 'effect';
-import { createRawSnippet, flushSync, mount, tick, unmount } from 'svelte';
+import { createRawSnippet, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { UiContext } from '../src/client/contract.ts';
 import { mount_edge } from '../src/effect/index.ts';
@@ -9,6 +9,7 @@ import AppHeader from '../src/layout/app-header.svelte';
 import CustomView from '../src/model/CustomView.svelte';
 import Tabs from '../src/primitives/tabs/tabs.svelte';
 import Table from '../src/table/Table.svelte';
+import { flush as settle } from './settle.ts';
 
 let close: () => Promise<void>;
 beforeEach(() => {
@@ -33,10 +34,6 @@ function page() {
 	const keys = () => [...anchored.keys()].toSorted();
 	return { ctx, landmarks, anchored, keys };
 }
-const settle = async () => {
-	await tick();
-	flushSync();
-};
 const target = () => document.body.appendChild(document.createElement('div'));
 const body = createRawSnippet(() => ({ render: () => '<p>Body</p>' }));
 

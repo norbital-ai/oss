@@ -8,6 +8,7 @@ import { TransportFailed } from '../../fuselage/build/decl/errors/browser.js';
 import { mount_edge } from '../src/effect/index.ts';
 import { committed } from './act-envelope.ts';
 import { browser, viewFixture, type ViewScript } from './view-fixture.ts';
+import { settle } from './settle.ts';
 
 const { use_act } = await import('../src/actions/act.svelte.ts');
 const { toasts } = await import('../src/toast/toast.svelte.ts');
@@ -19,9 +20,6 @@ afterEach(async () => {
 	toasts.splice(0);
 });
 const shown = () => toasts.map(({ tone, text }) => ({ tone, text }));
-const settle = async () => {
-	for (let i = 0; i < 3; i++) await new Promise((resolve) => setTimeout(resolve, 0));
-};
 
 /** A page's `use_act` and one write, which `act` answers. */
 const page = (act: ViewScript['act']) =>

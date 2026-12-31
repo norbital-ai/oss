@@ -16,7 +16,7 @@
 		on_back_label
 	}: {
 		ctx: ShellPageContext;
-		records: readonly { readonly model: string; readonly id: string }[];
+		records: readonly { readonly model: string; readonly id: string; readonly approval?: string }[];
 		on_close: (depth: number) => void;
 		on_back_label: (label: string | null) => void;
 	} = $props();
@@ -36,8 +36,10 @@
 	const sheetClose = getContext<(() => void) | undefined>(Symbol.for('ui.sheet.close'));
 
 	const layers = new SvelteMap<string, LayerChrome>();
-	const keyOf = (r: { readonly model: string; readonly id: string }, index: number) =>
-		`${index}:${r.model}/${r.id}`;
+	const keyOf = (
+		r: { readonly model: string; readonly id: string; readonly approval?: string },
+		index: number
+	) => `${index}:${r.model}/${r.id}${r.approval === undefined ? '' : `@approval:${r.approval}`}`;
 
 	const topRecord = $derived(records.at(-1));
 	const parentRecord = $derived(records.length > 1 ? records.at(-2) : undefined);
@@ -88,6 +90,7 @@
 		{ctx}
 		model={r.model}
 		id={r.id}
+		approval={r.approval}
 		layer_key={k}
 		active={i === records.length - 1}
 		{direction}

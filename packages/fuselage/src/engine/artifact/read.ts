@@ -159,7 +159,7 @@ const text = (path: string) => Effect.map(file(path), (b) => new TextDecoder().d
  * Activation's reading of an artifact: refuses a contract this engine does not implement, an `artifact.json` or
  * `manifest.json` that does not decode (`ManifestInvalid`), a trigger that cannot run, a manifest whose schema is not the
  * one recorded, and any file whose digest is not the recorded one — the manifest, the guest, the client tree, and through
- * `hash` the assets, skills and workspace source.
+ * `hash` the assets, skills, workspace source and migrations. `physical.json` is held to the migrations' own lock.
  */
 export const read_artifact = Effect.fn('fuselage.readArtifact')(function* (
 	dir: string,
@@ -196,7 +196,7 @@ export const read_artifact = Effect.fn('fuselage.readArtifact')(function* (
 		)
 	);
 	yield* boot_triggers(manifest);
-	const migrations = yield* read_migrations(join(dir, 'migrations'));
+	const migrations = yield* read_migrations(join(dir, 'migrations'), join(dir, 'physical.json'));
 	yield* current(migrations.snapshot, migration_schema(manifest)).pipe(Effect.mapError(from_store));
 	if (fingerprint(schema_slice(manifest)) !== artifact.schema)
 		return yield* FuselageError.make(

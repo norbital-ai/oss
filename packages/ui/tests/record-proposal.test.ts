@@ -13,7 +13,8 @@ import type { RecordCapabilities } from '../src/record/types.ts';
 import type { SentAct } from './act-envelope.ts';
 import { element } from './elements.ts';
 import { browser, required, textOf, viewFixture } from './view-fixture.ts';
-const { flushSync, mount, tick, unmount } = await import('svelte');
+import { settle } from './settle.ts';
+const { mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./record-proposal-harness.svelte');
 
 const lines = {
@@ -60,13 +61,6 @@ const capabilities = (model: string, id: string): RecordCapabilities => ({
 	moves: {},
 	proposal_moves: {}
 });
-const settle = async () => {
-	flushSync();
-	for (let i = 0; i < 6; i++) {
-		await tick();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-	}
-};
 const show = (callable: string, row: Json, body: 'generated' | 'representation' = 'generated') =>
 	Effect.acquireRelease(
 		browser(async () => {

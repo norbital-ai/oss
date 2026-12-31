@@ -37,13 +37,16 @@ const boot = {
 	personal_connections: ['personal_email'],
 	browser_sign_ins: '/__colony/browser',
 	notifications: {
-		channel: 'email',
-		approvals: true,
-		alerts: false,
-		bulletin: false,
-		email: 'a@example.test',
-		phone: null,
-		sms_available: false
+		channels: [
+			{
+				channel: 'email',
+				kind: 'email',
+				on: true,
+				address: 'a@acme.co',
+				linkable: false,
+				offered: true
+			}
+		]
 	},
 	actor: {
 		kind: 'member',

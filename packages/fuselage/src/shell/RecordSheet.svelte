@@ -14,7 +14,7 @@
 		on_close
 	}: {
 		ctx: ShellPageContext;
-		records: readonly { readonly model: string; readonly id: string }[];
+		records: readonly { readonly model: string; readonly id: string; readonly approval?: string }[];
 		on_close: (depth: number) => void;
 	} = $props();
 

@@ -401,7 +401,7 @@ describe('engine/write: erase', () => {
 				]);
 				ok((yield* run({ verb: 'update', input: [{ target: id, set: { note: 'n' } }] })).outcome);
 				yield* (yield* P2Fixture).db.write({
-					text: `insert into sys_notification (id, recipient, title, link, at) values ('n1', '{}', 'Hi', $1, now())`,
+					text: `insert into sys_notification (id, recipient, member, title, link, at) values ('n1', '{}', 'desk', 'Hi', $1, now())`,
 					params: [JSON.stringify({ model: 'orders', id })]
 				});
 				count.writes = 0;

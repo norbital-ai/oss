@@ -203,6 +203,7 @@ export type BuildOptions = {
 	| {
 			/** Migration mode during compilation (default `'generate'`). */
 			migrations?: 'generate';
+			/** Names the baseline that replaces the whole locked history. */
 			squash?: string;
 			incremental?: never;
 	  }

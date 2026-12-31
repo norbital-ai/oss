@@ -583,7 +583,7 @@ for (const width of WIDTHS)
 			for (const toggle of all(list, '[data-notice-toggle]')) toggle.click();
 			await tick();
 			expect(misrendered(list)).toEqual([]);
-			expect(box(list).width).toBeLessThanOrEqual(Math.min(width, 480));
+			expect(box(list).width).toBeLessThanOrEqual(Math.min(width, 544));
 			expect(wider(list, '*', list)).toEqual([]);
 			expect(taller(list, '[data-notice]', 140)).toEqual([]);
 			expect(sideways(list)).toEqual([]);
