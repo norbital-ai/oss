@@ -1,3 +1,5 @@
 node_modules
 build
 *.db*
+# its runner is the repository's (packages/fuselage-cli), which the image does not hold: the repository's CI runs it
+tests/tla-specs.test.ts
