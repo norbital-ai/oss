@@ -66,6 +66,10 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		edit?: true;
 		/** `'end'` right-aligns in tabular figures; numeric kinds already do. */
 		align?: 'start' | 'end';
+		/** `false` hides the inline column-header filter popover (for custom cells derived from other fields). */
+		filterable?: boolean;
+		/** `false` disables click-to-sort on the column header. */
+		sortable?: boolean;
 	};
 	type ColumnDefinition<R, K, F extends keyof K & string> = ColumnOptions & {
 		/** The row field the column shows. */
@@ -2614,7 +2618,14 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	const isEditableTarget = (target: EventTarget | null) =>
 		target instanceof Element &&
 		target.closest('input, textarea, select, [contenteditable]') !== null;
-	const sortableSet = $derived(new Set(sorts));
+	const sortableSet = $derived(
+		new Set(
+			sorts.filter((f) => {
+				const column = colByField.get(f);
+				return column === undefined || colOf(column).sortable !== false;
+			})
+		)
+	);
 	const sortDirOf = (f: string): 'asc' | 'desc' | null =>
 		vs.order.find((k) => k.field === f && k.near === undefined)?.dir ?? null;
 	function toggleSort(f: string) {
@@ -2631,6 +2642,8 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	/** Whether a column header offers an inline filter popover (`▼`). */
 	function canFilterColumn(f: string): boolean {
 		if (!canFilter || embedded) return false;
+		const column = colByField.get(f);
+		if (column !== undefined && colOf(column).filterable === false) return false;
 		if (childOf(catalog, source, f) !== undefined) return true;
 		const resolved = resolve(catalog, source, f);
 		if (resolved === null) return false;

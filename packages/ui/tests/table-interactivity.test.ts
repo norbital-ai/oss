@@ -779,4 +779,32 @@ describe('Table SelectionBar Ask Norbius for rows and cell ranges', () => {
 			expect(target.querySelectorAll('tbody td[data-cell-selected]').length).toBe(2);
 		})
 	);
+
+	it.live(
+		'columns with filterable: false and sortable: false hide header filter popovers and ignore header sort clicks',
+		() =>
+			Effect.gen(function* () {
+				const { target } = yield* browser(() =>
+					mountModelTable({
+						model: 'deals',
+						catalog,
+						rows,
+						props: {
+							columns: [
+								'name',
+								{ field: 'stage', label: 'Derived stage', filterable: false, sortable: false }
+							]
+						}
+					})
+				);
+
+				expect(target.querySelector('[data-column-filter="name"]')).not.toBeNull();
+				expect(target.querySelector('[data-column-filter="stage"]')).toBeNull();
+
+				const stageHeader = element<HTMLElement>(target, 'th[data-column="stage"]');
+				stageHeader.click();
+				yield* browser(settle);
+				expect(stageHeader.getAttribute('aria-sort')).toBeNull();
+			})
+	);
 });
