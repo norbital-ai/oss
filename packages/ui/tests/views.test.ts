@@ -375,3 +375,42 @@ it.live(
 			assert.deepEqual(checkpoints([]), []);
 		})
 );
+
+it.live('Chart empty placeholder stretches to fill the available chart height', () =>
+	Effect.gen(function* () {
+		const [{ flushSync, mount, unmount }, { default: Chart }, { viewFixture }] = yield* browser(
+			() =>
+				Promise.all([
+					import('svelte'),
+					import('../src/chart/Chart.svelte'),
+					import('./view-fixture.ts')
+				])
+		);
+		const { fuselage } = yield* browser(() => viewFixture({ catalog: {} }));
+		const target = document.body.appendChild(document.createElement('div'));
+		const view = mount(Chart, {
+			target,
+			props: {
+				ctx: { ui: { fuselage, kinds: { locale: 'en-US', catalog: {} } } },
+				of: [],
+				x: 'on',
+				y: 'net',
+				title: 'Net'
+			}
+		});
+		try {
+			flushSync();
+			const figure = target.querySelector<HTMLElement>('[data-view="chart"]');
+			const empty = target.querySelector<HTMLElement>('[data-read="empty"]');
+			assert.ok(figure !== null);
+			assert.ok(figure.classList.contains('min-h-64'));
+			assert.ok(empty !== null);
+			assert.ok(empty.classList.contains('flex-1'));
+			assert.ok(empty.classList.contains('items-center'));
+			assert.ok(empty.classList.contains('justify-center'));
+		} finally {
+			yield* browser(() => unmount(view));
+			target.remove();
+		}
+	})
+);

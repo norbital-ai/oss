@@ -1,7 +1,7 @@
 <!--
 @component
 A bar, line, area or donut chart over a model (bucketed by `x`), an aggregate's buckets, a declared query's rows or rows,
-live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`). It fills its parent, down to 18rem.
+live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`). It fills its parent, down to 16rem.
 @example
 <Chart {ctx} of="jobs" x="status" y="count" kind="bar" />
 -->
@@ -268,7 +268,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 	);
 </script>
 
-<figure class="group/chart flex h-full min-h-72 min-w-0 flex-1 flex-col gap-2" data-view="chart">
+<figure class="group/chart flex h-full min-h-64 min-w-0 flex-1 flex-col gap-2" data-view="chart">
 	<ReadGate {ctx} state={read} what={title ?? msg(fuselage, 'chart.data')}>
 		{#snippet children(value)}
 			{@const data = series(
@@ -325,7 +325,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 			{/if}
 			{#if data.length === 0}
 				<p
-					class="text-muted-foreground rounded-md border border-dashed p-4 text-sm"
+					class="text-muted-foreground flex min-h-0 flex-1 items-center justify-center rounded-md border border-dashed p-4 text-center text-sm"
 					data-read="empty"
 				>
 					{msg(fuselage, 'chart.empty')}
@@ -336,7 +336,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 				{:then { AreaChart, BarChart, LineChart, PieChart, Rule, scalePoint, ScatterChart, Spline, Text }}
 					{#if kind === 'donut'}
 						<div
-							class="relative min-h-60 min-w-0 flex-1 overflow-clip"
+							class="relative min-h-52 min-w-0 flex-1 overflow-clip"
 							aria-busy={plotBusy ? 'true' : undefined}
 							bind:this={plotEl}
 						>
@@ -356,7 +356,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 					{:else}
 						<!-- clip, never scroll: the plot fills this box, and a scrollbar for its sub-pixel overflow resizes the plot every frame -->
 						<div
-							class="relative min-h-60 min-w-0 flex-1 overflow-clip"
+							class="relative min-h-52 min-w-0 flex-1 overflow-clip"
 							aria-busy={plotBusy ? 'true' : undefined}
 							bind:this={plotEl}
 						>
@@ -478,7 +478,10 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 						</div>
 					{/if}
 				{:catch}
-					<p class="text-muted-foreground rounded-md border border-dashed p-4 text-sm" role="alert">
+					<p
+						class="text-muted-foreground flex min-h-0 flex-1 items-center justify-center rounded-md border border-dashed p-4 text-center text-sm"
+						role="alert"
+					>
 						{msg(fuselage, 'chart.unavailable')}
 					</p>
 				{/await}
